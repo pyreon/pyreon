@@ -75,7 +75,8 @@ describe('useQuery() emit', () => {
     expect(r.code).toContain(
       'LaunchedEffect(Unit) {\n    q.run(launch = { __refetch -> pyreonAsyncScope.launch { __refetch() } }) {',
     )
-    expect(r.code).toContain('java.net.URL("https://api.example.com/todos/1").readText()')
+    // A bare `fetch(url)` reads the body whatever the status, as the web's `fetch` + `r.json()` and the Swift twin do.
+    expect(r.code).toContain('PyreonHttp.send(PyreonHttpRequest(url = "https://api.example.com/todos/1"), fallback = PyreonHttpOkHttp) }.body')
     expect(r.code).toContain('PyreonJson.decode<Todo>(body)')
     // Reactive member reads append .value (Compose MutableState) — all four.
     expect(r.code).toContain('${pyreonOptionalText(q.isPending.value, "")}')

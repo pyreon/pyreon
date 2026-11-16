@@ -89,12 +89,12 @@ const SITES: Record<string, Site> = {
     swift: [
       'struct ScreenData: Codable {',
       'PyreonFetch<ScreenData>()',
-      'decode(ScreenData.self, from: bytes)',
+      '__response.decode(ScreenData.self)',
     ],
     kotlin: [
       'data class ScreenData(val ok: Boolean)',
       'PyreonFetch<ScreenData>()',
-      'PyreonJson.decode<ScreenData>(body)',
+      'PyreonJson.decode<ScreenData>(__response.body)',
     ],
     swiftNot: ['PyreonFetch<Bool>', 'decode(Bool.self'],
   },
