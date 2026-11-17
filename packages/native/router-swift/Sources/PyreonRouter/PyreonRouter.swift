@@ -329,6 +329,13 @@ public final class PyreonRouter {
     /// A stack write from SwiftUI (pop by gesture / back button).
     private func applyStackWrite(_ next: [String]) {
         guard next != path else { return }
+        if next.count < path.count, Array(path.prefix(next.count)) == next {
+            // A pop: keep the popped entries (with their query) for
+            // `forward()`, top first, as `back()` does.
+            for k in stride(from: path.count - 1, through: next.count, by: -1) {
+                _forwardStack.append(Self.joinEntry(path[k], k + 1 < entrySuffixes.count ? entrySuffixes[k + 1] : ""))
+            }
+        }
         path = next
         updateParamsFromPath(currentPath)
     }

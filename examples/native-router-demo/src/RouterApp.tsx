@@ -28,6 +28,7 @@ import { signal } from '@pyreon/reactivity'
 import { createRouter, useLoaderData, useNavigate, useRouter, RouterProvider, RouterView, routerTabs } from '@pyreon/router'
 import { type EchoReply, usePostEcho } from './hooks'
 import { ReorderPage } from './ReorderPage'
+import { QueryPage } from './QueryPage'
 import { defineTheme, styled } from '@pyreon/styler'
 import { s } from '@pyreon/validate'
 
@@ -1116,6 +1117,7 @@ export function RouterApp() {
       { path: '/errors', component: ErrorsPage },
       { path: '/media', component: MediaPage },
       { path: '/http', component: HttpPage },
+      { path: '/query', component: QueryPage },
       { path: '/loaded', component: LoadedPage, loader: (): Loaded => ({ title: 'Loaded title', views: 42 }) },
       { path: GUARDED_PATH, component: GuardedPage },
       { path: '/old-inbox', redirect: '/mail/inbox' },
