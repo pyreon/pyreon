@@ -31,6 +31,7 @@ import { ReorderPage } from './ReorderPage'
 import { QueryPage } from './QueryPage'
 import { HttpMiddlewarePage } from './HttpMiddlewarePage'
 import { NetErrorsPage } from './NetErrorsPage'
+import { GesturesPage } from './GesturesPage'
 import { defineTheme, styled } from '@pyreon/styler'
 import { s } from '@pyreon/validate'
 
@@ -1118,6 +1119,7 @@ export function RouterApp() {
       { path: '/styles', component: StylesPage },
       { path: '/motion', component: MotionPage },
       { path: '/presets', component: PresetsPage },
+      { path: '/gestures', component: GesturesPage },
       { path: '/biglist', component: BigListPage },
       { path: '/reorder', component: ReorderPage },
       { path: '/a11y', component: A11yPage },
