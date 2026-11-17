@@ -119,6 +119,8 @@ interface CallPayload {
   readonly hasUpload?: boolean
   /** The client's middleware — always led by its `throwHttpErrors` status check — is the LAST arg. */
   readonly hasMiddleware?: boolean
+  /** The request deadline in milliseconds. */
+  readonly timeoutMs?: number
 }
 
 /** Recognize an endpoint call in an expression position the scan classified. */
@@ -165,6 +167,7 @@ export const recognizeEndpointCall: CallExprRecognizer = (site, ctx) => {
     hasBodyExpr: resolved.bodyExpr !== undefined,
     ...(resolved.upload !== undefined ? { hasUpload: true } : {}),
     ...(resolved.middleware !== undefined ? { hasMiddleware: true } : {}),
+    ...(resolved.timeoutMs !== undefined ? { timeoutMs: resolved.timeoutMs } : {}),
   }
   return { type: HTTP_CALL_TYPE, payload: payload as never, args }
 }
@@ -186,6 +189,7 @@ function partsOf(e: ExtExprIR, url: (literal: string | undefined, expr: ExprIR |
     body: p.body,
     bodyExpr,
     upload,
+    timeoutMs: p.timeoutMs,
   }
 }
 

@@ -124,6 +124,11 @@ export interface ResolvedRequest {
    * the key can be spelled natively.
    */
   readonly queryHash?: ExprIR | undefined
+  /**
+   * The request deadline in milliseconds, decided as the web decides it (call → declaration → client → the client's
+   * default). Absent means no deadline (`timeout: false`, or a source that has none).
+   */
+  readonly timeoutMs?: number | undefined
 }
 
 /** What the CALLER can honour. */

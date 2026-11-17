@@ -101,7 +101,7 @@ describe('@pyreon/query / @pyreon/http / useFetch — web parity on iOS and Andr
     // useQuery(ep.query), useFetch(ep(…)), a useMutation over an endpoint, an awaited call: all of them.
     expect(swift.code.match(/middleware: \[\.throwHttpErrors\] as \[PyreonHttpMiddleware\]/g)?.length).toBe(5)
     expect(kotlin.code.match(/middleware = listOf<PyreonHttpMiddleware>\(PyreonHttpMiddleware\.ThrowHttpErrors\)/g)?.length).toBe(5)
-    expect(swift.code).toContain('try await PyreonHttp.call(PyreonHttpRequest(method: .delete, url: "https://api.example.com/users/\\(PyreonURL.encodePathParam(id))"), middleware: [.throwHttpErrors] as [PyreonHttpMiddleware])')
+    expect(swift.code).toContain('try await PyreonHttp.call(PyreonHttpRequest(method: .delete, url: "https://api.example.com/users/\\(PyreonURL.encodePathParam(id))", timeoutMs: 30000), middleware: [.throwHttpErrors] as [PyreonHttpMiddleware])')
     expect(kotlin.code).toContain('PyreonHttp.call(__request, fallback = PyreonHttpOkHttp, middleware = listOf<PyreonHttpMiddleware>(PyreonHttpMiddleware.ThrowHttpErrors))')
   })
 

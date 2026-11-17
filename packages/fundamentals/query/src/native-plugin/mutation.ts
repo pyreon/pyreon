@@ -402,6 +402,8 @@ interface MutateCallPayload {
   readonly hasMiddleware?: boolean
   /** A 204 (`true`) or any answer without JSON (`'empty'`) resolves with no data (see {@link MutateRequest.noContent}). */
   readonly noContent?: true | 'empty'
+  /** The request deadline in milliseconds. */
+  readonly timeoutMs?: number
   readonly options: Callbacks
   readonly call: Callbacks
   /** The query-key roots a success invalidates (see {@link MutateQueryEffects}). */
@@ -521,6 +523,8 @@ export interface MutateRequest {
    * `.json()` rule — a bodyless status (204 / 205 / 304) or an empty body (`PyreonHttpResponse.isNoContent`).
    */
   readonly noContent?: boolean | 'empty' | undefined
+  /** The request deadline in milliseconds (`ResolvedRequest.timeoutMs`). */
+  readonly timeoutMs?: number | undefined
 }
 
 /** The container a call site settles: its binding, the decoded type, and the callbacks its declaration carried. */
@@ -608,6 +612,7 @@ export function mutateCallSpec(
     ...(resolved.upload !== undefined ? { hasUpload: true } : {}),
     ...(resolved.middleware !== undefined ? { hasMiddleware: true } : {}),
     ...(noContent !== undefined ? { noContent } : {}),
+    ...(resolved.timeoutMs !== undefined ? { timeoutMs: resolved.timeoutMs } : {}),
     options: binding.options,
     call,
     ...(effects !== undefined ? { invalidates: typeof effects.invalidates === 'string' ? [effects.invalidates] : effects.invalidates } : {}),
@@ -649,6 +654,7 @@ function partsOf(e: ExtExprIR, url: (literal: string | undefined, expr: ExprIR |
     body: p.body,
     bodyExpr,
     upload,
+    timeoutMs: p.timeoutMs,
   }
 }
 

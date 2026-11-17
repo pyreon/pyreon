@@ -70,14 +70,15 @@ describe('endpoint DSL — Swift lowering', () => {
     expect(r.code).toContain('PyreonHttp.send(')
   })
 
-  it('sends the request a literal `/api/users/1` GET useFetch sends — with the endpoint\'s error contract', () => {
+  // The endpoint request also carries the web client's 30 s deadline, which a bare `useFetch(url)` (plain `fetch`) has not.
+  it('sends the request a literal `/api/users/1` GET useFetch sends — with the endpoint\'s error contract and the client deadline', () => {
     const literal = swift(LITERAL_GET).code
-    const request = 'PyreonHttpRequest(method: .get, url: "/api/users/1")'
-    expect(r.code).toContain(request)
-    expect(literal).toContain(request)
+    const request = 'PyreonHttpRequest(method: .get, url: "/api/users/1"'
+    expect(r.code).toContain(`${request}, timeoutMs: 30000)`)
+    expect(literal).toContain(`${request})`)
     // Same request, different rejection: the web endpoint throws `HttpError`, the web `useFetch(url)` its own error.
     const strip = (code: string): string =>
-      fetchLines(code, SWIFT_FETCH_RE)
+      fetchLines(code.replace(', timeoutMs: 30000', ''), SWIFT_FETCH_RE)
         .replace(/middleware: .*/g, 'middleware: <contract>')
         .replace(/if __response\.isNoContent \{ return nil \}\n?/, '')
     expect(strip(r.code)).toBe(strip(literal))
@@ -107,13 +108,13 @@ describe('endpoint DSL — Kotlin lowering', () => {
     expect(r.code).toContain('PyreonHttpMethod.GET')
   })
 
-  it('sends the request a literal `/api/users/1` GET useFetch sends — with the endpoint\'s error contract', () => {
+  it('sends the request a literal `/api/users/1` GET useFetch sends — with the endpoint\'s error contract and the client deadline', () => {
     const literal = kotlin(LITERAL_GET).code
-    const request = 'PyreonHttpRequest(method = PyreonHttpMethod.GET, url = "/api/users/1")'
-    expect(r.code).toContain(request)
-    expect(literal).toContain(request)
+    const request = 'PyreonHttpRequest(method = PyreonHttpMethod.GET, url = "/api/users/1"'
+    expect(r.code).toContain(`${request}, timeoutMs = 30000L)`)
+    expect(literal).toContain(`${request})`)
     const strip = (code: string): string =>
-      fetchLines(code, KOTLIN_FETCH_RE)
+      fetchLines(code.replace(', timeoutMs = 30000L', ''), KOTLIN_FETCH_RE)
         .replace(/middleware = .*\)$/gm, 'middleware = <contract>)')
         .replace(/if \(__response\.isNoContent\) null else (.*)/, '$1')
     expect(strip(r.code)).toBe(strip(literal))
