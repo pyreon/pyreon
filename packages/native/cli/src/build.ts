@@ -283,6 +283,11 @@ export function conditionalKotlinImports(emitted: string): string {
   if (/\btween\(/.test(emitted)) {
     imports.push('import androidx.compose.animation.core.tween')
   }
+  // <Transition easing="spring">: `spring(dampingRatio =, stiffness =)` is the
+  // same sub-package as tween.
+  if (/\bspring\(dampingRatio = /.test(emitted)) {
+    imports.push('import androidx.compose.animation.core.spring')
+  }
   for (const easing of ['LinearEasing', 'FastOutSlowInEasing', 'FastOutLinearInEasing', 'LinearOutSlowInEasing']) {
     if (emitted.includes(easing)) {
       imports.push(`import androidx.compose.animation.core.${easing}`)
