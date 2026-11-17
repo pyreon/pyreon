@@ -1587,6 +1587,9 @@ jobs:
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/tasks.txt' < /dev/null > /dev/null 2>&1 &
             gradle connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/tasks-media || true; exit 1; }
+            # CRA-3: an uncaught JVM exception captured and reported on the next launch. Two `am instrument` runs against one
+            # install (the crash ends the run that causes it); connectedCheck above skips both phases.
+            bash ../scripts/crash-device-test.sh
             adb -s emulator-5554 emu kill || true; sleep 5; pkill -9 -f '[q]emu-system' || true
 
       # Saved only when the EXACT key missed. The key used to end in

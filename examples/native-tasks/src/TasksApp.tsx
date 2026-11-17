@@ -144,6 +144,7 @@ import { FlowWebView, type FlowWebViewGraph } from '@pyreon/flow/webview'
 import { CodeWebView } from '@pyreon/code/webview'
 import { RichTextWebView } from '@pyreon/rich-text/webview'
 import { SyncScreen } from './SyncScreen'
+import { CrashScreen } from './CrashScreen'
 
 type Task = { id: number; title: string; done: boolean }
 type Quote = { id: number; text: string; author: string }
@@ -425,6 +426,9 @@ function TasksPage() {
             </Button>
             <Button onPress={() => navigate('/sync')} data-testid="tasks-sync">
               Sync
+            </Button>
+            <Button onPress={() => navigate('/crash')} data-testid="tasks-crash">
+              Crash
             </Button>
             <Button onPress={() => navigate('/requests')} data-testid="tasks-requests">
               Requests
@@ -2440,6 +2444,11 @@ export function TasksApp() {
       {
         path: '/sync',
         component: SyncScreen,
+        beforeEnter: () => useApp().store.isAuthed(),
+      },
+      {
+        path: '/crash',
+        component: CrashScreen,
         beforeEnter: () => useApp().store.isAuthed(),
       },
       {
