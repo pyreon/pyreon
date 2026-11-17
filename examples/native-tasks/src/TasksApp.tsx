@@ -143,6 +143,7 @@ import type { EdgeComponentProps, NodeComponentProps } from '@pyreon/flow'
 import { FlowWebView, type FlowWebViewGraph } from '@pyreon/flow/webview'
 import { CodeWebView } from '@pyreon/code/webview'
 import { RichTextWebView } from '@pyreon/rich-text/webview'
+import { SyncScreen } from './SyncScreen'
 
 type Task = { id: number; title: string; done: boolean }
 type Quote = { id: number; text: string; author: string }
@@ -420,9 +421,12 @@ function TasksPage() {
               Streams
             </Button>
             <Button onPress={() => navigate('/crud')} data-testid="tasks-crud">
-            CRUD
-          </Button>
-          <Button onPress={() => navigate('/requests')} data-testid="tasks-requests">
+              CRUD
+            </Button>
+            <Button onPress={() => navigate('/sync')} data-testid="tasks-sync">
+              Sync
+            </Button>
+            <Button onPress={() => navigate('/requests')} data-testid="tasks-requests">
               Requests
             </Button>
             <Button onPress={() => navigate('/webhost')} data-testid="tasks-webhost">
@@ -2431,6 +2435,11 @@ export function TasksApp() {
       {
         path: '/crud',
         component: CrudScreen,
+        beforeEnter: () => useApp().store.isAuthed(),
+      },
+      {
+        path: '/sync',
+        component: SyncScreen,
         beforeEnter: () => useApp().store.isAuthed(),
       },
       {
