@@ -36,6 +36,7 @@ import { AdaptivePage } from './AdaptivePage'
 import { FieldArrayPage } from './FieldArrayPage'
 import { FormStatePage } from './FormStatePage'
 import { SpringPage } from './SpringPage'
+import { MapPage } from './MapPage'
 import { defineTheme, styled } from '@pyreon/styler'
 import { s } from '@pyreon/validate'
 
@@ -1128,6 +1129,7 @@ export function RouterApp() {
       { path: '/field-array', component: FieldArrayPage },
       { path: '/form-state', component: FormStatePage },
       { path: '/spring', component: SpringPage },
+      { path: '/map', component: MapPage },
       { path: '/biglist', component: BigListPage },
       { path: '/reorder', component: ReorderPage },
       { path: '/a11y', component: A11yPage },
