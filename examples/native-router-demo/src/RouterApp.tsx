@@ -29,6 +29,7 @@ import { createRouter, useLoaderData, useNavigate, useRouter, RouterProvider, Ro
 import { type EchoReply, usePostEcho } from './hooks'
 import { ReorderPage } from './ReorderPage'
 import { QueryPage } from './QueryPage'
+import { HttpMiddlewarePage } from './HttpMiddlewarePage'
 import { defineTheme, styled } from '@pyreon/styler'
 import { s } from '@pyreon/validate'
 
@@ -1118,6 +1119,7 @@ export function RouterApp() {
       { path: '/media', component: MediaPage },
       { path: '/http', component: HttpPage },
       { path: '/query', component: QueryPage },
+      { path: '/http-mw', component: HttpMiddlewarePage },
       { path: '/loaded', component: LoadedPage, loader: (): Loaded => ({ title: 'Loaded title', views: 42 }) },
       { path: GUARDED_PATH, component: GuardedPage },
       { path: '/old-inbox', redirect: '/mail/inbox' },
