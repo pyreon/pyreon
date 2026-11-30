@@ -54,7 +54,7 @@ import {
  * `native/kotlin` (or the shared runtimes); `scripts/check-native-plugin-types.ts`
  * fails otherwise.
  */
-import type { CompilerPlugin } from '@pyreon/native-compiler/plugin-api'
+import type { CompilerPlugin, EmitPreparation } from '@pyreon/native-compiler/plugin-api'
 import { containerPlugin } from './native-plugin/containers'
 import { fetchDecl, fetchReceiver, FETCH_TYPE, recognizeFetch } from './native-plugin/fetch'
 import { recognizeFileFromUri, scanFileFromUri, UPLOAD_FILE_TYPE, uploadFileExpr } from './native-plugin/upload-file'
@@ -66,6 +66,57 @@ const str = { kind: 'string' as const }
 const ERROR_OBJECT = { kind: 'typeRef' as const, name: 'Error', args: [] }
 /** A picker's `pick()` / the camera's `capture()`: the URI, or `null` when the user cancelled. */
 const OPTIONAL_URI = { kind: 'union' as const, branches: [str, { kind: 'null' as const }] }
+
+/**
+ * The iOS lowering of `useBackgroundTasks()` runs tasks in-process (the main queue and a main-run-loop timer) while
+ * the screen is shown: iOS background execution is `BGTaskScheduler`, which needs an Info.plist allow-list and a
+ * real device to ever fire, so no credential-free test could prove it. That gap is stated at compile time, once per
+ * file, rather than discovered when a task never runs in the background.
+ */
+export const BACKGROUND_TASKS_IOS_WARNING =
+  'useBackgroundTasks() on iOS runs each task in-process while this screen is shown (the main queue; a run-loop timer for schedulePeriodic) and cancels it when the screen goes away. It does not use BGTaskScheduler, so a task never runs with the app in the background or suspended. Android runs the same tasks through WorkManager.'
+
+const warnBackgroundTasksOnIos: EmitPreparation = (input, ctx) => {
+  if (ctx.target !== 'swift') return
+  const uses = input.components.some((c) => c.decls.some((d) => d.kind === 'service' && d.hook === 'useBackgroundTasks'))
+  if (uses) ctx.warnOnce(BACKGROUND_TASKS_IOS_WARNING)
+}
+
+/**
+ * `pay.connectStore([...])` on Android: StoreKit 2 is wired on iOS, but Google Play Billing only answers an app with a
+ * Play Console record, in-app products and a license tester, so no Billing edge exists yet. The runtime reports it in
+ * `pay.error`; this names it at compile time, once per file.
+ */
+export const PAYMENTS_ANDROID_WARNING =
+  'usePayments().connectStore(…) on Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): it sets pay.error and loads no products. iOS connects StoreKit 2. Wire Billing on Android through pay.connect(register).'
+
+/** Does `node` (any IR subtree) call `<one of names>.connectStore(…)`? A structural walk: the IR is plain data. */
+function callsConnectStore(node: unknown, names: ReadonlySet<string>): boolean {
+  if (node === null || typeof node !== 'object') return false
+  if (Array.isArray(node)) return node.some((n) => callsConnectStore(n, names))
+  const n = node as { kind?: unknown; callee?: { kind?: unknown; property?: unknown; object?: { kind?: unknown; name?: unknown } } }
+  if (
+    n.kind === 'call' &&
+    n.callee?.kind === 'member' &&
+    n.callee.property === 'connectStore' &&
+    n.callee.object?.kind === 'identifier' &&
+    names.has(n.callee.object.name as string)
+  ) {
+    return true
+  }
+  return Object.values(node).some((v) => callsConnectStore(v, names))
+}
+
+const warnPaymentsStoreOnAndroid: EmitPreparation = (input, ctx) => {
+  if (ctx.target !== 'kotlin') return
+  for (const c of input.components) {
+    const payments = new Set(c.decls.filter((d) => d.kind === 'service' && d.hook === 'usePayments').map((d) => (d as { name: string }).name))
+    if (payments.size > 0 && callsConnectStore(c, payments)) {
+      ctx.warnOnce(PAYMENTS_ANDROID_WARNING)
+      return
+    }
+  }
+}
 
 const nativePlugin = {
   name: '@pyreon/hooks',
@@ -131,6 +182,8 @@ const nativePlugin = {
   prepareEmit: (input, ctx) => {
     const prepared = containerPlugin.prepareEmit(input, ctx)
     prepareStateful(input, ctx)
+    warnBackgroundTasksOnIos(input, ctx)
+    warnPaymentsStoreOnAndroid(input, ctx)
     return prepared
   },
   transformIR: refineCounters,
@@ -435,6 +488,17 @@ const nativePlugin = {
       kotlinState: ['latitude', 'longitude', 'accuracy', 'isAuthorized', 'error'],
       destructure: true,
       optionalFields: { latitude: num, longitude: num, accuracy: num, error: ERROR_OBJECT },
+    },
+    // Named deferred work (BG-1). Android's factory schedules through WorkManager and unregisters the screen's
+    // handlers when it leaves (the work itself survives); iOS runs tasks in-process and cancels them on disappear
+    // (`lifecycle: 'stop'`), which `warnBackgroundTasksOnIos` names at compile time.
+    useBackgroundTasks: {
+      legacyKind: 'background-tasks',
+      swift: 'PyreonBackgroundTasks()',
+      kotlin: ['val {id} = rememberPyreonBackgroundTasks()'],
+      kotlinState: ['runs', 'lastRun'],
+      lifecycle: 'stop',
+      methodReturns: { isScheduled: bool },
     },
     // In-app purchase. A purchase flow is user-triggered, so no lifecycle.
     usePayments: {

@@ -2416,6 +2416,29 @@ fun PyreonVideoPlayer(
   modifier: Modifier = Modifier,
 ) {}
 
+interface PyreonWorkScheduler {
+  fun enqueueOnce(name: String)
+  fun enqueuePeriodic(name: String, everyMinutes: Long)
+  fun cancel(name: String)
+}
+class PyreonBackgroundTasks(private val scheduler: PyreonWorkScheduler) {
+  val runs = mutableStateOf(0L)
+  val lastRun = mutableStateOf("")
+  val scheduled = mutableStateOf<Set<String>>(emptySet())
+  fun isScheduled(name: String): Boolean = false
+  fun schedule(name: String, run: () -> Unit) {}
+  fun schedulePeriodic(name: String, everyMinutes: Long, run: () -> Unit) {}
+  fun cancel(name: String) {}
+  fun runTask(name: String): Boolean = false
+  fun dispose() {}
+}
+@Composable
+fun rememberPyreonBackgroundTasks(): PyreonBackgroundTasks = PyreonBackgroundTasks(object : PyreonWorkScheduler {
+  override fun enqueueOnce(name: String) {}
+  override fun enqueuePeriodic(name: String, everyMinutes: Long) {}
+  override fun cancel(name: String) {}
+})
+
 class PyreonProduct(val id: String, val displayName: String, val price: String)
 class PyreonPayments {
   val products = mutableStateOf<List<PyreonProduct>>(emptyList())
@@ -2425,6 +2448,7 @@ class PyreonPayments {
   fun owns(productId: String): Boolean = false
   fun purchase(productId: String) {}
   fun restore() {}
+  fun connectStore(productIds: List<String>) {}
 }
 
 class PyreonMapMarker(

@@ -28,6 +28,8 @@ import { signal } from '@pyreon/reactivity'
 import { createRouter, useLoaderData, useNavigate, useRouter, RouterProvider, RouterView, routerTabs } from '@pyreon/router'
 import { type EchoReply, usePostEcho } from './hooks'
 import { ReorderPage } from './ReorderPage'
+import { BackgroundPage } from './BackgroundPage'
+import { PaymentsPage } from './PaymentsPage'
 import { defineTheme, styled } from '@pyreon/styler'
 import { s } from '@pyreon/validate'
 
@@ -1107,6 +1109,8 @@ export function RouterApp() {
       { path: '/presets', component: PresetsPage },
       { path: '/biglist', component: BigListPage },
       { path: '/reorder', component: ReorderPage },
+      { path: '/background', component: BackgroundPage },
+      { path: '/payments', component: PaymentsPage },
       { path: '/a11y', component: A11yPage },
       { path: '/anim', component: AnimPage },
       { path: '/navigation', component: NavigationPage },

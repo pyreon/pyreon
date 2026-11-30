@@ -157,6 +157,9 @@
         "PyreonPayments": [
           "PyreonPayments.kt"
         ],
+        "PyreonBackgroundTasks": [
+          "PyreonBackgroundTasks.kt"
+        ],
         "PyreonPushNotificationsAndroid": [
           "PyreonPushNotifications.kt",
           "PyreonPushNotificationsAndroid.kt"
@@ -215,7 +218,8 @@
         "PyreonWebChromeAndroid.kt",
         "PyreonSafeAreaAndroid.kt",
         "PyreonDeviceProbesAndroid.kt",
-        "PyreonBiometricsAndroid.kt"
+        "PyreonBiometricsAndroid.kt",
+        "PyreonBackgroundTasksAndroid.kt"
       ]
     }
   },

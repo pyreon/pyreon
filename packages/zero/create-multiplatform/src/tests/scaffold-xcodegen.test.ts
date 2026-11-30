@@ -113,7 +113,8 @@ describe('scaffold ios/project.yml — real XcodeGen output', () => {
     const root = mkdtempSync(join(tmpdir(), 'scaffold-xcodegen-'))
     try {
       for (const f of buildScaffold({ name: 'my-app' })) {
-        if (!f.path.startsWith('ios/')) continue
+        // version.xcconfig (the project root) is the app target's base configuration.
+        if (!f.path.startsWith('ios/') && f.path !== 'version.xcconfig') continue
         const full = join(root, f.path)
         mkdirSync(join(full, '..'), { recursive: true })
         writeFileSync(full, f.content)

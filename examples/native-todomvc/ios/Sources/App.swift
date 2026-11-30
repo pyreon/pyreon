@@ -12,6 +12,8 @@ struct PyreonTodoMVCApp: App {
     init() {
         // UI tests launch from a fresh-install state (see UITestAppState.swift).
         UITestAppState.resetIfRequested()
+        // The release crash lane (CRA-5); inert without its launch argument.
+        ReleaseCrashLane.armIfRequested()
     }
 
     var body: some Scene {

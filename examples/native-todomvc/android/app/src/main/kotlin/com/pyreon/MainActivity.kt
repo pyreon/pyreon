@@ -36,6 +36,9 @@ import com.pyreon.generated.TodoApp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The release crash lane's hooks (CRA-5); inert without their launch extras.
+        if (ReleaseCrashLane.beforeContent(this)) return
+        ReleaseCrashLane.armIfRequested(this)
         // Edge-to-edge on EVERY API level, then pad the content into the
         // safe-drawing area. From Android 15 (API 35) a targetSdk-35+ app is
         // forced edge-to-edge; without the padding the first control of a screen

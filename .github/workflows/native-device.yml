@@ -991,6 +991,19 @@ jobs:
         working-directory: examples/native-todomvc/ios
         run: bash ../scripts/archive.sh
 
+      # ── Crash reporting: a RELEASE-build crash, captured and symbolicated (CRA-5) ──
+      # Builds the app in the Release configuration for the Simulator (with its
+      # dSYM), crashes it on purpose once useCrashReporter() is installed, reads
+      # the persisted report from the app's data container, and requires
+      # `pyreon-native symbolicate` to resolve the throwing frame to
+      # ReleaseCrashLane.swift:<line> — a source location only the dSYM holds.
+      # The Android twin runs in the todomvc emulator step below.
+      - name: Release crash → symbolicate — native-todomvc/ios
+        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        timeout-minutes: 15
+        working-directory: examples/native-todomvc/ios
+        run: bash ../scripts/release-crash-ios.sh
+
   android-build:
     # Same gate as ios-build — see the comment there.
     needs: [changes, fingerprint]
@@ -1281,6 +1294,9 @@ jobs:
             gradle -PpyreonReleaseTests connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/todomvc-release-media || true; exit 1; }
             gradle assembleRelease --stacktrace
             bash ../scripts/release-smoke.sh
+            # CRA-5: crash the untouched release APK, pull the persisted report, and symbolicate it with the mapping
+            # assembleRelease retained. Before aab-smoke.sh, whose bundleRelease retains its own mapping.
+            bash ../scripts/release-crash-android.sh
             # The store format: bundleRelease → bundletool --local-testing → split install → the same render check.
             bash ../scripts/aab-smoke.sh
             adb -s emulator-5554 emu kill || true; sleep 5; pkill -9 -f '[q]emu-system' || true

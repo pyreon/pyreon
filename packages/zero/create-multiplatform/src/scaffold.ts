@@ -109,6 +109,59 @@ export interface ScaffoldOptions {
  * Schemes that belong to the platform or to web links, never to one app. `http`/`https` are the
  * universal-link / app-link case, which needs a verified domain and is configured separately.
  */
+/**
+ * The app's ONE version source (REL-3), at the project root. xcconfig syntax because Xcode reads it as the
+ * app target's base configuration (`configFiles` in ios/project.yml); the Android build reads the same two
+ * keys with {@link GRADLE_VERSION_READER}. `tests/version-source.test.ts` holds the scaffold and every
+ * example app to this file and that reader.
+ */
+export const VERSION_XCCONFIG = `// The app's ONE version source, read by both native builds:
+//   iOS     ios/project.yml sets this file as the app target's base configuration, and
+//           Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
+//   Android android/app/build.gradle.kts reads the same two keys for versionName / versionCode.
+// A store rejects a build number it has seen: raise CURRENT_PROJECT_VERSION for every upload.
+// CURRENT_PROJECT_VERSION is a whole number (it is the Android versionCode too).
+MARKETING_VERSION = 0.0.1
+CURRENT_PROJECT_VERSION = 1
+`
+
+/**
+ * The Gradle half of the version source, pasted verbatim after `plugins { }` in every app module
+ * (the scaffold's and each example's — `tests/version-source.test.ts` compares the text). A missing file or
+ * key, or a build number that is not a valid versionCode, fails the build by name instead of falling back
+ * to a default a store would reject as a duplicate.
+ */
+export const GRADLE_VERSION_READER = `// ── The app's ONE version source: ../version.xcconfig ──
+// The iOS build reads the same file (ios/project.yml \`configFiles\`), so a release
+// bump is one edit: MARKETING_VERSION is versionName and CFBundleShortVersionString,
+// CURRENT_PROJECT_VERSION is versionCode and CFBundleVersion.
+val pyreonVersionFile = rootProject.file("../version.xcconfig")
+
+fun pyreonVersion(key: String): String {
+    if (!pyreonVersionFile.exists()) {
+        throw GradleException("[Pyreon] \${pyreonVersionFile.path} is missing. It is the app's one version source (MARKETING_VERSION, CURRENT_PROJECT_VERSION), shared with the iOS build.")
+    }
+    val value = pyreonVersionFile.readLines()
+        .map { it.substringBefore("//").trim() }
+        .firstOrNull { it.contains("=") && it.substringBefore("=").trim() == key }
+        ?.substringAfter("=")
+        ?.trim()
+    if (value.isNullOrEmpty()) {
+        throw GradleException("[Pyreon] \${pyreonVersionFile.path} sets no $key. Add the line: $key = <value>")
+    }
+    return value
+}
+
+fun pyreonVersionCode(): Int {
+    val raw = pyreonVersion("CURRENT_PROJECT_VERSION")
+    val code = raw.toIntOrNull()
+    if (code == null || code < 1 || code > 2100000000) {
+        throw GradleException("[Pyreon] CURRENT_PROJECT_VERSION in \${pyreonVersionFile.path} is \\"$raw\\". It is the Android versionCode as well, so it must be a whole number from 1 to 2100000000.")
+    }
+    return code
+}
+`
+
 const RESERVED_SCHEMES = new Set([
   'http',
   'https',
@@ -477,6 +530,7 @@ mount(App, root)
   )
 
   // ── iOS target (XcodeGen) ─────────────────────────────────────────────────
+  add('version.xcconfig', VERSION_XCCONFIG)
   add(
     'ios/project.yml',
     `# XcodeGen project spec. Run \`xcodegen generate\` here, then open the
@@ -545,16 +599,22 @@ targets:
       - path: WebContent
         type: group
         optional: true
+    # The app's ONE version source (../version.xcconfig, shared with the
+    # Android build): its MARKETING_VERSION / CURRENT_PROJECT_VERSION become
+    # CFBundleShortVersionString / CFBundleVersion below.
+    configFiles:
+      Debug: ../version.xcconfig
+      Release: ../version.xcconfig
     info:
       path: Info.plist
       properties:
-        CFBundleShortVersionString: 0.0.1
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         # Inbound deep links: \`${scheme}://…\` opens the app (PyreonDeepLink forwards it to the router).
         CFBundleURLTypes:
           - CFBundleURLName: ${bundleId}
             CFBundleURLSchemes:
               - ${scheme}
-        CFBundleVersion: '1'
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
     settings:
@@ -624,9 +684,9 @@ struct ContentView: View {
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.0.1</string>
+    <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -795,6 +855,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
+${GRADLE_VERSION_READER}
 android {
     namespace = "${androidPkg}"
     compileSdk = 37
@@ -802,8 +863,8 @@ android {
         applicationId = "${bundleId}"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = pyreonVersionCode()
+        versionName = pyreonVersion("MARKETING_VERSION")
     }
     buildFeatures { compose = true }
     // Production release build: R8 minify + shrink (the Play Store path).
@@ -905,6 +966,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics — PyreonBiometricsAndroid.kt (BiometricManager + BiometricPrompt).
     implementation("androidx.biometric:biometric:1.1.0")
+    // useBackgroundTasks — PyreonBackgroundTasksAndroid.kt schedules through WorkManager
+    // (its manifest, merged from this artifact, declares WorkManager's own services).
+    implementation("androidx.work:work-runtime:2.10.1")
     // <Icon> emit references Icons.Filled.* at compile time (core set).
     implementation("androidx.compose.material:material-icons-core")
     // Remote <Image src="http…"> → Coil's AsyncImage.
@@ -1304,6 +1368,20 @@ npx pyreon-native symbolicate crash.json --symbols=symbols
 Android uses R8 \`retrace\` from the Android SDK command-line tools (any OS);
 iOS uses \`atos\` (macOS with Xcode). Symbols from a different build are refused,
 because they would print a plausible but wrong stack.
+
+## Versions (one source for both stores)
+
+\`version.xcconfig\` at the project root is the app's only version number:
+
+- \`MARKETING_VERSION\` is the version users see: Android \`versionName\`, iOS \`CFBundleShortVersionString\`.
+- \`CURRENT_PROJECT_VERSION\` is the build number: Android \`versionCode\`, iOS \`CFBundleVersion\`.
+  It must be a whole number, and each store upload needs a higher one.
+
+The iOS target uses the file as its base configuration (\`configFiles\` in
+\`ios/project.yml\`); \`android/app/build.gradle.kts\` reads the same two keys
+and fails the build by name if either is missing or the build number is not a
+valid \`versionCode\`. The retained crash symbols are filed under the same
+numbers (\`symbols/<platform>/<version>-<build>/\`).
 
 ## Adding a platform capability the framework does not ship
 

@@ -355,6 +355,8 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(act).not.toContain('import android.app.Activity')
     // The runtime's BiometricPrompt gate compiles into every app that wires @pyreon/hooks.
     expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.biometric:biometric:1.1.0")')
+    // So does useBackgroundTasks' WorkManager edge (PyreonBackgroundTasksAndroid.kt imports androidx.work).
+    expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.work:work-runtime:2.10.1")')
   })
 
   it('build-android.sh stamps the FQN package the MainActivity import needs', () => {
