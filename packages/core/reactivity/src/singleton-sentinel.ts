@@ -219,8 +219,6 @@ export function registerSingleton(pkg: string, version: string, location: string
  * copy of a package the config never loaded, is a real duplicate and still
  * trips detection. Call it once the config is loaded (zero's
  * `configureServer`). Idempotent: a package already allowed keeps its slot.
- *
- * @internal
  */
 export function allowSecondCopyOfRegistered(): void {
   const state = getSentinelState()

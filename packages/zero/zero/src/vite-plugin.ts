@@ -96,8 +96,7 @@ import { serializeServerConfig } from "./server-config";
 import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
-import { withSilent } from "@pyreon/reactivity";
-import { allowSecondCopyOfRegistered } from "@pyreon/reactivity/internal";
+import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
 
 const VIRTUAL_ROUTES_ID = "virtual:zero/routes";
 
