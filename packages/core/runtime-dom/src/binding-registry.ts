@@ -35,7 +35,7 @@ import { _rdTargetBindings } from '@pyreon/reactivity/internal'
 
 // Text node → the reactive node id (signal/computed) whose value it displays.
 // WeakMap keys are never retained, so an unmounted node's tag is GC-collectable.
-const _textBindings = new WeakMap<Node, number>()
+const _textBindings = /* @__PURE__ */ new WeakMap<Node, number>()
 
 /**
  * Record that `node`'s text is driven by the reactive node `sourceId`. Called
@@ -98,50 +98,57 @@ function sourcesOf(
  * in production (nothing is ever tagged) and when `el` has no DOM document.
  */
 export function nodesForElement(el: Element): BoundReactiveNode[] {
-  const doc = el.ownerDocument
-  if (!doc || typeof doc.createTreeWalker !== 'function') return []
-  activateReactiveDevtools()
-  const graph = getReactiveGraph()
-  const byId = new Map(graph.nodes.map((n) => [n.id, n]))
-  const upstream = new Map<number, number[]>()
-  for (const e of graph.edges) {
-    const ups = upstream.get(e.to)
-    if (ups === undefined) upstream.set(e.to, [e.from])
-    else ups.push(e.from)
-  }
-  const out: BoundReactiveNode[] = []
-  const seen = new Set<number>()
-  const add = (id: number, node: Element | Text, binding: ReactiveBindingKind, key: string | undefined): void => {
-    if (seen.has(id)) return
-    const graphNode = byId.get(id)
-    if (!graphNode) return
-    seen.add(id)
-    const b: BoundReactiveNode = { id, name: graphNode.name, kind: graphNode.kind, binding, node }
-    // Only an attribute or property write names a key; the h() path reports
-    // `class` / `style` as their own key, which says nothing more.
-    if (key !== undefined && (binding === 'attr' || binding === 'prop')) b.key = key
-    out.push(b)
-  }
-  const visit = (cur: Node): void => {
-    const isText = cur.nodeType === 3
-    if (isText) {
-      const id = _textBindings.get(cur)
-      if (id !== undefined) add(id, cur as Text, 'text', undefined)
+  // Body inside the dev gate, not behind an early return or in a helper: the
+  // package entry re-exports this, and a production bundle then drops the walk,
+  // the graph reads AND their imports (esbuild keeps an import a dropped helper
+  // function referenced).
+  if (process.env.NODE_ENV !== 'production') {
+    const doc = el.ownerDocument
+    if (!doc || typeof doc.createTreeWalker !== 'function') return []
+    activateReactiveDevtools()
+    const graph = getReactiveGraph()
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]))
+    const upstream = new Map<number, number[]>()
+    for (const e of graph.edges) {
+      const ups = upstream.get(e.to)
+      if (ups === undefined) upstream.set(e.to, [e.from])
+      else ups.push(e.from)
     }
-    for (const link of _rdTargetBindings(cur)) {
-      const binding = byId.get(link.binding)
-      if (binding === undefined) continue
-      // A binding that wrote several nodes (a combined `_bind`) names, per
-      // node, what it wrote and the sources that write read; otherwise the
-      // binding's own label and its upstream edges apply.
-      const kind = link.kind ?? binding.binding ?? (isText ? 'text' : 'dom')
-      const key = link.kind !== undefined ? link.key : binding.key
-      const sources = link.sources ?? sourcesOf(link.binding, upstream, byId)
-      for (const src of sources) add(src, cur as Element | Text, kind, key)
+    const out: BoundReactiveNode[] = []
+    const seen = new Set<number>()
+    const add = (id: number, node: Element | Text, binding: ReactiveBindingKind, key: string | undefined): void => {
+      if (seen.has(id)) return
+      const graphNode = byId.get(id)
+      if (!graphNode) return
+      seen.add(id)
+      const b: BoundReactiveNode = { id, name: graphNode.name, kind: graphNode.kind, binding, node }
+      // Only an attribute or property write names a key; the h() path reports
+      // `class` / `style` as their own key, which says nothing more.
+      if (key !== undefined && (binding === 'attr' || binding === 'prop')) b.key = key
+      out.push(b)
     }
+    const visit = (cur: Node): void => {
+      const isText = cur.nodeType === 3
+      if (isText) {
+        const id = _textBindings.get(cur)
+        if (id !== undefined) add(id, cur as Text, 'text', undefined)
+      }
+      for (const link of _rdTargetBindings(cur)) {
+        const binding = byId.get(link.binding)
+        if (binding === undefined) continue
+        // A binding that wrote several nodes (a combined `_bind`) names, per
+        // node, what it wrote and the sources that write read; otherwise the
+        // binding's own label and its upstream edges apply.
+        const kind = link.kind ?? binding.binding ?? (isText ? 'text' : 'dom')
+        const key = link.kind !== undefined ? link.key : binding.key
+        const sources = link.sources ?? sourcesOf(link.binding, upstream, byId)
+        for (const src of sources) add(src, cur as Element | Text, kind, key)
+      }
+    }
+    visit(el)
+    const walker = doc.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+    for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) visit(cur)
+    return out
   }
-  visit(el)
-  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
-  for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) visit(cur)
-  return out
+  return []
 }
