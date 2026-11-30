@@ -1,5 +1,5 @@
-import { type Dirent, readFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { type Dirent, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import { detectRouteExports, everyPageIslandsOnly, scanRouteFilesWithExports } from './fs-router'
 import type { ZeroConfig } from './types'
@@ -96,7 +96,7 @@ export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plug
           __ZERO_HYDRATE__: JSON.stringify(hydrate),
           __ZERO_ISLANDS_ONLY__: JSON.stringify(islandsOnly),
           __ZERO_APP_PAGES__: JSON.stringify(appPages),
-          __ZERO_SERVER_ISLANDS__: JSON.stringify(mayDeclareServerIslands(join(root, 'src'))),
+          __ZERO_SERVER_ISLANDS__: JSON.stringify(userConfig.serverIslands === true || mayDeclareServerIslands(root)),
         },
       }
     },
@@ -191,35 +191,113 @@ export function mayDeclareIslandsOnly(routesDir: string): boolean {
 }
 
 /**
- * True when any source file under `srcDir` mentions `serverIsland` (the
- * declaration, or an import of it). `false` compiles the server-island
- * support out of zero's islands-only client (`__ZERO_SERVER_ISLANDS__`: the
- * marker scan, the on-demand activator import, the route base). Same scope
- * as `@pyreon/vite-plugin`'s islands registry prescan: the app's own source.
- * Every doubt (a symlink, an unreadable tree) answers `true`.
+ * An import of `serverIsland` from the packages that define it, in source or
+ * in a library's built output (`import { serverIsland as e } from "@pyreon/zero"`).
+ * A mention in a comment or a doc string does not count.
  */
-export function mayDeclareServerIslands(srcDir: string): boolean {
-  const stack = [srcDir]
+const SERVER_ISLAND_IMPORT =
+  /import\s*\{[^}]*\bserverIsland\b[^}]*\}\s*from\s*['"]@pyreon\/(?:server(?:\/client)?|zero)['"]/
+
+/** The packages that define `serverIsland`; a package can only declare one through them. */
+const SERVER_ISLAND_PROVIDERS = ['@pyreon/server', '@pyreon/zero']
+
+/** True when a source file under `dir` imports `serverIsland`. Every doubt answers `true`. */
+function treeImportsServerIsland(dir: string): boolean {
+  const stack = [dir]
   try {
     while (stack.length > 0) {
-      const dir = stack.pop()!
+      const current = stack.pop()!
       let entries: Dirent[]
       try {
-        entries = readdirSync(dir, { withFileTypes: true })
+        entries = readdirSync(current, { withFileTypes: true })
       } catch (err) {
-        if (dir === srcDir && (err as NodeJS.ErrnoException).code === 'ENOENT') return false
+        if (current === dir && (err as NodeJS.ErrnoException).code === 'ENOENT') return false
         throw err
       }
       for (const entry of entries) {
-        const full = join(dir, entry.name)
+        const full = join(current, entry.name)
         if (entry.isDirectory()) {
           if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) stack.push(full)
         } else if (entry.isSymbolicLink()) return true
-        else if (/\.[mc]?[jt]sx?$/.test(entry.name) && readFileSync(full, 'utf-8').includes('serverIsland')) return true
+        else if (/\.[mc]?[jt]sx?$/.test(entry.name) && SERVER_ISLAND_IMPORT.test(readFileSync(full, 'utf-8'))) return true
       }
     }
   } catch {
     return true
+  }
+
+  return false
+}
+
+interface PackageJson {
+  dependencies?: Record<string, string>
+  devDependencies?: Record<string, string>
+  peerDependencies?: Record<string, string>
+  optionalDependencies?: Record<string, string>
+}
+
+function readPackageJson(dir: string): PackageJson | null {
+  try {
+    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8')) as PackageJson
+  } catch {
+    return null
+  }
+}
+
+function dependencyNames(pkg: PackageJson): string[] {
+  return [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.devDependencies ?? {}),
+    ...Object.keys(pkg.peerDependencies ?? {}),
+    ...Object.keys(pkg.optionalDependencies ?? {}),
+  ]
+}
+
+/** The installed directory of `name` as seen from `fromDir` (node resolution), or null. */
+function packageDir(name: string, fromDir: string): string | null {
+  let dir = fromDir
+  for (;;) {
+    const candidate = join(dir, 'node_modules', name)
+    try {
+      return realpathSync(candidate)
+    } catch {
+      // not installed here: try the parent
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+}
+
+/**
+ * Whether the build can contain a server island (`__ZERO_SERVER_ISLANDS__`;
+ * `false` compiles the server-island support out of zero's islands-only
+ * client). `true` when the app's `src/` imports `serverIsland`, or when any
+ * package in its dependency tree that depends on `@pyreon/server` or
+ * `@pyreon/zero` (the only way to declare one) does, in any of its files.
+ * Every doubt answers `true`. What this cannot see (a `serverIsland` reached
+ * through a dynamic `import()` of the provider) fails loudly instead: the
+ * server render throws when a marker is rendered in a build that compiled
+ * the support out (`server-island.ts`).
+ */
+export function mayDeclareServerIslands(root: string): boolean {
+  if (treeImportsServerIsland(join(root, 'src'))) return true
+  const rootPkg = readPackageJson(root)
+  if (!rootPkg) return false
+  const seen = new Set<string>()
+  const queue = dependencyNames(rootPkg).map((name) => ({ name, from: root }))
+  while (queue.length > 0) {
+    const { name, from } = queue.pop()!
+    if (SERVER_ISLAND_PROVIDERS.includes(name)) continue
+    const dir = packageDir(name, from)
+    if (dir === null || seen.has(dir)) continue
+    seen.add(dir)
+    const pkg = readPackageJson(dir)
+    if (!pkg) continue
+    const deps = dependencyNames(pkg)
+    if (!deps.some((d) => SERVER_ISLAND_PROVIDERS.includes(d))) continue
+    if (treeImportsServerIsland(dir)) return true
+    for (const dep of deps) queue.push({ name: dep, from: dir })
   }
 
   return false

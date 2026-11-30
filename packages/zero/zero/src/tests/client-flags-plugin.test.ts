@@ -225,12 +225,59 @@ describe('every page islands-only', () => {
     expect((await hook({ root: some }, { ...build, isSsrBuild: true }))?.build).toBeUndefined()
   })
 
-  it('mayDeclareServerIslands: true when app source mentions serverIsland, false otherwise, true on doubt', () => {
+  it('mayDeclareServerIslands: an import of serverIsland in the app source', () => {
     const none = project({ 'index.tsx': PAGE })
-    expect(mayDeclareServerIslands(join(none, 'src'))).toBe(false)
+    expect(mayDeclareServerIslands(none)).toBe(false)
     const some = project({ 'index.tsx': `import { serverIsland } from '@pyreon/zero'\n${PAGE}` })
-    expect(mayDeclareServerIslands(join(some, 'src'))).toBe(true)
-    expect(mayDeclareServerIslands(join(none, 'missing-src'))).toBe(false)
+    expect(mayDeclareServerIslands(some)).toBe(true)
+    // A mention that is not an import (a comment, a doc string) does not count.
+    const mention = project({ 'index.tsx': `// serverIsland() would go here\n${PAGE}` })
+    expect(mayDeclareServerIslands(mention)).toBe(false)
+  })
+
+  /** A project whose package.json depends on `deps`, each installed under node_modules. */
+  function withDeps(deps: Record<string, { pkg: object; files: Record<string, string> }>, rootDeps = Object.keys(deps)): string {
+    const root = project({ 'index.tsx': PAGE })
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: Object.fromEntries(rootDeps.map((d) => [d, '*'])) }))
+    for (const [name, { pkg, files }] of Object.entries(deps)) {
+      const dir = join(root, 'node_modules', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, ...pkg }))
+      for (const [rel, src] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, rel)), { recursive: true })
+        writeFileSync(join(dir, rel), src)
+      }
+    }
+    return root
+  }
+
+  it('a server island declared only inside a dependency keeps the support in the build', async () => {
+    // A component library: depends on @pyreon/server and ships a built file
+    // that imports serverIsland (the shape a bundled lib has).
+    const lib = {
+      pkg: { dependencies: { '@pyreon/server': '*' } },
+      files: { 'lib/index.js': 'import { serverIsland as e } from "@pyreon/server/client";\nexport const Cart = e(() => import("./cart.js"), { name: "Cart" });\n' },
+    }
+    const root = withDeps({ 'ui-lib': lib })
+    expect(mayDeclareServerIslands(root)).toBe(true)
+    // ...and the build's define says so (the value zero's client compiles against).
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    expect((await hook({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('true')
+    // Through a dependency of a dependency too.
+    const outer = { pkg: { dependencies: { '@pyreon/zero': '*', 'ui-lib': '*' } }, files: { 'index.js': 'export {}\n' } }
+    expect(mayDeclareServerIslands(withDeps({ 'design-system': outer, 'ui-lib': lib }, ['design-system']))).toBe(true)
+  })
+
+  it('a dependency that cannot declare a server island is not scanned, and none means false', async () => {
+    const plain = { pkg: { dependencies: { 'left-pad': '*' } }, files: { 'index.js': 'export const serverIsland = 1\n' } }
+    const quiet = { pkg: { dependencies: { '@pyreon/server': '*' } }, files: { 'index.js': 'export const x = 1 // serverIsland\n' } }
+    const root = withDeps({ plain, quiet })
+    expect(mayDeclareServerIslands(root)).toBe(false)
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    expect((await hook({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('false')
+    // zero({ serverIslands: true }) keeps it regardless.
+    const forced = clientFlagsPlugin({ serverIslands: true }, 'ssg').config as unknown as Hook
+    expect((await forced({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('true')
   })
 
   it('an app with app pages keeps the DOM runtime apart from the island hydration code', async () => {

@@ -384,6 +384,17 @@ export interface ZeroConfig {
   routeRules?: import('./route-modes').RouteRules
 
   /**
+   * Whether the islands-only client ships server-island support (the marker
+   * scan, the on-demand activator, the route base). Unset: zero decides from
+   * the build. It is kept when the app's source, or a dependency that depends
+   * on `@pyreon/server` / `@pyreon/zero`, imports `serverIsland`, and compiled
+   * out otherwise. If a server island is rendered anyway (declared in a way
+   * the scan cannot see), the server render fails with a `[Pyreon]` error
+   * naming this option. `true` always keeps it.
+   */
+  serverIslands?: boolean
+
+  /**
    * @internal Set by `zero()` after resolving `mode: 'auto'` — tells the
    * build plugins + mode table that per-route inference is active (the
    * table shows 'auto' as the app mode and per-route inferred values).

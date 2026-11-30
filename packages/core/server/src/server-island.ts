@@ -253,6 +253,14 @@ export function serverIsland<P extends Record<string, unknown> = Record<string, 
       (options.fallback ?? null) as never,
     )
     if (!isClient) {
+      // A zero build that found no `serverIsland` compiled the activator out
+      // of its islands-only client (`__ZERO_SERVER_ISLANDS__`): this marker
+      // would sit on its fallback forever. Fail the render, loudly.
+      if ((globalThis as Record<symbol, unknown>)[Symbol.for('pyreon.serverIslands.compiledOut')] === true) {
+        throw new Error(
+          `[Pyreon] serverIsland "${options.name}" rendered a marker, but this build compiled server-island support out of the client: zero found no import of \`serverIsland\` in the app's source or its dependencies, so the marker would never load its fragment. Set \`zero({ serverIslands: true })\` in vite.config.`,
+        )
+      }
       // Server render: sign the marker for this page (an async component —
       // `renderToString` / `renderToStream` await it). No mint → unsigned.
       const mint = useRequestLocals()[SERVER_ISLAND_MINT]
