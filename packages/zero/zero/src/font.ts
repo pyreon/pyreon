@@ -37,8 +37,26 @@ export interface FontConfig {
   display?: FontDisplay
   /** Preload critical fonts. Default: true */
   preload?: boolean
-  /** Self-host Google Fonts at build time. Shared 60s download deadline; warns and uses CDN on failure. Default: true */
+  /**
+   * Self-host Google Fonts at build time. The download is retried
+   * (`FONT_FETCH_ATTEMPTS` attempts with backoff) inside one shared 60s
+   * deadline; what happens when it still fails is `onFetchError`.
+   * Default: true
+   */
   selfHost?: boolean
+  /**
+   * What a build does when self-hosting Google Fonts fails after its retries.
+   *
+   * - `'fallback'` (default): warn and link the fonts.googleapis.com CDN
+   *   stylesheet instead. The build succeeds, but the site makes
+   *   cross-origin font requests and the swap can shift layout.
+   * - `'error'`: fail the build with a `[Pyreon]` error. Use it where the
+   *   output is measured or deployed (CI), so a network blip on the build
+   *   machine cannot ship a silently degraded site.
+   *
+   * Self-host only — no effect with `selfHost: false` or in dev.
+   */
+  onFetchError?: 'fallback' | 'error'
   /**
    * Restrict self-hosted Google Font subsets to this allowlist, e.g.
    * `['latin', 'latin-ext']`. Google's css2 API returns EVERY subset a
@@ -95,6 +113,55 @@ export interface FontConfig {
    * warning, never a build failure.
    */
   fallbackAdjust?: boolean | FallbackAdjustOptions
+}
+
+/** Download attempts for Google Fonts self-hosting (CSS + every font file). */
+const FONT_FETCH_ATTEMPTS = 3
+/** Wait before each retry, in ms (attempt 2, attempt 3). */
+const FONT_FETCH_BACKOFF_MS = [300, 900]
+
+function waitOrAbort(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason)
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * Run `attempt` up to `FONT_FETCH_ATTEMPTS` times. Each attempt gets its own
+ * signal (tied to `deadline`) and that signal is aborted when the attempt
+ * fails, so an unfinished error body never outlives it. The shared deadline
+ * is never retried: once it fires, the error is final.
+ */
+async function withFontFetchRetries<T>(
+  deadline: AbortSignal,
+  attempt: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  let lastError: unknown
+  for (let i = 0; i < FONT_FETCH_ATTEMPTS; i++) {
+    if (i > 0) await waitOrAbort(FONT_FETCH_BACKOFF_MS[i - 1] ?? 0, deadline)
+    const controller = new AbortController()
+    const signal = AbortSignal.any([deadline, controller.signal])
+    try {
+      return await attempt(signal)
+    } catch (err) {
+      lastError = err
+      controller.abort(err)
+      if (deadline.aborted) throw deadline.reason
+    }
+  }
+  throw lastError
 }
 
 /** Object form of {@link FontConfig.fallbackAdjust} — turns auto-fallback ON and adds wiring. */
@@ -297,6 +364,7 @@ export function googleFontsUrl(families: ResolvedFont[], display: FontDisplay = 
       }
 
       const values = f.weights.map((w) => (f.italic ? `0,${w};1,${w}` : String(w))).join(';')
+
       return `family=${name}:${axes}@${values}`
     })
     .join('&')
@@ -360,6 +428,7 @@ function preloadTags(fonts: LocalFont[]): string {
             : ext === 'ttf'
               ? 'font/ttf'
               : 'font/otf'
+
       return `<link rel="preload" href="${f.src}" as="font" type="${type}" crossorigin>`
     })
     .join('\n')
@@ -379,6 +448,7 @@ async function downloadGoogleFontsCSS(url: string, signal: AbortSignal): Promise
   if (!response.ok) {
     throw new Error(`[Pyreon] Failed to fetch Google Fonts CSS: ${response.status}`)
   }
+
   return response.text()
 }
 
@@ -389,6 +459,7 @@ async function downloadFontFile(url: string, signal: AbortSignal): Promise<Buffe
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error(`[Pyreon] Failed to download font: ${url}`)
   const arrayBuffer = await response.arrayBuffer()
+
   return Buffer.from(arrayBuffer)
 }
 
@@ -401,6 +472,7 @@ function extractFontUrls(css: string): string[] {
   for (const match of css.matchAll(regex)) {
     if (match[1]) urls.push(match[1])
   }
+
   return urls
 }
 
@@ -453,6 +525,7 @@ function splitSubsetBlocks(css: string): Array<{ subset: string; text: string }>
   for (const m of css.matchAll(labelRe)) {
     marks.push({ subset: m[1] ?? '', start: m.index ?? 0 })
   }
+
   return marks.map((mk, i) => ({
     subset: mk.subset,
     text: css.slice(mk.start, marks[i + 1]?.start ?? css.length),
@@ -510,6 +583,7 @@ export function pickPreloadHrefs(css: string, primarySubset: string, limit: numb
     out.push(href)
     if (out.length === limit) break
   }
+
   return out
 }
 
@@ -549,6 +623,7 @@ export function selfHostedFontName(url: string, content: Uint8Array): string {
   const dot = base.lastIndexOf('.')
   if (dot > 0 && FONT_EXTENSIONS.has(base.slice(dot + 1).toLowerCase())) return base
   const hash = createHash('sha256').update(content).digest('hex').slice(0, 16)
+
   return `${hash}.${sniffFontExtension(content)}`
 }
 
@@ -699,12 +774,8 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
         )
         const deadline = setTimeout(() => controller.abort(timeoutError), 60_000)
         try {
-          const result = await selfHostFonts(
-            cssUrl,
-            FONTS_SUB_DIR,
-            root,
-            controller.signal,
-            config.subsets,
+          const result = await withFontFetchRetries(controller.signal, (signal) =>
+            selfHostFonts(cssUrl, FONTS_SUB_DIR, root, signal, config.subsets),
           )
           selfHostedCSS = result.css
           selfHostedFontFiles = result.fontFiles
@@ -713,6 +784,16 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
           // An HTTP error can arrive before an unfinished error body. Abort
           // that body too, before clearing the deadline and using the CDN.
           controller.abort(cause)
+          const reason = cause instanceof Error ? cause.message : String(cause)
+          if (config.onFetchError === 'error') {
+            throw new Error(
+              `[Pyreon] fontPlugin: self-hosting Google Fonts failed after ${FONT_FETCH_ATTEMPTS} attempts (${reason}). ` +
+                "The build stops because `font.onFetchError` is 'error'. Check network access from the build machine " +
+                "(node_modules/.cache/zero-fonts caches prior downloads), or set `onFetchError: 'fallback'` to build " +
+                'with the fonts.googleapis.com CDN instead.',
+              { cause },
+            )
+          }
           // Self-hosting failed — fall back to the CDN link so the build
           // never breaks over a network blip. But say so LOUDLY: silently
           // regressing to two cross-origin connections + Google's
@@ -721,10 +802,11 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
           // cache all land here).
           // oxlint-disable-next-line no-console
           console.warn(
-            '[Pyreon] fontPlugin: self-hosting Google Fonts FAILED — falling back to the fonts.googleapis.com CDN <link>.\n' +
+            `[Pyreon] fontPlugin: self-hosting Google Fonts FAILED after ${FONT_FETCH_ATTEMPTS} attempts — falling back to the fonts.googleapis.com CDN <link>.\n` +
               '  The built site will make cross-origin font requests (slower first paint, IP shared with Google).\n' +
-              `  Cause: ${cause instanceof Error ? cause.message : String(cause)}\n` +
+              `  Cause: ${reason}\n` +
               '  Fix: check network access from the build machine (node_modules/.cache/zero-fonts caches prior downloads),\n' +
+              "  set `font: { onFetchError: 'error' }` to fail the build instead (recommended in CI),\n" +
               '  or set `font: { selfHost: false }` to make the CDN fallback explicit and silence this warning.',
           )
         } finally {
@@ -781,6 +863,7 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
       collectAutoFallbackTags(tags, autoFallbacks, applyToSelector)
 
       if (tags.length === 0) return html
+
       return html.replace('</head>', `${tags.join('\n')}\n</head>`)
     },
   }
@@ -864,5 +947,6 @@ export function fontVariables(families: Record<string, string>): string {
   const vars = Object.entries(families)
     .map(([key, value]) => `  --font-${key}: ${value};`)
     .join('\n')
+
   return `:root {\n${vars}\n}`
 }
