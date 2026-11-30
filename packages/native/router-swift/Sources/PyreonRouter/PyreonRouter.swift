@@ -329,7 +329,8 @@ public final class PyreonRouter {
     /// A stack write from SwiftUI (pop by gesture / back button).
     private func applyStackWrite(_ next: [String]) {
         guard next != path else { return }
-        if next.count < path.count, Array(path.prefix(next.count)) == next {
+        // `path` holds bare routes; a write may carry tails (`/search?q=1`), so compare routes.
+        if next.count < path.count, Array(path.prefix(next.count)) == next.map({ Self.splitEntry($0).route }) {
             // A pop: keep the popped entries (with their query) for
             // `forward()`, top first, as `back()` does.
             for k in stride(from: path.count - 1, through: next.count, by: -1) {
