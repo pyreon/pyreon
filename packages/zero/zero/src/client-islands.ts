@@ -47,7 +47,10 @@ export function startIslands(
       (m) => m.startServerIslands(),
       (err: unknown) => {
         // oxlint-disable-next-line no-console
-        console.error('[Pyreon] Could not load the server-islands runtime for this page:', err)
+        console.error(
+          process.env.NODE_ENV !== 'production' ? '[Pyreon] Could not load the server-islands runtime for this page:' : '[Pyreon]',
+          err,
+        )
       },
     )
   }

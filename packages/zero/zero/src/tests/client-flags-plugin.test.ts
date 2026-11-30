@@ -183,7 +183,7 @@ describe('mayDeclareIslandsOnly', () => {
  */
 describe('every page islands-only', () => {
   type Hook = (c: object, e: { command: string; mode: string; isSsrBuild?: boolean }) => Promise<
-    { define?: Record<string, string>; build?: { rolldownOptions?: { output?: { codeSplitting?: { groups?: { name: string; test: RegExp; priority: number; includeDependenciesRecursively?: boolean }[] } } } } } | undefined
+    { define?: Record<string, string>; build?: { rolldownOptions?: { output?: { codeSplitting?: { groups?: { name: string; test: RegExp | ((id: string) => boolean); priority: number; includeDependenciesRecursively?: boolean }[] } } } } } | undefined
   >
   const build = { command: 'build', mode: 'production' }
   const LAYOUT = 'export function layout() { return null }\n'
@@ -219,10 +219,39 @@ describe('every page islands-only', () => {
       '/app/node_modules/@pyreon/server/lib/client.js',
       '/repo/packages/zero/zero/src/client-islands.ts',
       '/app/node_modules/@pyreon/zero/lib/_chunks/client-islands-Ab1_c.js',
-    ]) expect(group?.test.test(id), id).toBe(true)
-    expect(group?.test.test('/repo/packages/zero/zero/src/client.ts')).toBe(false)
+    ]) expect((group?.test as RegExp).test(id), id).toBe(true)
+    expect((group?.test as RegExp).test('/repo/packages/zero/zero/src/client.ts')).toBe(false)
     expect((await hook({ root: none }, build))?.build).toBeUndefined()
     expect((await hook({ root: some }, { ...build, isSsrBuild: true }))?.build).toBeUndefined()
+  })
+
+  it('keeps the framework runtime out of the entry: one shared runtime chunk the entry and the islands import', async () => {
+    const some = project({ 'index.tsx': PAGE, 'docs.tsx': `${PAGE}export const hydrate = 'islands'\n` })
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    const groups = (await hook({ root: some }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
+    const runtime = groups.find((g) => g.name === 'islands-runtime')!
+    const entry = groups.find((g) => g.name === 'entry-deps')!
+    const matches = (g: typeof runtime, id: string) => (typeof g.test === 'function' ? g.test(id) : g.test.test(id))
+    // The signal module is the runtime's, source or lib chunk.
+    for (const id of [
+      '/repo/packages/core/reactivity/src/signal.ts',
+      '/app/node_modules/@pyreon/reactivity/lib/_chunks/signal-HShCVx2e.js',
+    ]) expect(matches(runtime, id), id).toBe(true)
+    // The entry group takes the entry's own code and leaves every framework
+    // runtime module to the runtime group (it would otherwise copy the
+    // signal core the entry shares with the islands into the entry).
+    for (const id of [
+      '/repo/packages/core/reactivity/src/signal.ts',
+      '/repo/packages/core/reactivity/src/batch.ts',
+      '/repo/packages/core/core/src/h.ts',
+      '/repo/packages/core/runtime-dom/src/mount.ts',
+      '/repo/packages/core/server/src/client.ts',
+      '/app/node_modules/@pyreon/reactivity/lib/index.js',
+    ]) expect(matches(entry, id), id).toBe(false)
+    for (const id of ['/app/src/entry-client.ts', '/repo/packages/zero/zero/src/client-marker.ts', '\0vite/preload-helper.js'])
+      expect(matches(entry, id), id).toBe(true)
+    expect(entry.priority).toBeGreaterThan(runtime.priority)
+    expect(entry.includeDependenciesRecursively).toBe(false)
   })
 
   it('puts the server-island marker code in a group of its own, above the runtime', async () => {
@@ -240,13 +269,13 @@ describe('every page islands-only', () => {
       '/app/node_modules/@pyreon/server/lib/_chunks/server-island-Dc_g-L3.js',
       '/repo/packages/zero/zero/src/client-server-islands.ts',
       '/app/node_modules/@pyreon/zero/lib/_chunks/client-server-islands-BCLf9JJ3.js',
-    ]) expect(si?.test?.test(id), id).toBe(true)
+    ]) expect((si?.test as RegExp).test(id), id).toBe(true)
     for (const id of [
       '/repo/packages/core/server/src/server-island-render.ts',
       '/repo/packages/core/server/src/fragment-base.ts',
       '/repo/packages/core/server/src/client.ts',
       '/app/node_modules/@pyreon/server/lib/client.js',
       '/repo/packages/zero/zero/src/client-islands.ts',
-    ]) expect(si?.test?.test(id), id).toBe(false)
+    ]) expect((si?.test as RegExp).test(id), id).toBe(false)
   })
 })

@@ -22,13 +22,20 @@ export const MODE_ATTRIBUTE = 'data-theme'
 
 /**
  * Inline, blocking, dependency-free. Kept in sync with `resolveInitialMode`
- * below (the unit test runs both on the same inputs).
+ * below (the unit test runs both on the same inputs). Built by a call marked
+ * pure: as a bare template literal its `JSON.stringify` calls stayed in every
+ * page's entry chunk although only the tests and `index.html` use the string.
  */
-export const PRE_PAINT_SCRIPT =
-  `(function(){var d=document.documentElement,m;try{var s=localStorage.getItem(${JSON.stringify(STORAGE_KEY)});` +
-  `if(s!=="light"&&s!=="dark"){var l=localStorage.getItem(${JSON.stringify(LEGACY_STORAGE_KEY)});s=l==="light"||l==="dark"?l:null}` +
-  `m=s||(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark")}catch(e){m="dark"}` +
-  `d.setAttribute(${JSON.stringify(MODE_ATTRIBUTE)},m);d.style.colorScheme=m})()`
+export const PRE_PAINT_SCRIPT = /* @__PURE__ */ prePaintScript()
+
+function prePaintScript(): string {
+  return (
+    `(function(){var d=document.documentElement,m;try{var s=localStorage.getItem(${JSON.stringify(STORAGE_KEY)});` +
+    `if(s!=="light"&&s!=="dark"){var l=localStorage.getItem(${JSON.stringify(LEGACY_STORAGE_KEY)});s=l==="light"||l==="dark"?l:null}` +
+    `m=s||(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark")}catch(e){m="dark"}` +
+    `d.setAttribute(${JSON.stringify(MODE_ATTRIBUTE)},m);d.style.colorScheme=m})()`
+  )
+}
 
 /** The same decision as `PRE_PAINT_SCRIPT`, as a pure function. */
 export function resolveInitialMode(input: {

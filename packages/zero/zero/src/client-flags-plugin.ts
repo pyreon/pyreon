@@ -40,16 +40,39 @@ const SERVER_CLIENT_DIR = /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src|lib)[\\/]
  */
 const ZERO_ISLANDS_FILE = /[\\/]client-islands(?:-[\w-]+)?\.[cm]?[jt]s$/
 
-/** Either of the two, each kept whole inside its own group. */
-const ISLANDS_RUNTIME_MODULE = new RegExp(`(?:${SERVER_CLIENT_DIR.source})|(?:${ZERO_ISLANDS_FILE.source})`)
+/**
+ * `@pyreon/reactivity`'s signal module (its source, or its `signal-<hash>.js`
+ * lib chunk). Not a dependency of the runtime itself, so the runtime group
+ * does not take it along; but nearly every island reads signals, and so does
+ * an entry with any shared state (pyreon.dev's colour mode). Left out, it
+ * landed in the entry or in a chunk of its own, and every island chunk
+ * imported the reactive core from two places (measured on pyreon.dev:
+ * about 450 B gzip per page against keeping it in the runtime).
+ */
+const SIGNAL_MODULE = /[\\/](?:core|@pyreon)[\\/]reactivity[\\/](?:src[\\/]signal\.[cm]?[jt]s|lib[\\/]_chunks[\\/]signal-[\w-]+\.js)$/
+
+/**
+ * The framework's browser runtime: `@pyreon/reactivity`, `@pyreon/core`,
+ * `@pyreon/runtime-dom` and `@pyreon/server`, source or lib. `entry-deps`
+ * leaves these to the runtime group, which takes what it needs as
+ * dependencies, so code the entry and the islands share is never copied into
+ * the entry.
+ */
+const FRAMEWORK_RUNTIME = /[\\/](?:core|@pyreon)[\\/](?:reactivity|core|runtime-dom|server)[\\/](?:src|lib)[\\/]/
+
+/** The islands runtime: each expression kept whole inside its own group. */
+const ISLANDS_RUNTIME_MODULE = new RegExp(`(?:${SERVER_CLIENT_DIR.source})|(?:${ZERO_ISLANDS_FILE.source})|(?:${SIGNAL_MODULE.source})`)
 
 /**
  * The server-island marker code: `@pyreon/server`'s `server-island.ts` (or
  * its `_chunks/server-island-<hash>.js` lib chunk, which `@pyreon/server`
- * builds as a file of its own) and zero's `client-server-islands`.
+ * builds as a file of its own), the name and path validators only it uses in
+ * the browser (`island-name.ts`, `route-path.ts`; the runtime group otherwise
+ * took them in through `@pyreon/server/client`'s re-exports), and zero's
+ * `client-server-islands`.
  */
 const SERVER_ISLAND_MODULE =
-  /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src[\\/]server-island\.[cm]?[jt]s|lib[\\/]_chunks[\\/]server-island-[\w-]+\.js)$|[\\/]client-server-islands(?:-[\w-]+)?\.[cm]?[jt]s$/
+  /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src[\\/](?:server-island|island-name|route-path)\.[cm]?[jt]s|lib[\\/]_chunks[\\/](?:server-island|route-path)-[\w-]+\.js)$|[\\/]client-server-islands(?:-[\w-]+)?\.[cm]?[jt]s$/
 
 export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plugin {
   return {
@@ -192,7 +215,7 @@ export async function allPagesIslandsOnly(
 interface ChunkGroup {
   name: string
   priority: number
-  test?: RegExp
+  test?: RegExp | ((id: string) => boolean)
   tags?: '$initial'[]
   includeDependenciesRecursively?: boolean
 }
@@ -203,22 +226,32 @@ export function islandsRuntimeChunk(): { rolldownOptions: { output: { codeSplitt
       output: {
         codeSplitting: {
           groups: [
-            // What the entry itself needs stays out of the islands chunk, so a
-            // page with no island still loads only the entry.
-            { name: 'entry-deps', tags: ['$initial'], priority: 2 },
             // The server-island marker code loads only on a page with a server
             // island (`client-islands.ts` imports it on demand). Without its
             // own group, the runtime group below pulled it in as a dependency
             // of `@pyreon/server/client` (a group takes its modules'
             // dependencies along), so every islands-only page downloaded it:
-            // about 1 KB gzip on pyreon.dev, which has no server island. Its
+            // about 600 B gzip on pyreon.dev, which has no server island. Its
             // own dependencies (the codec, the base) stay with the runtime.
-            { name: 'server-island', priority: 3, test: SERVER_ISLAND_MODULE, includeDependenciesRecursively: false },
+            { name: 'server-island', priority: 4, test: SERVER_ISLAND_MODULE, includeDependenciesRecursively: false },
+            // What the entry needs and the framework runtime does not (the
+            // client dispatch, the islands registry, Vite's preload helper,
+            // the app's own entry code) stays in the entry, so a page with no
+            // island loads only the entry when the entry imports nothing
+            // reactive (zero's own client code does not: `client-lazy.ts`,
+            // `client-marker.ts`).
+            { name: 'entry-deps', tags: ['$initial'], priority: 3, includeDependenciesRecursively: false, test: (id: string) => !FRAMEWORK_RUNTIME.test(id) },
             {
+              // `@pyreon/server/client`, zero's own `client-islands` (its
+              // source, or its lib chunk) so it is not a request of its own,
+              // the signal module, and everything they import (the reactive
+              // core, the DOM runtime): ONE chunk, cached across pages, that
+              // the entry and every island import the shared code from. A
+              // framework module the entry needs too (an app's own signals) is
+              // not copied into the entry: the entry imports it from here, as
+              // the islands do.
               name: 'islands-runtime',
-              priority: 1,
-              // `@pyreon/server/client`, and zero's own `client-islands` (its
-              // source, or its lib chunk) so it is not a request of its own.
+              priority: 2,
               test: ISLANDS_RUNTIME_MODULE,
             },
           ],

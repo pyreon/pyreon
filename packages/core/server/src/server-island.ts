@@ -298,7 +298,16 @@ export function activateServerIslandElement(el: HTMLElement, base?: string): voi
   el.setAttribute('data-pyreon-si', '1')
   const name = el.getAttribute('data-name')
   if (!name) return
-  const fragmentBase = trustedBase(base ?? configuredServerIslandBase())
+  // A configured base that is not a root-relative path is ignored (the
+  // setter stores it unvalidated, see fragment-base.ts); an explicit `base`
+  // that is not one is refused.
+  const configured = configuredServerIslandBase()
+  const configuredOk = trustedBase(configured) !== null
+  if (!configuredOk && base === undefined && process.env.NODE_ENV !== 'production') {
+    // oxlint-disable-next-line no-console
+    console.warn(`[Pyreon] setServerIslandBase: "${configured}" is not a root-relative path such as "/sub/"; ignored.`)
+  }
+  const fragmentBase = trustedBase(base ?? (configuredOk ? configured : ''))
   if (fragmentBase === null || !isIslandName(name)) {
     el.setAttribute('data-island-error', 'fragment-refused')
     if (process.env.NODE_ENV !== 'production') {
