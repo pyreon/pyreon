@@ -2332,13 +2332,13 @@
       "warnings": 0
     },
     "golden-fixture:feature-09.tsx|swift": {
-      "sha": "bcc46c76708862c26e661dfd8a835024a3bbc57882f1eadd845e7225995560eb",
-      "bytes": 4821,
+      "sha": "4cf26d4f0aa1f4d4a4d5cd4b26702a6685da44c841265611078cad3cc6cd3263",
+      "bytes": 4825,
       "warnings": 0
     },
     "golden-fixture:feature-09.tsx|kotlin": {
-      "sha": "1d86ed729cc2cb3e5b8baafafbbdf7fc928ce292f979c23ce4d6d6247487c28a",
-      "bytes": 4948,
+      "sha": "ddfa45cf778a00513fcf85a60265b7b9b5791b716d7ea86fe5e790c3249803a4",
+      "bytes": 4952,
       "warnings": 0
     },
     "golden-fixture:flow-01.tsx|swift": {
@@ -7522,13 +7522,13 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "178212ba77de29070c3dd596e1af445719d279e98526d88a66c2d1b482d0c74e",
-      "bytes": 182400,
+      "sha": "54b2d4a93ffdab18a9f59275f65f987142f4cbd953172994a8b8521ac3e71aab",
+      "bytes": 182594,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
-      "sha": "e9cea638fe976e527bab47ea5a595ce41311368ea99a1bcaf316e3877622a5d7",
-      "bytes": 184256,
+      "sha": "4e928583e8819c2f29c75d313d1590847983f198545c271d83ba51ff24a2d2df",
+      "bytes": 184458,
       "warnings": 2
     },
     "example:native-todomvc/TodoApp.tsx|swift": {
