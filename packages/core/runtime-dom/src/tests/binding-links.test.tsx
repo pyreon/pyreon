@@ -16,10 +16,10 @@ import { transformJSX, transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import { jsx, jsxs } from '@pyreon/core/jsx-runtime'
 import * as reactivity from '@pyreon/reactivity'
-import { __resetReactiveDevtoolsForTesting } from '@pyreon/reactivity/internal'
+import { __resetReactiveDevtoolsForTesting, _rdCloseBindingFrame } from '@pyreon/reactivity/internal'
 import { transformSync } from 'esbuild'
 import { query } from '@pyreon/test-utils'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as runtimeDom from '../index'
 import { _bindDirect, _bindText, _setChild, _setChildAt, _tpl } from '../template'
 
@@ -222,5 +222,112 @@ function List() {
       const span = query(li, 'span')
       expect(runtimeDom.nodesForElement(span).map((b) => [b.name, b.binding])).toEqual([['selected', 'text']])
     }
+  })
+
+  // Review of #4898: a structural binding (`<For>`, `<Show>`) keeps its label
+  // frame open while its subtree mounts. Only the frame owner's own writes are
+  // its writes; the subtree's static ones must not be linked to it.
+  const STRUCTURAL = `
+const open = signal(true, { name: 'open' })
+const rows = signal([{ id: 1 }, { id: 2 }], { name: 'rows' })
+const cfg = { x: 'cx' }
+function Wrap(props) {
+  return <section>{props.content}</section>
+}
+function Structural() {
+  return (
+    <main>
+      <table><tbody><For each={rows} by={(r) => r.id}>{(r) => <tr data-id={r.id}><td>x</td></tr>}</For></tbody></table>
+      <Show when={() => open()}><em data-x={cfg.x}>e</em></Show>
+      {() => (open() ? <ol><li data-k={cfg.x}>k</li></ol> : null)}
+      <Wrap content={<ul><li data-w={cfg.x}>w</li></ul>} />
+    </main>
+  )
+}
+`
+
+  it('a static attribute inside <For> / <Show> is not linked to the structural binding', () => {
+    const out = backend(STRUCTURAL, 'links.tsx').code
+    expect(out).toContain('_setAttr(__root, "data-id", r.id)')
+    expect(out).toContain('_setAttr(__root, "data-x", cfg.x)')
+    const mod = compile(backend, STRUCTURAL, 'Structural')
+    dispose = runtimeDom.mount(core.h(mod.Structural as core.ComponentFn, null), container)
+    const trs = [...container.querySelectorAll('tr')]
+    expect(trs.map((tr) => tr.getAttribute('data-id'))).toEqual(['1', '2'])
+    for (const tr of trs) expect(runtimeDom.nodesForElement(tr)).toEqual([])
+    expect(runtimeDom.nodesForElement(query(container, 'em'))).toEqual([])
+    // An accessor child mounts its subtree inside its own first run (a tracked
+    // frame); the subtree's static attribute is not that binding's write.
+    expect(query(container, 'li').getAttribute('data-k')).toBe('cx')
+    expect(runtimeDom.nodesForElement(query(container, 'li'))).toEqual([])
+    // A text slot handed a VNode (`{props.content}`) mounts it inside the
+    // binding's first run: still not that binding's write.
+    expect(query(container, 'li[data-w]').textContent).toBe('w')
+    expect(runtimeDom.nodesForElement(query(container, 'li[data-w]'))).toEqual([])
+  })
+
+  it('an accessor read inside a class object (`{ on: isOn }`) lands on that element in a combined `_bind`', () => {
+    const source = `
+const on = signal(false, { name: 'on' })
+const big = signal(true, { name: 'big' })
+const tip = signal('t', { name: 'tip' })
+const isOn = () => on()
+function Klass() {
+  return (
+    <div>
+      <p class={{ on: isOn, big: big() }}>p</p>
+      <span title={tip() + '!'}>s</span>
+    </div>
+  )
+}
+`
+    expect(backend(source, 'links.tsx').code).toMatch(/_bind\(\(\) => \{ _setClass\(__e0, [^}]*\}\); _setAttr\(__e1, "title"/)
+    const mod = compile(backend, source, 'Klass')
+    dispose = runtimeDom.mount(core.h(mod.Klass as core.ComponentFn, null), container)
+    expect(links('p')).toEqual([
+      ['big', 'class', null],
+      ['on', 'class', null],
+    ])
+    expect(links('span')).toEqual([['tip', 'attr', 'title']])
+  })
+})
+
+describe('nodesForElement — only the binding’s own writes are linked', () => {
+  beforeEach(() => __resetReactiveDevtoolsForTesting())
+  afterEach(() => __resetReactiveDevtoolsForTesting())
+
+  it('a write made untracked inside a binding’s first run (a subtree it mounts) is not linked to it', () => {
+    // The structural shape: a binding mounts a subtree inside its first run,
+    // untracked; the subtree's static `_setAttr` is not the binding's write.
+    const shown = reactivity.signal('a', { name: 'shown' })
+    const host = document.createElement('div')
+    const mounted = document.createElement('span')
+    const dispose = reactivity.renderEffect(() => {
+      runtimeDom._setAttr(host, 'title', shown())
+      reactivity.runUntracked(() => runtimeDom._setAttr(mounted, 'data-id', '1'))
+    })
+    expect(runtimeDom.nodesForElement(host).map((b) => b.name)).toEqual(['shown'])
+    expect(runtimeDom.nodesForElement(mounted)).toEqual([])
+    dispose()
+  })
+
+  it('a first run that throws closes its frame: a later stray close is reported, not absorbed', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const boom = reactivity.signal(0, { name: 'boom' })
+    expect(() =>
+      reactivity.renderEffect(() => {
+        boom()
+        throw new Error('first run failed')
+      }),
+    ).toThrow('first run failed')
+    expect(() =>
+      runtimeDom._bindDirect(boom as never, () => {
+        throw new Error('updater failed')
+      }),
+    ).toThrow('updater failed')
+    // Both frames were closed, so nothing is left open to close.
+    _rdCloseBindingFrame()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('binding frame closed without an open'))
+    warn.mockRestore()
   })
 })

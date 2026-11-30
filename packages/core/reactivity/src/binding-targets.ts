@@ -33,8 +33,6 @@
 import type { ReactiveBindingKind } from './reactive-devtools'
 
 interface TargetLink {
-  /** The binding's graph id. */
-  b: number
   /** The source ids this node's write read, or `null` to read the binding's upstream edges. */
   s: number[] | null
   /** What this node's write was, when the binding wrote several nodes (else the binding's own label). */
@@ -57,7 +55,18 @@ export interface TargetBinding {
   key?: string
 }
 
-const _targetBindings = /* @__PURE__ */ new WeakMap<object, TargetLink[]>()
+/**
+ * One node's links, keyed by binding id (insertion order = creation order), so
+ * linking is O(1) however many bindings label one shared parent. Dead links are
+ * swept when the map has doubled since the last sweep: amortised O(1) per link.
+ */
+interface NodeLinks {
+  m: Map<number, TargetLink>
+  /** Size after the last sweep; the next sweep runs at twice this (at least 8). */
+  swept: number
+}
+
+const _targetBindings = /* @__PURE__ */ new WeakMap<object, NodeLinks>()
 let _isLive: (id: number) => boolean = () => true
 
 /** @internal — install the graph liveness check. Called once by `reactive-devtools.ts` in dev. */
@@ -65,10 +74,9 @@ export function _rdSetLiveCheck(isLive: (id: number) => boolean): void {
   _isLive = isLive
 }
 
-function compactLinks(links: TargetLink[]): void {
-  let live = 0
-  for (const l of links) if (_isLive(l.b)) links[live++] = l
-  links.length = live
+function compactLinks(links: NodeLinks): void {
+  for (const id of links.m.keys()) if (!_isLive(id)) links.m.delete(id)
+  links.swept = links.m.size
 }
 
 /** Link `target` to the binding `id` (idempotent per binding). */
@@ -79,17 +87,16 @@ export function linkTarget(
   kind?: ReactiveBindingKind,
   key?: string,
 ): void {
-  const link: TargetLink = { b: id, s: sources, k: kind, y: key }
-  const links = _targetBindings.get(target)
+  let links = _targetBindings.get(target)
   if (links === undefined) {
-    _targetBindings.set(target, [link])
-    return
+    links = { m: new Map(), swept: 0 }
+    _targetBindings.set(target, links)
   }
-  for (const l of links) if (l.b === id) return
+  if (links.m.has(id)) return
   // Bounded: an element that keeps getting new bindings (a remounted spread,
   // a re-keyed child) drops the links of bindings that are gone before growing.
-  if (links.length >= 8) compactLinks(links)
-  links.push(link)
+  if (links.m.size >= Math.max(8, links.swept * 2)) compactLinks(links)
+  links.m.set(id, { s: sources, k: kind, y: key })
 }
 
 /**
@@ -104,13 +111,15 @@ export function _rdTargetBindings(target: object): TargetBinding[] {
     if (links === undefined) return []
     compactLinks(links)
 
-    return links.map((l) => {
-      const out: TargetBinding = { binding: l.b, sources: l.s === null ? null : l.s.slice() }
-      if (l.k !== undefined) out.kind = l.k
-      if (l.y !== undefined) out.key = l.y
+    const out: TargetBinding[] = []
+    for (const [id, l] of links.m) {
+      const b: TargetBinding = { binding: id, sources: l.s === null ? null : l.s.slice() }
+      if (l.k !== undefined) b.kind = l.k
+      if (l.y !== undefined) b.key = l.y
+      out.push(b)
+    }
 
-      return out
-    })
+    return out
   }
 
   return []
@@ -191,10 +200,21 @@ function mergeInto(prev: number[], seg: number[]): void {
   for (const id of seg) if (!prev.includes(id)) prev.push(id)
 }
 
-/** Record that the innermost open frame wrote `el`. No-op outside a frame. */
+/**
+ * Record that the innermost open frame wrote `el`. No-op outside a frame.
+ *
+ * A tracked frame records only writes its OWN run makes (`_trackFrame.e` is
+ * the owner). A structural binding (`mountReactive`, `mountFor`) keeps its frame
+ * open while the subtree it renders mounts, untracked: the subtree's static
+ * writes (`_setAttr(el, "data-id", row.id)`) and other bindings' re-runs are
+ * not this binding's writes, so they are skipped. An untracked frame
+ * (`_bindDirect`, a selector updater) is a leaf: its first run is one updater
+ * call, so every write in it is its own.
+ */
 export function noteWrite(el: object, kind: ReactiveBindingKind, key: string | undefined): void {
   const frame = _frames[_frames.length - 1]
   if (frame === undefined) return
+  if (frame.owner !== null && _trackFrame?.e !== frame.owner) return
   let w = frame.w
   if (w === null) w = frame.w = { els: [], segs: [], kinds: [], keys: [], cut: 0 }
   const seg = readsSinceLastWrite(w, frame.owner)

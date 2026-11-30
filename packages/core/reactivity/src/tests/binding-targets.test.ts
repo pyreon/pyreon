@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   _rdSetLiveCheck,
+  linkTarget,
   _rdTargetBindings,
   closeWrites,
   dropLast,
@@ -89,5 +90,23 @@ describe('binding-targets — frame stack', () => {
     expect(ids(el)).toEqual([4])
     live = false
     expect(ids(el)).toEqual([])
+  })
+
+  it('links many live bindings on one shared parent in linear work', () => {
+    // A list parent labelled by every row's binding: linking stays O(1)
+    // amortised (keyed by binding id, dead links swept only when the record
+    // has doubled), counted in liveness checks rather than wall-clock time.
+    let checks = 0
+    _rdSetLiveCheck(() => {
+      checks++
+      return true
+    })
+    const parent = {}
+    const n = 5000
+    for (let id = 1; id <= n; id++) linkTarget(parent, id, null)
+    linkTarget(parent, 1, null) // a repeat link is a no-op
+    expect(checks).toBeLessThan(2 * n)
+    expect(ids(parent)).toHaveLength(n)
+    expect(ids(parent).slice(0, 3)).toEqual([1, 2, 3])
   })
 })

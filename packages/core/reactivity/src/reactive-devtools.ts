@@ -40,10 +40,11 @@ export type ReactiveNodeKind = 'signal' | 'derived' | 'effect'
  *   - `prop`  — a DOM property (`value`, `checked`, `innerHTML`, …)
  *   - `child` — a reactive child subtree (`<Show>`, an accessor child, a slot)
  *   - `list`  — a keyed or unkeyed list (`<For>`, a reactive array child)
- *   - `dom`   — a binding whose write the runtime cannot see: a compiled
- *     updater that assigns the DOM directly (`t.data = v.toFixed(2)`)
- *     instead of calling a setter. It is a binding;
- *     only what it writes is unknown, so it has no `target` / `key`.
+ *   - `dom`   — a binding whose write the runtime cannot see: one that
+ *     assigns the DOM itself instead of calling a setter (a hand-written
+ *     `renderEffect(() => { el.textContent = … })`; compiled updaters always go
+ *     through a setter). It is a binding; only what it writes is unknown, so it
+ *     has no `target` / `key`.
  */
 export type ReactiveBindingKind =
   | 'text'

@@ -256,6 +256,7 @@ export function bindSpread(el: Element, getProps: () => Props, deferRef?: 1): De
     wire()
     return NOOP_CLEANUP
   }
+
   return d
 }
 
@@ -703,6 +704,10 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
 export function applyClassProp(el: Element, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'class')
   const resolved = (typeof value === 'string' ? value : cx(value as ClassValue)) || ''
+  // Dev: `cx` calls accessor values (`{ on: isOn }`); report the write again
+  // after those reads so they are attributed to this element (#4446). Every
+  // setter that reads (an accessor value, a `cx` entry) re-notes after it.
+  if (process.env.NODE_ENV !== 'production' && typeof value !== 'string') _rdNoteTarget(el, 'class')
   // Skip-if-equal: reactive class effects re-run with unchanged output, and
   // hydration-adoption's initial run writes the value the SSR attr already
   // holds — a getAttribute compare is far cheaper than a setAttribute
