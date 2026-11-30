@@ -6,6 +6,7 @@ import { startClientLazy } from '../../../../client-lazy'
 import { visits } from './shared-state'
 
 visits.set(visits() + 1)
+
 startClientLazy({
   routes: () => import('virtual:zero/routes'),
   islands,
