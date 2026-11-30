@@ -27,7 +27,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
-import type { BuildOptions, Plugin, PluginOption } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
 import { innerPyreonOptions } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
@@ -204,6 +204,19 @@ export interface BuildSsrBundleOptions {
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
   /**
+   * The OUTER build's resolved `build.cssTarget` and `build.cssMinify`, and
+   * the user's raw `css` option. A stylesheet imported with `?url` is emitted
+   * by BOTH builds and its URL is baked into the server-rendered HTML, so the
+   * two builds must produce byte-identical CSS or the hashes differ and the
+   * page links a file that was never written (the docs site's every page lost
+   * its stylesheet). The inner build's `target: 'esnext'` would otherwise
+   * become its `cssTarget` (no lowering of nesting, `oklch()`, …), and
+   * `configFile: false` drops the user's `css` block.
+   */
+  cssTarget?: BuildOptions['cssTarget']
+  cssMinify?: BuildOptions['cssMinify']
+  css?: UserConfig['css']
+  /**
    * The OUTER build's plugins, from which the USER plugins are forwarded into
    * the inner SSR sub-build so non-zero plugins (`@pyreon/zero-content`'s
    * `content()`, custom Vite plugins, etc.) can still resolve their virtual
@@ -251,8 +264,8 @@ export interface BuildSsrBundleOptions {
  * config can be asserted without spawning a real Vite build. `target: 'esnext'`
  * and the `format: 'es'` / `external: [/^node:/]` rollup output are
  * deliberately SSR-runtime-fixed (NOT inherited from the user), whereas the
- * asset-emission settings (`assetsInlineLimit`, `assetsDir`) ARE inherited so
- * the rendered HTML's asset URLs match the client.
+ * asset-emission settings (`assetsInlineLimit`, `assetsDir`, `cssTarget`,
+ * `cssMinify`) ARE inherited so the rendered HTML's asset URLs match the client.
  *
  * `external: [/^node:/]` keeps Node builtins unbundled. The SSR handler depends
  * on them (`node:async_hooks` for `runWithRequestContext`, `node:fs` for the
@@ -287,6 +300,8 @@ export function buildInnerBuildOptions(options: BuildSsrBundleOptions): BuildOpt
   }
   if (options.assetsInlineLimit !== undefined) build.assetsInlineLimit = options.assetsInlineLimit
   if (options.assetsDir !== undefined) build.assetsDir = options.assetsDir
+  if (options.cssTarget !== undefined) build.cssTarget = options.cssTarget
+  if (options.cssMinify !== undefined) build.cssMinify = options.cssMinify
 
   return build
 }
@@ -555,6 +570,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // `base` / `assetsInlineLimit` / `assetsDir` are threaded above, each
       // with the bug that motivated it.
       resolve: { conditions: ['bun'] },
+      ...(options.css !== undefined ? { css: options.css } : {}),
       // Vite leaves `process.env.NODE_ENV` as a RUNTIME read in SSR builds,
       // and the scaffolded Dockerfiles / wrangler config never set it — so
       // the deployed server ran in development mode: dev-only diagnostics

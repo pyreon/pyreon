@@ -52,10 +52,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function resolveOuter(plugins: PluginOption[]): Promise<readonly Plugin[]> {
+async function resolveOuter(
+  plugins: PluginOption[],
+  extra: InlineConfig = {},
+): Promise<readonly Plugin[]> {
   const { resolveConfig } = await import('vite')
   const resolved = await resolveConfig(
-    { root, configFile: false, logLevel: 'silent', plugins },
+    { ...extra, root, configFile: false, logLevel: 'silent', plugins },
     'build',
     'production',
   )
@@ -140,13 +143,17 @@ describe('the shipped SSR / SSG plugins hand the funnel the right lists (#4892)'
     writeFileSync(join(root, 'src', 'entry-server.ts'), 'export default {}\n')
   }
 
-  async function driveCloseBundle(plugin: Plugin, probe: Plugin): Promise<readonly Plugin[]> {
+  async function driveCloseBundle(
+    plugin: Plugin,
+    probe: Plugin,
+    extra: InlineConfig = {},
+  ): Promise<readonly Plugin[]> {
     scaffold()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
     // Vite runs the plugin's real `config` + `configResolved` hooks here.
-    const outer = await resolveOuter([plugin, probe])
+    const outer = await resolveOuter([plugin, probe], extra)
     const closeBundle = plugin.closeBundle as unknown as () => Promise<void>
     // Past the stubbed sub-build there is no server bundle to stage or
     // render, so the post-step may throw; the captured config is what counts.
@@ -171,5 +178,39 @@ describe('the shipped SSR / SSG plugins hand the funnel the right lists (#4892)'
     const config = captured[0]
     expect(config, 'the SSG post-step never reached the sub-build').toBeDefined()
     expect(forwardedFrom(config!, outer)).toEqual([probe])
+  })
+
+  // The sub-build must process CSS exactly as the client build did, or a
+  // `?url` stylesheet hashes differently and the rendered HTML links a file
+  // that was never written. See `ssr-build-css-url-matches-client.test.ts`.
+  const CSS_USER_CONFIG: InlineConfig = {
+    build: { cssTarget: 'chrome100', cssMinify: 'esbuild' },
+    css: { devSourcemap: true },
+  }
+
+  it('ssrPlugin hands over the client CSS settings', async () => {
+    const { ssrPlugin } = await import('../ssr-plugin')
+    await driveCloseBundle(
+      ssrPlugin({ mode: 'ssr' }) as Plugin,
+      { name: 'user-probe' },
+      CSS_USER_CONFIG,
+    )
+    const config = captured.at(-1)
+    expect(config, 'the SSR post-step never reached the sub-build').toBeDefined()
+    expect(config!.build).toMatchObject({ cssTarget: 'chrome100', cssMinify: 'esbuild' })
+    expect(config!.css).toEqual({ devSourcemap: true })
+  })
+
+  it('ssgPlugin hands over the client CSS settings', async () => {
+    const { ssgPlugin } = await import('../ssg-plugin')
+    await driveCloseBundle(
+      ssgPlugin({ mode: 'ssg' }) as Plugin,
+      { name: 'user-probe' },
+      CSS_USER_CONFIG,
+    )
+    const config = captured[0]
+    expect(config, 'the SSG post-step never reached the sub-build').toBeDefined()
+    expect(config!.build).toMatchObject({ cssTarget: 'chrome100', cssMinify: 'esbuild' })
+    expect(config!.css).toEqual({ devSourcemap: true })
   })
 })

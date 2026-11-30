@@ -28,7 +28,7 @@ import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { withSilent } from '@pyreon/reactivity'
-import type { BuildOptions, Plugin, PluginOption } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import {
@@ -1388,6 +1388,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // client build emits hashed files. See `buildInnerBuildOptions`.
   let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
+  let cssTarget: BuildOptions['cssTarget']
+  let cssMinify: BuildOptions['cssMinify']
+  let userCss: UserConfig['css']
   // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
   // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
   // so it emits assets exactly as the outer build did. Route URLs read
@@ -1462,6 +1465,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
     config(userViteConfig, env) {
       declaredPlugins = userViteConfig.plugins
+      userCss = userViteConfig.css
       // Enable Vite's build manifest on the OUTER client build so closeBundle
       // can map each route → its chunk graph for per-route modulepreload.
       // Skip the inner SSR sub-build (no-op there) and any SSR build. The
@@ -1485,6 +1489,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
+      cssTarget = resolved.build.cssTarget
+      cssMinify = resolved.build.cssMinify
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
@@ -1598,6 +1604,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           userConfig,
           assetsInlineLimit,
           assetsDir,
+          cssTarget,
+          cssMinify,
+          css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins },
           base: assetBase,
         })
