@@ -179,12 +179,16 @@ export function registerSingleton(pkg: string, version: string, location: string
   // The one second copy allowed for a package this process had loaded when
   // `allowSecondCopyOfRegistered` ran (a dev server's module graph next to the
   // config process). Bound to the first other location; a third still trips.
-  const second = state.secondCopy?.get(pkg)
-  if (second === null) {
-    state.secondCopy!.set(pkg, marker.location)
-    return
+  // Dev-server only, so behind the bare gate: a production bundle (every app
+  // that imports `signal`) carries none of it.
+  if (process.env.NODE_ENV !== 'production') {
+    const second = state.secondCopy?.get(pkg)
+    if (second === null) {
+      state.secondCopy!.set(pkg, marker.location)
+      return
+    }
+    if (second === marker.location) return
   }
-  if (second === marker.location) return
   const mode = getDetectionMode()
   if (mode === 'silent') return
   const message = formatError(pkg, existing, marker)
