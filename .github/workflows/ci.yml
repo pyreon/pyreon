@@ -835,7 +835,7 @@ jobs:
           exit 1
       - name: Secrets Scan (trufflehog, verified only)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        uses: trufflesecurity/trufflehog@3bd2b5887eb0efb8fa18bfd1d296032924e4ffdc # v3.99.9
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           # Pinned to the action's own release — the default is `latest`.
           version: 3.97.0
