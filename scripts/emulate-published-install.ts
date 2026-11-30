@@ -15,19 +15,84 @@
  * isolated `node_modules`, which holds what its manifest declares.
  */
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { packageBuildsToLib, stripBunCondition, stripSrcFromFiles } from './strip-bun-condition'
 
-export function installPublished(pkgDir: string, target: string): void {
-  const manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as Record<string, unknown> &
-    Parameters<typeof packageBuildsToLib>[0]
-  const published = {
+const DEP_FIELDS = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+] as const
+
+/**
+ * The manifest `scripts/publish.ts` publishes: `bun` condition stripped, `src`
+ * dropped from `files` for a package that builds to `lib/`, and, when
+ * `versions` is given, every `workspace:` range resolved the way publish.ts
+ * resolves it (`workspace:^` → `^X.Y.Z`, `workspace:*` → `X.Y.Z`).
+ */
+export function publishedManifest(
+  manifest: Record<string, unknown> & Parameters<typeof packageBuildsToLib>[0],
+  versions?: ReadonlyMap<string, string>,
+): Record<string, unknown> {
+  const published: Record<string, unknown> = {
     ...manifest,
     ...(manifest.exports ? { exports: stripBunCondition(manifest.exports) } : {}),
-    ...(Array.isArray(manifest.files) && packageBuildsToLib(manifest) ? { files: stripSrcFromFiles(manifest.files) } : {}),
+    ...(Array.isArray(manifest.files) && packageBuildsToLib(manifest)
+      ? { files: stripSrcFromFiles(manifest.files) }
+      : {}),
   }
+  if (!versions) return published
+  for (const field of DEP_FIELDS) {
+    const deps = manifest[field] as Record<string, string> | undefined
+    if (!deps) continue
+    const resolved: Record<string, string> = {}
+    for (const [name, range] of Object.entries(deps)) {
+      if (!range.startsWith('workspace:')) {
+        resolved[name] = range
+        continue
+      }
+      const version = versions.get(name)
+      if (!version) {
+        throw new Error(
+          `[Pyreon] ${String(manifest['name'])}: no workspace version for ${name} (${range})`,
+        )
+      }
+      const prefix = range.slice('workspace:'.length)
+      resolved[name] = prefix === '*' ? version : `${prefix}${version}`
+    }
+    published[field] = resolved
+  }
+
+  return published
+}
+
+/**
+ * Pack `pkgDir` exactly as it would be published (see `publishedManifest`)
+ * into `destination` and return the tarball's path. `npm pack` decides what
+ * `files` ships, as on publish.
+ */
+export function packPublished(
+  pkgDir: string,
+  destination: string,
+  versions?: ReadonlyMap<string, string>,
+): string {
+  const manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as Record<
+    string,
+    unknown
+  > &
+    Parameters<typeof packageBuildsToLib>[0]
   const work = mkdtempSync(join(tmpdir(), 'pyreon-publish-'))
   try {
     const stage = join(work, 'stage')
@@ -35,12 +100,38 @@ export function installPublished(pkgDir: string, target: string): void {
       recursive: true,
       filter: (src) => !src.includes(`${sep}node_modules`) && !src.endsWith(`${sep}.cache`),
     })
-    writeFileSync(join(stage, 'package.json'), JSON.stringify(published, null, 2))
-    execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', work], { cwd: stage, stdio: 'ignore' })
-    const tarball = readdirSync(work).find((f) => f.endsWith('.tgz'))
-    if (!tarball) throw new Error(`[Pyreon] emulate-published-install: npm pack produced no tarball for ${pkgDir}`)
+    writeFileSync(
+      join(stage, 'package.json'),
+      JSON.stringify(publishedManifest(manifest, versions), null, 2),
+    )
+    const out = join(work, 'out')
+    mkdirSync(out)
+    execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', out], {
+      cwd: stage,
+      stdio: 'ignore',
+    })
+    const tarball = readdirSync(out).find((f) => f.endsWith('.tgz'))
+    if (!tarball) {
+      throw new Error(
+        `[Pyreon] emulate-published-install: npm pack produced no tarball for ${pkgDir}`,
+      )
+    }
+    mkdirSync(destination, { recursive: true })
+    const target = join(destination, tarball)
+    cpSync(join(out, tarball), target)
+
+    return target
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+export function installPublished(pkgDir: string, target: string): void {
+  const work = mkdtempSync(join(tmpdir(), 'pyreon-published-'))
+  try {
+    const tarball = packPublished(pkgDir, work)
     mkdirSync(target, { recursive: true })
-    execFileSync('tar', ['-xzf', join(work, tarball), '-C', target, '--strip-components=1'])
+    execFileSync('tar', ['-xzf', tarball, '-C', target, '--strip-components=1'])
     symlinkSync(join(pkgDir, 'node_modules'), join(target, 'node_modules'), 'dir')
   } finally {
     rmSync(work, { recursive: true, force: true })
