@@ -6787,7 +6787,7 @@ export function transformJSX_JS(
      * Number/String/Boolean prototype method and `args` contain no
      * reactive reads. Used by `emitReactiveTextChild` to promote
      * `<span>{count().toFixed(2)}</span>` to
-     * `_bindDirect(count, (v) => { textNode.data = v.toFixed(2) })` —
+     * `_bindDirect(count, (v) => _setText(textNode, v.toFixed(2)))` —
      * skipping the `withTracking` setup + signal lookup per fire.
      *
      * The promoted updater receives the raw signal value and calls the
