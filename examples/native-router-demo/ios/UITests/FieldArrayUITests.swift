@@ -40,13 +40,12 @@ final class FieldArrayUITests: XCTestCase {
     private func type(_ app: XCUIApplication, row key: Int, _ text: String) {
         let field = app.textFields["fa-row-\(key)"].firstMatch
         XCTAssertTrue(field.waitToExist(timeout: 5), "row \(key) has no input")
-        field.tap()
-        field.typeText(text)
+        field.tapAndType(text, in: app)
     }
 
     func test_rowsAreInputsBoundToTheirItemsAcrossARemoval() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://field-array")))
         XCTAssertTrue(app.otherElements["field-array-page"].firstMatch.waitToExist(timeout: 20), "the page did not open")

@@ -27,7 +27,7 @@ final class AdaptiveUITests: XCTestCase {
 
     func test_responsiveArrayAndSwapResolveCompactOnPhone() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://adaptive")))
         XCTAssertTrue(app.otherElements["adaptive-page"].firstMatch.waitToExist(timeout: 20), "the adaptive page did not open")

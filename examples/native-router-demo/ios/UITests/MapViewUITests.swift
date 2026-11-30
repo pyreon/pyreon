@@ -39,7 +39,7 @@ final class MapViewUITests: XCTestCase {
 
     func test_mapViewRendersTheStateAndBindsSelectionBothWays() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://map")))
         XCTAssertTrue(app.otherElements["map-page"].firstMatch.waitToExist(timeout: 20), "the map page did not open")

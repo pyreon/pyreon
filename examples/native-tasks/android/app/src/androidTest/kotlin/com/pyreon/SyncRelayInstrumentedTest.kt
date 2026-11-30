@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URL
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +28,18 @@ import org.junit.runner.RunWith
 class SyncRelayInstrumentedTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    /**
+     * Keep the soft keyboard out of this window for the whole test: the host pads for `safeDrawing`, which includes
+     * the keyboard, so its arrival (after `performTextInput` returned) resizes the page between a scroll and the click
+     * that follows. Typing does not need it. See `keepSoftKeyboardOut` in `TasksAppInstrumentedTest`.
+     */
+    @Before
+    fun keepSoftKeyboardOut() {
+        composeRule.runOnUiThread {
+            composeRule.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        }
+    }
 
     private fun relay(path: String): String = URL("http://localhost:8792$path").readText()
 

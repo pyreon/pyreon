@@ -34,8 +34,7 @@ final class CrashCaptureUITests: XCTestCase {
     private func openCrashScreen(_ app: XCUIApplication) {
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         if app.keyboards.count > 0 {
             for label in ["Return", "return", "Done", "done", "Go", "go"] where app.keyboards.buttons[label].exists {
                 app.keyboards.buttons[label].tap()
@@ -68,15 +67,13 @@ final class CrashCaptureUITests: XCTestCase {
         options.issueMatcher = { $0.compactDescription.hasSuffix("PyreonTasks crashed") }
         XCTExpectFailure("the app is crashed on purpose", options: options)
 
-        // Start clean: a report left by an earlier run would satisfy the
+        // Start clean: `launchFresh()` clears any report an earlier run (or a
+        // failed first attempt of this one) left, which would satisfy the
         // assertions below without this crash.
         let app = XCUIApplication()
         app.launchArguments = ["-PyreonUITestCrashOnSignal"]
-        app.launch()
+        app.launchFresh()
         openCrashScreen(app)
-        if label(app, "crash-had") == "Had crash: true" {
-            app.buttons["crash-clear"].firstMatch.tap()
-        }
         XCTAssertEqual(label(app, "crash-had"), "Had crash: false", "the screen did not start clean")
 
         // Let the reporter's start() run (it is the screen's .onAppear), then crash the app from the host.
@@ -90,13 +87,12 @@ final class CrashCaptureUITests: XCTestCase {
         }
         XCTAssertNotEqual(app.state, .runningForeground, "the app did not crash on the uncaught NSException")
 
-        // The next launch reports it.
-        let relaunched = XCUIApplication()
-        relaunched.launch()
-        openCrashScreen(relaunched)
-        XCTAssertEqual(label(relaunched, "crash-had"), "Had crash: true", "the next launch found no crash report")
-        XCTAssertEqual(label(relaunched, "crash-proof"), "Proof: yes", "the report is not this NSException's")
-        relaunched.buttons["crash-clear"].firstMatch.tap()
-        relaunched.terminate()
+        // The next launch reports it: a real process restart that KEEPS what the crashed one stored.
+        app.relaunchKeepingState()
+        openCrashScreen(app)
+        XCTAssertEqual(label(app, "crash-had"), "Had crash: true", "the next launch found no crash report")
+        XCTAssertEqual(label(app, "crash-proof"), "Proof: yes", "the report is not this NSException's")
+        app.buttons["crash-clear"].firstMatch.tap()
+        app.terminate()
     }
 }

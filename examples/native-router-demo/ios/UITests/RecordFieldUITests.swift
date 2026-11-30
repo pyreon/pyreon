@@ -27,7 +27,7 @@ final class RecordFieldUITests: XCTestCase {
     func test_aFieldReadThroughTheRecordShowsTheWrittenValue() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://offline")))
         XCTAssertTrue(app.otherElements["offline-page"].firstMatch.waitToExist(timeout: 20), "the offline page did not open")

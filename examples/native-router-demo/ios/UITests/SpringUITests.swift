@@ -29,7 +29,7 @@ final class SpringUITests: XCTestCase {
 
     func test_springTransitionsHideAndShow() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://spring")))
         XCTAssertTrue(app.otherElements["spring-page"].firstMatch.waitToExist(timeout: 20), "the spring page did not open")

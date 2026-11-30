@@ -40,7 +40,7 @@ final class NotificationDeliveryUITests: XCTestCase {
     func test_notifyIsDeliveredAndShownWhileTheAppIsInTheForeground() throws {
         let app = XCUIApplication()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        app.launch()
+        app.launchFresh()
         let notify = app.buttons["Notify"]
         XCTAssertTrue(notify.waitToExist(timeout: 30), "Notify button did not appear")
 

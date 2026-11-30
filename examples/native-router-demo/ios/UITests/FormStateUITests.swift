@@ -34,7 +34,7 @@ final class FormStateUITests: XCTestCase {
 
     func test_watchFormStateAndResetFieldFollowTheForm() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://form-state")))
         XCTAssertTrue(app.otherElements["form-state-page"].firstMatch.waitToExist(timeout: 20), "the page did not open")
@@ -44,8 +44,7 @@ final class FormStateUITests: XCTestCase {
         // useWatch follows the input; useFormState turns yes once dirty and valid.
         let field = app.textFields["fs-email"].firstMatch
         XCTAssertTrue(field.waitToExist(timeout: 5), "the email field is missing")
-        field.tap()
-        field.typeText("ab")
+        field.tapAndType("ab", in: app, expecting: "ab")
         expect(app, "fs-watch", "Watch: ab")
         expect(app, "fs-can", "Can submit: yes")
 
@@ -55,8 +54,7 @@ final class FormStateUITests: XCTestCase {
         expect(app, "fs-can", "Can submit: no")
 
         // Fixing the value re-validates the field that carries an error.
-        field.tap()
-        field.typeText("c")
+        field.tapAndType("c", in: app, expecting: "abc")
         expect(app, "fs-watch", "Watch: abc")
         expect(app, "fs-error", "Error: ")
         expect(app, "fs-can", "Can submit: yes")

@@ -49,11 +49,10 @@ final class SyncRelayUITests: XCTestCase {
     func test_aSyncedValueConvergesOverAWebSocketRelay() throws {
         XCTAssertEqual(try relay("/sync/reset"), "reset", "the relay did not reset")
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         if app.keyboards.count > 0 {
             for label in ["Return", "return", "Done", "done", "Go", "go"] where app.keyboards.buttons[label].exists {
                 app.keyboards.buttons[label].tap()

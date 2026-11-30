@@ -29,6 +29,18 @@ class FormStateInstrumentedTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
+    /**
+     * Keep the soft keyboard out of this window for the whole test: the host pads for `safeDrawing`, which includes
+     * the keyboard, so its arrival (after `performTextInput` returned) resizes the page between a scroll and the click
+     * that follows. Typing does not need it. See `keepSoftKeyboardOut` in `TasksAppInstrumentedTest`.
+     */
+    @Before
+    fun keepSoftKeyboardOut() {
+        composeRule.runOnUiThread {
+            composeRule.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        }
+    }
+
     @Before
     fun openPage() {
         composeRule.waitUntil(timeoutMillis = 30_000) {

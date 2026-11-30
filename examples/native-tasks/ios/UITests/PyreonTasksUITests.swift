@@ -536,16 +536,15 @@ final class PyreonTasksUITests: XCTestCase {
     /// each write the count / done flag change with NO Refresh tap.
     func test_featureCrudAndRefetch() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
-        XCTAssertTrue(username.waitForExistence(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
-        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitForExistence(timeout: 20), "Tasks page did not render after login")
+        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
         tapAfterScrolling(app.buttons["tasks-crud"].firstMatch, in: app)
-        XCTAssertTrue(app.otherElements["crud-page"].firstMatch.waitForExistence(timeout: 15), "CRUD page did not render")
+        XCTAssertTrue(app.otherElements["crud-page"].firstMatch.waitToExist(timeout: 15), "CRUD page did not render")
 
         let count = app.staticTexts["crud-count"].firstMatch
         let milkDone = app.staticTexts["crud-milk-done"].firstMatch
@@ -571,7 +570,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(count, "2", timeout: 15), "useDelete did not refresh useList by itself: '\(count.label)'")
 
         tapAfterScrolling(app.buttons["crud-back"].firstMatch, in: app)
-        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitForExistence(timeout: 15), "crud-back did not return to tasks")
+        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 15), "crud-back did not return to tasks")
     }
 
     /// useInfiniteQuery, useLatest, useMediaQuery and useKeyboard on the device.

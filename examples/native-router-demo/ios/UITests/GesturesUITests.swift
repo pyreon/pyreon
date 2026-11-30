@@ -32,7 +32,7 @@ final class GesturesUITests: XCTestCase {
 
     private func openPage() throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch()
+        app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://gestures")))
         XCTAssertTrue(app.otherElements["gestures-page"].firstMatch.waitToExist(timeout: 20), "the gestures page did not open")
