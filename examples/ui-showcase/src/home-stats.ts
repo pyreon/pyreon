@@ -12,7 +12,7 @@ export const LIBRARY_COUNTS = {
   /** Entries of `presets` in `@pyreon/kinetic-presets`. */
   presets: 122,
   /** `use*` hooks exported by `@pyreon/hooks`. */
-  hooks: 65,
+  hooks: 66,
 } as const
 
 /** Sidebar groups that demo something other than a UI component. */
