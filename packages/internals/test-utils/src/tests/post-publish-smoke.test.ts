@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  checkBunLockPyreon,
   checkLockfilePyreonVersions,
   checkLockfileSources,
   checkScaffoldSpecs,
@@ -82,9 +83,9 @@ describe('post-publish-smoke — resolveDistTag', () => {
 
   it('rejects a tag value that is not a semver version (registry data is untrusted)', () => {
     for (const bad of ['../../etc', '1.0.0\n| injected |', 'latest', '1.0']) {
-      expect(() => resolveDistTag({ 'dist-tags': { latest: bad } }, '@pyreon/create-zero', 'latest')).toThrow(
-        /not a semver version/,
-      )
+      expect(() =>
+        resolveDistTag({ 'dist-tags': { latest: bad } }, '@pyreon/create-zero', 'latest'),
+      ).toThrow(/not a semver version/)
     }
   })
 
@@ -249,5 +250,33 @@ describe('post-publish-smoke — missingText (content, not structure)', () => {
     const shell =
       '<!doctype html><html><head><title>Pyreon Zero</title></head><body><div id="app"><!--pyreon-app--><div class="layout"></div></div><script type="module" src="/assets/index.js"></script></body></html>'
     expect(missingText(shell, needles)).toEqual(needles)
+  })
+})
+
+describe('checkBunLockPyreon (the Bun-workspaces cell)', () => {
+  const lock = `{
+  "packages": {
+    "@pyreon/core": ["@pyreon/core@0.9.0", "", {}, "sha512-a"],
+    "@pyreon/zero": ["@pyreon/zero@0.9.0", "", {}, "sha512-b"],
+  }
+}`
+
+  it('accepts every @pyreon/* entry at the version', () => {
+    expect(checkBunLockPyreon(lock, ['@pyreon/core', '@pyreon/zero'], '0.9.0')).toEqual([])
+  })
+
+  it('flags another version, a local source and a missing entry', () => {
+    const bad = lock
+      .replace('@pyreon/core@0.9.0', '@pyreon/core@0.8.0')
+      .replace('@pyreon/zero@0.9.0', '@pyreon/zero@file:../zero.tgz')
+    const problems = checkBunLockPyreon(
+      bad,
+      ['@pyreon/core', '@pyreon/zero', '@pyreon/router'],
+      '0.9.0',
+    )
+    expect(problems).toHaveLength(3)
+    expect(problems.join('\n')).toMatch(/@pyreon\/core.*0\.8\.0/)
+    expect(problems.join('\n')).toMatch(/@pyreon\/zero.*file:/)
+    expect(problems.join('\n')).toMatch(/@pyreon\/router: no bun\.lock entry/)
   })
 })
