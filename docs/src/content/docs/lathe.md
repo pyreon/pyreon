@@ -321,6 +321,8 @@ is a normal thing to want.
 | `atlas` | workbench scenarios + wrapper | `components`, `mocks` |
 | `docs` | Markdown reference pages | — |
 | `mcp` | every operation as an MCP tool definition (`mcp.ts`) | `client` |
+| `swift` | plain Swift `Codable` model types (`swift/Models.swift`) | — |
+| `kotlin` | plain Kotlin `@Serializable` model types (`kotlin/Models.kt`) | — |
 
 The **needs** column is import edges in the emitted code, not preferences. A
 selection is expanded to cover them rather than refused, and the report says
@@ -343,6 +345,123 @@ resolved from the working directory, or a package, resolved through
 would be. Its default export is a plugin, an array of plugins, or a function
 returning one. A name that is neither a built-in nor loadable is a usage error
 with a did-you-mean (`querys` → `queries`).
+
+### Plain Swift and Kotlin models
+
+For an iOS or Android app that already has its own networking and views, the
+`swift` and `kotlin` plugins write the spec's models as plain native types:
+Swift `Codable` types in `swift/Models.swift` and kotlinx.serialization
+`@Serializable` types in `kotlin/Models.kt`, under the output directory. They
+use no Pyreon runtime. Point Xcode at the Swift file and Gradle at the Kotlin
+one (`sourceSets.main.kotlin.srcDir(...)`). The files are ordinary output:
+`lathe check` reports them stale, and the next run prunes one you stop
+generating.
+
+```ts
+lathe: {
+  input: './openapi.yaml',
+  plugins: ['schemas', 'client', 'queries', 'swift', 'kotlin'],
+  nativeModels: { kotlinPackage: 'com.example.api', swiftAccess: 'public' },
+}
+```
+
+```bash
+lathe generate --plugins swift,kotlin     # only the native models
+```
+
+The Kotlin package defaults to `api`, and Swift declarations default to
+`internal` access. `swiftAccess: 'public'` is for a file that lives in a Swift
+package or framework that other code imports. Each Swift type gets an explicit
+memberwise `init`.
+
+```swift
+struct Note: Codable {
+    var id: String
+    var title: String
+    var body: String?
+
+    init(id: String, title: String, body: String? = nil) { … }
+}
+```
+
+```kotlin
+@Serializable
+data class Note(
+    val id: String,
+    val title: String,
+    val body: String? = null,
+)
+```
+
+| spec | Swift | Kotlin |
+| --- | --- | --- |
+| object | `struct` (a `final class` when it contains itself other than through an array or map) | `@Serializable data class` |
+| optional property | `T? = nil` | `T? = null` |
+| required, nullable | `T?`, no default in the `init`; written as `null`, and the key must be present to decode | `T?`, no default (same wire behaviour) |
+| `snake_case` / keyword / symbol key | camelCase property + `CodingKeys` | camelCase property + `@SerialName` |
+| string enum | `enum X: String, Codable, CaseIterable` | `@Serializable enum class` with `@SerialName` entries |
+| integer enum | `enum X: Int, Codable` | `typealias X = Long`, with the allowed values in its KDoc |
+| one-value enum / `const` (a discriminator tag) | `String`, with the value in its doc comment | `String`, with the value in its KDoc |
+| `integer` / `int64` | `Int` (64-bit) / `Int64` under `int64: 'bigint'` | `Long` |
+| `number` / `boolean` | `Double` / `Bool` | `Double` / `Boolean` |
+| `format: date-time` | `Date` | `String` (ISO 8601) |
+| `format: date`, other formats | `String` | `String` |
+| array / `additionalProperties` map | `[T]` / `[String: T]` | `List<T>` / `Map<String, T>` |
+| untyped (`{}`, free-form object) | `JSONValue` (emitted) | `JsonElement` |
+| `allOf` | the merged object | the merged object |
+| `oneOf` / `anyOf` | `indirect enum` with one case per member | `sealed interface` + a `KSerializer` |
+| `readOnly` / `writeOnly` | separate `<Name>` and `<Name>Input` types | the same |
+
+Inline objects, enums and unions become named top-level types, named
+`<Parent><Property>` (`Pet.status` becomes `PetStatus`). A model is renamed
+with a `Model` suffix when its name is a type the generated file itself writes
+(`Hashable`, `CodingKeys`, `TagKey`, `Json`, `Suppress`, …). That set is
+derived from the printers' own output, so it cannot fall behind them. The same
+applies to a type an app module routinely uses (`Data`, `URL`, `View`,
+`Result`, `List`), which a model in the same module would shadow.
+
+Property and case names are camelCase. A name that is a Swift or Kotlin
+keyword gets a `_` suffix (`nil_`, `fallthrough_`, `class_`). A key with no
+letters or digits is spelled out (`$` becomes `dollar`, and an enum value `+`
+becomes `plus` / `PLUS`). The wire name is always kept through `CodingKeys` /
+`@SerialName`.
+
+A union with a `discriminator` is **tagged**: it decodes by the tag and
+rejects an unknown tag. The tag values come from each member's discriminator
+property when that is an enum or `const`. Otherwise they follow OpenAPI's
+mapping rule: the `mapping` keys that name a member, or else the member's
+component name. So Petstore's `petType: string` dispatches `"Dog"` to `Dog`, and
+never guesses by shape. A union without a usable discriminator is
+**untagged**: the first member that decodes wins, in spec order, with integers
+tried before numbers (so `1` is not read as `1.0`). A discriminator that cannot
+be used, such as one where two members claim one tag, is named in a comment on
+the type.
+
+**Decoding.** Decode with the `LatheJSON.decoder` and `LatheJSON.encoder`
+emitted into the Swift file. They read RFC 3339 date-times with and without
+fractional seconds, which Foundation's `.iso8601` strategy does not. In
+Kotlin, use the emitted `LatheJson`. It ignores unknown keys, as Swift's
+`Codable` does, so a server that adds a field does not break the app. Kotlin
+needs `kotlinx-serialization-json` and the serialization compiler plugin, and
+nothing else.
+
+**Not mapped, by design:**
+
+- An object with both declared properties and `additionalProperties` keeps only
+  the declared properties, and a comment on the type says so.
+- An enum that mixes value types (`['a', 1, true]`) is typed as the JSON value
+  type.
+- kotlinx.serialization encodes an enum by its name, so an integer-valued enum
+  stays a `Long` in Kotlin.
+- `date-time` is a `String` in Kotlin to avoid a dependency. Parse it with
+  `kotlinx-datetime` or `java.time` if you need an instant.
+- Only models are emitted (`components.schemas`, plus the request/response
+  splits Lathe derives). Inline operation types and webhook payloads are not.
+- Each project writes one `JSONValue` and one `LatheJSON` / `LatheJson`. Two
+  Lathe projects that compile into the same Swift module or Kotlin package
+  collide, so give each its own module or package.
+- The project `format` hook does not see these files (a JS formatter cannot
+  parse them). They are emitted in each language's conventional layout.
 
 ### Writing your own plugin
 
@@ -568,11 +687,21 @@ lathe: { input: './openapi.yaml', responseValidation: 'warn' }
 ```
 
 `'strict'` (default) rejects a response that does not match its schema,
-`'warn'` logs and passes the raw body through, `'off'` skips validation — and
-its cost on large lists. The same meaning on every client: passed to
-`createHttp({ validate })` for `pyreon`, baked into the generated validation step
-for `fetch` / `axios` / `ky`. Native modules decode into typed structs and are
+`'warn'` logs and passes the raw body through. The same meaning on every client:
+passed to `createHttp({ validate })` for `pyreon`, baked into the generated
+validation step for `fetch` / `axios` / `ky`, and switchable at runtime with
+`configureApi({ validate })`. Native modules decode into typed structs and are
 not affected.
+
+`'off'` — for the project, or one operation through
+`operations.<id>.responseValidation` — declares those endpoints **types only**:
+the response, error and stream-event bodies are typed from the model
+interfaces, and no schema is referenced, so neither the schema modules nor
+`@pyreon/validate` (or zod) are reachable from them. One `GET` over a nested
+response measured 21.9 KB → 6.8 KB gzipped. An error body still sets
+`err.matched` from its status key. With nothing generated to check against,
+`configureApi({ validate: 'strict' })` cannot validate those endpoints; generate
+with `'strict'` or `'warn'` to keep the runtime switch.
 
 ## 64-bit integers
 
@@ -973,6 +1102,30 @@ A typo in an option is a compile error. Return `undefined` from the args
 accessor while the arguments are not ready — the query is disabled rather than
 fired with a placeholder.
 
+Every read hook takes the args accessor first, including one for an operation
+with no parameters, where it is optional. It is how per-call request options
+reach the request — `meta` for a middleware, `headers`, `timeout`:
+
+```ts
+const things = useListThings(() => ({ meta: { tenant: tenant() }, headers: { 'x-tenant': tenant() } }))
+const all = useListThings() // no request options
+```
+
+When headers or the caller change the result (a tenant, a locale), extend the
+cache key with `key`, which receives the endpoint's key. Start from `base`, so
+invalidating the endpoint still matches:
+
+```ts
+useListThings(() => ({ headers: { 'x-tenant': tenant() } }), () => ({ key: (base) => [...base, { tenant: tenant() }] }))
+// A loader prefetch with the same `key` lands where that hook reads:
+queryClient.prefetchQuery(listThings.query({ headers: { 'x-tenant': t } }, { key: (base) => [...base, { tenant: t }] }))
+```
+
+`<op>InfiniteOptions(args, { key })` takes it too. Query options passed as the
+first argument (the order before this release) are ignored there and named once in a
+`console.warn`; `meta` is valid in both places, and in the first it is the
+REQUEST's meta (what a middleware reads), not TanStack's.
+
 ### Mutations invalidate what they change
 
 ```ts
@@ -1023,8 +1176,9 @@ cookie form applies on the server — browsers forbid setting `Cookie`). A
 credential may be an accessor, re-read on every request.
 
 `validate` also has a config default — `lathe: { responseValidation: 'warn' }` — for a
-backend that drifts: `'warn'` logs a mismatch and passes the body through,
-`'off'` skips validation (safe only for non-transforming schemas).
+backend that drifts: `'warn'` logs a mismatch and passes the body through.
+`responseValidation: 'off'` at generate time declares the endpoints types only,
+so no schema ships (see [Response validation](#response-validation-is-configurable)).
 
 The `fetch` / `axios` / `ky` clients export the SAME `configureApi` and `auth`.
 `use` takes each library's own extension shape — a fetch middleware
@@ -1267,7 +1421,7 @@ Paths passed on the command line are relative to the working directory.
 | `client` | `"pyreon" \| "fetch" \| "axios" \| "ky"` | `'pyreon'` | Which HTTP runtime the generated client is built on. |
 | `validator` | `"pyreon" \| "zod"` | `'pyreon'` | Which library the generated schemas are written in. |
 | `baseUrl` | `string` | the spec's `servers[0].url` | Overrides the spec's `servers[0].url` — must be an absolute literal to reach native. `configureApi({ baseUrl })` switches it at runtime. |
-| `responseValidation` | `"strict" \| "warn" \| "off"` | `'strict'` | What the generated client does with a response that does not match its schema. `strict` (the default) rejects; `warn` logs and passes the raw body through, which is the usual choice in production when a backend may drift; `off` skips validation, which also skips its cost on large list responses. `configureApi({ validate })` switches it at runtime. |
+| `responseValidation` | `"strict" \| "warn" \| "off"` | `'strict'` | What the generated client does with a response that does not match its schema. `strict` (the default) rejects; `warn` logs and passes the raw body through, which is the usual choice in production when a backend may drift. `configureApi({ validate })` switches between them at runtime. |
 | `int64` | `"number" \| "bigint"` | `'number'` | How an OpenAPI `format: int64` integer is generated. |
 | `remoteRefs` | `"fetch" \| "off"` | — | What `generate` does with a `$ref` into a REMOTE document (an http(s) URL) in a spec on disk. `off` (the default) keeps generation offline and deterministic: the ref is reported and typed `unknown` -- `lathe pull` a remote spec to bundle it instead. `fetch` downloads every remote part with the same rules as `lathe pull`: a per-document ETag cache under `node_modules/.cache/lathe`, credentials from `remoteHeaders` for their own origin only, and a failed fetch fails the run rather than silently typing that part `unknown`. |
 | `remoteHeaders` | `Record<string, Readonly<Record<string, string>>>` | — | Headers for `remoteRefs: 'fetch'`, keyed by ORIGIN: each set is sent only to documents on that origin, so a spec that references another host never receives your credential. |
@@ -1279,13 +1433,16 @@ Paths passed on the command line are relative to the working directory.
 | `filters` | `LatheFilters` | — | Generate a SUBSET of the spec. `include` keeps operations some matcher selects, then `exclude` drops any a matcher selects; models only the dropped operations used are dropped too (`models: 'all'` keeps them). A matcher that selects nothing is an error — it is almost always a typo. |
 | `patches` | `({ op: "add"; path: string; value: unknown; } \| { op: "replace"; path: string; value: unknown; } \| { op: "remove"; path: string; })[]` | — | Corrections applied to the spec BEFORE it is read — RFC 6902 `add` / `replace` / `remove` at an RFC 6901 pointer. A note's `at` (`#/paths/…`) can be pasted in as the path. A patch whose target no longer exists FAILS the run: the spec changed under it and it needs another look. |
 | `naming` | `LatheNaming` | — | Rename what Lathe generates. Each function receives Lathe's own choice as `default`, so returning it keeps it. Results are checked: an invalid name or two things mapped to one name is an error naming both. |
-| `format` | `(code: string, path: string) => string \| Promise<string>` | — | Format every generated source file before it is written AND before `lathe check` compares — so committed, formatted output is not reported stale. Receives the file's path so a formatter can pick its parser. Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) is never passed. Must be deterministic, like everything else here. |
+| `format` | `(code: string, path: string) => string \| Promise<string>` | — | Format every generated source file before it is written AND before `lathe check` compares — so committed, formatted output is not reported stale. Receives the file's path so a formatter can pick its parser. Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) and the `swift` / `kotlin` model files are never passed. Must be deterministic, like everything else here. |
 | `strictNative` | `boolean` | `false` | Fail the run when a generated native module does not lower. |
+| `nativeModels` | `NativeModelsConfig` | — | Options for the `swift` and `kotlin` plugins, which write the spec's models as plain native types -- `swift/Models.swift` (`Codable` structs) and `kotlin/Models.kt` (kotlinx.serialization `@Serializable` data classes) -- for an iOS / Android app with its own networking. No Pyreon runtime is involved; point Xcode / Gradle at those files. |
 | `projects` | `{ name, input, …any key above }[]` | — | Several specs in one run, each with its own output and target. |
 {/* gen:lathe-config:end */}
 
-An unknown `plugins`, `client`, `validator`, `target` or `int64` value is refused by
-name, with the known values listed.
+An unknown `plugins`, `client`, `validator`, `target`, `int64` or
+`nativeModels.swiftAccess` value is refused by name, with the known values
+listed, and a `nativeModels.kotlinPackage` that is not a Kotlin package name is
+refused.
 
 ## Command line
 
@@ -1583,12 +1740,13 @@ never touched. Commit the manifest with the rest of the output.
   key (HTTP digest, mutual TLS) gets no `auth` helper and is reported as a loss.
 - **A read with no typed JSON response** gets a web hook typed `unknown` and no
   native data component.
-- **Mutations are web-only on the native target.** PMTC recognises queries, not
-  mutations, so a `POST` operation is reported `web-only` with that reason.
+- **A native write sends path parameters and a JSON body only.** A form,
+  multipart or raw body, a non-JSON response, or a required query, header or
+  cookie parameter leaves that write `web-only`, with the reason in the report.
 - **A relative `baseUrl` makes every operation web-only** — PMTC bakes the
   request URL at compile time.
 - **The generated data components need PMTC render-prop support.** Each one
-  returns an accessor, `() => props.children(q.data())`, so it re-renders on
+  returns an accessor, `() => props.children(__q.data())`, so it re-renders on
   the web when the query settles. A body that ran once would stay at its
   loading state. Only a `@pyreon/native-compiler` with render-prop support
   lowers that shape. The verifier compiles each module when `swiftc` /
