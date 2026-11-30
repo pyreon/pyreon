@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
+
 const HELPERS =
   /_rdLabelBinding|_rdNoteTarget|_rdOpenBindingFrame|_rdCloseBindingFrame|_rdDropBinding|_rdTargetBindings/
 
@@ -32,6 +33,7 @@ async function bundle(file: string, env: 'production' | 'development'): Promise<
     external: ['@pyreon/*', '*/package.json'],
     define: { 'process.env.NODE_ENV': JSON.stringify(env) },
   })
+
   return r.outputFiles[0]!.text
 }
 

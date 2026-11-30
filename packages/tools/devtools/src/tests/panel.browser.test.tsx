@@ -45,8 +45,10 @@ function createStore() {
   effect(() => {
     document.title = `Inbox (${unread()})`
   })
+
   return { draft, to, messages, status, sending, validity, unread }
 }
+
 let store: ReturnType<typeof createStore>
 
 function Header() {
@@ -57,9 +59,11 @@ function Header() {
     </header>
   )
 }
+
 function MessageRow(props: { text: string }) {
   return <li class="row">{props.text}</li>
 }
+
 function MessageList() {
   return (
     <ul class="list">
@@ -69,10 +73,12 @@ function MessageList() {
     </ul>
   )
 }
+
 function Composer() {
   // Owned by Composer (created in its setup), never rendered as text: only the
   // inspector's "owns" list shows it (#4446).
   const touched = signal(false)
+
   return (
     <form class="composer" onFocusIn={() => touched.set(true)}>
       <input class="draft" value={store.draft()} onInput={(e) => store.draft.set((e.currentTarget as HTMLInputElement).value)} />
@@ -85,6 +91,7 @@ function Composer() {
     </form>
   )
 }
+
 function App() {
   return (
     <main>
@@ -98,6 +105,7 @@ function App() {
 // ── Harness ─────────────────────────────────────────────────────────────
 const SHOTS_DIR = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_DEVTOOLS_SHOTS
 const tick = () => new Promise((r) => setTimeout(r, 0))
+
 async function waitFor<T>(fn: () => T | null | undefined | false, ms = 4000): Promise<T> {
   const end = performance.now() + ms
   for (;;) {
@@ -187,27 +195,34 @@ afterAll(() => {
 
 // ── Contrast + overflow audit ───────────────────────────────────────────
 type RGBA = [number, number, number, number]
+
 function parse(c: string): RGBA {
   const m = c.match(/rgba?\(([^)]+)\)/)
   if (!m) throw new Error(`unparsed colour ${c}`)
   const p = (m[1] as string).split(/[ ,/]+/).filter(Boolean).map(Number)
+
   return [p[0] as number, p[1] as number, p[2] as number, p.length > 3 ? (p[3] as number) : 1]
 }
+
 function over(top: RGBA, under: RGBA): RGBA {
   const a = top[3]
   return [top[0] * a + under[0] * (1 - a), top[1] * a + under[1] * (1 - a), top[2] * a + under[2] * (1 - a), 1]
 }
+
 function lum([r, g, b]: RGBA): number {
   const f = (v: number) => {
     const s = v / 255
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
   }
+
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
 }
+
 function ratio(a: RGBA, b: RGBA): number {
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number]
   return (x + 0.05) / (y + 0.05)
 }
+
 function background(el: Element | null): RGBA {
   const layers: RGBA[] = []
   for (let e = el; e; e = e.parentElement) {
@@ -217,8 +232,10 @@ function background(el: Element | null): RGBA {
   }
   let out: RGBA = [255, 255, 255, 1]
   for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i] as RGBA, out)
+
   return out
 }
+
 function contrastFailures(): string[] {
   const out: string[] = []
   const walker = document.createTreeWalker(panelHost, NodeFilter.SHOW_TEXT)
@@ -233,8 +250,10 @@ function contrastFailures(): string[] {
     const c = ratio(fg, bg)
     if (c < 4.5) out.push(`${c.toFixed(2)} "${n.textContent.trim().slice(0, 30)}" <${el.tagName.toLowerCase()} class="${el.className}">`)
   }
+
   return out
 }
+
 function overflowing(): string[] {
   const out: string[] = []
   const host = panelHost.getBoundingClientRect()
@@ -247,6 +266,7 @@ function overflowing(): string[] {
     if (r.width === 0) continue
     if (r.right > host.right + 0.5) out.push(`${el.tagName.toLowerCase()}.${el.className} right=${r.right.toFixed(0)}`)
   }
+
   return out
 }
 
@@ -372,6 +392,7 @@ describe('panel against a real Pyreon app', () => {
         while (dl && dl.tagName !== 'DL') dl = dl.nextElementSibling
         const dt = dl ? Array.from(dl.querySelectorAll('dt')).find((d) => d.textContent === name) : undefined
         const dd = dt?.nextElementSibling
+
         return dd && (!text || text.test(dd.textContent ?? '')) ? dd : null
       })
     expect((await readRow('sending')).textContent).toBe('signal · 0 writes · false · prop disabled')

@@ -85,6 +85,7 @@ function sourcesOf(
     }
     out.push(id)
   }
+
   return out
 }
 
@@ -148,7 +149,9 @@ export function nodesForElement(el: Element): BoundReactiveNode[] {
     visit(el)
     const walker = doc.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
     for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) visit(cur)
+
     return out
   }
+
   return []
 }

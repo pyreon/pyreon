@@ -1,5 +1,5 @@
 import { enqueuePendingNotification, isBatching } from './batch'
-import { _rdSetTrackFrame } from './reactive-devtools'
+import { _rdSetTrackFrame } from './binding-targets'
 
 /**
  * The tracking frame — every hot piece of module state the tracked-read path

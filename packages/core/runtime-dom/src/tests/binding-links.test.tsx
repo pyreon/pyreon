@@ -18,6 +18,7 @@ import { jsx, jsxs } from '@pyreon/core/jsx-runtime'
 import * as reactivity from '@pyreon/reactivity'
 import { __resetReactiveDevtoolsForTesting } from '@pyreon/reactivity/internal'
 import { transformSync } from 'esbuild'
+import { query } from '@pyreon/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as runtimeDom from '../index'
 import { _bindDirect, _bindText, _setChild, _setChildAt, _tpl } from '../template'
@@ -34,6 +35,7 @@ const DEPS: Record<string, unknown> = {
   jsx,
   jsxs,
 }
+
 const NAMES = Object.keys(DEPS).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k))
 
 type Backend = (code: string, file: string) => { code: string }
@@ -50,6 +52,7 @@ function compile(backend: Backend, source: string, names = 'App, active, title, 
   })
   const body = code.replace(/^import\s+.*$/gm, '').replace(/^export\s+/gm, '')
   const fn = new Function(...NAMES, `${body}\nreturn { ${names} }`)
+
   return fn(...NAMES.map((n) => DEPS[n])) as Record<string, unknown>
 }
 
@@ -103,7 +106,7 @@ describe.each(BACKENDS)('nodesForElement links non-text bindings — %s', (_name
   }
   const links = (sel: string) =>
     runtimeDom
-      .nodesForElement(container.querySelector(sel) as Element)
+      .nodesForElement(query(container, sel))
       .map((b) => [b.name, b.binding, b.key ?? null])
 
   it('class (tracked) and attribute (direct) bindings', () => {
@@ -123,9 +126,9 @@ describe.each(BACKENDS)('nodesForElement links non-text bindings — %s', (_name
 
   it('DOM property on the direct tier (`disabled={busy}`)', () => {
     mountApp()
-    const [b] = runtimeDom.nodesForElement(container.querySelector('button') as Element)
+    const [b] = runtimeDom.nodesForElement(query(container, 'button'))
     expect(b).toMatchObject({ name: 'busy', kind: 'signal', binding: 'prop', key: 'disabled' })
-    expect(b!.node).toBe(container.querySelector('button'))
+    expect(b!.node).toBe(query(container, 'button'))
   })
 
   it('text that reads more than one signal (fused and concatenated)', () => {
@@ -138,13 +141,13 @@ describe.each(BACKENDS)('nodesForElement links non-text bindings — %s', (_name
       ['first', 'text', null],
       ['last', 'text', null],
     ])
-    const [t] = runtimeDom.nodesForElement(container.querySelector('i') as Element)
+    const [t] = runtimeDom.nodesForElement(query(container, 'i'))
     expect(t!.node.nodeType).toBe(3)
   })
 
   it('the section aggregates every source once, in document order; static elements have none', () => {
     mountApp()
-    expect(runtimeDom.nodesForElement(container.querySelector('section') as Element).map((b) => b.name)).toEqual([
+    expect(runtimeDom.nodesForElement(query(container, 'section')).map((b) => b.name)).toEqual([
       'title',
       'active',
       'color',
@@ -160,7 +163,7 @@ describe.each(BACKENDS)('nodesForElement links non-text bindings — %s', (_name
     const mod = mountApp()
     expect(links('u')).toEqual([['price', 'text', null]])
     ;(mod.price as reactivity.Signal<number>).set(2)
-    expect(container.querySelector('u')!.textContent).toBe('2.00')
+    expect(query(container, 'u').textContent).toBe('2.00')
   })
 
   it('a tracked binding with branching reads follows its live dependencies', () => {
@@ -172,7 +175,7 @@ describe.each(BACKENDS)('nodesForElement links non-text bindings — %s', (_name
       ['title', 'attr', 'data-state'],
     ])
     ;(mod.active as reactivity.Signal<boolean>).set(true)
-    expect(container.querySelector('a')!.getAttribute('data-state')).toBe('on')
+    expect(query(container, 'a').getAttribute('data-state')).toBe('on')
     expect(links('a')).toEqual([['active', 'attr', 'data-state']])
   })
 
@@ -180,8 +183,8 @@ describe.each(BACKENDS)('nodesForElement links non-text bindings — %s', (_name
     const mod = mountApp()
     ;(mod.busy as reactivity.Signal<boolean>).set(true)
     ;(mod.active as reactivity.Signal<boolean>).set(true)
-    expect((container.querySelector('button') as HTMLButtonElement).disabled).toBe(true)
-    expect(container.querySelector('p')!.className).toBe('on')
+    expect(query(container, 'button').disabled).toBe(true)
+    expect(query(container, 'p').className).toBe('on')
     expect(links('button')).toEqual([['busy', 'prop', 'disabled']])
     expect(links('p')).toEqual([
       ['title', 'attr', 'title'],
@@ -216,7 +219,7 @@ function List() {
     expect(items.map((li) => li.textContent)).toEqual(['N', 'Y'])
     for (const li of items) {
       expect(runtimeDom.nodesForElement(li).map((b) => [b.name, b.binding])).toEqual([['selected', 'class']])
-      const span = li.querySelector('span') as Element
+      const span = query(li, 'span')
       expect(runtimeDom.nodesForElement(span).map((b) => [b.name, b.binding])).toEqual([['selected', 'text']])
     }
   })
