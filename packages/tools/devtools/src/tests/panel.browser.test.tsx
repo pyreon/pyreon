@@ -38,12 +38,14 @@ function createStore() {
   ])
   // Holds a function once, to make runtime-dom print a real [Pyreon] warning.
   const status = signal<string | (() => string)>('idle')
+  // Shown only through attribute and property bindings, never as text (#4446).
+  const sending = signal(false)
   const validity = computed(() => (draft().length > 0 && to().includes('@') ? 'ready' : 'empty'))
   const unread = computed(() => messages().length)
   effect(() => {
     document.title = `Inbox (${unread()})`
   })
-  return { draft, to, messages, status, validity, unread }
+  return { draft, to, messages, status, sending, validity, unread }
 }
 let store: ReturnType<typeof createStore>
 
@@ -77,6 +79,9 @@ function Composer() {
       <p class="echo">{store.draft()}</p>
       <p class="validity">{store.validity()}</p>
       <p class="status">{store.status()}</p>
+      <button type="button" class="send" disabled={store.sending()} title={store.to()}>
+        Send
+      </button>
     </form>
   )
 }
@@ -355,6 +360,35 @@ describe('panel against a real Pyreon app', () => {
     expect(view('components').hidden).toBe(true)
     expect($$('[role="tab"][tabindex="0"]')).toHaveLength(1)
     await show('components')
+  })
+
+  it('the inspector links attribute and property bindings to their signals (#4446)', async () => {
+    // Composer is still selected. `sending` and `to` drive only the Send
+    // button's `disabled` property and `title` attribute, never any text.
+    const readRow = (name: string, text?: RegExp) =>
+      waitFor(() => {
+        const heading = $$('#pd-view-components .sec-h').find((x) => x.textContent === 'reactive reads')
+        let dl = heading?.nextElementSibling
+        while (dl && dl.tagName !== 'DL') dl = dl.nextElementSibling
+        const dt = dl ? Array.from(dl.querySelectorAll('dt')).find((d) => d.textContent === name) : undefined
+        const dd = dt?.nextElementSibling
+        return dd && (!text || text.test(dd.textContent ?? '')) ? dd : null
+      })
+    expect((await readRow('sending')).textContent).toBe('signal · 0 writes · false · prop disabled')
+    expect((await readRow('to')).textContent).toBe('signal · 0 writes · "team@acme.dev" · attr title')
+    // `draft` drives the input's value before the echo's text (document order).
+    expect((await readRow('draft')).textContent).toMatch(/· prop value$/)
+    expect((await readRow('validity')).textContent).toMatch(/· text$/)
+
+    // A write that only a property shows is still explained.
+    store.sending.set(true)
+    expect((appHost.querySelector('button.send') as HTMLButtonElement).disabled).toBe(true)
+    const why = await waitFor(() => {
+      const w = $('.why')
+      return w?.textContent?.includes('sending signal changed') ? w : null
+    })
+    expect(why.textContent).toMatch(/sending signal changed \(panel\.browser\.test\.tsx:\d+\)/)
+    expect((await readRow('sending', /1 write/)).textContent).toBe('signal · 1 write · true · prop disabled')
   })
 
   it('signals: real values, filter, and selecting one scopes the graph to it', async () => {

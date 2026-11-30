@@ -4,7 +4,7 @@
  * Detects `<text>{signalRef().method(...staticArgs)}</text>` where the
  * method is a pure Number/String/Boolean prototype method (safelist:
  * toFixed, toString, toUpperCase, slice, padStart, etc.). Emits
- * `_bindDirect(signalRef, (v) => textNode.data = v.method(...args))` —
+ * `_bindDirect(signalRef, (v) => _setText(textNode, v.method(...args)))` —
  * skipping the `withTracking` setup + signal lookup per fire.
  *
  * Same structural shape as `_bindText` for bare signal reads, extended
@@ -31,7 +31,7 @@ describe('Compiler: signal-method-call auto-promotion in text children', () => {
       `
       const out = transform(src).code
       expect(out).toMatch(/const __d\d+ = _bindDirect\(count,/)
-      expect(out).toMatch(/__t0\.data = v\.toFixed\(2\)/)
+      expect(out).toMatch(/_setText\(__t0, v\.toFixed\(2\)\)/)
     })
 
     it('toExponential', () => {

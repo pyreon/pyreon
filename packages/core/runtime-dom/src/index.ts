@@ -71,6 +71,7 @@ export {
 export {
   _bindDirect,
   _bindText,
+  _setText,
   _bindProp,
   _ref,
   _mountChild,

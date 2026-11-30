@@ -623,7 +623,7 @@ export function _bind(fn: () => void): () => void {
   // snapshot would just push the same frames again redundantly.
   // Dev: the first run is bracketed by the binding-label frame, so the DOM
   // setter it calls (`_setAttr(el, 'aria-busy', …)`) names the binding.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
+  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame(run)
   const collected = deps
   try {
     runCollect(run, collected, fn)
@@ -754,7 +754,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // propagates out of the mount anyway) the dev frame stays open; that is
   // harmless — every later frame saves and restores around it, and only setter
   // writes made outside any binding could land in it, which nothing reads.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
+  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame(run)
   run()
   if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
 

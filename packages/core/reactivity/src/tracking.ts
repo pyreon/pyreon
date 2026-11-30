@@ -1,4 +1,5 @@
 import { enqueuePendingNotification, isBatching } from './batch'
+import { _rdSetTrackFrame } from './reactive-devtools'
 
 /**
  * The tracking frame — every hot piece of module state the tracked-read path
@@ -64,6 +65,10 @@ export const _t: TrackingFrame = {
   i: -1,
   n: null,
 }
+
+// Dev only: the reactive devtools split a combined `_bind`'s first-run reads by
+// the DOM node each setter writes, reading the frame through this handle.
+if (process.env.NODE_ENV !== 'production') _rdSetTrackFrame(_t)
 
 // ─── Verify-mode dep reuse ───────────────────────────────────────────────────
 //

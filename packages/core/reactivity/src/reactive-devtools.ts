@@ -39,8 +39,8 @@ export type ReactiveNodeKind = 'signal' | 'derived' | 'effect'
  *   - `child` — a reactive child subtree (`<Show>`, an accessor child, a slot)
  *   - `list`  — a keyed or unkeyed list (`<For>`, a reactive array child)
  *   - `dom`   — a binding whose write the runtime cannot see: a compiled
- *     updater that assigns the DOM directly (`el.checked = v`,
- *     `t.data = v.toFixed(2)`) instead of calling a setter. It is a binding;
+ *     updater that assigns the DOM directly (`t.data = v.toFixed(2)`)
+ *     instead of calling a setter. It is a binding;
  *     only what it writes is unknown, so it has no `target` / `key`.
  */
 export type ReactiveBindingKind =
@@ -307,6 +307,110 @@ export function _rdScopeNodes(scope: object): OwnedReactiveNode[] {
     return out
   }
   return []
+}
+
+// ── Written targets: which bindings write a DOM node ──────────────────────
+// DOM node (element or text node) → the LIVE bindings whose first run wrote it.
+// Powers devtools' "which signals drive this element?" for attribute, class,
+// style and property bindings and for text that reads several signals (#4446).
+// Filled from the binding-label frame: the DOM setters already report each
+// write (`_rdNoteTarget`), and the binding registers right after its first run
+// closes, so the link is exact, not inferred.
+//
+// A binding that writes ONE node reads its sources from the live graph (its
+// upstream edges), so a branch flip is followed. A compiled `_bind` that writes
+// SEVERAL nodes (the compiler combines fixed-dependency attribute bindings into
+// one) carries, per node, the sources read since the previous setter call: the
+// arguments a setter receives are evaluated just before it runs, and a combined
+// `_bind` holds fixed-dependency expressions only, so that split stays exact.
+//
+// A WeakMap keyed by the node, so an entry goes with its element; it holds ids
+// only, and links whose binding was pruned are compacted away on write and on
+// read. Dev only.
+interface TargetLink {
+  /** The binding's graph id. */
+  b: number
+  /** The source ids this node's write read, or `null` to read the binding's upstream edges. */
+  s: number[] | null
+  /** What this node's write was, when the binding wrote several nodes (else the binding's own label). */
+  k: ReactiveBindingKind | undefined
+  y: string | undefined
+}
+const _targetBindings = /* @__PURE__ */ new WeakMap<object, TargetLink[]>()
+
+function linkTarget(
+  target: object,
+  id: number,
+  sources: number[] | null,
+  kind?: ReactiveBindingKind,
+  key?: string,
+): void {
+  const link: TargetLink = { b: id, s: sources, k: kind, y: key }
+  const links = _targetBindings.get(target)
+  if (links === undefined) {
+    _targetBindings.set(target, [link])
+    return
+  }
+  for (const l of links) if (l.b === id) return
+  // Bounded: an element that keeps getting new bindings (a remounted spread,
+  // a re-keyed child) drops the links of bindings that are gone before growing.
+  if (links.length >= 8) compactLinks(links)
+  links.push(link)
+}
+
+function compactLinks(links: TargetLink[]): void {
+  let live = 0
+  for (const l of links) {
+    const rec = _byId.get(l.b)
+    if (rec !== undefined && rec.ref.deref() !== undefined) links[live++] = l
+  }
+  links.length = live
+}
+
+/** A binding that writes a node, as `_rdTargetBindings` reports it. */
+export interface TargetBinding {
+  /** The binding's graph id. */
+  binding: number
+  /**
+   * The ids of the sources this node's write read, when the binding writes
+   * several nodes; `null` when the binding's upstream edges are its sources.
+   */
+  sources: number[] | null
+  /** What this node's write was, when the binding wrote several nodes; else the binding's label applies. */
+  kind?: ReactiveBindingKind
+  /** The attribute or property that write named, alongside `kind`. */
+  key?: string
+}
+
+/**
+ * The live bindings that write `target` (an element or a text node), in the
+ * order they were created. `[]` for a node no binding wrote and in production.
+ *
+ * @internal
+ */
+export function _rdTargetBindings(target: object): TargetBinding[] {
+  if (process.env.NODE_ENV !== 'production') {
+    const links = _targetBindings.get(target)
+    if (links === undefined) return []
+    compactLinks(links)
+    return links.map((l) => {
+      const out: TargetBinding = { binding: l.b, sources: l.s === null ? null : l.s.slice() }
+      if (l.k !== undefined) out.kind = l.k
+      if (l.y !== undefined) out.key = l.y
+      return out
+    })
+  }
+  return []
+}
+
+// The tracking frame (`tracking.ts`'s `_t`), installed by that module in dev so
+// this one stays import-free. Read only by `_rdNoteTarget` inside an open
+// binding frame, to split a combined `_bind`'s reads by the node they feed.
+let _trackFrame: { e: unknown; d: unknown[] | null } | null = null
+
+/** @internal — install the tracking frame reader. Called once by `tracking.ts` in dev. */
+export function _rdSetTrackFrame(frame: { e: unknown; d: unknown[] | null }): void {
+  _trackFrame = frame
 }
 
 // ── Coverage retention ───────────────────────────────────────────────────
@@ -697,12 +801,15 @@ export function _rdRecordFire(node: object): void {
 //
 // What the binding WRITES is captured cheaply and formatted lazily:
 //   - The DOM setters (`_setAttr`, `_setClass`, …) call `_rdNoteTarget` in dev.
-//     It writes only while a binding's FIRST run is open (`_rdOpenBindingFrame`)
-//     and only the first target, so a re-run pays one integer compare.
+//     It writes only while a binding's FIRST run is open (`_rdOpenBindingFrame`):
+//     the first write names the binding, and every written node is linked to it
+//     (`_rdTargetBindings`) once it registers. A re-run pays one integer compare.
 //   - Helpers whose kind the setters cannot see (a text node, a child subtree,
 //     a list) label their binding afterwards with `_rdLabelBinding`.
 // The record stores the tag and key as primitive strings — never the element —
-// so the registry cannot keep a detached DOM tree alive.
+// so the registry cannot keep a detached DOM tree alive. The written nodes are
+// held only while the first run is open (and by `_bfLastW` until the next
+// frame opens); the lasting link is the node-keyed WeakMap `_targetBindings`.
 
 /**
  * The binding-label frame. `depth > 0` while some binding's first run is open;
@@ -713,23 +820,60 @@ export function _rdRecordFire(node: object): void {
  * Leak class A (position-based pop) does not apply: a first run is synchronous
  * and every open is paired with a close in a `finally` in the same call frame
  * (`renderEffect`, `_bind`, `_bindDirect`), so closes are strictly LIFO and no
- * reactive boundary can interleave them. Entries are primitive strings, at most
- * three per nesting level, and the stack is truncated whenever the outermost
- * frame closes. Dev only.
+ * reactive boundary can interleave them. Entries are five per nesting level
+ * (three primitive strings, the binding's run and the frame's written-node
+ * record), and the stack is truncated whenever the outermost frame closes. The
+ * written-node record is capped at `MAX_FRAME_ELS` nodes, so a frame a throwing
+ * first run left open (see `renderEffect`) pins a bounded number of nodes,
+ * never a growing list. Dev only.
  */
 const _bf: {
   depth: number
   kind: ReactiveBindingKind | null
   target: string | undefined
   key: string | undefined
-} = { depth: 0, kind: null, target: undefined, key: undefined }
-const _bfSaved: (ReactiveBindingKind | string | undefined | null)[] = []
+  /** The run of the tracked binding this frame brackets (`null` for an untracked one). */
+  owner: object | null
+  w: FrameWrites | null
+} = { depth: 0, kind: null, target: undefined, key: undefined, owner: null, w: null }
+const _bfSaved: (ReactiveBindingKind | string | object | undefined | null)[] = []
+const MAX_FRAME_ELS = 64
+
+/** The nodes a first run wrote and, per node, the source ids read for it. */
+interface FrameWrites {
+  els: object[]
+  /** Parallel to `els`: the sources read before that write, or `null` when unknown. */
+  segs: (number[] | null)[]
+  /** Parallel to `els`: what the first write to that node was, and its key. */
+  kinds: ReactiveBindingKind[]
+  keys: (string | undefined)[]
+  /** How many of the owner's collected reads earlier writes already claimed. */
+  cut: number
+}
+
 // What the most recently CLOSED frame captured, consumed by the
 // `_rdRegisterBinding` call that immediately follows the close (the binding
 // primitives close in a `finally` and register on the next statement). Held
 // here rather than in a local so the primitives' production code carries no
 // extra variable — both sites fold away.
 let _bfLast: BindingTarget | null = null
+// The nodes the most recently closed frame wrote, consumed with `_bfLast`. A
+// dead binding never registers, so its record is dropped when the next frame
+// opens instead of waiting for a consumer.
+let _bfLastW: FrameWrites | null = null
+
+function linkLastWrites(id: number | undefined): void {
+  const w = _bfLastW
+  _bfLastW = null
+  if (w === null || id === undefined) return
+  // One node: the binding's live upstream edges are its sources.
+  if (w.els.length === 1) {
+    linkTarget(w.els[0] as object, id, null)
+    return
+  }
+  for (let i = 0; i < w.els.length; i++)
+    linkTarget(w.els[i] as object, id, w.segs[i] ?? null, w.kinds[i], w.keys[i])
+}
 
 /** What a binding's first run wrote, as captured by the frame. */
 export interface BindingTarget {
@@ -746,18 +890,26 @@ function tagOf(el: { localName?: string; parentNode?: unknown } | null | undefin
   return typeof p?.localName === 'string' ? p.localName : undefined
 }
 
-/** @internal — open the label frame around a binding's first run. Dev only. */
-export function _rdOpenBindingFrame(): void {
+/**
+ * @internal — open the label frame around a binding's first run. Dev only.
+ * `owner` is the tracked binding's run (`renderEffect`, `_bind`); the reads it
+ * collects are split by the node each setter writes. Omitted for an untracked
+ * binding (`_bindDirect`, a selector updater).
+ */
+export function _rdOpenBindingFrame(owner?: object): void {
   // Dev-block guard on every helper `@pyreon/runtime-dom` imports: the package
   // entry re-exports them, and an exported body would otherwise keep the
   // registry machinery in a production bundle of that entry (see
   // `getReactiveGraph`). All their call sites are dev-gated already.
   if (process.env.NODE_ENV !== 'production') {
-    if (_bf.depth > 0) _bfSaved.push(_bf.kind, _bf.target, _bf.key)
+    if (_bf.depth > 0) _bfSaved.push(_bf.kind, _bf.target, _bf.key, _bf.owner, _bf.w)
     _bf.depth++
     _bf.kind = null
     _bf.target = undefined
     _bf.key = undefined
+    _bf.owner = owner ?? null
+    _bf.w = null
+    _bfLastW = null
   }
 }
 
@@ -776,9 +928,12 @@ export function _rdCloseBindingFrame(): BindingTarget | null {
     const out: BindingTarget | null =
       _bf.kind === null ? null : { kind: _bf.kind, target: _bf.target, key: _bf.key }
     _bfLast = out
+    _bfLastW = _bf.w
     _lastDirect = null
     _bf.depth--
     if (_bf.depth > 0) {
+      _bf.w = _bfSaved.pop() as FrameWrites | null
+      _bf.owner = _bfSaved.pop() as object | null
       _bf.key = _bfSaved.pop() as string | undefined
       _bf.target = _bfSaved.pop() as string | undefined
       _bf.kind = _bfSaved.pop() as ReactiveBindingKind | null
@@ -786,6 +941,8 @@ export function _rdCloseBindingFrame(): BindingTarget | null {
       _bf.kind = null
       _bf.target = undefined
       _bf.key = undefined
+      _bf.owner = null
+      _bf.w = null
       // Back at the outermost frame the saved stack is empty by construction;
       // truncating anyway bounds it even if a caller ever broke the pairing.
       _bfSaved.length = 0
@@ -796,13 +953,50 @@ export function _rdCloseBindingFrame(): BindingTarget | null {
 }
 
 /**
+ * The source ids the frame's owner read since the previous write, or `null`
+ * when the frame is untracked or the current tracking frame is not its owner.
+ */
+function readsSinceLastWrite(w: FrameWrites): number[] | null {
+  const t = _trackFrame
+  if (_bf.owner === null || t === null || t.e !== _bf.owner || t.d === null) return null
+  const deps = t.d
+  const ids: number[] = []
+  for (let j = w.cut; j < deps.length; j++) {
+    const id = (deps[j] as { __pxRdId?: number } | null)?.__pxRdId
+    if (id !== undefined && !ids.includes(id)) ids.push(id)
+  }
+  w.cut = deps.length
+  return ids
+}
+
+/**
  * @internal — a DOM setter reports what it writes. Recorded only inside an
- * open binding frame and only once per frame (the first write names the
- * binding). Called from `@pyreon/runtime-dom` behind its dev gate.
+ * open binding frame: the first write names the binding, and every written
+ * node is kept for `_rdTargetBindings` (a combined `_bind` writes several
+ * elements). Called from `@pyreon/runtime-dom` behind its dev gate.
  */
 export function _rdNoteTarget(el: object | string | null, kind: ReactiveBindingKind, key?: string): void {
   if (process.env.NODE_ENV !== 'production') {
-    if (_bf.depth === 0 || _bf.kind !== null) return
+    if (_bf.depth === 0) return
+    if (typeof el === 'object' && el !== null) {
+      let w = _bf.w
+      if (w === null) w = _bf.w = { els: [], segs: [], kinds: [], keys: [], cut: 0 }
+      const seg = readsSinceLastWrite(w)
+      const at = w.els.lastIndexOf(el)
+      if (at !== -1) {
+        // The same node written again (two setters on one element): merge.
+        const prev = w.segs[at]
+        if (prev != null && seg !== null) {
+          for (const id of seg) if (!prev.includes(id)) prev.push(id)
+        } else w.segs[at] = null
+      } else if (w.els.length < MAX_FRAME_ELS) {
+        w.els.push(el)
+        w.segs.push(seg)
+        w.kinds.push(kind)
+        w.keys.push(key)
+      }
+    }
+    if (_bf.kind !== null) return
     _bf.kind = kind
     _bf.target = typeof el === 'string' ? el : tagOf(el as { localName?: string } | null)
     _bf.key = key
@@ -823,6 +1017,7 @@ export function _rdRegisterBinding(
     const target = _bfLast
     _bfLast = null
     const id = _rdRegister(run, 'effect', null, run, undefined, loc)
+    linkLastWrites(id)
     const rec = _byId.get(id as number) as NodeRec
     rec.fires = 1
     if (target !== null) {
@@ -891,9 +1086,14 @@ export function _rdLabelDirect(
     // An explicit kind means the caller did not open a frame, so `_bfLast` is
     // some earlier binding's and must not be read.
     const target = kind === undefined ? _bfLast : null
+    if (kind !== undefined) _bfLastW = null
     _lastDirect = null
     _bfLast = null
-    if (w === null) return
+    if (w === null) {
+      _bfLastW = null
+      return
+    }
+    linkLastWrites((w as { __pxRdId?: number }).__pxRdId)
     _rdTagHandle(dispose, w)
     _rdLabelBinding(
       dispose,
@@ -937,6 +1137,7 @@ export function _rdSelectorUpdater(
         updater(m)
       } finally {
         const t = _rdCloseBindingFrame()
+        linkLastWrites((wrapped as { __pxRdId?: number }).__pxRdId)
         const rec = _byId.get((wrapped as { __pxRdId?: number }).__pxRdId as number)
         if (rec !== undefined) {
           rec.fires = 1
@@ -987,6 +1188,7 @@ export function _rdLabelBinding(
     if (id === undefined) return
     const rec = _byId.get(id)
     if (rec === undefined) return
+    if (typeof el === 'object' && el !== null) linkTarget(el, id, null)
     // The helper wrote the initial value itself (a `direct()` subscription
     // only records later notifications), so that mount run is fire 1.
     if (mounted && rec.fires === 0) rec.fires = 1
@@ -1069,7 +1271,10 @@ export function _rdLabelSubscribers(source: object, kind: ReactiveBindingKind, e
     for (const sub of subs) {
       const id = resolveSubId(sub)
       const rec = id === undefined ? undefined : _byId.get(id)
-      if (rec !== undefined && rec.binding === kind) rec.target = tag
+      if (rec !== undefined && rec.binding === kind) {
+        rec.target = tag
+        if (el !== null) linkTarget(el, rec.id, null)
+      }
     }
   }
 }

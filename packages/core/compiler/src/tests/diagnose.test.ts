@@ -751,3 +751,24 @@ describe('diagnoseError — router tabs', () => {
     expect(diagnoseError('[Pyreon Router] navigation to /x was cancelled by a guard')).toBeNull()
   })
 })
+
+describe('diagnoseError — compiled sink version skew (_setProp / _setText)', () => {
+  it('names the version skew for a missing `_setText` export, in every phrasing', () => {
+    for (const msg of [
+      "SyntaxError: The requested module '/node_modules/@pyreon/runtime-dom/lib/index.js' does not provide an export named '_setText'",
+      'ReferenceError: _setText is not defined',
+      'TypeError: _setText is not a function',
+    ]) {
+      const d = diagnoseError(msg)
+      expect(d, msg).not.toBeNull()
+      expect(d!.cause).toContain('_setText')
+      expect(d!.fix).toContain('pyreon upgrade')
+    }
+  })
+
+  it('still names `_setProp`, and leaves an unrelated `_setTextContent` alone', () => {
+    expect(diagnoseError('ReferenceError: _setProp is not defined')?.cause).toContain('_setProp')
+    // Answered by the generic undeclared-name entry, not as a version skew.
+    expect(diagnoseError('ReferenceError: _setTextContent is not defined')?.cause ?? '').not.toContain('version skew')
+  })
+})

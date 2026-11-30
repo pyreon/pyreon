@@ -917,6 +917,9 @@ export function applyAttrProp(el: Element, key: string, value: unknown): void {
     // agreeing; inside the compiler's usual `_bind(() => _setAttr(...))` wrapper
     // the call runs in a tracked frame, so signal reads stay live.
     value = (value as () => unknown)()
+    // Dev: report the write again once an accessor value has been read, so the
+    // reads it made are attributed to this element (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'attr', key)
   }
   // URL guard — the SAME predicate `setStaticProp` runs as its FIRST branch
   // (`isBlockedUrl`), so a compiled `<a href={u}>` refuses exactly what the h()
@@ -989,7 +992,12 @@ export function _setSelectWaitHook(hook: (sel: HTMLSelectElement, value: unknown
  */
 export function applyDomProp(el: Element, key: string, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', key)
-  if (typeof value === 'function') value = (value as () => unknown)()
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    // Dev: report the write again once an accessor value has been read, so the
+    // reads it made are attributed to this element (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', key)
+  }
   if (key === 'value' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
     applyValueProp(el, value)
     return
@@ -1057,7 +1065,12 @@ export function applyValueProp(el: Element, value: unknown): void {
   // prop — reaches the compiled sink as the function itself, and assigning it
   // wrote the closure SOURCE into the box. Inside the compiler's reactive
   // `_bind` wrapper this call is tracked, so the read stays live (#4086).
-  if (typeof value === 'function') value = (value as () => unknown)()
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    // Dev: report the write again once an accessor value has been read, so the
+    // reads it made are attributed to this element (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', 'value')
+  }
   if (el.tagName === 'SELECT') {
     if (value != null) node.value = value as string
     selectWaitHook?.(el as HTMLSelectElement, value)

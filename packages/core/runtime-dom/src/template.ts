@@ -7,6 +7,7 @@ import {
   _rdLabelBinding,
   _rdLabelDirect,
   _rdNodeId,
+  _rdNoteTarget,
   _rdOpenBindingFrame,
   _renderBind,
 } from '@pyreon/reactivity/internal'
@@ -576,6 +577,22 @@ export function _bindText(
   // Fallback: bare callable. Use the compiler-provided receiver/caller when
   // present (it preserves `this` for member-expression sources).
   return bindTextTracked(resolveSlowCaller(source, caller, receiver), node, ownerAtSetup)
+}
+
+// ─── Compiled text sink ──────────────────────────────────────────────────────
+
+/**
+ * Compiled sink for a text node that a single-source updater writes with an
+ * already-formatted value: a signal method call (`{n().toFixed(2)}` →
+ * `_bindDirect(n, (v) => _setText(t, v.toFixed(2)))`) and a selector ternary
+ * (`{isSel(k) ? 'X' : 'Y'}` → `sel.subscribe(k, (m) => _setText(t, …))`).
+ * The write is the raw `.data` assignment those updaters always made; the
+ * helper exists so the write is reported to devtools (#4446), as every other
+ * compiled sink's is (`_setAttr`, `_setClass`, …).
+ */
+export function _setText(node: Text, value: unknown): void {
+  if (process.env.NODE_ENV !== 'production') _rdNoteTarget(node, 'text')
+  node.data = value as string
 }
 
 // ─── Direct signal binding (bypasses effect system) ──────────────────────────

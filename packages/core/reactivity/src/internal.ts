@@ -39,6 +39,7 @@ export {
   _rdPreview,
   _rdRegistrySize,
   _rdScopeNodes,
+  _rdTargetBindings,
 } from './reactive-devtools'
 export { _claimContextOwner, _currentScope, _devOwner, _setRequestOwnerReader, _swapPendingOwner } from './scope'
 export {

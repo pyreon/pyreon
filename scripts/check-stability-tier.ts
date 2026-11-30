@@ -437,6 +437,7 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_setPropStatic',
     '_setStyle',
     '_setStyleOnce',
+    '_setText',
     '_setValue',
     '_textSlot',
     '_tpl',

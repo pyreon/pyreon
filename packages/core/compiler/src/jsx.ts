@@ -1557,6 +1557,7 @@ export function transformJSX_JS(
   let needsSetPropImportGlobal = false
   let needsSetPropStaticImportGlobal = false
   let needsSetHtmlImportGlobal = false
+  let needsSetTextImportGlobal = false
   let needsRefImportGlobal = false
   // Template cleanup helper names (`_dispose2/3/4/N`) used anywhere in the file.
   const disposeHelpersGlobal = new Set<string>()
@@ -5886,6 +5887,7 @@ export function transformJSX_JS(
     if (needsSetPropImportGlobal) runtimeDomImports.push('_setProp')
     if (needsSetPropStaticImportGlobal) runtimeDomImports.push('_setPropStatic')
     if (needsSetHtmlImportGlobal) runtimeDomImports.push('_setHtml')
+    if (needsSetTextImportGlobal) runtimeDomImports.push('_setText')
     if (needsRefImportGlobal) runtimeDomImports.push('_ref')
     for (const name of ['_dispose2', '_dispose3', '_dispose4', '_disposeN'])
       if (disposeHelpersGlobal.has(name)) runtimeDomImports.push(name)
@@ -6290,6 +6292,7 @@ export function transformJSX_JS(
     let needsSetProp = false
     let needsSetPropStatic = false
     let needsSetHtml = false
+    let needsSetText = false
     let needsRef = false
 
     function nextVar(): string {
@@ -7003,7 +7006,10 @@ export function transformJSX_JS(
                 : htmlAttrName === 'value' && isValueControlTag(tag)
                   ? ((needsSetValue = true), `(v) => _setValue(${varName}, v)`)
                   : DOM_PROPS.has(htmlAttrName)
-                    ? `(v) => { ${varName}.${htmlAttrName} = v }`
+                    ? // The same sink the tracked path uses (`attrSetter`), so
+                      // both tiers write a DOM property identically and the
+                      // setter reports the element to devtools (#4446).
+                      ((needsSetProp = true), `(v) => _setProp(${varName}, "${htmlAttrName}", v)`)
                     : ((needsSetAttr = true), `(v) => _setAttr(${varName}, "${htmlAttrName}", v)`)
         // Receiver (depth-1 member) costs no allocation and goes in its OWN
         // 4th slot: a receiver can itself be callable (`Date.now()` passes
@@ -7321,20 +7327,22 @@ export function transformJSX_JS(
       }
       // Selector-ternary auto-promotion (companion to the className
       // path). `<td>{() => sel(k) ? 'X' : 'Y'}</td>` becomes
-      // `sel.subscribe(k, (m) => { tVar.data = m ? 'X' : 'Y' })` — the
+      // `sel.subscribe(k, (m) => _setText(tVar, (m ? 'X' : 'Y')))` — the
       // effect-free per-key fast path. See `tryDirectSelectorTernary` for
       // the bail catalog. Reuses the same detector as the attr path.
+      // `_setText` is the raw `.data` write, reported to devtools (#4446).
       const selTernary = tryDirectSelectorTernary(exprNode)
       if (selTernary) {
         const d = nextDisp()
+        needsSetText = true
         bindLines.push(
-          `const ${d} = ${selTernary.selectorRef}.subscribe(${selTernary.keyExpr}, (m) => { ${tVar}.data = (m ? ${selTernary.consequent} : ${selTernary.alternate}) })`,
+          `const ${d} = ${selTernary.selectorRef}.subscribe(${selTernary.keyExpr}, (m) => _setText(${tVar}, (m ? ${selTernary.consequent} : ${selTernary.alternate})))`,
         )
 
         return needsPlaceholder ? '<!>' : ' '
       }
       // Signal-method-call auto-promotion: `<span>{count().toFixed(2)}</span>`
-      // becomes `_bindDirect(count, (v) => { tVar.data = v.toFixed(2) })`.
+      // becomes `_bindDirect(count, (v) => _setText(tVar, v.toFixed(2)))`.
       // Saves the `withTracking` setup + signal lookup per fire — same
       // structural win as `_bindText` for bare signal reads, extended to
       // common formatting patterns. See `tryDirectSignalMethodCall` for the
@@ -7342,9 +7350,10 @@ export function transformJSX_JS(
       const sigMethod = tryDirectSignalMethodCall(exprNode)
       if (sigMethod) {
         needsBindDirectImport = true
+        needsSetText = true
         const d = nextDisp()
         bindLines.push(
-          `const ${d} = _bindDirect(${sigMethod.signalRef}, (v) => { ${tVar}.data = v${sigMethod.methodCall} })`,
+          `const ${d} = _bindDirect(${sigMethod.signalRef}, (v) => _setText(${tVar}, v${sigMethod.methodCall}))`,
         )
 
         return needsPlaceholder ? '<!>' : ' '
@@ -7999,6 +8008,7 @@ export function transformJSX_JS(
     if (needsSetProp) needsSetPropImportGlobal = true
     if (needsSetPropStatic) needsSetPropStaticImportGlobal = true
     if (needsSetHtml) needsSetHtmlImportGlobal = true
+    if (needsSetText) needsSetTextImportGlobal = true
     if (needsRef) needsRefImportGlobal = true
 
     const escaped = html.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
