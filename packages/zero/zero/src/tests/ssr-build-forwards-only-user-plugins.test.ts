@@ -59,6 +59,7 @@ async function resolveOuter(plugins: PluginOption[]): Promise<readonly Plugin[]>
     'build',
     'production',
   )
+
   return resolved.plugins
 }
 
@@ -86,6 +87,7 @@ async function runFunnel(
   })
   const config = captured[0]
   expect(config, 'vite build was never called').toBeDefined()
+
   return config!
 }
 
@@ -149,6 +151,7 @@ describe('the shipped SSR / SSG plugins hand the funnel the right lists (#4892)'
     // Past the stubbed sub-build there is no server bundle to stage or
     // render, so the post-step may throw; the captured config is what counts.
     await closeBundle.call({}).catch(() => {})
+
     return outer
   }
 
