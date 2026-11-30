@@ -261,6 +261,10 @@ const EXCLUDED: ReadonlyMap<string, string> = new Map([
   ],
   ['useLoaderData', 'already warns — a documented, disclosed gap rather than a silent one.'],
   [
+    'useBackgroundTasks',
+    'carries a NAMED warning on Swift by design (no BGTaskScheduler: tasks run in-process), which this zero-warning template cannot express — type-checked on both targets against the stubs, with the warning asserted, in native-background-tasks-payments.test.ts.',
+  ],
+  [
     'useMutation',
     'needs a module-scope `createHttp` client and endpoint this one-hook template cannot express — type-checked on both targets against the stubs in native-runtime-request-bodies.test.ts, and against the real SDK + runtime through the @pyreon/query coverage snippet in real-runtime-typecheck.test.ts.',
   ],
