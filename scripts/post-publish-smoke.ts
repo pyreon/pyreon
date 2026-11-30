@@ -106,6 +106,7 @@ export function parseArgs(argv: readonly string[]): Args {
   ) {
     throw new Error(`invalid --expect-version "${out.expectVersion}"`)
   }
+
   return out
 }
 
@@ -137,6 +138,7 @@ export function resolveDistTag(
       `${pkg}@${tag} is ${version}, expected ${expectVersion} (the dist-tag did not move to the released version)`,
     )
   }
+
   return version
 }
 
@@ -161,6 +163,7 @@ export function checkScaffoldSpecs(
     }
   }
   if (pyreonDeps === 0) problems.push('the scaffold declares no @pyreon/* dependency')
+
   return problems
 }
 
@@ -213,6 +216,7 @@ export function checkLockfileSources(
   for (const proto of ['workspace:', 'link:', 'file:']) {
     if (rawText.includes(`"${proto}`)) problems.push(`the lockfile text contains "${proto}"`)
   }
+
   return problems
 }
 
@@ -244,10 +248,37 @@ export function checkLockfilePyreonVersions(
   for (const name of declared) {
     if (!seen.has(name)) problems.push(`${name}: declared but not in the lockfile`)
   }
+
   return problems
 }
 
 /** Needles missing from an HTML page (each is a string that only a real render contains). */
+/**
+ * Problems with the `@pyreon/*` entries of a `bun.lock`: each must resolve to
+ * `<name>@<version>` from the registry. A local source (`file:`, `link:`,
+ * `workspace:`, a path) or another version is a problem, as is a declared
+ * package with no entry at all.
+ */
+export function checkBunLockPyreon(
+  text: string,
+  declared: readonly string[],
+  version: string,
+): string[] {
+  const problems: string[] = []
+  const seen = new Set<string>()
+  const entry = /"(@pyreon\/[\w.-]+)": \["([^"]+)"/g
+  for (let m = entry.exec(text); m !== null; m = entry.exec(text)) {
+    const name = m[1]!
+    const resolved = m[2]!
+    seen.add(name)
+    if (resolved !== `${name}@${version}`)
+      problems.push(`${name}: bun.lock resolves "${resolved}", expected "${name}@${version}"`)
+  }
+  for (const name of declared) if (!seen.has(name)) problems.push(`${name}: no bun.lock entry`)
+
+  return problems
+}
+
 export function missingText(html: string, needles: readonly string[]): string[] {
   return needles.filter((n) => !html.includes(n))
 }
@@ -260,10 +291,51 @@ interface Cell {
   args: string[]
   /** The typecheck command (inside the project). */
   typecheck: string[]
+  /**
+   * A Bun-workspaces scaffold (the `monorepo` template): installed and built
+   * with bun, since its packages use `workspace:^`, and `app` is the
+   * directory that declares the `@pyreon/*` deps. Omitted → a single npm
+   * project.
+   */
+  bunWorkspace?: { app: string }
   smoke: (dir: string, run: Runner) => Promise<void>
 }
 
 const SSR_HOME_TEXT = ['Stay fast.', 'Signal-Based Reactivity', 'File-Based Routing']
+
+/** Start a node-adapter build and assert the SSR page, the API route and hydration. */
+async function smokeNodeServer(dir: string, run: Runner): Promise<void> {
+  await withProcess(
+    dir,
+    () => ['node', join(dir, 'dist', 'index.js')],
+    async (origin) => {
+      await run.step('smoke: GET / server-renders the home route', async () => {
+        const html = await fetchHtml(`${origin}/`)
+        const missing = missingText(html, SSR_HOME_TEXT)
+        if (missing.length > 0) {
+          throw new Error(
+            `/ did not server-render the home route; missing ${JSON.stringify(missing)}. Body:\n${html.slice(0, 600)}`,
+          )
+        }
+      })
+      await run.step('smoke: GET /api/health answers JSON', async () => {
+        const res = await fetch(`${origin}/api/health`)
+        const type = res.headers.get('content-type') ?? ''
+        if (res.status !== 200 || !type.includes('application/json')) {
+          throw new Error(`/api/health: expected 200 JSON, got ${res.status} "${type}"`)
+        }
+        await res.json()
+      })
+      await run.step('hydrate: /counter increments in Chromium', () =>
+        clickIncrements(`${origin}/counter`, {
+          ready: '[data-pyreon-hydrated]',
+          display: '.counter-display',
+          button: { role: 'button', name: '+' },
+        }),
+      )
+    },
+  )
+}
 
 const CELLS: Cell[] = [
   {
@@ -271,38 +343,17 @@ const CELLS: Cell[] = [
     scaffolder: '@pyreon/create-zero',
     args: ['--template', 'app', '--adapter', 'node', '--yes'],
     typecheck: ['npm', 'run', 'typecheck'],
-    smoke: async (dir, run) => {
-      await withProcess(
-        dir,
-        () => ['node', join(dir, 'dist', 'index.js')],
-        async (origin) => {
-          await run.step('smoke: GET / server-renders the home route', async () => {
-            const html = await fetchHtml(`${origin}/`)
-            const missing = missingText(html, SSR_HOME_TEXT)
-            if (missing.length > 0) {
-              throw new Error(
-                `/ did not server-render the home route; missing ${JSON.stringify(missing)}. Body:\n${html.slice(0, 600)}`,
-              )
-            }
-          })
-          await run.step('smoke: GET /api/health answers JSON', async () => {
-            const res = await fetch(`${origin}/api/health`)
-            const type = res.headers.get('content-type') ?? ''
-            if (res.status !== 200 || !type.includes('application/json')) {
-              throw new Error(`/api/health: expected 200 JSON, got ${res.status} "${type}"`)
-            }
-            await res.json()
-          })
-          await run.step('hydrate: /counter increments in Chromium', () =>
-            clickIncrements(`${origin}/counter`, {
-              ready: '[data-pyreon-hydrated]',
-              display: '.counter-display',
-              button: { role: 'button', name: '+' },
-            }),
-          )
-        },
-      )
-    },
+    smoke: smokeNodeServer,
+  },
+  {
+    // The Bun-workspaces template: the root dispatches to `apps/web` with
+    // `bun run --filter`, and `apps/web` is the app template above.
+    name: 'zero-monorepo-node-ssr',
+    scaffolder: '@pyreon/create-zero',
+    args: ['--template', 'monorepo', '--adapter', 'node', '--yes'],
+    typecheck: ['bun', 'run', 'typecheck'],
+    bunWorkspace: { app: 'apps/web' },
+    smoke: (dir, run) => smokeNodeServer(join(dir, 'apps', 'web'), run),
   },
   {
     name: 'zero-static-ssg',
@@ -395,6 +446,7 @@ class Runner {
       const ms = Date.now() - start
       this.results.push({ cell: this.cell, step: name, ok: true, ms })
       console.log(`✓ [${this.cell}] ${name} (${(ms / 1000).toFixed(1)}s)`)
+
       return value
     } catch (err) {
       const ms = Date.now() - start
@@ -418,6 +470,10 @@ function cleanEnv(npmCache: string, userConfig: string): NodeJS.ProcessEnv {
   env.npm_config_fund = 'false'
   env.npm_config_update_notifier = 'false'
   env.npm_config_yes = 'true'
+  // The Bun-workspaces cell installs with bun: same registry, per-run cache.
+  env.BUN_CONFIG_REGISTRY = REGISTRY
+  env.BUN_INSTALL_CACHE_DIR = join(npmCache, 'bun')
+
   return env
 }
 
@@ -532,6 +588,7 @@ async function fetchHtml(url: string): Promise<string> {
   const type = res.headers.get('content-type') ?? ''
   if (res.status !== 200) throw new Error(`GET ${url}: HTTP ${res.status}`)
   if (!type.includes('text/html')) throw new Error(`GET ${url}: content-type "${type}"`)
+
   return res.text()
 }
 
@@ -587,11 +644,27 @@ async function fetchPackument(pkg: string): Promise<{ 'dist-tags'?: Record<strin
   })
   if (res.status === 404) throw new Error(`${pkg} is not on npm (404)`)
   if (!res.ok) throw new Error(`registry HTTP ${res.status} for ${pkg}`)
+
   return (await res.json()) as { 'dist-tags'?: Record<string, string> }
 }
 
 function readJson<T>(path: string): T {
   return JSON.parse(readFileSync(path, 'utf8')) as T
+}
+
+/** The manifest without `workspace:` deps (a Bun-workspaces app's own sibling packages). */
+function withoutWorkspaceSiblings<
+  T extends { dependencies?: Record<string, string>; devDependencies?: Record<string, string> },
+>(pkg: T): T {
+  const keep = (deps?: Record<string, string>) =>
+    deps &&
+    Object.fromEntries(Object.entries(deps).filter(([, spec]) => !spec.startsWith('workspace:')))
+
+  return {
+    ...pkg,
+    dependencies: keep(pkg.dependencies),
+    devDependencies: keep(pkg.devDependencies),
+  }
 }
 
 async function runCell(cell: Cell, version: string, root: string): Promise<Runner> {
@@ -620,49 +693,77 @@ async function runCell(cell: Cell, version: string, root: string): Promise<Runne
       throw new Error(`the scaffolder wrote no ${name}/package.json`)
     }
   })
+  const appDir = cell.bunWorkspace ? join(dir, cell.bunWorkspace.app) : dir
   const pkg = readJson<{
     dependencies?: Record<string, string>
     devDependencies?: Record<string, string>
-  }>(join(dir, 'package.json'))
+  }>(join(appDir, 'package.json'))
   const declared = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((n) =>
     n.startsWith('@pyreon/'),
   )
   await run.step('specs: every @pyreon/* dep is ^version, nothing local', () => {
-    const problems = checkScaffoldSpecs(pkg, version)
+    // A Bun-workspaces app links its sibling packages with `workspace:^`;
+    // those are the template's own, so only the rest is checked.
+    const problems = checkScaffoldSpecs(withoutWorkspaceSiblings(pkg), version)
     if (problems.length > 0) throw new Error(problems.join('\n'))
     console.log(`  ${declared.length} @pyreon/* deps, all ^${version}`)
   })
-  await run.step('install (npm, registry only)', () =>
-    exec(['npm', 'install', '--no-audit', '--no-fund'], dir, 600_000),
-  )
-  await run.step('lockfile: registry-only sources, @pyreon/* = version', () => {
-    const lockPath = join(dir, 'package-lock.json')
-    if (!existsSync(lockPath)) throw new Error('npm install wrote no package-lock.json')
-    const raw = readFileSync(lockPath, 'utf8')
-    const lock = JSON.parse(raw) as PackageLock
-    const problems = [
-      ...checkLockfileSources(lock, raw),
-      ...checkLockfilePyreonVersions(lock, declared, version),
-    ]
-    // The lockfile is a record; node_modules is what runs. Read it too.
-    const scope = join(dir, 'node_modules', '@pyreon')
-    const onDisk = existsSync(scope) ? readdirSync(scope) : []
-    for (const n of declared) {
-      if (!onDisk.includes(n.slice('@pyreon/'.length))) problems.push(`${n}: not in node_modules`)
-    }
-    for (const n of onDisk) {
-      const v = readJson<{ version?: string }>(join(scope, n, 'package.json')).version
-      if (v !== version) problems.push(`node_modules/@pyreon/${n}: ${v}, expected ${version}`)
-    }
-    if (problems.length > 0) throw new Error(problems.join('\n'))
-    const entries = Object.keys(lock.packages ?? {}).length - 1
-    console.log(
-      `  ${entries} lockfile entries from ${REGISTRY}; ${onDisk.length} @pyreon/* installed, all ${version}`,
+  if (cell.bunWorkspace) {
+    await run.step('install (bun, registry only)', () => exec(['bun', 'install'], dir, 600_000))
+    await run.step('lockfile: @pyreon/* = version from the registry', () => {
+      const lockPath = join(dir, 'bun.lock')
+      if (!existsSync(lockPath)) throw new Error('bun install wrote no bun.lock')
+      const problems = checkBunLockPyreon(readFileSync(lockPath, 'utf8'), declared, version)
+      const scope = join(appDir, 'node_modules', '@pyreon')
+      for (const n of declared) {
+        const pkgPath = join(scope, n.slice('@pyreon/'.length), 'package.json')
+        if (!existsSync(pkgPath)) {
+          problems.push(`${n}: not in ${cell.bunWorkspace!.app}/node_modules`)
+          continue
+        }
+        const installed = readJson<{ version?: string }>(pkgPath).version
+        if (installed !== version)
+          problems.push(`${n}: installed ${installed}, expected ${version}`)
+      }
+      if (problems.length > 0) throw new Error(problems.join('\n'))
+      console.log(`  ${declared.length} declared @pyreon/* installed, all ${version}`)
+    })
+  } else {
+    await run.step('install (npm, registry only)', () =>
+      exec(['npm', 'install', '--no-audit', '--no-fund'], dir, 600_000),
     )
-  })
+    await run.step('lockfile: registry-only sources, @pyreon/* = version', () => {
+      const lockPath = join(dir, 'package-lock.json')
+      if (!existsSync(lockPath)) throw new Error('npm install wrote no package-lock.json')
+      const raw = readFileSync(lockPath, 'utf8')
+      const lock = JSON.parse(raw) as PackageLock
+      const problems = [
+        ...checkLockfileSources(lock, raw),
+        ...checkLockfilePyreonVersions(lock, declared, version),
+      ]
+      // The lockfile is a record; node_modules is what runs. Read it too.
+      const scope = join(dir, 'node_modules', '@pyreon')
+      const onDisk = existsSync(scope) ? readdirSync(scope) : []
+      for (const n of declared) {
+        if (!onDisk.includes(n.slice('@pyreon/'.length))) problems.push(`${n}: not in node_modules`)
+      }
+      for (const n of onDisk) {
+        const v = readJson<{ version?: string }>(join(scope, n, 'package.json')).version
+        if (v !== version) problems.push(`node_modules/@pyreon/${n}: ${v}, expected ${version}`)
+      }
+      if (problems.length > 0) throw new Error(problems.join('\n'))
+      const entries = Object.keys(lock.packages ?? {}).length - 1
+      console.log(
+        `  ${entries} lockfile entries from ${REGISTRY}; ${onDisk.length} @pyreon/* installed, all ${version}`,
+      )
+    })
+  }
   await run.step('typecheck', () => exec(cell.typecheck, dir, 300_000))
-  await run.step('build', () => exec(['npm', 'run', 'build'], dir, 300_000))
+  await run.step('build', () =>
+    exec([cell.bunWorkspace ? 'bun' : 'npm', 'run', 'build'], dir, 300_000),
+  )
   await cell.smoke(dir, run)
+
   return run
 }
 
@@ -697,6 +798,7 @@ async function main(): Promise<number> {
           `the scaffolders disagree on "${args.tag}": ${[...versions].map(([p, v]) => `${p}@${v}`).join(', ')}`,
         )
       }
+
       return [...distinct][0]!
     })
     console.log(`  dist-tag "${args.tag}" → ${version}`)
@@ -779,6 +881,7 @@ function report(args: Args, version: string, cells: Cell[], failures: StepError[
   console.log(
     `\npost-publish smoke passed: ${cells.length} cell(s) against ${args.tag} → ${version}.`,
   )
+
   return 0
 }
 
