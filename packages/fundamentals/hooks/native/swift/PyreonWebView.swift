@@ -1170,16 +1170,19 @@ final class _PyreonWebViewGroups {
 /// Sync html/src/data onto the webview: (re)load only when html/src
 /// changed; always refresh the coordinator's latest data + push it (the
 /// push is a no-op until loaded, and the coordinator re-pushes on
-/// `didFinish`). Shared by the UIKit + AppKit representables.
+/// `didFinish`). Shared by the UIKit + AppKit representables (internal for
+/// `PyreonWebViewTests`).
 @MainActor
-private func _syncPyreonWebView(
+func _syncPyreonWebView(
     _ webView: WKWebView,
     coordinator: _PyreonWebViewCoordinator,
     html: String?,
     src: String?,
     data: String?,
-    reloadKey: String?
+    reloadKey: String?,
+    backNavigation: Bool
 ) {
+    webView.allowsBackForwardNavigationGestures = backNavigation
     coordinator.latestData = data
     coordinator.html = html
     coordinator.src = src
@@ -1202,7 +1205,7 @@ private func _syncPyreonWebView(
 /// handler, and a document-start user script defines
 /// `window.pyreonPostMessage`. Shared by the UIKit + AppKit representables.
 @MainActor
-private func _makePyreonWebView(coordinator: _PyreonWebViewCoordinator, domStorage: Bool) -> WKWebView {
+func _makePyreonWebView(coordinator: _PyreonWebViewCoordinator, domStorage: Bool) -> WKWebView {
     let contentController = WKUserContentController()
     contentController.add(coordinator, name: _pyreonMessageHandlerName)
     contentController.add(coordinator, contentWorld: .defaultClient, name: _pyreonActivationHandlerName)
@@ -1418,8 +1421,10 @@ private struct _PyreonWebViewBridge: UIViewRepresentable {
         context.coordinator.onDownload = onDownload
         context.coordinator.onLoad = onLoad
         context.coordinator.onError = onError
-        webView.allowsBackForwardNavigationGestures = backNavigation
-        _syncPyreonWebView(webView, coordinator: context.coordinator, html: html, src: src, data: data, reloadKey: reloadKey)
+        _syncPyreonWebView(
+            webView, coordinator: context.coordinator, html: html, src: src, data: data, reloadKey: reloadKey,
+            backNavigation: backNavigation
+        )
     }
     static func dismantleUIView(_ webView: WKWebView, coordinator: _PyreonWebViewCoordinator) {
         _PyreonWebViewGroups.shared.leave(coordinator)
@@ -1449,8 +1454,10 @@ private struct _PyreonWebViewBridge: NSViewRepresentable {
         context.coordinator.onDownload = onDownload
         context.coordinator.onLoad = onLoad
         context.coordinator.onError = onError
-        webView.allowsBackForwardNavigationGestures = backNavigation
-        _syncPyreonWebView(webView, coordinator: context.coordinator, html: html, src: src, data: data, reloadKey: reloadKey)
+        _syncPyreonWebView(
+            webView, coordinator: context.coordinator, html: html, src: src, data: data, reloadKey: reloadKey,
+            backNavigation: backNavigation
+        )
     }
     static func dismantleNSView(_ webView: WKWebView, coordinator: _PyreonWebViewCoordinator) {
         _PyreonWebViewGroups.shared.leave(coordinator)
@@ -1458,14 +1465,24 @@ private struct _PyreonWebViewBridge: NSViewRepresentable {
 }
 #endif
 
-/// Shared load logic. `html` → `loadHTMLString`; `src` → a bundled local
-/// file (resolved against `Bundle.main`, the policy-safe path; a name with a
-/// `..` segment is refused) falling back to a remote `http(s)` URL. Any other
-/// `src` loads nothing. Returns whether a load was started.
+/// Shared load logic. `html` → a simulated response for the bundle URL;
+/// `src` → a bundled local file (resolved against `Bundle.main`, the
+/// policy-safe path; a name with a `..` segment is refused) falling back to a
+/// remote `http(s)` URL. Any other `src` loads nothing. Returns whether a load
+/// was started.
+///
+/// `html` is NOT `loadHTMLString`: a document WebKit loads from a string gets
+/// no history for its in-page navigations (a followed `#two` link replaces the
+/// one entry, `history.length` stays 1, `canGoBack` stays false), so the back
+/// swipe of `backNavigation` had nothing to go back to. `loadSimulatedRequest`
+/// loads the same bytes at the same URL (`file://`, same origin, same read
+/// access to the bundle) as an ordinary navigation, whose in-page links add
+/// history, as on Android's `loadDataWithBaseURL`. Locked by
+/// `PyreonWebViewTests.backNavigation`.
 @MainActor
-private func _loadPyreonWebView(_ webView: WKWebView, html: String?, src: String?) -> Bool {
+func _loadPyreonWebView(_ webView: WKWebView, html: String?, src: String?) -> Bool {
     if let html {
-        webView.loadHTMLString(html, baseURL: Bundle.main.bundleURL)
+        webView.loadSimulatedRequest(URLRequest(url: Bundle.main.bundleURL), responseHTML: html)
         return true
     }
     guard let src else { return false }

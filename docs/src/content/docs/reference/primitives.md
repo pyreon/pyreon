@@ -774,7 +774,7 @@ const html = webHostDocument({ script: BUNDLED_EDITOR_IIFE, css: editorCss })
 **Common mistakes**
 
 - Passing a module (import/export) as `script` — the guest page runs it as a plain inline `<script>`; build to a self-contained IIFE first.
-- Referencing an external asset (CDN font, remote image) — a WKWebView `loadHTMLString` page has no base URL; inline everything (data: URIs, `css`).
+- Referencing an external asset (CDN font, remote image) — a native `html` page is a document at the `file://` URL of the app bundle, not a site; inline everything (data: URIs, `css`).
 
 **See also:** `connectWebHost` · `WebView`
 

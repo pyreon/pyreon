@@ -479,7 +479,7 @@ bar.onclick = () => host.emit(String(bar.dataset.id))`,
 // <WebView html={html} data={metrics()} onMessage={(m) => selected.set(m)} />`,
       mistakes: [
         'Passing a module (import/export) as `script` — the guest page runs it as a plain inline `<script>`; build to a self-contained IIFE first.',
-        'Referencing an external asset (CDN font, remote image) — a WKWebView `loadHTMLString` page has no base URL; inline everything (data: URIs, `css`).',
+        'Referencing an external asset (CDN font, remote image) — a native `html` page is a document at the `file://` URL of the app bundle, not a site; inline everything (data: URIs, `css`).',
       ],
       seeAlso: ['connectWebHost', 'WebView'],
     },

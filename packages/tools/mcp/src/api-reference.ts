@@ -1552,7 +1552,7 @@ bar.onclick = () => host.emit(String(bar.dataset.id))`,
 // <WebView html={html} data={metrics()} onMessage={(m) => selected.set(m)} />`,
     notes: 'Build the self-contained HTML page a `<WebView html={…}>` hosts — the document shell for the guest side of the WebView-host pattern. Pairs with `connectWebHost`: bundle a web-only component to an IIFE that calls `connectWebHost()`, wrap it with `webHostDocument({ script })`, pass the result as `<WebView html={…}>`. Everything is INLINED (no external `<script>`/`<link>`) so the same page works as `<iframe srcdoc>` on web and `loadHTMLString` on a WKWebView / Android WebView — truly 1:1, no network, no CSP surprises. See also: connectWebHost, WebView.',
     mistakes: `- Passing a module (import/export) as \`script\` — the guest page runs it as a plain inline \`<script>\`; build to a self-contained IIFE first.
-- Referencing an external asset (CDN font, remote image) — a WKWebView \`loadHTMLString\` page has no base URL; inline everything (data: URIs, \`css\`).`,
+- Referencing an external asset (CDN font, remote image) — a native \`html\` page is a document at the \`file://\` URL of the app bundle, not a site; inline everything (data: URIs, \`css\`).`,
   },
 
   'primitives/Web / NativeIOS / NativeAndroid': {

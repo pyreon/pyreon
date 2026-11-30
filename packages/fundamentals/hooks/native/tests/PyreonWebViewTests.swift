@@ -30,6 +30,7 @@ enum PyreonWebViewTests {
 
         originScope()
         rendererGone()
+        MainActor.assumeIsolated { backNavigation() }
         downloads()
         print("[PyreonWebViewTests] all assertions passed")
         #endif
@@ -215,6 +216,44 @@ enum PyreonWebViewTests {
         for bad in ["file:///etc/hosts", "javascript:alert(1)", "data:text/html,x", "myapp://x", "https://"] {
             check(pyreonWebViewRemoteURL(bad) == nil, "\(bad) is not a remote src")
         }
+    }
+
+    /// `backNavigation` (#4827) through the host's own make / sync / load path
+    /// on a real WKWebView. The edge swipe itself cannot be driven from XCUITest
+    /// (synthesized edge drags pop a NavigationStack but never start WebKit's
+    /// swipe, even with a back item), so this holds its two preconditions: the
+    /// property, and that an in-page link in `html` content IS history. Under
+    /// `loadHTMLString` the followed `#two` link replaced the only entry
+    /// (`backList` empty, `canGoBack` false), so the swipe had nothing to go to.
+    @MainActor
+    static func backNavigation() {
+        func spin(_ what: String, until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(20)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            check(done(), "timed out waiting for \(what)")
+        }
+        let coordinator = _PyreonWebViewCoordinator()
+        let web = _makePyreonWebView(coordinator: coordinator, domStorage: true)
+        let html = "<!doctype html><a id=\"go\" href=\"#two\">Go to two</a>"
+        _syncPyreonWebView(web, coordinator: coordinator, html: html, src: nil, data: nil, reloadKey: nil, backNavigation: true)
+        check(web.allowsBackForwardNavigationGestures, "backNavigation: true turns the swipe on")
+        spin("the html page to load") { coordinator.loaded }
+        check(web.backForwardList.backList.isEmpty, "a fresh page has nothing to go back to")
+
+        web.evaluateJavaScript("document.getElementById('go').click()", completionHandler: nil)
+        spin("the in-page link") { web.url?.fragment == "two" }
+        check(web.canGoBack && web.backForwardList.backList.count == 1, "an in-page link in html content is one entry of history")
+
+        web.goBack()
+        // The URL moves before the list does: wait for both.
+        spin("going back in the page") { web.url?.fragment == nil && web.canGoForward }
+
+        // A data-only sync (same load key) keeps the page and follows the flag.
+        _syncPyreonWebView(web, coordinator: coordinator, html: html, src: nil, data: "x", reloadKey: nil, backNavigation: false)
+        check(!web.allowsBackForwardNavigationGestures, "backNavigation: false turns the swipe off")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(web.canGoForward && web.url?.fragment == nil, "a data-only update does not load the page again (a load drops the forward entry)")
+        print("[PyreonWebViewTests] back navigation assertions passed")
     }
     #endif
 }

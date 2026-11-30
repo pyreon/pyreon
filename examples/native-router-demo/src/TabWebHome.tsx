@@ -3,11 +3,14 @@ import { signal } from '@pyreon/reactivity'
 
 // A full-screen web page in a tab (#4827, #4829). What it PROVES on device:
 //   - Android system Back goes back in the PAGE's history (a followed link)
-//     while it has one, then leaves the tab as before; iOS's edge swipe goes back;
+//     while it has one, then leaves the tab as before. On iOS the followed link
+//     is one entry of history (the page's own Back button returns to #one), the
+//     entry the edge swipe walks: XCUITest cannot start WebKit's swipe, so the
+//     swipe's switch is held by `PyreonWebViewTests.backNavigation`;
 //   - a HIDDEN tab's web view never takes Back from the visible tab's stack
 //     (visited tabs stay composed);
 //   - after the app swaps the page (a new `html`), Back does not return to the
-//     page it replaced;
+//     page it replaced (iOS: the new page's Back button finds no history);
 //   - `onLoad` runs once per document (not for the in-page `#two` navigation),
 //     an unreachable page reports `onError` with kind 'load', and a new
 //     `reloadKey` loads it again. The unreachable page is a closed, ordinary
@@ -17,17 +20,23 @@ import { signal } from '@pyreon/reactivity'
 // The page posts where it is through the reverse bridge, so the tests read it in
 // NATIVE text instead of inside the web view. The link is the only way the page
 // gets history: a user activation, so WebView's history intervention keeps it.
+// A page-side Back: history.back() in the page, so a test can walk the same
+// history the swipe and system Back use.
+const WEB_PAGE_BACK =
+  '<button onclick="history.back()" style="margin:16px;font-size:24px">Back in page</button>'
 const WEB_PAGE_SCRIPT =
   "<script>function send(m){if(window.pyreonPostMessage){window.pyreonPostMessage(m)}else{setTimeout(function(){send(m)},100)}}" +
   "addEventListener('hashchange',function(){send('at:'+(location.hash||'#one'))});</script>"
 const WEB_PAGE_ONE =
   '<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0;font:24px sans-serif">' +
   '<a href="#two" style="display:block;padding:48px 16px;font-size:32px">Go to two</a>' +
+  WEB_PAGE_BACK +
   WEB_PAGE_SCRIPT +
   "<script>send('at:#one')</script></body>"
 const WEB_PAGE_TWO =
   '<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0;font:24px sans-serif">' +
   '<p style="padding:48px 16px">Page two</p>' +
+  WEB_PAGE_BACK +
   WEB_PAGE_SCRIPT +
   "<script>send('at:page-two')</script></body>"
 

@@ -46,8 +46,9 @@ export interface WebViewDownload {
 export interface WebViewProps {
   /**
    * Inline HTML to render (e.g. an ECharts page). Takes precedence over
-   * `src` if both are set. On native this becomes `loadHTMLString` /
-   * `loadDataWithBaseURL`; on web an `<iframe srcdoc>`.
+   * `src` if both are set. On native this is a document at the app bundle's
+   * `file://` URL (iOS `loadSimulatedRequest`, Android `loadDataWithBaseURL`);
+   * on web an `<iframe srcdoc>`.
    */
   html?: string
   /**

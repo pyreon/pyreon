@@ -1655,7 +1655,7 @@ shell (the canonical primitives) with the heavy viz hosted in a
 <Web>{/* render the chart inline — it's already web */}</Web>
 ```
 
-`<WebView>` takes `html` (inline page — `loadHTMLString` / `srcdoc`) OR
+`<WebView>` takes `html` (inline page — `srcdoc` on web, a document at the app bundle's `file://` URL on iOS / Android) OR
 `src` (a LOCAL bundled asset — preferred, policy-safe — or a remote URL).
 For App Store / Play Store review, prefer bundled local assets so the viz
 is app content, not remote code.

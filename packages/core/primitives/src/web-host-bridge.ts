@@ -209,7 +209,7 @@ export interface WebHostDocumentOptions {
  * web and a WKWebView / Android WebView on native, so the panel is 1:1.
  *
  * Everything is inlined (no external `<script>`/`<link>`) so it works as
- * `srcdoc` / `loadHTMLString` with no network and no CSP surprises.
+ * `srcdoc` / an inline native `html` page with no network and no CSP surprises.
  *
  * @example
  * ```ts
