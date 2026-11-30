@@ -157,17 +157,6 @@ interface StreamTick {
   resumed: string
 }
 
-// scripts/stream-server.ts /groceries: an in-memory REST collection seeded with two rows ('1' Milk, '2' Bread).
-const Grocery = defineFeature({
-  name: 'grocery',
-  schema: { id: 'string', title: 'string', done: 'boolean' },
-  api: 'http://127.0.0.1:8791/groceries',
-})
-interface GroceryReset {
-  ok: boolean
-}
-const resetGroceries = streams.endpoint('POST /groceries-reset')
-
 // scripts/stream-server.ts /pages: three pages of two items; the last has no `nextCursor`.
 interface FeedItem {
   id: number
@@ -192,6 +181,16 @@ const failingPost = streams.endpoint('POST /boom')
 // #3979: /upload parses a multipart body and reports each part; /echo reflects a raw body.
 const uploadPost = streams.endpoint('POST /upload')
 const rawPut = streams.endpoint('PUT /echo')
+// scripts/stream-server.ts /groceries: an in-memory REST collection seeded with two rows ('1' Milk, '2' Bread).
+const Grocery = defineFeature({
+  name: 'grocery',
+  schema: { id: 'string', title: 'string', done: 'boolean' },
+  api: 'http://127.0.0.1:8791/groceries',
+})
+interface GroceryReset {
+  ok: boolean
+}
+const resetGroceries = streams.endpoint('POST /groceries-reset')
 /** A small file the device test can send without a picker — the same bytes on every platform. */
 const NOTE_URI = 'data:text/plain;base64,SGVsbG8gUHlyZW9u'
 

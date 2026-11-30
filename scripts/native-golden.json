@@ -7632,13 +7632,13 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "eafbef66e02f832daadd7a18b83ae9e66481b0c85ede35646326a970f0c281dc",
-      "bytes": 192578,
+      "sha": "d46b89a4a3020f81c30a9f6b81c05d05bf8a78a9f57709225486ff3bdd24e218",
+      "bytes": 192587,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
-      "sha": "e2d94ff501c098e25d99b6113274a1de338d76f9a02a5c8b3128e711c5a7d974",
-      "bytes": 194313,
+      "sha": "117a339d8cfd35c323bd986da7a4a6a1c07be3fd29feaa4a0117664ebe74e144",
+      "bytes": 194304,
       "warnings": 2
     },
     "example:native-todomvc/TodoApp.tsx|swift": {
