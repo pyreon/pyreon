@@ -116,17 +116,17 @@ describe('@pyreon/query / @pyreon/http / useFetch — web parity on iOS and Andr
     expect(swift.code).toContain('if __response.isNoContent {\n            throw PyreonQueryDataUndefined(queryHash: "[\\"GET\\",\\"/users/:id\\",{\\"params\\":{\\"id\\":\\(PyreonJSON.stringify(id))}}]")')
     expect(kotlin.code).toContain('if (__response.isNoContent) throw PyreonQueryDataUndefined("[\\"GET\\",\\"/users/:id\\",{\\"params\\":{\\"id\\":${PyreonJson.stringify(id)}}}]")')
     // useFetch(ep): the harness returns nil for an answer without JSON, which the container settles as `resolveEmpty()`.
-    expect(swift.code).toMatch(/await one\.runAllowingEmpty \{[\s\S]*?if __response\.isNoContent \{ return nil \}\n\s*return try __response\.decode\(User\.self\)/)
+    expect(swift.code).toMatch(/await one\.runAllowingEmpty \{[\s\S]*?if __response\.isNoContent \{ return nil \}\n\s*return try __response\.decode\(User_\.self\)/)
     expect(kotlin.code).toMatch(/one\.runAllowingEmpty\(launch = [\s\S]*?if \(__response\.isNoContent\) null else PyreonJson\.decode<User>\(__response\.body\)/)
-    expect(swift.code).toContain('return try __response.isNoContent ? nil : __response.decode(User.self)')
+    expect(swift.code).toContain('return try __response.isNoContent ? nil : __response.decode(User_.self)')
     expect(kotlin.code).toContain('if (__response.isNoContent) null else PyreonJson.decode<User>(__response.body)')
     // A 204 resolves `add` with no data, so its callbacks take the optional value.
-    expect(swift.code).toContain('@State private var add = PyreonMutation<User>()')
+    expect(swift.code).toContain('@State private var add = PyreonMutation<User_>()')
     expect(swift.code).toMatch(/add\.mutate\([^\n]*orEmpty: [\s\S]*?\}\), call: PyreonMutationCallbacksOrEmpty\(onSuccess: \{ u in/)
     expect(kotlin.code).toMatch(/add\.runOrEmpty\(/)
     // `save` declares a value (\`User\`): its data stays non-optional, and a 204 is a decode error natively — the web
     // would hand \`u.name\` an \`undefined\` the type ruled out.
-    expect(swift.code).toMatch(/save\.mutate\([^\n]*, \{ __request in let __response[^\n]*return try __response\.decode\(User\.self\) \}, options: [\s\S]*?\}\), call: PyreonMutationCallbacks\(onSuccess: \{ u in/)
+    expect(swift.code).toMatch(/save\.mutate\([^\n]*, \{ __request in let __response[^\n]*return try __response\.decode\(User_\.self\) \}, options: [\s\S]*?\}\), call: PyreonMutationCallbacks\(onSuccess: \{ u in/)
   })
 
   it('`error()?.message` reads the error\'s message for every container', () => {
