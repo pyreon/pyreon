@@ -271,8 +271,9 @@ export function checkBunLockPyreon(
     const name = m[1]!
     const resolved = m[2]!
     seen.add(name)
-    if (resolved !== `${name}@${version}`)
+    if (resolved !== `${name}@${version}`) {
       problems.push(`${name}: bun.lock resolves "${resolved}", expected "${name}@${version}"`)
+    }
   }
   for (const name of declared) if (!seen.has(name)) problems.push(`${name}: no bun.lock entry`)
 
@@ -722,8 +723,9 @@ async function runCell(cell: Cell, version: string, root: string): Promise<Runne
           continue
         }
         const installed = readJson<{ version?: string }>(pkgPath).version
-        if (installed !== version)
+        if (installed !== version) {
           problems.push(`${n}: installed ${installed}, expected ${version}`)
+        }
       }
       if (problems.length > 0) throw new Error(problems.join('\n'))
       console.log(`  ${declared.length} declared @pyreon/* installed, all ${version}`)

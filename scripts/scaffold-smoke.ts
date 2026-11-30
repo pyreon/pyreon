@@ -38,7 +38,7 @@ import {
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { packPublished } from './emulate-published-install'
 import { removeOnExit } from './remove-on-exit'
@@ -450,14 +450,16 @@ async function runServerSmoke(
   try {
     const deadline = Date.now() + 30_000
     for (;;) {
-      if (child.exitCode !== null)
+      if (child.exitCode !== null) {
         throw new Error(`built server exited early:\n${log.slice(-2000)}`)
+      }
       try {
         await fetch(origin)
         break
       } catch {
-        if (Date.now() > deadline)
+        if (Date.now() > deadline) {
           throw new Error(`built server never became ready:\n${log.slice(-2000)}`)
+        }
         await new Promise((r) => setTimeout(r, 200))
       }
     }

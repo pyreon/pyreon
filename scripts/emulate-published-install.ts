@@ -64,10 +64,11 @@ export function publishedManifest(
         continue
       }
       const version = versions.get(name)
-      if (!version)
+      if (!version) {
         throw new Error(
           `[Pyreon] ${String(manifest['name'])}: no workspace version for ${name} (${range})`,
         )
+      }
       const prefix = range.slice('workspace:'.length)
       resolved[name] = prefix === '*' ? version : `${prefix}${version}`
     }
@@ -110,10 +111,11 @@ export function packPublished(
       stdio: 'ignore',
     })
     const tarball = readdirSync(out).find((f) => f.endsWith('.tgz'))
-    if (!tarball)
+    if (!tarball) {
       throw new Error(
         `[Pyreon] emulate-published-install: npm pack produced no tarball for ${pkgDir}`,
       )
+    }
     mkdirSync(destination, { recursive: true })
     const target = join(destination, tarball)
     cpSync(join(out, tarball), target)
