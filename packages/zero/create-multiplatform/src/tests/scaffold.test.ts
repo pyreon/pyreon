@@ -357,6 +357,9 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.biometric:biometric:1.1.0")')
     // So does useBackgroundTasks' WorkManager edge (PyreonBackgroundTasksAndroid.kt imports androidx.work).
     expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.work:work-runtime:2.10.1")')
+    // WorkManager opens its Room database by reflection on WorkDatabase_Impl's no-arg constructor, which R8 full mode
+    // strips: without this rule the release app dies at launch (found by the todomvc release lane).
+    expect(get('android/app/proguard-rules.pro')).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
   })
 
   it('build-android.sh stamps the FQN package the MainActivity import needs', () => {
@@ -378,11 +381,11 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(g).toContain('isMinifyEnabled = true')
     expect(g).toContain('getDefaultProguardFile("proguard-android-optimize.txt")')
     expect(g).toContain('"proguard-rules.pro"')
-    // The placeholder proguard file ships (app-specific keep rules go here;
-    // the framework needs none).
+    // The proguard file ships with the one rule the runtime needs (WorkManager's
+    // Room constructor); app-specific keep rules go below it.
     const pg = get('android/app/proguard-rules.pro')
     expect(pg).toContain('kotlinx-serialization')
-    expect(pg).toContain('NO manual rules')
+    expect(pg).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
   })
 
   // A release crash is only readable with THAT build's R8 mapping / dSYM.

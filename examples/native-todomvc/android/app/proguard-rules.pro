@@ -11,3 +11,11 @@
 # failure hides the exact class this lane exists to catch.
 #
 # Add keep rules only for YOUR app's own reflection / serialization.
+
+# WorkManager (the useBackgroundTasks runtime, initialised at app start by
+# androidx.startup) opens its Room database by REFLECTION on the generated
+# WorkDatabase_Impl's no-argument constructor. R8 full mode keeps the class
+# but not that constructor, and the release app then dies at launch with
+# NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []
+# (found by the release lane on the emulator). Keep exactly that.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }

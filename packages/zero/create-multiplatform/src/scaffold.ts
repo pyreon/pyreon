@@ -1065,8 +1065,8 @@ kotlin {
     'android/app/proguard-rules.pro',
     `# R8 / ProGuard rules for the release build.
 #
-# The Pyreon Kotlin runtime needs NO manual rules — its only
-# reflection-sensitive dependency is kotlinx-serialization (useFetch /
+# The Pyreon Kotlin runtime needs one rule, for WorkManager (below). Its
+# other reflection-sensitive dependency is kotlinx-serialization (useFetch /
 # loader payloads), which ships its own keep rules
 # (META-INF/com.android.tools/r8/kotlinx-serialization-r8.pro) that R8
 # applies automatically. A real \`gradle assembleRelease\` with
@@ -1074,6 +1074,14 @@ kotlin {
 #
 # Add keep rules for YOUR app's own reflection / serialization here, e.g.:
 #   -keep class com.example.${leaf}.model.** { *; }
+
+# WorkManager (the useBackgroundTasks runtime, initialised at app start by
+# androidx.startup) opens its Room database by REFLECTION on the generated
+# WorkDatabase_Impl's no-argument constructor. R8 full mode keeps the class
+# but not that constructor, and the release app then dies at launch with
+# NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []
+# (found by the release lane on the emulator). Keep exactly that.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
 `,
   )
   add(
