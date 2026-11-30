@@ -49,5 +49,5 @@ export {
   _suspendSubscriber,
   type SoleSubscriberToken,
 } from './signal'
-export { _resetSentinel } from './singleton-sentinel'
+export { _resetSentinel, allowSecondCopyOfRegistered } from './singleton-sentinel'
 export { _frameReads, _replayReads, _sampleReads } from './tracking'

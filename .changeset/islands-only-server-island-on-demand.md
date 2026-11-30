@@ -1,11 +1,13 @@
 ---
 '@pyreon/zero': patch
 '@pyreon/server': patch
+'@pyreon/reactivity': patch
 ---
 
 Islands-only pages (`export const hydrate = 'islands'`) ship less JavaScript and behave the same in `vite` dev as in production.
 
-- The code the client entry and the islands share (the signal core and everything the islands runtime needs) now lives in ONE `islands-runtime` chunk that the entry and every island import. Before, a module the entry used too (an app's own colour mode or store) was copied into the entry, and every island imported the reactive core from two chunks.
-- An islands-only page no longer downloads the server-island code unless it has a server island: zero loads the marker activation on demand, and the client build puts it in a `server-island` chunk of its own. The route base for server islands an island renders later is still set on every islands-only page.
-- `vite` dev now server-renders islands-only pages in every server-rendered mode (`ssg`, `isr`, `auto`), not only `ssr`, so dev boots only their islands instead of mounting the whole app into the shell. The dev render also no longer fails with "Multiple instances" when a lazy route module reaches a package the Vite config process already loaded.
-- `@pyreon/server` keeps the server-island base (`setServerIslandBase`) in a module of its own (a base that is not a root-relative path is now ignored where a marker reads it, with the same dev warning) and builds `server-island.ts` as a lib chunk of its own. No API change.
+- When every page is islands-only, the code the client entry and the islands share (the signal core and the rest of the runtime) lives in ONE `islands-runtime` chunk that the entry and every island import. Before, a module the entry used too (an app's own colour mode or store) was copied into the entry, and every island imported the reactive core from two chunks.
+- In an app with app pages, the DOM runtime and the reactive core are a `pyreon-runtime` chunk of their own, apart from the island hydration code: an app page no longer downloads the island hydrator (about 5.5 KB gzip on zero's islands-only fixture).
+- Server-island support is compiled out of zero's islands-only client when the app's source never mentions `serverIsland` (`__ZERO_SERVER_ISLANDS__`). Where it is used, the activator loads on demand, from a `server-island` chunk of its own, only on a page that has a server island.
+- `vite` dev now server-renders islands-only pages in every server-rendered mode (`ssg`, `isr`, `auto`), not only `ssr`, so dev boots only their islands instead of mounting the whole app into the shell. A lazy route module that reaches a package the Vite config already loaded no longer fails the dev render with "Multiple instances": each package loaded with the config may register one more location (the SSR graph's copy); any other duplicate still throws (`allowSecondCopyOfRegistered` in `@pyreon/reactivity/internal`).
+- `@pyreon/server` keeps the server-island base (`setServerIslandBase`) in a module of its own and builds `server-island.ts` as a lib chunk of its own. No API change.

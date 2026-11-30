@@ -107,15 +107,24 @@ describe('islands-only pages — built SSG output', () => {
     expect([...files].some((f) => f.startsWith('islands-runtime-'))).toBe(true)
   })
 
-  it('an islands-only page with no server island declares no server-island activation code', () => {
+  it('an app whose source declares no server island ships no server-island activation code at all', () => {
     // `/_pyreon/fragment` is the fragment URL the marker activation builds
-    // (`@pyreon/server`'s server-island.ts). The islands runtime loads it only
-    // on a page with a server island; inside the runtime group, every
-    // islands-only page downloaded it (#4765 follow-up, pyreon.dev).
-    const activation = holding('_pyreon/fragment')
-    expect(activation.length).toBeGreaterThan(0)
-    const files = declared(page('/static'))
-    for (const chunk of activation) expect(files).not.toContain(chunk)
+    // (`@pyreon/server`'s server-island.ts). The fixture never mentions
+    // `serverIsland`, so `__ZERO_SERVER_ISLANDS__` is false and the marker
+    // scan, the activator import and the base are compiled out of zero's
+    // islands-only client; before, every islands-only page with an island
+    // downloaded the activation code (pyreon.dev, which has none).
+    expect(holding('_pyreon/fragment')).toEqual([])
+    expect(holding('pyreon-server-island')).toEqual([])
+  })
+
+  it('an app page declares no island hydration code (an app with app pages keeps it in the islands runtime)', () => {
+    // `data-island-hydrated` is what the island hydrator stamps
+    // (`@pyreon/server/client`); only an islands-only page loads it.
+    const hydration = holding('data-island-hydrated')
+    expect(hydration.length).toBeGreaterThan(0)
+    const files = declared(page('/'))
+    for (const chunk of hydration) expect(files).not.toContain(chunk)
   })
 
   it('an islands-only page with no islands declares nothing but the entry', () => {

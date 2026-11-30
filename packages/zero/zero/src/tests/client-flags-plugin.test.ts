@@ -8,7 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly } from '../client-flags-plugin'
+import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly, mayDeclareServerIslands } from '../client-flags-plugin'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -225,8 +225,29 @@ describe('every page islands-only', () => {
     expect((await hook({ root: some }, { ...build, isSsrBuild: true }))?.build).toBeUndefined()
   })
 
-  it('keeps the framework runtime out of the entry: one shared runtime chunk the entry and the islands import', async () => {
+  it('mayDeclareServerIslands: true when app source mentions serverIsland, false otherwise, true on doubt', () => {
+    const none = project({ 'index.tsx': PAGE })
+    expect(mayDeclareServerIslands(join(none, 'src'))).toBe(false)
+    const some = project({ 'index.tsx': `import { serverIsland } from '@pyreon/zero'\n${PAGE}` })
+    expect(mayDeclareServerIslands(join(some, 'src'))).toBe(true)
+    expect(mayDeclareServerIslands(join(none, 'missing-src'))).toBe(false)
+  })
+
+  it('an app with app pages keeps the DOM runtime apart from the island hydration code', async () => {
     const some = project({ 'index.tsx': PAGE, 'docs.tsx': `${PAGE}export const hydrate = 'islands'\n` })
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    const groups = (await hook({ root: some }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
+    const dom = groups.find((g) => g.name === 'pyreon-runtime')!
+    const islands = groups.find((g) => g.name === 'islands-runtime')!
+    expect(dom.priority).toBeGreaterThan(islands.priority)
+    expect((dom.test as RegExp).test('/repo/packages/core/runtime-dom/src/hydrate.ts')).toBe(true)
+    expect((islands.test as RegExp).test('/repo/packages/core/server/src/client.ts')).toBe(true)
+    expect((islands.test as RegExp).test('/repo/packages/core/reactivity/src/signal.ts')).toBe(false)
+  })
+
+  it('keeps the framework runtime out of the entry: one shared runtime chunk the entry and the islands import', async () => {
+    // Every page islands-only: the shape that shares the runtime with the entry.
+    const some = project({ '_layout.tsx': `${LAYOUT}export const hydrate = 'islands'\n`, 'index.tsx': PAGE })
     const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
     const groups = (await hook({ root: some }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
     const runtime = groups.find((g) => g.name === 'islands-runtime')!

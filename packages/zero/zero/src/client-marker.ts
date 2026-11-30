@@ -74,6 +74,8 @@ function watchServerModules(): void {
   if (hot) hot.on(SSR_UPDATE_EVENT, () => location.reload())
 }
 
+declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
+
 /** True when the server marked this page islands-only. */
 export function isIslandsOnlyPage(): boolean {
   // pyreon-lint-disable-next-line pyreon/prefer-isserver -- importing isServer costs every page a request (see the module comment)
@@ -106,19 +108,22 @@ export function startIslandsOnlyPage(options: IslandsOnlyOptions): () => void {
       )
     }
   }
-  // A server island outside every client island is activated by the islands
-  // runtime's scan: no router or app runs on this page to mount it, so it
-  // stayed on its fallback forever. With no client island to hydrate, only
-  // the small activator loads, not the client-island runtime.
-  if (!hydrates && document.querySelector('pyreon-server-island') === null) return () => {}
-  // Two separate `import()` statements, not one conditional expression: Vite
-  // preloads the dependencies of every import in an expression, so a ternary
-  // fetched the server-island chunk on every page.
-  if (!hydrates) {
+  // A server island outside every client island: no router or app runs on
+  // this page to mount it, so the small activator does (it stayed on its
+  // fallback forever before). Loaded from here, next to the islands runtime
+  // and not from inside it, so the runtime chunk has no dynamic import of
+  // its own and never imports the entry (Vite's preload helper lives there).
+  // `__ZERO_SERVER_ISLANDS__` is `false` when the app's source never mentions
+  // `serverIsland`, which compiles all of this out.
+  // The constant check inline, not behind a helper: the minifier folds an
+  // inline `false` and drops the import, but kept the call to a helper.
+  if (
+    (typeof __ZERO_SERVER_ISLANDS__ === 'undefined' || __ZERO_SERVER_ISLANDS__) &&
+    document.querySelector('pyreon-server-island') !== null
+  ) {
     import('./client-server-islands').then((m) => m.startServerIslands(), loadFailed)
-
-    return () => {}
   }
+  if (!hydrates) return () => {}
   let disposed = false
   let stop: (() => void) | null = null
   import('./client-islands').then((m) => {

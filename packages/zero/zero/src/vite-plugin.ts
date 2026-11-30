@@ -97,6 +97,7 @@ import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
 import { withSilent } from "@pyreon/reactivity";
+import { allowSecondCopyOfRegistered } from "@pyreon/reactivity/internal";
 
 const VIRTUAL_ROUTES_ID = "virtual:zero/routes";
 
@@ -559,6 +560,14 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		},
 
 		configureServer(server) {
+			// The dev render imports lazy route modules, and one can reach a
+			// package this process already loaded with the Vite config
+			// (pyreon.dev's blog plugin loads `@pyreon/zero-content`'s lib; the
+			// route loads its source through the SSR graph). That pair is
+			// expected, so each package loaded so far may register ONE more
+			// location; a real duplicate (a third copy, or two copies of a
+			// package the config never loaded) still throws with both paths.
+			allowSecondCopyOfRegistered();
 			// PZ-11 — visibility: when the user configures `server.proxy`,
 			// zero's dev middlewares yield matching URLs to Vite's proxy
 			// (registered downstream). Say so once — the original bug report
@@ -1862,14 +1871,7 @@ async function renderSsr(
 
 	let result: Awaited<ReturnType<typeof serverPkg.renderPage>>;
 	try {
-		// Inside the sentinel's silent window like every other dev SSR load
-		// (`ssrLoadModuleQuiet`): the render imports lazy route modules, and a
-		// package one of them reaches may already be loaded once in this
-		// process by the config (pyreon.dev's blog plugin imports
-		// `@pyreon/zero-content`). Two module records of one package are
-		// expected across the plugin process and the SSR graph; outside the
-		// window the sentinel threw and the page answered 500.
-		result = await withSilent(() => serverPkg.renderPage(
+		result = await serverPkg.renderPage(
 			App as Parameters<typeof serverPkg.renderPage>[0],
 			routerInst as Parameters<typeof serverPkg.renderPage>[1],
 			// The router strips its base from `url`; renderPage preloads and
@@ -1885,7 +1887,7 @@ async function renderSsr(
 					preloaded = true;
 				},
 			},
-		));
+		);
 	} catch (err) {
 		if (typeof err === "object" && err !== null) {
 			let route: string | undefined;

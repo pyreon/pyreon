@@ -60,19 +60,24 @@ const SIGNAL_MODULE = /[\\/](?:core|@pyreon)[\\/]reactivity[\\/](?:src[\\/]signa
  */
 const FRAMEWORK_RUNTIME = /[\\/](?:core|@pyreon)[\\/](?:reactivity|core|runtime-dom|server)[\\/](?:src|lib)[\\/]/
 
-/** The islands runtime: each expression kept whole inside its own group. */
-const ISLANDS_RUNTIME_MODULE = new RegExp(`(?:${SERVER_CLIENT_DIR.source})|(?:${ZERO_ISLANDS_FILE.source})|(?:${SIGNAL_MODULE.source})`)
+/** `@pyreon/runtime-dom`, source or lib (an app with app pages: its own shared chunk). */
+const RUNTIME_DOM_MODULE = /[\\/](?:core|@pyreon)[\\/]runtime-dom[\\/](?:src|lib)[\\/]/
+
+/** The island bootstrap: each expression kept whole inside its own group. */
+const ISLANDS_RUNTIME_BOOTSTRAP = new RegExp(`(?:${SERVER_CLIENT_DIR.source})|(?:${ZERO_ISLANDS_FILE.source})`)
+
+/** The bootstrap plus the signal module (every page islands-only). */
+const ISLANDS_RUNTIME_MODULE = new RegExp(`(?:${ISLANDS_RUNTIME_BOOTSTRAP.source})|(?:${SIGNAL_MODULE.source})`)
 
 /**
  * The server-island marker code: `@pyreon/server`'s `server-island.ts` (or
  * its `_chunks/server-island-<hash>.js` lib chunk, which `@pyreon/server`
- * builds as a file of its own), the name and path validators only it uses in
- * the browser (`island-name.ts`, `route-path.ts`; the runtime group otherwise
- * took them in through `@pyreon/server/client`'s re-exports), and zero's
- * `client-server-islands`.
+ * builds as a file of its own), the name validator only it uses in the
+ * browser (`island-name.ts`; the runtime group otherwise took it in through
+ * `@pyreon/server/client`'s re-exports), and zero's `client-server-islands`.
  */
 const SERVER_ISLAND_MODULE =
-  /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src[\\/](?:server-island|island-name|route-path)\.[cm]?[jt]s|lib[\\/]_chunks[\\/](?:server-island|route-path)-[\w-]+\.js)$|[\\/]client-server-islands(?:-[\w-]+)?\.[cm]?[jt]s$/
+  /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src[\\/](?:server-island|island-name)\.[cm]?[jt]s|lib[\\/]_chunks[\\/]server-island-[\w-]+\.js)$|[\\/]client-server-islands(?:-[\w-]+)?\.[cm]?[jt]s$/
 
 export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plugin {
   return {
@@ -83,13 +88,15 @@ export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plug
       const routesDir = join(root, 'src', 'routes')
       const hydrate = !isSpaEverywhere(userConfig, appMode, routesDir)
       const islandsOnly = rulesDeclareHydrate(userConfig) || mayDeclareIslandsOnly(routesDir)
+      const appPages = !(islandsOnly && (await allPagesIslandsOnly(userConfig, appMode, routesDir)))
 
       return {
-        ...(islandsOnly && !env.isSsrBuild ? { build: islandsRuntimeChunk() } : {}),
+        ...(islandsOnly && !env.isSsrBuild ? { build: islandsRuntimeChunk(!appPages) } : {}),
         define: {
           __ZERO_HYDRATE__: JSON.stringify(hydrate),
           __ZERO_ISLANDS_ONLY__: JSON.stringify(islandsOnly),
-          __ZERO_APP_PAGES__: JSON.stringify(!(islandsOnly && (await allPagesIslandsOnly(userConfig, appMode, routesDir)))),
+          __ZERO_APP_PAGES__: JSON.stringify(appPages),
+          __ZERO_SERVER_ISLANDS__: JSON.stringify(mayDeclareServerIslands(join(root, 'src'))),
         },
       }
     },
@@ -184,6 +191,41 @@ export function mayDeclareIslandsOnly(routesDir: string): boolean {
 }
 
 /**
+ * True when any source file under `srcDir` mentions `serverIsland` (the
+ * declaration, or an import of it). `false` compiles the server-island
+ * support out of zero's islands-only client (`__ZERO_SERVER_ISLANDS__`: the
+ * marker scan, the on-demand activator import, the route base). Same scope
+ * as `@pyreon/vite-plugin`'s islands registry prescan: the app's own source.
+ * Every doubt (a symlink, an unreadable tree) answers `true`.
+ */
+export function mayDeclareServerIslands(srcDir: string): boolean {
+  const stack = [srcDir]
+  try {
+    while (stack.length > 0) {
+      const dir = stack.pop()!
+      let entries: Dirent[]
+      try {
+        entries = readdirSync(dir, { withFileTypes: true })
+      } catch (err) {
+        if (dir === srcDir && (err as NodeJS.ErrnoException).code === 'ENOENT') return false
+        throw err
+      }
+      for (const entry of entries) {
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) stack.push(full)
+        } else if (entry.isSymbolicLink()) return true
+        else if (/\.[mc]?[jt]sx?$/.test(entry.name) && readFileSync(full, 'utf-8').includes('serverIsland')) return true
+      }
+    }
+  } catch {
+    return true
+  }
+
+  return false
+}
+
+/**
  * True when every page under `routesDir` is islands-only, read with the same
  * scan and resolver the route generator uses. Every doubt (no routes, a scan
  * error) answers `false`: a wrong `true` would drop the app a page needs.
@@ -220,20 +262,56 @@ interface ChunkGroup {
   includeDependenciesRecursively?: boolean
 }
 
-export function islandsRuntimeChunk(): { rolldownOptions: { output: { codeSplitting: { groups: ChunkGroup[] } } } } {
+/**
+ * `allIslandsOnly` (every page islands-only, `__ZERO_APP_PAGES__` false): the
+ * framework runtime the entry and the islands share goes in the runtime chunk
+ * (see the groups). In an app with app pages the entry starts the app
+ * (`startClient` imports core, runtime-dom and the router statically), so
+ * the runtime keeps to its own dependencies and the entry keeps what it
+ * imports: app pages never load the island hydration code.
+ */
+export function islandsRuntimeChunk(
+  allIslandsOnly: boolean,
+): { rolldownOptions: { output: { codeSplitting: { groups: ChunkGroup[] } } } } {
+  // The server-island marker code loads only on a page with a server island
+  // (`client-marker.ts` imports it on demand). Without its own group, the
+  // runtime group pulled it in as a dependency of `@pyreon/server/client` (a
+  // group takes its modules' dependencies along), so every islands-only page
+  // downloaded it: about 600 B gzip on pyreon.dev. Its own dependencies (the
+  // codec, the base) stay with the runtime.
+  const serverIsland: ChunkGroup = { name: 'server-island', priority: 4, test: SERVER_ISLAND_MODULE, includeDependenciesRecursively: false }
+  if (!allIslandsOnly) {
+    return {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              serverIsland,
+              // What the entry itself needs stays out of the shared chunks, so a
+              // page with no island loads only the entry.
+              { name: 'entry-deps', tags: ['$initial'], priority: 3 },
+              // The DOM runtime and the reactive core it imports: what app
+              // pages and islands share. Its own chunk, so an app page (whose
+              // app client imports the renderer) never loads the island
+              // hydration code below; in one group with it, every app page did.
+              { name: 'pyreon-runtime', priority: 2, test: RUNTIME_DOM_MODULE },
+              // `@pyreon/server/client` and zero's own `client-islands` (source
+              // or lib chunk) with what is left of their dependencies (the
+              // island codec, the strategies): loaded by islands-only pages only.
+              { name: 'islands-runtime', priority: 1, test: ISLANDS_RUNTIME_BOOTSTRAP },
+            ],
+          },
+        },
+      },
+    }
+  }
+
   return {
     rolldownOptions: {
       output: {
         codeSplitting: {
           groups: [
-            // The server-island marker code loads only on a page with a server
-            // island (`client-islands.ts` imports it on demand). Without its
-            // own group, the runtime group below pulled it in as a dependency
-            // of `@pyreon/server/client` (a group takes its modules'
-            // dependencies along), so every islands-only page downloaded it:
-            // about 600 B gzip on pyreon.dev, which has no server island. Its
-            // own dependencies (the codec, the base) stay with the runtime.
-            { name: 'server-island', priority: 4, test: SERVER_ISLAND_MODULE, includeDependenciesRecursively: false },
+            serverIsland,
             // What the entry needs and the framework runtime does not (the
             // client dispatch, the islands registry, Vite's preload helper,
             // the app's own entry code) stays in the entry, so a page with no
@@ -242,11 +320,10 @@ export function islandsRuntimeChunk(): { rolldownOptions: { output: { codeSplitt
             // `client-marker.ts`).
             { name: 'entry-deps', tags: ['$initial'], priority: 3, includeDependenciesRecursively: false, test: (id: string) => !FRAMEWORK_RUNTIME.test(id) },
             {
-              // `@pyreon/server/client`, zero's own `client-islands` (its
-              // source, or its lib chunk) so it is not a request of its own,
-              // the signal module, and everything they import (the reactive
-              // core, the DOM runtime): ONE chunk, cached across pages, that
-              // the entry and every island import the shared code from. A
+              // `@pyreon/server/client`, zero's own `client-islands`, the
+              // signal module, and everything they import (the reactive core,
+              // the DOM runtime): ONE chunk, cached across pages, that the
+              // entry and every island import the shared code from. A
               // framework module the entry needs too (an app's own signals) is
               // not copied into the entry: the entry imports it from here, as
               // the islands do.

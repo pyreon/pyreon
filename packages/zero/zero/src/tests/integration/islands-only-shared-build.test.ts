@@ -2,9 +2,11 @@
  * Islands-only pages (#4371): where the code the client entry and the islands
  * BOTH need goes, on the built output of a real SSG build.
  *
- * The fixture is built with `entry-client-shared.ts`, an entry that reads a
- * signal itself (an app's colour mode or store), next to the `Counter` island,
- * which reads signals too. The signal core must live in ONE chunk, the
+ * The fixture is built with every page islands-only (`'/**'` rule, so
+ * `__ZERO_APP_PAGES__` is false) and with `entry-client-shared.ts`, an entry
+ * that reads a signal itself (an app's colour mode or store), next to the
+ * `Counter` island, which reads signals too. (An app with app pages keeps the
+ * runtime to its own dependencies: `islands-only-build.test.ts`.) The signal core must live in ONE chunk, the
  * `islands-runtime` group chunk, that the entry and every island import it
  * from: not copied into the entry (the islands then imported the reactive
  * core from the entry AND the runtime, measured on pyreon.dev at about 1 KB
@@ -34,7 +36,7 @@ const holding = (needle: string): string[] =>
 
 beforeAll(async () => {
   dist = await mkdtemp(join(tmpdir(), 'pyreon-islands-only-shared-'))
-  await buildIslandsOnlyFixture(dist, undefined, undefined, '/src/entry-client-shared.ts')
+  await buildIslandsOnlyFixture(dist, undefined, { '/**': { hydrate: 'islands' } }, '/src/entry-client-shared.ts')
   for (const file of readdirSync(join(dist, 'assets'))) {
     if (file.endsWith('.js')) chunks.set(file, readFileSync(join(dist, 'assets', file), 'utf8'))
   }
@@ -57,6 +59,13 @@ describe('islands-only pages — code the entry and the islands share', () => {
     const entry = /<script type="module"[^>]*src="\/assets\/([^"]+)"/.exec(html)![1]!
     expect(chunks.get(entry)).not.toContain(SIGNAL_CORE)
     expect(staticImports(entry)).toContain(holding(SIGNAL_CORE)[0])
+  })
+
+  it('the runtime chunk never imports the entry (no cycle through Vite\'s preload helper)', () => {
+    const html = readFileSync(join(dist, 'static', 'index.html'), 'utf8')
+    const entry = /<script type="module"[^>]*src="\/assets\/([^"]+)"/.exec(html)![1]!
+    const runtime = holding(SIGNAL_CORE)[0]!
+    expect(staticImports(runtime)).not.toContain(entry)
   })
 
   it('the island imports it from that chunk too', () => {

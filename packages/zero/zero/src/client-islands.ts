@@ -13,6 +13,8 @@ import type { IslandRootLoader, IslandsRegistry } from './client-marker'
 
 /** zero's route base, a build-time constant (see vite-plugin.ts). */
 declare const __ZERO_BASE__: string
+/** `false` when the app's source declares no server island (client-flags-plugin.ts). */
+declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
 
 /**
  * Hydrate the islands on an islands-only page. Returns a cleanup that ends
@@ -35,24 +37,12 @@ export function startIslands(
     hydrateStores(storeState as Record<string, Record<string, unknown>>)
   }
 
-  // The base comes first, before any island can render a server island
-  // (`client-server-islands.ts` says why it is code, not the DOM). The
-  // activation code loads only on a page that HAS a server island: every
-  // other islands-only page shipped it for nothing (about 600 B gzip on
-  // pyreon.dev, which has none).
-  setServerIslandBase(typeof __ZERO_BASE__ !== 'undefined' ? __ZERO_BASE__ : '/')
-  // pyreon-lint-disable-next-line pyreon/no-window-in-ssr, pyreon/no-dom-in-setup -- client-only: startIslandsOnlyPage runs this after it found a document
-  if (document.querySelector('pyreon-server-island') !== null) {
-    import('./client-server-islands').then(
-      (m) => m.startServerIslands(),
-      (err: unknown) => {
-        // oxlint-disable-next-line no-console
-        console.error(
-          process.env.NODE_ENV !== 'production' ? '[Pyreon] Could not load the server-islands runtime for this page:' : '[Pyreon]',
-          err,
-        )
-      },
-    )
+  // The base for server islands an island renders (no router runs here to
+  // give it; `client-server-islands.ts` says why it is code, not the DOM).
+  // The top-level ones are activated by `client-marker.ts`. Compiled out when
+  // the app's source declares no server island (`__ZERO_SERVER_ISLANDS__`).
+  if (typeof __ZERO_SERVER_ISLANDS__ === 'undefined' || __ZERO_SERVER_ISLANDS__) {
+    setServerIslandBase(typeof __ZERO_BASE__ !== 'undefined' ? __ZERO_BASE__ : '/')
   }
   if (!islands) return () => {}
 
