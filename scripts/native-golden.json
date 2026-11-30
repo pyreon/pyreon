@@ -7512,13 +7512,13 @@
       "warnings": 1
     },
     "example:native-router-demo/TabWebHome.tsx|swift": {
-      "sha": "473b1016a27392997a85ef30653006f2c3843007259b97d42db971fbc9cf7b31",
-      "bytes": 2186,
+      "sha": "7bbe2705c63132c9ff5b76d412396792b3a00e0e67aea2234e96e1d9b81ffb9b",
+      "bytes": 2343,
       "warnings": 0
     },
     "example:native-router-demo/TabWebHome.tsx|kotlin": {
-      "sha": "470d1f275ecc638f6d572f7884b998da62ffbbf333a20961d1cbf5a9803aa2cd",
-      "bytes": 2321,
+      "sha": "ddccd111cbc7b3e3df2ba59821e3494f4ae7420d04bde43f8f77b023fccb2063",
+      "bytes": 2478,
       "warnings": 0
     },
     "example:native-showcase/TodayApp.tsx|swift": {

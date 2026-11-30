@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebView } from '../index'
 
 const cleanups: Array<() => void> = []
+
 afterEach(() => {
   while (cleanups.length) cleanups.pop()?.()
   vi.restoreAllMocks()
@@ -45,6 +46,7 @@ function mountView(
     writes.push([name, value])
     original(name, value)
   })
+
   return { frame, writes, unmount: dispose }
 }
 
