@@ -28,7 +28,7 @@ import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { withSilent } from '@pyreon/reactivity'
-import type { BuildOptions, Plugin } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import {
@@ -1388,6 +1388,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // client build emits hashed files. See `buildInnerBuildOptions`.
   let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
+  let cssTarget: BuildOptions['cssTarget']
+  let cssMinify: BuildOptions['cssMinify']
+  let userCss: UserConfig['css']
   // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
   // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
   // so it emits assets exactly as the outer build did. Route URLs read
@@ -1396,15 +1399,18 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
-  // USER plugins captured from the OUTER build's resolved plugin chain.
-  // Forwarded into the inner SSR sub-build so non-zero plugins (e.g.
+  // The OUTER build's resolved plugin chain, whose USER entries are
+  // forwarded into the inner SSR sub-build so non-zero plugins (e.g.
   // @pyreon/zero-content's content() plugin which transforms .md →
   // .tsx) work inside the SSG path-enumeration + per-page render
   // passes. Without this, route files that import from a user plugin's
   // virtual module OR import a file type a user plugin handles crash
   // the inner build with unresolved-import / parse errors. See
-  // `buildSsrBundle`'s userPlugins option for the filtering rules.
-  let userPlugins: readonly Plugin[] = []
+  // `buildSsrBundle`'s `outerPlugins` option for the filtering rules.
+  let resolvedPlugins: readonly Plugin[] = []
+  // The raw `plugins` option, read in `config()`: which of the resolved
+  // entries the USER supplied (see `pickUserPlugins`).
+  let declaredPlugins: PluginOption | undefined
   // Track whether this plugin instance is running inside the inner SSR
   // sub-build (where it must be a no-op) vs. the outer client build.
   const isInnerBuild = process.env[SSG_BUILD_FLAG] === '1'
@@ -1458,6 +1464,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
     enforce: 'post',
 
     config(userViteConfig, env) {
+      declaredPlugins = userViteConfig.plugins
+      userCss = userViteConfig.css
       // Enable Vite's build manifest on the OUTER client build so closeBundle
       // can map each route → its chunk graph for per-route modulepreload.
       // Skip the inner SSR sub-build (no-op there) and any SSR build. The
@@ -1481,6 +1489,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
+      cssTarget = resolved.build.cssTarget
+      cssMinify = resolved.build.cssMinify
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
@@ -1488,10 +1498,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // `logLevel` — a caller running `vite build --logLevel warn`, or a tool
       // driving zero programmatically, must not get the progress narration.
       logInfo = (msg) => resolved.logger.info(msg)
-      // Capture the resolved plugin chain — `buildSsrBundle` filters
-      // out the zero + pyreon plugins (which the inner build adds back
-      // itself) and forwards everything else.
-      userPlugins = resolved.plugins as readonly Plugin[]
+      // Capture the resolved plugin chain — `buildSsrBundle` keeps the
+      // USER entries of it (`declaredPlugins`), drops the zero + pyreon
+      // plugins (which the inner build adds back itself) and forwards the rest.
+      resolvedPlugins = resolved.plugins as readonly Plugin[]
     },
 
     async closeBundle() {
@@ -1594,7 +1604,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           userConfig,
           assetsInlineLimit,
           assetsDir,
-          userPlugins,
+          cssTarget,
+          cssMinify,
+          css: userCss,
+          outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins },
           base: assetBase,
         })
       } finally {
