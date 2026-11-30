@@ -65,7 +65,8 @@ jobs:
        (github.event.workflow_run.name != 'Release' ||
         startsWith(github.event.workflow_run.head_commit.message, 'chore: version packages')))
     runs-on: ubuntu-latest
-    # Measured locally: three cells in about 70 s on a warm machine, the first
+    # Measured locally: three cells in about 70 s on a warm machine (the
+    # monorepo cell, added later, takes about 35 s more), the first
     # npm install (cold private cache) 36 s. Setup (install, Chromium) about
     # 3 min. 25 leaves room for a slow registry without hiding a hang.
     timeout-minutes: 25
