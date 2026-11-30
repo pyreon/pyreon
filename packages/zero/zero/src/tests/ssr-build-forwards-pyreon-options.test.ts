@@ -63,6 +63,7 @@ async function run(pyreonOptions: PyreonPluginApi['pyreonOptions']): Promise<Inl
   const { buildSsrBundle, materializeEntry } = await import('../ssr-build-shared')
   const entryPath = join(root, '.zero-entry.js')
   await materializeEntry(entryPath, 'export default {}\n')
+  const outerPyreon = { name: 'pyreon', api: { pyreonOptions } } as Plugin
   await buildSsrBundle({
     root,
     entryPath,
@@ -70,7 +71,7 @@ async function run(pyreonOptions: PyreonPluginApi['pyreonOptions']): Promise<Inl
     outputFilename: 'entry-server.js',
     envFlag: ENV_FLAG,
     userConfig: {},
-    userPlugins: [{ name: 'pyreon', api: { pyreonOptions } }] as Plugin[],
+    outerPlugins: { resolved: [outerPyreon], declared: [outerPyreon] },
   })
   const config = captured[0]
   expect(config, 'vite build was never called').toBeDefined()

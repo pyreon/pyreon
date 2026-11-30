@@ -27,7 +27,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
-import type { BuildOptions, Plugin } from 'vite'
+import type { BuildOptions, Plugin, PluginOption } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
 import { innerPyreonOptions } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
@@ -144,6 +144,14 @@ export function _registerSsgEntryRenderer(renderer: SsgEntryRenderer): void {
   _ssgEntryRenderer = renderer
 }
 
+/** The outer build's plugin lists — see `BuildSsrBundleOptions.outerPlugins`. */
+export interface OuterPlugins {
+  /** `resolved.plugins` from `configResolved`: the whole chain. */
+  resolved: readonly Plugin[]
+  /** `userViteConfig.plugins` from a `config` hook: the raw user option. */
+  declared: PluginOption | undefined
+}
+
 export interface BuildSsrBundleOptions {
   /** Project root — passed to Vite as `root`. */
   root: string
@@ -196,11 +204,11 @@ export interface BuildSsrBundleOptions {
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
   /**
-   * USER plugins from the outer Vite config — propagated into the inner
-   * SSR sub-build so non-zero plugins (`@pyreon/zero-content`'s
-   * `content()`, custom Vite plugins, etc.) can still resolve their
-   * virtual modules + transform their file types inside the SSG path
-   * enumeration + per-page render passes.
+   * The OUTER build's plugins, from which the USER plugins are forwarded into
+   * the inner SSR sub-build so non-zero plugins (`@pyreon/zero-content`'s
+   * `content()`, custom Vite plugins, etc.) can still resolve their virtual
+   * modules + transform their file types inside the SSG path enumeration +
+   * per-page render passes.
    *
    * Pre-fix the inner build's plugin chain was hardcoded to
    * `[pyreon(), zeroPlugin()]`. The SSG plugin's `getStaticPaths`
@@ -212,13 +220,17 @@ export interface BuildSsrBundleOptions {
    * build failed with `Cannot assign to this expression` for `.md`
    * files or `Failed to resolve import` for virtual ids.
    *
-   * Excluded from the forwarded set: any plugin whose name starts
-   * with `pyreon-zero` or `pyreon-vite-plugin` — those are added back
-   * by the inner build's own `[pyreon(), zeroPlugin()]` array. Adding
+   * Both lists are needed: `resolved` (the `configResolved` chain) is the
+   * WHOLE chain, Vite's internal plugins included; `declared` (the raw
+   * `plugins` option a `config` hook sees) says which of those objects the
+   * user supplied. See `pickUserPlugins`.
+   *
+   * Excluded from the forwarded set: the zero + pyreon plugins, which the
+   * inner build's own `[pyreon(), zeroPlugin()]` array adds back. Adding
    * them twice would double-register hooks and crash with duplicate-
    * virtual-module errors.
    */
-  userPlugins?: readonly Plugin[]
+  outerPlugins?: OuterPlugins
   /**
    * Build for an EDGE runtime (Vercel Edge, Netlify Edge / Deno) instead of
    * Node: `ssr.target: 'webworker'` with every dependency bundled, and every
@@ -277,6 +289,46 @@ export function buildInnerBuildOptions(options: BuildSsrBundleOptions): BuildOpt
   if (options.assetsDir !== undefined) build.assetsDir = options.assetsDir
 
   return build
+}
+
+/**
+ * Flatten a Vite `plugins` option the way Vite does (nested arrays, promises,
+ * falsy entries dropped) into the set of plugin OBJECTS the user supplied.
+ * Called from a `config` hook, where `userViteConfig.plugins` is still the
+ * raw option — the same objects Vite later puts in `resolved.plugins`.
+ */
+export async function collectUserPluginObjects(plugins: PluginOption | undefined): Promise<Set<object>> {
+  const out = new Set<object>()
+  const visit = async (option: PluginOption | undefined): Promise<void> => {
+    const value = await option
+    if (!value) return
+    if (Array.isArray(value)) {
+      for (const item of value) await visit(item)
+      return
+    }
+    out.add(value)
+  }
+  await visit(plugins)
+  return out
+}
+
+/**
+ * The plugins the inner SSR sub-build may forward: the entries of the outer
+ * RESOLVED chain that the user supplied, in resolved order.
+ *
+ * `resolved.plugins` alone is NOT that list — it is the whole chain, Vite's
+ * own internal plugins included (`vite:css`, `builtin:vite-resolve`,
+ * `native:manifest-compatible`, …). Forwarding it ran every internal plugin
+ * TWICE in the inner build (once from the inner `build()`'s own chain, once
+ * forwarded). Under vite 8.4 the manifest pair always runs: the first
+ * `native:manifest-compatible` deletes the manifest asset (`build.manifest`
+ * is off in the sub-build) and the second reads `bundle[outPath].type` on
+ * `undefined` — every `zero build` in ssr/isr/ssg mode crashed (#4892).
+ * Intersecting with the user's own plugin objects drops the internals by
+ * identity, and also drops a user plugin Vite filtered out (`apply: 'serve'`).
+ */
+export function pickUserPlugins(resolvedPlugins: readonly Plugin[], userPluginObjects: ReadonlySet<object>): Plugin[] {
+  return resolvedPlugins.filter((p) => userPluginObjects.has(p))
 }
 
 const EDGE_BUILTIN_PREFIX = '\0pyreon-edge-builtin:'
@@ -446,7 +498,10 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       'pyreon-zero-ai',
       'pyreon-zero-i18n-routing',
     ])
-    const userPlugins = (options.userPlugins ?? []).filter((p) => {
+    const forwardable = options.outerPlugins
+      ? pickUserPlugins(options.outerPlugins.resolved, await collectUserPluginObjects(options.outerPlugins.declared))
+      : []
+    const userPlugins = forwardable.filter((p) => {
       const name = typeof p === 'object' && p !== null ? (p as { name?: string }).name : ''
       if (!name) return true
       return !RE_ADDED_PLUGIN_NAMES.has(name)
@@ -486,7 +541,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       plugins: [
         ...(options.edge ? [edgeNodeBuiltinsPlugin()] : []),
         syntheticEntryResolvePlugin(options.entryPath, options.root),
-        pyreon(innerPyreonOptions(options.userPlugins)),
+        pyreon(innerPyreonOptions(forwardable)),
         zeroPlugin(innerZeroConfig),
         ...userPlugins,
       ] as Plugin[],
