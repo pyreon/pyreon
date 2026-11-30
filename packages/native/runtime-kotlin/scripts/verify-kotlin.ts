@@ -1381,6 +1381,13 @@ class Request private constructor() {
 
 open class OkHttpClient {
   fun newCall(request: Request): Call = throw UnsupportedOperationException("stub")
+  // A per-call deadline (\`timeoutMs\`): the real \`newBuilder()\` shares the pool and dispatcher.
+  fun newBuilder(): Builder = throw UnsupportedOperationException("stub")
+  class Builder {
+    @Suppress("UNUSED_PARAMETER")
+    fun callTimeout(timeout: Long, unit: java.util.concurrent.TimeUnit): Builder = this
+    fun build(): OkHttpClient = throw UnsupportedOperationException("stub")
+  }
 }
 `
 

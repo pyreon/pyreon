@@ -253,11 +253,13 @@ function kotlinxToolchain(): { classpath: string; plugin: string } | undefined {
       const f = join(dir, h, `${artifact}-${version}.jar`)
       if (existsSync(f)) return f
     }
+
     return undefined
   }
   const core = jar('kotlinx-serialization-core-jvm', '1.9.0')
   const json = jar('kotlinx-serialization-json-jvm', '1.9.0')
   if (core === undefined || json === undefined) return undefined
+
   return { classpath: `${core}:${json}`, plugin }
 }
 
@@ -390,6 +392,7 @@ function emittedHash(c: UndefinedDataCase, target: 'swift' | 'kotlin'): string {
   expect(r.warnings, c.name).toEqual([])
   const m = target === 'swift' ? /throw PyreonQueryDataUndefined\(queryHash: (.*)\)\n/.exec(r.code) : /throw PyreonQueryDataUndefined\((.*)\)\n/.exec(r.code)
   expect(m, `${c.name}: no undefined-data throw in the ${target} emit`).not.toBeNull()
+
   return (m as RegExpExecArray)[1] as string
 }
 

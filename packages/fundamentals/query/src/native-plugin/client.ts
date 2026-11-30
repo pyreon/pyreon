@@ -100,6 +100,7 @@ function returnedExprs(fn: AnyNode): AnyNode[] {
   const body = fn?.body as AnyNode | undefined
   if (body === undefined) return []
   if (body.type !== 'BlockStatement') return [unwrapTypeLayers(body) as AnyNode]
+
   return ((body.body as AnyNode[] | undefined) ?? [])
     .filter((st) => st.type === 'ReturnStatement' && st.argument)
     .map((st) => unwrapTypeLayers(st.argument as AnyNode) as AnyNode)
@@ -116,29 +117,41 @@ export function scanQueryClient(scan: ModuleScan): void {
     if (node === null || typeof node !== 'object') return
     if (Array.isArray(node)) {
       for (const child of node) visit(child)
+
       return
     }
-    if (node.type === 'AwaitExpression') {
-      const call = unwrapTypeLayers(node.argument as AnyNode) as AnyNode
-      if (isCallOf(call, 'invalidateQueries')) facts.awaited.add(call)
-    }
-    if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'useMutation') {
-      const opts = unwrapTypeLayers(node.arguments?.[0] as AnyNode) as AnyNode
-      for (const prop of opts?.type === 'ObjectExpression' ? ((opts.properties as AnyNode[]) ?? []) : []) {
-        const key = prop.type === 'SpreadElement' ? undefined : propName(prop)
-        if (key !== 'onSuccess' && key !== 'onError' && key !== 'onSettled') continue
-        for (const r of returnedExprs(unwrapTypeLayers(prop.value as AnyNode))) {
-          if (isCallOf(r, 'invalidateQueries')) facts.awaited.add(r)
-        }
-      }
-    }
+    recordAwaitedInvalidations(node, facts)
     for (const key of Object.keys(node)) {
-      if (key === 'type' || key === 'start' || key === 'end' || key === 'loc' || key === 'range') continue
+      if (NON_CHILD_KEYS.has(key)) continue
       const value = node[key]
       if (value !== null && typeof value === 'object') visit(value)
     }
   }
   visit((scan.program as AnyNode).body)
+}
+
+/** AST node keys that hold no child nodes. */
+const NON_CHILD_KEYS: ReadonlySet<string> = new Set(['type', 'start', 'end', 'loc', 'range'])
+
+const MUTATION_OPTION_CALLBACKS: ReadonlySet<string> = new Set(['onSuccess', 'onError', 'onSettled'])
+
+/** Record `node`'s own awaited invalidation: `await qc.invalidateQueries(…)`, or one a `useMutation` option callback returns. */
+function recordAwaitedInvalidations(node: AnyNode, facts: ClientFacts): void {
+  if (node.type === 'AwaitExpression') {
+    const call = unwrapTypeLayers(node.argument as AnyNode) as AnyNode
+    if (isCallOf(call, 'invalidateQueries')) facts.awaited.add(call)
+
+    return
+  }
+  if (node.type !== 'CallExpression' || node.callee?.type !== 'Identifier' || node.callee.name !== 'useMutation') return
+  const opts = unwrapTypeLayers(node.arguments?.[0] as AnyNode) as AnyNode
+  for (const prop of opts?.type === 'ObjectExpression' ? ((opts.properties as AnyNode[]) ?? []) : []) {
+    const key = prop.type === 'SpreadElement' ? undefined : propName(prop)
+    if (key === undefined || !MUTATION_OPTION_CALLBACKS.has(key)) continue
+    for (const r of returnedExprs(unwrapTypeLayers(prop.value as AnyNode))) {
+      if (isCallOf(r, 'invalidateQueries')) facts.awaited.add(r)
+    }
+  }
 }
 
 /** `const qc = useQueryClient()` — record the binding; it emits nothing (the client is `PyreonQueryCache`). */
@@ -166,27 +179,38 @@ export function nativeInvalidationKey(node: AnyNode, ctx: { expr(node: AnyNode):
   const parts = (key.elements as AnyNode[] | undefined) ?? []
   if (parts.length === 0) return { refused: 'an empty key matches every query — call `invalidateQueries()` with no filter for that' }
   for (const [i, raw] of parts.entries()) {
-    const part = unwrapTypeLayers(raw) as AnyNode
-    if (part === null || part?.type === 'SpreadElement') return { refused: 'the key holds a spread or a hole, so its parts cannot be read at compile time' }
-    const literal = part.type === 'Literal' || part.type === 'StringLiteral' || part.type === 'NumericLiteral' || part.type === 'BooleanLiteral' || part.type === 'NullLiteral'
-    const value: unknown = part.value
-    if (literal && typeof value === 'string') {
-      if (value.includes(':')) {
-        return { refused: `the key part \`'${value}'\` holds \`:\`, and a native key is the parts joined by \`:\` — so it would also match the key \`[${value.split(':').map((s) => `'${s}'`).join(', ')}]\` the web keeps apart` }
-      }
-      if (i === 0 && HTTP_METHODS.has(value)) {
-        return { refused: `a key that starts with \`'${value}'\` names \`@pyreon/http\` endpoint queries, which are keyed natively by their resolved \`METHOD:url\` rather than the web's \`[method, path, …]\` — no web key prefix names them` }
-      }
-      continue
-    }
-    if (literal && typeof value === 'number' && Number.isFinite(value)) continue
-    if (literal || part.type === 'ObjectExpression' || part.type === 'ArrayExpression' || (part.type === 'Identifier' && part.name === 'undefined')) {
-      return { refused: 'the key holds an object, array, boolean, `null` or `undefined` part — the web matches those structurally (an object part partially), and a native key part is text' }
-    }
+    const refused = refusedKeyPart(unwrapTypeLayers(raw) as AnyNode, i)
+    if (refused !== undefined) return { refused }
   }
   const joined = tryQueryKeyParts(key, ctx as never)
   if (joined === undefined) return { refused: 'the key cannot be read at compile time' }
+
   return joined
+}
+
+const LITERAL_TYPES: ReadonlySet<string> = new Set(['Literal', 'StringLiteral', 'NumericLiteral', 'BooleanLiteral', 'NullLiteral'])
+
+/** Why one key part (at `index`) cannot be joined into a native key, or `undefined` when it can. */
+function refusedKeyPart(part: AnyNode, index: number): string | undefined {
+  if (part === null || part?.type === 'SpreadElement') return 'the key holds a spread or a hole, so its parts cannot be read at compile time'
+  const literal = LITERAL_TYPES.has(part.type as string)
+  const value: unknown = part.value
+  if (literal && typeof value === 'string') {
+    if (value.includes(':')) {
+      return `the key part \`'${value}'\` holds \`:\`, and a native key is the parts joined by \`:\` — so it would also match the key \`[${value.split(':').map((s) => `'${s}'`).join(', ')}]\` the web keeps apart`
+    }
+    if (index === 0 && HTTP_METHODS.has(value)) {
+      return `a key that starts with \`'${value}'\` names \`@pyreon/http\` endpoint queries, which are keyed natively by their resolved \`METHOD:url\` rather than the web's \`[method, path, …]\` — no web key prefix names them`
+    }
+
+    return undefined
+  }
+  if (literal && typeof value === 'number' && Number.isFinite(value)) return undefined
+  if (literal || part.type === 'ObjectExpression' || part.type === 'ArrayExpression' || (part.type === 'Identifier' && part.name === 'undefined')) {
+    return 'the key holds an object, array, boolean, `null` or `undefined` part — the web matches those structurally (an object part partially), and a native key part is text'
+  }
+
+  return undefined
 }
 
 /** `<client>.invalidateQueries(filters?)` on a recorded client binding. */
@@ -204,26 +228,9 @@ export const recognizeInvalidateQueries: MethodCallRecognizer = (site, ctx) => {
   if (filters.type !== 'ObjectExpression') {
     return ctx.unsupported(site.node, where, 'pass the filters as an object literal (`{ queryKey: [\'todo\'] }`) — they are read at compile time')
   }
-  let keyNode: AnyNode | undefined
-  let exact = false
-  for (const prop of (filters.properties as AnyNode[] | undefined) ?? []) {
-    if (prop.type === 'SpreadElement' || hasDynamicKey(prop)) {
-      return ctx.unsupported(site.node, where, 'the filters hold a spread or a computed key, which cannot be read at compile time')
-    }
-    const key = propName(prop)
-    const value = unwrapTypeLayers(prop.value as AnyNode) as AnyNode
-    if (key === 'queryKey') keyNode = value
-    else if (key === 'exact') {
-      if (value?.type !== 'Literal' && value?.type !== 'BooleanLiteral') {
-        return ctx.unsupported(site.node, where, '`exact` must be a boolean literal — it decides at compile time how the key matches')
-      }
-      exact = value.value === true
-    } else if (key === 'refetchType' && (value?.type === 'Literal' || value?.type === 'StringLiteral') && value.value === 'active') {
-      // The default, and the native behaviour.
-    } else {
-      return ctx.unsupported(site.node, where, `the \`${key}\` filter does not lower: ${UNLOWERED_FILTERS.get(key ?? '') ?? 'it is not part of the lowered invalidation surface'}`)
-    }
-  }
+  const read = readInvalidateFilters(filters)
+  if ('refused' in read) return ctx.unsupported(site.node, where, read.refused)
+  const { keyNode, exact } = read
   if (keyNode === undefined) {
     return exact
       ? ctx.unsupported(site.node, where, '`exact` without a `queryKey` matches nothing on the web — pass the key')
@@ -231,7 +238,29 @@ export const recognizeInvalidateQueries: MethodCallRecognizer = (site, ctx) => {
   }
   const verdict = nativeInvalidationKey(keyNode, ctx)
   if ('refused' in verdict) return ctx.unsupported(site.node, where, verdict.refused)
+
   return invalidation(verdict, exact)
+}
+
+/** The `{ queryKey, exact }` an `invalidateQueries` filter object holds, or the NAMED reason it does not lower. */
+function readInvalidateFilters(filters: AnyNode): { readonly keyNode: AnyNode | undefined; readonly exact: boolean } | { readonly refused: string } {
+  let keyNode: AnyNode | undefined
+  let exact = false
+  for (const prop of (filters.properties as AnyNode[] | undefined) ?? []) {
+    if (prop.type === 'SpreadElement' || hasDynamicKey(prop)) return { refused: 'the filters hold a spread or a computed key, which cannot be read at compile time' }
+    const key = propName(prop)
+    const value = unwrapTypeLayers(prop.value as AnyNode) as AnyNode
+    if (key === 'queryKey') keyNode = value
+    else if (key === 'exact') {
+      if (value?.type !== 'Literal' && value?.type !== 'BooleanLiteral') return { refused: '`exact` must be a boolean literal — it decides at compile time how the key matches' }
+      exact = value.value === true
+    } else if (key !== 'refetchType' || (value?.type !== 'Literal' && value?.type !== 'StringLiteral') || value.value !== 'active') {
+      // `refetchType: 'active'` is the default, and the native behaviour; any other filter is named.
+      return { refused: `the \`${key}\` filter does not lower: ${UNLOWERED_FILTERS.get(key ?? '') ?? 'it is not part of the lowered invalidation surface'}` }
+    }
+  }
+
+  return { keyNode, exact }
 }
 
 /** The `ext-expr` of one lowered invalidation. */
@@ -240,6 +269,7 @@ function invalidation(key: { readonly literal: string; readonly expr?: ExprIR },
     ...(key.expr === undefined ? { key: key.literal } : {}),
     ...(exact ? { exact: true } : {}),
   }
+
   return { type: INVALIDATE_TYPE, payload: payload as never, args: key.expr === undefined ? [] : [key.expr] }
 }
 
@@ -260,6 +290,7 @@ export function invalidatesStatements(
     const ext = invalidation(verdict, false)
     statements.push({ kind: 'expr', expr: { kind: 'ext-expr', plugin: QUERY_PLUGIN_NAME, type: ext.type, payload: ext.payload, args: ext.args } as ExprIR })
   }
+
   return { statements }
 }
 
@@ -288,6 +319,7 @@ function keyText(e: ExtExprIR, ctx: EmitContext): string {
       `\`invalidateQueries\`: a runtime key part is not a string or a number, so it is not the text a query key part is natively — the invalidation may match no query. Pass the id itself (\`['todo', id]\`).`,
     )
   }
+
   return ctx.expr(e.args[0] as ExprIR, 0)
 }
 
@@ -305,6 +337,7 @@ export const invalidateQueriesExpr: ExprEmitter = {
     const p = payloadOf(e)
     if (p.all === true) return 'PyreonQueryCache.invalidateAllQueries()'
     const key = keyText(e, ctx)
+
     return `PyreonQueryCache.invalidateQueries(${key}, exact = ${p.exact === true})`
   },
 }

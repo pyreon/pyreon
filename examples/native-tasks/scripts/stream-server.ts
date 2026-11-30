@@ -69,6 +69,40 @@ const sendJson = (res: import('node:http').ServerResponse, status: number, body:
   res.end(JSON.stringify(body))
 }
 
+/** The in-memory /groceries collection (the @pyreon/feature CRUD proof). */
+function serveGroceries(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, path: string): void {
+  if (path === '/groceries-reset') {
+    groceries = seedGroceries()
+    nextGroceryId = 3
+    sendJson(res, 200, { ok: true })
+    return
+  }
+  const id = path === '/groceries' ? undefined : decodeURIComponent(path.slice('/groceries/'.length))
+  void (async () => {
+    if (id === undefined && req.method === 'GET') return sendJson(res, 200, groceries)
+    if (id === undefined && req.method === 'POST') {
+      const body = await readJson(req)
+      const row: Grocery = { id: String(nextGroceryId++), title: String(body.title ?? ''), done: body.done === true }
+      groceries.push(row)
+      return sendJson(res, 201, row)
+    }
+    const row = groceries.find((g) => g.id === id)
+    if (row === undefined) return sendJson(res, 404, { message: 'not found' })
+    if (req.method === 'GET') return sendJson(res, 200, row)
+    if (req.method === 'PUT') {
+      const body = await readJson(req)
+      Object.assign(row, body, { id: row.id })
+      return sendJson(res, 200, row)
+    }
+    if (req.method === 'DELETE') {
+      groceries = groceries.filter((g) => g.id !== id)
+      res.writeHead(204)
+      return res.end()
+    }
+    sendJson(res, 405, { message: 'method not allowed' })
+  })()
+}
+
 const server = createServer((req, res) => {
   const path = (req.url ?? '/').split('?')[0]
   // CORS, so the WEB build of the same source (a Vite origin) can read the
@@ -135,37 +169,8 @@ const server = createServer((req, res) => {
     })
     return
   }
-  if (path === '/groceries-reset') {
-    groceries = seedGroceries()
-    nextGroceryId = 3
-    sendJson(res, 200, { ok: true })
-    return
-  }
-  if (path === '/groceries' || path.startsWith('/groceries/')) {
-    const id = path === '/groceries' ? undefined : decodeURIComponent(path.slice('/groceries/'.length))
-    void (async () => {
-      if (id === undefined && req.method === 'GET') return sendJson(res, 200, groceries)
-      if (id === undefined && req.method === 'POST') {
-        const body = await readJson(req)
-        const row: Grocery = { id: String(nextGroceryId++), title: String(body.title ?? ''), done: body.done === true }
-        groceries.push(row)
-        return sendJson(res, 201, row)
-      }
-      const row = groceries.find((g) => g.id === id)
-      if (row === undefined) return sendJson(res, 404, { message: 'not found' })
-      if (req.method === 'GET') return sendJson(res, 200, row)
-      if (req.method === 'PUT') {
-        const body = await readJson(req)
-        Object.assign(row, body, { id: row.id })
-        return sendJson(res, 200, row)
-      }
-      if (req.method === 'DELETE') {
-        groceries = groceries.filter((g) => g.id !== id)
-        res.writeHead(204)
-        return res.end()
-      }
-      sendJson(res, 405, { message: 'method not allowed' })
-    })()
+  if (path === '/groceries-reset' || path === '/groceries' || path.startsWith('/groceries/')) {
+    serveGroceries(req, res, path)
     return
   }
   if (path === '/pages') {
