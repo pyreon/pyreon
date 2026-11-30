@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly, mayDeclareServerIslands } from '../client-flags-plugin'
 
 const dirs: string[] = []
+
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -23,6 +24,7 @@ function project(files: Record<string, string>): string {
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, src)
   }
+
   return root
 }
 
@@ -248,6 +250,7 @@ describe('every page islands-only', () => {
         writeFileSync(join(dir, rel), src)
       }
     }
+
     return root
   }
 
