@@ -15,9 +15,11 @@ import { computeWiring, gradleModuleProblem, renderAndroidDependenciesFile, rend
 import { resolveNativeSources } from '../native-sources'
 
 let root: string
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'pyreon-native-wire-'))
 })
+
 afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
@@ -247,6 +249,7 @@ describe('wire — an app module that cannot take an opt-in capability fails by 
     const dir = join(root, 'android', 'app')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'build.gradle.kts'), gradle)
+
     return dir
   }
 

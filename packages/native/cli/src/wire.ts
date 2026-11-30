@@ -78,6 +78,7 @@ function packageRootOf(sourceDir: string): string | null {
     if (parent === dir) break
     dir = parent
   }
+
   return null
 }
 
@@ -202,6 +203,7 @@ export function renderAndroidSrcDirsFile(wiring: NativeWiring): string {
     '# Hoisting/pnpm-safe absolute paths. Do not edit by hand.',
     ...wiring.androidSrcDirs,
   ]
+
   return lines.join('\n') + '\n'
 }
 
@@ -295,6 +297,7 @@ export function stageIosSources(wiring: NativeWiring, outDir: string): number {
       }
     }
   }
+
   return staged
 }
 
@@ -330,6 +333,7 @@ export function linkIosPackages(wiring: NativeWiring, outDir: string): number {
     symlinkSync(pkg.path, link)
     linked++
   }
+
   return linked
 }
 

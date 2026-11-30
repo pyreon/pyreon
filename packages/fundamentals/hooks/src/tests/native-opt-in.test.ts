@@ -9,10 +9,12 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const pkgDir = join(import.meta.dirname, '..', '..')
+
 const native = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).pyreon.native as {
   kotlin: string
   kotlinOptIn: { dir: string; whenUses: string[]; gradle: string[]; proguard?: string }[]
 }
+
 const files: string[] = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).files
 
 function ktUnder(dir: string): string[] {

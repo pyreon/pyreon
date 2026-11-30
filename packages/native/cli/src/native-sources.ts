@@ -109,6 +109,7 @@ interface PyreonNativeSwiftDecl {
   module?: string
   dir: string
 }
+
 export interface PyreonNativeField {
   /** Package-relative ESM module whose default export is a compiler plugin. */
   plugin?: string
@@ -119,6 +120,7 @@ export interface PyreonNativeField {
   /** Use-gated Kotlin dirs; see {@link KotlinOptInSource}. Paths are package-relative. */
   kotlinOptIn?: { dir: string; whenUses: string[]; gradle?: string[]; proguard?: string }[]
 }
+
 export interface PackageManifest {
   name?: string
   version?: string
@@ -149,6 +151,7 @@ export function findPackageDir(name: string, fromDir: string): string | null {
     if (parent === dir) break
     dir = parent
   }
+
   return null
 }
 
@@ -173,6 +176,7 @@ export function nearestPackageDir(path: string): string | null {
     if (parent === dir) break
     dir = parent
   }
+
   return null
 }
 
@@ -189,6 +193,7 @@ function swiftDecls(field: PyreonNativeField | undefined): PyreonNativeSwiftDecl
   if (!field || field.swift === undefined) return null
   const raw = field.swift
   if (typeof raw === 'string') return [{ dir: raw }]
+
   return Array.isArray(raw) ? raw : [raw]
 }
 
@@ -197,6 +202,7 @@ function kotlinDecls(field: PyreonNativeField | undefined): { dir: string }[] | 
   if (!field || field.kotlin === undefined) return null
   const raw = field.kotlin
   if (typeof raw === 'string') return [{ dir: raw }]
+
   return Array.isArray(raw) ? raw : [raw]
 }
 
@@ -256,12 +262,17 @@ function collectPackage(
     }
   }
 
-  // --- Kotlin, use-gated ---
+  collectKotlinOptIn(name, pkgDir, native, out)
+}
+
+/** A package's use-gated Kotlin dirs (pyreon.native.kotlinOptIn); a missing dir or rules file is a broken declaration. */
+function collectKotlinOptIn(name: string, pkgDir: string, native: PyreonNativeField | undefined, out: NativeSourceResolution): void {
   for (const d of native?.kotlinOptIn ?? []) {
     const full = abs(pkgDir, d.dir)
     const proguard = d.proguard === undefined ? undefined : abs(pkgDir, d.proguard)
-    if (!existsSync(full) || (proguard !== undefined && !existsSync(proguard))) {
-      out.brokenDeclarations.push({ package: name, target: 'kotlin', dir: existsSync(full) ? proguard! : full })
+    const missing = !existsSync(full) ? full : proguard !== undefined && !existsSync(proguard) ? proguard : undefined
+    if (missing !== undefined) {
+      out.brokenDeclarations.push({ package: name, target: 'kotlin', dir: missing })
       continue
     }
     ;(out.kotlinOptIn ??= []).push({ package: name, dir: full, whenUses: [...d.whenUses], gradle: [...(d.gradle ?? [])], proguard })
@@ -355,6 +366,7 @@ export function swiftModules(res: NativeSourceResolution): string[] {
       order.push(s.module)
     }
   }
+
   return order
 }
 
