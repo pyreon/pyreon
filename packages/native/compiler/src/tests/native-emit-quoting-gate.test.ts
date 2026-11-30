@@ -129,6 +129,8 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ["typeof item === 'object' ? JSON.stringify(item)", `${JSON_DATA} (a query-param value, held as a literal IR string)`],
     ["typeof lit.value === 'object' ? JSON.stringify(lit.value)", `${JSON_DATA} (a query-param value, held as a literal IR string)`],
     ['body = JSON.stringify(literal.value)', `${JSON_DATA} (the request body the web's \`json:\` option sends)`],
+  ],
+  'fundamentals/http/src/native-plugin/query-hash.ts': [
     ['return [JSON.stringify(scalar)]', `${JSON_DATA} (a part of the web query key's hash, held in a literal / template IR string)`],
     ["out.push(`${i === 0 ? '' : ','}${JSON.stringify(key)}:`", `${JSON_DATA} (an object key inside the query-key hash)`],
     ['const pieces: JsonPiece[] = [JSON.stringify(prefix)', `${JSON_DATA} (the query-key hash's prefix)`],
