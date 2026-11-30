@@ -136,27 +136,22 @@ interface FrameWrites {
 
 // One entry per open label frame: what it wrote (allocated on its first write)
 // and the run of the tracked binding it brackets (`null` for an untracked one).
-const _writes: (FrameWrites | null)[] = []
-const _owners: (object | null)[] = []
+// Popped strictly LIFO with the label frame (see the header).
+const _frames: { w: FrameWrites | null; owner: object | null }[] = []
 // What the most recently closed frame wrote, consumed by the registration that
 // follows the close.
 let _last: FrameWrites | null = null
 
 /** Mirror a label frame opening around `owner`'s first run. */
 export function openWrites(owner: object | null): void {
-  _writes.push(null)
-  _owners.push(owner)
+  _frames.push({ w: null, owner })
   _last = null
 }
 
 /** Mirror a label frame closing; `outermost` truncates the stack (see the header). */
 export function closeWrites(outermost: boolean): void {
-  _last = _writes.pop() ?? null
-  _owners.pop()
-  if (outermost) {
-    _writes.length = 0
-    _owners.length = 0
-  }
+  _last = _frames.pop()?.w ?? null
+  if (outermost) _frames.length = 0
 }
 
 /** Forget the last closed frame's writes (its binding did not register). */
@@ -198,11 +193,11 @@ function mergeInto(prev: number[], seg: number[]): void {
 
 /** Record that the innermost open frame wrote `el`. No-op outside a frame. */
 export function noteWrite(el: object, kind: ReactiveBindingKind, key: string | undefined): void {
-  const top = _writes.length - 1
-  if (top < 0) return
-  let w = _writes[top]
-  if (w == null) w = _writes[top] = { els: [], segs: [], kinds: [], keys: [], cut: 0 }
-  const seg = readsSinceLastWrite(w, _owners[top] ?? null)
+  const frame = _frames[_frames.length - 1]
+  if (frame === undefined) return
+  let w = frame.w
+  if (w === null) w = frame.w = { els: [], segs: [], kinds: [], keys: [], cut: 0 }
+  const seg = readsSinceLastWrite(w, frame.owner)
   const at = w.els.lastIndexOf(el)
   if (at !== -1) {
     // The same node written again (two setters, or an accessor resolved inside
