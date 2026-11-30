@@ -219,6 +219,7 @@ describe('per-op data streams under adaptive warmup', () => {
     let next: Row[] = []
     let model: Row[] = []
     let extra = extraIterations
+
     return [
       {
         name: 'replace',
@@ -257,6 +258,7 @@ describe('per-op data streams under adaptive warmup', () => {
     const container = document.createElement('div')
     const suite: BenchSuite = { framework: arm, container, results: [] }
     await gateThenTime(suite, ops(container, extraIterations), 'test')
+
     return observations(arm, suite)
   }
 
@@ -285,6 +287,7 @@ describe('per-op data streams under adaptive warmup', () => {
           op.reset ? { verify: op.after, reset: op.reset } : { verify: op.after },
         )
       }
+
       return observations(arm, suite)
     }
     const m = compareDomShapes([...(await unseeded('A', 0)), ...(await unseeded('B', 7))])
