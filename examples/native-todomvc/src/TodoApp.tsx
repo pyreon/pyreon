@@ -61,7 +61,8 @@ export function TodoApp() {
   const todos = useStorage<Todo[]>('pyreon-todomvc:todos', [])
   // Crash reporting for the shipped app: the release lanes crash a RELEASE build of this app on a Simulator and an
   // emulator and symbolicate the report this reporter persists (CRA-5, scripts/release-crash-*.sh). The emit starts
-  // it on appear; nothing here reads it.
+  // it on appear; nothing here reads it, so the binding is unused on purpose.
+  // oxlint-disable-next-line no-unused-vars
   const crash = useCrashReporter()
   let filter = state<Filter>('all')
   let draft = state<string>('')

@@ -52,6 +52,7 @@ export interface UseBackgroundTasksResult {
 export const MIN_PERIODIC_MINUTES = 15
 
 let warnedNoBackground = false
+
 function warnNoBackground(): void {
   if (process.env.NODE_ENV !== 'production' && !warnedNoBackground) {
     warnedNoBackground = true
@@ -73,6 +74,7 @@ function deferOnce(run: () => void): Cancel {
     return () => w.cancelIdleCallback!(id)
   }
   const id = setTimeout(run, 0)
+
   return () => clearTimeout(id)
 }
 

@@ -94,7 +94,9 @@ class BackgroundTasksInstrumentedTest {
     fun aOneOffTaskIsRunByWorkManager() {
         assertEquals("the page did not start clean", "Runs: 0 | Last: none | Synced: 0 | Sync: idle | Refresh: idle", page())
         composeRule.onNodeWithTag("bg-schedule").performClick()
-        composeRule.waitForIdle()
+        waitFor("WorkManager to record the unique work ${pyreonWorkName("sync")}") {
+            work("sync").isNotEmpty()
+        }
 
         val enqueued = work("sync")
         assertEquals("schedule('sync') left no unique WorkManager work named ${pyreonWorkName("sync")}", 1, enqueued.size)

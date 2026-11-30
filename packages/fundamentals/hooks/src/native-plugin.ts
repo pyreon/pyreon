@@ -104,6 +104,7 @@ function callsConnectStore(node: unknown, names: ReadonlySet<string>): boolean {
   ) {
     return true
   }
+
   return Object.values(node).some((v) => callsConnectStore(v, names))
 }
 
@@ -184,6 +185,7 @@ const nativePlugin = {
     prepareStateful(input, ctx)
     warnBackgroundTasksOnIos(input, ctx)
     warnPaymentsStoreOnAndroid(input, ctx)
+
     return prepared
   },
   transformIR: refineCounters,
