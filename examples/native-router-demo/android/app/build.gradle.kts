@@ -96,6 +96,7 @@ android {
                 srcDir("../../../../packages/fundamentals/query/native/kotlin")
                 srcDir("../../../../packages/fundamentals/storage/native/kotlin")
                 srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
+                srcDir("../../../../packages/fundamentals/hooks/native/kotlin-background")
             }
         }
     }
@@ -145,8 +146,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")
-    // useBackgroundTasks — PyreonBackgroundTasksAndroid.kt schedules through WorkManager
-    // (its manifest, merged from this artifact, declares WorkManager's own services).
+    // useBackgroundTasks (src/BackgroundPage.tsx) — its WorkManager edge is a USE-gated source dir
+    // (hooks' pyreon.native.kotlinOptIn, srcDir above): an app wires it, this artifact and its R8 rules
+    // only when it uses the hook. `pyreon-native wire` does that for a scaffolded app; this example
+    // lists its srcDirs by hand, so it declares the artifact by hand too (debug-only: no R8 rules).
     implementation("androidx.work:work-runtime:2.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.material:material")

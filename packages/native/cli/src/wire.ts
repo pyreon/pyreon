@@ -26,7 +26,7 @@
 //
 // Node fs only.
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
   type NativeSourceResolution,
@@ -53,6 +53,10 @@ export interface IosTargetSources {
 export interface NativeWiring {
   /** Absolute Gradle `srcDir`s, dependency order, deduped. */
   androidSrcDirs: string[]
+  /** Maven coordinates the wired Kotlin sources need beyond the base set (from used opt-in capabilities). */
+  androidDependencies: string[]
+  /** Absolute R8 rules files the release build must apply (from used opt-in capabilities). */
+  androidProguardFiles: string[]
   /** SwiftPM local packages (base runtime/router), resolved absolute paths. */
   iosSpmPackages: IosSpmPackage[]
   /** Co-located Swift source dirs grouped by module (feature packages). */
@@ -77,16 +81,28 @@ function packageRootOf(sourceDir: string): string | null {
   return null
 }
 
-/** Compute the concrete build wiring from a resolved native-source set. */
-export function computeWiring(res: NativeSourceResolution): NativeWiring {
+/**
+ * Compute the concrete build wiring from a resolved native-source set. `used` holds the names the app's source
+ * mentions: a use-gated Kotlin dir (and its Gradle artifacts and R8 rules) is wired only when it names one of them.
+ */
+export function computeWiring(res: NativeSourceResolution, used: ReadonlySet<string> = new Set()): NativeWiring {
   // Android: every kotlin dir is a srcDir. Dedupe preserving order.
   const seenKotlin = new Set<string>()
   const androidSrcDirs: string[] = []
+  const androidDependencies: string[] = []
+  const androidProguardFiles: string[] = []
   for (const k of res.kotlin) {
     if (!seenKotlin.has(k.dir)) {
       seenKotlin.add(k.dir)
       androidSrcDirs.push(k.dir)
     }
+  }
+  for (const k of res.kotlinOptIn ?? []) {
+    if (!k.whenUses.some((name) => used.has(name)) || seenKotlin.has(k.dir)) continue
+    seenKotlin.add(k.dir)
+    androidSrcDirs.push(k.dir)
+    for (const g of k.gradle) if (!androidDependencies.includes(g)) androidDependencies.push(g)
+    if (k.proguard !== undefined && !androidProguardFiles.includes(k.proguard)) androidProguardFiles.push(k.proguard)
   }
 
   // iOS: split each swift source into SPM-package (has Package.swift) vs
@@ -118,14 +134,47 @@ export function computeWiring(res: NativeSourceResolution): NativeWiring {
 
   return {
     androidSrcDirs,
+    androidDependencies,
+    androidProguardFiles,
     iosSpmPackages,
     iosTargetSources,
     brokenDeclarations: res.brokenDeclarations,
   }
 }
 
-/** Resolve + compute wiring for an app directory in one call. */
-export function wireApp(appDir: string): NativeWiring {
+/** Source files (`.ts` / `.tsx`) under `dir`, skipping `node_modules` and dot-dirs. */
+function sourceFiles(dir: string): string[] {
+  if (!existsSync(dir)) return []
+  const out: string[] = []
+  for (const name of readdirSync(dir)) {
+    if (name === 'node_modules' || name.startsWith('.')) continue
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) out.push(...sourceFiles(p))
+    else if (/\.(tsx?|mts)$/.test(name)) out.push(p)
+  }
+
+  return out
+}
+
+/**
+ * The opt-in names (`whenUses`) the app's source mentions, as whole words. A mention, not a resolved import: a
+ * false positive wires a capability the app does not need (more code, never a broken build), while a false negative
+ * would leave a used capability unwired — so the check errs toward wiring.
+ */
+export function usedOptInNames(res: NativeSourceResolution, appSource: string): Set<string> {
+  const names = new Set((res.kotlinOptIn ?? []).flatMap((k) => k.whenUses))
+  const used = new Set<string>()
+  if (names.size === 0) return used
+  for (const file of sourceFiles(appSource)) {
+    const text = readFileSync(file, 'utf8')
+    for (const name of names) if (!used.has(name) && new RegExp(`\\b${name}\\b`).test(text)) used.add(name)
+  }
+
+  return used
+}
+
+/** Resolve + compute wiring for an app directory in one call. `appSource` defaults to `<appDir>/src`. */
+export function wireApp(appDir: string, appSource: string = join(appDir, 'src')): NativeWiring {
   // `transitiveScope: 'first-party'` is what makes a RE-EXPORT CHAIN aggregate,
   // and nothing ever passed it — the option was declared, documented for
   // exactly this, and dead. The consequence is a consumer-facing build failure:
@@ -136,7 +185,9 @@ export function wireApp(appDir: string): NativeWiring {
   //
   // Walking a resolved @pyreon package's own @pyreon deps fixes that class in
   // general rather than special-casing this one pair.
-  return computeWiring(resolveNativeSources(appDir, { transitiveScope: 'first-party' }))
+  const res = resolveNativeSources(appDir, { transitiveScope: 'first-party' })
+
+  return computeWiring(res, usedOptInNames(res, appSource))
 }
 
 /**
@@ -152,6 +203,56 @@ export function renderAndroidSrcDirsFile(wiring: NativeWiring): string {
     ...wiring.androidSrcDirs,
   ]
   return lines.join('\n') + '\n'
+}
+
+/** Written by `wire --android-out` beside the srcDirs file; the scaffold's Gradle module reads both. */
+export const ANDROID_DEPENDENCIES_FILE = 'pyreon-native.dependencies'
+export const ANDROID_PROGUARD_FILE = 'pyreon-native-rules.pro'
+
+/**
+ * An app module written before `wire` emitted dependencies and R8 rules reads neither file. When the app uses an
+ * opt-in capability that needs them, its build would fail later on an unresolved import (no artifact), or a minified
+ * release would crash at launch (no keep rule). Name it here instead, before Gradle runs.
+ */
+export function gradleModuleProblem(wiring: { androidDependencies: string[]; androidProguardFiles: string[] }, moduleDir: string): string | undefined {
+  const gradleFile = join(moduleDir, 'build.gradle.kts')
+  if (!existsSync(gradleFile)) return undefined
+  const gradle = readFileSync(gradleFile, 'utf8')
+  const missing: string[] = []
+  if (wiring.androidDependencies.length > 0 && !gradle.includes(ANDROID_DEPENDENCIES_FILE)) {
+    missing.push(`the artifacts in ${ANDROID_DEPENDENCIES_FILE} (${wiring.androidDependencies.join(', ')})`)
+  }
+  if (wiring.androidProguardFiles.length > 0 && !gradle.includes(ANDROID_PROGUARD_FILE)) {
+    missing.push(`the R8 rules in ${ANDROID_PROGUARD_FILE}`)
+  }
+  if (missing.length === 0) return undefined
+
+  return `[Pyreon] ${gradleFile} does not read ${missing.join(' or ')}, which a Pyreon capability this app uses needs (useBackgroundTasks needs WorkManager and a Room keep rule). Add the two blocks a new app gets from create-multiplatform: in dependencies { }, read ${ANDROID_DEPENDENCIES_FILE} and call implementation(...) for each line; in the release build type, proguardFile("${ANDROID_PROGUARD_FILE}") when it exists.`
+}
+
+/**
+ * Render the Android dependencies file — one Maven coordinate per line, for the opt-in capabilities the app uses.
+ * The scaffold's `build.gradle.kts` adds each as `implementation(...)`; an app that uses none gets only the comment.
+ */
+export function renderAndroidDependenciesFile(wiring: NativeWiring): string {
+  return (
+    [
+      '# Generated by `pyreon-native wire` — Maven artifacts the Pyreon native capabilities',
+      '# this app USES need (one per line). Do not edit by hand.',
+      ...wiring.androidDependencies,
+    ].join('\n') + '\n'
+  )
+}
+
+/**
+ * Render the Android R8 rules file — the concatenated rules of the opt-in capabilities the app uses. The scaffold's
+ * release build applies it, so a capability's keep rules arrive with its code instead of by hand.
+ */
+export function renderAndroidProguardFile(wiring: NativeWiring): string {
+  const parts = ['# Generated by `pyreon-native wire` — R8 rules the Pyreon native capabilities this app USES need.\n# Do not edit by hand.\n']
+  for (const file of wiring.androidProguardFiles) parts.push(`\n# from ${basename(dirname(file))}/${basename(file)}\n${readFileSync(file, 'utf8')}`)
+
+  return parts.join('')
 }
 
 /**

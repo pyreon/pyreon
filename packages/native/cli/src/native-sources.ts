@@ -69,11 +69,28 @@ export interface KotlinNativeSource {
   dir: string
 }
 
+/**
+ * A Kotlin source dir a package ships for ONE capability, wired only into an app whose source uses it
+ * (`pyreon.native.kotlinOptIn`). It carries what the capability needs from the app's Gradle build — its Maven
+ * artifacts and its R8 rules — so they arrive together with the code that needs them, and an app that never uses
+ * the capability gets none of the three.
+ */
+export interface KotlinOptInSource extends KotlinNativeSource {
+  /** Hook / export names; the dir is wired when the app source names any of them. */
+  whenUses: string[]
+  /** Maven coordinates the sources compile against (`implementation(...)`). */
+  gradle: string[]
+  /** Absolute path to the R8 rules file the release build must apply, when the capability needs one. */
+  proguard?: string | undefined
+}
+
 export interface NativeSourceResolution {
   /** Swift source dirs, in dependency-declaration order, module-tagged. */
   swift: SwiftNativeSource[]
   /** Kotlin source dirs, in dependency-declaration order. */
   kotlin: KotlinNativeSource[]
+  /** Use-gated Kotlin source dirs (`pyreon.native.kotlinOptIn`); `wire` keeps the ones the app uses. */
+  kotlinOptIn?: KotlinOptInSource[]
   /**
    * Packages that DECLARED native sources (via the `pyreon.native` field) but
    * whose declared directory does not exist on disk — a real misconfiguration
@@ -99,6 +116,8 @@ export interface PyreonNativeField {
   modules?: string[]
   swift?: PyreonNativeSwiftDecl | PyreonNativeSwiftDecl[] | string
   kotlin?: { dir: string } | { dir: string }[] | string
+  /** Use-gated Kotlin dirs; see {@link KotlinOptInSource}. Paths are package-relative. */
+  kotlinOptIn?: { dir: string; whenUses: string[]; gradle?: string[]; proguard?: string }[]
 }
 export interface PackageManifest {
   name?: string
@@ -235,6 +254,17 @@ function collectPackage(
     if (existsSync(full)) {
       out.kotlin.push({ package: name, dir: full })
     }
+  }
+
+  // --- Kotlin, use-gated ---
+  for (const d of native?.kotlinOptIn ?? []) {
+    const full = abs(pkgDir, d.dir)
+    const proguard = d.proguard === undefined ? undefined : abs(pkgDir, d.proguard)
+    if (!existsSync(full) || (proguard !== undefined && !existsSync(proguard))) {
+      out.brokenDeclarations.push({ package: name, target: 'kotlin', dir: existsSync(full) ? proguard! : full })
+      continue
+    }
+    ;(out.kotlinOptIn ??= []).push({ package: name, dir: full, whenUses: [...d.whenUses], gradle: [...(d.gradle ?? [])], proguard })
   }
 }
 

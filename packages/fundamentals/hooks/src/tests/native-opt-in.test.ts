@@ -1,0 +1,44 @@
+// The Android runtime this package ships comes in two kinds of source dirs (see `pyreon.native` in package.json):
+// `native/kotlin`, wired into every app that depends on @pyreon/hooks, and USE-gated dirs (`kotlinOptIn`), wired by
+// `pyreon-native wire` only into an app whose source names the capability, together with the Maven artifacts and R8
+// rules they declare. An import of an opt-in artifact from the always-wired dir would force that artifact on every
+// app again (androidx.work did: every app got WorkManager's startup initializer, and a minified release without a
+// Room keep rule died at launch). This holds the split.
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+
+const pkgDir = join(import.meta.dirname, '..', '..')
+const native = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).pyreon.native as {
+  kotlin: string
+  kotlinOptIn: { dir: string; whenUses: string[]; gradle: string[]; proguard?: string }[]
+}
+const files: string[] = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).files
+
+function ktUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n)
+    return statSync(p).isDirectory() ? ktUnder(p) : n.endsWith('.kt') ? [p] : []
+  })
+}
+
+/** The Kotlin package prefix of a Maven group (`androidx.work:work-runtime` → `androidx.work`). */
+const packageOf = (coordinate: string): string => coordinate.split(':')[0]!
+
+describe('use-gated native capabilities stay out of the always-wired Kotlin dir', () => {
+  it('declares the WorkManager edge as an opt-in on useBackgroundTasks', () => {
+    const bg = native.kotlinOptIn.find((o) => o.whenUses.includes('useBackgroundTasks'))
+    expect(bg?.gradle).toEqual(['androidx.work:work-runtime:2.10.1'])
+    expect(existsSync(join(pkgDir, bg!.dir, 'com/pyreon/runtime/PyreonBackgroundTasksAndroid.kt'))).toBe(true)
+    expect(readFileSync(join(pkgDir, bg!.proguard!), 'utf8')).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
+  })
+
+  it.each(native.kotlinOptIn.map((o) => [o.dir, o] as const))('%s is published and its artifacts are imported only there', (_dir, optIn) => {
+    expect(files, `${optIn.dir} must be in package.json "files" or the published app cannot wire it`).toContain(optIn.dir)
+    const always = ktUnder(join(pkgDir, native.kotlin))
+    for (const coordinate of optIn.gradle) {
+      const offenders = always.filter((f) => new RegExp(`^import ${packageOf(coordinate).replaceAll('.', '\\.')}\\.`, 'm').test(readFileSync(f, 'utf8')))
+      expect(offenders.map((f) => f.slice(pkgDir.length + 1)), `${coordinate} is opt-in, so no always-wired file may import it`).toEqual([])
+    }
+  })
+})

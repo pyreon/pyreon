@@ -216,9 +216,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")
-    // useBackgroundTasks — PyreonBackgroundTasksAndroid.kt schedules through WorkManager
-    // (its manifest, merged from this artifact, declares WorkManager's own services).
-    implementation("androidx.work:work-runtime:2.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // material (M2) — the PMTC emit's Compose dispatcher uses
     // androidx.compose.material.* widgets (Text/Button/TextField/

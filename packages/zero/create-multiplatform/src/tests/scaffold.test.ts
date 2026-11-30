@@ -355,11 +355,15 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(act).not.toContain('import android.app.Activity')
     // The runtime's BiometricPrompt gate compiles into every app that wires @pyreon/hooks.
     expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.biometric:biometric:1.1.0")')
-    // So does useBackgroundTasks' WorkManager edge (PyreonBackgroundTasksAndroid.kt imports androidx.work).
-    expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.work:work-runtime:2.10.1")')
-    // WorkManager opens its Room database by reflection on WorkDatabase_Impl's no-arg constructor, which R8 full mode
-    // strips: without this rule the release app dies at launch (found by the todomvc release lane).
-    expect(get('android/app/proguard-rules.pro')).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
+    // A USE-gated capability (useBackgroundTasks → WorkManager) is NOT a fixed dependency: an app that never uses it
+    // gets no androidx.work, no WorkManager initializer and no Room keep rule. The artifacts and R8 rules arrive from
+    // the files `pyreon-native wire` writes for the capabilities the source uses.
+    const gradle = get('android/app/build.gradle.kts')
+    expect(gradle).not.toContain('androidx.work')
+    expect(gradle).toContain('file("pyreon-native.dependencies")')
+    expect(gradle).toContain('.forEach { implementation(it) }')
+    expect(gradle).toContain('proguardFile("pyreon-native-rules.pro")')
+    expect(get('android/app/proguard-rules.pro')).not.toContain('RoomDatabase')
   })
 
   it('build-android.sh stamps the FQN package the MainActivity import needs', () => {
@@ -381,11 +385,11 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(g).toContain('isMinifyEnabled = true')
     expect(g).toContain('getDefaultProguardFile("proguard-android-optimize.txt")')
     expect(g).toContain('"proguard-rules.pro"')
-    // The proguard file ships with the one rule the runtime needs (WorkManager's
-    // Room constructor); app-specific keep rules go below it.
+    // The placeholder proguard file ships (app-specific keep rules go here; a
+    // use-gated capability's rules come from pyreon-native-rules.pro).
     const pg = get('android/app/proguard-rules.pro')
     expect(pg).toContain('kotlinx-serialization')
-    expect(pg).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
+    expect(pg).toContain('NO manual rules')
   })
 
   // A release crash is only readable with THAT build's R8 mapping / dSYM.

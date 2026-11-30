@@ -35,7 +35,8 @@
     "LICENSE",
     "src",
     "native/swift",
-    "native/kotlin"
+    "native/kotlin",
+    "native/kotlin-background"
   ],
   "scripts": {
     "prepublish": "bun run build",
@@ -83,6 +84,18 @@
     "native": {
       "swift": "native/swift",
       "kotlin": "native/kotlin",
+      "kotlinOptIn": [
+        {
+          "dir": "native/kotlin-background",
+          "whenUses": [
+            "useBackgroundTasks"
+          ],
+          "gradle": [
+            "androidx.work:work-runtime:2.10.1"
+          ],
+          "proguard": "native/kotlin-background/proguard.pro"
+        }
+      ],
       "plugin": "./lib/native-plugin.js",
       "modules": [
         "@pyreon/hooks"
@@ -218,8 +231,7 @@
         "PyreonWebChromeAndroid.kt",
         "PyreonSafeAreaAndroid.kt",
         "PyreonDeviceProbesAndroid.kt",
-        "PyreonBiometricsAndroid.kt",
-        "PyreonBackgroundTasksAndroid.kt"
+        "PyreonBiometricsAndroid.kt"
       ]
     }
   },

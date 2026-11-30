@@ -22,6 +22,10 @@ const GENERATED = [
   // The per-build name a build actually writes (see `syntheticEntryPath`).
   '__pyreon-zero-ssg-entry-4242-0a1b2c3d.js',
   '__pyreon-zero-ssr-entry-4242-0a1b2c3d.js',
+  // `pyreon-native wire --android-out` (absolute paths of one install; regenerated every build).
+  'android/app/pyreon-native.srcdirs',
+  'android/app/pyreon-native.dependencies',
+  'android/app/pyreon-native-rules.pro',
 ]
 
 describe('scaffolded .gitignore covers generated project-root files', () => {
