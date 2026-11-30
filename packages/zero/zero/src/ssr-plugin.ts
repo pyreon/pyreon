@@ -56,7 +56,7 @@ import { term } from '@pyreon/ansi'
 import { existsSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { BuildOptions, Plugin } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { collectDeployTargets } from './adapters/deploy-scan'
 import { checkDeployCapabilities, EDGE_SERVER_SUBDIR, needsEdgeBundle } from './adapters/deploy-targets'
@@ -141,6 +141,9 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // See `buildInnerBuildOptions` / `ssg-plugin.ts`.
   let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
+  let cssTarget: BuildOptions['cssTarget']
+  let cssMinify: BuildOptions['cssMinify']
+  let userCss: UserConfig['css']
   // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
   // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
   // so it emits assets exactly as the outer build did. Route URLs read
@@ -150,10 +153,13 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
   // USER plugins captured for forwarding into the inner SSR sub-build.
-  // See `ssg-plugin.ts` userPlugins doc + `buildSsrBundle`'s userPlugins
+  // See `ssg-plugin.ts` + `buildSsrBundle`'s `outerPlugins`
   // option for the filtering rules. Same propagation pattern keeps SSR
   // and SSG modes consistent.
-  let userPlugins: readonly Plugin[] = []
+  let resolvedPlugins: readonly Plugin[] = []
+  // The raw `plugins` option, read in `config()`: which of the resolved
+  // entries the USER supplied (see `pickUserPlugins`).
+  let declaredPlugins: PluginOption | undefined
   // The client build's `index.html`, read in `writeBundle` (see there).
   let builtTemplate: string | undefined
   // The client build manifest, read in `writeBundle` too: the SSG plugin
@@ -206,6 +212,11 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     apply: 'build',
     enforce: 'post',
 
+    config(userViteConfig) {
+      declaredPlugins = userViteConfig.plugins
+      userCss = userViteConfig.css
+    },
+
     configResolved(resolved) {
       root = resolved.root
       cacheDir = resolved.cacheDir
@@ -215,10 +226,12 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       logInfo = (msg) => resolved.logger.info(msg)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
+      cssTarget = resolved.build.cssTarget
+      cssMinify = resolved.build.cssMinify
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
-      userPlugins = resolved.plugins as readonly Plugin[]
+      resolvedPlugins = resolved.plugins as readonly Plugin[]
       manifestOption = resolved.build.manifest
     },
 
@@ -362,7 +375,10 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             userConfig,
             assetsInlineLimit,
             assetsDir,
-            userPlugins,
+            cssTarget,
+            cssMinify,
+            css: userCss,
+            outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins },
             base: assetBase,
             edge: true,
             ...(define ? { define } : {}),
@@ -377,7 +393,10 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           userConfig,
           assetsInlineLimit,
           assetsDir,
-          userPlugins,
+          cssTarget,
+          cssMinify,
+          css: userCss,
+          outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins },
           base: assetBase,
           ...(define ? { define } : {}),
         })
