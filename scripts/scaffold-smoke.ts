@@ -716,10 +716,13 @@ function pyreonNamesOf(
 function collectPyreonDeps(projectDir: string): Set<string> {
   const names = new Set<string>()
   const visit = (dir: string): void => {
-    for (const entry of readdirSync(dir)) {
+    // The entry kind comes from the directory read itself: no separate stat
+    // whose answer could be stale by the time the file is opened.
+    for (const dirent of readdirSync(dir, { withFileTypes: true })) {
+      const entry = dirent.name
       if (entry === 'node_modules' || entry.startsWith('.')) continue
       const path = join(dir, entry)
-      if (statSync(path).isDirectory()) visit(path)
+      if (dirent.isDirectory()) visit(path)
       else if (entry === 'package.json') {
         const json = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
         for (const name of pyreonNamesOf(json, DEP_FIELDS)) names.add(name)
