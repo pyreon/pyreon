@@ -83,9 +83,10 @@ public interface PyreonSecureBackend {
 
     /**
      * Where this backend persists, when two backend OBJECTS can share it: backends with the same
-     * non-null location read and write the same entries (a session stored through one is the
-     * session stored through the other). Null — the default — means only this object holds its
-     * entries (an in-memory store).
+     * non-empty location read and write the same entries (a session stored through one is the
+     * session stored through the other), so it must name everything they share and nothing they
+     * do not. Null — the default — means only this object holds its entries (an in-memory
+     * store); an empty string names no place and is treated like null.
      */
     public val location: String? get() = null
 }

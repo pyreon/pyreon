@@ -49,8 +49,8 @@ class FakeProvider : PyreonAuthTransport {
     var subject = "user-1"
     var nonceOverride: String? = null
     var advertiseIss = false
-    /** Issue a fresh refresh token per sign-in, as a real provider does. */
-    var uniqueRefreshTokens = false
+    /** Issue fresh refresh AND access tokens per sign-in (`rt-cN` / `at-cN`), as a real provider does. */
+    var uniqueTokens = false
     private var codeCount = 0
     var rotateRefresh = false
     var refreshStatus = 200
@@ -101,7 +101,8 @@ class FakeProvider : PyreonAuthTransport {
             if (grant == null || PyreonPKCE.challengeS256(form["code_verifier"] ?: "") != grant.first) {
                 return PyreonAuthResponse(400, """{"error":"invalid_grant"}""")
             }
-            return ok(mapOf("access_token" to "at-0", "token_type" to "Bearer", "expires_in" to 3600.0, "refresh_token" to (if (uniqueRefreshTokens) "rt-c${++codeCount}" else "rt-0"),
+            val n = if (uniqueTokens) "c${++codeCount}" else "0"
+            return ok(mapOf("access_token" to "at-$n", "token_type" to "Bearer", "expires_in" to 3600.0, "refresh_token" to "rt-$n",
                 "id_token" to idToken(nonceOverride ?: grant.second)))
         }
         if (form["grant_type"] == "refresh_token") {
@@ -167,9 +168,18 @@ class LocatedStore(override val location: String, private val entries: HashMap<S
 
 class MemStore : PyreonSecureBackend {
     val entries = HashMap<String, String>()
-    override fun write(key: String, value: String): Boolean { entries[key] = value; return true }
-    override fun read(key: String): String? = entries[key]
-    override fun remove(key: String): Boolean = entries.remove(key) != null
+    /** Refuse every SESSION write (as a Keystore that cannot encrypt would): what an instance holds then differs from the store. */
+    var failSessionWrites = false
+    /** Runs inside a write (before it lands), on the writing thread — to pause it. */
+    @Volatile var duringWrite: ((String) -> Unit)? = null
+    override fun write(key: String, value: String): Boolean {
+        duringWrite?.invoke(key)
+        if (failSessionWrites && key.startsWith("pyreon.auth.session.")) return false
+        synchronized(entries) { entries[key] = value }
+        return true
+    }
+    override fun read(key: String): String? = synchronized(entries) { entries[key] }
+    override fun remove(key: String): Boolean = synchronized(entries) { entries.remove(key) != null }
 }
 
 private val INLINE = Executor { it.run() }
@@ -396,7 +406,7 @@ fun testOneRefreshPerStoredSession() {
 fun testStaleRefreshNotReused() {
     // A refresh in flight for an old session is not handed to a caller of the new one.
     val p = FakeProvider()
-    p.uniqueRefreshTokens = true
+    p.uniqueTokens = true
     p.refreshDelayMs = 300
     val auth = make(p, MemStore(), FakeBrowser(p))
     auth.signIn()
@@ -649,7 +659,8 @@ fun testSignOutRevokesTokens() {
 
 fun testSignOutRevokesEveryInstancesTokens() {
     // A sibling refreshed (and rotated) the session: the instance signing out holds only the spent
-    // tokens; the live ones are in the sibling and the store, and must be revoked too.
+    // tokens; the live ones are in the sibling — and ONLY there: the store refused the sibling's
+    // write, so the stored record still holds the spent ones. They must be revoked from the sibling.
     val p = FakeProvider()
     p.revocationStatus = 200
     p.rotateRefresh = true
@@ -658,20 +669,25 @@ fun testSignOutRevokesEveryInstancesTokens() {
     val a = make(p, store, b)
     a.signIn()
     val sibling = make(p, store, b)
+    store.failSessionWrites = true
     sibling.refreshNow()
     check(sibling.accessToken.value == "at-1") { "the sibling refreshed: ${sibling.error.value}" }
+    check(store.entries.values.none { "rt-1" in it }) { "the sibling's rotated tokens are not in the store" }
     a.signOutNow()
     val revoked = p.revoked.map { it["token"] }.toSet()
     check(revoked == setOf("rt-0", "at-0", "rt-1", "at-1")) { "every instance's and the store's tokens revoked: $revoked" }
     check(sibling.status.value == PyreonOidcStatus.SIGNED_OUT) { "the sibling signed out" }
 
-    // The instance signing out holds nothing, a sibling does: still revoked (no early return).
+    // The instance signing out holds nothing, a sibling does — and the store nothing either: still
+    // revoked (no early return), from the sibling.
     val p2 = FakeProvider()
     p2.revocationStatus = 200
     val s2 = MemStore()
+    s2.failSessionWrites = true
     val empty = make(p2, s2, FakeBrowser(p2))
     val holder = make(p2, s2, FakeBrowser(p2))
     holder.signIn()
+    check(holder.accessToken.value == "at-0" && s2.entries.isEmpty()) { "the holder alone holds the session" }
     empty.signOut()
     check(p2.revoked.map { it["token"] }.toSet() == setOf("rt-0", "at-0")) { "revoked from the sibling: ${p2.revoked}" }
     check(holder.status.value == PyreonOidcStatus.SIGNED_OUT) { "the holder signed out" }
@@ -704,7 +720,7 @@ fun testSignOutStaysInItsStore() {
     // stores are two sessions, and a sign-out in one neither signs out nor revokes the other.
     val p = FakeProvider()
     p.revocationStatus = 200
-    p.uniqueRefreshTokens = true
+    p.uniqueTokens = true
     val b = FakeBrowser(p)
     val mine = make(p, MemStore(), b)
     val theirs = make(p, MemStore(), b)
@@ -715,8 +731,8 @@ fun testSignOutStaysInItsStore() {
         "the other store's session stays signed in: ${theirs.status.value}"
     }
     val revoked = p.revoked.mapNotNull { it["token"] }
-    check("rt-c1" in revoked) { "this store's refresh token is revoked: $revoked" }
-    check("rt-c2" !in revoked) { "the other store's refresh token is not revoked: $revoked" }
+    check("rt-c1" in revoked && "at-c1" in revoked) { "this store's tokens are revoked: $revoked" }
+    check("rt-c2" !in revoked && "at-c2" !in revoked) { "the other store's tokens are not revoked: $revoked" }
     theirs.signOutNow()
 
     // Two backend OBJECTS over one location are one store: a sibling there still signs out.
@@ -730,6 +746,59 @@ fun testSignOutStaysInItsStore() {
     check(two.status.value == PyreonOidcStatus.SIGNED_IN) { "restored through the second backend object" }
     one.signOutNow()
     check(two.status.value == PyreonOidcStatus.SIGNED_OUT && two.accessToken.value == null) { "the sibling over the same location signed out" }
+
+    // An EMPTY location names no place: two such backends are two stores, not one.
+    val e = FakeProvider()
+    e.revocationStatus = 200
+    e.uniqueTokens = true
+    val eb = FakeBrowser(e)
+    val left = make(e, LocatedStore("", HashMap()), eb)
+    val right = make(e, LocatedStore("", HashMap()), eb)
+    left.signIn() // c1
+    right.signIn() // c2
+    left.signOutNow()
+    check(right.status.value == PyreonOidcStatus.SIGNED_IN) { "an empty-location sibling stays signed in: ${right.status.value}" }
+    val eRevoked = e.revoked.mapNotNull { it["token"] }
+    check("rt-c2" !in eRevoked && "at-c2" !in eRevoked) { "its tokens are not revoked: $eRevoked" }
+    right.signOutNow()
+}
+
+fun testCommitAndSignOutAreOneStep() {
+    // A refresh that passed its staleness check is committing (its record half-written) when the
+    // user signs out on another thread. The sign-out must wait for the commit and then revoke and
+    // remove what it committed — not clear first and let the commit persist a revoked session that
+    // the next launch restores as signed in.
+    val p = FakeProvider()
+    p.revocationStatus = 200
+    p.rotateRefresh = true
+    val store = MemStore()
+    val auth = make(p, store, FakeBrowser(p))
+    auth.signIn()
+    val inWrite = java.util.concurrent.CountDownLatch(1)
+    val proceed = java.util.concurrent.CountDownLatch(1)
+    store.duringWrite = { _ ->
+        store.duringWrite = null
+        inWrite.countDown()
+        proceed.await()
+    }
+    val refresher = Thread { auth.refreshNow() }
+    refresher.start()
+    check(inWrite.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "the refresh reached its commit" }
+    val signer = Thread { auth.signOutNow() }
+    signer.start()
+    // Let the sign-out run as far as it can: to its end (no lock), or until it waits for the commit.
+    val deadline = System.currentTimeMillis() + 5000
+    while (signer.state != Thread.State.BLOCKED && signer.state != Thread.State.WAITING && signer.isAlive && System.currentTimeMillis() < deadline) Thread.sleep(1)
+    proceed.countDown()
+    refresher.join(5000)
+    signer.join(5000)
+    check(!refresher.isAlive && !signer.isAlive) { "both finished" }
+    check(auth.status.value == PyreonOidcStatus.SIGNED_OUT && auth.accessToken.value == null) { "signed out: ${auth.status.value}" }
+    check(store.read("pyreon.auth.session.app|https://idp.example") == null) { "no session is left in the store: ${store.entries}" }
+    val relaunched = make(p, store, FakeBrowser(p))
+    check(relaunched.status.value == PyreonOidcStatus.SIGNED_OUT) { "a relaunch is signed out: ${relaunched.status.value}" }
+    val revoked = p.revoked.map { it["token"] }.toSet()
+    check(revoked.containsAll(setOf("rt-1", "at-1"))) { "the committed (rotated) tokens are revoked: $revoked" }
 }
 
 fun testSignOutReachesOtherInstances() {
@@ -793,5 +862,6 @@ fun main() {
     testSignOutRevokesEveryInstancesTokens()
     testTokensLandingAfterSignOutAreRevoked()
     testSignOutStaysInItsStore()
+    testCommitAndSignOutAreOneStep()
     println("[PyreonOidcAuthTest] all smoke tests passed")
 }

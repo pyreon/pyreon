@@ -57,7 +57,12 @@ import Security
 /// tests / previews inject `InMemorySecureBackend`. The contract is
 /// deliberately tiny + synchronous (mirrors the web `StorageBackend`):
 /// secrets are small strings, so a sync API is honest + simplest.
-public protocol PyreonSecureBackend {
+///
+/// Class-bound (`AnyObject`): a backend is a store with identity — two
+/// references to one backend object are one store, which `===` can tell.
+/// A value-type conformer would be copied, and no two copies are ever
+/// identical, so a struct backend is a `final class` instead.
+public protocol PyreonSecureBackend: AnyObject {
     /// Persist `value` at `key` (KEY FIRST — the cross-platform contract;
     /// see the header). Overwrites any existing entry. Returns true on
     /// success.
@@ -68,8 +73,9 @@ public protocol PyreonSecureBackend {
     /// was already absent (idempotent delete).
     @discardableResult func remove(key: String) -> Bool
     /// Where this backend persists, when two backend OBJECTS can share it: backends with the same
-    /// non-nil location read and write the same entries. `nil` (the default) means only this object
-    /// holds its entries (an in-memory store).
+    /// non-empty location read and write the same entries, so it must name everything they share
+    /// and nothing they do not. `nil` (the default) means only this object holds its entries (an
+    /// in-memory store); an empty string names no place and is treated like `nil`.
     var location: String? { get }
 }
 
@@ -110,10 +116,11 @@ public final class InMemorySecureBackend: PyreonSecureBackend {
 public final class KeychainSecureBackend: PyreonSecureBackend {
     private let service: String
 
-    /// `service` namespaces this app's keychain items (default
-    /// `com.pyreon.securestorage`). Pass your app's bundle id to isolate.
     /// The keychain service (generic-password items of this app with that service).
     public var location: String? { "keychain:\(service)" }
+
+    /// `service` namespaces this app's keychain items (default
+    /// `com.pyreon.securestorage`). Pass your app's bundle id to isolate.
 
     public init(service: String = "com.pyreon.securestorage") {
         self.service = service

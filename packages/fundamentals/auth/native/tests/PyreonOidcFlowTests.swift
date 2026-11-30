@@ -14,8 +14,9 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     var subject = "user-1"
     var nonceOverride: String?
     var advertiseIss = false
-    /// Issue a fresh refresh token per sign-in (a real provider does), and delay refresh responses.
-    var uniqueRefreshTokens = false
+    /// Issue fresh refresh AND access tokens per sign-in (`rt-cN` / `at-cN`; a real provider does),
+    /// and delay refresh responses.
+    var uniqueTokens = false
     var refreshDelayNanos: UInt64 = 0
     var jwksStatus = 200
     var refreshExpiresIn = 3600
@@ -69,8 +70,9 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
                   PyreonPKCE.challengeS256(form["code_verifier"] ?? "") == grant.challenge
             else { return PyreonAuthResponse(status: 400, body: Data("{\"error\":\"invalid_grant\"}".utf8)) }
             codeCount += 1
-            return ok(["access_token": "at-0", "token_type": "Bearer", "expires_in": 3600,
-                       "refresh_token": uniqueRefreshTokens ? "rt-c\(codeCount)" : "rt-0",
+            let n = uniqueTokens ? "c\(codeCount)" : "0"
+            return ok(["access_token": "at-\(n)", "token_type": "Bearer", "expires_in": 3600,
+                       "refresh_token": "rt-\(n)",
                        "id_token": idToken(nonce: nonceOverride ?? grant.nonce)])
         }
         if form["grant_type"] == "refresh_token" {
@@ -298,7 +300,7 @@ enum PyreonOidcFlowTests {
         // different stores are two sessions; a sign-out in one neither signs out nor revokes the other.
         let dsp = FakeProvider(), dsb = FakeBrowser(dsp)
         dsp.revocationStatus = 200
-        dsp.uniqueRefreshTokens = true
+        dsp.uniqueTokens = true
         let mine = make(dsp, CountingStore(), dsb)
         let theirs = make(dsp, CountingStore(), dsb)
         await mine.signInNow() // rt-c1
@@ -307,8 +309,8 @@ enum PyreonOidcFlowTests {
         expect(theirs.status == PyreonOidcStatus.signedIn && theirs.accessToken != nil,
                "the other store's session stays signed in (\(theirs.status))")
         let dsRevoked = dsp.revoked.compactMap { $0["token"] }
-        expect(dsRevoked.contains("rt-c1"), "this store's refresh token is revoked: \(dsRevoked)")
-        expect(!dsRevoked.contains("rt-c2"), "the other store's refresh token is not revoked: \(dsRevoked)")
+        expect(dsRevoked.contains("rt-c1") && dsRevoked.contains("at-c1"), "this store's tokens are revoked: \(dsRevoked)")
+        expect(!dsRevoked.contains("rt-c2") && !dsRevoked.contains("at-c2"), "the other store's tokens are not revoked: \(dsRevoked)")
         await theirs.signOutNow()
         // Two backend OBJECTS over one location are one store: a sibling there still signs out.
         let locShared = SharedEntries()
@@ -319,27 +321,47 @@ enum PyreonOidcFlowTests {
         expect(two.status == PyreonOidcStatus.signedIn, "restored through the second backend object")
         await one.signOutNow()
         expect(two.status == PyreonOidcStatus.signedOut && two.accessToken == nil, "the sibling over the same location signed out")
+        // An EMPTY location names no place: two such backends are two stores, not one.
+        let elp = FakeProvider(), elb = FakeBrowser(elp)
+        elp.revocationStatus = 200
+        elp.uniqueTokens = true
+        let left = make(elp, LocatedStore(location: "", entries: SharedEntries()), elb)
+        let right = make(elp, LocatedStore(location: "", entries: SharedEntries()), elb)
+        await left.signInNow() // c1
+        await right.signInNow() // c2
+        await left.signOutNow()
+        expect(right.status == PyreonOidcStatus.signedIn, "an empty-location sibling stays signed in (\(right.status))")
+        let elRevoked = elp.revoked.compactMap { $0["token"] }
+        expect(!elRevoked.contains("rt-c2") && !elRevoked.contains("at-c2"), "its tokens are not revoked: \(elRevoked)")
+        await right.signOutNow()
 
         // A sibling refreshed (and rotated) the session: the instance signing out holds only the
-        // spent tokens; the live ones are in the sibling and the store, and are revoked too.
+        // spent tokens; the live ones are in the sibling — and ONLY there: the store refused the
+        // sibling's write, so the stored record still holds the spent ones. They are revoked from it.
         let svp = FakeProvider(), svb = FakeBrowser(svp), svs = CountingStore()
         svp.revocationStatus = 200
         svp.rotateRefresh = true
         let stale = make(svp, svs, svb)
         await stale.signInNow()
         let sib = make(svp, svs, svb)
+        svs.failSessionWrites = true
         await sib.refreshNow()
         expect(sib.accessToken == "at-1", "the sibling refreshed (\(sib.error ?? ""))")
+        expect(!svs.entries.values.contains { $0.contains("rt-1") }, "the sibling's rotated tokens are not in the store")
         await stale.signOutNow()
         expect(Set(svp.revoked.compactMap { $0["token"] }) == ["rt-0", "at-0", "rt-1", "at-1"],
                "every instance's and the store's tokens revoked: \(svp.revoked)")
         expect(sib.status == PyreonOidcStatus.signedOut, "the sibling signed out")
-        // The instance signing out holds nothing, a sibling does: still revoked (no early return).
+        // The instance signing out holds nothing, a sibling does — and the store nothing either:
+        // still revoked (no early return), from the sibling.
         let hvp = FakeProvider(), hvs = CountingStore()
         hvp.revocationStatus = 200
+        hvs.failSessionWrites = true
         let emptyInst = make(hvp, hvs, FakeBrowser(hvp))
         let holder = make(hvp, hvs, FakeBrowser(hvp))
         await holder.signInNow()
+        expect(holder.accessToken == "at-0" && hvs.entries.keys.allSatisfy { !$0.hasPrefix("pyreon.auth.session.") },
+               "the holder alone holds the session")
         await emptyInst.signOutNow()
         expect(Set(hvp.revoked.compactMap { $0["token"] }) == ["rt-0", "at-0"], "revoked from the sibling: \(hvp.revoked)")
         expect(holder.status == PyreonOidcStatus.signedOut, "the holder signed out")
@@ -453,7 +475,7 @@ enum PyreonOidcFlowTests {
 
         // A refresh in flight for an old session is not handed to a caller of the new one.
         let stP = FakeProvider(), stB = FakeBrowser(stP)
-        stP.uniqueRefreshTokens = true
+        stP.uniqueTokens = true
         stP.refreshDelayNanos = 50_000_000
         let stAuth = make(stP, CountingStore(), stB)
         await stAuth.signInNow()

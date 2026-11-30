@@ -109,7 +109,14 @@ struct PyreonOidcTests {
 final class CountingStore: PyreonSecureBackend {
     var entries: [String: String] = [:]
     var count: Int { entries.count }
-    func write(key: String, value: String) -> Bool { entries[key] = value; return true }
+    /// Refuse every SESSION write (as a keychain that cannot store would): what an instance holds
+    /// then differs from the store.
+    var failSessionWrites = false
+    func write(key: String, value: String) -> Bool {
+        if failSessionWrites && key.hasPrefix("pyreon.auth.session.") { return false }
+        entries[key] = value
+        return true
+    }
     func read(key: String) -> String? { entries[key] }
     func remove(key: String) -> Bool { entries.removeValue(forKey: key) != nil }
 }

@@ -417,12 +417,13 @@ public final class PyreonOidcAuth {
     }
 
     /// Whether `other` keeps its session where this one does — a session is defined by where it is
-    /// persisted: the same backend object, or two backends with the same non-nil `location` (two
+    /// persisted: the same backend object, or two backends with the same non-empty `location` (two
     /// `KeychainSecureBackend`s with one service). Instances over different stores are different
     /// sessions and never sign each other out.
     private func sharesStore(with other: PyreonOidcAuth) -> Bool {
-        if (store as AnyObject) === (other.store as AnyObject) { return true }
-        guard let here = store.location else { return false }
+        if store === other.store { return true }
+        // An empty location names no place: it must not match every other empty one.
+        guard let here = store.location, !here.isEmpty else { return false }
         return here == other.store.location
     }
 
