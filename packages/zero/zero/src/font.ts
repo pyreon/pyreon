@@ -712,6 +712,38 @@ async function selfHostFonts(
 }
 
 /**
+ * Self-hosting failed after its retries: fail the build (`'error'`) or warn and
+ * keep the CDN link (`'fallback'`).
+ */
+function onSelfHostFailure(cause: unknown, mode: 'fallback' | 'error'): void {
+  const reason = cause instanceof Error ? cause.message : String(cause)
+  if (mode === 'error') {
+    throw new Error(
+      `[Pyreon] fontPlugin: self-hosting Google Fonts failed after ${FONT_FETCH_ATTEMPTS} attempts (${reason}). ` +
+        "The build stops because `font.onFetchError` is 'error'. Check network access from the build machine " +
+        "(node_modules/.cache/zero-fonts caches prior downloads), or set `onFetchError: 'fallback'` to build " +
+        'with the fonts.googleapis.com CDN instead.',
+      { cause },
+    )
+  }
+  // Self-hosting failed — fall back to the CDN link so the build
+  // never breaks over a network blip. But say so LOUDLY: silently
+  // regressing to two cross-origin connections + Google's
+  // short-cached CSS is a perf + privacy change the developer must
+  // be able to see (a CI box without network, a proxy, an expired
+  // cache all land here).
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] fontPlugin: self-hosting Google Fonts FAILED after ${FONT_FETCH_ATTEMPTS} attempts — falling back to the fonts.googleapis.com CDN <link>.\n` +
+      '  The built site will make cross-origin font requests (slower first paint, IP shared with Google).\n' +
+      `  Cause: ${reason}\n` +
+      '  Fix: check network access from the build machine (node_modules/.cache/zero-fonts caches prior downloads),\n' +
+      "  set `font: { onFetchError: 'error' }` to fail the build instead (recommended in CI),\n" +
+      '  or set `font: { selfHost: false }` to make the CDN fallback explicit and silence this warning.',
+  )
+}
+
+/**
  * Zero font optimization Vite plugin.
  *
  * Dev mode: injects Google Fonts CDN link for fast startup.
@@ -784,31 +816,7 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
           // An HTTP error can arrive before an unfinished error body. Abort
           // that body too, before clearing the deadline and using the CDN.
           controller.abort(cause)
-          const reason = cause instanceof Error ? cause.message : String(cause)
-          if (config.onFetchError === 'error') {
-            throw new Error(
-              `[Pyreon] fontPlugin: self-hosting Google Fonts failed after ${FONT_FETCH_ATTEMPTS} attempts (${reason}). ` +
-                "The build stops because `font.onFetchError` is 'error'. Check network access from the build machine " +
-                "(node_modules/.cache/zero-fonts caches prior downloads), or set `onFetchError: 'fallback'` to build " +
-                'with the fonts.googleapis.com CDN instead.',
-              { cause },
-            )
-          }
-          // Self-hosting failed — fall back to the CDN link so the build
-          // never breaks over a network blip. But say so LOUDLY: silently
-          // regressing to two cross-origin connections + Google's
-          // short-cached CSS is a perf + privacy change the developer must
-          // be able to see (a CI box without network, a proxy, an expired
-          // cache all land here).
-          // oxlint-disable-next-line no-console
-          console.warn(
-            `[Pyreon] fontPlugin: self-hosting Google Fonts FAILED after ${FONT_FETCH_ATTEMPTS} attempts — falling back to the fonts.googleapis.com CDN <link>.\n` +
-              '  The built site will make cross-origin font requests (slower first paint, IP shared with Google).\n' +
-              `  Cause: ${reason}\n` +
-              '  Fix: check network access from the build machine (node_modules/.cache/zero-fonts caches prior downloads),\n' +
-              "  set `font: { onFetchError: 'error' }` to fail the build instead (recommended in CI),\n" +
-              '  or set `font: { selfHost: false }` to make the CDN fallback explicit and silence this warning.',
-          )
+          onSelfHostFailure(cause, config.onFetchError ?? 'fallback')
         } finally {
           clearTimeout(deadline)
         }
