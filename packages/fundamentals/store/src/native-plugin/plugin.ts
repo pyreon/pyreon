@@ -5,7 +5,16 @@ import { storeReceivers } from './receivers'
 import { storeOf, storeScope } from './types'
 import { storeStubs } from './stubs'
 
+/** The destructuring advice for a store hook — the same wherever the store is declared. */
+const destructureAdvice = (hook: string) =>
+  `Destructuring a store api (\`const { … } = ${hook}()\`) is NOT lowered on native — the destructured names emit unbound and the build fails on both targets with "cannot find 'store' in scope". Bind the api instead: \`const api = ${hook}(); api.store.x\` (or read it inline, \`${hook}().store.x\`). Both lower to the same native singleton.`
+
 const scanModule: ModuleScanner = (scan) => {
+  // A store imported from the file that defines it binds exactly as it does there (#4953).
+  for (const item of scan.importedItems ?? []) {
+    if (item.plugin !== '@pyreon/store' || item.type !== 'store') continue
+    scan.aliasFactory(item.name, { kind: 'call', callee: { kind: 'identifier', name: item.name }, args: [] }, destructureAdvice(item.name))
+  }
   for (const node of scan.body) {
     // biome-ignore lint/suspicious/noExplicitAny: ESTree declarations are read structurally.
     const top = node as any
@@ -15,13 +24,14 @@ const scanModule: ModuleScanner = (scan) => {
       if (binding.id?.type !== 'Identifier' || binding.init?.type !== 'CallExpression' ||
         binding.init.callee?.type !== 'Identifier' || binding.init.callee.name !== 'defineStore') continue
       const hook = binding.id.name as string
-      scan.aliasFactory(hook, { kind: 'call', callee: { kind: 'identifier', name: hook }, args: [] },
-        `Destructuring a store api (\`const { … } = ${hook}()\`) is NOT lowered on native — the destructured names emit unbound and the build fails on both targets with "cannot find 'store' in scope". Bind the api instead: \`const api = ${hook}(); api.store.x\` (or read it inline, \`${hook}().store.x\`). Both lower to the same native singleton.`)
+      scan.aliasFactory(hook, { kind: 'call', callee: { kind: 'identifier', name: hook }, args: [] }, destructureAdvice(hook))
     }
   }
 }
 const storeItem: ModuleItemEmitter = {
   after: 'bindings', legacyList: 'stores',
+  // The singleton is internal, so a file that imports the store hook from the file defining it reads it too (#4953).
+  shared: true,
   receivers: storeReceivers,
   typing: {
     fields: (item) => storeOf(item).fields,

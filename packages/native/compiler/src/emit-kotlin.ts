@@ -261,6 +261,7 @@ import type {
   EnumIR,
   ExprIR,
   ModuleDeclIR,
+  CrossFileFacts,
   StatementIR,
   StructIR,
   TypeIR,
@@ -390,6 +391,15 @@ function canAliasIntercept(tag: string, expectedPkg: string, expectedImport = ta
 let _componentPropsMapKotlin: Map<string, { name: string; type: TypeIR }[]> = new Map()
 /** Kotlin twin of emit-swift's `_componentSlotsMap` — see its doc comment. */
 let _componentSlotsMapKotlin: Map<string, SlotProp[]> = new Map()
+/** Mirror of emit-swift's `_importedComponentNames` — components a sibling declares, typed at the call site here. */
+let _importedComponentNames: Set<string> = new Set()
+/** Mirror of emit-swift's `_exportedNames` — exported bindings are declared `internal`, not file-private. */
+let _exportedNames: ReadonlySet<string> = new Set()
+
+/** A component of this app the call site can type: declared in this file, or in the sibling it is imported from. */
+function isAppComponentKotlin(tag: string): boolean {
+  return _componentNames.has(tag) || _importedComponentNames.has(tag)
+}
 /**
  * Each component's data classes from its PROP types, rendered before any component is emitted — emit-swift's
  * `_componentSynth` twin. The component's own emit starts from this list, so the classes are still declared with it.
@@ -903,7 +913,10 @@ export function emitKotlin(
   _fonts: Record<string, string> = {},
   helperFns: Extract<DeclIR, { kind: 'function' }>[] = [],
   aliasImports: Map<string, { source: string; imported: string }> = new Map(),
+  crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
+  const typedHelpers = [...helperFns, ...(crossFile?.helperFns ?? [])]
+  _exportedNames = new Set(crossFile?.exported ?? [])
   _emitWarnings = []
   _kotlinLayout.reset()
   // Module-scope signals / computeds are the file's shared state (module-state.ts).
@@ -925,7 +938,7 @@ export function emitKotlin(
   // Kotlin exceptions are unchecked, so no signature changes — the set only names the calls that can fail where
   // nothing catches them (the warning the Swift twin also gives). See throw-lowering.ts.
   _kotlinThrowingFns = computeThrowingFunctions(
-    [...helperFns, ...components.flatMap((c) => c.decls)].filter(
+    [...typedHelpers, ...components.flatMap((c) => c.decls)].filter(
       (d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true,
     ),
   )
@@ -934,11 +947,11 @@ export function emitKotlin(
   // File-scope pure-logic helper names — seeded into every component's
   // per-component `_functionNames` reset so a `dbl(21)` call resolves as a
   // free-function call in ANY component.
-  _helperFnNames = new Set(helperFns.map((h) => h.name))
-  _helperReturns = new Map(helperFns.map((h) => [h.name, h.returnType]))
-  _helperParamTypesKotlin = new Map(helperFns.map((h) => [h.name, h.params.map((p) => p.type)]))
-  _zeroArgHelperNames = new Set(helperFns.filter((h) => h.params.length === 0).map((h) => h.name))
-  _valueArgHelperNames = namesTakingAValue(helperFns)
+  _helperFnNames = new Set(typedHelpers.map((h) => h.name))
+  _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperParamTypesKotlin = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
+  _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
+  _valueArgHelperNames = namesTakingAValue(typedHelpers)
   _constStringMapKotlin = new Map()
   // Declared structs for per-component inference (typed object-array
   // element fields — `todos().map(t => t.id)` resolves `t.id` to Int).
@@ -953,7 +966,8 @@ export function emitKotlin(
   // Overwritten per component, so a component-bearing file is unaffected.
   // File-scope bindings, typed once: a component (or helper) reading
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
-  _moduleConstTypes = buildModuleConstTypes(moduleDecls, structs, _helperReturns)
+  // A const a sibling exports types this file's reads of it exactly as a same-file one does.
+  _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
   _kotlinExprInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -998,9 +1012,13 @@ export function emitKotlin(
   // Build the user-component name set — mirror of emit-swift's logic.
   _componentNames = new Set(components.map((c) => c.name))
   _jsxFnNames = collectJsxFnNames(components, [], moduleDecls)
-  _componentPropsMapKotlin = new Map(components.map((c) => [c.name, c.props]))
-  _componentSlotsMapKotlin = new Map(components.map((c) => [c.name, slotPropsOf(c)]))
-  _moduleViewHelpersKotlin = moduleViewHelpers(moduleDecls)
+  // A same-file component of the same name shadows an imported one (TS would reject the clash anyway).
+  const importedComponents = (crossFile?.components ?? []).filter((c) => !_componentNames.has(c.name))
+  _importedComponentNames = new Set(importedComponents.map((c) => c.name))
+  _componentPropsMapKotlin = new Map([...importedComponents, ...components].map((c) => [c.name, c.props]))
+  _componentSlotsMapKotlin = new Map([...importedComponents, ...components].map((c) => [c.name, slotPropsOf(c)]))
+  // A view helper a sibling exports is called here exactly like a same-file one (it is declared there).
+  _moduleViewHelpersKotlin = moduleViewHelpers([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
@@ -1036,6 +1054,17 @@ export function emitKotlin(
   // site (`<Card user={{ name: 'a' }} />`) resolves to `CardUser` whichever of caller and callee comes first. Only the
   // typed index: a name-only entry would let a literal of a different field TYPE claim the class.
   _componentPropClassesKotlin = new Map()
+  // An imported component's inline prop shapes take the names ITS file declares them under (`CardUser`), first, so a
+  // literal passed here constructs the sibling's class; nothing is declared for them here (#4969).
+  for (const c of importedComponents) {
+    const propCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: c.name }
+    const slotNames = new Set((_componentSlotsMapKotlin.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
+    for (const p of c.props) if (!slotNames.has(p.name)) kotlinType(p.type, propCtx, p.name)
+    for (const cls of propCtx.synthesizedDataClasses) {
+      const key = structShapeKey(cls.fields)
+      if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, cls.name)
+    }
+  }
   for (const c of components) {
     const propCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: c.name }
     const slotNames = new Set((_componentSlotsMapKotlin.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
@@ -1097,7 +1126,7 @@ export function emitKotlin(
   // Gap 3 PR-3.3 — reset ErrorBoundary-wrapper flag per transform.
   // Gap 3 PR-3.4 — reset KeepAlive-wrapper flag.
   _needsKotlinKeepAliveWrapper = false
-  for (const e of enums) parts.push(emitKotlinEnum(e))
+  for (const e of enums) if (!e.external) parts.push(emitKotlinEnum(e))
   for (const s of structs) if (!s.external) parts.push(emitKotlinStruct(s))
   _signalNames = new Set(_moduleStateNamesKt)
   if (moduleState.length > 0) parts.push(emitKotlinModuleState(moduleState))
@@ -1156,6 +1185,8 @@ export function emitKotlin(
   _synthExprStructKeys = new Map()
   _synthStateClassesKotlin = new Map()
   _componentNames = new Set()
+  _importedComponentNames = new Set()
+  _exportedNames = new Set()
   _componentSlotsMapKotlin = new Map()
   _activeSlotsKotlin = new Map()
   _moduleViewHelpersKotlin = new Map()
@@ -1297,18 +1328,21 @@ function kotlinDateField(struct: string, f: { name: string; type: TypeIR }, seri
  *   source: const APP = '1.0'  →  private val APP: String = "1.0"
  */
 function emitKotlinModuleDecl(md: ModuleDeclIR): string {
+  // An EXPORTED binding is `internal`: the app's files compile into one Kotlin package, and a file that imports it
+  // must reach it (#4968). Anything else stays file-private, as the TS module keeps it.
+  const visibility = _exportedNames.has(md.name) ? 'internal ' : 'private '
   // A file-scope `const renderRow = (r: Row) => <…/>` is a composable, not a
   // lambda value — a plain lambda cannot call `Text`, and a composable
   // function REFERENCE is not supported by the Compose compiler.
   const vh = viewHelperFromModuleDecl(md)
-  if (vh !== null) return emitKotlinViewHelper(vh, 'private ', 0)
+  if (vh !== null) return emitKotlinViewHelper(vh, visibility, 0)
   const kw = md.mutable ? 'var' : 'val'
   const initial = withExpectedTypeKotlin(md.type, () => emitKotlinExpr(md.initial, 0))
   if (md.type.kind === 'unknown') {
-    return `private ${kw} ${kotlinIdent(md.name)} = ${initial}`
+    return `${visibility}${kw} ${kotlinIdent(md.name)} = ${initial}`
   }
 
-  return `private ${kw} ${kotlinIdent(md.name)}: ${kotlinType(md.type)} = ${initial}`
+  return `${visibility}${kw} ${kotlinIdent(md.name)}: ${kotlinType(md.type)} = ${initial}`
 }
 
 /** The component being emitted's `KotlinCtx` — what `EmitContext.statements` emits statements against. */
@@ -6109,7 +6143,7 @@ function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): voi
   // fixed layout args, not a runtime prop-bag, so the spread's props
   // would be SILENTLY DROPPED. Warn loudly. One guard here covers every
   // dedicated emitter AND the emitKotlinGeneric fallthrough.
-  if (!_componentNames.has(tag) && e.attrs.some((a) => a.kind === 'spread')) {
+  if (!isAppComponentKotlin(tag) && e.attrs.some((a) => a.kind === 'spread')) {
     _emitWarnings.push(
       `<${tag} {...}> spread is not lowered to native — its props are DROPPED (a runtime prop-bag can't apply to a static Compose composable). Pass props explicitly, e.g. <${tag} gap="md" padding={4}>.`,
     )
@@ -7059,7 +7093,7 @@ function pushEmitWarning(w: string): void {
 
 /** A tag the user (or a styled/rocketstyle/attrs factory) defined — its view-typed props lower as slot parameters. */
 function isUserComponentTagKotlin(tag: string): boolean {
-  return _componentNames.has(tag) || isPluginElement(tag, _pluginScope)
+  return isAppComponentKotlin(tag) || isPluginElement(tag, _pluginScope)
 }
 
 function emitKotlinShow(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -10308,7 +10342,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
     if (!_emitWarnings.includes(note)) _emitWarnings.push(note)
   }
   const pad = ' '.repeat(indent + 2)
-  const isUserComponent = _componentNames.has(e.tag)
+  const isUserComponent = isAppComponentKotlin(e.tag)
   // Phase 2 follow-up: include event handlers as constructor args for
   // user-defined Composables. Mirror of emit-swift.ts:emitSwiftGeneric.
   // Explicit attrs win over a spread's props (React override rule).

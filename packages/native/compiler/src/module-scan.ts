@@ -19,7 +19,7 @@
  */
 
 import type { AstNode, ParseContext } from './call-lowering'
-import type { DeclIR, ExprIR, JsxElementIR } from './types'
+import type { DeclIR, ExprIR, ExtModuleItem, JsxElementIR } from './types'
 
 /** What a scanner may read and record while the file's top level is walked. */
 export interface ModuleScan {
@@ -49,6 +49,12 @@ export interface ModuleScan {
   aliasFactory(name: string, alias: ExprIR, destructureDiagnostic?: string): void
   /** Report a limitation to the author exactly as written. */
   report(message: string): void
+  /**
+   * Module items this file IMPORTS from the sibling file that declares them (an owner's `shared` items, marked
+   * `external`, see `module-index.ts`): a scanner registers for them what it registers for its own file's items (an
+   * alias factory), so they read here exactly as they do where they are declared.
+   */
+  readonly importedItems: readonly ExtModuleItem[]
 }
 
 /** A per-file pre-pass; runs once per compile, in plugin order. */

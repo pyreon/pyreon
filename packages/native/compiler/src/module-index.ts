@@ -1,0 +1,456 @@
+/**
+ * The app's module graph, as far as one file's IMPORTS reach — built once per build and consulted by every file.
+ *
+ * PMTC compiles one `.tsx` file at a time, but an app's files compile into ONE Swift module and ONE Kotlin package, so
+ * a declaration one file exports is a name every other file can use natively. What a file could NOT do was know what
+ * that name is. Without it, a component imported from a sibling (`<Panel onDone={…} />`) lost its `on*` callbacks and
+ * its argument order (#4969), an exported const was emitted file-private (#4968), and a store imported from a sibling
+ * was read through a name that exists nowhere natively (#4953) — three faces of one missing fact.
+ *
+ * The index answers, for an import of the file being compiled, WHICH declaration it binds (`resolveExport`, through
+ * aliased exports, named re-exports, an import a module re-exports, `export *` and default exports — so a barrel
+ * `index.ts` resolves to the module that declares the binding) and WHAT that declaration is natively (`program`: the
+ * sibling parsed by the same compiler, so its components' props, its consts' types and its module items are exactly
+ * what the sibling's own emit declares). `importedDeclarations` folds both into the facts the emitters register.
+ *
+ * Lifetime: the index caches parsed modules, so it lives exactly as long as its creator wants — `pyreon-native build`
+ * and `check` make one per run, and a lone `transform` call without one gets a fresh index that dies with the call. It
+ * is never a module-level cache.
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
+import { parseSync } from 'oxc-parser'
+import { isRelative, resolveModule } from './module-resolve'
+import type { ComponentIR, DeclIR, EnumIR, ExtModuleItem, ModuleDeclIR, ParseResult, StructIR } from './types'
+
+// oxc's ESTree output, read structurally.
+// oxlint-disable-next-line typescript/no-explicit-any
+type Node = any
+
+const MAX_REEXPORT_DEPTH = 8
+const HOOK_NAME = /^use[A-Z0-9]/
+
+/** Where an export is DECLARED: the module, and the name it is declared under there. */
+export interface ResolvedExport {
+  readonly path: string
+  readonly name: string
+}
+
+/**
+ * How one target reads the app's sources: Swift renames the names its runtime reserves (`DEBUG` → `DEBUG_`) in every
+ * file, the importer's import specifiers included, so the siblings must be read renamed too. Cached per `key`.
+ */
+export interface SourceView {
+  readonly key: string
+  readonly rewrite: (source: string, path: string) => string
+}
+
+export interface ModuleIndex {
+  /** Read a module by absolute path; `undefined` when it does not exist. */
+  readonly readModule: (absolutePath: string) => string | undefined
+  /**
+   * The declaration `exportName` (`default` for a default export) of the module at `path` binds, following
+   * re-exports; or why it cannot be found.
+   */
+  resolveExport(path: string, exportName: string, view: SourceView): ResolvedExport | { readonly reason: string }
+  /** `path` as `view` reads it, parsed by `parse` — once per view. */
+  program(path: string, view: SourceView, parse: (source: string) => ParseResult): ParseResult | undefined
+}
+
+export interface ModuleIndexOptions {
+  readonly readModule?: ((absolutePath: string) => string | undefined) | undefined
+}
+
+const readFromDisk = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
+
+/** A new, empty index. Its caches live as long as the returned object. */
+export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex {
+  const readModule = options.readModule ?? readFromDisk
+  const sources = new Map<string, string | null>()
+  const asts = new Map<string, Node[] | null>()
+  const programs = new Map<string, ParseResult | null>()
+  const read = (path: string, view: SourceView): string | undefined => {
+    const cacheKey = `${view.key}\0${path}`
+    const cached = sources.get(cacheKey)
+    if (cached !== undefined) return cached ?? undefined
+    const raw = readModule(path)
+    const out = raw === undefined ? null : view.rewrite(raw, path)
+    sources.set(cacheKey, out)
+
+    return out ?? undefined
+  }
+  const bodyIn = (view: SourceView) => (path: string): Node[] | undefined => {
+    const cacheKey = `${view.key}\0${path}`
+    const cached = asts.get(cacheKey)
+    if (cached !== undefined) return cached ?? undefined
+    const source = read(path, view)
+    const parsed = source === undefined ? undefined : parseSync(path, source, { sourceType: 'module', lang: 'tsx' })
+    const out = parsed === undefined || parsed.errors.length > 0 ? null : ((parsed.program as Node).body as Node[])
+    asts.set(cacheKey, out)
+
+    return out ?? undefined
+  }
+  const index: ModuleIndex = {
+    readModule,
+    resolveExport: (path, exportName, view) => findExport(path, exportName, readModule, bodyIn(view), new Set()),
+    program(path, view, parse) {
+      const cacheKey = `${view.key}\0${path}`
+      const cached = programs.get(cacheKey)
+      if (cached !== undefined) return cached ?? undefined
+      const source = read(path, view)
+      let out: ParseResult | null = null
+      if (source !== undefined) {
+        try {
+          out = parse(source)
+        } catch {
+          // A sibling that does not parse is reported when the build compiles it; here it is simply not known.
+          out = null
+        }
+      }
+      programs.set(cacheKey, out)
+
+      return out ?? undefined
+    },
+  }
+
+  return index
+}
+
+type Found = ResolvedExport | { readonly reason: string }
+
+/** One module's view while resolving an export: its statements, and how to follow a binding out of it. */
+interface ExportScope {
+  readonly path: string
+  readonly stmts: readonly Node[]
+  /** `name` as exported by the module `spec` names, relative to this one. */
+  readonly follow: (spec: string, name: string) => Found
+}
+
+function findExport(
+  path: string,
+  exportName: string,
+  readModule: (p: string) => string | undefined,
+  body: (p: string) => Node[] | undefined,
+  seen: Set<string>,
+): Found {
+  const key = `${path}#${exportName}`
+  if (seen.has(key) || seen.size > MAX_REEXPORT_DEPTH) return { reason: `re-exports \`${exportName}\` in a cycle` }
+  seen.add(key)
+  const stmts = body(path)
+  if (stmts === undefined) return { reason: 'does not parse' }
+  const scope: ExportScope = {
+    path,
+    stmts,
+    follow: (spec, name) => {
+      if (!isRelative(spec)) return { reason: `re-exports \`${name}\` from the package '${spec}'` }
+      const next = resolveModule(path, spec, readModule)
+      if (!next) return { reason: `re-exports \`${name}\` from '${spec}', which was not found` }
+
+      return findExport(next.path, name, readModule, body, seen)
+    },
+  }
+  for (const stmt of stmts) {
+    const found = ownExport(stmt, exportName, scope)
+    if (found !== undefined) return found
+  }
+  // `export * from './x'` never re-exports a default.
+  if (exportName !== 'default') {
+    for (const stmt of stmts) {
+      if (stmt.type !== 'ExportAllDeclaration' || stmt.exported || !isRelative(stmt.source.value)) continue
+      const found = scope.follow(stmt.source.value, exportName)
+      if (!('reason' in found)) return found
+    }
+  }
+
+  return { reason: `exports nothing named \`${exportName}\`` }
+}
+
+/** What one export statement of the module binds as `exportName`; `undefined` when it does not export that name. */
+function ownExport(stmt: Node, exportName: string, scope: ExportScope): Found | undefined {
+  if (stmt.type === 'ExportDefaultDeclaration') {
+    if (exportName !== 'default') return undefined
+    const d = stmt.declaration
+    if (d?.type === 'Identifier') return localBinding(d.name, scope)
+    if (d?.id?.type === 'Identifier') return { path: scope.path, name: d.id.name }
+
+    return { reason: 'default-exports an anonymous declaration, which has no name natively' }
+  }
+  if (stmt.type !== 'ExportNamedDeclaration') return undefined
+  if (exportName !== 'default' && declaredNames(stmt.declaration).includes(exportName)) return { path: scope.path, name: exportName }
+  const sp = ((stmt.specifiers as Node[] | undefined) ?? []).find((x) => (x.exported.name ?? x.exported.value) === exportName)
+  if (!sp) return undefined
+  const name = (sp.local.name ?? sp.local.value) as string
+
+  return stmt.source ? scope.follow(stmt.source.value, name) : localBinding(name, scope)
+}
+
+/** The names a declaration binds (`function f`, `const a = …, b = …`, a type, a class, an enum). */
+function declaredNames(d: Node): string[] {
+  if (!d) return []
+  if (d.type === 'VariableDeclaration') {
+    return (d.declarations as Node[]).filter((x) => x.id?.type === 'Identifier').map((x) => x.id.name as string)
+  }
+
+  return d.id?.type === 'Identifier' ? [d.id.name as string] : []
+}
+
+/** A top-level name of the module: its own declaration, or an import it re-exports (followed). */
+function localBinding(name: string, scope: ExportScope): Found {
+  for (const stmt of scope.stmts) {
+    if (stmt.type !== 'ImportDeclaration') continue
+    const sp = (stmt.specifiers as Node[]).find((x) => x.local.name === name)
+    if (!sp) continue
+    if (sp.type === 'ImportNamespaceSpecifier') return { reason: `re-exports the namespace import \`${name}\`` }
+
+    return scope.follow(stmt.source.value, sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string))
+  }
+
+  return { path: scope.path, name }
+}
+
+/** Whether the native build compiles `path` itself (every `.tsx` source but a test) — so its declarations exist natively. */
+export function isCompiledModule(path: string): boolean {
+  return path.endsWith('.tsx') && !/\.(test|spec)\.tsx$/.test(path)
+}
+
+/** The names a module EXPORTS as values, by the name each is declared under (`export { a as b }` exports `a`). */
+export function exportedValueNames(program: Node): Set<string> {
+  const out = new Set<string>()
+  for (const stmt of program.body as Node[]) for (const name of exportedBy(stmt)) out.add(name)
+
+  return out
+}
+
+/** The value names one top-level statement exports, by their declared name. */
+function exportedBy(stmt: Node): string[] {
+  if (stmt.type === 'ExportDefaultDeclaration') {
+    const d = stmt.declaration
+    if (d?.type === 'Identifier') return [d.name as string]
+
+    return d?.id?.type === 'Identifier' ? [d.id.name as string] : []
+  }
+  if (stmt.type !== 'ExportNamedDeclaration' || stmt.exportKind === 'type') return []
+  const d = stmt.declaration
+  const declared = d?.type === 'FunctionDeclaration' || d?.type === 'VariableDeclaration' ? declaredNames(d) : []
+  // `export { a }` / `export { a as b }` of this module's own binding; `export { a } from './x'` declares nothing here.
+  const listed = stmt.source
+    ? []
+    : ((stmt.specifiers as Node[] | undefined) ?? [])
+        .filter((sp) => sp.exportKind !== 'type' && sp.local?.type === 'Identifier')
+        .map((sp) => sp.local.name as string)
+
+  return [...declared, ...listed]
+}
+
+/**
+ * The module items the file being parsed imports from the siblings that declare them (`external`), for the duration
+ * of one parse (`withImportedItems`). The parse reads them where a same-file item would be seen before any recognizer
+ * runs: the hook bindings (a sibling's store named like a framework hook is the app's own binding, not the framework
+ * hook) and the plugins' module scans (`ModuleScan.importedItems`, so a store bound as `const auth = useAuth()`
+ * lowers as it does in the declaring file).
+ */
+let activeImportedItems: readonly ExtModuleItem[] = []
+let activeImportedNames: ReadonlySet<string> = new Set()
+
+/** Run `fn` (one parse) with `items` imported from siblings. Restored however `fn` ends. */
+export function withImportedItems<T>(items: readonly ExtModuleItem[], fn: () => T): T {
+  const saved = [activeImportedItems, activeImportedNames] as const
+  activeImportedItems = items
+  activeImportedNames = new Set(items.map((item) => item.name))
+  try {
+    return fn()
+  } finally {
+    ;[activeImportedItems, activeImportedNames] = saved
+  }
+}
+
+/** The module items the file being parsed imports from siblings. */
+export const importedItems = (): readonly ExtModuleItem[] => activeImportedItems
+/** Their local names. */
+export const importedItemNames = (): ReadonlySet<string> => activeImportedNames
+
+/** One import of the file being compiled, resolved to a declaration a compiled sibling makes natively. */
+export interface ImportedDeclarations {
+  /** Components declared by a sibling: typed at the call site exactly like a same-file one, never emitted here. */
+  readonly components: ComponentIR[]
+  /** Plain (non-reactive) module bindings a sibling exports: typed here, declared (module-visible) by the sibling. */
+  readonly moduleDecls: ModuleDeclIR[]
+  /** Helper functions a sibling exports: called here like a same-file helper, declared by the sibling. */
+  readonly helperFns: Extract<DeclIR, { kind: 'function' }>[]
+  /** Module items a sibling declares that its owner marks `shared`, `external` here (lowered, not declared). */
+  readonly moduleItems: ExtModuleItem[]
+  /**
+   * The sibling's structs and enums the declarations above name (a component's props, a const's type, a helper's
+   * signature — and what those name in turn), `external`: they TYPE this file (an object literal passed to a lifted
+   * prop struct is that struct, a string literal passed to a union prop is its enum case) and the sibling declares them.
+   */
+  readonly structs: StructIR[]
+  readonly enums: EnumIR[]
+  /** The local names above — a parser must not treat them as unknown imports. */
+  readonly names: ReadonlySet<string>
+  readonly warnings: string[]
+}
+
+export interface ImportResolution {
+  readonly index: ModuleIndex
+  /** How this target reads a sibling's source (the file being compiled was read the same way). */
+  readonly view: SourceView
+  /** Parse a sibling's source, as `view` read it, the way the file being compiled is parsed. */
+  readonly parse: (source: string, path: string) => ParseResult
+  /** Whether an item type's owner declares it visible to other files (`ModuleItemEmitter.shared`). */
+  readonly isSharedItem: (item: ExtModuleItem) => boolean
+}
+
+const EMPTY: ImportedDeclarations = Object.freeze({
+  components: [],
+  moduleDecls: [],
+  helperFns: [],
+  moduleItems: [],
+  structs: [],
+  enums: [],
+  names: new Set<string>(),
+  warnings: [],
+})
+
+/**
+ * Resolve every value import of a relative module in `source` (the file being compiled, at `filename`) to the
+ * declaration it binds, and collect what each one IS natively. An import that resolves to something native code
+ * cannot reach from here is NAMED: an aliased import (natively, a declaration has one name across the app's files),
+ * and a binding of a module the native build does not compile (a `.ts` file declares nothing natively).
+ */
+export function importedDeclarations(source: string, filename: string | undefined, resolution: ImportResolution): ImportedDeclarations {
+  if (filename === undefined || !/\bfrom\s+['"]\.{1,2}\//.test(source)) return EMPTY
+  const callerPath = isAbsolute(filename) ? filename : resolve(filename)
+  if (resolution.index.readModule(callerPath) === undefined) return EMPTY
+  const parsed = parseSync(callerPath, source, { sourceType: 'module', lang: 'tsx' })
+  if (parsed.errors.length > 0) return EMPTY
+  const out: Collected = {
+    components: [],
+    moduleDecls: [],
+    helperFns: [],
+    moduleItems: [],
+    structs: [],
+    enums: [],
+    names: new Set<string>(),
+    warnings: [],
+  }
+  const used = referencedNames(parsed.program as Node)
+  for (const imp of (parsed.program as Node).body as Node[]) {
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isRelative(imp.source.value)) continue
+    const spec = imp.source.value as string
+    const mod = resolveModule(callerPath, spec, resolution.index.readModule)
+    for (const sp of imp.specifiers as Node[]) {
+      if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type' || !used.has(sp.local.name)) continue
+      const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
+      const warning = collectImport({ local: sp.local.name as string, exportName, spec, path: mod?.path }, resolution, out)
+      if (warning !== undefined) out.warnings.push(warning)
+    }
+  }
+
+  return out
+}
+
+type Collected = { -readonly [K in keyof ImportedDeclarations]: K extends 'names' ? Set<string> : ImportedDeclarations[K] }
+
+/** One imported binding: `local`, imported as `exportName` from `spec` (found at `path`, or not found). */
+interface ImportSite {
+  readonly local: string
+  readonly exportName: string
+  readonly spec: string
+  readonly path: string | undefined
+}
+
+/** Resolve one import into `out`; returns the warning that names it when native code cannot reach it. */
+function collectImport(site: ImportSite, resolution: ImportResolution, out: Collected): string | undefined {
+  const { local, spec } = site
+  // A hook that does not resolve is named by `inline-hooks.ts`, which inlines the ones that do.
+  const quiet = HOOK_NAME.test(local)
+  const unresolved = (why: string): string | undefined =>
+    quiet ? undefined : `\`${local}\` is imported from '${spec}', which ${why}, so nothing declares it natively and every use of it here fails to build.`
+  if (site.path === undefined) return unresolved('was not found next to this file')
+  const found = resolution.index.resolveExport(site.path, site.exportName, resolution.view)
+  if ('reason' in found) return unresolved(found.reason)
+  const what = declarationIn(found, resolution)
+  if (what === undefined) return undefined
+  if (!isCompiledModule(found.path)) {
+    return `\`${local}\` is imported from '${spec}', which the native build does not compile (only \`.tsx\` sources are emitted), so no native file declares the ${what.kind} \`${found.name}\` and every use of it here fails to build. Move it into a \`.tsx\` module.`
+  }
+  if (local !== found.name) {
+    return `\`${local}\` is imported from '${spec}' under another name than the ${what.kind} \`${found.name}\` it binds; an app's files compile into one Swift module / Kotlin package, where a declaration has ONE name, so the native emit cannot reach it as \`${local}\`. Import it under its declared name \`${found.name}\` (through any \`export { … as … }\` or default export on the way, too).`
+  }
+  if (what.kind === 'component') out.components.push(what.component)
+  else if (what.kind === 'const') out.moduleDecls.push(what.decl)
+  else if (what.kind === 'helper') out.helperFns.push(what.fn)
+  else out.moduleItems.push({ ...what.item, external: true })
+  if (what.kind !== 'item') addNamedTypes(what.kind === 'component' ? what.component.props : what.kind === 'const' ? what.decl.type : what.fn, what.program, out)
+  out.names.add(local)
+
+  return undefined
+}
+
+type Declaration = { readonly program: ParseResult } & (
+  | { readonly kind: 'component'; readonly component: ComponentIR }
+  | { readonly kind: 'const'; readonly decl: ModuleDeclIR }
+  | { readonly kind: 'helper'; readonly fn: Extract<DeclIR, { kind: 'function' }> }
+  | { readonly kind: 'item'; readonly item: ExtModuleItem }
+)
+
+/** Add the structs / enums of `program` that `value` names (by `typeRef`), and those they name, as `external`. */
+function addNamedTypes(value: unknown, program: ParseResult, out: { structs: StructIR[]; enums: EnumIR[] }): void {
+  const pending: unknown[] = [value]
+  while (pending.length > 0) {
+    const n = pending.pop()
+    if (n === null || typeof n !== 'object') continue
+    if (Array.isArray(n)) {
+      pending.push(...n)
+      continue
+    }
+    const node = n as { kind?: unknown; name?: unknown }
+    if (node.kind === 'typeRef' && typeof node.name === 'string') {
+      const name = node.name
+      const struct = program.structs.find((st) => st.name === name)
+      if (struct !== undefined && !struct.external && !out.structs.some((st) => st.name === name)) {
+        out.structs.push({ ...struct, external: true })
+        pending.push(struct.fields)
+      }
+      const en = program.enums.find((e) => e.name === name)
+      if (en !== undefined && !en.external && !out.enums.some((e) => e.name === name)) out.enums.push({ ...en, external: true })
+    }
+    pending.push(...Object.values(node))
+  }
+}
+
+/** What the declaration `found` is natively, read from its module's own parse; `undefined` for anything else. */
+function declarationIn(found: ResolvedExport, resolution: ImportResolution): Declaration | undefined {
+  const program = resolution.index.program(found.path, resolution.view, (source) => resolution.parse(source, found.path))
+  if (program === undefined) return undefined
+  const component = program.components.find((c) => c.name === found.name)
+  if (component !== undefined) return { kind: 'component', component, program }
+  const fn = program.helperFns.find((h) => h.name === found.name)
+  if (fn !== undefined) return { kind: 'helper', fn, program }
+  const decl = program.moduleDecls.find((md) => md.name === found.name)
+  // Module state is named by `imported-module-state.ts`; it has no cross-file lowering.
+  if (decl !== undefined) return decl.reactive === undefined ? { kind: 'const', decl, program } : undefined
+  const item = program.moduleItems.find((it) => it.name === found.name)
+  if (item !== undefined && resolution.isSharedItem(item)) return { kind: 'item', item, program }
+
+  return undefined
+}
+
+/** Every identifier the program READS or renders (JSX tags included) outside its import declarations. */
+function referencedNames(program: Node): Set<string> {
+  const out = new Set<string>()
+  const visit = (n: Node): void => {
+    if (!n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    if (n.type === 'ImportDeclaration') return
+    if ((n.type === 'Identifier' || n.type === 'JSXIdentifier') && typeof n.name === 'string') out.add(n.name)
+    for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k])
+  }
+  visit(program.body)
+
+  return out
+}

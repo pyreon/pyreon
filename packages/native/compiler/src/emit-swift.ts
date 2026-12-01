@@ -282,6 +282,7 @@ import type {
   EnumIR,
   ExprIR,
   ModuleDeclIR,
+  CrossFileFacts,
   StatementIR,
   StructIR,
   TypeIR,
@@ -394,6 +395,19 @@ let _componentPropsMap: Map<string, { name: string; type: TypeIR }[]> = new Map(
  * the shape of the value alone.
  */
 let _componentSlotsMap: Map<string, SlotProp[]> = new Map()
+/**
+ * Components a SIBLING file declares and this file renders (`ParseResult.crossFile`, module-index.ts). Their call
+ * sites lower exactly like a same-file component's — `on*` callbacks, spreads, slots, the memberwise argument order —
+ * from the props the sibling's own parse declares; they are never declared here.
+ */
+let _importedComponentNames: Set<string> = new Set()
+/** The value names this file exports — declared module-visible (internal) instead of file-private. */
+let _exportedNames: ReadonlySet<string> = new Set()
+
+/** A component of this app the call site can type: declared in this file, or in the sibling it is imported from. */
+function isAppComponentSwift(tag: string): boolean {
+  return _componentNames.has(tag) || _importedComponentNames.has(tag)
+}
 /** The slots of the component being emitted, by prop name. */
 let _activeSlots: Map<string, SlotProp> = new Map()
 /** Optional slots of the active component emitted as REQUIRED (the fallback) — invoked without `?`. */
@@ -1152,7 +1166,11 @@ export function emitSwift(
   fonts: Record<string, string> = {},
   helperFns: Extract<DeclIR, { kind: 'function' }>[] = [],
   aliasImports: Map<string, { source: string; imported: string }> = new Map(),
+  crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
+  const importedHelpers = crossFile?.helperFns ?? []
+  const typedHelpers = [...helperFns, ...importedHelpers]
+  _exportedNames = new Set(crossFile?.exported ?? [])
   // Per-FILE counters: reset on every emit so generated names depend only on
   // THIS source — not on what else the process compiled before it (a CLI
   // build, a watcher, a test file compiling twice all saw drifting names).
@@ -1181,7 +1199,7 @@ export function emitSwift(
   // Which helpers' Swift signatures carry `throws` — a fixed point over every helper in the file (see
   // throw-lowering.ts). An `async` function is fire-and-forget, so its own signature never throws.
   _swiftThrowingFns = computeThrowingFunctions(
-    [...helperFns, ...components.flatMap((c) => c.decls)].filter(
+    [...typedHelpers, ...components.flatMap((c) => c.decls)].filter(
       (d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true,
     ),
   )
@@ -1190,11 +1208,11 @@ export function emitSwift(
   // File-scope pure-logic helper names — seeded into every component's
   // per-component `_functionNames` reset so a call `dbl(21)` resolves as a
   // free-function call in ANY component (not a signal read / unknown ref).
-  _helperFnNames = new Set(helperFns.map((h) => h.name))
+  _helperFnNames = new Set(typedHelpers.map((h) => h.name))
   // Helper name → return type, so a computed over a helper call
   // (`computed(() => dbl(21))`) infers `Int` instead of `Any`.
-  _helperReturns = new Map(helperFns.map((h) => [h.name, h.returnType]))
-  _helperParamTypes = new Map(helperFns.map((h) => [h.name, h.params.map((p) => p.type)]))
+  _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperParamTypes = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _exprInferCtx.helperReturns = _helperReturns
   _activeInferCtx.helperReturns = _helperReturns
   // The module-level infer ctxs used OUTSIDE component emission (top-level
@@ -1202,8 +1220,8 @@ export function emitSwift(
   // this, `const step = niceStep(...)` seeded UNKNOWN and every
   // type-gated lowering downstream of it went dark.
 
-  _zeroArgHelperNames = new Set(helperFns.filter((h) => h.params.length === 0).map((h) => h.name))
-  _valueArgHelperNames = namesTakingAValue(helperFns)
+  _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
+  _valueArgHelperNames = namesTakingAValue(typedHelpers)
   _fontMap = fonts
   _constStringMap = new Map()
   for (const md of moduleDecls) {
@@ -1238,9 +1256,13 @@ export function emitSwift(
   }
   _componentNames = new Set(components.map((c) => c.name))
   _jsxFnNames = collectJsxFnNames(components, [], moduleDecls)
-  _componentPropsMap = new Map(components.map((c) => [c.name, c.props]))
-  _componentSlotsMap = new Map(components.map((c) => [c.name, slotPropsOf(c)]))
-  _moduleViewHelpersSwift = moduleViewHelpers(moduleDecls)
+  // A same-file component of the same name shadows an imported one (TS would reject the clash anyway).
+  const importedComponents = (crossFile?.components ?? []).filter((c) => !_componentNames.has(c.name))
+  _importedComponentNames = new Set(importedComponents.map((c) => c.name))
+  _componentPropsMap = new Map([...importedComponents, ...components].map((c) => [c.name, c.props]))
+  _componentSlotsMap = new Map([...importedComponents, ...components].map((c) => [c.name, slotPropsOf(c)]))
+  // A view helper a sibling exports is called here exactly like a same-file one (it is declared there).
+  _moduleViewHelpersSwift = moduleViewHelpers([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
@@ -1271,6 +1293,13 @@ export function emitSwift(
   // Render every component's prop types before any component is emitted (see `_componentSynth`). Slots are skipped:
   // their parameter types render in the component's own slot handling, as before.
   _componentSynth = new Map()
+  // An imported component's inline prop shapes take the names ITS file declares them under (`CardUser`), first, so a
+  // literal passed here constructs the sibling's struct; the throwaway context declares nothing here (#4969).
+  for (const c of importedComponents) {
+    const propSynth: SwiftSynthCtx = { componentName: c.name, structs: [] }
+    const slotNames = new Set((_componentSlotsMap.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
+    for (const p of c.props) if (!slotNames.has(p.name)) swiftType(p.type, propSynth, p.name)
+  }
   for (const c of components) {
     const propSynth: SwiftSynthCtx = { componentName: c.name, structs: [] }
     const slotNames = new Set((_componentSlotsMap.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
@@ -1341,7 +1370,8 @@ export function emitSwift(
   // Overwritten per component, so a component-bearing file is unaffected.
   // File-scope bindings, typed once: a component (or helper) reading
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
-  _moduleConstTypes = buildModuleConstTypes(moduleDecls, structs, _helperReturns)
+  // A const a sibling exports types this file's reads of it exactly as a same-file one does.
+  _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
   _activeInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -1368,7 +1398,7 @@ export function emitSwift(
   // Gap 3 PR-3.4 — reset KeepAlive-wrapper flag per transform.
   _needsSwiftKeepAliveWrapper = false
   const parts: string[] = []
-  for (const e of enums) parts.push(emitSwiftEnum(e))
+  for (const e of enums) if (!e.external) parts.push(emitSwiftEnum(e))
   for (const s of structs) if (!s.external) parts.push(emitSwiftStruct(s))
   _signalNames = new Set(_moduleStateNames)
   if (moduleState.length > 0) parts.push(emitSwiftModuleState(moduleState))
@@ -1429,6 +1459,8 @@ export function emitSwift(
   // cross-FILE wrong answer. Reset it with its sibling.
   _exprInferCtx = emptyInferenceCtx()
   _componentNames = new Set()
+  _importedComponentNames = new Set()
+  _exportedNames = new Set()
   _jsxFnNames = new Set()
   _componentSlotsMap = new Map()
   _activeSlots = new Map()
@@ -1719,29 +1751,33 @@ function emitSwiftStruct(s: StructIR): string {
 /**
  * Emit a module-level mutable / immutable binding at file scope.
  *
- *   source: let nextId = 1     →  private var nextId: Int = 1
- *   source: const APP = '1.0'  →  private let APP: String = "1.0"
+ *   source: let nextId = 1            →  private var nextId: Int = 1
+ *   source: export const APP = '1.0'  →  let APP: String = "1.0"
  *
  * `private` (at top level = file-private in Swift) keeps the binding
  * scoped to the emitted file — matches the TS source's module-level
- * privacy. Type annotation is inferred from the initial when source
+ * privacy. An EXPORTED binding is internal instead: the app's files compile
+ * into one Swift module, and a file that imports it must reach it (#4968).
+ * Type annotation is inferred from the initial when source
  * omits it (TypeIR `unknown` → Swift type inferred from `= value`).
  */
 function emitSwiftModuleDecl(md: ModuleDeclIR): string {
+  const exported = _exportedNames.has(md.name)
   // A file-scope `const renderRow = (r: Row) => <…/>` is a VIEW function, not
   // a closure value: a Swift closure `let` with an untyped parameter does not
   // compile at all, and a view cannot be a stored value anyway.
   const vh = viewHelperFromModuleDecl(md)
-  if (vh !== null) return emitSwiftViewHelper(vh, 'private', 0)
+  if (vh !== null) return emitSwiftViewHelper(vh, exported ? 'internal' : 'private', 0)
   const kw = md.mutable ? 'var' : 'let'
+  const visibility = exported ? '' : 'private '
   const initial = withExpectedType(md.type, () => emitSwiftExpr(md.initial, 0))
   if (md.type.kind === 'unknown') {
     // Omit explicit type annotation when source didn't carry one.
     // Swift infers from `= initial`.
-    return `private ${kw} ${swiftIdent(md.name)} = ${initial}`
+    return `${visibility}${kw} ${swiftIdent(md.name)} = ${initial}`
   }
 
-  return `private ${kw} ${swiftIdent(md.name)}: ${swiftType(md.type)} = ${initial}`
+  return `${visibility}${kw} ${swiftIdent(md.name)}: ${swiftType(md.type)} = ${initial}`
 }
 
 // Module-scoped state for the active component's props-param-name. Set at
@@ -7243,7 +7279,7 @@ function warnUnreadSwiftAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): void
   // a named build-failing warning. One guard here covers every dedicated
   // emitter AND the emitSwiftGeneric fallthrough, since emitSwiftJsx is
   // the single entry point for every jsx-element (top-level and nested).
-  if (!_componentNames.has(tag) && e.attrs.some((a) => a.kind === 'spread')) {
+  if (!isAppComponentSwift(tag) && e.attrs.some((a) => a.kind === 'spread')) {
     _emitWarnings.push(
       `<${tag} {...}> spread is not lowered to native — its props are DROPPED (a runtime prop-bag can't apply to a static SwiftUI view). Pass props explicitly, e.g. <${tag} gap="md" padding={4}>.`,
     )
@@ -8527,7 +8563,7 @@ function pushEmitWarning(w: string): void {
 
 /** A tag the user (or a styled/rocketstyle/attrs factory) defined — its view-typed props lower as slot parameters. */
 function isUserComponentTagSwift(tag: string): boolean {
-  return _componentNames.has(tag) || isPluginElement(tag, _pluginScope)
+  return isAppComponentSwift(tag) || isPluginElement(tag, _pluginScope)
 }
 
 function emitSwiftShow(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -12133,7 +12169,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
     if (!_emitWarnings.includes(note)) _emitWarnings.push(note)
   }
   const pad = ' '.repeat(indent + 2)
-  const isUserComponent = _componentNames.has(e.tag)
+  const isUserComponent = isAppComponentSwift(e.tag)
   // For user-defined components, include event handlers as constructor
   // args (Phase 2 — closes TodoMVC's `TodoRow(todo: t)` missing-args
   // typecheck blocker; `onToggle`/`onRemove` are now forwarded as

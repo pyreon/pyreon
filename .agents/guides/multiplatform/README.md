@@ -152,6 +152,17 @@ SwiftUI's own defaults differ from the web and Compose in ways that make the sam
 - **`<Press>` keeps `.buttonStyle(.plain)`.** It is the chrome-less tap target on every target (web `<div role="button">`, Compose `Box(clickable)`), so a styled `<Stack>` inside it is never wrapped in system button chrome.
 - **Not covered:** a non-router app's root view sits in the host's `WindowGroup` (the example and scaffold `ContentView`), which the compiler does not emit; `<Modal>` sheet content and the chart plugin's own buttons keep their SwiftUI defaults. Compose needed no change.
 
+## Cross-file declarations (the module index)
+
+PMTC compiles one `.tsx` file at a time; an app's files compile into ONE Swift module and ONE Kotlin package. `module-index.ts` is the one place that answers what an import of a relative module binds: `resolveExport` follows named, default and aliased exports, re-exports, an import a module re-exports and `export *` (barrels) to the declaring module, and `program` parses that sibling with the same compiler and target rename (Swift's reserved-name rename applies to every file, import specifiers included). `importedDeclarations` folds the result into `ParseResult.crossFile` and the module items:
+
+- a component: its call sites lower like a same-file one's (`on*` callbacks, spreads, render props, children, Swift memberwise order, the names of its inline prop structs); never declared here;
+- an exported `const` / `let` / helper / view helper: typed and called like a same-file one; the declaring file emits every exported binding module-visible (Swift no `private`, Kotlin `internal`);
+- a module item whose owner sets `ModuleItemEmitter.shared` (a store): appended `external` (typing and receivers, not emitted); `ModuleScan.importedItems` lets the owner's scanner bind it as it does its own (a store's alias factory);
+- the structs and enums those name: appended `external`.
+
+Named, not guessed: an import under another name than the declaration's (a declaration has one native name), a value from a `.ts` module (not compiled natively), a module or export not found. `build` and `check` share ONE index per target and name a module-visible name two files declare (`cli/src/duplicate-bindings.ts`), a redeclaration natively although TypeScript modules never clash. Module `signal()` state stays file-local (`imported-module-state.ts`). Locked by `native-cross-file-declarations.test.ts` (multi-file, both toolchains) and `cli/src/tests/cross-file-bindings.test.ts`.
+
 ## Hooks are matched by import binding
 
 PMTC lowers a `useX` call by what the name is BOUND to, not by the bare name. `hook-binding.ts` runs before any recognizer: an aliased framework hook (`import { useOnline as useNet } from '@pyreon/hooks'`) is lowered under its canonical name; a same-named function the author declared, or a hook imported from a non-`@pyreon/` module, is renamed `<name>_` so no recognizer claims it, and a foreign import reports why. A name that is neither imported nor declared still lowers (snippets omit imports). PMTC has no module graph, so a local re-export of a framework hook is not seen through: import it from `@pyreon/hooks`.

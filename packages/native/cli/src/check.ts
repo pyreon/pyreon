@@ -16,9 +16,11 @@
 // (`--source=path/to/App.tsx`) is the edit-loop case; dir mode walks the
 // tree. Exit 0 on clean-or-warnings, 2 on any transform/type error.
 
+import { duplicateBindingWarnings } from './duplicate-bindings'
 import { readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  createModuleIndex,
   transform,
   validateSwiftTypecheck,
   isSwiftUIAvailable,
@@ -227,11 +229,28 @@ export function check(options: CheckOptions): CheckResult {
   const skippedWebEntries: string[] = []
   let filesChecked = 0
 
+  // ONE module index per target for the whole tree (what each file's imports bind in its siblings), and every emit
+  // kept for the cross-file collision check below.
+  const base = options.compiler ?? { transform }
+  const indexes = new Map<string, ReturnType<typeof createModuleIndex>>()
+  const emitted = new Map<TargetLanguage, { file: string; code: string }[]>()
+  const compiler: Pick<NativeCompiler, 'transform'> = {
+    transform(code, opts) {
+      let moduleIndex = indexes.get(opts.target)
+      if (moduleIndex === undefined) indexes.set(opts.target, (moduleIndex = createModuleIndex()))
+      const result = base.transform(code, { ...opts, moduleIndex })
+      const list = emitted.get(opts.target) ?? []
+      list.push({ file: opts.filename ?? '', code: result.code })
+      emitted.set(opts.target, list)
+
+      return result
+    },
+  }
   for (const file of inputs) {
     const code = readFileSync(file, 'utf8')
     const result = checkSource(code, file, {
       targets,
-      compiler: options.compiler,
+      compiler,
       ...(options.typecheck ? { typecheck: true } : {}),
     })
     if (result.webEntry) {
@@ -240,6 +259,12 @@ export function check(options: CheckOptions): CheckResult {
     }
     filesChecked++
     findings.push(...result.findings)
+  }
+  // A module-visible name two files declare is only visible across them (#4968).
+  for (const [target, outputs] of emitted) {
+    for (const { file, warning } of duplicateBindingWarnings(target, outputs)) {
+      findings.push({ file, target, kind: 'warning', message: warning })
+    }
   }
 
   const errorCount = findings.filter(

@@ -28,6 +28,7 @@
  * fixtures routinely omit imports, and PMTC has always lowered them; keeping
  * that is a deliberate back-compat choice, not an oversight.
  */
+import { importedItemNames } from './module-index'
 
 type AnyNode = Record<string, unknown> & { type?: string }
 
@@ -172,7 +173,10 @@ export function canonicalizeHookBindings(
   const unloaded = new Map<string, string[]>()
 
   // A local name that is a framework hook NAME but is not bound to that hook.
-  for (const name of hooks) {
+  // A store (or other shared module item) imported from the sibling that declares it is the app's own binding, read
+  // exactly as a same-file one (module-index.ts): no framework hook of the same name claims it.
+  const crossFile = importedItemNames()
+  for (const name of [...hooks].filter((h) => !crossFile.has(h))) {
     const imp = imports.get(name)
     if (imp) {
       const isFramework = isFrameworkSource(imp.source, name, claims) && imp.imported === name

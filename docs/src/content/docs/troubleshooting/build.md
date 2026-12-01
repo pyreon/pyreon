@@ -706,6 +706,12 @@ The dedicated emitters look attributes up BY NAME (`attrs.find(a => a.name === '
 
 ---
 
+### PMTC: a per-file compile that treats every import as unknown.
+
+PMTC compiles one `.tsx` file at a time, but an app's files compile into ONE Swift module / Kotlin package, so a sibling's exported declaration is a name the importer can use natively — only it could not KNOW it: an imported component's call site dropped its `on*` callbacks and kept author argument order (#4969), an exported const was emitted `private` (#4968), and an imported store was read through a name that exists nowhere (#4953). Three symptoms, one missing fact, so one mechanism: `module-index.ts` resolves each import to the declaration it binds (through re-exports and barrels) and reads it from the sibling's OWN parse, so the importer types it exactly as the declaring file does and never declares it again; a binding exported anywhere is module-visible, and `build` / `check` name a module-visible name two files declare (`duplicate-bindings.ts`). Do not add a per-construct cross-file lookup; extend the index. Lock: `native-cross-file-declarations.test.ts`, `cross-file-bindings.test.ts`.
+
+---
+
 ### PMTC component constructors treated as plain values.
 
 A mutable package class stored as a body-local `value` was recreated on every native render; Swift's value-const substitution created another instance at every handler use, and map-shaped type inference changed class methods into dictionary operations. Package-owned `declConstructs` must claim such constructor sites and return an `ext` declaration with stable storage and member/method typing. `@pyreon/sized-map` uses `@State` / `remember`; its constructor remains an expression outside component setup. Match imported constructors through `ModuleScan.isImportedReference`, not a file-wide set of local spellings: parameters, local declarations, and nested scopes can shadow the import. Locked by `native-sized-map-bindings.test.ts` and `import-reference.test.ts`, plus `native-sized-map-state.test.ts` against the shipped classes and platform stubs, plus real SwiftUI when available.
