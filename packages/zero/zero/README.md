@@ -174,7 +174,7 @@ import hero from './hero.jpg?optimize'
 
 Self-hosted font URLs (the inlined `@font-face` CSS and the preload hints) carry the build's base, so a subpath deploy loads them from `<base>assets/fonts/`.
 
-Google Fonts self-hosting retries the download (3 attempts with backoff) inside one 60-second budget for the CSS and all font response bodies; each failed attempt aborts its requests. When it still fails, the default `onFetchError: 'fallback'` warns and uses the CDN; `onFetchError: 'error'` fails the build instead (recommended in CI). Completed downloads are cached for subsequent builds. Use local fonts when builds must work without provider access.
+Google Fonts self-hosting retries the download (3 attempts with backoff) inside one 60-second budget for the CSS and all font response bodies; each failed attempt aborts its requests. When it still fails, the build fails with a `[Pyreon]` error (the default, `onFetchError: 'error'`): a build that cannot self-host never silently ships HTML that sends every visitor's IP address to Google. The error names the fixes: build again with network access (completed downloads are cached in `node_modules/.cache/zero-fonts` and reused offline), vendor the font files as `font: { local: [...] }`, or opt in to the CDN with `onFetchError: 'fallback'` (warn and link the CDN, the default up to 0.55) or `selfHost: false`. `zero dev` never downloads: it links the Google CDN, so the dev browser does contact Google.
 
 ## Vite plugins (server-only)
 

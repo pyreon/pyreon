@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,13 +88,19 @@ async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => v
     await new Promise<void>((resolve) => server.close(() => resolve()))
     rmSync(root, { recursive: true, force: true })
   })
-  const runBuild = () =>
+  const runBuild = (onFetchError?: 'fallback' | 'error') =>
     build({
       cacheDir: testCacheDir(),
       root,
       configFile: false,
       logLevel: 'silent',
-      plugins: [fontPlugin({ google: ['Inter:wght@400'], fallbackAdjust: false })],
+      plugins: [
+        fontPlugin({
+          google: ['Inter:wght@400'],
+          fallbackAdjust: false,
+          ...(onFetchError ? { onFetchError } : {}),
+        }),
+      ],
     })
   return {
     root,
@@ -112,10 +118,10 @@ async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => v
 
 describe('font download deadline through a real Vite build', () => {
   for (const stage of ['headers', 'css-body', 'font-body'] as const) {
-    it(`aborts stalled ${stage}, warns and builds with the documented CDN fallback`, async (context) => {
+    it(`aborts stalled ${stage}, warns and builds with the opted-in CDN fallback`, async (context) => {
       const f = await fixture(context)
       f.stall(stage)
-      await f.runBuild()
+      await f.runBuild('fallback')
       expect(f.warn.mock.calls.flat().join('\n')).toContain('exceeded its 60s download budget')
       expect(f.signals.length).toBeGreaterThan(0)
       expect(f.signals.every((signal) => signal === f.signals[0] && signal?.aborted)).toBe(true)
@@ -134,10 +140,10 @@ describe('font download deadline through a real Vite build', () => {
   }
 
   for (const stage of ['css-status', 'font-status'] as const) {
-    it(`aborts the unfinished ${stage} error body before using the CDN`, async (context) => {
+    it(`aborts the unfinished ${stage} error body before using the opted-in CDN`, async (context) => {
       const f = await fixture(context)
       f.stall(stage)
-      await f.runBuild()
+      await f.runBuild('fallback')
       expect(f.warn.mock.calls.flat().join('\n')).toContain(
         stage === 'css-status' ? 'CSS: 503' : 'Failed to download font',
       )
@@ -148,6 +154,15 @@ describe('font download deadline through a real Vite build', () => {
       )
     })
   }
+
+  // #4993: with the default, a build that cannot self-host fails and writes
+  // no HTML that would send visitors to Google.
+  it('fails the real build by default when the download fails, and emits no CDN HTML', async (context) => {
+    const f = await fixture(context)
+    f.stall('css-status')
+    await expect(f.runBuild()).rejects.toThrow(/\[Pyreon\] fontPlugin: self-hosting Google Fonts failed/)
+    expect(existsSync(join(f.root, 'dist/index.html'))).toBe(false)
+  })
 
   it('clears the deadline after success and uses the complete cache without network', async (context) => {
     const f = await fixture(context)

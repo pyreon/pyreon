@@ -1,10 +1,12 @@
 /**
  * Google Fonts self-hosting retries a failed download, and `onFetchError`
- * decides what a build does when it still fails: warn and use the CDN
- * (`'fallback'`, default) or fail with a `[Pyreon]` error (`'error'`).
+ * decides what a build does when it still fails: fail with a `[Pyreon]`
+ * error (`'error'`, the default since #4993) or, only when the app opts in,
+ * warn and use the CDN (`'fallback'`). The network is stubbed throughout.
  *
  * A CI docs build once fell back to the CDN on one `fetch failed`, built
- * green, and then failed Lighthouse on the font-swap layout shift.
+ * green, and then failed Lighthouse on the font-swap layout shift; and a
+ * silent fallback ships HTML that sends every visitor's IP to Google.
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,6 +27,7 @@ afterEach(async () => {
 async function runBuildStart(
   onFetchError: 'fallback' | 'error' | undefined,
   failures: number,
+  command: 'build' | 'serve' = 'build',
 ): Promise<{ plugin: { transformIndexHtml(html: string): string }; cssCalls: () => number; warn: ReturnType<typeof vi.spyOn> }> {
   root = await mkdtemp(join(tmpdir(), 'pyreon-font-retry-'))
   let cssCalls = 0
@@ -48,43 +51,63 @@ async function runBuildStart(
     buildStart(): Promise<void>
     transformIndexHtml(html: string): string
   }
-  plugin.configResolved({ command: 'build', root, base: '/' })
+  plugin.configResolved({ command, root, base: '/' })
   await plugin.buildStart()
 
   return { plugin, cssCalls: () => cssCalls, warn }
 }
 
+const HTML = '<html><head></head><body></body></html>'
+
 describe('fontPlugin — download retries and onFetchError', () => {
-  it('retries a failed download and self-hosts when a later attempt succeeds', async () => {
+  it('retries a failed download and self-hosts when a later attempt succeeds, with no Google host left in the HTML', async () => {
     const { plugin, cssCalls, warn } = await runBuildStart(undefined, 2)
     expect(cssCalls()).toBe(3)
     expect(warn).not.toHaveBeenCalled()
-    const html = plugin.transformIndexHtml('<html><head></head><body></body></html>')
+    const html = plugin.transformIndexHtml(HTML)
     expect(html).toContain('/assets/fonts/')
-    expect(html).not.toContain('fonts.googleapis.com/css2')
+    // No stylesheet, preconnect or dns-prefetch to Google once self-hosted.
+    expect(html).not.toContain('fonts.googleapis.com')
+    expect(html).not.toContain('fonts.gstatic.com')
   })
 
-  it("falls back to the CDN with a warning after 3 failed attempts (default 'fallback')", async () => {
-    const { plugin, cssCalls, warn } = await runBuildStart(undefined, Infinity)
-    expect(cssCalls()).toBe(3)
-    const message = warn.mock.calls.flat().join('\n')
-    expect(message).toContain('FAILED after 3 attempts')
-    expect(message).toContain('fetch failed')
-    expect(plugin.transformIndexHtml('<html><head></head><body></body></html>')).toContain(
-      'https://fonts.googleapis.com/css2',
-    )
-  })
-
-  it("fails the build with a [Pyreon] error after 3 failed attempts when onFetchError is 'error'", async () => {
-    await expect(runBuildStart('error', Infinity)).rejects.toThrow(
+  it('fails the build by default after 3 failed attempts, with a [Pyreon] error that says how to fix it (#4993)', async () => {
+    const run = runBuildStart(undefined, Infinity)
+    await expect(run).rejects.toThrow(
       /^\[Pyreon\] fontPlugin: self-hosting Google Fonts failed after 3 attempts \(fetch failed\)/,
     )
+    const message = await run.catch((e: Error) => e.message)
+    expect(message).toContain("every visitor's IP address to Google")
+    expect(message).toContain('node_modules/.cache/zero-fonts')
+    expect(message).toContain('font: { local: [...] }')
+    expect(message).toContain("onFetchError: 'fallback'")
     expect(vi.mocked(globalThis.fetch).mock.calls.filter(([u]) => String(u).includes('googleapis'))).toHaveLength(3)
   })
 
-  it("does not fail an 'error' build whose retry succeeded", async () => {
-    const { cssCalls, warn } = await runBuildStart('error', 1)
+  it("fails the build with an explicit onFetchError: 'error' too", async () => {
+    await expect(runBuildStart('error', Infinity)).rejects.toThrow(/^\[Pyreon\] fontPlugin:/)
+  })
+
+  it("falls back to the CDN with a warning only when the app opts in with onFetchError: 'fallback'", async () => {
+    const { plugin, cssCalls, warn } = await runBuildStart('fallback', Infinity)
+    expect(cssCalls()).toBe(3)
+    const message = warn.mock.calls.flat().join('\n')
+    expect(message).toContain('FAILED after 3 attempts')
+    expect(message).toContain("onFetchError: 'fallback'")
+    expect(message).toContain('fetch failed')
+    expect(plugin.transformIndexHtml(HTML)).toContain('https://fonts.googleapis.com/css2')
+  })
+
+  it('does not fail a build whose retry succeeded', async () => {
+    const { cssCalls, warn } = await runBuildStart(undefined, 1)
     expect(cssCalls()).toBe(2)
     expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('dev stays lenient: no download, no error, the CDN link', async () => {
+    const { plugin, cssCalls, warn } = await runBuildStart(undefined, Infinity, 'serve')
+    expect(cssCalls()).toBe(0)
+    expect(warn).not.toHaveBeenCalled()
+    expect(plugin.transformIndexHtml(HTML)).toContain('https://fonts.googleapis.com/css2')
   })
 })
