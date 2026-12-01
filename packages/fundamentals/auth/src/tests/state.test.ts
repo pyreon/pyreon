@@ -7,7 +7,7 @@ import { _resetRedirectClaims } from '../redirects'
 afterEach(() => _resetRedirectClaims())
 
 const issuer = 'https://idp.example'
-const meta = { issuer, authorization_endpoint: `${issuer}/auth`, token_endpoint: `${issuer}/token` }
+const meta = { issuer, authorization_endpoint: `${issuer}/auth`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks` }
 const res = (b: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(b), { status }))
 
 function setup(tokenDelay?: Promise<void>) {
@@ -17,9 +17,10 @@ function setup(tokenDelay?: Promise<void>) {
     await tokenDelay
     return res({ access_token: 'at', token_type: 'Bearer' })
   }
+  // The token responses carry no ID token: a plain OAuth 2.0 scope (an openid one would require it).
   const auth = createAuth({
     issuer,
-    client: { clientId: 'app', redirectUri: 'https://app.example/cb' },
+    client: { clientId: 'app', redirectUri: 'https://app.example/cb', scope: 'profile' },
     flows: memoryFlowStore(),
     binding: 'b1',
     redirect: (u) => redirects.push(u),
@@ -272,7 +273,7 @@ describe('createAuth — refresh', () => {
       return res({ access_token: `at${n}`, token_type: 'Bearer', refresh_token: next })
     }
     const redirects: string[] = []
-    const auth = createAuth({ metadata: meta, client: { clientId: 'app', redirectUri: 'https://app.example/cb' }, flows: memoryFlowStore(), binding: 'b1', redirect: (u) => redirects.push(u), fetch: f })
+    const auth = createAuth({ metadata: meta, client: { clientId: 'app', redirectUri: 'https://app.example/cb', scope: 'offline_access' }, flows: memoryFlowStore(), binding: 'b1', redirect: (u) => redirects.push(u), fetch: f })
     await auth.signIn()
     await auth.handleCallback(cbFor(redirects[0]!))
     await Promise.all([auth.refresh(), auth.refresh(), auth.refresh()])

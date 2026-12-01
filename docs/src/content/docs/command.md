@@ -466,6 +466,21 @@ export const Czech = () => (
 )
 ```
 
+Every text field (`label`, `placeholder`, `noResults`, `loading`, `recent`, `back`, `close`) takes a string or an accessor, and the palette reads it when it renders or announces the word. An accessor over a locale signal, such as `@pyreon/i18n`'s `t()`, therefore updates an open palette in place: the query, the page and the focus stay where they were. It also updates a closed one, with nothing to remake. `results`, `failed` and `unavailable` are functions, called each time.
+
+```tsx
+import { createI18n } from '@pyreon/i18n'
+import { CommandPalette } from '@pyreon/command/components'
+
+const i18n = createI18n({ locale: 'en', messages: { en: { back: 'Back', none: 'No results' }, cs: { back: 'Zpět', none: 'Nic nenalezeno' } } })
+
+export const Localized = () => (
+  <CommandPalette messages={{ back: () => i18n.t('back'), noResults: () => i18n.t('none') }} />
+)
+```
+
+`palette.messages` gives the current words: each read of a field resolves it again. In a layout of your own, read it inside an accessor (`aria-label={() => palette.messages.back}`), because a component body runs once.
+
 ### Styling
 
 `@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pcmd-bg`, `--pcmd-fg`, `--pcmd-active-bg`, `--pcmd-width`, ...).
@@ -690,7 +705,7 @@ i18n.locale.set('cs')
 commands.search('ulozit')[0]?.title // 'Uložit dokument'
 ```
 
-Switching the locale re-ranks and re-renders an open palette: the same query finds the other title, the highlights move, the page title changes, and the palette stays open. (A test in the package does exactly this with three locales.) Matching ignores accents, so "ulozit" finds "Uložit". Translate the palette's own words with `messages` (see "Words"). Keep `keywords` in the languages people type.
+Switching the locale re-ranks and re-renders an open palette: the same query finds the other title, the highlights move, the page title changes, and the palette stays open. (A test in the package does exactly this with three locales.) Matching ignores accents, so "ulozit" finds "Uložit". Translate the palette's own words with `messages` (see "Words"): give each an accessor, `() => i18n.t('palette.back')`, and they switch with the locale too. Keep `keywords` in the languages people type.
 
 ## Notes
 

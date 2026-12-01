@@ -298,9 +298,15 @@ class CounterInstrumentedTest {
             // never touches the scheduler this test exists to check.
             state = com.pyreon.runtime.PyreonFlowState(reducedMotion = false)
             state.onViewportChange { onMain.add(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) }
-            state.animateViewport(x = 100.0, duration = 120.0)
+            // A long animation on purpose. The check below needs several frames,
+            // and on a loaded CI emulator the main thread can stall for longer
+            // than a short animation lasts: a 120 ms one then delivered a single
+            // frame (its end) and failed this test with nothing wrong in the
+            // scheduler. Two seconds leaves room for three frames even when a
+            // frame takes several hundred milliseconds.
+            state.animateViewport(x = 100.0, duration = 2_000.0)
         }
-        val deadline = SystemClock.uptimeMillis() + 5_000
+        val deadline = SystemClock.uptimeMillis() + 15_000
         while (SystemClock.uptimeMillis() < deadline && onMain.size < 3) SystemClock.sleep(20)
         check(onMain.size >= 3) { "the viewport animation delivered only ${onMain.size} frames" }
         check(onMain.all { it }) { "a viewport animation frame reached its listener OFF the main thread ($onMain)" }
