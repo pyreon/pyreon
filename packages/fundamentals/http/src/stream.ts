@@ -450,6 +450,13 @@ function isAbort(error: unknown): boolean {
   )
 }
 
+/** The reason a stream's connection is aborted with when the stream closes. */
+function streamClosed(): unknown {
+  return typeof DOMException === 'function'
+    ? new DOMException('The stream was closed', 'AbortError')
+    : Object.assign(new Error('The stream was closed'), { name: 'AbortError' })
+}
+
 /** A delay that ends early (and cleanly) on abort — no orphaned timer. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve()
@@ -477,7 +484,7 @@ function abortable<T>(
     const onAbort = (): void => {
       aborted = true
       signal.removeEventListener('abort', onAbort)
-      reject(new DOMException('The stream was closed', 'AbortError'))
+      reject(signal.reason)
     }
     // Observe both settlements even after abort: a late rejection must not
     // become unhandled, and a late response body still needs cancellation.
@@ -545,15 +552,21 @@ function createStream<E>(
     if (s === 'closed' || s === 'error') terminal = true
     options.onStatus?.(s)
   }
-  const stop = (): void => {
+  // Every abort of the connection carries a reason: an external abort passes
+  // ITS reason through (so `connect`'s request settles the way the caller
+  // asked), and closing — `close()`, `break`, the end of iteration — aborts
+  // with an `AbortError`.
+  const stopWith = (reason: unknown): void => {
     if (controller.signal.aborted) return
-    external?.removeEventListener('abort', stop)
-    controller.abort()
+    external?.removeEventListener('abort', onExternalAbort)
+    controller.abort(reason)
     emit('closed')
     if (iterator) void iterator.return(undefined).catch(() => undefined)
   }
-  if (external?.aborted) stop()
-  else external?.addEventListener('abort', stop, { once: true })
+  const onExternalAbort = (): void => stopWith(external?.reason)
+  const close = (): void => stopWith(streamClosed())
+  if (external?.aborted) onExternalAbort()
+  else external?.addEventListener('abort', onExternalAbort, { once: true })
 
   async function* run(): AsyncGenerator<E> {
     let attempt = 0
@@ -623,8 +636,8 @@ function createStream<E>(
         await sleep(wait, controller.signal)
       }
     } finally {
-      external?.removeEventListener('abort', stop)
-      if (!controller.signal.aborted) controller.abort()
+      external?.removeEventListener('abort', onExternalAbort)
+      if (!controller.signal.aborted) controller.abort(streamClosed())
       emit('closed')
     }
   }
@@ -640,7 +653,7 @@ function createStream<E>(
       iterator = run()
       return iterator
     },
-    close: stop,
+    close,
     lastEventId: () => state.lastEventId,
   }
 }

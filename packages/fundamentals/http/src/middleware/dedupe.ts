@@ -24,10 +24,10 @@
  * 4. **One caller's abort is not everyone's abort.** The shared request runs
  *    on its OWN controller. Each caller races its own signal (rejecting only
  *    itself), and the shared request is cancelled only once every caller has
- *    left.
+ *    left, with an `AbortError` as its reason.
  */
 
-import { AbortError } from '../errors'
+import { AbortError, abortErrorFor } from '../errors'
 import type { HttpMiddleware, HttpRequest, HttpResponse } from '../types'
 
 export interface DedupeOptions {
@@ -109,9 +109,13 @@ function awaitShared(
       leave()
       if (shared.waiting === 0) {
         onEmpty()
-        shared.controller.abort()
+        // Nobody is waiting any more: the shared request is CANCELLED (not
+        // timed out, whatever made the last caller leave), and says so.
+        shared.controller.abort(new AbortError(request))
       }
-      reject(new AbortError(request))
+      // This caller leaves with its own outcome: its request's TimeoutError
+      // when its timeout fired, an AbortError when it was cancelled.
+      reject(abortErrorFor(signal, request))
     }
     if (signal.aborted) {
       onAbort()

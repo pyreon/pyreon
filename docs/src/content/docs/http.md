@@ -225,7 +225,9 @@ stream.lastEventId()                   // persist it to resume later
   `StreamParseError` naming its line number. It never reconnects — there is no
   resume id, so a retry would replay.
 - **Cancellation**: `break`, `stream.close()` or `options.signal` abort the
-  request and cancel the body, so the server sees the socket close.
+  request and cancel the body, so the server sees the socket close. `ctx.signal`
+  aborts with an `AbortError` on `break` / `close()`, and with the external
+  signal's own reason when `options.signal` aborts.
 - **`data: 'text'`** keeps each SSE event's `data` as a string instead of JSON.
 - `readEventStream(body)` / `readNdjson(body)` are the bare parsers, for a
   stream you manage yourself. They follow the WHATWG grammar: CR / LF / CRLF
@@ -302,6 +304,21 @@ RequestError                  base — catch this to cover everything
 ```
 
 `AbortError` is kept deliberately distinct: "the user navigated away" and "the API is down" demand opposite handling.
+
+### Timeout vs cancellation inside a middleware
+
+The request's signal says which one happened, the way `AbortSignal.timeout()` does. A timeout aborts `req.signal` with the request's own `TimeoutError`, the transport rejects with that same object, and the caller receives it — so a middleware can map a timeout to the app's own error before the caller sees it. A caller's `controller.abort(reason)` leaves `reason` on `req.signal.reason` unchanged, and the request settles with an `AbortError`. Neither is ever a `NetworkError`, and `retry()` replays neither — the timeout covers the whole call, backoff included. `dedupe()` aborts its shared request with an `AbortError` once every caller has left; each caller still settles with its own timeout or cancellation.
+
+```ts
+const appErrors: HttpMiddleware = async (req, next) => {
+  try {
+    return await next(req)
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new AppError('no-answer') // req.signal.reason === e
+    throw e
+  }
+}
+```
 
 An `HttpError` carries its decoded `body` (JSON when it parses, the text otherwise; read from a clone, so `response.raw` stays readable). Declare `errors` on an endpoint to validate and TYPE it by status:
 

@@ -149,11 +149,15 @@ export function xhrHttpTransport(): (request: HttpLikeRequest) => Promise<HttpLi
         reject(new TypeError('Failed to fetch'))
       }
       xhr.ontimeout = xhr.onerror
+      // Like `fetch`, an abort rejects with the signal's REASON: the http client's own `TimeoutError` when its timeout fired,
+      // so a middleware above this transport sees a timeout as a timeout, and the caller's reason for a cancellation.
+      const aborted = (): unknown => (signal?.aborted === true ? signal.reason : new DOMException('The request was aborted.', 'AbortError'))
+
       xhr.onabort = () => {
         signal?.removeEventListener('abort', abort)
-        reject(new DOMException('The request was aborted.', 'AbortError'))
+        reject(aborted())
       }
-      if (signal?.aborted === true) return reject(new DOMException('The request was aborted.', 'AbortError'))
+      if (signal?.aborted === true) return reject(aborted())
       signal?.addEventListener('abort', abort, { once: true })
       xhr.send(request.body as XMLHttpRequestBodyInit | null)
     })

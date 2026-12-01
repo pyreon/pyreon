@@ -160,7 +160,7 @@ body.toString() // "amount=2000&metadata%5Border%5D=A1"`,
       kind: 'function',
       signature: '(options?: RetryOptions) => HttpMiddleware',
       summary:
-        'Replay a failed request. OFF unless you add it, because @pyreon/query already retries and the two compound silently. Retries idempotent methods only (POST is excluded), on 408/413/429/5xx plus transport failures, with exponential backoff, equal jitter (a delay drawn from half to all of the exponential step) and `Retry-After` support. Never replays a cancellation, and stops replaying the moment the caller aborts — including mid-backoff.',
+        'Replay a failed request. OFF unless you add it, because @pyreon/query already retries and the two compound silently. Retries idempotent methods only (POST is excluded), on 408/413/429/5xx plus transport failures, with exponential backoff, equal jitter (a delay drawn from half to all of the exponential step) and `Retry-After` support. Never replays a cancellation or a request the client timed out, and stops replaying the moment the signal aborts — including mid-backoff, where it reports the timeout or the cancellation rather than the failure it was waiting out.',
       example: `const api = createHttp({ use: [retry({ limit: 3 })] })`,
       mistakes: [
         'Enabling it alongside @pyreon/query’s own retry without lowering one of them — 3 × 3 is nine requests.',
@@ -246,7 +246,7 @@ await api.post('/orders', { json: { id: 9007199254740993n } })`,
       signature:
         'class RequestError extends Error { readonly request: HttpRequest | undefined }  — subclasses: HttpError (+ ClientError/ServerError), TimeoutError, AbortError, NetworkError, ParseError, ResponseValidationError',
       summary:
-        'The common base of every error this package throws — `catch (e) { if (e instanceof RequestError) … }` covers the whole family in one check, without listing members. Every message is `[Pyreon]`-prefixed. The subclasses each name a distinct failure MODE, not just a status code: `HttpError` (and its `ClientError`/`ServerError` refinements for 4xx/5xx) is a non-2xx response — thrown by default because `@pyreon/query` needs a rejected promise to enter its error state; `TimeoutError` is the request exceeding its `timeout`; `NetworkError` is the transport failing before any response arrived (DNS, offline, CORS); `ParseError` is a body that did not decode as the requested type; `ResponseValidationError` is a body that decoded but failed schema validation (its `.value` carries the raw, unvalidated body for reporting). `AbortError` is the odd one out — see its own mistake below.',
+        'The common base of every error this package throws — `catch (e) { if (e instanceof RequestError) … }` covers the whole family in one check, without listing members. Every message is `[Pyreon]`-prefixed. The subclasses each name a distinct failure MODE, not just a status code: `HttpError` (and its `ClientError`/`ServerError` refinements for 4xx/5xx) is a non-2xx response — thrown by default because `@pyreon/query` needs a rejected promise to enter its error state; `TimeoutError` is the request exceeding its `timeout` — the timeout aborts the request signal with that same `TimeoutError` object, so a middleware sees it as `req.signal.reason` and as the transport\'s rejection, and can map it before the caller does, while a caller\'s own `abort(reason)` keeps `reason` on the signal and settles as an `AbortError`; `NetworkError` is the transport failing before any response arrived (DNS, offline, CORS); `ParseError` is a body that did not decode as the requested type; `ResponseValidationError` is a body that decoded but failed schema validation (its `.value` carries the raw, unvalidated body for reporting). `AbortError` is the odd one out — see its own mistake below.',
       example: `try {
   await getUser({ params: { id } })
 } catch (e) {
@@ -259,6 +259,7 @@ await api.post('/orders', { json: { id: 9007199254740993n } })`,
         'Checking `e instanceof AbortError` alone to detect cancellation — `fetch` itself can reject with a plain `DOMException{name:"AbortError"}` (not this package\'s class); use the standalone `isAbortError(e)` function, which recognizes both',
         'Assuming every non-2xx throws — a client created with `throwHttpErrors: false` returns the response instead; check `response.ok` in that mode',
         'Reading `ResponseValidationError.request` for the parsed value — that field is the outgoing request; the raw (unvalidated) body is on `.value`',
+        'Detecting a timeout inside a middleware with `isAbortError(e)` — a timeout reaches the middleware as the `TimeoutError` (also on `req.signal.reason`), not as an abort; check `e instanceof TimeoutError`',
       ],
       seeAlso: ['createHttp', 'standardSchema'],
     },
@@ -301,7 +302,7 @@ const response = await dispatch(request)`,
       kind: 'function',
       signature: '(fetchImpl?: typeof fetch) => Transport',
       summary:
-        'Build a `fetch`-backed `Transport`. `fetchTransport` (a constant) is the default instance — `createHttp()` uses it when no custom transport is configured. `createFetchTransport(fetchImpl)` lets you inject a substitute `fetch` (tests, SSR, a future in-process dispatcher) — the same injectable-implementation seam `@pyreon/zero-content`\'s search runtime uses. Its whole job beyond calling `fetch` is normalising the rejection channel: a network failure rejects with a bare `TypeError` and cancellation rejects with `DOMException{name:"AbortError"}`, and this transport turns those into `NetworkError`/`AbortError` respectively so they never get conflated downstream.',
+        'Build a `fetch`-backed `Transport`. `fetchTransport` (a constant) is the default instance — `createHttp()` uses it when no custom transport is configured. `createFetchTransport(fetchImpl)` lets you inject a substitute `fetch` (tests, SSR, a future in-process dispatcher) — the same injectable-implementation seam `@pyreon/zero-content`\'s search runtime uses. Its whole job beyond calling `fetch` is normalising the rejection channel: a network failure rejects with a bare `TypeError` and cancellation rejects with `DOMException{name:"AbortError"}`, and this transport turns those into `NetworkError`/`AbortError` respectively so they never get conflated downstream. A rejection while the request signal is aborted is classified by the SIGNAL, not its shape (`fetch` rejects with the abort reason): the request\'s own timeout rethrows its `TimeoutError`, any other reason (a string, `AbortSignal.timeout()`\'s `DOMException`) is an `AbortError` — never a `NetworkError`.',
       example: `import { createFetchTransport } from '@pyreon/http'
 
 const api = createHttp({ transport: createFetchTransport(myFetchImpl) })`,

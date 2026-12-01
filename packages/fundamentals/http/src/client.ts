@@ -21,7 +21,7 @@ import {
   type EndpointSpec,
   type ResponseKind,
 } from './endpoint'
-import { AbortError, HttpError, TimeoutError, isAbortError } from './errors'
+import { AbortError, HttpError, TimeoutError, abortErrorFor, isAbortError } from './errors'
 import {
   buildHttpError,
   createResponsePromise,
@@ -30,7 +30,7 @@ import {
   type ParseContext,
 } from './response'
 import { resolveAgainstAmbientOrigin } from './request-context'
-import { linkSignals } from './signal'
+import { linkSignals, type LinkedSignal } from './signal'
 import { fetchTransport } from './transport'
 import type {
   ErrorSchemas,
@@ -211,6 +211,27 @@ function buildBody(
   return options.body ?? null
 }
 
+/**
+ * What a request settles with when `cause` reached the client.
+ *
+ * The rejection the abort itself produced — a DOM-shaped abort from a custom
+ * transport, or the signal's raw reason passed straight through
+ * (`reject(signal.reason)`) — becomes the typed error for that abort: the
+ * request's own TimeoutError (the SAME object the signal carries) or an
+ * AbortError. "Timed out after 30000ms" and "the user navigated away" demand
+ * opposite handling (retry vs. stay silent). Anything else a middleware threw
+ * — its own mapped error for a timeout included — passes through untouched.
+ */
+function settledFailure(cause: unknown, link: LinkedSignal, req: HttpRequest): unknown {
+  const signal = link.signal
+  if (signal?.aborted && (cause === signal.reason || isAbortError(cause))) {
+    return cause instanceof AbortError && !link.timedOut() ? cause : abortErrorFor(signal, req)
+  }
+  if (isAbortError(cause) && !(cause instanceof AbortError)) return new AbortError(req)
+
+  return cause
+}
+
 /** Create an HTTP client. Every option has a working default. */
 export function createHttp(config: HttpClientConfig = {}): HttpClient {
   return fromResolved(toResolved(config))
@@ -273,7 +294,7 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
     // Built synchronously so a decoder called in the same tick
     // (`api.get(x).json()`) can CLAIM the body before the headers arrive —
     // see `BodyLink`. `link` itself is created inside `exec`.
-    let link: ReturnType<typeof linkSignals> | undefined
+    let link: LinkedSignal | undefined
     let httpRequest: HttpRequest | undefined
     let claims = 0
     let settled = false
@@ -298,9 +319,9 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
         return link ? link.onAbort(cb) : noopRemover
       },
       abortError() {
-        return link?.timedOut()
-          ? new TimeoutError(typeof timeoutMs === 'number' ? timeoutMs : 0, httpRequest)
-          : new AbortError(httpRequest)
+        // The request's own TimeoutError (the signal's reason) when the
+        // timeout fired, an AbortError for a cancellation — see `abortErrorFor`.
+        return abortErrorFor(link?.signal, httpRequest)
       },
     }
     // An accessor `validate` is read per request (so a runtime switch between
@@ -338,7 +359,9 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
         ),
       )
 
-      link = linkSignals(options.signal, timeoutMs)
+      // The timeout aborts with THIS request's TimeoutError (a middleware sees a
+      // timeout as one, #4936); `httpRequest` is set before the timer can fire.
+      link = linkSignals(options.signal, timeoutMs, () => new TimeoutError(timeoutMs || 0, httpRequest))
       const req: HttpRequest = {
         method,
         url,
@@ -364,7 +387,7 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
         // performs the call would issue real traffic for work the caller
         // has already abandoned — the exact shape a rapidly-retyped
         // autocomplete produces.
-        if (link.signal?.aborted) throw new AbortError(req)
+        if (link.signal?.aborted) throw abortErrorFor(link.signal, req)
 
         const response = await dispatch(req)
         const shouldThrow = options.throwHttpErrors ?? resolved.throwHttpErrors
@@ -372,16 +395,7 @@ function fromResolved(resolved: ResolvedConfig): HttpClient {
         ok = true
         return response
       } catch (cause) {
-        // A timeout surfaces from the transport as an abort — re-label it,
-        // because "timed out after 30000ms" and "the user navigated away"
-        // demand opposite handling (retry vs. stay silent).
-        if (link.timedOut() && isAbortError(cause)) {
-          throw new TimeoutError(typeof timeoutMs === 'number' ? timeoutMs : 0, req)
-        }
-        if (isAbortError(cause) && !(cause instanceof AbortError)) {
-          throw new AbortError(req)
-        }
-        throw cause
+        throw settledFailure(cause, link, req)
       } finally {
         // Leak classes I + D: the timeout timer AND the caller-signal
         // listener are released on every path. The ONE deferral: a decoder

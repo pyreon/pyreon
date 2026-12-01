@@ -13,7 +13,7 @@
  * off the request.
  */
 
-import { AbortError, isAbortError } from '../errors'
+import { abortErrorFor, isAbortError } from '../errors'
 import { discardBody, isReplayable } from './body'
 import type { HttpMethod, HttpMiddleware, HttpResponse } from '../types'
 
@@ -110,11 +110,17 @@ export function retry(options: RetryOptions = {}): HttpMiddleware {
         if (!statuses.includes(response.status)) return response
       } catch (error) {
         // Cancellation is never a failure to retry — replaying it would
-        // resurrect a request the caller already gave up on.
+        // resurrect a request the caller already gave up on. Neither is the
+        // client's timeout: the deadline covers the whole call, retries
+        // included. Decided by the SIGNAL, so it holds whatever the
+        // rejection looks like (a `TimeoutError`, a caller's own reason).
+        if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
         if (isAbortError(error) || !network || attempt >= limit) throw error
         attempt += 1
         await sleep(Math.min(backoff(attempt), maxDelay), request.signal)
-        if (request.signal?.aborted) throw error
+        // Aborted during the backoff: report THAT (the timeout, or the
+        // cancellation), not the failure the backoff was waiting out.
+        if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
         continue
       }
 
@@ -131,7 +137,7 @@ export function retry(options: RetryOptions = {}): HttpMiddleware {
       // the abort, not a response whose body can no longer be read.
       await discardBody(response)
       await sleep(Math.min(after ?? backoff(attempt), maxDelay), request.signal)
-      if (request.signal?.aborted) throw new AbortError(request)
+      if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
     }
   }
 }
