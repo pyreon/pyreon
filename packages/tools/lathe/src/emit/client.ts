@@ -1251,7 +1251,14 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         if (groupOf.get(target.id) === tag) local.add(target.id);
       }
     }
-    f.import(relativeSpecifier(path, epPath), ...local);
+    // The query-options hint gates on the bare global `process` (see
+    // QUERY_OPTIONS_IN_ARGS), so in a module that emits it an operation named
+    // `process` is imported under an alias. Only here: its public names (the
+    // endpoint, `useProcess`, the MCP tool, the mock key) stay as they are.
+    const gated = ops.some((o) => !isMutation(o) && !isStreamOnly(o) && !hasInput(o));
+    const ref = (id: string): string => (gated && id === DEV_GATE_GLOBAL ? `${id}$ep` : id);
+    const importName = (id: string): string => (ref(id) === id ? id : `${id} as ${ref(id)}`);
+    f.import(relativeSpecifier(path, epPath), ...[...local].map(importName));
     // A stream-only operation gets `use<Op>Stream` INSTEAD of a query or a
     // mutation: a raw body in a query cache is a one-shot stream re-read on
     // every refetch.
@@ -1284,7 +1291,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         if (group !== tag)
           f.import(
             relativeSpecifier(path, `endpoints/${tagFile(group)}.ts`),
-            target.id,
+            importName(target.id),
           );
       }
     }
@@ -1295,11 +1302,12 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       const hook = hookOf(op) as string;
       // Every type below is DERIVED from the endpoint declaration, never
       // re-rendered from the spec — the declaration is the one source.
-      const data = `Awaited<ReturnType<typeof ${op.id}>>`;
-      const input = `Parameters<typeof ${op.id}>[0]`;
+      const id = ref(op.id);
+      const data = `Awaited<ReturnType<typeof ${id}>>`;
+      const input = `Parameters<typeof ${id}>[0]`;
       // What `error()` holds: the endpoint's typed rejection when the spec
       // declares error bodies, `Error` otherwise.
-      const err = errorTypeOf(op);
+      const err = errorTypeOf(op, id);
       f.line();
       if (isMutation(op)) {
         const targets = invalidationTargets(op, queryOps);
@@ -1326,12 +1334,12 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         f.line("  return useMutation({");
         f.line(
           hasInput(op)
-            ? `    mutationFn: (vars: ${input}) => ${op.id}(vars),`
-            : `    mutationFn: () => ${op.id}(),`,
+            ? `    mutationFn: (vars: ${input}) => ${id}(vars),`
+            : `    mutationFn: () => ${id}(),`,
         );
         if (targets.length > 0) {
           f.line(
-            `    invalidates: [${targets.map((t) => `${t.id}.key.prefix`).join(", ")}],`,
+            `    invalidates: [${targets.map((t) => `${ref(t.id)}.key.prefix`).join(", ")}],`,
           );
         }
         f.line("    ...options,");
@@ -1382,7 +1390,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       // the object is not a literal — and the option silently does nothing.
       if (!args) {
         f.line(
-          `    if (a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
+          `    if (process.env.NODE_ENV !== 'production' && a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
         );
       }
       f.line("    const { key, ...extra } = options?.() ?? {}");
@@ -1392,13 +1400,13 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       // fire a request whose path parameter is missing.
       f.line("    if (a === undefined) {");
       f.line(
-        `      return { queryKey: [...${op.id}.key.prefix, ${HELD_KEY}], queryFn: ${DISABLED_FN}, ...extra, enabled: false }`,
+        `      return { queryKey: [...${id}.key.prefix, ${HELD_KEY}], queryFn: ${DISABLED_FN}, ...extra, enabled: false }`,
       );
       f.line("    }");
-      f.line(`    return { ...${op.id}.query(a, { key }), ...extra, enabled: extra.enabled !== false }`);
+      f.line(`    return { ...${id}.query(a, { key }), ...extra, enabled: extra.enabled !== false }`);
       f.line("  })");
       f.line("}");
-      emitInfinite(f, op, DISABLED_FN);
+      emitInfinite(f, op, DISABLED_FN, id);
     }
     files.push(f);
   }
@@ -1867,15 +1875,26 @@ export function emitNativeModules(
  * path ever reaches it.
  */
 /**
- * Name a QUERY option passed where the request options go, once per hook. Not
- * dev-gated: generated code cannot assume `process` (or Vite's `import.meta.env`)
- * is typed in the consumer, and the check is a few `in` tests on misuse-only
- * input. `$` in the names, so no operation or model can collide with them.
+ * Name a QUERY option passed where the request options go, once per hook.
+ *
+ * A developer-misuse hint, so it is dev-only (#4925): gated on the bare
+ * `process.env.NODE_ENV` check every bundler replaces (the shape
+ * `pyreon/dev-guard-warnings` accepts), at the call site too, so a production
+ * build drops the helper entirely. The consumer may not have Node's types, so
+ * the module declares the one field it reads; the declaration is erased and
+ * shadows a global `process` without conflicting with `@types/node`. A module
+ * that emits it imports an operation named `process` as `process$ep`
+ * (`emitWebQueries`), so the operation keeps its public names everywhere.
+ * `$` in the helper names, so no operation or model can collide with them.
  */
+const DEV_GATE_GLOBAL = "process";
+
 const QUERY_OPTIONS_IN_ARGS = [
+  "declare const process: { env: { NODE_ENV?: string } }",
   "const lathe$QUERY_ONLY = ['enabled', 'staleTime', 'gcTime', 'select', 'refetchInterval', 'refetchOnWindowFocus', 'refetchOnMount', 'refetchOnReconnect', 'retry', 'retryDelay', 'placeholderData', 'initialData', 'queryKey', 'queryFn', 'key']",
   "const lathe$warned = new Set<string>()",
   "function lathe$queryOptionsInArgs(hook: string, args: object): void {",
+  "  if (process.env.NODE_ENV === 'production') return",
   "  if (lathe$warned.has(hook)) return",
   "  const misplaced = lathe$QUERY_ONLY.filter((k) => k in args)",
   "  if (misplaced.length === 0) return",

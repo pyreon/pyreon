@@ -740,6 +740,7 @@ extension View {
   // modifier) got through. Same SUBSET-stub defect as the PyreonI18n stub (now in @pyreon/i18n's plugin), found
   // the same way: Kotlin accepted the identical source.
   public func scaledToFill() -> some View { self }
+  public func clipped() -> some View { self }
   public func onAppear(_ action: (() -> Void)? = nil) -> some View { self }
   // iOS 17 forms — the zero-argument action, and the (old, new) pair.
   public func onChange<V: Equatable>(of value: V, initial: Bool = false, _ action: @escaping () -> Void) -> some View { self }
