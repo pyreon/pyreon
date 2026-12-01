@@ -1888,6 +1888,7 @@ export function emitNativeModules(
  * `$` in the helper names, so no operation or model can collide with them.
  */
 const DEV_GATE_GLOBAL = "process";
+
 const QUERY_OPTIONS_IN_ARGS = [
   "declare const process: { env: { NODE_ENV?: string } }",
   "const lathe$QUERY_ONLY = ['enabled', 'staleTime', 'gcTime', 'select', 'refetchInterval', 'refetchOnWindowFocus', 'refetchOnMount', 'refetchOnReconnect', 'retry', 'retryDelay', 'placeholderData', 'initialData', 'queryKey', 'queryFn', 'key']",
