@@ -12,6 +12,7 @@
 import { resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
+import { testCacheDir } from '../../vite-test-cache'
 import type { ZeroConfig } from '../../../types'
 import { zeroPlugin } from '../../../vite-plugin'
 
@@ -26,6 +27,7 @@ export async function buildIslandsOnlyFixture(
   entryClient?: string,
 ): Promise<void> {
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',

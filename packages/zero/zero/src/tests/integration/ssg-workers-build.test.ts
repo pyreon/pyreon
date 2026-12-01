@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { threadId } from 'node:worker_threads'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, describe, expect, it } from 'vitest'
 import { zeroPlugin } from '../../vite-plugin'
 
@@ -27,6 +28,7 @@ async function buildWith(workers: number, tag: string): Promise<{ out: string; l
   process.env.PYREON_SSG_THREAD_LOG = logFile
   try {
     await build({
+      cacheDir: testCacheDir(),
       root: FIXTURE,
       configFile: false,
       logLevel: 'error',
