@@ -197,6 +197,55 @@ export function connectWebHost<T = unknown>(): WebHostConnection<T> {
   }
   const win = window as HostWindow
   let group: string | null = null
+  const { send, onReady } = hostQueue(win)
+  const post = (message: WebHostGroupMessage): void => {
+    send(JSON.stringify(message))
+  }
+
+  return {
+    joinGroup: (name) => {
+      if (name === '' || name === group) return
+      group = name
+      post({ [WEB_HOST_GROUP_MARKER]: 1, join: name })
+    },
+    leaveGroup: () => {
+      if (group === null) return
+      group = null
+      post({ [WEB_HOST_GROUP_MARKER]: 1, leave: true })
+    },
+    relay: (message) => {
+      if (group === null) return
+      post({ [WEB_HOST_GROUP_MARKER]: 1, group, message })
+    },
+    onRelay: (callback) => {
+      // The host calls ONE page-level function; fan it out to every subscriber
+      // so several guest modules can listen without clobbering each other.
+      const listeners = relayListeners(win)
+      listeners.add(callback)
+      return () => {
+        listeners.delete(callback)
+      }
+    },
+    data: () => win.__pyreonData as T | undefined,
+    onData: (callback) => {
+      const handler = (): void => callback(win.__pyreonData as T | undefined)
+      // Raw `addEventListener` is intentional and correct here: this helper IS
+      // the wrapper layer (like `@pyreon/hooks`' `useEventListener`) that owns
+      // the raw listener so bundle authors don't. It runs in a GUEST bundle
+      // inside the WebView — a plain page with no Pyreon lifecycle to hang a
+      // hook off — and hands back the explicit unsubscribe below.
+      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+      win.addEventListener('pyreondata', handler)
+      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+      return () => win.removeEventListener('pyreondata', handler)
+    },
+    emit: send,
+    onReady,
+  }
+}
+
+/** The guest's send path: straight to the host's bridge, or queued until it exists (see `emit` / `onReady`). */
+function hostQueue(win: HostWindow): { send: (message: string) => void; onReady: (callback: () => void) => () => void } {
   // Messages emitted before the host defined its bridge, and the callbacks
   // waiting for it. ONE ready path per connection serves both, so the queue
   // always goes out before a ready callback can send anything newer.
@@ -267,63 +316,23 @@ export function connectWebHost<T = unknown>(): WebHostConnection<T> {
     pending.push(message)
     waitForHost()
   }
-  const post = (message: WebHostGroupMessage): void => {
-    send(JSON.stringify(message))
+  const onReady = (callback: () => void): (() => void) => {
+    if (hasBridge()) {
+      // Anything queued while the bridge appeared unannounced goes out first.
+      onHostReady()
+      callback()
+
+      return () => {}
+    }
+    readyCallbacks.add(callback)
+    waitForHost()
+
+    return () => {
+      readyCallbacks.delete(callback)
+    }
   }
 
-  return {
-    joinGroup: (name) => {
-      if (name === '' || name === group) return
-      group = name
-      post({ [WEB_HOST_GROUP_MARKER]: 1, join: name })
-    },
-    leaveGroup: () => {
-      if (group === null) return
-      group = null
-      post({ [WEB_HOST_GROUP_MARKER]: 1, leave: true })
-    },
-    relay: (message) => {
-      if (group === null) return
-      post({ [WEB_HOST_GROUP_MARKER]: 1, group, message })
-    },
-    onRelay: (callback) => {
-      // The host calls ONE page-level function; fan it out to every subscriber
-      // so several guest modules can listen without clobbering each other.
-      const listeners = relayListeners(win)
-      listeners.add(callback)
-      return () => {
-        listeners.delete(callback)
-      }
-    },
-    data: () => win.__pyreonData as T | undefined,
-    onData: (callback) => {
-      const handler = (): void => callback(win.__pyreonData as T | undefined)
-      // Raw `addEventListener` is intentional and correct here: this helper IS
-      // the wrapper layer (like `@pyreon/hooks`' `useEventListener`) that owns
-      // the raw listener so bundle authors don't. It runs in a GUEST bundle
-      // inside the WebView — a plain page with no Pyreon lifecycle to hang a
-      // hook off — and hands back the explicit unsubscribe below.
-      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
-      win.addEventListener('pyreondata', handler)
-      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
-      return () => win.removeEventListener('pyreondata', handler)
-    },
-    emit: send,
-    onReady: (callback) => {
-      if (hasBridge()) {
-        // Anything queued while the bridge appeared unannounced goes out first.
-        onHostReady()
-        callback()
-        return () => {}
-      }
-      readyCallbacks.add(callback)
-      waitForHost()
-
-      return () => {
-        readyCallbacks.delete(callback)
-      }
-    },
-  }
+  return { send, onReady }
 }
 
 const RELAY_LISTENERS = new WeakMap<Window, Set<(message: string) => void>>()
