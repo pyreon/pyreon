@@ -110,11 +110,17 @@ export function retry(options: RetryOptions = {}): HttpMiddleware {
         if (!statuses.includes(response.status)) return response
       } catch (error) {
         // Cancellation is never a failure to retry — replaying it would
-        // resurrect a request the caller already gave up on. Neither is the
-        // client's timeout: the deadline covers the whole call, retries
-        // included. Decided by the SIGNAL, so it holds whatever the
-        // rejection looks like (a `TimeoutError`, a caller's own reason).
-        if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
+        // resurrect a request the caller already gave up on. Neither is a
+        // timeout: the deadline covers the whole call, retries included.
+        // Decided by the SIGNAL, so it holds whatever the rejection looks
+        // like. Only the failure the abort itself caused (the signal's reason,
+        // or an abort-shaped rejection) becomes the typed abort error; an
+        // error a middleware below mapped it to (`AppError('timeout')`) is
+        // rethrown unchanged — the same rule as the client's `settledFailure`.
+        if (request.signal?.aborted) {
+          if (error === request.signal.reason || isAbortError(error)) throw abortErrorFor(request.signal, request)
+          throw error
+        }
         if (isAbortError(error) || !network || attempt >= limit) throw error
         attempt += 1
         await sleep(Math.min(backoff(attempt), maxDelay), request.signal)

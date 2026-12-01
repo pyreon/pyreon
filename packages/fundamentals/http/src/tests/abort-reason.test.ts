@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createHttp } from '../client'
-import { AbortError, HttpError, NetworkError, TimeoutError } from '../errors'
+import { AbortError, HttpError, NetworkError, TimeoutError, isAbortError } from '../errors'
 import { createMock } from '../mock'
 import { dedupe } from '../middleware/dedupe'
 import { retry } from '../middleware/retry'
@@ -140,10 +140,44 @@ describe('abort reason — the fetch transport', () => {
     expect(seen[0]?.reason).toBe('user left')
   })
 
-  it("a caller's own AbortSignal.timeout() is a cancellation, not a NetworkError", async () => {
-    const http = createHttp({ baseUrl: 'http://example.test', transport: createFetchTransport(hangingFetch) })
+  it("a caller's own AbortSignal.timeout() is a timeout: a TimeoutError whose cause is the signal's reason", async () => {
+    const { use, seen } = observer()
+    const http = createHttp({ baseUrl: 'http://example.test', use: [use], transport: createFetchTransport(hangingFetch) })
     const signal = AbortSignal.timeout(10)
-    await expect(http.get('/slow', { signal })).rejects.toBeInstanceOf(AbortError)
+
+    const error = await http.get('/slow', { signal }).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect((error as TimeoutError).timeout).toBeUndefined()
+    expect((error as TimeoutError).cause).toBe(signal.reason)
+    expect((error as TimeoutError).message).toMatch(/^\[Pyreon\] GET http:\/\/example\.test\/slow timed out/)
+    expect(seen[0]?.error).toBe(error)
+  })
+
+  it('a caller timeout reason is a TimeoutError through a transport that rejects with the raw reason', async () => {
+    const controller = new AbortController()
+    const http = createHttp({ baseUrl: 'http://example.test', transport: hang })
+    const promise = http.get('/slow', { signal: controller.signal }).catch((e: unknown) => e)
+    const reason = new DOMException('The operation timed out.', 'TimeoutError')
+
+    controller.abort(reason)
+    const error = await promise
+
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect((error as TimeoutError).cause).toBe(reason)
+  })
+
+  it('a custom transport that rejects with its own NetworkError during an abort passes through unchanged', async () => {
+    const own: Transport = (req) =>
+      new Promise((_, reject) => {
+        req.signal?.addEventListener('abort', () => reject(new NetworkError(new Error('socket closed'), req)), { once: true })
+      })
+    const controller = new AbortController()
+    const http = createHttp({ baseUrl: 'http://example.test', transport: own })
+    const promise = http.get('/slow', { signal: controller.signal }).catch((e: unknown) => e)
+
+    controller.abort()
+    expect(await promise).toBeInstanceOf(NetworkError)
   })
 
   it('an error body cut off by the timeout reports the timeout, not an unreadable body', async () => {
@@ -226,6 +260,85 @@ describe('abort reason — retry', () => {
     expect(await promise).toBeInstanceOf(AbortError)
     expect(attempts).toBe(1)
   })
+  it("never retries a request the caller's own AbortSignal.timeout() ended, and reports the timeout", async () => {
+    let attempts = 0
+    const counting: Transport = (req) => {
+      attempts++
+      return hang(req)
+    }
+    const http = createHttp({
+      baseUrl: 'http://example.test',
+      use: [retry({ limit: 3, backoff: () => 1 })],
+      transport: counting,
+    })
+    const controller = new AbortController()
+    const promise = http.get('/x', { signal: controller.signal }).catch((e: unknown) => e)
+
+    controller.abort(new DOMException('The operation timed out.', 'TimeoutError'))
+    expect(await promise).toBeInstanceOf(TimeoutError)
+    expect(attempts).toBe(1)
+  })
+})
+
+/** A middleware that maps every failure to the app's own error, as an app's error layer does. */
+class AppError extends Error {
+  constructor(readonly kind: 'timeout' | 'cancelled' | 'other') {
+    super(kind)
+  }
+}
+const mapErrors: HttpMiddleware = async (req, next) => {
+  try {
+    return await next(req)
+  } catch (error) {
+    if (error instanceof TimeoutError) throw new AppError('timeout')
+    if (isAbortError(error)) throw new AppError('cancelled')
+    throw new AppError('other')
+  }
+}
+
+describe('abort reason — a mapper and retry(), in either order', () => {
+  for (const [label, use] of [
+    ['[mapErrors, retry()]', [mapErrors, retry({ limit: 2, backoff: () => 1 })]],
+    ['[retry(), mapErrors]', [retry({ limit: 2, backoff: () => 1 }), mapErrors]],
+  ] as const) {
+    it(`${label}: a timeout reaches the caller as the mapped error, sent once`, async () => {
+      let attempts = 0
+      const http = createHttp({
+        baseUrl: 'http://example.test',
+        timeout: 20,
+        use: [...use],
+        transport: (req) => {
+          attempts++
+          return hang(req)
+        },
+      })
+
+      const error = await http.get('/x').catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(AppError)
+      expect((error as AppError).kind).toBe('timeout')
+      expect(attempts).toBe(1)
+    })
+
+    it(`${label}: a cancellation reaches the caller as the mapped error, sent once`, async () => {
+      let attempts = 0
+      const http = createHttp({
+        baseUrl: 'http://example.test',
+        use: [...use],
+        transport: (req) => {
+          attempts++
+          return hang(req)
+        },
+      })
+      const controller = new AbortController()
+      const promise = http.get('/x', { signal: controller.signal }).catch((e: unknown) => e)
+
+      controller.abort()
+      const error = await promise
+      expect(error).toBeInstanceOf(AppError)
+      expect((error as AppError).kind).toBe('cancelled')
+      expect(attempts).toBe(1)
+    })
+  }
 })
 
 describe('abort reason — dedupe', () => {
@@ -245,6 +358,27 @@ describe('abort reason — dedupe', () => {
     expect(shared?.signal?.aborted).toBe(true)
     expect(shared?.signal?.reason).toBeInstanceOf(AbortError)
   })
+
+  it("a caller's own AbortSignal.timeout() leaves dedupe as a TimeoutError", async () => {
+    const http = createHttp({ baseUrl: 'http://example.test', use: [dedupe()], transport: hang })
+    const controller = new AbortController()
+    const promise = http.get('/x', { signal: controller.signal }).catch((e: unknown) => e)
+
+    controller.abort(new DOMException('The operation timed out.', 'TimeoutError'))
+    expect(await promise).toBeInstanceOf(TimeoutError)
+  })
+
+  it('a mapper ABOVE dedupe() maps a timeout; one below it never sees the caller leave', async () => {
+    const above = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [mapErrors, dedupe()], transport: hang })
+    const mapped = await above.get('/x').catch((e: unknown) => e)
+    expect(mapped).toBeInstanceOf(AppError)
+    expect((mapped as AppError).kind).toBe('timeout')
+
+    // dedupe() settles each caller itself, on that caller's own signal: the
+    // shared request below it did not fail, so a mapper there has nothing to map.
+    const below = createHttp({ baseUrl: 'http://example.test', timeout: 20, use: [dedupe(), mapErrors], transport: hang })
+    expect(await below.get('/x').catch((e: unknown) => e)).toBeInstanceOf(TimeoutError)
+  })
 })
 
 describe('abort reason — mock delay', () => {
@@ -256,6 +390,16 @@ describe('abort reason — mock delay', () => {
     const error = await http.get('/slow').catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TimeoutError)
     expect(seen[0]?.error).toBe(error)
+  })
+
+  it("a delayed mock ended by the caller's own timeout signal rejects with a TimeoutError", async () => {
+    const mock = createMock([{ path: '/slow', delay: 5000, json: {} }])
+    const http = createHttp({ baseUrl: 'http://example.test', use: [mock.middleware] })
+    const controller = new AbortController()
+    const promise = http.get('/slow', { signal: controller.signal }).catch((e: unknown) => e)
+
+    controller.abort(new DOMException('The operation timed out.', 'TimeoutError'))
+    expect(await promise).toBeInstanceOf(TimeoutError)
   })
 })
 
@@ -294,5 +438,22 @@ describe('abort reason — streams', () => {
     external.abort(reason)
     await next
     expect(signals[0]?.reason).toBe(reason)
+  })
+
+  it("an external timeout (AbortSignal.timeout()) ends the stream with a TimeoutError, not silence", async () => {
+    const { connect } = capturingConnect()
+    const external = new AbortController()
+    const statuses: string[] = []
+    const stream = openNdjsonStream(connect, { signal: external.signal, onStatus: (s) => statuses.push(s) })
+    const it = stream[Symbol.asyncIterator]()
+    const next = it.next().catch((e: unknown) => e)
+    await Promise.resolve()
+    const reason = new DOMException('The operation timed out.', 'TimeoutError')
+    external.abort(reason)
+
+    const error = await next
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect((error as TimeoutError).cause).toBe(reason)
+    expect(statuses.at(-1)).toBe('error')
   })
 })

@@ -355,6 +355,19 @@ final class PyreonRuntimeTests: XCTestCase {
         }
     }
 
+    func testMiddlewareRetryNeverReplaysATimeout() async throws {
+        var attempts = 0
+        do {
+            _ = try await PyreonHttpPipeline.run(
+                PyreonHttpRequest(url: "/x", timeoutMs: 50), middleware: [.retry(PyreonRetryPolicy())], env: Recorder().env()
+            ) { _ in attempts += 1; throw URLError(.timedOut) }
+            XCTFail("a timeout must propagate")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .timedOut)
+            XCTAssertEqual(attempts, 1, "a timed-out request is never retried, as on the web")
+        }
+    }
+
     func testMiddlewareOrderIsAnOnionAndLoggerRedacts() async throws {
         var reads = 0
         let t = Scripted(503, 200)

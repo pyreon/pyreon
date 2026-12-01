@@ -1,6 +1,6 @@
 // pyreon-lint-disable-file pyreon/no-window-in-ssr -- this runs only when an upload starts, in the browser; the listeners are on an AbortSignal and an XMLHttpRequest, which are removed when the request settles
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- this runs only when an upload starts, in the browser; the listeners are on an AbortSignal and an XMLHttpRequest, which are removed when the request settles
-import { errorFromStatus, toUploadError, uploadError } from './errors'
+import { errorFromStatus, isTimeoutReason, toUploadError, uploadError } from './errors'
 import type { Transport, TransportContext, TransportFile, UploadError } from './types'
 
 type HeaderMap = Record<string, string>
@@ -149,9 +149,11 @@ export function xhrHttpTransport(): (request: HttpLikeRequest) => Promise<HttpLi
         reject(new TypeError('Failed to fetch'))
       }
       xhr.ontimeout = xhr.onerror
-      // Like `fetch`, an abort rejects with the signal's REASON: the http client's own `TimeoutError` when its timeout fired,
-      // so a middleware above this transport sees a timeout as a timeout, and the caller's reason for a cancellation.
-      const aborted = (): unknown => (signal?.aborted === true ? signal.reason : new DOMException('The request was aborted.', 'AbortError'))
+      // The rule `@pyreon/http`'s fetch transport follows: a TIMEOUT (a reason named `TimeoutError`: the client's own
+      // `TimeoutError`, or `AbortSignal.timeout()`) rejects with that reason, so a middleware above sees a timeout as a timeout;
+      // anything else is a cancellation and rejects with an `AbortError`, whatever the reason was (the queue cancels with a
+      // plain `UploadError` object, which no middleware would recognise as an abort). The reason stays on `signal.reason`.
+      const aborted = (): unknown => (isTimeoutReason(signal?.reason) ? signal?.reason : new DOMException('The request was aborted.', 'AbortError'))
 
       xhr.onabort = () => {
         signal?.removeEventListener('abort', abort)
