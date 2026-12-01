@@ -202,11 +202,11 @@ function emitKotlinArrayElementConstraints(
   lines: string[],
   targetName: string,
   t: ZodFieldType,
-  fieldName: string,
+  field: FieldNames,
   indent: number,
   nullableTarget: boolean,
-  local: string,
 ): void {
+  const fieldName = field.key
   if (typeof t === 'string') return
   if (t.kind !== 'array') return
   // v3.2 — object-element arrays don't have primitive elementConstraints;
@@ -215,7 +215,7 @@ function emitKotlinArrayElementConstraints(
   if (!t.elementConstraints) return
   if (Object.keys(t.elementConstraints).length === 0) return
   const ind = ' '.repeat(indent)
-  const elementVar = `${local}Element`
+  const elementVar = `${field.local}Element`
   if (nullableTarget) {
     lines.push(`${ind}if (${targetName} != null) {`)
     lines.push(`${ind}    for (${elementVar} in ${targetName}) {`)
@@ -507,10 +507,9 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
         lines,
         `${n.local}Val`,
         f.type,
-        f.name,
+        n,
         12,
         /* nullableTarget */ true,
-        n.local,
       )
       continue
     }
@@ -535,10 +534,9 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
       lines,
       `${n.local}Val`,
       f.type,
-      f.name,
+      n,
       12,
       /* nullableTarget */ false,
-      n.local,
     )
   }
   const ctorArgs = names.map((n) => `${n.kotlin} = ${n.local}Val`).join(', ')

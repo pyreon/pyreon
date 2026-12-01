@@ -26,8 +26,10 @@ import { join } from 'node:path'
 
 const ZOD_HEAD = `import { z } from 'zod'\nimport { zodSchema } from '@pyreon/validation'\nimport { Base } from './base'\n`
 const zod = (shape: string): string => `${ZOD_HEAD}export const Thing = zodSchema(z.object({ ${shape} }))\n`
+
 const pyreon = (shape: string): string =>
   `import { s } from '@pyreon/validate'\nimport { Base } from './base'\nexport const Thing = s.object({ ${shape} })\n`
+
 const arktype = (shape: string): string =>
   `import { type } from 'arktype'\nimport { arktypeSchema } from '@pyreon/validation'\nimport { Base } from './base'\nexport const Thing = arktypeSchema(type({ ${shape} }))\n`
 

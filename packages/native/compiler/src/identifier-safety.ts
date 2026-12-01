@@ -318,5 +318,6 @@ export function swiftEnumCase(value: string): string {
   // `case _` is no case: an empty / all-underscore member takes `rewrittenIdent`'s `_empty` spelling.
   if (/^_*$/.test(ident)) ident = `${ident}_empty`
   else if (/^[0-9]/.test(ident)) ident = `_${ident}`
+
   return swiftIdent(ident)
 }

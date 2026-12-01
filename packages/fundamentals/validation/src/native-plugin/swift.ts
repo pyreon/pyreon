@@ -227,10 +227,10 @@ function emitSwiftArrayElementConstraints(
   lines: string[],
   targetName: string,
   t: ZodFieldType,
-  fieldName: string,
+  field: FieldNames,
   indent: number,
-  local: string,
 ): void {
+  const fieldName = field.key
   if (typeof t === 'string') return
   if (t.kind !== 'array') return
   // v3.2 — object-element arrays don't have primitive elementConstraints;
@@ -239,7 +239,7 @@ function emitSwiftArrayElementConstraints(
   if (!t.elementConstraints) return
   if (Object.keys(t.elementConstraints).length === 0) return
   const ind = ' '.repeat(indent)
-  const elementVar = `${local}Element`
+  const elementVar = `${field.local}Element`
   lines.push(`${ind}for ${elementVar} in ${targetName} {`)
   emitSwiftScalarConstraints(
     lines,
@@ -498,7 +498,7 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
         12,
       )
       // Gap 4 v3 — element constraints for optional arrays apply per-element.
-      emitSwiftArrayElementConstraints(lines, `${n.local}Val`, f.type, f.name, 12, n.local)
+      emitSwiftArrayElementConstraints(lines, `${n.local}Val`, f.type, n, 12)
       lines.push(`            result.${n.swift} = ${n.local}Val`)
       lines.push(`        }`)
       continue
@@ -520,7 +520,7 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
       8,
     )
     // Gap 4 v3 — enforce per-element constraints for array fields.
-    emitSwiftArrayElementConstraints(lines, `${n.local}Val`, f.type, f.name, 8, n.local)
+    emitSwiftArrayElementConstraints(lines, `${n.local}Val`, f.type, n, 8)
     lines.push(`        result.${n.swift} = ${n.local}Val`)
   }
   lines.push(`        return result`)
