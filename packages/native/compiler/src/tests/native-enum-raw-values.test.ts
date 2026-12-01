@@ -17,6 +17,7 @@ import { kotlinStr } from '../string-literals'
 const VALUES = [
   'plain', 'list-view', 'has space', '2x', 'class', 'init', 'text/plain', 'v1.0', '/settings', 'a:b', 'café', '$x', '', 'a.b', 'a_b',
 ]
+
 const lit = (v: string): string => `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
 const HEADER = `type V = ${VALUES.map(lit).join(' | ')}
