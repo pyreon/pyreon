@@ -348,6 +348,6 @@ export function C() { return (<Stack>${jsx}</Stack>) }`
 
   it('the lazy-list scan descends through a fragment that holds NO <For> and keeps looking', () => {
     const r = kotlin(src(`<Scroll><Text>a</Text><><Text>b</Text></><For each={ROWS} by={(r: Row) => r.m}>{(r: Row) => <Text>{r.m}</Text>}</For></Scroll>`))
-    expect(r.warnings.some((w) => w.startsWith('<Scroll> with a <For> among OTHER children'))).toBe(true)
+    expect(r.warnings.some((w) => w.startsWith('A <For> (a LazyColumn) is rendered inside a <Scroll>'))).toBe(true)
   })
 })

@@ -98,7 +98,7 @@ describe('<Scroll> wrapping a lazy list (Kotlin)', () => {
       ).replace('</For>\n      </Scroll>', '</For></Stack>\n      </Scroll>')
       expect(NESTED).toContain('<Scroll><Stack>') // the replace actually fired
       expect(warnings(NESTED)).toContain(WARN)
-      expect(warnings(NESTED)).toContain('at ANY depth')
+      expect(warnings(NESTED)).toContain('A <For> (a LazyColumn) is rendered inside a <Scroll> that keeps its Column(Modifier.verticalScroll())')
     })
 
     it('two containers deep still warns — depth is not a boundary', () => {
@@ -140,7 +140,7 @@ describe('<Scroll> wrapping a lazy list (Kotlin)', () => {
       // Two hazards, each named once: the inner Scroll's own LazyColumn, and the inner verticalScroll itself inside
       // the outer one — a same-axis scroller measured unbounded, the same crash (#4970; the counter example bounds its
       // nested <Scroll> with a fixed height for exactly this reason).
-      expect(ws.map((w) => w.slice(0, 22)).sort()).toEqual(['<Scroll> with a <For> ', 'another vertical <Scro'])
+      expect(ws.map((w) => w.slice(0, 22)).sort()).toEqual(['A <For> (a LazyColumn)', 'A vertical <Scroll> is'])
     })
 
     it('CONTROL: a nested <Stack> with NO <For> anywhere stays silent', () => {

@@ -437,16 +437,34 @@ targets agree on. `<Stack>` is a layout box, not a scroller, and the compiler
 does not warn here on purpose: the shape is ordinary and usually harmless, and
 a warning on every list would be noise.
 
-**A scroller inside an unbounded scroller is named.** On Android a scrollable
-measured with an unbounded size along its axis throws an `IllegalStateException`
-at measure time ("measured with an infinity maximum height"): a `<For>`
-(a `LazyColumn`) or a vertical `<Scroll>` inside a `<Scroll>` that keeps its
-`verticalScroll`, or inside a `<For>` row (a `LazyColumn` item). `check` names
-it wherever the inner scroller sits — a nested element, a render-prop callback
-(`<Data>{(list) => <For …/>}</Data>`), a conditional, a slot, a same-file
-component or view helper that renders one (#4970). A fixed-size element between
-them (`<Stack style={{ height: 240 }}>`) bounds the inner one and is not named.
-A component from ANOTHER file that renders a list is not yet seen.
+**A scroller inside an unbounded scroller is named.** Compose requires a
+scrollable to be measured with a bounded maximum along its own axis; otherwise
+it throws an `IllegalStateException` at measure time ("measured with an
+infinity maximum height"). Two things leave that maximum unbounded: the content
+of a `<Scroll>` that keeps its scroll modifier (it has more than a lone `<For>`),
+along its axis, and each row of a `<For>` (a `LazyColumn` item), vertically.
+So a `<For>` or a vertical `<Scroll>` inside either crashes, and so does a
+horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
+fine: a horizontal carousel inside a list row or a vertical page is the
+ordinary layout, and is not named.
+
+An element in between bounds the inner scroller when the emit gives it a
+definite maximum on that axis: `style={{ height: 240 }}` or `maxHeight` for
+vertical, `width` / `maxWidth` for horizontal, in every branch of a conditional
+style. A percentage, `minHeight` or a `height` prop on a `<Stack>` lowers to no
+native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
+`<Scroll>` (its scroll modifier comes first in the chain); put it on a `<Stack>`
+around it. The content of a `<Modal open>` (a `Dialog`, a window of its own)
+is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
+
+`check` names the shape wherever the inner scroller sits: a nested element, a
+render-prop callback (`<Data>{(list) => <For …/>}</Data>`), a conditional, a
+slot, or a same-file component or view helper that renders one, judged by the
+same rule as the inline shape (#4970). The fix it suggests depends on the shape:
+a list in a `<Scroll>` gets a `<Scroll>` of its own (or a fixed height); a list
+in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
+lazy list. Not yet seen: a component from ANOTHER file that renders a list, and
+a scroller a plugin emits (the charts data view).
 
 ### Content
 
