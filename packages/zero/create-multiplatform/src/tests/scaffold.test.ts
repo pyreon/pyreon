@@ -222,33 +222,24 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
   it('Android app build.gradle.kts wires the Kotlin runtime srcDirs + deps', () => {
     const g = get('android/app/build.gradle.kts')
     expect(g).toContain('kotlin("plugin.serialization")')
-    // The monorepo-safe path: prefer the resolved pyreon-native.srcdirs file
-    // (written by `pyreon-native wire`, hoisting/pnpm-safe)…
+    // The source roots are the ones `pyreon-native wire` resolves (hoisting/pnpm-safe), run
+    // while Gradle configures the module; tests/first-gradle-build.test.ts locks the ordering.
     expect(g).toContain('file("pyreon-native.srcdirs")')
-    expect(g).toContain('resolved.forEach { srcDir(it) }')
-    // …falling back to the legacy fixed node_modules paths (flat layout).
-    expect(g).toContain(
-      'srcDir("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")',
-    )
-    expect(g).toContain(
-      'srcDir("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")',
-    )
+    expect(g).toContain('directories.addAll(pyreonKotlinSrcDirs)')
+    // No hard-coded fallback: it hid #4963 (a fresh checkout compiled the base runtimes only).
+    expect(g).not.toContain('../../node_modules/@pyreon/native-runtime-kotlin')
     // Runtime-source deps (useFetch/loader @Serializable + coroutines).
     expect(g).toContain('kotlinx-serialization-json')
     expect(g).toContain('kotlinx-coroutines-android')
   })
 
-  it('build-android.sh runs `pyreon-native wire` to resolve native srcDirs (monorepo Gap-1 fix)', () => {
+  it('build-android.sh leaves `pyreon-native wire` to the Gradle configuration (#4963)', () => {
     const buildAndroid = get('scripts/build-android.sh')
-    expect(buildAndroid).toContain('pyreon-native wire')
-    expect(buildAndroid).toContain('--android-out=')
-    expect(buildAndroid).toContain('pyreon-native.srcdirs')
-    // Ordering: wire must run AFTER the emit (both before gradle configures),
-    // so the srcdirs file exists at Gradle config time.
-    const emitIdx = buildAndroid.indexOf('pyreon-native build --target=android')
-    const wireIdx = buildAndroid.indexOf('pyreon-native wire')
-    expect(emitIdx).toBeGreaterThan(-1)
-    expect(wireIdx).toBeGreaterThan(emitIdx)
+    // It runs as the pyreonCompile TASK, after Gradle has fixed the source set, so wiring here
+    // came one build too late. build.gradle.kts runs wire at configuration time instead.
+    expect(buildAndroid).not.toMatch(/^\s*npx pyreon-native wire/m)
+    expect(buildAndroid).toContain('pyreon-native build --target=android')
+    expect(get('android/app/build.gradle.kts')).toContain('"wire"')
   })
 
   it('Android release lane: signed release buildType + the release-test toggle', () => {

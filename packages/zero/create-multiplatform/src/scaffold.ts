@@ -162,6 +162,132 @@ fun pyreonVersionCode(): Int {
 }
 `
 
+/**
+ * Resolve the app's Pyreon native wiring while Gradle CONFIGURES the app module (#4963).
+ *
+ * The Kotlin source roots, artifacts and R8 rules of the Pyreon packages the app installs are only known after
+ * `pyreon-native wire` walks node_modules, and Gradle fixes a source set's directories at configuration time, before
+ * any task runs. Wire used to run from `scripts/build-android.sh` in the `pyreonCompile` task, i.e. at EXECUTION
+ * time, so the first build of a fresh checkout (the three files it writes are gitignored) or the first build after
+ * installing a package configured the stale list and failed in `compileDebugKotlin`. Running it here makes one
+ * `gradle assembleDebug` (or an Android Studio sync) correct on its first run.
+ *
+ * `providers.exec` is the configuration-cache-safe way to run a process at configuration time: Gradle re-runs it to
+ * check a cached entry, and `--json` makes its stdout carry the whole wiring, so an installed or removed package
+ * invalidates the entry. The CLI is started with `node <bin>`, not `npx`: no shell, no `.cmd` shim on Windows, and
+ * an app whose dependencies are not installed gets a `[Pyreon]` message instead of npx fetching a package. Nothing
+ * here touches the network, so it works under `--offline`. `tests/first-gradle-build.test.ts` locks this text and
+ * its ordering; `scripts/native-scaffold-first-gradle.ts` runs the real first Gradle configuration of a fresh
+ * scaffold (the Android job of native-device.yml).
+ */
+export const GRADLE_NATIVE_WIRING = `// ── Pyreon native wiring, resolved while Gradle configures this module ──
+// The Pyreon Kotlin runtimes and every installed package's co-located Kotlin ship as
+// source in node_modules. \`pyreon-native wire\` resolves them (hoisted, pnpm and monorepo
+// layouts included) and writes pyreon-native.srcdirs, pyreon-native.dependencies and
+// pyreon-native-rules.pro beside this file. It runs HERE, before the source set below is
+// read, so the first build of a fresh checkout and the first build after installing a
+// package compile the right sources. The three files are generated: never commit them.
+val pyreonAppDir: File = rootProject.projectDir.parentFile
+val pyreonNativeCli: File = generateSequence(pyreonAppDir) { it.parentFile }
+    .map { File(it, "node_modules/@pyreon/native-cli/bin/pyreon-native.js") }
+    .firstOrNull { it.isFile }
+    ?: throw GradleException(
+        "[Pyreon] @pyreon/native-cli is not installed: no node_modules/@pyreon/native-cli in " +
+            pyreonAppDir.path + " or a parent directory. Install the app's dependencies first " +
+            "(npm install in " + pyreonAppDir.path + "), then build again.",
+    )
+// Android Studio started from the Dock does not see your shell's PATH: if it cannot find
+// node, set pyreon.node=/absolute/path/to/node in android/gradle.properties.
+val pyreonNode: String = providers.gradleProperty("pyreon.node").getOrElse("node")
+val pyreonWire = providers.exec {
+    workingDir = pyreonAppDir
+    commandLine(
+        pyreonNode, pyreonNativeCli.path, "wire",
+        "--app=" + pyreonAppDir.path,
+        "--android-out=" + file("pyreon-native.srcdirs").path,
+        "--json",
+    )
+    isIgnoreExitValue = true
+}
+val pyreonWireExit: Int = try {
+    pyreonWire.result.get().exitValue
+} catch (e: Exception) {
+    throw GradleException(
+        "[Pyreon] could not start '" + pyreonNode + "' to run pyreon-native wire. Install Node.js, " +
+            "or set pyreon.node=/absolute/path/to/node in android/gradle.properties.",
+        e,
+    )
+}
+if (pyreonWireExit != 0) {
+    throw GradleException(
+        "[Pyreon] pyreon-native wire failed (exit " + pyreonWireExit + "), so this app's native " +
+            "sources are unknown. Its output:\\n" + pyreonWire.standardError.asText.get(),
+    )
+}
+val pyreonKotlinSrcDirs: List<String> = file("pyreon-native.srcdirs").readLines()
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("#") }
+`
+
+/**
+ * The first lines of each scaffolded build script after `PROJECT_DIR`: a fresh clone has no node_modules, and
+ * `npx pyreon-native` there would ask the registry for an unrelated package instead of failing. Walks up so a
+ * hoisted monorepo install counts. Xcode shows an `error:` line as a build error.
+ */
+export const SH_REQUIRE_NATIVE_CLI = `# A fresh clone has no node_modules yet: say so by name, instead of letting npx
+# look for a package called pyreon-native on the registry.
+pyreon_cli_dir="\${PROJECT_DIR}"
+while [[ ! -f "\${pyreon_cli_dir}/node_modules/@pyreon/native-cli/package.json" ]]; do
+  if [[ "\${pyreon_cli_dir}" == "/" || "\${pyreon_cli_dir}" == "." ]]; then
+    echo "error: [Pyreon] @pyreon/native-cli is not installed: no node_modules/@pyreon/native-cli in \${PROJECT_DIR} or a parent directory. Install the app's dependencies first (npm install in \${PROJECT_DIR}), then build again." >&2
+    exit 1
+  fi
+  pyreon_cli_dir="$(dirname "\${pyreon_cli_dir}")"
+done
+`
+
+/**
+ * The last lines of the scaffold's `scripts/build-ios.sh`. XcodeGen lists the files of a `type: group` source when
+ * `xcodegen generate` runs, not when Xcode builds, so a file this build's staging added or removed (a new `.tsx`, a
+ * Pyreon package installed or removed) is invisible to the build that staged it: Xcode would fail later on a missing
+ * type or a missing input file without saying why. Inside an Xcode build (`PROJECT_FILE_PATH` set) this compares
+ * the three staged groups with the generated project and names the one command that fixes a difference. Outside
+ * Xcode (`npm run build:ios`, and `xcodegen generate` running the script as its `preGenCommand`) it does nothing.
+ * Plain `index`/`substr` awk, no regex, so it reads the same under BSD and GNU awk.
+ */
+export const SH_XCODE_PROJECT_CURRENT = `# Xcode lists the files of ios/generated, ios/PyreonNative and ios/WebContent when
+# \`xcodegen generate\` runs, not when it builds. A file this run added or removed (a new
+# .tsx, a Pyreon package installed or removed) cannot take part in this build, so name
+# the command that fixes it instead of failing later on a missing type.
+if [[ -n "\${PROJECT_FILE_PATH:-}" && -f "\${PROJECT_FILE_PATH}/project.pbxproj" ]]; then
+  pbxproj="\${PROJECT_FILE_PATH}/project.pbxproj"
+  stale=""
+  for group in generated PyreonNative WebContent; do
+    dir="\${PROJECT_DIR}/ios/\${group}"
+    if [[ -d "\${dir}" ]]; then
+      for f in "\${dir}"/*; do
+        if [[ -f "\${f}" ]] && ! grep -qF "/* $(basename "\${f}") */" "\${pbxproj}"; then
+          stale="\${stale} ios/\${group}/$(basename "\${f}") (new)"
+        fi
+      done
+    fi
+    while IFS= read -r name; do
+      if [[ -n "\${name}" && ! -e "\${dir}/\${name}" ]]; then
+        stale="\${stale} ios/\${group}/\${name} (removed)"
+      fi
+    done < <(awk -v head="/* \${group} */ = {" '
+      index($0, head) { on = 1; next }
+      on && index($0, "};") { on = 0 }
+      on { s = index($0, "/* "); e = index($0, " */"); if (s && e > s) print substr($0, s + 3, e - s - 3) }
+    ' "\${pbxproj}")
+  done
+  if [[ -n "\${stale}" ]]; then
+    echo "error: [Pyreon] The Xcode project is older than the files this build staged:\${stale}. Xcode lists these files when the project is generated, so this build cannot use them. Run: cd ios && xcodegen generate (it re-stages first), then build again." >&2
+    exit 1
+  fi
+fi
+`
+
 const RESERVED_SCHEMES = new Set([
   'http',
   'https',
@@ -307,9 +433,9 @@ ios/build/
 # would pin one machine's install layout into the repo.
 ios/PyreonNative/
 ios/PyreonPackages/
-# The Android half, written by \`pyreon-native wire --android-out\` before each
-# Gradle build: resolved source roots (absolute paths), and the artifacts and
-# R8 rules of the capabilities the source uses.
+# The Android half, written by \`pyreon-native wire --android-out\` each time
+# Gradle configures the app module: resolved source roots (absolute paths), and
+# the artifacts and R8 rules of the capabilities the source uses.
 android/app/pyreon-native.srcdirs
 android/app/pyreon-native.dependencies
 android/app/pyreon-native-rules.pro
@@ -549,6 +675,11 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: '17.0'
+  # Stage everything this spec lists (the SwiftPM links in PyreonPackages, the co-located
+  # Swift in PyreonNative, generated/ and WebContent) BEFORE XcodeGen reads it, so
+  # \`xcodegen generate\` alone works on a fresh clone and picks up a package installed
+  # since the last generate. XcodeGen runs this from ios/, ahead of spec validation.
+  preGenCommand: bash ../scripts/build-ios.sh
 
 # Pyreon native runtimes as local SPM packages. The paths are LINKS that
 # \`pyreon-native wire --ios-out\` points at wherever the install actually put
@@ -590,11 +721,10 @@ targets:
         type: group
         optional: true
       # Co-located Swift from feature packages (@pyreon/form, /store, ...),
-      # staged here by \`pyreon-native wire --ios-out\` on every build.
-      # Android reads its source roots at Gradle configure time; project.yml
-      # is static, so a package installed AFTER \`xcodegen generate\` could
-      # never be picked up. Staging into one fixed group makes the path
-      # constant and the contents current.
+      # staged here by \`pyreon-native wire --ios-out\` (preGenCommand and every
+      # build). One fixed group keeps the path constant; XcodeGen lists its FILES
+      # at generate time, so after installing or removing a Pyreon package run
+      # \`xcodegen generate\` again (the build names it when the list is stale).
       - path: PyreonNative
         type: group
         optional: true
@@ -736,7 +866,7 @@ struct ContentView: View {
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "\${SCRIPT_DIR}/.." && pwd)"
-mkdir -p "\${PROJECT_DIR}/ios/generated"
+${SH_REQUIRE_NATIVE_CLI}mkdir -p "\${PROJECT_DIR}/ios/generated"
 # Point the Xcode project at this install's real layout: co-located Swift
 # staged into ios/PyreonNative, the SwiftPM runtimes linked into
 # ios/PyreonPackages. Both are constant paths in project.yml, so hoisted and
@@ -755,7 +885,7 @@ fi
 if [[ -d "\${PROJECT_DIR}/web" ]]; then
   npx pyreon-native stage-web --target=ios --source="\${PROJECT_DIR}/web" --out="\${PROJECT_DIR}/ios"
 fi
-`,
+${SH_XCODE_PROJECT_CURRENT}`,
   )
 
   add(
@@ -776,7 +906,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "\${SCRIPT_DIR}/.." && pwd)"
 cd "\${PROJECT_DIR}"
-bash scripts/build-ios.sh
+# project.yml's preGenCommand runs scripts/build-ios.sh before XcodeGen reads the spec.
 (cd ios && xcodegen generate)
 
 ARCHIVE="ios/build/${pascal}.xcarchive"
@@ -862,6 +992,7 @@ plugins {
 }
 
 ${GRADLE_VERSION_READER}
+${GRADLE_NATIVE_WIRING}
 android {
     namespace = "${androidPkg}"
     compileSdk = 37
@@ -936,28 +1067,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // The Pyreon Kotlin runtimes ship source-only via npm (no AAR), so
-    // their src/main/kotlin dirs are extra source roots. The resolved,
-    // hoisting/pnpm-safe list is written to pyreon-native.srcdirs by
-    // pyreon-native wire (run from scripts/build-android.sh, BEFORE this
-    // configures). Prefer that file; fall back to the legacy fixed
-    // node_modules paths for a flat layout where wire hasn't run yet.
+    // The Pyreon Kotlin runtimes ship source-only via npm (no AAR): their source roots,
+    // resolved by pyreon-native wire above, are extra Kotlin source directories.
     sourceSets {
         getByName("main") {
             kotlin {
-                val srcDirsFile = file("pyreon-native.srcdirs")
-                val resolved = if (srcDirsFile.exists()) {
-                    srcDirsFile.readLines()
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() && !it.startsWith("#") }
-                } else emptyList()
-                if (resolved.isNotEmpty()) {
-                    resolved.forEach { srcDir(it) }
-                } else {
-                    // Fallback (flat layout / wire not yet run).
-                    srcDir("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")
-                    srcDir("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")
-                }
+                directories.addAll(pyreonKotlinSrcDirs)
             }
         }
     }
@@ -1033,7 +1148,9 @@ androidComponents {
     }
 }
 
-// Re-run the .tsx → .kt compile on every build (mirrors iOS preBuildScript).
+// Re-run the .tsx → .kt compile on every build (mirrors iOS preBuildScript). The
+// emit lands in src/main/kotlin, a source root that never changes, so it can run
+// at execution time; the native source roots are wired above, at configuration.
 tasks.register<Exec>("pyreonCompile") {
     workingDir = projectDir.parentFile.parentFile
     commandLine("bash", "scripts/build-android.sh")
@@ -1240,19 +1357,15 @@ class MainActivity : FragmentActivity() {
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "\${SCRIPT_DIR}/.." && pwd)"
-OUT="\${PROJECT_DIR}/android/app/src/main/kotlin/${androidPkgPath}/generated"
+${SH_REQUIRE_NATIVE_CLI}OUT="\${PROJECT_DIR}/android/app/src/main/kotlin/${androidPkgPath}/generated"
 mkdir -p "\${OUT}"
 # --kotlin-package stamps the generated .kt with the FQN MainActivity
 # imports (\`${androidPkg}.generated.App\`); without it the emit lands in
 # Kotlin's anonymous root package and the import fails to resolve.
 npx pyreon-native build --target=android --source="\${PROJECT_DIR}/src" --out="\${OUT}" --kotlin-package=${androidPkg}.generated
-# Resolve the Pyreon native Kotlin source roots (base runtime/router + any
-# co-located feature native/kotlin/) and write them where build.gradle.kts
-# reads them. Hoisting/pnpm-safe — the fix for a monorepo where the runtime
-# hoists to the workspace root and the fixed ../../node_modules path dangles.
-# This runs BEFORE gradle configures (npm run build:android precedes the
-# gradle build), so the srcdirs file exists at Gradle config time.
-npx pyreon-native wire --app="\${PROJECT_DIR}" --android-out="\${PROJECT_DIR}/android/app/pyreon-native.srcdirs"
+# No \`pyreon-native wire\` here: Gradle needs the native Kotlin source roots while it
+# CONFIGURES the build, before this script runs as the pyreonCompile task, so
+# android/app/build.gradle.kts runs wire itself at configuration time.
 # Asset pipeline: shared assets/ → res/drawable-* (skipped when empty).
 if [[ -d "\${PROJECT_DIR}/assets" ]]; then
   npx pyreon-native assets --target=android --source="\${PROJECT_DIR}/assets" --out="\${PROJECT_DIR}/android/app/src/main"
@@ -1332,18 +1445,31 @@ npm run dev        # vite dev server
 ## iOS (requires Xcode + xcodegen)
 
 \`\`\`bash
-npm run build:ios  # src/App.tsx → ios/generated/App.swift
+npm install        # once per fresh clone
 cd ios && xcodegen generate && open ${pascal}.xcodeproj
 \`\`\`
+
+\`xcodegen generate\` first runs \`scripts/build-ios.sh\` (\`npm run build:ios\`), which
+compiles \`src/\` to \`ios/generated/\` and stages the Pyreon packages' Swift, and every
+Xcode build runs it again. XcodeGen fixes the project's FILE list when it generates,
+so after adding a \`.tsx\` file or installing or removing a Pyreon package, run
+\`xcodegen generate\` again; the Xcode build stops and says so when it is needed.
 
 ## Android (requires the Android SDK, JDK 17+, and Gradle 9.6+ on PATH)
 
 No Gradle wrapper is generated; use a system \`gradle\` (e.g. \`brew install gradle\`).
 
 \`\`\`bash
-npm run build:android   # src/App.tsx → android/.../generated/App.kt
+npm install             # once per fresh clone
 cd android && gradle assembleDebug
 \`\`\`
+
+One command, also on a fresh clone and in Android Studio: while Gradle configures the
+app module it runs \`pyreon-native wire\`, which resolves the Kotlin sources of every
+installed Pyreon package (written to the gitignored \`android/app/pyreon-native.*\`
+files), and every build compiles \`src/\` to Kotlin first (\`npm run build:android\`).
+Gradle needs \`node\` on its PATH; if Android Studio cannot find it, set
+\`pyreon.node=/absolute/path/to/node\` in \`android/gradle.properties\`.
 
 Edit \`src/App.tsx\` — every target re-compiles from that single file.
 

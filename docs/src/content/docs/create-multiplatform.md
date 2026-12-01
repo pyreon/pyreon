@@ -19,10 +19,12 @@ npm create @pyreon/multiplatform@latest my-app
 cd my-app
 npm install
 
-npm run dev             # web (Vite dev server)
-npm run build:ios       # src/App.tsx → ios/generated/App.swift (then: cd ios && xcodegen generate)
-npm run build:android   # src/App.tsx → android/.../generated/App.kt (then: cd android && gradle assembleDebug)
+npm run dev                         # web (Vite dev server)
+cd ios && xcodegen generate         # iOS: stages + compiles src/ first, then open the .xcodeproj
+cd android && gradle assembleDebug  # Android: one command, also on a fresh clone
 ```
+
+Both native builds work from a fresh clone once `npm install` has run. Gradle runs `pyreon-native wire` while it configures the app module, so the first build compiles the Kotlin of every installed Pyreon package (the files it writes, `android/app/pyreon-native.*`, are gitignored). XcodeGen runs `scripts/build-ios.sh` (`npm run build:ios`) before it reads `project.yml`. XcodeGen fixes the Xcode project's file list when it generates, so after adding a `.tsx` file or installing or removing a Pyreon package, run `xcodegen generate` again: the Xcode build stops with that command when it is needed. If Android Studio cannot find `node`, set `pyreon.node=/absolute/path/to/node` in `android/gradle.properties`.
 
 The unscoped `npx create-multiplatform` does not work: `npx` resolves a package name, and the package is `@pyreon/create-multiplatform` (`create-multiplatform` is only its bin name). `pyreon new --native` runs the same scaffolder.
 
@@ -119,8 +121,8 @@ my-app/
       src/main/kotlin/.../generated/  # PMTC output
         App.kt
   scripts/
-    build-ios.sh            # pyreon-native wire --ios-out + build --target=ios
-    build-android.sh        # pyreon-native build --target=android --kotlin-package=… + wire --android-out
+    build-ios.sh            # pyreon-native wire --ios-out + build --target=ios (also xcodegen's preGenCommand)
+    build-android.sh        # pyreon-native build --target=android --kotlin-package=… (wire runs in Gradle configuration)
     ensure-release-keystore.sh
 ```
 

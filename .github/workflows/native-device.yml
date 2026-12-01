@@ -1215,6 +1215,15 @@ jobs:
       - name: Build lib/ (incremental over the restored cache; the preBuildScript needs @pyreon/native-cli built)
         run: bun scripts/bootstrap.ts
 
+      # A FRESH create-multiplatform app (no gitignored wire output yet, the state of a clone)
+      # must configure the Kotlin sources `pyreon-native wire` resolves on its FIRST Gradle run:
+      # #4963 shipped a scaffold whose first assembleDebug compiled only the base runtimes. The
+      # example apps list their source roots by hand, so no other step sees this. Configuration
+      # only (seconds on the restored dependency cache); not app-gated, it runs whenever the job does.
+      - name: Fresh scaffold — first Gradle configuration wires the native sources
+        timeout-minutes: 10
+        run: bun scripts/native-scaffold-first-gradle.ts
+
       - name: Emit Kotlin (PMTC .tsx → generated/*.kt)
         if: env.ANDROID_APPS == 'all' || contains(format(' {0} ', env.ANDROID_APPS), ' todomvc ')
         working-directory: examples/native-todomvc/android
