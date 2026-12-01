@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join, resolve as resolvePath } from 'node:path'
 import type { Plugin } from 'vite'
 import {
   type AutoFallback,
@@ -661,7 +661,7 @@ function sniffFontExtension(b: Uint8Array): string {
  */
 function fontCacheDir(root: string): string {
   const fromEnv = process.env.PYREON_FONT_CACHE_DIR
-  return fromEnv ? resolve(fromEnv) : join(root, 'node_modules', '.cache', 'zero-fonts')
+  return fromEnv ? resolvePath(fromEnv) : join(root, 'node_modules', '.cache', 'zero-fonts')
 }
 
 /**

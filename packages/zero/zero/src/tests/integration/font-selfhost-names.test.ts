@@ -30,8 +30,9 @@ describe('self-hosted Google font file names through a real Vite build', () => {
     const fontRequests: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
-      if (url.startsWith('https://fonts.googleapis.com/'))
+      if (url.startsWith('https://fonts.googleapis.com/')) {
         return new Response(CSS, { headers: { 'Content-Type': 'text/css; charset=utf-8' } })
+      }
       fontRequests.push(url)
 
       return new Response(BYTES[url] ?? new Uint8Array())
