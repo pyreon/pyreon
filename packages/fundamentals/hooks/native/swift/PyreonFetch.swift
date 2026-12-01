@@ -61,7 +61,8 @@ public final class PyreonFetch<T> {
     /// The request the emitted `.task` harness registered through `run(_:)`;
     /// `refetch()` re-runs it. Without it a compiled `refetch()` was a silent
     /// no-op: the harness fetched inline and nothing kept the request.
-    @ObservationIgnored private var asyncFetcher: (() async throws -> T)?
+    /// It returns `nil` for an answer without data (`runAllowingEmpty`).
+    @ObservationIgnored private var asyncFetcher: (() async throws -> T?)?
     /// Bumped by every async fetch: a response settles state only while its
     /// own generation is still the latest (a slow first response cannot
     /// overwrite a newer refetch).
@@ -95,6 +96,15 @@ public final class PyreonFetch<T> {
         isPending = false
     }
 
+    /// Complete with NO data: what `useFetch(endpoint(…))` settles when
+    /// `@pyreon/http` resolves an answer without JSON (a 204 / 205 / 304 or an
+    /// empty body) as `undefined` — `data` absent, no error, not pending.
+    public func resolveEmpty() {
+        data = nil
+        error = nil
+        isPending = false
+    }
+
     /// Complete with a failure: set `error`, end pending. Leaves any prior
     /// `data` in place (stale-while-error), matching the web contract.
     public func reject(_ failure: Error) {
@@ -119,6 +129,15 @@ public final class PyreonFetch<T> {
     /// anything the closure reads).
     @MainActor
     public func run(_ fetcher: @escaping () async throws -> T) async {
+        await runAllowingEmpty { try await fetcher() }
+    }
+
+    /// `run` for a request whose answer may carry no data: the fetcher
+    /// returns `nil` for it (`useFetch(endpoint(…))` on a 204 / 205 / 304 or
+    /// an empty body), which settles through `resolveEmpty()` — the web's
+    /// `undefined`, not an error.
+    @MainActor
+    public func runAllowingEmpty(_ fetcher: @escaping () async throws -> T?) async {
         asyncFetcher = fetcher
         await fetch(fetcher)
     }
@@ -139,14 +158,14 @@ public final class PyreonFetch<T> {
     }
 
     @MainActor
-    private func fetch(_ fetcher: () async throws -> T) async {
+    private func fetch(_ fetcher: () async throws -> T?) async {
         generation += 1
         let mine = generation
         begin()
         do {
             let value = try await fetcher()
             guard mine == generation else { return } // superseded by a newer fetch
-            resolve(value)
+            if let value { resolve(value) } else { resolveEmpty() }
         } catch let failure {
             guard mine == generation else { return }
             if _Concurrency.Task.isCancelled {

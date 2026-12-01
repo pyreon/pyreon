@@ -64,9 +64,12 @@ export interface BenchSuite {
    */
   gateFailures?: { name: string; error: string }[]
   /**
-   * The DOM each op left behind, captured after its FIRST iteration (a state
-   * every arm reaches deterministically) when `configureScenarioRun` enabled
-   * capture. `bench-scenarios.ts` compares these across arms and fails the
+   * The DOM each op left behind, captured after its FIRST iteration when
+   * `configureScenarioRun` enabled capture. That state is the same for every
+   * arm only if the op's input data is: a scenario that draws rows from the
+   * shared generator must seed it per op (`seedOpData`, done by
+   * `gateThenTime`), because adaptive warmup runs earlier ops a different
+   * number of times per arm. `bench-scenarios.ts` compares these across arms and fails the
    * run when two arms built different DOMs (`dom-shape.ts`).
    */
   domShapes?: { name: string; shape: DomShape }[]
@@ -708,8 +711,8 @@ export async function bench(
     warmupSamples.push(elapsed)
     warmupUsed++
     await runVerify(name, suite, options, gate, gatePre)
-    // After the FIRST iteration only: every arm reaches the same state there,
-    // whereas later iterations depend on the adaptive warmup count.
+    // After the FIRST iteration only: later iterations depend on the adaptive
+    // warmup count. (The op's input data must be per-op too — `seedOpData`.)
     if (warmupUsed === 1) recordShape(name, suite)
     forceGc()
     await tick()
@@ -892,6 +895,46 @@ function rng(): number {
 export function resetRng(): void {
   _rngState = RNG_SEED
   _nextId = 1
+}
+
+/**
+ * Ids reserved for each op's data stream (`seedOpData`). An op mints at most
+ * `(WARMUP_MAX + RUNS) × rows-per-iteration` ids (35,000 for a 1,000-row op
+ * that rebuilds every iteration), well inside the stride.
+ */
+export const OP_DATA_STRIDE = 100_000
+
+/**
+ * Put the row generator (id counter + RNG) into the state reserved for op
+ * number `opIndex` of a scenario, so the op's data does not depend on how many
+ * iterations the ops before it ran.
+ *
+ * `resetRng()` at arm start is not enough on its own: `bench()` warms up
+ * ADAPTIVELY (5–15 iterations, until the timings settle), so an op that builds
+ * rows in its `reset` advances the shared counter by an arm-dependent amount,
+ * and every later op of that arm renders different ids, labels and id-derived
+ * branches. The arms then do different work and the DOM-shape gate's text hash
+ * differs between them (2026-11-26, `maplist`: Vue 3 alone diverged on every op
+ * after `replace all`, while `--gate-only`, one iteration per op, passed).
+ *
+ * Op `k` gets ids from `(k + 1) × OP_DATA_STRIDE + 1` and its own RNG seed:
+ * identical for every arm and pass, never overlapping another op's ids (so a
+ * keyed list never sees a reused key across an op boundary), and disjoint
+ * from ids minted before the first op (`resetRng()` starts at 1). Call it
+ * between ops, outside every timed region; it throws when the previous stream
+ * ran into this one's ids rather than silently reusing keys.
+ */
+export function seedOpData(opIndex: number): void {
+  const base = (opIndex + 1) * OP_DATA_STRIDE
+  if (_nextId > base + 1) {
+    throw new Error(
+      `[bench] op ${opIndex}'s data stream starts at id ${base + 1}, but the generator is ` +
+        `already at ${_nextId}: an earlier op minted more than OP_DATA_STRIDE (${OP_DATA_STRIDE}) ` +
+        `ids. Raise OP_DATA_STRIDE.`,
+    )
+  }
+  _nextId = base + 1
+  _rngState = (RNG_SEED + Math.imul(opIndex + 1, 0x85ebca6b)) | 0
 }
 
 const ADJECTIVES = [

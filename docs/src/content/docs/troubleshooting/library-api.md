@@ -281,3 +281,9 @@ Stepping is slow, clamps the 31st where RFC 5545 skips the month, and misses nth
 `add('2026-11-20T15:00', { hours: 8 })` counts nights and weekends. Use `addBusinessTime(start, { hours: 8 }, calendar)` with opening hours, weekends and `holidays` (a list or a predicate; no holiday data is shipped).
 
 ---
+
+### Lowering a web "no data" without checking what the library above does with it
+
+A 204 makes `@pyreon/http`'s `.json()` and `@pyreon/feature`'s fetcher resolve `undefined`, but TanStack Query v5 FAILS a query whose `queryFn` resolves `undefined` (`<queryHash> data is undefined`, no retry) while a mutation SUCCEEDS with it, and `useFetch(endpoint(…))` settles with no data. The native lowering mirrors each path (`PyreonQueryDataUndefined` for a query, `resolveEmpty()` / `orEmpty` otherwise); a blanket "204 = success with no data" would make a native query succeed where the web one errors. Read the consuming library's source before claiming a web behaviour. Locked by `native-query-web-parity.test.ts` and the web corpora in `@pyreon/http` / `@pyreon/feature`.
+
+---

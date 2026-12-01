@@ -66,6 +66,7 @@ import { Container, Row, Col } from '@pyreon/coolgrid'
 import { Element } from '@pyreon/elements'
 import { createMachine } from '@pyreon/machine'
 import { useHotkey } from '@pyreon/hotkeys'
+import { defineFeature } from '@pyreon/feature'
 import { rocketstyle } from '@pyreon/rocketstyle'
 import { styled } from '@pyreon/styler'
 import { zodSchema } from '@pyreon/validation'
@@ -142,6 +143,8 @@ import type { EdgeComponentProps, NodeComponentProps } from '@pyreon/flow'
 import { FlowWebView, type FlowWebViewGraph } from '@pyreon/flow/webview'
 import { CodeWebView } from '@pyreon/code/webview'
 import { RichTextWebView } from '@pyreon/rich-text/webview'
+import { SyncScreen } from './SyncScreen'
+import { CrashScreen } from './CrashScreen'
 
 type Task = { id: number; title: string; done: boolean }
 type Quote = { id: number; text: string; author: string }
@@ -178,6 +181,16 @@ const failingPost = streams.endpoint('POST /boom')
 // #3979: /upload parses a multipart body and reports each part; /echo reflects a raw body.
 const uploadPost = streams.endpoint('POST /upload')
 const rawPut = streams.endpoint('PUT /echo')
+// scripts/stream-server.ts /groceries: an in-memory REST collection seeded with two rows ('1' Milk, '2' Bread).
+const Grocery = defineFeature({
+  name: 'grocery',
+  schema: { id: 'string', title: 'string', done: 'boolean' },
+  api: 'http://127.0.0.1:8791/groceries',
+})
+interface GroceryReset {
+  ok: boolean
+}
+const resetGroceries = streams.endpoint('POST /groceries-reset')
 /** A small file the device test can send without a picker — the same bytes on every platform. */
 const NOTE_URI = 'data:text/plain;base64,SGVsbG8gUHlyZW9u'
 
@@ -406,6 +419,15 @@ function TasksPage() {
             </Button>
             <Button onPress={() => navigate('/streams')} data-testid="tasks-streams">
               Streams
+            </Button>
+            <Button onPress={() => navigate('/crud')} data-testid="tasks-crud">
+              CRUD
+            </Button>
+            <Button onPress={() => navigate('/sync')} data-testid="tasks-sync">
+              Sync
+            </Button>
+            <Button onPress={() => navigate('/crash')} data-testid="tasks-crash">
+              Crash
             </Button>
             <Button onPress={() => navigate('/requests')} data-testid="tasks-requests">
               Requests
@@ -839,6 +861,50 @@ function StreamsScreen() {
         Start rows
       </Button>
       <Button onPress={() => navigate('/tasks')} data-testid="streams-back">
+        Back to tasks
+      </Button>
+    </Stack>
+  )
+}
+
+// @pyreon/feature's CRUD hooks against the loopback server's /groceries, plus refetch(). A feature mutation refreshes
+// the feature's live queries itself (as on the web); the reset is a plain endpoint mutation that invalidates nothing,
+// so the Refresh button's refetch() is what reloads after it.
+function CrudScreen() {
+  const navigate = useNavigate()
+  const list = Grocery.useList()
+  const milk = Grocery.useById(() => '1')
+  const create = Grocery.useCreate()
+  const update = Grocery.useUpdate()
+  const remove = Grocery.useDelete()
+  const reset = useMutation<GroceryReset>(resetGroceries.mutation())
+  return (
+    <Stack gap={3} padding={4} data-testid="crud-page">
+      <Text data-testid="crud-count">{`${list.data()?.length ?? 0}`}</Text>
+      <Text data-testid="crud-milk-done">{`${milk.data()?.done ?? false}`}</Text>
+      <Text data-testid="crud-writes">{`${reset.status()}/${create.status()}/${update.status()}/${remove.status()}`}</Text>
+      <Button onPress={() => reset.mutate({ json: {} })} data-testid="crud-reset">
+        Reset
+      </Button>
+      <Button onPress={() => create.mutate({ title: 'Eggs', done: false })} data-testid="crud-add">
+        Add
+      </Button>
+      <Button onPress={() => update.mutate({ id: '1', data: { done: true } })} data-testid="crud-done">
+        Milk done
+      </Button>
+      <Button onPress={() => remove.mutate('2')} data-testid="crud-delete">
+        Delete bread
+      </Button>
+      <Button
+        onPress={() => {
+          list.refetch()
+          milk.refetch()
+        }}
+        data-testid="crud-refresh"
+      >
+        Refresh
+      </Button>
+      <Button onPress={() => navigate('/tasks')} data-testid="crud-back">
         Back to tasks
       </Button>
     </Stack>
@@ -2367,6 +2433,21 @@ export function TasksApp() {
       {
         path: '/streams',
         component: StreamsScreen,
+        beforeEnter: () => useApp().store.isAuthed(),
+      },
+      {
+        path: '/crud',
+        component: CrudScreen,
+        beforeEnter: () => useApp().store.isAuthed(),
+      },
+      {
+        path: '/sync',
+        component: SyncScreen,
+        beforeEnter: () => useApp().store.isAuthed(),
+      },
+      {
+        path: '/crash',
+        component: CrashScreen,
         beforeEnter: () => useApp().store.isAuthed(),
       },
       {

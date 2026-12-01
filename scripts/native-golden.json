@@ -192,13 +192,13 @@
       "warnings": 0
     },
     "fixture:render-props-lathe-books.tsx|swift": {
-      "sha": "4e814522edb9a790a2a59ebeda61bdf58eeb65fa49d72ebcf1bbb9e6b6b35ad6",
-      "bytes": 6846,
+      "sha": "d45ca26c6ae5c922c8b985ffae11a1b592fc747bdc6d031086b6048527a7118a",
+      "bytes": 7616,
       "warnings": 0
     },
     "fixture:render-props-lathe-books.tsx|kotlin": {
-      "sha": "8e976813b9a27e528285ea5a6cebc9f2c5c281d58b1d77951c530960475fabaf",
-      "bytes": 6806,
+      "sha": "595ed6d06161f3fb03e2307c7488ac933eef7451c4c969d305333551a72a7114",
+      "bytes": 7626,
       "warnings": 0
     },
     "fixture:render-props-lathe-consumer.tsx|swift": {
@@ -382,13 +382,13 @@
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|swift": {
-      "sha": "5cb717952c9390e8c6a5136c895db63f5f3bdd3eb585127c18931a6d65287e10",
-      "bytes": 7166,
+      "sha": "168c32e43e445e7ecffe614d2597a9bb2efc191666662aeef2da9b9d5955a987",
+      "bytes": 7936,
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|kotlin": {
-      "sha": "2fc25b13863de92ab037a42fb132f10f654bd5754513b54022d2ca3d85b2b946",
-      "bytes": 7078,
+      "sha": "2b3f9ad3e8716aed7911142425befc16b95477ca147c7a4b6b5c9424c55ff1e3",
+      "bytes": 7898,
       "warnings": 0
     },
     "fixture:webview-data-bridge.tsx|swift": {
@@ -2332,13 +2332,13 @@
       "warnings": 0
     },
     "golden-fixture:feature-09.tsx|swift": {
-      "sha": "4cf26d4f0aa1f4d4a4d5cd4b26702a6685da44c841265611078cad3cc6cd3263",
-      "bytes": 4825,
+      "sha": "34b8f8681d21700b3e0ee12ae48785d56fb98e817d821a6a103fb1bfcc5bd114",
+      "bytes": 5105,
       "warnings": 0
     },
     "golden-fixture:feature-09.tsx|kotlin": {
-      "sha": "ddfa45cf778a00513fcf85a60265b7b9b5791b716d7ea86fe5e790c3249803a4",
-      "bytes": 4952,
+      "sha": "398fa912366c4aa24616ccf5fa3c03778cf143788ecf1f746047525153d2a95c",
+      "bytes": 5154,
       "warnings": 0
     },
     "golden-fixture:flow-01.tsx|swift": {
@@ -2792,13 +2792,13 @@
       "warnings": 0
     },
     "golden-fixture:flow-46.tsx|swift": {
-      "sha": "ac43642df5ffdb31c2b5699dbbbe6bba242bca17a313f4d40619117804662f0c",
-      "bytes": 161558,
+      "sha": "6d48d40b72632a0398add5701a0c196ed326506fde4894eefa4d96206f4cce09",
+      "bytes": 162493,
       "warnings": 3
     },
     "golden-fixture:flow-46.tsx|kotlin": {
-      "sha": "4e78449dfcecaf58189cc2165ee56a65b7cc775c0c2a4a81c04606a1dbad5ab7",
-      "bytes": 163127,
+      "sha": "da8c0bc5e63525a74209b8d08c49a555b37ef5864d665ee997979dc6980d195f",
+      "bytes": 164284,
       "warnings": 2
     },
     "golden-fixture:flow-47.tsx|swift": {
@@ -3067,8 +3067,8 @@
       "warnings": 0
     },
     "golden-fixture:form-plugin-bindings.tsx|kotlin": {
-      "sha": "d5e46e719f69fffc70a7c46ad7f21e986a7f034321a50d104e436fad3b0fc04a",
-      "bytes": 1094,
+      "sha": "99b25c0466ddbdace7fa6561a4e9958dba73353a7786d01305f59da38d5f625c",
+      "bytes": 1100,
       "warnings": 0
     },
     "golden-fixture:form-plugin-declines.tsx|swift": {
@@ -3167,8 +3167,8 @@
       "warnings": 0
     },
     "golden-fixture:hooks-containers-05.tsx|kotlin": {
-      "sha": "9ad319f01e01e801e690659b9356b296beb6680693e7a779b1eaf316a5a68dc5",
-      "bytes": 854,
+      "sha": "489f696c3b032acc7cec44039f763adc91206d3754abd49514832ade32ce45a4",
+      "bytes": 855,
       "warnings": 0
     },
     "golden-fixture:hooks-containers-06.tsx|swift": {
@@ -3202,63 +3202,63 @@
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-01.tsx|swift": {
-      "sha": "d6f05b64d4aa26ca2b51346feb009e6f2e9bc8c4ea21af807807dc84aa4ca159",
-      "bytes": 1811,
+      "sha": "e9e93392bda6eb01ee6104eb93362248fed06581fe44c30bfef7696ce1a09daf",
+      "bytes": 2512,
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-01.tsx|kotlin": {
-      "sha": "8965ff68e44d0e3584f726e4a13cbcf838f5a442a884a24287658735505c6448",
-      "bytes": 1736,
+      "sha": "2d1250fdaa07c29720dbe96ec706ad1534e59db4003c231c9f1fa4cc4a0f67b8",
+      "bytes": 2608,
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-02.tsx|swift": {
-      "sha": "df4b0cff566fb0eed4ee7f94fd7a4ef7c7679480406d232453eb07af359e8571",
-      "bytes": 4455,
+      "sha": "0898eed17cc60b1a089b6b05777fa6f8f4079268c4423ee709c5f13f54f398d2",
+      "bytes": 5951,
       "warnings": 8
     },
     "golden-fixture:hooks-fetch-02.tsx|kotlin": {
-      "sha": "198c351cf5a920b562021d2f9ad645b437b50bf01e922de6346100beb2cf449f",
-      "bytes": 5141,
+      "sha": "61fad1ff148cf662177a84a3789f7df817fe21645e193e7cdde4011f4d968d62",
+      "bytes": 6901,
       "warnings": 8
     },
     "golden-fixture:hooks-fetch-03.tsx|swift": {
-      "sha": "71155cb87e2013423976673766d703b4d802763e25824e029c82807e4228ac4a",
-      "bytes": 1929,
+      "sha": "214e56d68a2500272839e9fa17a686f3fab400ebea47d63c135ff3c2780a0e0c",
+      "bytes": 2792,
       "warnings": 3
     },
     "golden-fixture:hooks-fetch-03.tsx|kotlin": {
-      "sha": "dd887fe9d51f9e03a71f0b3bb69adf0a7775d5d820ea4d27d1db66369d1071cb",
-      "bytes": 1997,
+      "sha": "efe76cdd5949af58a27236ca93aa70a392dee30520c74bf29e6ddf4de741051e",
+      "bytes": 3031,
       "warnings": 3
     },
     "golden-fixture:hooks-fetch-04.tsx|swift": {
-      "sha": "f2856297ea8216ba7844f05b8583baa658be0c564979fa96826b04f4dfb1d612",
-      "bytes": 2069,
+      "sha": "57eb1f162ad54152c19c69654bde21a8cc56b356ffe4725a29d78457ccfaad4b",
+      "bytes": 2529,
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-04.tsx|kotlin": {
-      "sha": "3667a1cec0799fb411bd837c4faceebad6ec84f9f8774c421b11c718d491d786",
-      "bytes": 1814,
+      "sha": "a53acd042838086fd1da178683188d34ba49ac0bf09def096d45b2bb5b025db3",
+      "bytes": 2439,
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-05.tsx|swift": {
-      "sha": "e2898ee577dacde1748c19b6ade8ba4e31122470d2bb0ef0c00ef212ba5abc8e",
-      "bytes": 3685,
+      "sha": "101d679f16769a9ee5596941a83df7056db4e61251be707236c2fab3c8ac9608",
+      "bytes": 4087,
       "warnings": 1
     },
     "golden-fixture:hooks-fetch-05.tsx|kotlin": {
-      "sha": "0c48edfdad29a1014040ebb83a4b7c0ada4ca63b21fb34a0f2a0bbc93f9b5d15",
-      "bytes": 4006,
+      "sha": "77b00b8809d29c8714c7ab0a3148db6241478e26c133a062b45681f74fa59bea",
+      "bytes": 4414,
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|swift": {
-      "sha": "4127f977fc8309327ac625a80eb4277810c1742117b164e09b1d3a40e3597058",
-      "bytes": 12819,
+      "sha": "021211e9dc53153346a681d9d1aca585541044cb2747015baab0edb117e8037b",
+      "bytes": 13602,
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|kotlin": {
-      "sha": "6fa1d9a9a1f02a6f96f50a0079b7d8044a2b80fd1374499ac7fdbf6954c92d71",
-      "bytes": 11231,
+      "sha": "1506c8c860d114496c1a6634c1311b31617fe6e304f1f475869bb7030f714b59",
+      "bytes": 12185,
       "warnings": 0
     },
     "golden-fixture:http-02.tsx|swift": {
@@ -3272,13 +3272,13 @@
       "warnings": 0
     },
     "golden-fixture:http-03.tsx|swift": {
-      "sha": "6883279bcf6b303885025e85da4afea6189abfefe8410af33c528e4c47d212da",
-      "bytes": 406,
+      "sha": "49c81dc84a2105365183e43b97b40217dd40d7d33a2224e297bb3cf5f4ad14e9",
+      "bytes": 639,
       "warnings": 1
     },
     "golden-fixture:http-03.tsx|kotlin": {
-      "sha": "5e1223b3e85c155ace12891505c79ad7c2374649f21e8761feecb8259635af20",
-      "bytes": 537,
+      "sha": "234f4880978a98d5c61f3699e8b4b7489c7bcf9f0302c8481be641e563625a1a",
+      "bytes": 827,
       "warnings": 1
     },
     "golden-fixture:http-04.tsx|swift": {
@@ -3302,33 +3302,33 @@
       "warnings": 0
     },
     "golden-fixture:http-06.tsx|swift": {
-      "sha": "dcf63a26024f2cd65ad2c4e4f55a2ab29d05456d025bb594b3953db08bd1a468",
-      "bytes": 932,
+      "sha": "8b4682836c51abc982acf80e134c90b02012e2ee62358e0f3c62177e3f1702d3",
+      "bytes": 1079,
       "warnings": 1
     },
     "golden-fixture:http-06.tsx|kotlin": {
-      "sha": "7823964644defc496cd455042d0e9a501156fc82d9f1208ccd1dfc99700127e1",
-      "bytes": 923,
+      "sha": "4e133ee07a214fe03e5a355451c86b80ddd9e747d16392a5ac1254d53a9cc81c",
+      "bytes": 1080,
       "warnings": 1
     },
     "golden-fixture:http-07.tsx|swift": {
-      "sha": "e54fe8fe2a112d3512892a17fbbab5a539707ce3f4db2b01957d0713edf8dedd",
-      "bytes": 692,
+      "sha": "0cce66a5042b688d044955ced5019e90e83132bd2a4feb86f98eedb594896dc1",
+      "bytes": 795,
       "warnings": 0
     },
     "golden-fixture:http-07.tsx|kotlin": {
-      "sha": "61ea79e4ec11c999181cf7155a8c32472ca664974d3d570c15f6853e99376e56",
-      "bytes": 840,
+      "sha": "f3a7348db7cb3bb2929e80c2eed15c5e65ccf6b13ea01875ac3e35514b60d3d4",
+      "bytes": 949,
       "warnings": 0
     },
     "golden-fixture:http-08.tsx|swift": {
-      "sha": "c8571b37d6835cb71a062456fe0f5dc76d8b2d4044801c009caccd3fd48596a4",
-      "bytes": 531,
+      "sha": "6f68a58972d890012f29dde5c23a733f417ffc28b8552c58bedfea00b1d67d96",
+      "bytes": 782,
       "warnings": 0
     },
     "golden-fixture:http-08.tsx|kotlin": {
-      "sha": "d024805de4aea031bca204d9675848e3519b6fb472e62b1e75fc0aa0da3ed82e",
-      "bytes": 642,
+      "sha": "58cf409e382b4cf2c3c4dad7c46f97cab3b49fed8b9d8c69df0f937640502ca1",
+      "bytes": 950,
       "warnings": 0
     },
     "golden-fixture:http-09.tsx|swift": {
@@ -3362,13 +3362,13 @@
       "warnings": 0
     },
     "golden-fixture:http-12.tsx|swift": {
-      "sha": "6cc4c1e3b1606b91f559930e60162be50c20ce1cb8cb3d19d18a483777a3915f",
-      "bytes": 852,
+      "sha": "33285a47f23cc8f8f8ea46c5de7e941cb218e3205368a5a20f57b7a253d01242",
+      "bytes": 1006,
       "warnings": 1
     },
     "golden-fixture:http-12.tsx|kotlin": {
-      "sha": "3bfb89bf5694567411773242035a609fe2a3d7361a91b92e04bb596c383587e8",
-      "bytes": 843,
+      "sha": "a85617147896d21d05475037d93b65f27239c5dda963abd09cfc228cf854dee1",
+      "bytes": 995,
       "warnings": 1
     },
     "golden-fixture:http-13.tsx|swift": {
@@ -3392,13 +3392,13 @@
       "warnings": 0
     },
     "golden-fixture:http-15.tsx|swift": {
-      "sha": "9d67cda225acd8a689edc13058c5d5921d7c196b6dd0cb186bb705199874fa8f",
-      "bytes": 408,
+      "sha": "9b7b0adceefb3f6283cd6885a1e7b18543e8b8767e73682b92ccef7a544e94ac",
+      "bytes": 643,
       "warnings": 0
     },
     "golden-fixture:http-15.tsx|kotlin": {
-      "sha": "503e06fe0b03b03ce70829ac9154a46450429b70135c9783b063dc64963137b9",
-      "bytes": 545,
+      "sha": "017a7d105ed05b6185e7fb165f2847f676da60db79832e52d82de9ddef1595e3",
+      "bytes": 837,
       "warnings": 0
     },
     "golden-fixture:http-16.tsx|swift": {
@@ -3432,43 +3432,43 @@
       "warnings": 1
     },
     "golden-fixture:http-19.tsx|swift": {
-      "sha": "f2566c9d31fa03a2238a5367e48f4b4054f0cffaf736da7ae0954446bfe53467",
-      "bytes": 756,
+      "sha": "3d6e851617411b640f8274bb1c1215580a46cebd14222da0d0b952a137927a69",
+      "bytes": 908,
       "warnings": 1
     },
     "golden-fixture:http-19.tsx|kotlin": {
-      "sha": "9d7a33301a49d94cdba197ece25bb6cf1282207f1b22eb87ba6523da5e9e35bf",
-      "bytes": 740,
+      "sha": "b943a293ea5b049bbeadc12de768fc5496fc1903e1668d6249d0e78c6af83114",
+      "bytes": 892,
       "warnings": 1
     },
     "golden-fixture:http-20.tsx|swift": {
-      "sha": "03672ddbb23f27cb03ec110150750411065c00277ac453e06e981dad65274027",
-      "bytes": 756,
-      "warnings": 1
+      "sha": "5fec8834bfa3f7166153a47854d575a1aa85409b74301e61107150a963cc8f1f",
+      "bytes": 906,
+      "warnings": 0
     },
     "golden-fixture:http-20.tsx|kotlin": {
-      "sha": "ba43ba52aa40d13d77f79e3452291cb9c87b1277fc99ca3b3d309939366c7aeb",
-      "bytes": 740,
-      "warnings": 1
+      "sha": "14ef566be91c95ddada93a4bbbe6ead886dd7489e327975751d2b7dad6950054",
+      "bytes": 890,
+      "warnings": 0
     },
     "golden-fixture:http-21.tsx|swift": {
-      "sha": "d3d6a81022eb6b7def2ea261d5d48e74d6932942263e7543aab31527c6a079b0",
-      "bytes": 855,
+      "sha": "a4ce03137af11b1d90b38a3f10d2bda1b7946c39b8d6d9716f32e013b87a904d",
+      "bytes": 1005,
       "warnings": 1
     },
     "golden-fixture:http-21.tsx|kotlin": {
-      "sha": "e40160db2503a325ef79d5e9cb6cc93db2b1e12054c84d8c97a33280ba1bdf3b",
-      "bytes": 844,
+      "sha": "739fc2ea28289f68cdd25d1cbf9a839d9005ec5f40ed35839ab29f63bbad4cdc",
+      "bytes": 998,
       "warnings": 1
     },
     "golden-fixture:http-22.tsx|swift": {
-      "sha": "574789b05d83a411d78ef79c32915989adc5a3903ba7ad9bc72a548c195d20fd",
-      "bytes": 756,
+      "sha": "e3f97d6dcd0ea986df9b5e37d38f7ca480714995db7dcc0ac035bfa6afdd3991",
+      "bytes": 908,
       "warnings": 1
     },
     "golden-fixture:http-22.tsx|kotlin": {
-      "sha": "6d1166021990bce0ca5d1cdc7467259950f3d6c4d2a48887152f6f13a23675b2",
-      "bytes": 740,
+      "sha": "a11aa5d0d215a13246285d94c37a27685502fe15e331f533aa0fbf701b768c08",
+      "bytes": 892,
       "warnings": 1
     },
     "golden-fixture:http-23.tsx|swift": {
@@ -3482,23 +3482,23 @@
       "warnings": 1
     },
     "golden-fixture:http-24.tsx|swift": {
-      "sha": "772d3e1ad8c45d74464b0ebbfb3be3160e3a3a596665de1fc68339ae8e36b8f7",
-      "bytes": 796,
+      "sha": "cd3361dbbf6414fc1e648c7f1ba3b87121e8ee36a53feaf38c86601286525106",
+      "bytes": 948,
       "warnings": 0
     },
     "golden-fixture:http-24.tsx|kotlin": {
-      "sha": "8667692e5f4fa1599f8f927f5b5ca004323455e741a1e6e78fd2e74b6a5456d9",
-      "bytes": 780,
+      "sha": "efa56120eff772a6f6e45a3e78dd7196617b3a64742fed8f7d5c371cf50ea475",
+      "bytes": 932,
       "warnings": 0
     },
     "golden-fixture:http-25.tsx|swift": {
-      "sha": "3c6b543a909b18b976c6cf3742514297fb59d5b030666c7beaad6a6ef15b413e",
-      "bytes": 756,
+      "sha": "e3f52620ff2b1e93a5c489b9eba1d16f83f07ac8d0b5dcc92ab2a61928b89d08",
+      "bytes": 908,
       "warnings": 1
     },
     "golden-fixture:http-25.tsx|kotlin": {
-      "sha": "c08b51a12e3455c53d52f1efdbd202a89e81b953aa5a6ff783856239a5b9db52",
-      "bytes": 740,
+      "sha": "747816a983aac7c9dc47e970385347e4d2faf395233114f59d09abea9d208953",
+      "bytes": 892,
       "warnings": 1
     },
     "golden-fixture:http-26.tsx|swift": {
@@ -3522,53 +3522,53 @@
       "warnings": 1
     },
     "golden-fixture:http-28.tsx|swift": {
-      "sha": "3095a2b227aa4a0fb7ebd9cd09a86d5e7a78e554b8aecb26566b89f07c71701b",
-      "bytes": 856,
+      "sha": "63d3b97ec06a9905fbdb750e4251985048b0f7ed6539bca06bda87a261f9b7d4",
+      "bytes": 1008,
       "warnings": 0
     },
     "golden-fixture:http-28.tsx|kotlin": {
-      "sha": "4cd20fe1f6c2dd7d9948161a5f1972e466e7d58217fd786a5d4fe33a268e799a",
-      "bytes": 842,
+      "sha": "63f6fa9cb9b1b6dab7bb8763f425f2b01e17bde559e04a091030050b78a0c1db",
+      "bytes": 994,
       "warnings": 0
     },
     "golden-fixture:http-29.tsx|swift": {
-      "sha": "3f12cc12330f346b2dd967d12ebf35e550cfa6ffcbd00e1362aec3a9adc14c6b",
-      "bytes": 798,
+      "sha": "8995996850f2e1284ca1c24198a979b3501df0a92c9707170e73be1ae03db8ed",
+      "bytes": 950,
       "warnings": 0
     },
     "golden-fixture:http-29.tsx|kotlin": {
-      "sha": "c8a339f0b39657bff4511dd1da9db23b08c6c0338c7e7051eabf2b80ee7157e8",
-      "bytes": 792,
+      "sha": "e80613be054a4e65571c7e30b3ca9a7cf9ee277b399220e87eb0d32f32a9fa2a",
+      "bytes": 944,
       "warnings": 0
     },
     "golden-fixture:http-30.tsx|swift": {
-      "sha": "79412069547168d0278a8a98274cbfe1a87cc522ba603ec907ec738d0a8c36cf",
-      "bytes": 780,
+      "sha": "87f69841f75e1139e6ecd53bbcd6a5a46bbaaf5d23452388f0386b821359e94d",
+      "bytes": 932,
       "warnings": 0
     },
     "golden-fixture:http-30.tsx|kotlin": {
-      "sha": "c8f586052b9bb12746bc59ca518c87484e424b7697d002be02ca382960caae6f",
-      "bytes": 772,
+      "sha": "0e4ae178197353d6c91df061e624e29a81347a2d39b677229e4006095c60f777",
+      "bytes": 924,
       "warnings": 0
     },
     "golden-fixture:http-31.tsx|swift": {
-      "sha": "a1611e43eae17c2d4940e0451738a890d6a7bb3a1283b01b0fc16d917fa944d4",
-      "bytes": 757,
+      "sha": "3f86137896699347ecf095351d1a253734815528f1a32e3e4bf7137178129d69",
+      "bytes": 909,
       "warnings": 1
     },
     "golden-fixture:http-31.tsx|kotlin": {
-      "sha": "95ed480493bd165a82976aae7507dfb74f77cae7884bc5b36d3c57d46f512a61",
-      "bytes": 741,
+      "sha": "d9829a7f6df64d2962d8bee19ceec61c7f354f8954e55af224abfff344d89ac5",
+      "bytes": 893,
       "warnings": 1
     },
     "golden-fixture:http-32.tsx|swift": {
-      "sha": "d7aae5844fdeaa7013277d944336b7f8e8df9ef16d4553ac1550d7b3dac11993",
-      "bytes": 757,
+      "sha": "ac3c6bbb1852e2726c3dba36283f4514ddec02d9ddea3e064002e25c821f52d8",
+      "bytes": 909,
       "warnings": 1
     },
     "golden-fixture:http-32.tsx|kotlin": {
-      "sha": "4384c85bf9ff1924859c7011479ece34920f40f6371d53ffae725c147aefe385",
-      "bytes": 741,
+      "sha": "9301bd7439ceaca612b63906ae014c342705b796b4036150ae64c3dfe8cd06aa",
+      "bytes": 893,
       "warnings": 1
     },
     "golden-fixture:http-33.tsx|swift": {
@@ -3582,43 +3582,43 @@
       "warnings": 1
     },
     "golden-fixture:http-34.tsx|swift": {
-      "sha": "eefa33530bb3038396c7dc0929efd6fdebf86093703d23a6a702d588930829fc",
-      "bytes": 756,
+      "sha": "a6b2ca64b2e0e919d368101b11fd14d2e5f830f80828b806cdd9b7199e32de97",
+      "bytes": 908,
       "warnings": 1
     },
     "golden-fixture:http-34.tsx|kotlin": {
-      "sha": "1e40c6ff6aeb33a55666e49fdc2da3e3e1eb3c32544c1682707a1fc52e5dea79",
-      "bytes": 740,
+      "sha": "4bb0400bafe08595516bf04f039534403cd04024dd08534bbf53a9a438b0be3d",
+      "bytes": 892,
       "warnings": 1
     },
     "golden-fixture:http-35.tsx|swift": {
-      "sha": "c661dfff5f792126dea5e9be2d488fea56ee50dadee8e4966cf8ec23a66eedd4",
-      "bytes": 756,
+      "sha": "bf6e84063f02de8afb969ad9116d98ca5f08bd4743b6ac91b864b578ef1357f2",
+      "bytes": 908,
       "warnings": 1
     },
     "golden-fixture:http-35.tsx|kotlin": {
-      "sha": "5a31c64948bf0b8a7076378e21793638e510bc87dd5aaa16966e55fe21ba667a",
-      "bytes": 740,
+      "sha": "d42513d0b6e2c60653ae4f0aa4ae12a6efb5c632f0ac382229ed1dfaac96b2ab",
+      "bytes": 892,
       "warnings": 1
     },
     "golden-fixture:http-36.tsx|swift": {
-      "sha": "82b95362a7a5055a1390f3650802a1fc11bd978ee5bee62b1eb762ccb787ac44",
-      "bytes": 756,
+      "sha": "63834fa55187a48bdc4cbe6a864ae9e0485ccf1983995112ed2265acf9bd1b4e",
+      "bytes": 908,
       "warnings": 1
     },
     "golden-fixture:http-36.tsx|kotlin": {
-      "sha": "59bbbbf7452728badc1a7ef72ae728ade4fa7c3414dd45ec888cfeb0399ec22b",
-      "bytes": 740,
+      "sha": "b1b9929f1efb7d7ab8c59959e8fd5eab9fb7783b3dd7f68a2f52675be1f106e7",
+      "bytes": 892,
       "warnings": 1
     },
     "golden-fixture:http-37.tsx|swift": {
-      "sha": "6f6ca530c3051b27aa2577019b74525834cea12b97ee6ae2b5201f7eaad41896",
-      "bytes": 789,
+      "sha": "98a2ee322d3033e7cd128a2f5439b6a72d9415422719d8a1f59270cc181ff0fe",
+      "bytes": 941,
       "warnings": 0
     },
     "golden-fixture:http-37.tsx|kotlin": {
-      "sha": "00c9f6dfa39b9ad9cdd0eaf8e6b33072cd11f6042922ab22c2727155265a1127",
-      "bytes": 783,
+      "sha": "651329c2d42347a1a563cc476df84643eb65da7810c45115fa505581ac8bb3b4",
+      "bytes": 935,
       "warnings": 0
     },
     "golden-fixture:http-38.tsx|swift": {
@@ -3722,24 +3722,24 @@
       "warnings": 1
     },
     "golden-fixture:http-48.tsx|swift": {
-      "sha": "2f597a926ff72e970ef97da2c25745e59451b2e42f5006d005955e261b2eb7c9",
-      "bytes": 431,
+      "sha": "eb55b37b3aa59e185ece35d8574cd952a7a09f61e086f020eb5efb7abd95c1eb",
+      "bytes": 670,
       "warnings": 1
     },
     "golden-fixture:http-48.tsx|kotlin": {
-      "sha": "159e10e65a9269eb55f3de831ac612123f8464e7455b5ba964fe5211e0f86a01",
-      "bytes": 532,
+      "sha": "2b9947f58b0db8e4c5e4d108d463614fe5bca3ff52d5104570474bb8b6986e5c",
+      "bytes": 828,
       "warnings": 1
     },
     "golden-fixture:http-49.tsx|swift": {
-      "sha": "9a81f238bf956e1d524963c3559ca2cd6f50004f34f7733e980507999ec7a326",
-      "bytes": 757,
-      "warnings": 1
+      "sha": "36ad1efce4105aafc1241f65b5ed70ceb533f4091d8e4ce554b10f08765a5aa0",
+      "bytes": 908,
+      "warnings": 0
     },
     "golden-fixture:http-49.tsx|kotlin": {
-      "sha": "3e3ee261c11a914a7130780264c12ad288192a4cdf590e1b33fc4a2239db4e9a",
-      "bytes": 741,
-      "warnings": 1
+      "sha": "38f202da49039ae033cc4086858c9357df80867dd8e8276e76d184e8fdc358a8",
+      "bytes": 892,
+      "warnings": 0
     },
     "golden-fixture:http-50.tsx|swift": {
       "sha": "a171f76f6b34ebf2227fd3c992b6257ae942a55d975c822d1c62f056997771a8",
@@ -3752,13 +3752,13 @@
       "warnings": 1
     },
     "golden-fixture:http-middleware-01.tsx|swift": {
-      "sha": "0a1b2040c24582ac9366d28b57a53ba2546de3dae5308f60db188337c47d13d3",
-      "bytes": 2098,
+      "sha": "141f77a04fbb427272f8d0735d499620fab94c2fca6bba47e5f078e82000fe5c",
+      "bytes": 2416,
       "warnings": 0
     },
     "golden-fixture:http-middleware-01.tsx|kotlin": {
-      "sha": "63a56d96bf11da2d9ebfa7aeec9cd8c9bbef76e3532bada32c420b1019a8b600",
-      "bytes": 2297,
+      "sha": "d804509c1ed6f0a27c42f65b8bd7040e82bb4e44ac503f2e4bef72e6f879cb22",
+      "bytes": 2607,
       "warnings": 0
     },
     "golden-fixture:http-middleware-02.tsx|swift": {
@@ -4282,33 +4282,33 @@
       "warnings": 0
     },
     "golden-fixture:query-01.tsx|swift": {
-      "sha": "f202c190ff9ba532bbc1b8a1ff032b461efb29fb2bcf42bf5e76c264add69922",
-      "bytes": 5809,
+      "sha": "4944690a53baf5a3722c53eeb930e746f50f3716370c3ec26197283c76dd75f4",
+      "bytes": 6227,
       "warnings": 0
     },
     "golden-fixture:query-01.tsx|kotlin": {
-      "sha": "0f340a09252f81628c904b27b4cbe9df9dcd34c4de7e0fde71c4eda1c4dac24b",
-      "bytes": 5821,
+      "sha": "486bd17ed559fcafd1f74008b6af643885d1363e0539406c8e4bdd14205c97d2",
+      "bytes": 6264,
       "warnings": 0
     },
     "golden-fixture:query-02.tsx|swift": {
-      "sha": "4e814522edb9a790a2a59ebeda61bdf58eeb65fa49d72ebcf1bbb9e6b6b35ad6",
-      "bytes": 6846,
+      "sha": "d45ca26c6ae5c922c8b985ffae11a1b592fc747bdc6d031086b6048527a7118a",
+      "bytes": 7616,
       "warnings": 0
     },
     "golden-fixture:query-02.tsx|kotlin": {
-      "sha": "8e976813b9a27e528285ea5a6cebc9f2c5c281d58b1d77951c530960475fabaf",
-      "bytes": 6806,
+      "sha": "595ed6d06161f3fb03e2307c7488ac933eef7451c4c969d305333551a72a7114",
+      "bytes": 7626,
       "warnings": 0
     },
     "golden-fixture:query-03.tsx|swift": {
-      "sha": "aa9c532102b2d9c5c4c3f9d8dcc941cae4eabeb502618c7a3941e7ce5a9ed621",
-      "bytes": 1316,
+      "sha": "1bf014eac4bbd8acba39ce3c95ab7e3cafc586abc11e469c018ab167ffe553d8",
+      "bytes": 1468,
       "warnings": 0
     },
     "golden-fixture:query-03.tsx|kotlin": {
-      "sha": "4cc319d9bdb7d6afcc6283d39d0a5f7c131013dc78b7680588a9903ea2c9726f",
-      "bytes": 1375,
+      "sha": "7bd36ee597a0a59f18d12f73af6c354aceec14b39578a32ec28b31562ccacf36",
+      "bytes": 1527,
       "warnings": 0
     },
     "golden-fixture:query-04.tsx|swift": {
@@ -4332,13 +4332,13 @@
       "warnings": 0
     },
     "golden-fixture:query-06.tsx|swift": {
-      "sha": "c33377fc8910a8a05ea571b86ed8ccaed6433c805f6118ea899b7d92699068c3",
-      "bytes": 4075,
+      "sha": "61990d83fe17950829a2134e922431119ef911d51294e90dfc06396b0881ab23",
+      "bytes": 4429,
       "warnings": 0
     },
     "golden-fixture:query-06.tsx|kotlin": {
-      "sha": "ba321d026f2b709dc8058a2c88d16ebbffb7a216997dde3ab47c626fe3f45369",
-      "bytes": 3950,
+      "sha": "e5a427917c9ae0639e93d959652c7c633aec9aa1d106691ff53d9d7a79d640a0",
+      "bytes": 4329,
       "warnings": 0
     },
     "golden-fixture:query-07.tsx|swift": {
@@ -4347,27 +4347,27 @@
       "warnings": 1
     },
     "golden-fixture:query-07.tsx|kotlin": {
-      "sha": "d8c396fd6d0f230c61331aa606bd5973f70437134305e6687ab20a510d288114",
-      "bytes": 598,
+      "sha": "f09506369d0da9c482b7d0ee783c519f48f229453c2fb30977eb31f1032a94ef",
+      "bytes": 649,
       "warnings": 1
     },
     "golden-fixture:query-08.tsx|swift": {
-      "sha": "2f5a9fd1cca1eacad1e0a3f410e18fea74778f98d141a01f00f51c9b0587174e",
-      "bytes": 409,
+      "sha": "62fce44b5f4b6fc5312badfdd0343ccfb0d5b1337053c4cdb717a0950532e089",
+      "bytes": 642,
       "warnings": 1
     },
     "golden-fixture:query-08.tsx|kotlin": {
-      "sha": "fa04d1ac131d0aa2ac88816483dbb98542025ba6db43c9a153f15781ed22c8cd",
-      "bytes": 553,
+      "sha": "32c98941b535c7ac4d7416bcdc514bca757361468fb8e809b8a4c77585bba79d",
+      "bytes": 843,
       "warnings": 1
     },
     "golden-fixture:query-09.tsx|swift": {
-      "sha": "0b5a479754c1dde9e591e3dbd3f1283a2b4f046cdb332fd94b8851b0fe499217",
+      "sha": "31b7dc5c1549c7d771e07bfd61a23a6780016bb64e71086ee09ab7688fdc2261",
       "bytes": 752,
       "warnings": 3
     },
     "golden-fixture:query-09.tsx|kotlin": {
-      "sha": "1de81d7b0dee7f63caff041d7326f3a71326205a58df8ac6b5314733373814aa",
+      "sha": "b40c664b1b8b64526bb8b5c91651baf3a7bd749eb27dd05e2ae2be8aae7788c9",
       "bytes": 870,
       "warnings": 3
     },
@@ -4462,13 +4462,13 @@
       "warnings": 0
     },
     "golden-fixture:query-19.tsx|swift": {
-      "sha": "ac18e0acaeb74ba194bd70b9a6834d336dac1bf6d2e59082373f1aa0c827863d",
-      "bytes": 576,
+      "sha": "207dab9d48a36105bca32a1eb49cdd8b1cf33271fe5cc2559ec77793c7aa6d0b",
+      "bytes": 673,
       "warnings": 0
     },
     "golden-fixture:query-19.tsx|kotlin": {
-      "sha": "3d3536eb829d24c625cd446bde336046712f6d17592d72d8068f26931d5fa514",
-      "bytes": 781,
+      "sha": "cdb7c8375cc53b85a1ac6de724be17ef66af44f5792af0fc5c53dd4234b1c3cf",
+      "bytes": 884,
       "warnings": 0
     },
     "golden-fixture:query-20.tsx|swift": {
@@ -4722,13 +4722,13 @@
       "warnings": 0
     },
     "golden-fixture:query-45.tsx|swift": {
-      "sha": "67368243fd2d5b77e37fa020dd1e7cf1ea8b9bf5ac5db43bbe68f0ca80bacbbd",
-      "bytes": 7469,
+      "sha": "fba3605826c3609ac2d1dd357ab35500f8d243a2ef7c82e796fa52b93158fbf7",
+      "bytes": 8239,
       "warnings": 0
     },
     "golden-fixture:query-45.tsx|kotlin": {
-      "sha": "a746dd27b0f13608fd84c2e79686bfb43d485ee2cca1e2b038cc656e481111a6",
-      "bytes": 7307,
+      "sha": "bbc8714463cfd0f6d6277de7a016b4df337944faec2774961bf50e29442f56b0",
+      "bytes": 8127,
       "warnings": 0
     },
     "golden-fixture:query-46.tsx|swift": {
@@ -4757,8 +4757,8 @@
       "warnings": 1
     },
     "golden-fixture:query-48.tsx|kotlin": {
-      "sha": "90921258f15472ece6d582a576e51d5098b187079d98cba4841ee16fba950e65",
-      "bytes": 587,
+      "sha": "6f680e3a13550cbf82485175c2de3883203a167fb9f88f614684d75c8d13755e",
+      "bytes": 638,
       "warnings": 1
     },
     "golden-fixture:query-49.tsx|swift": {
@@ -4862,63 +4862,63 @@
       "warnings": 2
     },
     "golden-fixture:query-59.tsx|swift": {
-      "sha": "10f0d0d8bf40e3e9f54e3d4835067c77298ad6f6e5b0cb350c16bcf98188e023",
-      "bytes": 411,
+      "sha": "5496d98d89ca66afbc1c513f41a1148e6daba179555d31a7b4c591c07559298b",
+      "bytes": 644,
       "warnings": 1
     },
     "golden-fixture:query-59.tsx|kotlin": {
-      "sha": "40ac349baf7919591118b81ac86f6d14aa5f3140d63a58b951c0201a50e7acd9",
-      "bytes": 555,
+      "sha": "6ae9cfdd2fcf130d00e5015e7653e2ed0af6b39a1d54b6471be27e51b6c7dec5",
+      "bytes": 845,
       "warnings": 1
     },
     "golden-fixture:query-60.tsx|swift": {
-      "sha": "e7aa426422e7f24ee764e28cbd4a5136d7f9493f6df3b0e6c1253ca01ac72508",
-      "bytes": 411,
+      "sha": "4977736905e86e07e2a3984ce00e2960f8129ff2fbb15ca1214f149e003490d1",
+      "bytes": 644,
       "warnings": 1
     },
     "golden-fixture:query-60.tsx|kotlin": {
-      "sha": "c2aaea6a2172251efbc4da36f7fcc7029c3053cf72f5939c829a7b42e3736a29",
-      "bytes": 555,
+      "sha": "c9e318cd1196a687647811ee18b747e6b42efc3a104e14daf1f3c1463afb5507",
+      "bytes": 845,
       "warnings": 1
     },
     "golden-fixture:query-61.tsx|swift": {
-      "sha": "3dffa99656ec71a4a08f9fac3ac5b265738db277e74d53f665c6c587528cfce3",
-      "bytes": 713,
+      "sha": "363d0b2383b9f1c63231743ea1dbcf2d011edf54c30d43913714bfcc81180d42",
+      "bytes": 810,
       "warnings": 0
     },
     "golden-fixture:query-61.tsx|kotlin": {
-      "sha": "3090b64d1aad2c855cffe3658bc4435ba5b77a63cca516f00fda2ae9c0f44ed2",
-      "bytes": 911,
+      "sha": "b0e765addf7b651f5688791cecbedda8f62cebce11e444a00d96bfc7cda09836",
+      "bytes": 1014,
       "warnings": 0
     },
     "golden-fixture:query-62.tsx|swift": {
-      "sha": "488453b28b3633c53671a42bd113c025b11b1f1b7f849ba0cbe5f9873b425144",
-      "bytes": 411,
+      "sha": "632656b1711130683885569f1d16e63e489d5ca0a69b8a1a250bcb37ed180f98",
+      "bytes": 644,
       "warnings": 1
     },
     "golden-fixture:query-62.tsx|kotlin": {
-      "sha": "b1a4b44e233b047423599dda56eab595c3ae1c083f7002a0df52ddafe757836d",
-      "bytes": 555,
+      "sha": "6433f62ec53707ebd77306ce5bb4fefe1795f3e2ff627c9e2c516199e445c2dc",
+      "bytes": 845,
       "warnings": 1
     },
     "golden-fixture:query-63.tsx|swift": {
-      "sha": "022f5a987a111e2b9cf9de199a511f39ffe0e996501d9906d759f06efdf25377",
-      "bytes": 411,
+      "sha": "e5d505a2c3f6631a1a7762bb9d23ca77af05c81e9bd4989b295894c2729d403e",
+      "bytes": 644,
       "warnings": 1
     },
     "golden-fixture:query-63.tsx|kotlin": {
-      "sha": "c321994e8fb18bcf953f2e55d307d387e9c32231895686b3090bf2e63649f6c7",
-      "bytes": 555,
+      "sha": "b5847cd3a71fc88ce5610242c2ec08ab77c20d17e209948f2d590ef944b268e7",
+      "bytes": 845,
       "warnings": 1
     },
     "golden-fixture:query-64.tsx|swift": {
-      "sha": "055d0f8763a4eadaf8bd5071bdecccf82d40ecc2ac3901c1a2c613df2d989454",
-      "bytes": 548,
+      "sha": "48b5c3bdc26c3dd3892b7e14cb17964d25445c5185c97bf784649e16c31dbec4",
+      "bytes": 645,
       "warnings": 1
     },
     "golden-fixture:query-64.tsx|kotlin": {
-      "sha": "4eb288ad6ecbbba2a1328d2b04b07b593ec48177203628bd5e0725e73dcfdea5",
-      "bytes": 743,
+      "sha": "fb81af82b2596fcf7419b6bb58d3a0af44ebece7d43b6865c9b16ad2fc40998b",
+      "bytes": 846,
       "warnings": 1
     },
     "golden-fixture:query-65.tsx|swift": {
@@ -4947,8 +4947,8 @@
       "warnings": 1
     },
     "golden-fixture:query-67.tsx|kotlin": {
-      "sha": "00cf3c1929ad5a05295c051aa73dac097e4d02cb8c1b2b50734082a96d901992",
-      "bytes": 587,
+      "sha": "c47797bb24e6a59ecbe98a9ea54778af180c7f9c04880214ec3206a8040646a3",
+      "bytes": 638,
       "warnings": 1
     },
     "golden-fixture:query-68.tsx|swift": {
@@ -5072,23 +5072,23 @@
       "warnings": 1
     },
     "golden-fixture:query-80.tsx|swift": {
-      "sha": "0d8dc4a4b070ff1c988c4f52e1a3379245bf05a671bdd834ee1cd444a8098890",
-      "bytes": 5815,
+      "sha": "8ab138bcc4e0256ed6b687cd1c658ec406a670b92659c26eec26bd33c93d178d",
+      "bytes": 6233,
       "warnings": 0
     },
     "golden-fixture:query-80.tsx|kotlin": {
-      "sha": "d1cca1db60a3f32f9c4d3292696b6e073a51e89f6a34c00c28f2ba8fd256f701",
-      "bytes": 5839,
+      "sha": "30df00fb298321fff4e79becf140bc9946ed72568eb67e188f2f7a96ee828126",
+      "bytes": 6282,
       "warnings": 0
     },
     "golden-fixture:query-81.tsx|swift": {
-      "sha": "04054f265366b502f564ac96639548e5e3a3bb800a214bc878f0de917061a559",
-      "bytes": 5797,
+      "sha": "68221a9b82a8f70754d2db33f9564ebbdcd000e77f0f90de1d312433b67cd8b8",
+      "bytes": 6215,
       "warnings": 2
     },
     "golden-fixture:query-81.tsx|kotlin": {
-      "sha": "23a5e822bc389ea6c0e1b643bc5ad86d7d6f1403b8c00ba0e21a50be13368304",
-      "bytes": 5813,
+      "sha": "e2f71d15e18a4739d8a57281d1a1dc5be235af3097acc2af41b02a41ca874bbe",
+      "bytes": 6256,
       "warnings": 2
     },
     "golden-fixture:query-82.tsx|swift": {
@@ -7302,13 +7302,13 @@
       "warnings": 1
     },
     "golden-fixture:validate-66.tsx|swift": {
-      "sha": "9c11194974f5a1f4ef56981fd48c08a4a11d72e759a34de6280002a84549d57e",
-      "bytes": 8058,
+      "sha": "09744fe5e296cb84c2597c641f3fe0c67a590d815ea1d1fc8d686f8276e148ac",
+      "bytes": 8794,
       "warnings": 0
     },
     "golden-fixture:validate-66.tsx|kotlin": {
-      "sha": "5b331d532f6bd7b7cc728c9343825cc97b719007caad76b6805fbbe3d389b227",
-      "bytes": 8325,
+      "sha": "74c3d0b3f221be18bca6a875c69603bfab1bdbc83308f9ad21e74f1e6da566b2",
+      "bytes": 9111,
       "warnings": 0
     },
     "golden-fixture:validate-67.tsx|swift": {
@@ -7392,13 +7392,13 @@
       "warnings": 7
     },
     "golden-fixture:validate-75.tsx|swift": {
-      "sha": "821e7230901a6cd0291ef44d2adf6a353572e9c1faf74b487f7dba09cc584047",
-      "bytes": 4117,
+      "sha": "d1d042510c7cb40af77fe23ee9764a2b7de29a7564e3c402ed2c0e8c957fb77f",
+      "bytes": 4885,
       "warnings": 0
     },
     "golden-fixture:validate-75.tsx|kotlin": {
-      "sha": "ed150fafac0a59d2d4df903efe3a2f3ebb0eb3a61ac68767203e0f94705a4301",
-      "bytes": 4291,
+      "sha": "eb3b6ae983c76a1b57123fab6542dd0b2ac2996e1322cf4899f0c103226402d5",
+      "bytes": 5109,
       "warnings": 0
     },
     "golden-fixture:validate-76.tsx|swift": {
@@ -7422,13 +7422,13 @@
       "warnings": 2
     },
     "golden-fixture:validate-78.tsx|swift": {
-      "sha": "edf88751aa8279b32ecd51d03f26562bb7b213daefc250891cd9ea58112a5fa4",
-      "bytes": 2302,
+      "sha": "03c2458ee34801b4b2fc5f0f20b74ad57965e068fb7b257d1e02849ae8515af0",
+      "bytes": 2686,
       "warnings": 0
     },
     "golden-fixture:validate-78.tsx|kotlin": {
-      "sha": "547513e9f20f0d28efb1c33dad49b4c7b479a22804bb39b031a4651a46d03b19",
-      "bytes": 2410,
+      "sha": "f19a59916a83a6ec0f30841036245787355ddf9424e3b4c23a34bf43fd5c0d5b",
+      "bytes": 2819,
       "warnings": 0
     },
     "golden-fixture:validate-79.tsx|swift": {
@@ -7491,6 +7491,16 @@
       "bytes": 7321,
       "warnings": 0
     },
+    "example:native-router-demo/AdaptivePage.tsx|swift": {
+      "sha": "b83c4021aa40dcf7cddfb9841f2015793a3ce9d239e7b0b338d01246d1b5f7ff",
+      "bytes": 1572,
+      "warnings": 0
+    },
+    "example:native-router-demo/AdaptivePage.tsx|kotlin": {
+      "sha": "5f456a1c52e73c656b8b5890f7ced90c60ac2ef09792f442910be4a462590abb",
+      "bytes": 1345,
+      "warnings": 0
+    },
     "example:native-router-demo/BackgroundPage.tsx|swift": {
       "sha": "e939726f8b13c0aacf08fafba1ce9946b118b854d268a056bf9d7f6203559314",
       "bytes": 1726,
@@ -7499,6 +7509,76 @@
     "example:native-router-demo/BackgroundPage.tsx|kotlin": {
       "sha": "e01c4f2a19de111ca1eb14e0d10f4c419e1b4a532597d0f081575c5772f0fc8c",
       "bytes": 1663,
+      "warnings": 0
+    },
+    "example:native-router-demo/FieldArrayPage.tsx|swift": {
+      "sha": "755490ddbd830821bd2803c45b3c0f436a3298c485c5246235e403e4ea99a021",
+      "bytes": 1259,
+      "warnings": 0
+    },
+    "example:native-router-demo/FieldArrayPage.tsx|kotlin": {
+      "sha": "54df89c25a4d05f8442446db1be3c39ba64b14beec983aa51e5f0365d96fb3a8",
+      "bytes": 1174,
+      "warnings": 0
+    },
+    "example:native-router-demo/FormStatePage.tsx|swift": {
+      "sha": "7abeb2cec36827f0ee8491eed8b3da3dd5fa59c2fb58d487714e5daf114ba925",
+      "bytes": 1480,
+      "warnings": 0
+    },
+    "example:native-router-demo/FormStatePage.tsx|kotlin": {
+      "sha": "eea9952fcb860bd6103a3fcc0dbad4528153cb84734f43445598bdfe7b04532b",
+      "bytes": 1480,
+      "warnings": 0
+    },
+    "example:native-router-demo/GesturesPage.tsx|swift": {
+      "sha": "41ccda63caf5ecfbca2d34b519d1f1612f2a62cfec1b28ebd50142d214e411b0",
+      "bytes": 3263,
+      "warnings": 0
+    },
+    "example:native-router-demo/GesturesPage.tsx|kotlin": {
+      "sha": "a9221c564f6dd7222e4f624724f13372c1b417ba5f085e06dc681e23ea8c8927",
+      "bytes": 3139,
+      "warnings": 0
+    },
+    "example:native-router-demo/HttpMiddlewarePage.tsx|swift": {
+      "sha": "6c327f2c849d1d36b6a919c6669d4de19c34751151df0c59175b5795743dea2e",
+      "bytes": 1642,
+      "warnings": 0
+    },
+    "example:native-router-demo/HttpMiddlewarePage.tsx|kotlin": {
+      "sha": "48934df6c0bce77597a7f93073db98abb63f3e5ca1ba3404378f5c983bc012b5",
+      "bytes": 1744,
+      "warnings": 0
+    },
+    "example:native-router-demo/MapPage.tsx|swift": {
+      "sha": "3c4ced6586150538fcefacaaacb08ba9f74af310d0d14bbb7a7b09ed0f47648d",
+      "bytes": 1438,
+      "warnings": 0
+    },
+    "example:native-router-demo/MapPage.tsx|kotlin": {
+      "sha": "e7b1bc5f2cca49ee7f60a01e3fe3634990638dfab32af39e500714d10af8b563",
+      "bytes": 1339,
+      "warnings": 1
+    },
+    "example:native-router-demo/NetErrorsPage.tsx|swift": {
+      "sha": "6e02bb7b9a2accadaafe320483e2b01da64c9226429f6f840965279ff94e1818",
+      "bytes": 2011,
+      "warnings": 0
+    },
+    "example:native-router-demo/NetErrorsPage.tsx|kotlin": {
+      "sha": "e5f349030f29e0cde685cac5358522ad8c3dca53e3a86425969626a8ffc0a827",
+      "bytes": 2166,
+      "warnings": 0
+    },
+    "example:native-router-demo/OfflinePage.tsx|swift": {
+      "sha": "b9c2a26c9979af19acb31eb59edf2ee5b410084e10084cee16179a9742e5be4a",
+      "bytes": 2251,
+      "warnings": 0
+    },
+    "example:native-router-demo/OfflinePage.tsx|kotlin": {
+      "sha": "33ca850f66b4dcecd4d9c71e597799ebbcab49053160af68fd116507e68281ca",
+      "bytes": 2063,
       "warnings": 0
     },
     "example:native-router-demo/PaymentsPage.tsx|swift": {
@@ -7511,6 +7591,16 @@
       "bytes": 1483,
       "warnings": 1
     },
+    "example:native-router-demo/QueryPage.tsx|swift": {
+      "sha": "89e79db124a2d09de17889edbe467188bc919b92e0a2892f52d402fc7cb2d53c",
+      "bytes": 1936,
+      "warnings": 0
+    },
+    "example:native-router-demo/QueryPage.tsx|kotlin": {
+      "sha": "8e9125374c15e7e78a24dc895c7a92b3b0b5bd8e250a25833d0857d05f106acc",
+      "bytes": 1758,
+      "warnings": 0
+    },
     "example:native-router-demo/ReorderPage.tsx|swift": {
       "sha": "b0c4f6f544b871ddd0666479ebe4017184f9c16c51c2c70e5b5eea39021f3489",
       "bytes": 2406,
@@ -7522,14 +7612,24 @@
       "warnings": 0
     },
     "example:native-router-demo/RouterApp.tsx|swift": {
-      "sha": "cd44d35da85781e46650bdb03d87aa6c52f68f3e0bf1ec546461bf2827ef87e2",
-      "bytes": 45248,
+      "sha": "966eac1d39f6f77feb75240271ab31c6a9b4024d915b1a84299e2adc4d9984e5",
+      "bytes": 44538,
       "warnings": 1
     },
     "example:native-router-demo/RouterApp.tsx|kotlin": {
-      "sha": "5863a4d2efc1fc93510d141b9e21f596ef1fa4aedd68f8fbb78c31ba836a5d8b",
-      "bytes": 38013,
+      "sha": "fdd61ced44cee0b493f9fbf06eaa4f0e961b3c202bbc5a2fb1d534db50d75bd3",
+      "bytes": 37336,
       "warnings": 1
+    },
+    "example:native-router-demo/SpringPage.tsx|swift": {
+      "sha": "e3524b2c05ed453ae784ec1c860afad8d25d7ca28fb0bfc51a4ca3a4c93e9331",
+      "bytes": 1114,
+      "warnings": 0
+    },
+    "example:native-router-demo/SpringPage.tsx|kotlin": {
+      "sha": "b464748f19020bb2c44136fd0f8895c3299098d3c19ed5fc806eae41a5813af1",
+      "bytes": 1252,
+      "warnings": 0
     },
     "example:native-router-demo/TabWebHome.tsx|swift": {
       "sha": "7bbe2705c63132c9ff5b76d412396792b3a00e0e67aea2234e96e1d9b81ffb9b",
@@ -7551,14 +7651,34 @@
       "bytes": 4735,
       "warnings": 0
     },
+    "example:native-tasks/CrashScreen.tsx|swift": {
+      "sha": "bc614953ba1eebd5c3949ba0ec5edfd1dfd7c610c38a7b04e2ba854a674de9fb",
+      "bytes": 988,
+      "warnings": 0
+    },
+    "example:native-tasks/CrashScreen.tsx|kotlin": {
+      "sha": "925188e01220576954b3a46378090cc24a67f4398ac69fc052abbb2567156150",
+      "bytes": 878,
+      "warnings": 0
+    },
+    "example:native-tasks/SyncScreen.tsx|swift": {
+      "sha": "e4d4ee57a24594712b81fae2e41adeb99f19525fd4f7709062b43f6c515ff8a6",
+      "bytes": 1476,
+      "warnings": 0
+    },
+    "example:native-tasks/SyncScreen.tsx|kotlin": {
+      "sha": "52c90b5f3ec1a3ed05255e401a8fb30fbf4a798478202bb83624ea6eb36cd090",
+      "bytes": 1192,
+      "warnings": 0
+    },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "4966e87588f94691187087140aa45d88a5deba90325d3817296e6cc670631b37",
-      "bytes": 182787,
+      "sha": "06a7ff8cc2d317323499d1fc83731a4e3cff8137c706f47c7e886b412b73f922",
+      "bytes": 192609,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
-      "sha": "e968f36ab525a26a7c99c88418ed4bc3e176562cbe8af88801b52d528cf39136",
-      "bytes": 184481,
+      "sha": "ff7a94c2a1ea27501890e4b83aaf653211e434e904ded33a6565e87e06873753",
+      "bytes": 194327,
       "warnings": 2
     },
     "example:native-todomvc/TodoApp.tsx|swift": {
@@ -7742,13 +7862,13 @@
       "warnings": 0
     },
     "registry:@pyreon/query|swift": {
-      "sha": "5564f16600eab0db7b2c59801713ed8c3e2be562a0827dca08f1f08a07ba71c4",
-      "bytes": 1155,
+      "sha": "d49e56988dc675a632f9a2f7ce32ca1fc453a9e7e322c6e892f9f461da1142dc",
+      "bytes": 1354,
       "warnings": 0
     },
     "registry:@pyreon/query|kotlin": {
-      "sha": "fd8093b0ca7764e9e253db8dc55e8ac9e4e8918418d972306a2fe2aa8785fdb3",
-      "bytes": 1418,
+      "sha": "328a4c00777a90a12ee51feb0cb7b9e97f364b6b59414266ed2dbccc0be83e48",
+      "bytes": 1673,
       "warnings": 0
     },
     "registry:@pyreon/form|swift": {
@@ -7782,13 +7902,13 @@
       "warnings": 0
     },
     "registry:@pyreon/hooks|swift": {
-      "sha": "d16819694e547503a4896297b666d14a8685164bd131aa64c192147e89577b1e",
-      "bytes": 492,
+      "sha": "630c823b5fd8421438ec5ce4f31d6b2e71c2b9be3b3b12499042d2ad59214b17",
+      "bytes": 747,
       "warnings": 0
     },
     "registry:@pyreon/hooks|kotlin": {
-      "sha": "eeae58fa303e16e01eedccea6585a137359212920f746dddeba754a797a94a93",
-      "bytes": 590,
+      "sha": "baa2022a049d22397240641127f9efb4fd5197f0e3205742f5c78e69760c746d",
+      "bytes": 902,
       "warnings": 0
     },
     "registry:@pyreon/auth|swift": {
@@ -7862,13 +7982,13 @@
       "warnings": 0
     },
     "registry:@pyreon/http|swift": {
-      "sha": "2de2443edaff72dffc9be2162baab46a97a16c0e9b4cfca4ff406d965b83f15c",
-      "bytes": 3448,
+      "sha": "d18d2a31c50a5acf0901202bbb4bc632c6ae7058b731e95bcdd686e2bebec604",
+      "bytes": 3913,
       "warnings": 0
     },
     "registry:@pyreon/http|kotlin": {
-      "sha": "27fb10599ef03178258ddd1f3dc976b10f652a2c187b4b4cbf8c336d430b9a2e",
-      "bytes": 4138,
+      "sha": "c9858c6b9444d7f3684e8ba96810164e38dec3e8943df748e796eca14040d02d",
+      "bytes": 4634,
       "warnings": 0
     },
     "registry:@pyreon/validation|swift": {
@@ -7892,13 +8012,13 @@
       "warnings": 0
     },
     "registry:@pyreon/feature|swift": {
-      "sha": "6584fe158ac9bf87f1b06eb87302c75d11cc79e21b1a77374e1c9d6c4b1cf23d",
-      "bytes": 3877,
+      "sha": "8907d7b29a6da532a503d0baedea3c1dc48e06b37f79aeebd0a9f2b9d68cc670",
+      "bytes": 4009,
       "warnings": 0
     },
     "registry:@pyreon/feature|kotlin": {
-      "sha": "e6b19d375469eaa138e0327ddc907e13ab8b6cb0b7fbac10b7998ae898ed924b",
-      "bytes": 3620,
+      "sha": "cb7f8e8985905cdd58e69946031e6f6ad31a2c301623ff1fd35c399836dd359f",
+      "bytes": 3713,
       "warnings": 0
     },
     "registry:@pyreon/hotkeys|swift": {

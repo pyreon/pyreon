@@ -1,4 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  type BenchSuite,
+  bench,
+  buildRowsWith,
+  configureScenarioRun,
+  OP_DATA_STRIDE,
+  resetRng,
+  seedOpData,
+} from '../../../../../examples/benchmark/src/runner'
+import {
+  type GatedOp,
+  gateThenTime,
+} from '../../../../../examples/benchmark/src/impl/scenario-gated'
 import {
   captureDomShape,
   compareDomShapes,
@@ -157,5 +170,155 @@ describe('compareDomShapes', () => {
     const m = compareDomShapes(o)
     expect(new Set(m.map((x) => x.op))).toEqual(new Set(['mount']))
     expect(m.find((x) => x.field === 'texts')!.groups[1]!.arms).toEqual(['A (pass 3)'])
+  })
+})
+
+/**
+ * The timed-pass defect (2026-11-26): row ids come from one module-level
+ * counter, and `bench()` warms up adaptively, so an op that builds rows every
+ * iteration advanced the counter by an arm-dependent amount. Every later op of
+ * that arm rendered other ids, labels and id-derived branches: equal element
+ * and text-node counts, different text hash. `--gate-only` (one iteration per
+ * op) could not see it. `gateThenTime` now seeds the generator per op.
+ */
+describe('per-op data streams under adaptive warmup', () => {
+  const ROWS = 12
+
+  interface Row {
+    id: number
+    label: string
+    done: boolean
+  }
+
+  const build = (): Row[] =>
+    buildRowsWith<Row>(ROWS, (id, label) => ({ id, label, done: id % 3 === 0 }))
+
+  function render(container: HTMLElement, rows: readonly Row[]): void {
+    container.textContent = ''
+    for (const r of rows) {
+      const tr = document.createElement('tr')
+      for (const text of [String(r.id), r.label]) {
+        const td = document.createElement('td')
+        td.textContent = text
+        tr.appendChild(td)
+      }
+      const status = document.createElement(r.done ? 'span' : 'em')
+      status.textContent = r.done ? 'done' : 'todo'
+      tr.appendChild(status)
+      container.appendChild(tr)
+    }
+  }
+
+  /**
+   * Two ops shaped like `maplist`'s: `replace` builds fresh rows in its reset
+   * every iteration; `relabel` fills the list in `prepare`, then edits one row.
+   * `extraIterations` stands in for an arm whose adaptive warmup ran `replace`
+   * that many more times: each extra one mints one more batch of rows.
+   */
+  function ops(container: HTMLElement, extraIterations: number): GatedOp[] {
+    let next: Row[] = []
+    let model: Row[] = []
+    let extra = extraIterations
+
+    return [
+      {
+        name: 'replace',
+        reset: () => {
+          next = build()
+        },
+        fn: () => render(container, next),
+        after: () => {
+          if (extra-- > 0) build()
+        },
+      },
+      {
+        name: 'relabel',
+        prepare: () => {
+          model = build()
+          render(container, model)
+        },
+        reset: () => {
+          ;(container.children[1]!.children[1] as HTMLElement).textContent = model[1]!.label
+        },
+        fn: () => {
+          ;(container.children[1]!.children[1] as HTMLElement).textContent =
+            `${model[1]!.label} !!!`
+        },
+        after: () => {},
+      },
+    ]
+  }
+
+  function observations(arm: string, suite: BenchSuite): DomShapeObservation[] {
+    return (suite.domShapes ?? []).map((d) => ({ arm, op: d.name, pass: 1, shape: d.shape }))
+  }
+
+  async function runArm(arm: string, extraIterations: number): Promise<DomShapeObservation[]> {
+    resetRng()
+    const container = document.createElement('div')
+    const suite: BenchSuite = { framework: arm, container, results: [] }
+    await gateThenTime(suite, ops(container, extraIterations), 'test')
+
+    return observations(arm, suite)
+  }
+
+  beforeAll(() => configureScenarioRun({ captureDomShapes: true, gateOnly: false }))
+  afterAll(() => configureScenarioRun({ captureDomShapes: false, gateOnly: false }))
+
+  it('arms with different warmup counts build the same DOM in every timed op', async () => {
+    const a = await runArm('A', 0)
+    const b = await runArm('B', 7)
+    expect(a.map((o) => o.op)).toEqual(['replace', 'relabel'])
+    expect(compareDomShapes([...a, ...b])).toEqual([])
+  })
+
+  it('the gate still fails arms whose ops ran on different data (no per-op seed)', async () => {
+    // The pre-fix driver: the ops run back to back on one shared counter.
+    async function unseeded(arm: string, extraIterations: number): Promise<DomShapeObservation[]> {
+      resetRng()
+      const container = document.createElement('div')
+      const suite: BenchSuite = { framework: arm, container, results: [] }
+      for (const op of ops(container, extraIterations)) {
+        await op.prepare?.()
+        await bench(
+          op.name,
+          suite,
+          op.fn,
+          op.reset ? { verify: op.after, reset: op.reset } : { verify: op.after },
+        )
+      }
+
+      return observations(arm, suite)
+    }
+    const m = compareDomShapes([...(await unseeded('A', 0)), ...(await unseeded('B', 7))])
+    // Same counts, different text: exactly what the timed maplist passes showed.
+    expect(m.every((x) => x.op === 'relabel')).toBe(true)
+    expect(m.map((x) => x.field)).toContain('textHash')
+    expect(m.map((x) => x.field)).not.toContain('elements')
+    expect(m.map((x) => x.field)).not.toContain('texts')
+  })
+
+  it('seedOpData gives op k the same rows whatever ran before it', () => {
+    resetRng()
+    seedOpData(2)
+    const first = build()
+    resetRng()
+    build()
+    build()
+    seedOpData(2)
+    expect(build()).toEqual(first)
+    expect(first[0]!.id).toBe(3 * OP_DATA_STRIDE + 1)
+    seedOpData(3)
+    const other = build()
+    expect(other[0]!.id).toBe(4 * OP_DATA_STRIDE + 1)
+    expect(other.map((r) => r.label)).not.toEqual(first.map((r) => r.label))
+  })
+
+  it('seedOpData refuses a stream that ran into the next op', () => {
+    resetRng()
+    seedOpData(0)
+    buildRowsWith(OP_DATA_STRIDE + 1, (id) => id)
+    expect(() => seedOpData(1)).toThrow(/OP_DATA_STRIDE/)
+    resetRng()
   })
 })

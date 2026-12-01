@@ -1743,8 +1743,10 @@ describe('Phase 4.1 — useFetch emit (PyreonFetch container + async harness)', 
     expect(out).toContain('.task {')
     expect(out).toContain('await user.run {')
     expect(out).not.toContain('user.begin()')
-    expect(out).toContain('URLSession.shared.data(from: URL(string: "/api/user")!)')
-    expect(out).toContain('return try PyreonJSON.decode(Member.self, from: bytes)')
+    // Through PyreonHttp, so a non-2xx rejects with the web hook's own error instead of decoding the error page.
+    expect(out).toContain('PyreonHttpRequest(method: .get, url: "/api/user")')
+    expect(out).toContain('middleware: [.reject { $0.fetchError(url: "/api/user") }] as [PyreonHttpMiddleware]')
+    expect(out).toContain('return try __response.decode(Member.self)')
     // Swift field access is a plain @Observable property read.
     expect(out).toContain('user.data')
     expect(out).not.toContain('user.data.value')
@@ -1756,14 +1758,14 @@ describe('Phase 4.1 — useFetch emit (PyreonFetch container + async harness)', 
     expect(out).toContain('LaunchedEffect(Unit) {')
     expect(out).toMatch(/user\.run\(launch = \{ __refetch -> \w+\.launch \{ __refetch\(\) \} \}\) \{/)
     expect(out).not.toContain('user.begin()')
-    expect(out).toContain('java.net.URL("/api/user").readText()')
+    expect(out).toContain('PyreonHttp.send(PyreonHttpRequest(method = PyreonHttpMethod.GET, url = "/api/user"), fallback = PyreonHttpOkHttp, middleware = listOf<PyreonHttpMiddleware>(PyreonHttpMiddleware.Reject { it.fetchError("/api/user") }))')
     // `PyreonFetchJson`, not the bare `Json`: kotlinx's default THROWS on a
     // key the target type does not declare, where Swift's JSONDecoder ignores
     // it — so the same shared source decoded on iOS and threw on Android
     // against any real API. The invariant this line guards is unchanged (the
     // harness's request decodes the response); only the reader it decodes
     // with is now the parity-configured one.
-    expect(out).toContain('PyreonJson.decode<Member>(body)')
+    expect(out).toContain('PyreonJson.decode<Member>(__response.body)')
     // Kotlin field access reads through Compose MutableState `.value`.
     expect(out).toContain('user.data.value')
   })

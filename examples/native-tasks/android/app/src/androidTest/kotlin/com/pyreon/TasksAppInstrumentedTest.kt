@@ -728,6 +728,41 @@ class TasksAppInstrumentedTest {
     }
 
     /**
+     * @pyreon/feature's CRUD hooks against the loopback server's /groceries, and useQuery's refetch() (same script as
+     * the iOS test): Refresh's refetch() reloads after the plain reset mutation; each feature mutation refreshes the
+     * feature's live queries itself, with no Refresh tap.
+     */
+    @Test
+    fun featureCrudAndRefetch() {
+        composeRule.onNodeWithTag("login-username").performTextInput("abcde")
+        composeRule.onNodeWithTag("login-submit").performClick()
+        assertTagDisplayed("tasks-page", "after login-submit")
+        composeRule.onNodeWithTag("tasks-crud").performScrollTo().performClick()
+        assertTagDisplayed("crud-page", "after tasks-crud (/tasks -> /crud)")
+
+        composeRule.onNodeWithTag("crud-reset").performClick()
+        waitForTagText("crud-writes", "success/idle/idle/idle")
+        composeRule.onNodeWithTag("crud-refresh").performClick()
+        waitForTagText("crud-count", "2")
+        waitForTagText("crud-milk-done", "false")
+
+        composeRule.onNodeWithTag("crud-add").performClick()
+        waitForTagText("crud-writes", "success/success/idle/idle")
+        waitForTagText("crud-count", "3")
+
+        composeRule.onNodeWithTag("crud-done").performClick()
+        waitForTagText("crud-writes", "success/success/success/idle")
+        waitForTagText("crud-milk-done", "true")
+
+        composeRule.onNodeWithTag("crud-delete").performClick()
+        waitForTagText("crud-writes", "success/success/success/success")
+        waitForTagText("crud-count", "2")
+
+        composeRule.onNodeWithTag("crud-back").performClick()
+        assertTagDisplayed("tasks-page", "after crud-back (/crud -> /tasks)")
+    }
+
+    /**
      * useInfiniteQuery, useLatest, useMediaQuery and useKeyboard on the emulator (same assertions as the iOS test,
      * plus a real key press: the Compose test rule can deliver a hardware key, the simulator cannot).
      */

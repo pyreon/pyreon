@@ -6,7 +6,8 @@
  *  1. every direct load (`directLoads()`: the list, a deep-linked detail, the
  *     form, an unknown id, a non-numeric id, an unknown path) renders the
  *     expected DOM in a fresh page;
- *  2. one page runs the scripted session twice (`buildSession(1)`, then
+ *  2. one page loads the list, waits until it is shown (`load` alone does not
+ *     mean the app is mounted), then runs the scripted session twice (`buildSession(1)`, then
  *     `buildSession(2)`): search, filter, sort, paginate, favourite, open the
  *     detail, unfavourite, come back with the filters and page kept, re-sort
  *     (back to page 1), submit the form
@@ -50,12 +51,23 @@ export async function gateArm(browser: Browser, base: string): Promise<string[]>
   watch(page)
   try {
     await page.goto(`${base}/products`, { waitUntil: 'load' })
+    // `load` is not "the app is mounted": an arm that boots through a dynamic
+    // import (SvelteKit's client start) can fire it with an empty body. The
+    // session's first action clicks a link, so wait for the list first, as the
+    // measuring passes do, instead of racing the mount.
+    const list = directLoads().find((l) => l.path === '/products')
+    if (!list) throw new Error('[real-bench/app] directLoads() must include /products')
     // Client-side routing is part of the contract: the session must never
     // replace the document. A marker on window survives only if it does not.
     await page.evaluate(() => {
       ;(window as unknown as { __RB_GATE_DOC__: boolean }).__RB_GATE_DOC__ = true
     })
-    for (const k of [1, 2]) {
+    const ready = await page.evaluate(runSteps, {
+      steps: [{ label: 'load /products', act: [], expect: list.expect }],
+      timeoutMs: STEP_TIMEOUT_MS,
+    })
+    if (ready.failure) failures.push(`session: ${ready.failure}`)
+    for (const k of ready.failure ? [] : [1, 2]) {
       const r = await page.evaluate(runSteps, {
         steps: buildSession(k),
         timeoutMs: STEP_TIMEOUT_MS,
