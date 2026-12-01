@@ -951,12 +951,14 @@ android {
                         .map { it.trim() }
                         .filter { it.isNotEmpty() && !it.startsWith("#") }
                 } else emptyList()
+                // directories, not the srcDir function: AGP 9 deprecates it, and a fresh
+                // app's build must be warning-free.
                 if (resolved.isNotEmpty()) {
-                    resolved.forEach { srcDir(it) }
+                    directories.addAll(resolved)
                 } else {
                     // Fallback (flat layout / wire not yet run).
-                    srcDir("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")
-                    srcDir("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")
+                    directories.add("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")
+                    directories.add("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")
                 }
             }
         }

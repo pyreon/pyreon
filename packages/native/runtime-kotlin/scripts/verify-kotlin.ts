@@ -244,7 +244,7 @@ class Path {
   fun moveTo(x: Float, y: Float) { ops.add("move($x,$y)") }
   fun lineTo(x: Float, y: Float) { ops.add("line($x,$y)") }
   fun cubicTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) { ops.add("cubic($x1,$y1,$x2,$y2,$x3,$y3)") }
-  fun quadraticBezierTo(x1: Float, y1: Float, x2: Float, y2: Float) { ops.add("quad($x1,$y1,$x2,$y2)") }
+  fun quadraticTo(x1: Float, y1: Float, x2: Float, y2: Float) { ops.add("quad($x1,$y1,$x2,$y2)") }
 }
 
 data class Color(val red: Float, val green: Float, val blue: Float) {
@@ -1249,8 +1249,8 @@ class BigDecimal {
 }
 `
 
-// PyreonHttpOkHttp-specific stubs — the okhttp3 4.x REQUEST/RESPONSE surface,
-// mirrored EXACTLY. Deliberately SEPARATE from OKHTTP3_STUBS above (which
+// PyreonHttpOkHttp-specific stubs — the okhttp3 REQUEST/RESPONSE surface of
+// the version every app pins (5.x), mirrored EXACTLY. Deliberately SEPARATE from OKHTTP3_STUBS above (which
 // mirrors the websocket surface): each service compiles alone against only its
 // own stubs, and merging the two would hand the websocket check a
 // `newCall`/`execute` it never uses, and this one a `newWebSocket` it never
@@ -1260,8 +1260,9 @@ class BigDecimal {
 // takes `(String, RequestBody?)` — a NULLABLE body, which is the whole reason
 // the executor branches per verb; `toRequestBody` and `toMediaTypeOrNull` are
 // COMPANION extensions in 4.x (not top-level functions); `Response` is
-// `Closeable` so `use { }` resolves; `Response.body` is NULLABLE and
-// `string()` consumes the stream; and `Headers` is `Iterable<Pair<String,
+// `Closeable` so `use { }` resolves; `Response.body` is NON-NULL in 5.x (it
+// was nullable in 4.x, and a `?.` on it is a compiler warning in every app)
+// and `string()` consumes the stream; and `Headers` is `Iterable<Pair<String,
 // String>>`, which is what makes the destructuring loop compile.
 // The Android surface PyreonUploadAndroid.kt resolves a `content://` URI through — exactly
 // what that file touches, one file per real package (per-service stubs stay minimal:
@@ -1361,7 +1362,7 @@ class ResponseBody {
 class Response : Closeable {
   val code: Int = 0
   val headers: Headers = Headers()
-  val body: ResponseBody? = null
+  val body: ResponseBody = ResponseBody()
   override fun close() {}
 }
 

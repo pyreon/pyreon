@@ -366,6 +366,36 @@ describe('native-gradle.sh', () => {
     expect(r.stdout).not.toContain('::warning::')
   })
 
+  // #4946: a fresh app's build printed six Kotlin warnings (deprecated srcDir in
+  // the build script, three in the runtime sources every app compiles).
+  it('fails a successful build that printed a compiler warning, naming each', () => {
+    const r = runWithFakeGradle(
+      [
+        [
+          "w: file:///w/packages/native/runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonHttpOkHttp.kt:136:37 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.",
+          "w: file:///w/examples/native-tasks/android/app/build.gradle.kts:83:17: 'fun srcDir(srcDir: Any): Any' is deprecated. Use `directories` mutable set instead.",
+          'BUILD SUCCESSFUL in 2s',
+        ].join('\n'),
+      ],
+      [0],
+    )
+    expect(r).toMatchObject({ status: 1, calls: 1 })
+    expect(r.stdout).toContain(
+      "::error::Kotlin compiler warning: file:///w/packages/native/runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonHttpOkHttp.kt:136:37 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.",
+    )
+    expect(r.stdout).toContain('::error::Kotlin compiler warning: file:///w/examples/native-tasks/android/app/build.gradle.kts:83:17:')
+    expect(r.stdout).toContain('::error::gradle assembleDebug --stacktrace: the build succeeded with 2 compiler warning(s)')
+  })
+
+  it('does not fail on the generated PMTC code, which the compiler emit owns', () => {
+    const r = runWithFakeGradle(
+      ['w: file:///w/examples/native-counter/android/app/src/main/kotlin/com/pyreon/generated/Counter.kt:9:3 Redundant call of conversion method.\nBUILD SUCCESSFUL in 2s'],
+      [0],
+    )
+    expect(r).toMatchObject({ status: 0, calls: 1 })
+    expect(r.stdout).not.toContain('::error::')
+  })
+
   it('gives up after three attempts with gradle\'s exit code', () => {
     const r = runWithFakeGradle([RESOLVE_FAILURE, RESOLVE_FAILURE, RESOLVE_FAILURE], [1, 1, 7])
     expect(r).toMatchObject({ status: 7, calls: 3 })
