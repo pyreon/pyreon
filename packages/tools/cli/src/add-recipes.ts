@@ -35,8 +35,8 @@ export const ADD_RECIPES: Record<string, AddRecipe> = {
   '@pyreon/query': {
     summary: 'TanStack Query adapter — server-state caching, mutations, infinite queries.',
     provider: {
-      // defineQueryClient: one client per app in the browser, one per request on the server (#4998).
-      setup: `import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'\n// one per app in the browser, one per request on the server (never a module-level new QueryClient())\nexport const getQueryClient = defineQueryClient(() => new QueryClient())`,
+      // defineQueryClient: one client for the app, request-scoped on the server (#4998).
+      setup: `import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'\n// one client for the app; request-scoped on the server\nexport const getQueryClient = defineQueryClient(() => new QueryClient())`,
       wrap: `<QueryClientProvider client={getQueryClient()}>\n  <App />\n</QueryClientProvider>`,
     },
     usage: `import { useQuery } from '@pyreon/query'\n// options are a FUNCTION so queryKey can read signals + refetch reactively\nconst todos = useQuery(() => ({ queryKey: ['todos', id()], queryFn: fetchTodos }))`,

@@ -1,6 +1,6 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 
 // ─── Context ────────────────────────────────────────────────────────────────
 
@@ -36,7 +36,7 @@ export interface QueryErrorResetBoundaryProps extends Props {
  * )
  */
 function QueryErrorResetBoundary(props: QueryErrorResetBoundaryProps): VNode {
-  const client = useQueryClient()
+  const client = _useHookClient()
 
   const value: ErrorResetBoundaryValue = {
     reset: () => {
@@ -78,7 +78,7 @@ export { _QueryErrorResetBoundary as QueryErrorResetBoundary }
 export function useQueryErrorResetBoundary(): ErrorResetBoundaryValue {
   const boundary = useContext(QueryErrorResetBoundaryContext)
   // Always call useQueryClient to respect hook ordering rules
-  const client = useQueryClient()
+  const client = _useHookClient()
 
   if (boundary) return boundary
 

@@ -7,7 +7,7 @@ exports[`pyreon add > renders at 16 colours 1`] = `
   ␛[1m@pyreon/query␛[22m ␛[90m· TanStack Query adapter — server-state caching, mutations, infinite queries.␛[39m
     ␛[31m1.␛[39m Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}>
         <App />
@@ -32,7 +32,7 @@ exports[`pyreon add > renders at 256 dark 1`] = `
   ␛[1m@pyreon/query␛[22m ␛[38;5;103m· TanStack Query adapter — server-state caching, mutations, infinite queries.␛[39m
     ␛[38;5;202m1.␛[39m Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}>
         <App />
@@ -57,7 +57,7 @@ exports[`pyreon add > renders at 256 light 1`] = `
   ␛[1m@pyreon/query␛[22m ␛[38;5;59m· TanStack Query adapter — server-state caching, mutations, infinite queries.␛[39m
     ␛[38;5;160m1.␛[39m Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}>
         <App />
@@ -82,7 +82,7 @@ exports[`pyreon add > renders at ascii 1`] = `
   @pyreon/query - TanStack Query adapter — server-state caching, mutations, infinite queries.
     1. Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}>
         <App />
@@ -107,7 +107,7 @@ exports[`pyreon add > renders at plain 1`] = `
   @pyreon/query · TanStack Query adapter — server-state caching, mutations, infinite queries.
     1. Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}>
         <App />
@@ -132,7 +132,7 @@ exports[`pyreon add > renders at truecolor dark 1`] = `
   ␛[1m@pyreon/query␛[22m ␛[38;2;138;134;150m· TanStack Query adapter — server-state caching, mutations, infinite queries.␛[39m
     ␛[38;2;255;94;26m1.␛[39m Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}>
         <App />
@@ -157,7 +157,7 @@ exports[`pyreon add > renders at truecolor light 1`] = `
   ␛[1m@pyreon/query␛[22m ␛[38;2;94;90;105m· TanStack Query adapter — server-state caching, mutations, infinite queries.␛[39m
     ␛[38;2;180;58;14m1.␛[39m Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}>
         <App />

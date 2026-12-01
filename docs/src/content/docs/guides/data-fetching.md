@@ -23,9 +23,8 @@ Declare the client with `defineQueryClient` and wrap your app once in a `QueryCl
 ```tsx
 import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
 
-// One client per app in the browser, one per request on the server (the same
-// one in that request's loaders). Never a module-level `new QueryClient()` in a
-// server-rendered app: a server evaluates the module once for every visitor.
+// One client for the app. On the server it is request-scoped: each request's
+// render and loaders use that request's own cache (see /docs/query).
 export const getQueryClient = defineQueryClient(() => new QueryClient())
 
 export function App() {

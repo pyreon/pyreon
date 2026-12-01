@@ -121,8 +121,8 @@ import { createSyncStoragePersister, PersistQueryClientProvider } from '@pyreon/
 
 const options = { defaultOptions: { queries: { staleTime: 60_000, gcTime: 24 * 3_600_000 } } }
 
-// One client per app in the browser; one per render on the server (a prerender
-// or SSR shares a module-level client between every page and request).
+// One client per app in the browser; a fresh one per call on the server, where
+// this page's persister has no storage to restore from.
 let browserClient: QueryClient | undefined
 function queryClient(): QueryClient {
   if (typeof window === 'undefined') return new QueryClient(options)

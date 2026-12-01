@@ -1,170 +1,222 @@
-import { isServer } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
-import { MutationCache, QueryCache, QueryClient } from '@tanstack/query-core'
+import type { QueryClientConfig as CoreQueryClientConfig } from '@tanstack/query-core'
+import { QueryClient as CoreQueryClient } from '@tanstack/query-core'
 
-// ─── One QueryClient per server request (#4998) ─────────────────────────────
+// ─── A QueryClient is request-scoped on a server (#4998) ────────────────────
 // A `QueryClient` created at module scope is evaluated once per PROCESS, so on
-// a server it is one cache for every request: `useQuery` subscribes during
-// setup, TanStack fetches on subscribe, and what one request fetched is what
-// the next request renders — a cross-user leak, and under ISR a cached one.
+// a server it would be one cache for every request: `useQuery` fetches during
+// the server render, a loader calls `ensureQueryData`, `dehydrate(client)`
+// serialises the whole cache — and what one request put there is what the next
+// request renders, ships in its dehydrated state, or (under ISR) caches for
+// everyone.
 //
-// "Which request is this?" is answered exactly: a server request has its own
-// owner scope (`_requestOwner()`), which exists only while the server renders
-// or runs loaders for that request and is null in a browser. It does NOT read
-// `typeof document`, so a server that registers DOM globals is still covered.
+// So the client OBJECT is request-scoped, not one call site. `QueryClient` here
+// extends TanStack's and routes EVERY method through `_target(this)`:
 //
-// A client is used as-is by the first request that reads it. Any OTHER request
-// gets its own client derived from it (same default options, query and
-// mutation defaults, cache callbacks; empty caches), held for that request
-// only and cleared when the request ends. Every map is weak — keyed by the
-// client or by the request scope — so nothing outlives either.
+// - while a server request is active (`_requestOwner()`, the request's owner
+//   scope — set by `@pyreon/runtime-server` for each render, its loaders and
+//   anything they await), the call runs on that request's own TanStack client,
+//   created on first use with this client's options and cleared when the
+//   request ends (normally, thrown or aborted);
+// - otherwise (a browser, a script, a server outside any request) it runs on
+//   the instance itself, unchanged.
+//
+// Every TanStack path goes through those methods — hooks, a loader calling the
+// module client, `dehydrate`/`hydrate` (they call `getQueryCache()`), the
+// context value, devtools — so they all resolve to the same per-request client.
+// The instance's own cache is never touched during a request.
+//
+// It is a prototype wrapper, not a Proxy: TanStack keeps its state in `#private`
+// fields, which only work with `this` set to a real instance, and a subclass's
+// `super.fetchQuery()` resolves through this prototype as well.
 
-/** Clients a provider marked `shareAcrossRequests` (public data, shared on purpose). */
-const _sharedClients = new WeakSet<QueryClient>()
-
-/** A small id per request scope, so a client can remember its first request without retaining it. */
-const _requestIds = new WeakMap<object, number>()
-let _nextRequestId = 0
-
-/** The id of the first request that read each client. */
-const _firstRequest = new WeakMap<QueryClient, number>()
-
-/** Per request: the client it uses in place of each shared one. */
-const _isolated = new WeakMap<object, Map<QueryClient, QueryClient>>()
-
-/** Dev only: clients already warned about (once per client, not once per request). */
-const _devWarned: WeakSet<QueryClient> | null =
-  process.env.NODE_ENV !== 'production' ? new WeakSet() : null
-
-/** Dev only: clients already warned about for a direct write from another request. */
-const _devWarnedDirect: WeakSet<QueryClient> | null =
-  process.env.NODE_ENV !== 'production' ? new WeakSet() : null
-
-function requestId(request: object): number {
-  let id = _requestIds.get(request)
-  if (id === undefined) {
-    id = ++_nextRequestId
-    _requestIds.set(request, id)
-  }
-
-  return id
+/** Options for {@link QueryClient}: TanStack's, plus the server opt-out. */
+export interface QueryClientConfig extends CoreQueryClientConfig {
+  /**
+   * Server only. Let every server request read and write this one client's
+   * cache. Only for a client that caches data that is the same for every
+   * visitor (public content): whatever any request puts in it, every later
+   * request renders and dehydrates. No effect in a browser.
+   */
+  shareAcrossRequests?: boolean | undefined
 }
 
-/** @internal `<QueryClientProvider shareAcrossRequests>`: opt a client out of per-request isolation. */
-export function _shareAcrossRequests(client: QueryClient): void {
-  _sharedClients.add(client)
-}
+/** Per client: the TanStack client each server request uses in its place. Absent = shared on purpose. */
+const _perRequest = new WeakMap<CoreQueryClient, WeakMap<object, CoreQueryClient>>()
+
+/** Dev only: clients that served a request, and clients already warned about. */
+const _served: WeakSet<CoreQueryClient> | null =
+  process.env.NODE_ENV !== 'production' ? new WeakSet() : null
+const _devWarned: WeakSet<CoreQueryClient> | null =
+  process.env.NODE_ENV !== 'production' ? new WeakSet() : null
+
+const proto = CoreQueryClient.prototype
 
 /**
- * A fresh client configured like `base`. `setQueryDefaults` /
- * `setMutationDefaults` registrations live in private fields, so the derived
- * client reads them through `base` (its own registrations, made during the
- * request, win). Cache-level callbacks (`new QueryCache({ onError })`) carry
- * over through each cache's public `config`.
+ * A fresh TanStack client configured like `base`: same default options, the
+ * same cache classes and callbacks, and `setQueryDefaults` /
+ * `setMutationDefaults` read through `base` (its own registrations, made during
+ * the request, win). Uses TanStack's own methods on `base` — the wrapped ones
+ * would resolve back here.
  */
-function deriveRequestClient(base: QueryClient): QueryClient {
-  const derived = new QueryClient({
-    defaultOptions: base.getDefaultOptions(),
-    queryCache: new QueryCache(base.getQueryCache().config),
-    mutationCache: new MutationCache(base.getMutationCache().config),
+function deriveRequestClient(base: CoreQueryClient): CoreQueryClient {
+  const queryCache = proto.getQueryCache.call(base)
+  const mutationCache = proto.getMutationCache.call(base)
+  const QueryCacheClass = queryCache.constructor as new (c: typeof queryCache.config) => typeof queryCache
+  const MutationCacheClass = mutationCache.constructor as new (
+    c: typeof mutationCache.config,
+  ) => typeof mutationCache
+  const derived = new CoreQueryClient({
+    defaultOptions: proto.getDefaultOptions.call(base),
+    queryCache: new QueryCacheClass(queryCache.config),
+    mutationCache: new MutationCacheClass(mutationCache.config),
   })
-  const ownQuery = derived.getQueryDefaults.bind(derived)
-  const ownMutation = derived.getMutationDefaults.bind(derived)
-  derived.getQueryDefaults = (key) => ({ ...base.getQueryDefaults(key), ...ownQuery(key) })
-  derived.getMutationDefaults = (key) => ({ ...base.getMutationDefaults(key), ...ownMutation(key) })
+  derived.getQueryDefaults = (key) => ({
+    ...proto.getQueryDefaults.call(base, key),
+    ...proto.getQueryDefaults.call(derived, key),
+  })
+  derived.getMutationDefaults = (key) => ({
+    ...proto.getMutationDefaults.call(base, key),
+    ...proto.getMutationDefaults.call(derived, key),
+  })
 
   return derived
 }
 
-function devWarnShared(client: QueryClient): void {
+function devWarnOutsideRequest(client: CoreQueryClient): void {
   if (process.env.NODE_ENV !== 'production') {
-    if (_devWarned!.has(client)) return
+    if (!_served!.has(client) || _devWarned!.has(client)) return
     _devWarned!.add(client)
     // oxlint-disable-next-line no-console
     console.warn(
-      '[Pyreon] One QueryClient was used by two different server requests — it was created at module scope, ' +
-        'which a server evaluates once per process. Each request now renders into its own client derived from it, ' +
-        'so no request sees another’s data, but the shared client still holds the first request’s queries and ' +
-        'gets nothing from the others. Create it per request instead: ' +
-        '`export const getQueryClient = defineQueryClient(() => new QueryClient())` and ' +
-        '`<QueryClientProvider client={getQueryClient()}>` (one client per request on the server, one per app in ' +
-        'the browser). If the client deliberately caches only public data for everyone, mark it ' +
-        '`<QueryClientProvider client={client} shareAcrossRequests>`.',
+      '[Pyreon] A QueryClient that serves server requests was used on the server OUTSIDE a request (an API ' +
+        'route, a server action, middleware, or your own server code). There it is one cache shared by every ' +
+        'caller, as on any server. Create a client per call there (`new QueryClient()`), or wrap the code in ' +
+        '`runWithRequestContext` from `@pyreon/runtime-server` so it gets the request’s own client.',
     )
   }
 }
 
 /**
- * Dev only: a client's first sight in a request. Watch its cache — a write
- * that happens later under a DIFFERENT request cannot come from a render (those
- * are isolated), so it is a loader or other code calling the module client
- * directly, which still writes the shared cache.
+ * The TanStack client a call on `client` runs on: this request's own client
+ * during a server request, otherwise `client` itself.
  */
-function devWatchDirectWrites(client: QueryClient, first: number): void {
-  if (process.env.NODE_ENV !== 'production') {
-    client.getQueryCache().subscribe((event) => {
-      if (event.type !== 'added' && event.type !== 'updated') return
-      const request = _requestOwner()
-      if (request === null || requestId(request) === first || _devWarnedDirect!.has(client)) return
-      _devWarnedDirect!.add(client)
-      // oxlint-disable-next-line no-console
-      console.warn(
-        '[Pyreon] A module-level QueryClient was written during a server request outside a component (a route ' +
-          'loader or other code calling it directly). That write goes to the cache every request shares. Use a ' +
-          'per-request client: `export const getQueryClient = defineQueryClient(() => new QueryClient())`, then ' +
-          '`getQueryClient().ensureQueryData(…)` in the loader and `<QueryClientProvider client={getQueryClient()}>` ' +
-          'in the layout — both resolve to the same client for one request.',
-      )
-    })
-  }
-}
-
-/**
- * @internal The client the current server request uses for `client`: `client`
- * itself in a browser, outside a request, for a client marked
- * `shareAcrossRequests`, and in the first request that reads it; otherwise this
- * request's own client derived from it.
- */
-export function _requestClient(client: QueryClient): QueryClient {
+function _target(client: CoreQueryClient): CoreQueryClient {
   const request = _requestOwner()
-  if (request === null || _sharedClients.has(client)) return client
-  const id = requestId(request)
-  const first = _firstRequest.get(client)
-  if (first === undefined) {
-    _firstRequest.set(client, id)
-    if (process.env.NODE_ENV !== 'production') devWatchDirectWrites(client, id)
+  // `_served` is null in production, and is tested FIRST: this runs on every
+  // method call, and an unbundled server reads `process.env` at a real cost.
+  if (request === null) {
+    if (_served !== null && process.env.NODE_ENV !== 'production') devWarnOutsideRequest(client)
 
     return client
   }
-  if (first === id) return client
-  if (process.env.NODE_ENV !== 'production') devWarnShared(client)
-  let perRequest = _isolated.get(request)
-  if (perRequest === undefined) {
-    const map = new Map<QueryClient, QueryClient>()
-    perRequest = map
-    _isolated.set(request, map)
-    // Request over: drop the derived clients' queries, gc timers and observers.
-    request.add(() => {
-      for (const derived of map.values()) derived.clear()
-      map.clear()
-    })
-  }
-  let derived = perRequest.get(client)
-  if (derived === undefined) {
-    derived = deriveRequestClient(client)
-    perRequest.set(client, derived)
+  const perRequest = _perRequest.get(client)
+  if (perRequest === undefined) return client
+  if (_served !== null && process.env.NODE_ENV !== 'production') _served.add(client)
+  let own = perRequest.get(request)
+  if (own === undefined) {
+    const created = deriveRequestClient(client)
+    own = created
+    // The entry stays until the request scope is collected, so a late call
+    // inside the same async context (a fetch settling after the response)
+    // reaches this cleared client, never the shared instance.
+    perRequest.set(request, created)
+    // Request over (rendered, thrown or aborted): drop its queries, gc timers
+    // and observers. On an already-stopped scope `add` runs this at once.
+    request.add(() => created.clear())
   }
 
-  return derived
+  return own
 }
 
 /**
- * Declare how the app's `QueryClient` is made, and get back a getter that
- * returns the right one wherever it is called: one client per app in the
- * browser (however often the layout remounts), and one client per request on
- * the server — the same one in that request's route loaders and in its render,
- * cleared when the request ends. Outside a request on a server (a script, a
- * test) every call gets a fresh client.
+ * TanStack's `QueryClient`, request-scoped on a server.
+ *
+ * In a browser (and anywhere outside a server request) it is exactly
+ * TanStack's client. During a server request every method runs on that
+ * request's own client — created on first use with this client's options,
+ * query/mutation defaults and cache callbacks, and cleared when the request
+ * ends — so a client created at module scope can be used from components,
+ * route loaders, `dehydrate`, context and devtools without one visitor's data
+ * reaching another. Pass `shareAcrossRequests: true` only for a client that
+ * caches public data for everyone.
+ *
+ * @example
+ * export const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
+ */
+export class QueryClient extends CoreQueryClient {
+  constructor(config: QueryClientConfig = {}) {
+    const { shareAcrossRequests, ...core } = config
+    super(core)
+    if (shareAcrossRequests !== true) _perRequest.set(this, new WeakMap())
+  }
+}
+
+// Route every TanStack method through `_target`. Enumerated from TanStack's
+// prototype, so a method added in a later TanStack version is covered too.
+for (const name of Object.getOwnPropertyNames(proto)) {
+  const desc = Object.getOwnPropertyDescriptor(proto, name)
+  if (name === 'constructor' || desc === undefined || typeof desc.value !== 'function') continue
+  const original = desc.value as (...args: unknown[]) => unknown
+  Object.defineProperty(QueryClient.prototype, name, {
+    ...desc,
+    value(this: CoreQueryClient, ...args: unknown[]): unknown {
+      const target = _target(this)
+      if (target === this) return original.apply(this, args)
+
+      return (Reflect.get(target, name) as (...a: unknown[]) => unknown).apply(target, args)
+    },
+  })
+}
+
+/**
+ * @internal The client `useQueryClient` hands to hooks for `client`. A
+ * `QueryClient` from this package is returned as is (it resolves per request by
+ * itself). A plain TanStack client (imported from `@tanstack/query-core`)
+ * cannot, so during a server request it is replaced by that request's own
+ * client derived from it — hooks are isolated, though code calling it directly
+ * is not; dev mode says so.
+ */
+export function _requestClient(client: CoreQueryClient): CoreQueryClient {
+  if (client instanceof QueryClient) return client
+  const request = _requestOwner()
+  if (request === null) return client
+  if (process.env.NODE_ENV !== 'production' && !_devWarned!.has(client)) {
+    _devWarned!.add(client)
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon] A QueryClient from `@tanstack/query-core` was provided during a server request. Hooks get a ' +
+        'per-request copy, but code that calls this client directly (a loader, `dehydrate(client)`) reads and ' +
+        'writes one cache shared by every request. Import `QueryClient` from `@pyreon/query` instead: it is ' +
+        'request-scoped on the server.',
+    )
+  }
+  let perRequest = _perRequest.get(client)
+  if (perRequest === undefined) {
+    perRequest = new WeakMap()
+    _perRequest.set(client, perRequest)
+  }
+
+  return _target(client)
+}
+
+/**
+ * @internal The client a hook drives its observer with: for a `QueryClient`
+ * from this package, the TanStack client it resolves to NOW — this request's
+ * own client during a server request, the instance itself otherwise. Resolving
+ * once at setup keeps the per-call request lookup off every observer call; the
+ * result is the same client every call would resolve to for this request.
+ */
+export function _hookClient(client: CoreQueryClient): CoreQueryClient {
+  return client instanceof QueryClient ? _target(client) : _requestClient(client)
+}
+
+/**
+ * A convenience: `defineQueryClient(create)` returns a getter for ONE client,
+ * created on first call. It is a {@link QueryClient} like any other — request-
+ * scoped on a server, one per app in a browser however often the layout
+ * remounts — so it is equivalent to `export const queryClient = create()`
+ * evaluated lazily.
  *
  * @example
  * export const getQueryClient = defineQueryClient(
@@ -174,25 +226,18 @@ export function _requestClient(client: QueryClient): QueryClient {
  * // loader:  loader: () => getQueryClient().ensureQueryData(postsQuery)
  */
 export function defineQueryClient(create: () => QueryClient): () => QueryClient {
-  let browserClient: QueryClient | undefined
-  const perRequest = new WeakMap<object, QueryClient>()
+  let client: QueryClient | undefined
 
   return () => {
-    const request = _requestOwner()
-    if (request === null) {
-      if (isServer) return create()
-      browserClient ??= create()
-
-      return browserClient
-    }
-    let client = perRequest.get(request)
     if (client === undefined) {
-      const created = create()
-      client = created
-      perRequest.set(request, created)
-      // This request owns it: `useQueryClient` uses it as-is.
-      _firstRequest.set(created, requestId(request))
-      request.add(() => created.clear())
+      client = create()
+      if (process.env.NODE_ENV !== 'production' && !(client instanceof QueryClient)) {
+        // oxlint-disable-next-line no-console
+        console.warn(
+          '[Pyreon] defineQueryClient: `create` returned a QueryClient from `@tanstack/query-core`, which is ' +
+            'NOT request-scoped on a server. Construct it with `QueryClient` from `@pyreon/query`.',
+        )
+      }
     }
 
     return client

@@ -32,9 +32,9 @@ function UserProfile(props: { id: string }) {
   }
 }
 
-// One client per app in the browser, one per request on the server — never a
-// module-level `new QueryClient()` in a server-rendered app (one cache for
-// every visitor). See "One client per request on the server" in the docs.
+// One client for the app. On the server it is request-scoped: during a request
+// every call runs on that request's own cache. See "One client per request on
+// the server" in the docs.
 const getQueryClient = defineQueryClient(() => new QueryClient())
 
 const App = () => {
@@ -303,9 +303,8 @@ Access the nearest `QueryClient`. Throws if no provider is mounted above the cal
 ```ts
 import { defineQueryClient, QueryClient, dehydrate, hydrate } from '@pyreon/query'
 
-// One client per request on the server (the same one in loaders and in the
-// render), one per app in the browser. Never a module-level client: on a
-// server that is one cache, and one dehydrated payload, for every visitor.
+// Request-scoped on the server: the loader, the render and dehydrate of one
+// request share that request's cache. One client per app in the browser.
 export const getQueryClient = defineQueryClient(() => new QueryClient())
 
 // Server, inside the request (a loader, then dehydrate during the render):

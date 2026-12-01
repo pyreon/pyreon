@@ -12,8 +12,7 @@ Pass query options as a **function** (not an object) so signal reads inside trac
 import { defineQueryClient, useQuery, useMutation, QueryClientProvider, QueryClient } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 
-// One client per app in the browser, one per request on the server — never a
-// module-level `new QueryClient()` in a server-rendered app (see /docs/query).
+// One client for the app; request-scoped on the server (see /docs/query).
 const getQueryClient = defineQueryClient(() => new QueryClient())
 
 function Root() {

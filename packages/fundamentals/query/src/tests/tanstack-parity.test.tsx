@@ -67,7 +67,6 @@ describe('query-core re-export parity', () => {
     'keepPreviousData',
     'MutationCache',
     'QueryCache',
-    'QueryClient',
   ] as const
 
   const pyreon = PyreonQuery as unknown as Record<string, unknown>
@@ -79,6 +78,15 @@ describe('query-core re-export parity', () => {
       expect(pyreon[name]).toBe(core[name])
     })
   }
+
+  // NOT a re-export on purpose: `@pyreon/query`'s `QueryClient` extends query-core's so it
+  // can be request-scoped on a server (#4998). Everything that takes a query-core client
+  // still accepts it.
+  it('QueryClient is a subclass of query-core\'s QueryClient', () => {
+    expect(PyreonQuery.QueryClient).not.toBe(QueryCore.QueryClient)
+    expect(new PyreonQuery.QueryClient()).toBeInstanceOf(QueryCore.QueryClient)
+    expect(Object.getPrototypeOf(PyreonQuery.QueryClient)).toBe(QueryCore.QueryClient)
+  })
 
   it('observer classes are constructable', () => {
     const client = makeClient()

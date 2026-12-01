@@ -1,35 +1,36 @@
 // @vitest-environment node
 //
-// A server render runs `useQuery` for real: `@pyreon/query` subscribes its
-// observer synchronously during setup, and TanStack's `onSubscribe` fetches on
-// mount, so the `queryFn` runs ON THE SERVER and its result lands in whichever
-// `QueryClient` the tree was given. A client created at module scope is one
-// object per PROCESS — before #4998 every request rendered into its cache, so
-// what one request fetched was rendered for the next (and, behind ISR, cached
-// for everyone).
+// A server render runs `useQuery` for real (`@pyreon/query` subscribes during
+// setup and TanStack fetches on subscribe), loaders call the client directly,
+// and `dehydrate(client)` serialises its whole cache. A client created at module
+// scope is one object per PROCESS — before #4998 every request shared its
+// cache, so what one visitor fetched was rendered, dehydrated and (behind ISR)
+// cached for others.
 //
-// These tests drive the real server paths — `@pyreon/server`'s `createHandler`
-// (string and stream), `@pyreon/zero`'s `createISRHandler` around it, and
-// `prerender` (SSG) — with cookies read by a middleware into `ctx.locals` and
-// `useRequestLocals()` in the component, and check what request B can observe
-// of request A.
+// Every test drives the real server paths — `@pyreon/server`'s `createHandler`
+// in string and stream mode, `@pyreon/zero`'s `createISRHandler` around it, and
+// `prerender` (SSG) — with two signed-in users and one anonymous visitor, and
+// asserts on the HTML, the dehydrated state and the ISR cache.
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, useContext } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { RouterView } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { createHandler, prerender, useRequestLocals } from '@pyreon/server'
-import { createISRHandler } from '@pyreon/zero/edge'
+import type { ISRCacheEntry } from '@pyreon/zero/edge'
+import { createISRHandler, createMemoryStore } from '@pyreon/zero/edge'
+import type { QueryCache } from '@tanstack/query-core'
+import { QueryClient as CoreQueryClient } from '@tanstack/query-core'
 import type { MockInstance } from 'vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  defineQueryClient,
   dehydrate,
   hydrate,
   QueryClient,
+  QueryClientContext,
   QueryClientProvider,
   useQuery,
   useQueryClient,
@@ -37,42 +38,117 @@ import {
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
-// The cookie names the user; the "API" answers with that user's private data.
+// ─── Harness ─────────────────────────────────────────────────────────────────
+
+const ANON = 'anonymous'
+const VISITORS = ['alice', 'bob', ANON] as const
+type Visitor = (typeof VISITORS)[number]
+
+/** Who is asking: the session cookie, else (SSG) the `/u/<name>` path, else anonymous. */
+function userOf(req: Request | undefined): string {
+  const cookie = /(?:^|;\s*)user=([^;]+)/.exec(req?.headers.get('cookie') ?? '')?.[1]
+  if (cookie) return cookie
+  const path = req ? /^\/u\/([^/]+)/.exec(new URL(req.url).pathname)?.[1] : undefined
+
+  return path ?? ANON
+}
+
 const auth: Middleware = (ctx) => {
-  const m = /(?:^|;\s*)user=([^;]+)/.exec(ctx.req.headers.get('cookie') ?? '')
-  ctx.locals.user = m ? m[1] : 'anonymous'
+  ctx.locals.user = userOf(ctx.req)
 }
 
-// The idiomatic "current user" query: the key does not name the user, because
-// the session cookie does (`fetch('/api/me', { credentials: 'include' })`).
-const Profile: ComponentFn = () => {
-  const user = useRequestLocals().user as string
-  const me = useQuery(() => ({
-    queryKey: ['me'],
-    queryFn: async () => ({ secret: `secret-of-${user}` }),
-  }))
+const secret = (user: string) => ({ secret: `secret-of-${user}` })
 
-  return h('p', { id: 'me' }, () => me.data()?.secret ?? 'loading')
+/** The idiomatic "current user" query: the key does NOT name the user — the cookie does. */
+const meQuery = (user: string) => ({ queryKey: ['me'], queryFn: async () => secret(user) })
+
+/** Renders the `me` query and the dehydrated state of `stateOf()` into the HTML. */
+function page(stateOf: () => CoreQueryClient): ComponentFn {
+  return () => {
+    const user = useRequestLocals().user as string
+    const me = useQuery(() => meQuery(user))
+    const state = dehydrate(stateOf())
+
+    return h(
+      'div',
+      null,
+      h('p', { id: 'me' }, () => me.data()?.secret ?? 'loading'),
+      h('pre', { id: 'state' }, JSON.stringify(state.queries.map((q) => q.state.data))),
+    )
+  }
 }
 
-const request = (path: string, user?: string) =>
-  new Request(`http://localhost${path}`, user ? { headers: { cookie: `user=${user}` } } : {})
+type Mode = 'string' | 'stream' | 'isr' | 'ssg'
+const MODES: Mode[] = ['string', 'stream', 'isr', 'ssg']
 
-const routes: RouteRecord[] = [
-  { path: '/', component: Profile },
-  { path: '/other', component: Profile },
-  { path: '/p/:n', component: Profile },
-  { path: '*', component: () => h('p', null, 'not found') },
-]
-
-/** The pre-#4998 scaffold: one client at module scope, provided by the layout. */
-function moduleLevelApp(provider: { shareAcrossRequests?: boolean } = {}) {
-  const shared = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
-  const App: ComponentFn = () =>
-    h(QueryClientProvider, { client: shared, ...provider }, h(RouterView, null) as VNodeChild)
-
-  return { shared, App }
+interface Visit {
+  html: Record<Visitor, string>
+  /** ISR only: what the cache holds after the visits (served to every later visitor). */
+  cached: string
 }
+
+/**
+ * Alice, then Bob, then an anonymous visitor (twice under ISR: the second is a
+ * cache hit), one after another with the event loop drained in between, so a
+ * fetch started for one request has settled before the next.
+ */
+async function visit(mode: Mode, App: ComponentFn, routes: RouteRecord[]): Promise<Visit> {
+  const html = {} as Record<Visitor, string>
+  const allRoutes = [...routes, ...routes.map((r) => ({ ...r, path: `/u/:user${r.path === '/' ? '' : r.path}` }))]
+  allRoutes.push({ path: '*', component: () => h('p', null, 'not found') })
+  const handler = createHandler({ App, routes: allRoutes, middleware: [auth], mode: mode === 'stream' ? 'stream' : 'string' })
+  if (mode === 'ssg') {
+    const outDir = mkdtempSync(join(tmpdir(), 'pyreon-query-ssg-'))
+    for (const user of VISITORS) {
+      await prerender({
+        handler,
+        paths: [user === ANON ? '/' : `/u/${user}`],
+        outDir,
+        onPage: (_path, out) => {
+          html[user] = out
+
+          return false
+        },
+      })
+      await tick()
+    }
+
+    return { html, cached: '' }
+  }
+  const store = createMemoryStore<ISRCacheEntry>()
+  const serve = mode === 'isr' ? createISRHandler(handler, { revalidate: 60, store }) : handler
+  for (const user of VISITORS) {
+    const headers: Record<string, string> = user === ANON ? {} : { cookie: `user=${user}` }
+    html[user] = await (await serve(new Request('http://localhost/', { headers }))).text()
+    await tick()
+  }
+  let cached = ''
+  if (mode === 'isr') {
+    const hit = await (await serve(new Request('http://localhost/'))).text()
+    cached = JSON.stringify(await store.get('/')) + hit
+  }
+
+  return { html, cached }
+}
+
+/** No visitor's HTML holds another visitor's secret; the ISR cache holds no signed-in user's. */
+function expectNoLeak({ html, cached }: Visit): void {
+  for (const user of VISITORS) {
+    for (const other of VISITORS) {
+      if (other !== user) expect(html[user], `${user}'s page`).not.toContain(`secret-of-${other}`)
+    }
+  }
+  expect(cached, 'the ISR cache').not.toContain('secret-of-alice')
+  expect(cached, 'the ISR cache').not.toContain('secret-of-bob')
+}
+
+/** The module-level client every pre-#4998 app had. */
+function moduleClient(config: ConstructorParameters<typeof QueryClient>[0] = {}) {
+  return new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } }, ...config })
+}
+
+const layout = (client: CoreQueryClient): ComponentFn => () =>
+  h(QueryClientProvider, { client }, h(RouterView, null) as VNodeChild)
 
 let warn: MockInstance<typeof console.warn>
 
@@ -85,219 +161,214 @@ afterEach(() => warn.mockRestore())
 const queryWarnings = () =>
   warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('QueryClient'))
 
-describe('a module-level QueryClient is isolated per server request', () => {
-  for (const mode of ['string', 'stream'] as const) {
-    it(`${mode} mode: request B never renders request A's data`, async () => {
-      const { App } = moduleLevelApp()
-      const handler = createHandler({ App, routes, middleware: [auth], mode })
+// ─── (1) hooks only ──────────────────────────────────────────────────────────
 
-      const a = await (await handler(request('/', 'alice'))).text()
-      expect(a).toContain('loading') // the fetch settles after the HTML is out…
-      await tick()
-      const b = await (await handler(request('/', 'bob'))).text()
-      expect(b).not.toContain('secret-of-alice')
-      expect(b).toContain('loading')
+describe('(1) hooks only, module-level client', () => {
+  for (const mode of MODES) {
+    it(`${mode}: no visitor renders or dehydrates another's data; the module client stays empty`, async () => {
+      const shared = moduleClient()
+      const result = await visit(mode, layout(shared), [{ path: '/', component: page(useQueryClient) }])
+      expectNoLeak(result)
+      expect(dehydrate(shared).queries, 'nothing was written to the module client').toEqual([])
+    })
+  }
+})
+
+// ─── (2) the documented old pattern: dehydrate(moduleClient) ─────────────────
+
+describe('(2) dehydrate(moduleClient), the pattern the docs taught', () => {
+  for (const mode of MODES) {
+    it(`${mode}: dehydrating the module client during the render carries only this request's data`, async () => {
+      const shared = moduleClient()
+      const result = await visit(mode, layout(shared), [{ path: '/', component: page(() => shared) }])
+      expectNoLeak(result)
     })
   }
 
-  it('ISR: a credentialed request cannot seed a public page that is cached for everyone', async () => {
-    const { App } = moduleLevelApp()
-    const isr = createISRHandler(createHandler({ App, routes, middleware: [auth] }), { revalidate: 60 })
-
-    // Alice is signed in: ISR refuses to cache her render — but her query ran.
-    await (await isr(request('/', 'alice'))).text()
-    await tick()
-    // An anonymous visitor: no cookie, so ISR caches this render for everyone.
-    const anon = await (await isr(request('/'))).text()
-    const later = await (await isr(request('/'))).text()
-    expect(anon).not.toContain('secret-of-alice')
-    expect(later, 'the cached copy every later visitor gets').not.toContain('secret-of-alice')
-  })
-
-  it('SSG: a page past the first batch does not carry data fetched for an earlier page', async () => {
-    const pageUser: ComponentFn = () => h(Profile, null)
-    const { App } = moduleLevelApp()
-    const handler = createHandler({
-      App,
-      routes: [{ path: '/p/:n', component: pageUser }],
-      middleware: [(ctx) => void (ctx.locals.user = ctx.url.pathname)],
-    })
-    const pages = new Map<string, string>()
-    // prerender renders 10 pages at a time: page 11 and 12 start after 1–10 settled.
-    await prerender({
-      handler,
-      paths: Array.from({ length: 12 }, (_, i) => `/p/${i + 1}`),
-      outDir: mkdtempSync(join(tmpdir(), 'pyreon-query-ssg-')),
-      onPage: (path, html) => {
-        pages.set(path, html)
-
-        return false
-      },
-    })
-    expect(pages.size).toBe(12)
-    for (const [path, html] of pages) {
-      // String rendering does not wait for a query, so every page shows the
-      // pending state; a page that shows ANY secret read another page's fetch.
-      expect(html, path).not.toContain('secret-of-')
-      expect(html, path).toContain('loading')
-    }
-  })
-
-  it('the data stays per request: a request’s own reads see its own writes', async () => {
-    const Seed: ComponentFn = () => {
-      const user = useRequestLocals().user as string
-      useQueryClient().setQueryData(['me'], { secret: `secret-of-${user}` })
-
-      return h(Profile, null)
-    }
-    const { App } = moduleLevelApp()
-    const handler = createHandler({ App, routes: [{ path: '/', component: Seed }], middleware: [auth] })
-    for (const user of ['alice', 'bob', 'carol']) {
-      const html = await (await handler(request('/', user))).text()
-      expect(html).toContain(`secret-of-${user}`)
-    }
-  })
-
-  it('setQueryDefaults / cache callbacks carry over to the per-request client', async () => {
-    const onError = vi.fn()
-    const { QueryCache } = await import('@tanstack/query-core')
-    const shared = new QueryClient({ queryCache: new QueryCache({ onError }) })
-    shared.setQueryDefaults(['me'], { staleTime: 12_345 })
-    const seen: unknown[] = []
-    const Probe: ComponentFn = () => {
-      const client = useQueryClient()
-      seen.push([client === shared, client.getQueryDefaults(['me']).staleTime, client.getQueryCache().config.onError])
-
-      return null
-    }
-    const App: ComponentFn = () =>
-      h(QueryClientProvider, { client: shared }, h(RouterView, null) as VNodeChild)
-    const handler = createHandler({ App, routes: [{ path: '/', component: Probe }] })
-    await (await handler(request('/'))).text()
-    await (await handler(request('/'))).text()
-    expect(seen).toEqual([
-      [true, 12_345, onError],
-      [false, 12_345, onError],
-    ])
-  })
-
-  it('every request after the first leaves nothing behind: per-request clients are cleared', async () => {
-    const { shared, App } = moduleLevelApp()
-    const derived: QueryClient[] = []
-    const Probe: ComponentFn = () => {
-      derived.push(useQueryClient())
-
-      return h(Profile, null)
-    }
-    const handler = createHandler({ App, routes: [{ path: '/', component: Probe }], middleware: [auth] })
-    for (const user of ['a', 'b', 'c', 'd']) {
-      await (await handler(request('/', user))).text()
+  it('after the render (outside the request) the module client holds no visitor’s data', async () => {
+    const shared = moduleClient()
+    const handler = createHandler({ App: layout(shared), routes: [{ path: '/', component: page(useQueryClient) }], middleware: [auth] })
+    for (const user of ['alice', 'bob']) {
+      await (await handler(new Request('http://localhost/', { headers: { cookie: `user=${user}` } }))).text()
       await tick()
+      expect(JSON.stringify(dehydrate(shared))).not.toContain('secret-of-')
     }
-    expect(derived[0]).toBe(shared)
-    expect(new Set(derived.slice(1)).size).toBe(3)
-    for (const client of derived.slice(1)) expect(client.getQueryCache().getAll()).toEqual([])
-    // The shared client holds only the first request's single observer.
-    expect(shared.getQueryCache().find({ queryKey: ['me'] })!.getObserversCount()).toBe(1)
-  })
-
-  it('isolation is not a dev feature: production isolates too, without the warning', async () => {
-    vi.stubEnv('NODE_ENV', 'production')
-    try {
-      const { App } = moduleLevelApp()
-      const handler = createHandler({ App, routes, middleware: [auth] })
-      await (await handler(request('/', 'alice'))).text()
-      await tick()
-      const b = await (await handler(request('/', 'bob'))).text()
-      expect(b).not.toContain('secret-of-alice')
-    } finally {
-      vi.unstubAllEnvs()
-    }
-    expect(queryWarnings()).toEqual([])
   })
 })
 
-describe('shareAcrossRequests: the explicit opt-out for public data', () => {
-  it('shares one cache between requests, and does not warn', async () => {
-    const { shared, App } = moduleLevelApp({ shareAcrossRequests: true })
-    const Public: ComponentFn = () => {
-      const posts = useQuery(() => ({ queryKey: ['posts'], queryFn: async () => 'public-posts' }))
+// ─── (3) a loader calling the module client ──────────────────────────────────
 
-      return h('p', null, () => posts.data() ?? 'loading')
-    }
-    const handler = createHandler({ App, routes: [{ path: '/', component: Public }] })
-    expect(await (await handler(request('/'))).text()).toContain('loading')
-    await tick()
-    expect(await (await handler(request('/'))).text()).toContain('public-posts')
-    expect(shared.getQueryData(['posts'])).toBe('public-posts')
-    expect(queryWarnings()).toEqual([])
-  })
-})
-
-describe('defineQueryClient: one client per request, shared by its loaders and its render', () => {
-  it('a loader prefetches into the same client the render reads, per request', async () => {
-    const getQueryClient = defineQueryClient(() => new QueryClient())
-    const meQuery = (user: string) => ({ queryKey: ['me'], queryFn: async () => ({ secret: `secret-of-${user}` }) })
-    const App: ComponentFn = () =>
-      h(QueryClientProvider, { client: getQueryClient() }, h(RouterView, null) as VNodeChild)
-    const handler = createHandler({
-      App,
-      routes: [
+describe('(3) a route loader calling the module client directly', () => {
+  for (const mode of MODES) {
+    it(`${mode}: keys NOT naming the user — each visitor's loader and page get their own data`, async () => {
+      const shared = moduleClient()
+      const loaded: string[] = []
+      const result = await visit(mode, layout(shared), [
         {
           path: '/',
-          component: Profile,
-          loader: async ({ request: req }) => {
-            const user = /user=([^;]+)/.exec(req?.headers.get('cookie') ?? '')?.[1] ?? 'anonymous'
+          component: page(useQueryClient),
+          loader: async ({ request }) => {
+            const data = await shared.ensureQueryData(meQuery(userOf(request)))
+            loaded.push(`${userOf(request)}:${data.secret}`)
 
-            await getQueryClient().ensureQueryData(meQuery(user))
-
-            return null // the data reaches the page through the query cache, not the loader-data script
+            return null
           },
         },
-      ],
-      middleware: [auth],
+      ])
+      expectNoLeak(result)
+      for (const user of VISITORS) {
+        expect(result.html[user], `${user}'s page`).toContain(`<p id="me">secret-of-${user}</p>`)
+        expect(loaded, 'what each loader read').toContain(`${user}:secret-of-${user}`)
+      }
+      expect(dehydrate(shared).queries).toEqual([])
     })
-    expect(await (await handler(request('/', 'alice'))).text()).toContain('<p id="me">secret-of-alice</p>')
-    const bob = await (await handler(request('/', 'bob'))).text()
-    expect(bob).toContain('<p id="me">secret-of-bob</p>')
-    expect(bob).not.toContain('secret-of-alice')
+
+    it(`${mode}: keys naming the user — each visitor renders their own data with ONE fetch`, async () => {
+      const shared = moduleClient()
+      const fetches: string[] = []
+      const userQuery = (user: string) => ({
+        queryKey: ['user', user],
+        queryFn: async () => {
+          fetches.push(user)
+
+          return secret(user)
+        },
+      })
+      const Page: ComponentFn = () => {
+        const q = useQuery(() => userQuery(useRequestLocals().user as string))
+
+        return h('p', { id: 'me' }, () => q.data()?.secret ?? 'loading')
+      }
+      const result = await visit(mode, layout(shared), [
+        { path: '/', component: Page, loader: ({ request }) => shared.ensureQueryData(userQuery(userOf(request))) },
+      ])
+      expectNoLeak(result)
+      for (const user of VISITORS) expect(result.html[user]).toContain(`<p id="me">secret-of-${user}</p>`)
+      expect(fetches.filter((u) => u === 'alice')).toHaveLength(1)
+      expect(fetches.filter((u) => u === 'bob')).toHaveLength(1)
+    })
+  }
+})
+
+// ─── (4) useContext(QueryClientContext) ──────────────────────────────────────
+
+describe('(4) the client read straight from QueryClientContext', () => {
+  for (const mode of MODES) {
+    it(`${mode}: reads and writes stay in the request`, async () => {
+      const shared = moduleClient()
+      const Page: ComponentFn = () => {
+        const user = useRequestLocals().user as string
+        const client = useContext(QueryClientContext)!
+        const before = client.getQueryData<{ secret: string }>(['me'])
+        client.setQueryData(['me'], secret(user))
+
+        return h('p', { id: 'me' }, `${before?.secret ?? 'empty'}|${client.getQueryData<{ secret: string }>(['me'])!.secret}`)
+      }
+      const result = await visit(mode, layout(shared), [{ path: '/', component: Page }])
+      expectNoLeak(result)
+      for (const user of VISITORS) expect(result.html[user]).toContain(`<p id="me">empty|secret-of-${user}</p>`)
+    })
+  }
+})
+
+// ─── (5) concurrent, interleaved streaming requests ──────────────────────────
+
+describe('(5) concurrent streaming requests', () => {
+  it('a request that starts while another’s fetch is in flight never gets that fetch', async () => {
+    const shared = moduleClient()
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const slowMe = (user: string) => ({
+      queryKey: ['me'],
+      queryFn: async () => {
+        if (user === 'alice') await gate
+
+        return secret(user)
+      },
+    })
+    const handler = createHandler({
+      App: layout(shared),
+      routes: [{ path: '/', component: page(useQueryClient), loader: ({ request }) => shared.ensureQueryData(slowMe(userOf(request))) }],
+      middleware: [auth],
+      mode: 'stream',
+    })
+    const go = (user: string) =>
+      handler(new Request('http://localhost/', { headers: { cookie: `user=${user}` } })).then((r) => r.text())
+    const alice = go('alice')
+    await tick()
+    const bob = go('bob')
+    await tick()
+    release()
+    const [a, b] = await Promise.all([alice, bob])
+    expect(a).toContain('<p id="me">secret-of-alice</p>')
+    expect(b).toContain('<p id="me">secret-of-bob</p>')
+    expect(b).not.toContain('secret-of-alice')
+    expect(a).not.toContain('secret-of-bob')
+  })
+})
+
+// ─── (6) the opt-out ─────────────────────────────────────────────────────────
+
+describe('(6) shareAcrossRequests: true — one cache on purpose, for public data', () => {
+  it('shares between requests, in hooks and in loaders', async () => {
+    const shared = new QueryClient({ shareAcrossRequests: true, defaultOptions: { queries: { staleTime: 30_000 } } })
+    let fetched = 0
+    const posts = { queryKey: ['posts'], queryFn: async () => `public-posts-${++fetched}` }
+    const Public: ComponentFn = () => {
+      const q = useQuery(() => posts)
+
+      return h('p', null, () => q.data() ?? 'loading')
+    }
+    const handler = createHandler({ App: layout(shared), routes: [{ path: '/', component: Public, loader: () => shared.ensureQueryData(posts) }] })
+    expect(await (await handler(new Request('http://localhost/'))).text()).toContain('public-posts-1')
+    expect(await (await handler(new Request('http://localhost/'))).text()).toContain('public-posts-1')
+    expect(fetched).toBe(1)
+    expect(shared.getQueryData(['posts'])).toBe('public-posts-1')
     expect(queryWarnings()).toEqual([])
   })
+})
 
-  it('outside a request on a server every call is a fresh client', () => {
-    const getQueryClient = defineQueryClient(() => new QueryClient())
-    expect(getQueryClient()).not.toBe(getQueryClient())
-  })
+// ─── (7) aborted and throwing requests leave nothing behind ──────────────────
 
-  it('clears the request’s client when the request ends (no gc timers left behind)', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const made: QueryClient[] = []
-      const getQueryClient = defineQueryClient(() => {
-        const c = new QueryClient({ defaultOptions: { queries: { gcTime: 5 * 60_000 } } })
-        made.push(c)
+describe('(7) per-request clients are released however the request ends', () => {
+  it('rendered, thrown and aborted requests: every request cache is emptied, the module client untouched', async () => {
+    const shared = moduleClient()
+    const caches: QueryCache[] = []
+    const Track: ComponentFn = () => {
+      const user = useRequestLocals().user as string
+      const client = useQueryClient()
+      client.setQueryData(['me'], secret(user))
+      caches.push(client.getQueryCache())
+      if (user === 'thrower') throw new Error('render failed')
 
-        return c
-      })
-      const App: ComponentFn = () =>
-        h(QueryClientProvider, { client: getQueryClient() }, h(RouterView, null) as VNodeChild)
-      const handler = createHandler({
-        App,
-        routes: [{ path: '/', component: Profile, loader: () => getQueryClient().prefetchQuery({ queryKey: ['x'], queryFn: async () => 1 }) }],
-        middleware: [auth],
-      })
-      const before = vi.getTimerCount()
-      for (let i = 0; i < 5; i++) await (await handler(request('/', `u${i}`))).text()
-      await vi.advanceTimersByTimeAsync(10)
-      expect(made).toHaveLength(5)
-      for (const c of made) expect(c.getQueryCache().getAll()).toEqual([])
-      expect(vi.getTimerCount() - before, 'a 5-minute gc timer per request would retain every client').toBe(0)
-    } finally {
-      vi.useRealTimers()
+      return h(page(useQueryClient), null)
     }
+    for (const mode of ['string', 'stream'] as const) {
+      const handler = createHandler({ App: layout(shared), routes: [{ path: '/', component: Track }], middleware: [auth], mode })
+      const req = (user: string, signal?: AbortSignal) =>
+        new Request('http://localhost/', { headers: { cookie: `user=${user}` }, ...(signal ? { signal } : {}) })
+      await (await handler(req('alice'))).text()
+      // String mode answers 500; a stream has sent its 200 before the throw.
+      const thrown = await handler(req('thrower'))
+      await thrown.text().catch(() => '')
+      if (mode === 'string') expect(thrown.status).toBe(500)
+      const abort = new AbortController()
+      const res = await handler(req('bob', abort.signal))
+      const reader = res.body!.getReader()
+      await reader.read()
+      abort.abort()
+      await reader.cancel()
+      await tick()
+    }
+    expect(caches.length).toBeGreaterThanOrEqual(6)
+    expect(new Set(caches).size, 'one cache per request').toBe(caches.length)
+    for (const cache of caches) expect(cache.getAll()).toEqual([])
+    expect(shared.getQueryCache().getAll()).toEqual([])
   })
 
-  it('isolated per-request clients are cleared too (explicit gcTime)', async () => {
+  it('no gc timers outlive a request (explicit gcTime)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const shared = new QueryClient({ defaultOptions: { queries: { gcTime: 5 * 60_000 } } })
@@ -306,75 +377,101 @@ describe('defineQueryClient: one client per request, shared by its loaders and i
 
         return null
       }
-      const App: ComponentFn = () =>
-        h(QueryClientProvider, { client: shared }, h(RouterView, null) as VNodeChild)
-      const handler = createHandler({ App, routes: [{ path: '/', component: Prefetch }] })
-      await (await handler(request('/'))).text() // first request: uses `shared` itself
-      await vi.advanceTimersByTimeAsync(10)
+      const handler = createHandler({
+        App: layout(shared),
+        routes: [{ path: '/', component: Prefetch, loader: () => shared.prefetchQuery({ queryKey: ['y'], queryFn: async () => 2 }) }],
+      })
       const before = vi.getTimerCount()
-      for (let i = 0; i < 5; i++) await (await handler(request('/'))).text()
+      for (let i = 0; i < 5; i++) await (await handler(new Request('http://localhost/'))).text()
       await vi.advanceTimersByTimeAsync(10)
-      expect(vi.getTimerCount() - before).toBe(0)
+      expect(vi.getTimerCount() - before, 'a 5-minute gc timer per request would retain every request client').toBe(0)
     } finally {
       vi.useRealTimers()
     }
   })
 })
 
-describe('hydration round-trip with the request’s client', () => {
-  it('dehydrating useQueryClient() in the render carries only this request’s queries', async () => {
-    const states: unknown[] = []
-    const Page: ComponentFn = () => {
-      const user = useRequestLocals().user as string
+// ─── Configuration carries over; production; plain TanStack clients ──────────
+
+describe('the per-request client is configured like the module client', () => {
+  it('default options, setQueryDefaults and cache callbacks carry over; the instance stays the identity', async () => {
+    const onError = vi.fn()
+    const { QueryCache: Cache } = await import('@tanstack/query-core')
+    const shared = new QueryClient({ queryCache: new Cache({ onError }), defaultOptions: { queries: { retry: 7 } } })
+    shared.setQueryDefaults(['me'], { staleTime: 12_345 })
+    const seen: unknown[] = []
+    const Probe: ComponentFn = () => {
       const client = useQueryClient()
-      client.setQueryData(['profile', user], { secret: `secret-of-${user}` })
-      states.push(dehydrate(client))
+      seen.push([
+        client === shared,
+        client.getQueryDefaults(['me']).staleTime,
+        client.getQueryCache().config.onError,
+        client.getDefaultOptions().queries?.retry,
+        client.getQueryCache() === shared.getQueryCache(),
+      ])
 
       return null
     }
-    const { App } = moduleLevelApp()
-    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], middleware: [auth] })
-    await (await handler(request('/', 'alice'))).text()
-    await (await handler(request('/', 'bob'))).text()
-
-    const browser = new QueryClient()
-    hydrate(browser, JSON.parse(JSON.stringify(states.at(-1))))
-    expect(browser.getQueryCache().getAll().map((q) => q.state.data)).toEqual([{ secret: 'secret-of-bob' }])
-  })
-})
-
-describe('dev warnings', () => {
-  it('fires on the second request that reads a module-level client, once, naming the fix', async () => {
-    const { App } = moduleLevelApp()
-    const handler = createHandler({ App, routes, middleware: [auth] })
-    await (await handler(request('/', 'alice'))).text()
-    expect(queryWarnings(), 'one request alone cannot tell').toEqual([])
-    await (await handler(request('/', 'bob'))).text()
-    await (await handler(request('/other', 'carol'))).text()
-    expect(queryWarnings()).toHaveLength(1)
-    expect(queryWarnings()[0]).toMatch(/^\[Pyreon\] One QueryClient was used by two different server requests/)
-    expect(queryWarnings()[0]).toContain('defineQueryClient')
+    const handler = createHandler({ App: layout(shared), routes: [{ path: '/', component: Probe }] })
+    await (await handler(new Request('http://localhost/'))).text()
+    await (await handler(new Request('http://localhost/'))).text()
+    expect(seen).toEqual([
+      [true, 12_345, onError, 7, true],
+      [true, 12_345, onError, 7, true],
+    ])
+    // Outside a request: the instance's own cache, separate from each request's.
+    expect(shared.getQueryDefaults(['me']).staleTime).toBe(12_345)
+    expect(shared instanceof CoreQueryClient).toBe(true)
   })
 
-  it('stays silent when one client is read many times inside ONE request', async () => {
-    const Twice: ComponentFn = () => h('div', null, h(Profile, null), h(Profile, null))
-    const { App } = moduleLevelApp()
-    const handler = createHandler({ App, routes: [{ path: '/', component: Twice }], middleware: [auth], mode: 'stream' })
-    await (await handler(request('/', 'alice'))).text()
+  it('isolation is not a dev feature: production isolates too, without warnings', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      const shared = moduleClient()
+      expectNoLeak(await visit('string', layout(shared), [{ path: '/', component: page(() => shared) }]))
+    } finally {
+      vi.unstubAllEnvs()
+    }
     expect(queryWarnings()).toEqual([])
   })
 
-  it('warns when a loader writes the module-level client during another request', async () => {
-    const shared = new QueryClient()
-    const App: ComponentFn = () =>
-      h(QueryClientProvider, { client: shared }, h(RouterView, null) as VNodeChild)
-    const handler = createHandler({
-      App,
-      routes: [{ path: '/', component: Profile, loader: () => shared.prefetchQuery({ queryKey: ['l'], queryFn: async () => 1 }) }],
-      middleware: [auth],
-    })
-    await (await handler(request('/', 'alice'))).text()
-    await (await handler(request('/', 'bob'))).text()
-    expect(queryWarnings().some((m) => m.includes('written during a server request outside a component'))).toBe(true)
+  it('a plain @tanstack/query-core client: hooks are isolated per request, and dev mode says to switch', async () => {
+    const shared = new CoreQueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
+    expectNoLeak(await visit('string', layout(shared), [{ path: '/', component: page(useQueryClient) }]))
+    expect(shared.getQueryCache().getAll()).toEqual([])
+    expect(queryWarnings().some((m) => m.includes('from `@tanstack/query-core`'))).toBe(true)
+  })
+
+  it('dev: warns once when a client that served requests is used on the server outside one', async () => {
+    const shared = moduleClient()
+    await visit('string', layout(shared), [{ path: '/', component: page(useQueryClient) }])
+    expect(queryWarnings()).toEqual([])
+    shared.getQueryData(['me'])
+    shared.getQueryData(['me'])
+    expect(queryWarnings()).toHaveLength(1)
+    expect(queryWarnings()[0]).toMatch(/OUTSIDE a request/)
+  })
+})
+
+// ─── Hydration round trip ────────────────────────────────────────────────────
+
+describe('hydration round trip', () => {
+  it('the state a request dehydrates hydrates into a browser client with only that visitor’s data', async () => {
+    const states: string[] = []
+    const shared = moduleClient()
+    const Page: ComponentFn = () => {
+      const user = useRequestLocals().user as string
+      shared.setQueryData(['profile', user], secret(user))
+      states.push(JSON.stringify(dehydrate(shared)))
+
+      return null
+    }
+    const handler = createHandler({ App: layout(shared), routes: [{ path: '/', component: Page }], middleware: [auth] })
+    await (await handler(new Request('http://localhost/', { headers: { cookie: 'user=alice' } }))).text()
+    await (await handler(new Request('http://localhost/', { headers: { cookie: 'user=bob' } }))).text()
+
+    const browser = new QueryClient()
+    hydrate(browser, JSON.parse(states.at(-1)!))
+    expect(browser.getQueryCache().getAll().map((q) => q.state.data)).toEqual([secret('bob')])
   })
 })

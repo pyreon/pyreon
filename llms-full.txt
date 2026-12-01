@@ -1859,9 +1859,9 @@ import {
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Declare the client with defineQueryClient: one per app in the browser,
-//    one per request on the server (also in that request's loaders). Never a
-//    module-level `new QueryClient()` in a server-rendered app.
+// 1. Declare the client once. It is request-scoped on a server: during a
+//    server request every call (hooks, loaders, dehydrate) runs on that
+//    request's own cache. defineQueryClient is the lazy form of a module const.
 const getQueryClient = defineQueryClient(() => new QueryClient())
 
 const App = () => (

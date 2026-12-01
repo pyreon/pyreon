@@ -169,7 +169,7 @@ It **auto-detects your package manager** from the lockfile (`bun.lock` → bun, 
   @pyreon/query — TanStack Query adapter …
   1. Add the provider near your app root:
       import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
-      // one per app in the browser, one per request on the server (never a module-level new QueryClient())
+      // one client for the app; request-scoped on the server
       export const getQueryClient = defineQueryClient(() => new QueryClient())
       <QueryClientProvider client={getQueryClient()}> <App /> </QueryClientProvider>
   2. Use it:

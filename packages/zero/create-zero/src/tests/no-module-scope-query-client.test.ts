@@ -1,13 +1,15 @@
 /**
- * Nothing we hand to users may create a `QueryClient` that one server process
- * shares between requests (#4998): not the create-zero templates, not a code
- * example in the docs, not the `pyreon add @pyreon/query` recipe.
+ * What we hand to users (the create-zero templates, every docs code example,
+ * the `pyreon add @pyreon/query` recipe) declares the app's `QueryClient` in
+ * ONE shape: `defineQueryClient(() => new QueryClient())`, or a client created
+ * per call / per component, or a browser-only (`mount`) snippet.
  *
- * A server evaluates a module once for every request, so a module-level client
- * is one cache for all visitors: `useQuery` fetches during a server render and
- * what it fetched for one visitor was rendered for the next (and, behind ISR,
- * cached for everyone). `@pyreon/query` now isolates such a client per request,
- * but the examples must still teach the per-request shape.
+ * Background (#4998): a server evaluates a module once for every request, so a
+ * module-level client used to be one cache for all visitors. `@pyreon/query`'s
+ * `QueryClient` is now request-scoped on the server, so a module-level one no
+ * longer leaks; but a client built from `@tanstack/query-core` still would,
+ * and the examples keep teaching the single shape the scaffold uses rather
+ * than two.
  *
  * Read with the TypeScript parser, not a regex. A `new QueryClient(…)` is
  * rejected when it is:

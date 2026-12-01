@@ -1,18 +1,10 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, onMount, provide, useContext } from '@pyreon/core'
 import type { QueryClient } from '@tanstack/query-core'
-import { _requestClient, _shareAcrossRequests } from './request-client'
+import { _hookClient, _requestClient } from './request-client'
 
 export interface QueryClientProviderProps extends Props {
   client: QueryClient
-  /**
-   * Server only. Let every request read and write this ONE client's cache. Use
-   * it only for a client that caches data that is the same for every visitor:
-   * without it, each server request after the first renders into its own
-   * client derived from this one, so no request can see another's data.
-   * No effect in a browser.
-   */
-  shareAcrossRequests?: boolean | undefined
   children?: VNodeChild
 }
 
@@ -27,7 +19,6 @@ export const QueryClientContext = createContext<QueryClient | null>(null)
  * mount(h(QueryClientProvider, { client }, h(App, null)), el)
  */
 function QueryClientProvider(props: QueryClientProviderProps): VNode {
-  if (props.shareAcrossRequests === true) _shareAcrossRequests(props.client)
   provide(QueryClientContext, props.client)
 
   // client.mount() activates window focus refetching and online/offline handling.
@@ -58,10 +49,9 @@ export { _QueryClientProvider as QueryClientProvider }
  * Returns the nearest QueryClient provided by <QueryClientProvider>.
  * Throws if called outside of one.
  *
- * During a server render this is the client of THIS request: a client that a
- * different request already used (one created at module scope) is replaced by
- * a per-request client derived from it, unless it was provided with
- * `shareAcrossRequests`. In a browser it is always the provided client.
+ * It is the provided client. A `QueryClient` from `@pyreon/query` is
+ * request-scoped on a server by itself; a plain `@tanstack/query-core` client
+ * is replaced, during a server request, by that request's own copy.
  */
 export function useQueryClient(): QueryClient {
   const client = useContext(QueryClientContext)
@@ -72,4 +62,13 @@ export function useQueryClient(): QueryClient {
   }
 
   return _requestClient(client)
+}
+
+/**
+ * @internal What this package's hooks use: the client `useQueryClient()`
+ * returns, resolved once to the TanStack client it runs on now (this request's
+ * own client during a server request), so observers call it directly.
+ */
+export function _useHookClient(): QueryClient {
+  return _hookClient(useQueryClient())
 }

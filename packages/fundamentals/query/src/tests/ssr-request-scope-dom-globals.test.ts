@@ -36,7 +36,7 @@ it('a module-level client is still isolated per request when DOM globals exist o
     await new Promise((r) => setTimeout(r, 0))
     const b = await (await handler(new Request('http://localhost/', { headers: { 'x-user': 'bob' } }))).text()
     expect(b).not.toContain('secret-of-alice')
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('two different server requests'))).toBe(true)
+    expect(shared.getQueryCache().getAll(), 'no request wrote the module client').toEqual([])
   } finally {
     warn.mockRestore()
   }

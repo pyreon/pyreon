@@ -14,7 +14,6 @@ export type {
   Mutation,
   MutationFilters,
   MutationState,
-  QueryClientConfig,
   QueryFilters,
   QueryKey,
   QueryState,
@@ -46,7 +45,6 @@ export {
   onlineManager,
   QueriesObserver,
   QueryCache,
-  QueryClient,
   QueryObserver,
   replaceEqualDeep,
   // v5 sentinel: type-safe way to disable a query (`queryFn: skipToken`).
@@ -57,7 +55,8 @@ export {
 
 export type { QueryClientProviderProps } from './query-client'
 export { QueryClientContext, QueryClientProvider, useQueryClient } from './query-client'
-export { defineQueryClient } from './request-client'
+export type { QueryClientConfig } from './request-client'
+export { defineQueryClient, QueryClient } from './request-client'
 export type { HydrationBoundaryProps } from './hydration-boundary'
 export { HydrationBoundary } from './hydration-boundary'
 export type { IsRestoringProviderProps } from './is-restoring'

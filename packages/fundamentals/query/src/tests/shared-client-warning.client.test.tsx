@@ -66,3 +66,47 @@ it('defineQueryClient gives ONE client per app in the browser, however often it 
   expect(getQueryClient()).toBe(getQueryClient())
   expect(made).toBe(1)
 })
+
+it('(8) in the browser a QueryClient is a plain instance: no proxy, one cache, hooks see it as is', async () => {
+  const { types } = await import('node:util')
+  const { QueryClient: CoreQueryClient } = await import('@tanstack/query-core')
+  const client = new QueryClient()
+  expect(types.isProxy(client)).toBe(false)
+  expect(client).toBeInstanceOf(CoreQueryClient)
+  expect(client.getQueryCache()).toBe(client.getQueryCache())
+  client.setQueryData(['k'], 1)
+  expect(client.getQueryCache().find({ queryKey: ['k'] })?.state.data).toBe(1)
+})
+
+it('(8) hydration round trip in the browser: dehydrated state renders without a fetch', async () => {
+  const { dehydrate, hydrate } = await import('../index')
+  const server = new QueryClient()
+  server.setQueryData(['greeting'], 'hello from the server')
+  const state = JSON.parse(JSON.stringify(dehydrate(server)))
+
+  const browser = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })
+  hydrate(browser, state)
+  let fetched = 0
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const unmount = mount(
+    <QueryClientProvider client={browser}>
+      {() => {
+        const q = useQuery(() => ({
+          queryKey: ['greeting'],
+          queryFn: async () => {
+            fetched++
+            return 'refetched'
+          },
+        }))
+        return <p>{() => String(q.data())}</p>
+      }}
+    </QueryClientProvider>,
+    el,
+  )
+  await new Promise((r) => setTimeout(r, 0))
+  expect(el.textContent).toBe('hello from the server')
+  expect(fetched).toBe(0)
+  unmount()
+  el.remove()
+})
