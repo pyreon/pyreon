@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { build } from 'vite'
+import { testCacheDir } from './vite-test-cache'
 
 import { generateIconSetSource } from '../icons-plugin'
 
@@ -75,6 +76,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 /** Bundle one entry through Vite (Rolldown) and return the chunk code. */
 async function bundle(entryFile: string): Promise<string> {
   const result = await build({
+    cacheDir: testCacheDir(),
     logLevel: 'silent',
     // Anchored: a string alias would prefix-match `@pyreon/zero/<subpath>`.
     resolve: { alias: [{ find: /^@pyreon\/zero$/, replacement: join(dir, 'zero-stub.ts') }] },
