@@ -59,6 +59,7 @@ export async function findConfigFile(root: string): Promise<string | null> {
       // Not present — try the next candidate.
     }
   }
+
   return null
 }
 
@@ -100,6 +101,7 @@ export async function loadConfig(
   }
   const config = mod.default
   validateConfigShape(config, configFile, root)
+
   return { config: config as ContentConfig, configFile }
 }
 
@@ -223,6 +225,7 @@ export function viteRunnerLoader(
       },
     }
     const { module } = await runnerImport<{ default?: unknown }>(file, inline)
+
     return module
   }
 }

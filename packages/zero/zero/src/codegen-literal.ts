@@ -73,6 +73,7 @@ export function jsIdentifier(raw: string, taken: Set<string>): string {
   let name = base
   while (taken.has(name)) name = `${name}_`
   taken.add(name)
+
   return name
 }
 
