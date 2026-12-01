@@ -153,7 +153,7 @@ At build time the plugin:
 - Adds `font-display: swap` to prevent Flash of Invisible Text (FOIT)
 - Auto-computes size-adjusted fallback `@font-face`s (default on) to **eliminate** font-swap CLS — see [`fallbackAdjust`](#eliminating-font-swap-cls-fallbackadjust)
 
-Google Fonts downloads share one 60-second budget across the CSS and every font response body. A stalled or failed download is aborted, logs a warning, and uses the CDN fallback. Only complete downloads are cached; use local fonts for builds without provider access.
+Google Fonts downloads are retried (3 attempts with backoff) inside one 60-second budget across the CSS and every font response body; a stalled or failed attempt is aborted. When the download still fails, `onFetchError` decides: `'fallback'` (default) logs a warning and uses the CDN, `'error'` fails the build. Set `onFetchError: process.env.CI ? 'error' : 'fallback'` for a build CI measures or deploys, so a network blip cannot ship a CDN-font site whose font swap shifts layout. Only complete downloads are cached; use local fonts for builds without provider access.
 
 Local fonts:
 
@@ -302,6 +302,7 @@ Use `image: false` when you handle image optimization via a third-party CDN prov
 | `display` | `'swap' \| 'block' \| 'fallback' \| 'optional' \| 'auto'` | `'swap'` | `font-display` value for all declarations. |
 | `preload` | `boolean` | `true` | Emit `<link rel="preload">` tags for critical fonts. |
 | `selfHost` | `boolean` | `true` | Self-host Google Fonts at build time. `false` keeps the Google CDN link. |
+| `onFetchError` | `'fallback' \| 'error'` | `'fallback'` | When self-hosting fails after its retries: warn and use the CDN, or fail the build. |
 | `subsets` | `string[]` | — (keep all) | Restrict self-hosted subsets, e.g. `['latin', 'latin-ext']`. Drops unused subsets (Cyrillic/Greek/…) from the build output. Opt-in; self-host only; **runtime is unchanged** (the browser already skips unused subsets via `unicode-range`). See [Trimming subsets](#trimming-subsets-latin-only-sites). |
 | `fallbacks` | `Record<string, FallbackMetrics>` | — | **Manual** size-adjusted fallback metrics per family (takes precedence over `fallbackAdjust`). |
 | `fallbackAdjust` | `boolean \| { applyTo?: string \| boolean }` | `true` | **Auto-compute** size-adjusted fallback `@font-face`s (the `next/font` technique) to eliminate font-swap CLS, plus a `--pyreon-font-<slug>` cascade variable. `{ applyTo: 'body' }` also writes the `font-family` binding for you. See [Eliminating font-swap CLS](#eliminating-font-swap-cls-fallbackadjust). |

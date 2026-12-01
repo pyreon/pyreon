@@ -171,7 +171,7 @@ import hero from './hero.jpg?optimize'
 
 Self-hosted font URLs (the inlined `@font-face` CSS and the preload hints) carry the build's base, so a subpath deploy loads them from `<base>assets/fonts/`.
 
-Google Fonts self-hosting has one 60-second download budget for the CSS and all font response bodies. Failure aborts active requests, warns, and uses the existing CDN fallback; completed downloads are cached for subsequent builds. Use local fonts when builds must work without provider access.
+Google Fonts self-hosting retries the download (3 attempts with backoff) inside one 60-second budget for the CSS and all font response bodies; each failed attempt aborts its requests. When it still fails, the default `onFetchError: 'fallback'` warns and uses the CDN; `onFetchError: 'error'` fails the build instead (recommended in CI). Completed downloads are cached for subsequent builds. Use local fonts when builds must work without provider access.
 
 ## Vite plugins (server-only)
 
