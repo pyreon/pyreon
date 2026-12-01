@@ -204,7 +204,7 @@ describe('heal-release-chain — a release candidate is a cut, a snapshot is not
 })
 
 describe('check-breaking-changeset-codemod — breaking means minor in 0.x, major from 1.0', () => {
-  const CM = new Map<string, string>()
+  const CM = new Map<string, readonly string[]>()
   const zero = (bump: string) => `---\n'@pyreon/zero': ${bump}\n---\n\nChanged.\n`
   it('breakingBump follows the fixed group version', () => {
     expect(breakingBump('0.54.0')).toBe('minor')
