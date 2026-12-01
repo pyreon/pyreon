@@ -163,13 +163,13 @@ export function infiniteOptionsName(op: IrOperation): string {
  * component. The hook adds the "undefined args = not ready" contract every
  * generated query hook has.
  */
-export function emitInfinite(f: SourceFile, op: IrOperation, disabledFn: string): void {
+export function emitInfinite(f: SourceFile, op: IrOperation, disabledFn: string, ref: string = op.id): void {
   const p = op.pagination
   if (!p) return
-  const data = `Awaited<ReturnType<typeof ${op.id}>>`
-  const input = `Parameters<typeof ${op.id}>[0]`
+  const data = `Awaited<ReturnType<typeof ${ref}>>`
+  const input = `Parameters<typeof ${ref}>[0]`
   const pp = pageParamType(p, op)
-  const err = errorTypeOf(op)
+  const err = errorTypeOf(op, ref)
   const opts = `UseInfiniteQueryOptions<${data}, ${err}, readonly unknown[], ${pp}>`
   const name = infiniteOptionsName(op)
   const hook = `${hookOf(op) as string}Infinite`
@@ -189,11 +189,11 @@ export function emitInfinite(f: SourceFile, op: IrOperation, disabledFn: string)
     "hook's `key` too, so the prefetch lands where the hook reads.",
   )
   f.line(`export function ${name}(args: ${input}, options?: ${QUERY_HOOK_KEY_OPTION}): ${opts} {`)
-  f.line(`  const base: readonly unknown[] = [...${op.id}.key(args), 'infinite']`)
+  f.line(`  const base: readonly unknown[] = [...${ref}.key(args), 'infinite']`)
   f.line('  return {')
   f.line('    queryKey: options?.key ? options.key(base) : base,')
   f.line(
-    `    queryFn: ({ pageParam, signal }) => ${op.id}({ ...args, query: { ...args?.query, ${propKey(p.param)}: pageParam }, signal }),`,
+    `    queryFn: ({ pageParam, signal }) => ${ref}({ ...args, query: { ...args?.query, ${propKey(p.param)}: pageParam }, signal }),`,
   )
   f.line(`    initialPageParam: ${initial(p)},`)
   f.line(`    getNextPageParam: (last, _pages, ${p.kind === 'offset' || p.kind === 'page' ? 'current' : '_current'}) => {`)
@@ -222,7 +222,7 @@ export function emitInfinite(f: SourceFile, op: IrOperation, disabledFn: string)
   f.line('    const { key, ...extra } = options?.() ?? {}')
   f.line('    if (a === undefined) {')
   f.line('      return {')
-  f.line(`        queryKey: [...${op.id}.key.prefix, ${HELD_KEY}, 'infinite'],`)
+  f.line(`        queryKey: [...${ref}.key.prefix, ${HELD_KEY}, 'infinite'],`)
   f.line(`        queryFn: ${disabledFn},`)
   f.line(`        initialPageParam: ${initial(p)},`)
   f.line('        getNextPageParam: () => undefined,')
