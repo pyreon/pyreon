@@ -8,10 +8,14 @@
  * (or has no islands) never downloads it. Imports nothing from the app side.
  */
 import type { ComponentFn } from '@pyreon/core'
-import { hydrateIslandsAuto } from '@pyreon/server/client'
-import { startServerIslands } from './client-server-islands'
+import { hydrateIslandsAuto, setServerIslandBase } from '@pyreon/server/client'
 import type { IslandRootLoader, IslandsRegistry } from './client-marker'
 import { isObjectLiteral } from './object-literal'
+
+/** zero's route base, a build-time constant (see vite-plugin.ts). */
+declare const __ZERO_BASE__: string
+/** `false` when the app's source declares no server island (client-flags-plugin.ts). */
+declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
 
 /**
  * Hydrate the islands on an islands-only page. Returns a cleanup that ends
@@ -31,7 +35,13 @@ export function startIslands(
   const storeState = (globalThis as Record<string, unknown>).__PYREON_STORE_STATE__
   if (typeof hydrateStores === 'function' && isObjectLiteral(storeState)) hydrateStores(storeState)
 
-  startServerIslands()
+  // The base for server islands an island renders (no router runs here to
+  // give it; `client-server-islands.ts` says why it is code, not the DOM).
+  // The top-level ones are activated by `client-marker.ts`. Compiled out when
+  // the app's source declares no server island (`__ZERO_SERVER_ISLANDS__`).
+  if (typeof __ZERO_SERVER_ISLANDS__ === 'undefined' || __ZERO_SERVER_ISLANDS__) {
+    setServerIslandBase(typeof __ZERO_BASE__ !== 'undefined' ? __ZERO_BASE__ : '/')
+  }
   if (!islands) return () => {}
 
   return hydrateIslandsAuto(

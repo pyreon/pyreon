@@ -51,6 +51,11 @@ interface SentinelState {
    * the silence past both scopes.
    */
   silentDepth: number
+  /**
+   * Packages allowed ONE more module location (`allowSecondCopyOfRegistered`),
+   * mapped to that location once it registers (`null` until then).
+   */
+  secondCopy?: Map<string, string | null>
 }
 
 const SENTINEL_KEY = Symbol.for('pyreon/singleton-sentinel-state')
@@ -171,6 +176,19 @@ export function registerSingleton(pkg: string, version: string, location: string
   // Same normalized location → HMR re-eval / vi.resetModules() → allow silently.
   // Different location → genuine dual-instance → trigger detection.
   if (existing.location === marker.location) return
+  // The one second copy allowed for a package this process had loaded when
+  // `allowSecondCopyOfRegistered` ran (a dev server's module graph next to the
+  // config process). Bound to the first other location; a third still trips.
+  // Dev-server only, so behind the bare gate: a production bundle (every app
+  // that imports `signal`) carries none of it.
+  if (process.env.NODE_ENV !== 'production') {
+    const second = state.secondCopy?.get(pkg)
+    if (second === null) {
+      state.secondCopy!.set(pkg, marker.location)
+      return
+    }
+    if (second === marker.location) return
+  }
   const mode = getDetectionMode()
   if (mode === 'silent') return
   const message = formatError(pkg, existing, marker)
@@ -195,6 +213,25 @@ export function registerSingleton(pkg: string, version: string, location: string
  *
  * @internal
  */
+/**
+ * Allow every package registered SO FAR exactly one more module location.
+ *
+ * For a dev server: the process that loaded the Vite config already holds one
+ * copy of whatever `@pyreon/*` packages the config imported (the lib build),
+ * and the SSR module graph evaluates a second copy (the source) for the app.
+ * That pair is expected; a third location of the same package, or a second
+ * copy of a package the config never loaded, is a real duplicate and still
+ * trips detection. Call it once the config is loaded (zero's
+ * `configureServer`). Idempotent: a package already allowed keeps its slot.
+ */
+export function allowSecondCopyOfRegistered(): void {
+  const state = getSentinelState()
+  if (!state.secondCopy) state.secondCopy = new Map()
+  for (const pkg of state.markers.keys()) {
+    if (!state.secondCopy.has(pkg)) state.secondCopy.set(pkg, null)
+  }
+}
+
 export function _resetSentinel(): void {
   const host = globalThis as Record<symbol, unknown>
   delete host[SENTINEL_KEY]
