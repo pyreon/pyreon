@@ -109,8 +109,49 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
     code = step.code
     changed = true
   }
+  for (const w of remainingImportedHookCalls(code, filename, warnings)) warnings.push(w)
   if (!changed && warnings.length === 0) return null
+
   return { code, warnings }
+}
+
+/**
+ * A call of a hook or store imported from another source file that inlining left in place — inside a closure handed to
+ * a runtime helper (`createHttp({ use: [bearer(() => useAuth().store.token())] })`), a handler, a nested expression
+ * or module scope. Only a whole `const x = useX(…)` statement in a component is inlined, and a store lowers only in
+ * the file that defines it, so the emit named `useAuth`, which exists nowhere natively, and nothing warned (#4953).
+ * Named once per hook, unless a statement-level warning already names it.
+ */
+function remainingImportedHookCalls(code: string, filename: string, warnings: readonly string[]): string[] {
+  const parsed = parseSync(filename, code, { sourceType: 'module', lang: 'tsx' })
+  if (parsed.errors.length > 0) return []
+  const program = parsed.program as Node
+  const imported = new Map<string, string>()
+  for (const imp of program.body as Node[]) {
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isRelative(imp.source.value)) continue
+    for (const sp of imp.specifiers as Node[]) {
+      if (sp.type !== 'ImportNamespaceSpecifier' && sp.importKind !== 'type' && HOOK_NAME.test(sp.local.name)) imported.set(sp.local.name, imp.source.value)
+    }
+  }
+  if (imported.size === 0) return []
+  const called = new Set<string>()
+  const visit = (n: Node): void => {
+    if (!n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    if (n.type === 'CallExpression' && n.callee?.type === 'Identifier' && imported.has(n.callee.name)) called.add(n.callee.name)
+    for (const [k, v] of Object.entries(n)) if (k !== 'parent') visit(v)
+  }
+  visit(program.body)
+
+  return [...called]
+    .filter((name) => !warnings.some((w) => w.startsWith(`${name}() `)))
+    .map(
+      (name) =>
+        `${name}() is imported from '${imported.get(name)}' and called where native code cannot lower it: only a whole \`const x = ${name}(…)\` statement in a component body inlines a hook from another file, and a store lowers only in the file that defines it — inside a closure (a \`createHttp({ use: [bearer(() => …)] })\` token, a handler) or at module scope the emit names \`${name}\`, which does not exist natively, so the build fails. Define it in this file, or read it in the component and pass the value in.`,
+    )
 }
 
 function inlineOnce(
@@ -198,6 +239,7 @@ function inlineOnce(
     }
     if (removals.length > 0) code = applyEdits(code, removals)
   }
+
   return { code, warnings }
 }
 
@@ -223,6 +265,7 @@ function collectHooks(program: Node, source: string): Map<string, HookDef> {
       }
     }
   }
+
   return out
 }
 
@@ -253,6 +296,7 @@ function hookDef(name: string, fn: Node, stmt: Node, source: string): HookDef {
     }
   }
   if (containsReturnOutsideNestedFunctions(body.slice(0, -1))) return refuse('it returns early')
+
   return { ...base, params, body, refusal: undefined }
 }
 
@@ -306,8 +350,10 @@ function callSite(s: Node, hooks: Map<string, HookDef>): CallSite | undefined {
       }
       map.set(p.key.name, p.value.name)
     }
+
     return { hookName: c.callee.name, args: c.arguments, destructure: map, declKind: s.kind }
   }
+
   return { hookName: c.callee.name, args: c.arguments, declKind: 'unsupported-pattern' }
 }
 
@@ -389,6 +435,7 @@ function expandCall(site: CallSite, hook: HookDef, source: string, fileNames: Se
 
   const parts = statements.map((s) => rewrite(hookSrc, s.start, s.end, paramText, renames))
   if (tail) parts.push(tail + rewrite(hookSrc, arg.start, arg.end, paramText, renames))
+
   return { text: parts.join('\n') }
 }
 
@@ -431,6 +478,7 @@ function rewrite(
     if (kind === 'shorthand') edits.push({ start: id.start, end: id.end, text: `${name}: ${replacement}` })
     else edits.push({ start: id.start, end: id.end, text: replacement })
   })
+
   return applyEdits(source.slice(0, end), edits).slice(start)
 }
 
@@ -521,6 +569,7 @@ function collectImportedHooks(
       out.set(sp.local.name, { ...def, name: sp.local.name, origin: { local: sp.local.name, modulePath: path, ...needs } })
     }
   }
+
   return out
 }
 
@@ -565,6 +614,7 @@ function findExportedHook(
       if (d && (d.type === 'FunctionDeclaration' || d.type === 'ArrowFunctionExpression' || d.type === 'FunctionExpression')) {
         return { def: hookDef('default', d, stmt, source), path, top: moduleTopBindings(program, source, path) }
       }
+
       return { reason: 'default-exports something that is not a function' }
     }
     if (stmt.type !== 'ExportNamedDeclaration') continue
@@ -582,6 +632,7 @@ function findExportedHook(
       // `export { useMe } from './me'` / `export { default as useMe } from './me'`
       const next = resolveModule(path, stmt.source.value, readModule)
       if (!next) return { reason: `re-exports \`${exportName}\` from '${stmt.source.value}', which was not found` }
+
       return findExportedHook(next.path, next.source, local, readModule, seen)
     }
   }
@@ -595,6 +646,7 @@ function findExportedHook(
       if (!('reason' in result)) return result
     }
   }
+
   return { reason: `exports no hook named \`${exportName}\`` }
 }
 
@@ -634,6 +686,7 @@ function moduleTopBindings(program: Node, source: string, path = ''): Map<string
       out.set(decl.id.name, { kind: 'value' })
     }
   }
+
   return out
 }
 
@@ -702,6 +755,7 @@ function collectImportedTypes(
       spent.add(sp.local.name)
     }
   }
+
   return spent
 }
 
@@ -743,6 +797,7 @@ function requirementsOf(
       imports.set(name, { ...b, typeOnly: true })
     }
   }
+
   return { imports, types }
 }
 
@@ -762,6 +817,7 @@ function collectTypeRefs(node: Node): Set<string> {
     for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k])
   }
   visit(node)
+
   return out
 }
 
@@ -802,6 +858,7 @@ function mergeRequirements(
     lines.set(typeKey(name), copied)
   }
   for (const [k, v] of lines) additions.set(k, v)
+
   return undefined
 }
 
@@ -810,6 +867,7 @@ function rebase(spec: string, fromFile: string, toFile: string): string {
   const target = resolve(dirname(fromFile), spec).replace(/\.(c|m)?[jt]sx?$/, '')
   let rel = relative(dirname(toFile), target).split('\\').join('/')
   if (!rel.startsWith('.')) rel = `./${rel}`
+
   return rel
 }
 
@@ -817,6 +875,7 @@ function importLine(local: string, imported: string, spec: string, typeOnly: boo
   const kw = typeOnly ? 'import type' : 'import'
   if (imported === 'default') return `${kw} ${local} from '${spec}'`
   if (imported === '*') return `${kw} * as ${local} from '${spec}'`
+
   return `${kw} { ${imported === local ? local : `${imported} as ${local}`} } from '${spec}'`
 }
 
@@ -828,6 +887,7 @@ function importText(specifiers: Node[], spec: string, source: string): string {
   if (def) parts.push(def.local.name)
   if (ns) parts.push(`* as ${ns.local.name}`)
   if (named.length > 0) parts.push(`{ ${named.join(', ')} }`)
+
   return `import ${parts.join(', ')} from '${spec}'`
 }
 
@@ -835,6 +895,7 @@ function importText(specifiers: Node[], spec: string, source: string): string {
 function calledName(s: Node, names: Map<string, string>): string | undefined {
   const call =
     s.type === 'ExpressionStatement' ? s.expression : s.type === 'VariableDeclaration' && s.declarations.length === 1 ? s.declarations[0].init : undefined
+
   return call?.type === 'CallExpression' && call.callee?.type === 'Identifier' && names.has(call.callee.name) ? call.callee.name : undefined
 }
 
@@ -876,6 +937,7 @@ export function walkRefs(node: Node, visit: (id: Node, kind: RefKind) => void, p
       (parent?.type === 'VariableDeclarator' && key === 'id') ||
       ((parent?.type === 'FunctionDeclaration' || parent?.type === 'FunctionExpression' || parent?.type === 'ArrowFunctionExpression') && (key === 'id' || key === 'params'))
     visit(node, isBinding ? 'binding' : 'ref')
+
     return
   }
   if (node.type === 'JSXIdentifier') {
@@ -885,6 +947,7 @@ export function walkRefs(node: Node, visit: (id: Node, kind: RefKind) => void, p
     } else if (parent?.type === 'JSXMemberExpression' && key === 'object') {
       visit(node, 'ref')
     }
+
     return
   }
   for (const k of Object.keys(node)) {
@@ -899,6 +962,7 @@ function topLevelLocals(statements: Node[]): string[] {
     if (s.type !== 'VariableDeclaration') continue
     for (const d of s.declarations as Node[]) collectPatternNames(d.id, out)
   }
+
   return out
 }
 
@@ -939,6 +1003,7 @@ export function collectNestedBindings(body: Node[]): Set<string> {
       if (n.id && nested) names.push(n.id.name)
       for (const x of names) out.add(x)
       visit(n.body, true)
+
       return
     }
     if (nested && n.type === 'VariableDeclaration') {
@@ -959,6 +1024,7 @@ export function collectNestedBindings(body: Node[]): Set<string> {
     }
   }
   visit(body, false)
+
   return out
 }
 
@@ -979,6 +1045,7 @@ function containsReturnOutsideNestedFunctions(statements: Node[]): boolean {
     for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k])
   }
   visit(statements)
+
   return found
 }
 
@@ -994,6 +1061,7 @@ export function collectAllIdentifierNames(program: Node): Set<string> {
     for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k])
   }
   visit(program)
+
   return out
 }
 
@@ -1013,6 +1081,7 @@ function countReferences(program: Node): Map<string, number> {
       }
     }
   }
+
   return counts
 }
 
@@ -1051,5 +1120,6 @@ export function applyEdits(source: string, edits: Edit[]): string {
     out = out.slice(0, e.start) + e.text + out.slice(e.end)
     floor = e.start
   }
+
   return out
 }

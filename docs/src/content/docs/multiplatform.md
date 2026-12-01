@@ -1391,6 +1391,7 @@ every warning; treat any warning as "this construct is outside v1."
 | array literals + spreads | `[...xs, item]` → concatenation |
 | zero-param accessor arrows in condition positions | unwrap to their body (`when={() => cond()}`) |
 | zero-arg accessors in TEXT/child position | both spellings resolve to the VALUE: the inline arrow `{() => shout()}` unwraps to its body, and a bare reference to a zero-arg function (`const shout = () => …` used as `{shout}`) is CALLED. Native has no accessor concept — the surrounding body re-runs — so the call is the equivalent. Scope is text/child position and arity zero: a bare reference in PROP position (`onPress={handler}`) stays a reference, and a function taking arguments is left alone |
+| a hook or store imported from another source file | a whole `const x = useX(…)` statement in a component body inlines the hook (`inline-hooks.ts`); every OTHER call of one — inside a closure handed to a runtime helper (`createHttp({ use: [bearer(() => useAuth().store.token())] })`), a handler, module scope — is NAMED on both targets (#4953): a store lowers only in the file that defines it, so define it (and the client that sends its token) in the file that uses it |
 
 **Types**
 | Shape | Notes |
