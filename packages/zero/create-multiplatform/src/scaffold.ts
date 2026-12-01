@@ -163,6 +163,53 @@ fun pyreonVersionCode(): Int {
 `
 
 /**
+ * The oldest Node major `@pyreon/native-cli` runs on: its `engines.node` (`tests/first-gradle-build.test.ts` reads it).
+ * Both node searches skip an older node, so a stale `/usr/local/bin/node` does not shadow a current nvm one.
+ */
+export const NODE_MIN_MAJOR = 22
+
+/**
+ * Where BOTH native builds look for node after PATH, in this order: the Gradle module (`GRADLE_NATIVE_WIRING`) and
+ * the build scripts (`SH_RESOLVE_NODE`) are generated from this one table, so the two searches cannot drift. `where`
+ * is what each pair names (the test checks both sides contain it); `shell: null` is a Windows-only location.
+ */
+export const NODE_INSTALL_LOCATIONS: readonly { where: string; kotlin: string; shell: string | null }[] = [
+  { where: '/opt/homebrew/bin/node', kotlin: 'add(File("/opt/homebrew/bin/node"))', shell: '"/opt/homebrew/bin/node"' },
+  { where: '/usr/local/bin/node', kotlin: 'add(File("/usr/local/bin/node"))', shell: '"/usr/local/bin/node"' },
+  { where: 'VOLTA_HOME', kotlin: 'env("VOLTA_HOME")?.let { add(File(it, "bin/" + exe)) }', shell: '"${VOLTA_HOME:+${VOLTA_HOME}/bin/node}"' },
+  { where: 'NVM_BIN', kotlin: 'env("NVM_BIN")?.let { add(File(it, exe)) }', shell: '"${NVM_BIN:+${NVM_BIN}/node}"' },
+  {
+    where: '.nvm/versions/node',
+    kotlin: 'pyreonNewestNode(File(home, ".nvm/versions/node"), "bin/node")?.let { add(it) }',
+    shell: '"$(pyreon_newest_node "${HOME:+${HOME}/.nvm/versions/node}" bin/node)"',
+  },
+  {
+    where: 'FNM_DIR',
+    kotlin: 'env("FNM_DIR")?.let { pyreonNewestNode(File(it, "node-versions"), "installation/bin/node")?.let { add(it) } }',
+    shell: '"$(pyreon_newest_node "${FNM_DIR:+${FNM_DIR}/node-versions}" installation/bin/node)"',
+  },
+  {
+    where: '.local/share/fnm/node-versions',
+    kotlin: 'pyreonNewestNode(File(home, ".local/share/fnm/node-versions"), "installation/bin/node")?.let { add(it) }',
+    shell: '"$(pyreon_newest_node "${HOME:+${HOME}/.local/share/fnm/node-versions}" installation/bin/node)"',
+  },
+  {
+    where: 'Library/Application Support/fnm/node-versions',
+    kotlin: 'pyreonNewestNode(File(home, "Library/Application Support/fnm/node-versions"), "installation/bin/node")?.let { add(it) }',
+    shell: '"$(pyreon_newest_node "${HOME:+${HOME}/Library/Application Support/fnm/node-versions}" installation/bin/node)"',
+  },
+  {
+    where: 'APPDATA',
+    kotlin: 'env("APPDATA")?.let { pyreonNewestNode(File(it, "fnm/node-versions"), "installation/node.exe")?.let { add(it) } }',
+    shell: null,
+  },
+  { where: 'ProgramFiles', kotlin: 'env("ProgramFiles")?.let { add(File(it, "nodejs/node.exe")) }', shell: null },
+]
+
+const KOTLIN_NODE_LOCATIONS = NODE_INSTALL_LOCATIONS.map((l) => `    ${l.kotlin}`).join('\n')
+const SHELL_NODE_LOCATIONS = NODE_INSTALL_LOCATIONS.flatMap((l) => (l.shell === null ? [] : [`    ${l.shell}`])).join(' \\\n')
+
+/**
  * Resolve the app's Pyreon native wiring while Gradle CONFIGURES the app module (#4963).
  *
  * The Kotlin source roots, artifacts and R8 rules of the Pyreon packages the app installs are only known after
@@ -209,40 +256,53 @@ val pyreonNativeCli: File = generateSequence(pyreonAppDir) { it.parentFile }
 // pyreon.node in android/gradle.properties wins and is used alone. Otherwise node on PATH,
 // then the usual install locations, because Android Studio started from the Dock does not
 // see your shell's PATH: Homebrew, /usr/local, Volta, nvm (NVM_BIN, then the newest
-// ~/.nvm version), fnm (newest version), and %ProgramFiles%\\nodejs on Windows.
+// ~/.nvm version), fnm (newest version), and the Windows installs. A node older than
+// ${NODE_MIN_MAJOR} (what @pyreon/native-cli needs) is skipped.
+val pyreonNodeMinMajor = ${NODE_MIN_MAJOR}
 fun pyreonVersionKey(name: String): List<Int> = name.trimStart('v').split('.').map { it.toIntOrNull() ?: 0 }
 fun pyreonNewestNode(versionsDir: File, binary: String): File? = versionsDir.listFiles().orEmpty()
-    .filter { File(it, binary).isFile }
+    .filter { File(it, binary).let { node -> node.isFile && node.canExecute() } }
     .maxWithOrNull { a, b ->
         val x = pyreonVersionKey(a.name)
         val y = pyreonVersionKey(b.name)
         x.zip(y).map { (p, q) -> p.compareTo(q) }.firstOrNull { it != 0 } ?: x.size.compareTo(y.size)
     }
     ?.let { File(it, binary) }
+fun pyreonNodeMajor(node: File): Int? = try {
+    providers.exec {
+        commandLine(node.path, "--version")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().removePrefix("v").substringBefore('.').toIntOrNull()
+} catch (e: Exception) {
+    null
+}
 val pyreonNodeSetting: String? = providers.gradleProperty("pyreon.node").orNull
 val pyreonNodeCandidates: List<File> = if (pyreonNodeSetting != null) listOf(File(pyreonNodeSetting)) else buildList {
     val env = { name: String -> providers.environmentVariable(name).orNull }
     val home = File(System.getProperty("user.home"))
     val exe = if (System.getProperty("os.name").startsWith("Windows")) "node.exe" else "node"
     env("PATH")?.split(File.pathSeparator)?.filter { it.isNotEmpty() }?.forEach { add(File(it, exe)) }
-    add(File("/opt/homebrew/bin/node"))
-    add(File("/usr/local/bin/node"))
-    env("VOLTA_HOME")?.let { add(File(it, "bin/" + exe)) }
-    env("NVM_BIN")?.let { add(File(it, exe)) }
-    pyreonNewestNode(File(home, ".nvm/versions/node"), "bin/node")?.let { add(it) }
-    for (fnm in listOfNotNull(env("FNM_DIR")?.let { File(it) }, File(home, ".local/share/fnm"), File(home, "Library/Application Support/fnm"))) {
-        pyreonNewestNode(File(fnm, "node-versions"), "installation/bin/node")?.let { add(it) }
-    }
-    env("APPDATA")?.let { appData -> pyreonNewestNode(File(appData, "fnm/node-versions"), "installation/node.exe")?.let { add(it) } }
-    env("ProgramFiles")?.let { add(File(it, "nodejs/node.exe")) }
+${KOTLIN_NODE_LOCATIONS}
 }
-val pyreonNode: File? = pyreonNodeCandidates.firstOrNull { it.isFile && it.canExecute() }
+val pyreonTooOldNodes = mutableListOf<String>()
+val pyreonNode: File? = pyreonNodeCandidates.asSequence()
+    .filter { it.isFile && it.canExecute() }
+    .firstOrNull { node ->
+        val major = pyreonNodeMajor(node)
+        val ok = major != null && major >= pyreonNodeMinMajor
+        if (!ok) pyreonTooOldNodes.add(node.path + " (Node " + (major?.toString() ?: "unknown") + ")")
+        ok
+    }
 if (pyreonNode != null) logger.info("[Pyreon] node: " + pyreonNode.path)
 
 // Without a node, an IDE sync can still use the source roots an earlier wire wrote
 // (with a warning); the build itself needs node too. A wire that RAN and failed never
 // falls back: its error is a real problem with this app's dependencies.
-val pyreonNoNode: String? = if (pyreonNode != null) null else
+val pyreonNoNode: String? = if (pyreonNode != null) null else if (pyreonTooOldNodes.isNotEmpty())
+    "[Pyreon] found only a node older than " + pyreonNodeMinMajor + ": " + pyreonTooOldNodes.joinToString(", ") +
+        ". @pyreon/native-cli needs Node " + pyreonNodeMinMajor + " or newer: install it, or set " +
+        "pyreon.node=/absolute/path/to/node in android/gradle.properties."
+else
     "[Pyreon] no node to run pyreon-native wire with: " +
         (if (pyreonNodeSetting != null) "pyreon.node=" + pyreonNodeSetting + " is not an executable file"
         else "none on PATH or in the usual install locations") +
@@ -305,37 +365,69 @@ done
 export const SH_RESOLVE_NODE = `# ONE node for every Pyreon step, never npx: Xcode runs build phases, and Android Studio
 # its Gradle, without your shell's PATH. In order: PYREON_NODE (the Gradle build sets it to
 # the node it resolved), NODE_BINARY or PYREON_NODE from ios/.xcode.env.local (gitignored;
-# e.g. export NODE_BINARY=$(command -v node)), node on PATH, then the usual install
+# e.g. export NODE_BINARY=$(command -v node)), then node on PATH and the usual install
 # locations: Homebrew, /usr/local, Volta, nvm (NVM_BIN, then the newest ~/.nvm version), fnm.
-pyreon_newest_node() { # <versions dir> <node path inside one version>
-  local newest
-  newest="$(ls "$1" 2>/dev/null | awk '{ v = $0; sub(/^v/, "", v); split(v, p, "."); printf "%09d%09d%09d %s\\n", p[1], p[2], p[3], $0 }' | sort | tail -n 1 | cut -d' ' -f2- || true)"
-  if [[ -n "\${newest}" ]]; then echo "$1/\${newest}/$2"; fi
+# A named node is used alone; a searched node older than ${NODE_MIN_MAJOR} (what @pyreon/native-cli
+# needs) is skipped.
+pyreon_node_min=${NODE_MIN_MAJOR}
+pyreon_newest_node() { # <versions dir, may be empty> <node path inside one version>
+  local version
+  if [[ -z "$1" || ! -d "$1" ]]; then return 0; fi
+  # Newest first; the first version directory that holds an executable node wins.
+  while IFS= read -r version; do
+    if [[ -n "\${version}" && -f "$1/\${version}/$2" && -x "$1/\${version}/$2" ]]; then
+      echo "$1/\${version}/$2"
+      return 0
+    fi
+  done < <(ls "$1" 2>/dev/null | awk '{ v = $0; sub(/^v/, "", v); split(v, p, "."); printf "%09d%09d%09d %s\\n", p[1], p[2], p[3], $0 }' | sort -r | cut -d' ' -f2- || true)
 }
+pyreon_node_major() { # <node> -> its major version, or nothing
+  local v
+  v="$("$1" --version 2>/dev/null || true)"
+  v="\${v#v}"
+  v="\${v%%.*}"
+  if [[ "\${v}" =~ ^[0-9]+$ ]]; then echo "\${v}"; fi
+}
+pyreon_node_help="Install Node \${pyreon_node_min} or newer, or name it: NODE_BINARY=/absolute/path/to/node in ios/.xcode.env.local (Xcode), pyreon.node=/absolute/path/to/node in android/gradle.properties (Gradle)."
 if [[ -z "\${PYREON_NODE:-}" && -f "\${PROJECT_DIR}/ios/.xcode.env.local" ]]; then
   # shellcheck disable=SC1091
   source "\${PROJECT_DIR}/ios/.xcode.env.local"
   PYREON_NODE="\${PYREON_NODE:-\${NODE_BINARY:-}}"
 fi
-if [[ -z "\${PYREON_NODE:-}" ]]; then
+if [[ -n "\${PYREON_NODE:-}" ]]; then
+  pyreon_named="\${PYREON_NODE}"
+  PYREON_NODE="$(command -v "\${pyreon_named}" || true)"
+  if [[ -z "\${PYREON_NODE}" ]]; then
+    echo "error: [Pyreon] no node to run @pyreon/native-cli with: \${pyreon_named} is not executable. \${pyreon_node_help}" >&2
+    exit 1
+  fi
+  pyreon_major="$(pyreon_node_major "\${PYREON_NODE}")"
+  if [[ -z "\${pyreon_major}" || "\${pyreon_major}" -lt "\${pyreon_node_min}" ]]; then
+    echo "error: [Pyreon] \${PYREON_NODE} is Node \${pyreon_major:-unknown}; @pyreon/native-cli needs Node \${pyreon_node_min} or newer. \${pyreon_node_help}" >&2
+    exit 1
+  fi
+else
+  pyreon_too_old=""
   for pyreon_candidate in \\
     "$(command -v node || true)" \\
-    /opt/homebrew/bin/node \\
-    /usr/local/bin/node \\
-    "\${VOLTA_HOME:+\${VOLTA_HOME}/bin/node}" \\
-    "\${NVM_BIN:+\${NVM_BIN}/node}" \\
-    "$(pyreon_newest_node "\${HOME}/.nvm/versions/node" bin/node)" \\
-    "$(pyreon_newest_node "\${FNM_DIR:-\${HOME}/.local/share/fnm}/node-versions" installation/bin/node)" \\
-    "$(pyreon_newest_node "\${HOME}/Library/Application Support/fnm/node-versions" installation/bin/node)"; do
+${SHELL_NODE_LOCATIONS}; do
     if [[ -n "\${pyreon_candidate}" && -f "\${pyreon_candidate}" && -x "\${pyreon_candidate}" ]]; then
-      PYREON_NODE="\${pyreon_candidate}"
-      break
+      pyreon_major="$(pyreon_node_major "\${pyreon_candidate}")"
+      if [[ -n "\${pyreon_major}" && "\${pyreon_major}" -ge "\${pyreon_node_min}" ]]; then
+        PYREON_NODE="\${pyreon_candidate}"
+        break
+      fi
+      pyreon_too_old="\${pyreon_too_old} \${pyreon_candidate} (Node \${pyreon_major:-unknown})"
     fi
   done
-fi
-if [[ -z "\${PYREON_NODE:-}" || ! -x "$(command -v "\${PYREON_NODE}" || true)" ]]; then
-  echo "error: [Pyreon] no node to run @pyreon/native-cli with\${PYREON_NODE:+ (PYREON_NODE=\${PYREON_NODE} is not executable)}: none on PATH or in the usual install locations. Install Node.js, or name it: NODE_BINARY=/absolute/path/to/node in ios/.xcode.env.local (Xcode), pyreon.node=/absolute/path/to/node in android/gradle.properties (Gradle)." >&2
-  exit 1
+  if [[ -z "\${PYREON_NODE:-}" && -n "\${pyreon_too_old}" ]]; then
+    echo "error: [Pyreon] found only a node older than \${pyreon_node_min}:\${pyreon_too_old}. @pyreon/native-cli needs Node \${pyreon_node_min} or newer. \${pyreon_node_help}" >&2
+    exit 1
+  fi
+  if [[ -z "\${PYREON_NODE:-}" ]]; then
+    echo "error: [Pyreon] no node to run @pyreon/native-cli with: none on PATH or in the usual install locations. \${pyreon_node_help}" >&2
+    exit 1
+  fi
 fi
 pyreon_native() {
   "\${PYREON_NODE}" "\${pyreon_cli_dir}/node_modules/@pyreon/native-cli/bin/pyreon-native.js" "$@"
@@ -361,20 +453,29 @@ if [[ -n "\${PROJECT_FILE_PATH:-}" && -f "\${PROJECT_FILE_PATH}/project.pbxproj"
   for group in generated PyreonNative WebContent; do
     dir="\${PROJECT_DIR}/ios/\${group}"
     # The project's files under the group, as paths relative to it: every PBXGroup's
-    # children, walked from the group whose path is this folder.
+    # children, walked from the group whose path is this folder (a PBXVariantGroup, a
+    # localized file, lists one file per language).
     listed="$(awk -v top="\${group}" '
       function label(line,   s, e) { s = index(line, "/* "); e = index(line, " */"); return (s && e > s) ? substr(line, s + 3, e - s - 3) : "" }
-      function walk(id, prefix,   n, kids, i, k) {
+      function walk(id, prefix,   n, kids, i, k, m, langs, j) {
         n = split(children[id], kids, " ")
         for (i = 1; i <= n; i++) {
           k = kids[i]
           if (k in isgroup) walk(k, prefix ((k in folder) ? folder[k] : name[k]) "/")
-          else print prefix name[k]
+          else if (k in variant) {
+            # A localized file (en.lproj/X.strings, fr.lproj/X.strings): one entry per language.
+            m = split(children[k], langs, " ")
+            for (j = 1; j <= m; j++) print prefix file(langs[j])
+          }
+          else print prefix file(k)
         }
       }
+      function file(id) { return (id in refpath) ? refpath[id] : name[id] }
+      index($0, "isa = PBXFileReference;") { p = $0; sub(/.* path = /, "", p); sub(/;.*/, "", p); gsub(/"/, "", p); refpath[$1] = p; next }
       !cur && substr($0, 1, 2) == "\\t\\t" && substr($0, 3, 1) != "\\t" && substr($0, length($0) - 2) == "= {" { cur = $1; name[cur] = label($0); next }
       cur && $0 == "\\t\\t};" { cur = ""; inkids = 0; next }
       cur && index($0, "isa = PBXGroup;") { isgroup[cur] = 1 }
+      cur && index($0, "isa = PBXVariantGroup;") { variant[cur] = 1 }
       cur && index($0, "children = (") { inkids = 1; next }
       cur && inkids && index($0, ");") { inkids = 0; next }
       cur && inkids { name[$1] = label($0); children[cur] = children[cur] " " $1; next }

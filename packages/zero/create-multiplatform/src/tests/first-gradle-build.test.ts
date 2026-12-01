@@ -23,7 +23,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildScaffold, GRADLE_NATIVE_WIRING, SH_REQUIRE_NATIVE_CLI, SH_RESOLVE_NODE, SH_XCODE_PROJECT_CURRENT } from '../scaffold'
+import {
+  buildScaffold,
+  GRADLE_NATIVE_WIRING,
+  NODE_INSTALL_LOCATIONS,
+  NODE_MIN_MAJOR,
+  SH_REQUIRE_NATIVE_CLI,
+  SH_RESOLVE_NODE,
+  SH_XCODE_PROJECT_CURRENT,
+} from '../scaffold'
 
 const REPO = fileURLToPath(new URL('../../../../../', import.meta.url))
 const files = buildScaffold({ name: 'demo-app' })
@@ -46,8 +54,12 @@ afterEach(() => {
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-const bash = (script: string, env: Record<string, string> = {}): { status: number | null; out: string } => {
-  const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, ...env } })
+/** `env` values of `undefined` remove the variable (as `env -i` would). */
+const bash = (script: string, env: Record<string, string | undefined> = {}): { status: number | null; out: string } => {
+  const merged: Record<string, string> = {}
+  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) merged[k] = v
+  const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: merged })
+
   return { status: r.status, out: `${r.stdout}${r.stderr}` }
 }
 
@@ -122,7 +134,7 @@ describe('Android: the native source roots are resolved while Gradle configures 
       return i
     })
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    expect(GRADLE_NATIVE_WIRING).toContain('val pyreonNode: File? = pyreonNodeCandidates.firstOrNull { it.isFile && it.canExecute() }')
+    expect(GRADLE_NATIVE_WIRING).toContain('val pyreonNode: File? = pyreonNodeCandidates.asSequence()\n    .filter { it.isFile && it.canExecute() }')
   })
 
   it('the compile task gets the same node (PYREON_NODE), not the PATH Gradle was started with', () => {
@@ -190,16 +202,62 @@ describe('build scripts refuse to run without an install', () => {
   })
 })
 
+describe('one node search, generated for both builds from one table', () => {
+  it(`the floor is @pyreon/native-cli's engines.node (Node ${NODE_MIN_MAJOR})`, () => {
+    for (const pkg of ['packages/native/cli/package.json', 'packages/zero/create-multiplatform/package.json']) {
+      const engines = (JSON.parse(readFileSync(join(REPO, pkg), 'utf8')) as { engines: { node: string } }).engines.node
+      expect(engines, pkg).toBe(`>=${NODE_MIN_MAJOR}`)
+    }
+    expect(GRADLE_NATIVE_WIRING).toContain(`val pyreonNodeMinMajor = ${NODE_MIN_MAJOR}`)
+    expect(SH_RESOLVE_NODE).toContain(`pyreon_node_min=${NODE_MIN_MAJOR}`)
+  })
+
+  it('each location names the same place on both sides (Windows-only ones are Gradle-only)', () => {
+    for (const l of NODE_INSTALL_LOCATIONS) {
+      expect(l.kotlin, l.where).toContain(l.where)
+      if (l.shell !== null) expect(l.shell, l.where).toContain(l.where)
+      else expect(l.kotlin, l.where).toMatch(/node\.exe/)
+    }
+  })
+
+  it('the Gradle list is PATH then exactly the table, in order', () => {
+    const body = GRADLE_NATIVE_WIRING.slice(GRADLE_NATIVE_WIRING.indexOf('else buildList {'), GRADLE_NATIVE_WIRING.indexOf('val pyreonTooOldNodes'))
+    const adds = body.split('\n').filter((l) => /^ {4}\S/.test(l) && /\badd\(/.test(l))
+    expect(adds).toEqual([
+      '    env("PATH")?.split(File.pathSeparator)?.filter { it.isNotEmpty() }?.forEach { add(File(it, exe)) }',
+      ...NODE_INSTALL_LOCATIONS.map((l) => `    ${l.kotlin}`),
+    ])
+  })
+
+  it('the shell list is PATH then exactly the non-Windows table, in order', () => {
+    const start = SH_RESOLVE_NODE.indexOf('for pyreon_candidate in')
+    const list = SH_RESOLVE_NODE.slice(start, SH_RESOLVE_NODE.indexOf('; do\n', start))
+    const words = list.split('\n').slice(1).map((l) => l.replace(/ \\$/, ''))
+    expect(words).toEqual([
+      '    "$(command -v node || true)"',
+      ...NODE_INSTALL_LOCATIONS.flatMap((l) => (l.shell === null ? [] : [`    ${l.shell}`])),
+    ])
+  })
+
+  it('Gradle checks each found node against the floor and names the too-old ones', () => {
+    expect(GRADLE_NATIVE_WIRING).toContain('.filter { File(it, binary).let { node -> node.isFile && node.canExecute() } }')
+    expect(GRADLE_NATIVE_WIRING).toContain('val ok = major != null && major >= pyreonNodeMinMajor')
+    expect(GRADLE_NATIVE_WIRING).toContain('"[Pyreon] found only a node older than " + pyreonNodeMinMajor')
+    expect(GRADLE_NATIVE_WIRING).toContain('pyreon.node=/absolute/path/to/node in android/gradle.properties')
+  })
+})
+
 describe('build scripts: one node, found where an IDE build can see it', () => {
   // A fake node that prints which binary ran and its arguments.
-  const fakeNode = (dir: string, label: string): string => {
+  // A fake node of a given major that prints which binary ran and its arguments.
+  const fakeNode = (dir: string, label: string, major = NODE_MIN_MAJOR): string => {
     const p = join(dir, label, 'node')
     mkdirSync(dirname(p), { recursive: true })
-    writeFileSync(p, `#!/bin/sh\necho "RAN ${label}: $*"\n`, { mode: 0o755 })
+    writeFileSync(p, `#!/bin/sh\nif [ "$1" = --version ]; then echo v${major}.3.0; exit 0; fi\necho "RAN ${label}: $*"\n`, { mode: 0o755 })
 
     return p
   }
-  const resolve = (projectDir: string, env: Record<string, string>, after = 'pyreon_native wire --x') =>
+  const resolve = (projectDir: string, env: Record<string, string | undefined>, after = 'pyreon_native wire --x') =>
     bash(`set -euo pipefail\nPROJECT_DIR="${projectDir}"\npyreon_cli_dir="${projectDir}"\n${SH_RESOLVE_NODE}${after}`, env)
 
   it('PYREON_NODE (what the Gradle build passes) wins, and pyreon_native runs the installed bin with it', () => {
@@ -235,22 +293,43 @@ describe('build scripts: one node, found where an IDE build can see it', () => {
     expect(r.out.trim()).toBe(`${home}/.nvm/versions/node/v22.10.0/bin/node`)
   })
 
-  it('the install locations are tried in a fixed order after PATH', () => {
-    const order = [
-      '"$(command -v node || true)"',
-      '/opt/homebrew/bin/node',
-      '/usr/local/bin/node',
-      '${VOLTA_HOME:+${VOLTA_HOME}/bin/node}',
-      '${NVM_BIN:+${NVM_BIN}/node}',
-      '.nvm/versions/node',
-      '/fnm}/node-versions',
-      'Library/Application Support/fnm/node-versions',
-    ].map((t) => {
-      const i = SH_RESOLVE_NODE.indexOf(t)
-      expect(i, t).toBeGreaterThan(-1)
-      return i
-    })
-    expect(order).toEqual([...order].sort((a, b) => a - b))
+  it('a broken newest version (no executable node in it) is skipped for the newest working one', () => {
+    const home = temp('pyreon-node-nvm-broken-')
+    fakeNode(join(home, '.nvm/versions/node'), 'v22.1.0/bin')
+    fakeNode(join(home, '.nvm/versions/node'), 'v20.9.0/bin')
+    mkdirSync(join(home, '.nvm/versions/node/v23.0.0/bin'), { recursive: true }) // an interrupted install
+    const r = resolve(home, { PYREON_NODE: fakeNode(home, 'any'), HOME: home }, 'pyreon_newest_node "${HOME}/.nvm/versions/node" bin/node')
+    expect(r.status, r.out).toBe(0)
+    expect(r.out.trim()).toBe(`${home}/.nvm/versions/node/v22.1.0/bin/node`)
+  })
+
+  it(`a searched node older than ${NODE_MIN_MAJOR} is skipped, not used`, () => {
+    const dir = temp('pyreon-node-old-')
+    const old = fakeNode(dir, 'old-on-path', NODE_MIN_MAJOR - 4)
+    for (const v of ['v24.0.0']) fakeNode(join(dir, '.nvm/versions/node'), `${v}/bin`)
+    const r = resolve(dir, { PYREON_NODE: undefined, HOME: dir, PATH: `${dirname(old)}:/usr/bin:/bin` }, 'echo "USING ${PYREON_NODE}"')
+    // Whichever newer node the search finds next (a well-known location on this machine, else the nvm one).
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toMatch(/USING \/\S+/)
+    expect(r.out).not.toContain(`USING ${old}`)
+  })
+
+  it(`a NAMED node older than ${NODE_MIN_MAJOR} fails with its path, its version, the floor and how to name another`, () => {
+    const dir = temp('pyreon-node-old-named-')
+    const old = fakeNode(dir, 'named', 18)
+    const r = resolve(dir, { PYREON_NODE: old })
+    expect(r.status).toBe(1)
+    expect(r.out).toContain(`error: [Pyreon] ${old} is Node 18; @pyreon/native-cli needs Node ${NODE_MIN_MAJOR} or newer.`)
+    expect(r.out).toContain('NODE_BINARY=/absolute/path/to/node in ios/.xcode.env.local')
+    expect(r.out).toContain('pyreon.node=/absolute/path/to/node in android/gradle.properties')
+  })
+
+  it('HOME unset (env -i, some CI shells): no "unbound variable", the home locations are skipped', () => {
+    const dir = temp('pyreon-node-nohome-')
+    const r = resolve(dir, { PYREON_NODE: undefined, HOME: undefined, PATH: `${dirname(fakeNode(dir, 'on-path'))}:/usr/bin:/bin` })
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).not.toContain('unbound variable')
+    expect(r.out).toContain('RAN on-path:')
   })
 
   const noWellKnownNode = !existsSync('/opt/homebrew/bin/node') && !existsSync('/usr/local/bin/node')
@@ -378,6 +457,63 @@ describe('iOS: xcodegen generate stages first, and a stale project is named', ()
     expect(r.out).toContain('ios/generated/screens/Home.swift (removed)')
   })
 
+  // XcodeGen's shape for a localized file in a group (WebContent/en.lproj/Localizable.strings + fr): a
+  // PBXVariantGroup whose children are one PBXFileReference per language, each with its lproj path.
+  const variantProject = (): string => `// !$*UTF8*$!
+{
+\tobjects = {
+\t\t000000000000000000000001 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = index.html; sourceTree = "<group>"; };
+\t\t000000000000000000000002 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+\t\t000000000000000000000003 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
+\t\t000000000000000000000004 /* WebContent */ = {
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t000000000000000000000001 /* index.html */,
+\t\t\t\t000000000000000000000005 /* Localizable.strings */,
+\t\t\t);
+\t\t\tpath = WebContent;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t\t000000000000000000000005 /* Localizable.strings */ = {
+\t\t\tisa = PBXVariantGroup;
+\t\t\tchildren = (
+\t\t\t\t000000000000000000000002 /* en */,
+\t\t\t\t000000000000000000000003 /* fr */,
+\t\t\t);
+\t\t\tname = Localizable.strings;
+\t\t\tsourceTree = "<group>";
+\t\t};
+\t};
+}
+`
+  const variantApp = (files: string[]): { dir: string; project: string } => {
+    const dir = temp('pyreon-xcode-variant-')
+    for (const f of files) {
+      mkdirSync(dirname(join(dir, 'ios/WebContent', f)), { recursive: true })
+      writeFileSync(join(dir, 'ios/WebContent', f), '')
+    }
+    const project = join(dir, 'ios/DemoApp.xcodeproj')
+    mkdirSync(project, { recursive: true })
+    writeFileSync(join(project, 'project.pbxproj'), variantProject())
+
+    return { dir, project }
+  }
+  const localized = ['index.html', 'en.lproj/Localizable.strings', 'fr.lproj/Localizable.strings']
+
+  it('a localized file (PBXVariantGroup) matches its .lproj files instead of reading as stale', () => {
+    const { dir, project } = variantApp(localized)
+    const r = check(dir, project)
+    expect(r.status, r.out).toBe(0)
+  })
+
+  it('a language added to a localized file is named', () => {
+    const { dir, project } = variantApp([...localized, 'de.lproj/Localizable.strings'])
+    const r = check(dir, project)
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('ios/WebContent/de.lproj/Localizable.strings (new)')
+    expect(r.out).not.toContain('fr.lproj/Localizable.strings (')
+  })
+
   it('does nothing outside an Xcode build (npm run build:ios, the preGenCommand)', () => {
     const { dir } = app({ ...current, generated: ['App.swift', 'Extra.swift'] }, current)
     const r = check(dir)
@@ -397,7 +533,15 @@ describe('iOS: xcodegen generate stages first, and a stale project is named', ()
     mkdirSync(join(root, 'scripts'), { recursive: true })
     writeFileSync(join(root, 'scripts/build-ios.sh'), 'exit 0\n')
     for (const p of ['native-runtime-swift', 'native-router-swift']) mkdirSync(join(root, 'ios/PyreonPackages', p), { recursive: true })
-    for (const path of ['generated/App.swift', 'generated/screens/Home.swift', 'PyreonNative/PyreonRuntime-PyreonWebView.swift']) {
+    const staged = [
+      'generated/App.swift',
+      'generated/screens/Home.swift',
+      'PyreonNative/PyreonRuntime-PyreonWebView.swift',
+      'WebContent/index.html',
+      'WebContent/en.lproj/Localizable.strings',
+      'WebContent/fr.lproj/Localizable.strings',
+    ]
+    for (const path of staged) {
       mkdirSync(dirname(join(root, 'ios', path)), { recursive: true })
       writeFileSync(join(root, 'ios', path), '')
     }

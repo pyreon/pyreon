@@ -24,7 +24,7 @@ cd ios && xcodegen generate         # iOS: stages + compiles src/ first, then op
 cd android && gradle assembleDebug  # Android: one command, also on a fresh clone
 ```
 
-Both native builds work from a fresh clone once `npm install` has run. Gradle runs `pyreon-native wire` while it configures the app module, so the first build compiles the Kotlin of every installed Pyreon package (the files it writes, `android/app/pyreon-native.*`, are gitignored). XcodeGen runs `scripts/build-ios.sh` (`npm run build:ios`) before it reads `project.yml`. XcodeGen fixes the Xcode project's file list when it generates, so after adding a `.tsx` file or installing or removing a Pyreon package, run `xcodegen generate` again: the Xcode build stops with that command when it is needed. Both builds find `node` without your shell's PATH (Xcode build phases and an Android Studio started from the Dock have none): on PATH, then Homebrew, `/usr/local`, Volta, nvm and fnm, and the Android compile step uses the node Gradle resolved. If yours is elsewhere, set `pyreon.node=/absolute/path/to/node` in `android/gradle.properties` and `export NODE_BINARY=/absolute/path/to/node` in `ios/.xcode.env.local`. With no node at all, an Android Studio sync reuses the last wiring with a warning.
+Both native builds work from a fresh clone once `npm install` has run. Gradle runs `pyreon-native wire` while it configures the app module, so the first build compiles the Kotlin of every installed Pyreon package (the files it writes, `android/app/pyreon-native.*`, are gitignored). XcodeGen runs `scripts/build-ios.sh` (`npm run build:ios`) before it reads `project.yml`. XcodeGen fixes the Xcode project's file list when it generates, so after adding a `.tsx` file or installing or removing a Pyreon package, run `xcodegen generate` again: the Xcode build stops with that command when it is needed. Both builds find `node` without your shell's PATH (Xcode build phases and an Android Studio started from the Dock have none): on PATH, then Homebrew, `/usr/local`, Volta, nvm and fnm, and the Android compile step uses the node Gradle resolved. A node older than 22 (what `@pyreon/native-cli` needs) is skipped, and a named one that is too old stops the build with its path and version. If yours is elsewhere, set `pyreon.node=/absolute/path/to/node` in `android/gradle.properties` and `export NODE_BINARY=/absolute/path/to/node` in `ios/.xcode.env.local`. With no node at all, an Android Studio sync reuses the last wiring with a warning.
 
 The unscoped `npx create-multiplatform` does not work: `npx` resolves a package name, and the package is `@pyreon/create-multiplatform` (`create-multiplatform` is only its bin name). `pyreon new --native` runs the same scaffolder.
 
@@ -191,16 +191,26 @@ Apps scaffolded up to 0.55 wire the Kotlin source roots one build too late ([#49
    // pyreon.node in android/gradle.properties wins and is used alone. Otherwise node on PATH,
    // then the usual install locations, because Android Studio started from the Dock does not
    // see your shell's PATH: Homebrew, /usr/local, Volta, nvm (NVM_BIN, then the newest
-   // ~/.nvm version), fnm (newest version), and %ProgramFiles%\nodejs on Windows.
+   // ~/.nvm version), fnm (newest version), and the Windows installs. A node older than
+   // 22 (what @pyreon/native-cli needs) is skipped.
+   val pyreonNodeMinMajor = 22
    fun pyreonVersionKey(name: String): List<Int> = name.trimStart('v').split('.').map { it.toIntOrNull() ?: 0 }
    fun pyreonNewestNode(versionsDir: File, binary: String): File? = versionsDir.listFiles().orEmpty()
-       .filter { File(it, binary).isFile }
+       .filter { File(it, binary).let { node -> node.isFile && node.canExecute() } }
        .maxWithOrNull { a, b ->
            val x = pyreonVersionKey(a.name)
            val y = pyreonVersionKey(b.name)
            x.zip(y).map { (p, q) -> p.compareTo(q) }.firstOrNull { it != 0 } ?: x.size.compareTo(y.size)
        }
        ?.let { File(it, binary) }
+   fun pyreonNodeMajor(node: File): Int? = try {
+       providers.exec {
+           commandLine(node.path, "--version")
+           isIgnoreExitValue = true
+       }.standardOutput.asText.get().trim().removePrefix("v").substringBefore('.').toIntOrNull()
+   } catch (e: Exception) {
+       null
+   }
    val pyreonNodeSetting: String? = providers.gradleProperty("pyreon.node").orNull
    val pyreonNodeCandidates: List<File> = if (pyreonNodeSetting != null) listOf(File(pyreonNodeSetting)) else buildList {
        val env = { name: String -> providers.environmentVariable(name).orNull }
@@ -212,19 +222,31 @@ Apps scaffolded up to 0.55 wire the Kotlin source roots one build too late ([#49
        env("VOLTA_HOME")?.let { add(File(it, "bin/" + exe)) }
        env("NVM_BIN")?.let { add(File(it, exe)) }
        pyreonNewestNode(File(home, ".nvm/versions/node"), "bin/node")?.let { add(it) }
-       for (fnm in listOfNotNull(env("FNM_DIR")?.let { File(it) }, File(home, ".local/share/fnm"), File(home, "Library/Application Support/fnm"))) {
-           pyreonNewestNode(File(fnm, "node-versions"), "installation/bin/node")?.let { add(it) }
-       }
-       env("APPDATA")?.let { appData -> pyreonNewestNode(File(appData, "fnm/node-versions"), "installation/node.exe")?.let { add(it) } }
+       env("FNM_DIR")?.let { pyreonNewestNode(File(it, "node-versions"), "installation/bin/node")?.let { add(it) } }
+       pyreonNewestNode(File(home, ".local/share/fnm/node-versions"), "installation/bin/node")?.let { add(it) }
+       pyreonNewestNode(File(home, "Library/Application Support/fnm/node-versions"), "installation/bin/node")?.let { add(it) }
+       env("APPDATA")?.let { pyreonNewestNode(File(it, "fnm/node-versions"), "installation/node.exe")?.let { add(it) } }
        env("ProgramFiles")?.let { add(File(it, "nodejs/node.exe")) }
    }
-   val pyreonNode: File? = pyreonNodeCandidates.firstOrNull { it.isFile && it.canExecute() }
+   val pyreonTooOldNodes = mutableListOf<String>()
+   val pyreonNode: File? = pyreonNodeCandidates.asSequence()
+       .filter { it.isFile && it.canExecute() }
+       .firstOrNull { node ->
+           val major = pyreonNodeMajor(node)
+           val ok = major != null && major >= pyreonNodeMinMajor
+           if (!ok) pyreonTooOldNodes.add(node.path + " (Node " + (major?.toString() ?: "unknown") + ")")
+           ok
+       }
    if (pyreonNode != null) logger.info("[Pyreon] node: " + pyreonNode.path)
 
    // Without a node, an IDE sync can still use the source roots an earlier wire wrote
    // (with a warning); the build itself needs node too. A wire that RAN and failed never
    // falls back: its error is a real problem with this app's dependencies.
-   val pyreonNoNode: String? = if (pyreonNode != null) null else
+   val pyreonNoNode: String? = if (pyreonNode != null) null else if (pyreonTooOldNodes.isNotEmpty())
+       "[Pyreon] found only a node older than " + pyreonNodeMinMajor + ": " + pyreonTooOldNodes.joinToString(", ") +
+           ". @pyreon/native-cli needs Node " + pyreonNodeMinMajor + " or newer: install it, or set " +
+           "pyreon.node=/absolute/path/to/node in android/gradle.properties."
+   else
        "[Pyreon] no node to run pyreon-native wire with: " +
            (if (pyreonNodeSetting != null) "pyreon.node=" + pyreonNodeSetting + " is not an executable file"
            else "none on PATH or in the usual install locations") +
