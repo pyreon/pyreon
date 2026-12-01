@@ -2,7 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { REQUEST_RUNTIME } from './request-runtime'
-import { precompressStaticFiles, STATIC_CODINGS_RUNTIME } from './precompress'
+import { bunStaticResponseRuntime, precompressStaticFiles } from './precompress'
 import { stageClientThenServer } from './stage'
 import { validateBuildInputs } from './validate'
 
@@ -103,24 +103,7 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 // \`__pyreonIsHiddenPath\`: hidden files (\`/.vite/manifest.json\`, \`/.env\`)
 // are never served as static files; only \`/.well-known/\` is public.
 ${REQUEST_RUNTIME}
-// Precompressed siblings (\`.br\` / \`.gz\`, written at build time): the
-// best one the client accepts, typed as the original file, else the file.
-${STATIC_CODINGS_RUNTIME}
-async function staticResponse(path, acceptEncoding, headers) {
-  const file = Bun.file(path)
-  const codings = __pyreonStaticCodings(acceptEncoding, path)
-  if (codings) {
-    for (const [coding, suffix] of codings) {
-      const sibling = Bun.file(path + suffix)
-      if (await sibling.exists()) {
-        return new Response(sibling, {
-          headers: { "content-type": file.type, ...headers, "content-encoding": coding, vary: "Accept-Encoding" },
-        })
-      }
-    }
-  }
-  return new Response(file, { headers: codings ? { ...headers, vary: "Accept-Encoding" } : headers })
-}
+${bunStaticResponseRuntime(adapterOptions.precompress === true)}
 // \`ORIGIN\` (e.g. "https://example.com") fixes the request URL's origin:
 // without it Bun builds the URL from the client's \`Host\` header, and SSR
 // code that resolves against the request origin (a relative fetch,

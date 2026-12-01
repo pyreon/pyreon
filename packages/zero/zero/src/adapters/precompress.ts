@@ -159,3 +159,70 @@ function __pyreonStaticCodings(acceptEncoding, pathname) {
   return out.map(([coding, suffix]) => [coding, suffix])
 }
 `
+
+/**
+ * The node runner's static-file reader. With `precompress` off (the default)
+ * it is a plain `readFile`: no sibling lookups, no `Vary`, so a static
+ * response is exactly what the runner served before precompression existed.
+ */
+export function nodeStaticReadRuntime(precompress: boolean): string {
+  if (!precompress) {
+    return `
+async function readStatic(filePath) {
+  return { data: await readFile(filePath), headers: {} }
+}
+`
+  }
+
+  return `
+// Precompressed siblings (\`.br\` / \`.gz\`, written at build time): the
+// best one the client accepts, else the file itself.
+${STATIC_CODINGS_RUNTIME}
+async function readStatic(filePath, acceptEncoding) {
+  const codings = __pyreonStaticCodings(acceptEncoding, filePath)
+  if (codings) {
+    for (const [coding, suffix] of codings) {
+      try {
+        return { data: await readFile(filePath + suffix), headers: { "content-encoding": coding, vary: "Accept-Encoding" } }
+      } catch {}
+    }
+  }
+  return { data: await readFile(filePath), headers: codings ? { vary: "Accept-Encoding" } : {} }
+}
+`
+}
+
+/**
+ * The bun runner's static `Response` builder; same opt-in contract as
+ * `nodeStaticReadRuntime`.
+ */
+export function bunStaticResponseRuntime(precompress: boolean): string {
+  if (!precompress) {
+    return `
+function staticResponse(path, _acceptEncoding, headers) {
+  return new Response(Bun.file(path), { headers })
+}
+`
+  }
+
+  return `
+// Precompressed siblings (\`.br\` / \`.gz\`, written at build time): the
+// best one the client accepts, typed as the original file, else the file.
+${STATIC_CODINGS_RUNTIME}
+async function staticResponse(path, acceptEncoding, headers) {
+  const file = Bun.file(path)
+  const codings = __pyreonStaticCodings(acceptEncoding, path)
+  if (codings) {
+    for (const [coding, suffix] of codings) {
+      const sibling = Bun.file(path + suffix)
+      if (await sibling.exists()) {
+        return new Response(sibling, {
+          headers: { "content-type": file.type, ...headers, "content-encoding": coding, vary: "Accept-Encoding" },
+        })
+      }
+    }
+  }
+  return new Response(file, { headers: codings ? { ...headers, vary: "Accept-Encoding" } : headers })
+}
+`
+}

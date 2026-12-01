@@ -6,12 +6,10 @@
  * client accepts. Real runners, real sockets, raw bytes (no client-side
  * decompression: `node:http`, not `fetch`).
  */
-import { execSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
-import { createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
@@ -20,6 +18,7 @@ import { bunAdapter } from '../adapters/bun'
 import { nodeAdapter } from '../adapters/node'
 import { STATIC_CODINGS_RUNTIME, precompressStaticFiles } from '../adapters/precompress'
 import { negotiateEncoding } from '../internal-server'
+import { freePort, raw, startRunner, which } from './runner-harness'
 
 const TMP = join(import.meta.dirname, '..', '..', '.test-adapter-precompress')
 const CLIENT = join(TMP, 'client-src')
@@ -40,92 +39,6 @@ async function fixture(): Promise<void> {
 afterAll(async () => {
   await rm(TMP, { recursive: true, force: true })
 })
-
-function which(bin: string): string | null {
-  try {
-    return execSync(`which ${bin}`, { encoding: 'utf-8' }).trim() || null
-  } catch {
-    return null
-  }
-}
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createNetServer()
-    srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, () => {
-      const addr = srv.address()
-      const port = addr && typeof addr === 'object' ? addr.port : 0
-      srv.close(() => resolve(port))
-    })
-  })
-}
-
-async function start(bin: string, args: string[], port: number): Promise<() => Promise<void>> {
-  const proc = spawn(bin, args, {
-    env: { ...process.env, NODE_ENV: 'production', PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  let log = ''
-  proc.stdout?.on('data', (d) => (log += String(d)))
-  proc.stderr?.on('data', (d) => (log += String(d)))
-  const deadline = Date.now() + 10000
-  for (;;) {
-    if (proc.exitCode !== null) throw new Error(`runner exited (${proc.exitCode}):\n${log}`)
-    try {
-      await fetch(`http://127.0.0.1:${port}/__ping__`, { signal: AbortSignal.timeout(200) })
-      break
-    } catch {
-      if (Date.now() > deadline) {
-        proc.kill('SIGKILL')
-        throw new Error(`runner did not start within 10s:\n${log}`)
-      }
-      await new Promise((r) => setTimeout(r, 50))
-    }
-  }
-
-  return async () => {
-    proc.kill('SIGTERM')
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const exited = await Promise.race([
-        new Promise<boolean>((r) => proc.once('exit', () => r(true))),
-        new Promise<boolean>((r) => {
-          timer = setTimeout(() => r(false), 1000)
-        }),
-      ])
-      if (!exited) proc.kill('SIGKILL')
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-}
-
-function raw(
-  port: number,
-  path: string,
-  acceptEncoding?: string,
-): Promise<{ headers: Record<string, string | string[] | undefined>; body: Buffer }> {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(
-      {
-        host: '127.0.0.1',
-        port,
-        path,
-        headers: acceptEncoding === undefined ? {} : { 'Accept-Encoding': acceptEncoding },
-      },
-      (res) => {
-        const parts: Buffer[] = []
-        res.on('data', (d: Buffer) => parts.push(d))
-        res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(parts) }))
-        res.on('error', reject)
-      },
-    )
-    req.on('error', reject)
-    req.end()
-  })
-}
 
 const RUNNERS = [
   {
@@ -164,7 +77,7 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       expect(existsSync(join(assets, 'tiny-abc12345.js.br'))).toBe(false)
       expect(existsSync(join(assets, 'photo-abc12345.png.br'))).toBe(false)
 
-      const stop = await start(bin as string, args(join(outDir, entry)), port)
+      const { stop } = await startRunner(bin as string, args(join(outDir, entry)), port)
       try {
         const br = await raw(port, '/assets/app-abc12345.js', 'gzip, deflate, br')
         expect(br.headers['content-encoding']).toBe('br')
@@ -191,6 +104,60 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
         expect(png.headers['content-encoding']).toBeUndefined()
         expect(png.headers.vary).toBeUndefined()
         expect(png.body.byteLength).toBe(4000)
+      } finally {
+        await stop()
+      }
+    },
+    30000,
+  )
+
+  // Review of #4995: with precompression OFF the runners still looked for
+  // `.br` / `.gz` siblings on every request (two failed reads) and added `Vary:
+  // Accept-Encoding` to every text file. Off must be exactly the pre-#4992
+  // static path (A/B-checked against main's runners: identical headers and
+  // bodies): header sets pinned to main's, siblings on disk ignored.
+  it.skipIf(bin === null)(
+    'precompress off: static responses are byte-identical to before (no Vary, no sibling lookup)',
+    async () => {
+      await fixture()
+      await writeFile(join(CLIENT, 'robots.txt'), BUNDLE)
+      const outDir = join(TMP, `${name}-off-serve`)
+      const port = await freePort()
+      await adapter().build({
+        kind: 'ssr',
+        serverEntry: join(SERVER, 'entry-server.js'),
+        clientOutDir: CLIENT,
+        outDir,
+        config: { port },
+      })
+      const runner = await readFile(join(outDir, entry), 'utf8')
+      expect(runner).not.toContain('__pyreonStaticCodings')
+      expect(runner).not.toContain('"content-encoding"')
+      // A sibling that exists (an earlier opt-in build, a hand-placed file) is
+      // still never served while the option is off.
+      for (const f of ['assets/app-abc12345.js', 'index.html', 'robots.txt']) {
+        await writeFile(join(outDir, 'client', `${f}.br`), 'NOT BROTLI')
+        await writeFile(join(outDir, 'client', `${f}.gz`), 'NOT GZIP')
+      }
+
+      const expectedHeaders = name === 'node'
+        ? ['cache-control', 'connection', 'content-type', 'keep-alive', 'transfer-encoding']
+        : ['cache-control', 'content-length', 'content-type']
+      const { stop } = await startRunner(bin as string, args(join(outDir, entry)), port)
+      try {
+        for (const [path, body, cacheControl] of [
+          ['/assets/app-abc12345.js', BUNDLE, 'public, max-age=31536000, immutable'],
+          ['/index.html', '<html></html>', 'public, max-age=0, must-revalidate'],
+          ['/robots.txt', BUNDLE, 'public, max-age=3600'],
+        ] as const) {
+          for (const accept of [undefined, 'br, gzip', '*']) {
+            const r = await raw(port, path, accept)
+            const names = Object.keys(r.headers).filter((h) => h !== 'date').sort()
+            expect(names, `${path} [${accept}]`).toEqual(expectedHeaders)
+            expect(r.headers['cache-control']).toBe(cacheControl)
+            expect(r.body.toString('utf8')).toBe(body)
+          }
+        }
       } finally {
         await stop()
       }
@@ -318,7 +285,7 @@ export default async (req) => {
         outDir,
         config: { port },
       })
-      const stop = await start(node as string, [join(outDir, 'index.js')], port)
+      const { stop } = await startRunner(node as string, [join(outDir, 'index.js')], port)
       try {
         for (const path of ['/err-before', '/err-small', '/err-after', '/err-mid', '/locked']) {
           await raw(port, path, 'gzip').catch(() => undefined)
