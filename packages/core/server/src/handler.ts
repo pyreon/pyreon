@@ -487,6 +487,53 @@ function hasKeys(record: Record<string, string>): boolean {
 }
 
 /**
+ * The head of a streamed document (#5011). Every `useHead()` in the render
+ * registers with a collector provided at REQUEST scope (the caller is inside
+ * the handler's `runWithRequestContext`), not through a wrapper component:
+ * every component, a late Suspense boundary included, sees it, and the
+ * render's shape is unchanged. `renderShell` writes the head known when the
+ * shell has rendered; `update`, called after each later chunk, returns an
+ * inline script when the head moved past what the client has.
+ */
+function streamedHead(
+  nonce: string | undefined,
+  shellHead: (head: string) => string,
+): { renderShell: () => string; update: () => string } {
+  const collector = createHeadCollector({ nonce })
+  provide(HeadContext, collector.context)
+  // What the client has, as far as the server knows: what the shell carried,
+  // then what each update script applied. `htmlAttrs` / `bodyAttrs` are not
+  // written into the shell, so they count as undelivered until the first
+  // update script.
+  let delivered = ''
+  let deliveredVersion = -1
+  let attrsPending = false
+
+  return {
+    renderShell() {
+      const collected = collector.render()
+      deliveredVersion = collector.version()
+      attrsPending = hasKeys(collected.htmlAttrs) || hasKeys(collected.bodyAttrs)
+      delivered = JSON.stringify({ ...collected, htmlAttrs: {}, bodyAttrs: {} })
+
+      return shellHead(collected.head)
+    },
+    update() {
+      const version = collector.version()
+      if (version === deliveredVersion && !attrsPending) return ''
+      deliveredVersion = version
+      attrsPending = false
+      const collected = collector.render()
+      const key = JSON.stringify(collected)
+      if (key === delivered) return ''
+      delivered = key
+
+      return headUpdateScript(collected, nonce)
+    },
+  }
+}
+
+/**
  * Streaming mode: the document goes out as soon as the app SHELL has rendered
  * (everything outside pending Suspense boundaries, including awaited async
  * components), then each Suspense boundary streams as it resolves, out of
@@ -548,45 +595,12 @@ async function renderStreamResponse(
   // The head slot holds the preloads and then the page's head tags, as in
   // string mode. A page with no head keeps the exact bytes it had before.
   const shellHead = (head: string): string =>
-    p0 + (head ? (appPreload ? `${appPreload}\n${head}` : head) : appPreload) + p1
+    p0 + (appPreload && head ? `${appPreload}\n${head}` : appPreload + head) + p1
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
-
-  // Every `useHead()` in the render registers with this collector. Provided at
-  // REQUEST scope (we are inside the handler's `runWithRequestContext`), not
-  // through a wrapper component: every component, including a late Suspense
-  // boundary, sees it, and the render's shape is unchanged.
-  const collector = createHeadCollector({ nonce })
-  provide(HeadContext, collector.context)
+  const head = streamedHead(nonce, shellHead)
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
   let shellSent = false
-  // The head the client has, as far as the server knows: what the shell
-  // carried, then what each update script applied. `htmlAttrs` / `bodyAttrs`
-  // are not written into the shell, so they count as undelivered until the
-  // first update script.
-  let delivered = ''
-  let deliveredVersion = -1
-  let attrsPending = false
-  const renderShell = (): string => {
-    const collected = collector.render()
-    deliveredVersion = collector.version()
-    attrsPending = hasKeys(collected.htmlAttrs) || hasKeys(collected.bodyAttrs)
-    delivered = JSON.stringify({ ...collected, htmlAttrs: {}, bodyAttrs: {} })
-    return shellHead(collected.head)
-  }
-  /** After a chunk: an update script when the head moved past what the client has. */
-  const headUpdate = (): string => {
-    if (!shellSent) return ''
-    const version = collector.version()
-    if (version === deliveredVersion && !attrsPending) return ''
-    deliveredVersion = version
-    attrsPending = false
-    const collected = collector.render()
-    const key = JSON.stringify(collected)
-    if (key === delivered) return ''
-    delivered = key
-    return headUpdateScript(collected, nonce)
-  }
 
   // Forward the upstream request's abort signal AND the Suspense
   // timeout config so renderToStream can (a) skip post-resolve
@@ -599,7 +613,7 @@ async function renderStreamResponse(
     suspenseTimeoutMs?: number
     nonce?: string
     shellPrefix: () => string
-  } = { shellPrefix: renderShell }
+  } = { shellPrefix: head.renderShell }
   if (signal !== undefined) streamOptions.signal = signal
   if (suspenseTimeoutMs !== undefined) streamOptions.suspenseTimeoutMs = suspenseTimeoutMs
   if (nonce) streamOptions.nonce = nonce
@@ -621,7 +635,7 @@ async function renderStreamResponse(
       const ensureShell = (): void => {
         if (shellSent) return
         shellSent = true
-        push(renderShell())
+        push(head.renderShell())
       }
 
       try {
@@ -635,7 +649,7 @@ async function renderStreamResponse(
             if (islandPreloads && !sawIsland) sawIsland = hasIslandToHydrate(result.value)
             push(result.value)
             shellSent = true
-            const update = headUpdate()
+            const update = head.update()
             if (update) push(update)
           }
         }

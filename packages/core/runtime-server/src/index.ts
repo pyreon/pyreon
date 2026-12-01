@@ -858,6 +858,17 @@ export interface RenderToStreamOptions {
 }
 
 /**
+ * Resolve the Suspense timeout. Invalid input (≤0, NaN) falls back to
+ * 30_000 — same as pre-config behavior. `Infinity` is preserved so the
+ * boundary code can detect it and skip the race entirely.
+ */
+function resolveSuspenseTimeout(userTimeout: number | undefined): number {
+  if (userTimeout === Infinity) return Infinity
+
+  return userTimeout !== undefined && Number.isFinite(userTimeout) && userTimeout > 0 ? userTimeout : 30_000
+}
+
+/**
  * Chain the caller's `signal` to a stream's own controller, returning the
  * detach. Every end of the stream (close, error, cancel) calls it: the listener
  * used to come off only when the caller's signal aborted, so a caller sharing
@@ -895,16 +906,7 @@ export function renderToStream(
   const ac = new AbortController()
   const signal = ac.signal
   const detachCaller = chainCallerSignal(options.signal, ac)
-  // Resolve the Suspense timeout. Invalid input (≤0, NaN) falls back to
-  // 30_000 — same as pre-config behavior. `Infinity` is preserved so the
-  // boundary code can detect it and skip the race entirely.
-  const userTimeout = options.suspenseTimeoutMs
-  const suspenseTimeoutMs =
-    userTimeout === Infinity
-      ? Infinity
-      : userTimeout !== undefined && Number.isFinite(userTimeout) && userTimeout > 0
-        ? userTimeout
-        : 30_000
+  const suspenseTimeoutMs = resolveSuspenseTimeout(options.suspenseTimeoutMs)
   // Sanitized to a bare token so it can never break out of the attribute.
   const nonce = options.nonce ? options.nonce.replace(/["'<>\s]/g, '') : ''
   const nonceAttr = nonce ? ` nonce="${nonce}"` : ''

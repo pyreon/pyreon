@@ -14,6 +14,7 @@ function Page() {
   useHead({ title: 'Zero stream', meta: [{ name: 'description', content: 'zero-desc' }] })
   return h('p', null, 'page')
 }
+
 const routes = [{ path: '/', component: Page }]
 const headOf = (html: string): string => html.slice(0, html.indexOf('</head>'))
 
