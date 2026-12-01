@@ -175,6 +175,24 @@ describe('a 200 that is not a usable stylesheet is a failure, never a CDN link',
     expect(existsSync(join(root, 'node_modules', '.cache', 'zero-fonts'))).toBe(false)
   })
 
+  it('a stylesheet that still points at a Google host after rewriting fails the default build', async () => {
+    const leftover = () =>
+      new Response(`${CSS}\n@import url("https://fonts.googleapis.com/css2?family=Roboto");`, { status: 200, headers: CSS_TYPE })
+    await expect(runBuildStart(undefined, 0, 'build', leftover)).rejects.toThrow(PYREON_FAILURE)
+  })
+
+  // The host is compared exactly, from the parsed URL: a name that merely
+  // CONTAINS a Google host is another host, or a path, and must not fail a build.
+  it('a lookalike host or a path that contains the name is not a Google host', async () => {
+    const lookalike = () =>
+      new Response(
+        `${CSS}\n/* mirror https://fonts.gstatic.com.example.org/a.woff2 and https://cdn.example.org/fonts.gstatic.com/b.woff2 */`,
+        { status: 200, headers: CSS_TYPE },
+      )
+    const { plugin } = await runBuildStart(undefined, 0, 'build', lookalike)
+    expect(plugin.transformIndexHtml(HTML)).toContain('/assets/fonts/')
+  })
+
   it("an empty body with the explicit 'fallback' links the CDN (by choice) and warns", async () => {
     const { plugin, warn } = await runBuildStart('fallback', 0, 'build', () => new Response('', { status: 200, headers: CSS_TYPE }))
     expect(warn.mock.calls.flat().join('\n')).toContain('FAILED')

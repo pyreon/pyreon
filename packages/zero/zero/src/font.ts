@@ -664,6 +664,31 @@ function fontCacheDir(root: string): string {
   return fromEnv ? resolvePath(fromEnv) : join(root, 'node_modules', '.cache', 'zero-fonts')
 }
 
+const GOOGLE_FONT_HOSTS: ReadonlySet<string> = new Set(['fonts.googleapis.com', 'fonts.gstatic.com'])
+
+/**
+ * Whether any absolute or protocol-relative URL in `css` points at a Google
+ * Fonts host. Each URL is parsed and its HOST compared exactly: a substring
+ * test would also match `fonts.gstatic.com.example.org` or a path that merely
+ * contains the name.
+ */
+function referencesGoogleHost(css: string): boolean {
+  for (const match of css.matchAll(/(?:https?:)?\/\/[^\s'"()<>]+/gi)) {
+    const raw = match[0].startsWith('//') ? `https:${match[0]}` : match[0]
+
+    let host: string
+    try {
+      host = new URL(raw).hostname.toLowerCase()
+    } catch {
+      continue
+    }
+
+    if (GOOGLE_FONT_HOSTS.has(host)) return true
+  }
+
+  return false
+}
+
 /**
  * Why a self-hosting result is unusable, or `null` when it is good: it must
  * carry an `@font-face`, at least one downloaded font file, and no URL that
@@ -673,7 +698,7 @@ function selfHostedProblem(css: string, fontFiles: ReadonlyArray<{ content: Uint
   if (!/@font-face\b/.test(css)) return 'the CSS has no @font-face rule'
   if (fontFiles.length === 0) return 'no font file URL was found in the CSS'
   if (fontFiles.some((f) => f.content.byteLength === 0)) return 'a font file is empty'
-  if (/fonts\.(?:googleapis|gstatic)\.com/i.test(css)) return 'the CSS still references a Google host'
+  if (referencesGoogleHost(css)) return 'the CSS still references a Google host'
 
   return null
 }
