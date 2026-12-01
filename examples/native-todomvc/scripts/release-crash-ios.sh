@@ -59,6 +59,15 @@ SYMBOLS="$OUT/symbols"
 mkdir -p "$SYMBOLS/ios/$VERSION-$BUILD"
 cp -R "$DSYM" "$SYMBOLS/ios/$VERSION-$BUILD/"
 
+# The workflow's iPad lane shuts the iPhone Simulator down before this step runs
+# (first CI run: `simctl install` -> "Unable to lookup in current state:
+# Shutdown"). Boot it if needed, and shut down only a device this script booted.
+if ! xcrun simctl list devices | grep -F "$UDID" | grep -q "(Booted)"; then
+  echo "[release-crash-ios] booting Simulator $UDID"
+  xcrun simctl bootstatus "$UDID" -b >/dev/null
+  trap 'xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true' EXIT
+fi
+
 # A fresh install: no report from an earlier run can stand in for this crash.
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
 xcrun simctl uninstall "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
