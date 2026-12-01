@@ -1,6 +1,7 @@
 import { signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
-import type { PaletteMessages, PaletteOptions } from './palette-types'
+import { resolveText } from './entry'
+import type { PaletteMessages, PaletteMessagesInput, PaletteOptions } from './palette-types'
 import { createInline } from './inline-sources'
 import type { Inline } from './inline-sources'
 import { createSource } from './source'
@@ -31,6 +32,44 @@ const DEFAULT_MESSAGES: PaletteMessages = {
 
 let counter = 0
 
+/**
+ * `palette.messages`: a view over `options.messages` that resolves each field when it is READ, never a copy made at
+ * creation. A `Text` accessor is called at every read, so a read inside an effect, a computed or a JSX accessor tracks the
+ * locale signal behind it; a getter in `messages` is read each time too. A field left out falls back to English.
+ */
+function messagesOf(options: PaletteOptions): PaletteMessages {
+  const given = (): Partial<PaletteMessagesInput> | undefined => options.messages
+  const text = (key: 'label' | 'placeholder' | 'noResults' | 'loading' | 'recent' | 'back' | 'close'): string =>
+    resolveText(given()?.[key]) ?? DEFAULT_MESSAGES[key]
+
+  return {
+    get label() {
+      return text('label')
+    },
+    get placeholder() {
+      return text('placeholder')
+    },
+    get noResults() {
+      return text('noResults')
+    },
+    get loading() {
+      return text('loading')
+    },
+    get recent() {
+      return text('recent')
+    },
+    get back() {
+      return text('back')
+    },
+    get close() {
+      return text('close')
+    },
+    results: (count) => (given()?.results ?? DEFAULT_MESSAGES.results)(count),
+    failed: (error) => (given()?.failed ?? DEFAULT_MESSAGES.failed)(error),
+    unavailable: (title, reason) => (given()?.unavailable ?? DEFAULT_MESSAGES.unavailable)(title, reason),
+  }
+}
+
 /** Everything the parts of a palette share. Plain data and signals: the functions in the other files work on it. */
 export interface PaletteCore {
   readonly options: PaletteOptions
@@ -60,7 +99,7 @@ export function createCore(options: PaletteOptions, commands: Commands): Palette
   return {
     options,
     commands,
-    messages: { ...DEFAULT_MESSAGES, ...options.messages },
+    messages: messagesOf(options),
     open: signal(false),
     query: signal(''),
     frames: signal<readonly PageFrame[]>([]),
