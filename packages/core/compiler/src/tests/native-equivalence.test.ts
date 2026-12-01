@@ -3366,3 +3366,46 @@ describeNative('native equivalence — template cleanup helpers', () => {
     expect(out.match(/_dispose2\b/g)?.length).toBe(3)
   })
 })
+
+// An awaited / yielded expression is a VALUE evaluated once, where the async or
+// generator function runs (#5006): it is never moved into an accessor (`_rp`,
+// `() => …`, a `_tpl` bind callback, `_fuse`, `_ssrDeferred`). Every shape in
+// every mode must parse, and the backends must agree byte for byte.
+describe('JS syntax and optional native parity — await and yield stay values (#5006)', () => {
+  const sig = `import { signal } from '@pyreon/reactivity'\nconst s = signal(0)\n`
+  const SHAPES: Record<string, string> = {
+    'component prop': `const A = async () => <List items={await load()} />`,
+    'Show when': `const A = async () => <Show when={await load()}><b>x</b></Show>`,
+    'For each': `const A = async () => <For each={await load()} by={(r) => r.id}>{(r) => <li>{r.id}</li>}</For>`,
+    'several props, source order': `const A = async (props) => <List a={await f(1)} b={props.x} c={await f(2)}>{await g()}</List>`,
+    'ternary beside a signal read': `${sig}const A = async () => <List items={s() ? await load() : 1} />`,
+    'template literal': `const A = async (props) => <div class={\`a \${await load(props.id)}\`}>x</div>`,
+    'DOM attribute': `const A = async () => <div title={await load()}>x</div>`,
+    'DOM text child': `const A = async () => <div>{await load()}</div>`,
+    'nested element under a templatable root': `${sig}const A = async () => <div><span>{await load()}</span><p class={s()}>{s()}</p></div>`,
+    'fused text': `${sig}const A = async () => <p>a {s()} b {await load()}</p>`,
+    'class and style objects': `${sig}const A = async () => <div class={{ a: s(), b: await f() }} style={{ color: await c() }}>x</div>`,
+    'spread on a component': `const A = async () => <List {...(await load())} />`,
+    'spread on an element': `const A = async () => <div {...(await load())}>x</div>`,
+    'component child': `const A = async () => <Comp>{await load()}</Comp>`,
+    'render prop holding await': `${sig}const A = async () => <Comp x={s() ? <B y={await f()} /> : null} />`,
+    'map over an awaited list': `const A = async () => <ul>{(await load()).map((r) => <li>{r}</li>)}</ul>`,
+    'template root key': `const A = async () => <li key={await k()}>x</li>`,
+    'nested element key': `const A = async () => <ul><li key={await k()}>x</li></ul>`,
+    'module top-level await': `const el = <div title={await load()}>{await load()}</div>`,
+    'yield in a generator': `function* G(props) { yield <List items={yield props.x} /> }`,
+    'yield in a DOM child': `function* G() { yield <div>{yield 1}</div> }`,
+    // Nested functions own their `await`: these keep their wrapping as before.
+    'await inside a handler': `const A = async (props) => <button onClick={async () => { await save(props.id) }}>{props.label}</button>`,
+    'await inside an async IIFE prop': `const A = async () => <List items={(async () => await load())()} />`,
+    'await inside an async render prop': `const A = () => <Comp render={async () => <b>{await f()}</b>} />`,
+    'prop-derived const with await is not inlined': `const A = async (props) => { const x = await f(props.id); return <List items={x} title={x} /> }`,
+  }
+  for (const [name, src] of Object.entries(SHAPES)) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+    test(`${name} — knownSignals`, () => compareWithSignals(src, ['s', 'load']))
+  }
+})
