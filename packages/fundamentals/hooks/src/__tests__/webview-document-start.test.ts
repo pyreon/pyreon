@@ -41,6 +41,7 @@ function fakeWindow(href: string, top?: FakeWindow): FakeWindow {
   const url = new URL(href)
   w.location = { protocol: url.protocol, host: url.host }
   w.top = top ?? w
+
   return w
 }
 

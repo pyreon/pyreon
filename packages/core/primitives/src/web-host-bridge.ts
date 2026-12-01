@@ -143,6 +143,7 @@ export function parseWebHostGroupMessage(message: string): WebHostGroupMessage |
   if (typeof value.group === 'string' && value.group !== '' && typeof value.message === 'string') {
     return { [WEB_HOST_GROUP_MARKER]: 1, group: value.group, message: value.message }
   }
+
   return null
 }
 
@@ -231,6 +232,7 @@ export function connectWebHost<T = unknown>(): WebHostConnection<T> {
   const post = (message: WebHostGroupMessage): void => {
     send(JSON.stringify(message))
   }
+
   return {
     joinGroup: (name) => {
       if (name === '' || name === group) return
@@ -276,6 +278,7 @@ export function connectWebHost<T = unknown>(): WebHostConnection<T> {
       }
       readyCallbacks.add(callback)
       waitForHost()
+
       return () => {
         readyCallbacks.delete(callback)
       }
@@ -296,6 +299,7 @@ function relayListeners(win: HostWindow): Set<(message: string) => void> {
       for (const listener of set) listener(message)
     }
   }
+
   return listeners
 }
 
