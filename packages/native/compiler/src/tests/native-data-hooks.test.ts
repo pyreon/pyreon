@@ -202,6 +202,15 @@ describe('Phase 5 — native data/services hook emit', () => {
     expect(kotlin.ok, kotlin.error).toBe(true)
   })
 
+  it('useSecureStorage({ accessibility: undefined }) is the default, with no warning', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(ACCESSIBLE(`{ accessibility: undefined }`), { target })
+      expect(r.warnings).toEqual([])
+      expect(r.code).not.toContain('PyreonSecureAccessibility')
+      expect(r.code).not.toContain('accessibility:')
+    }
+  })
+
   for (const [label, opts] of [
     ['a class that does not exist', `{ accessibility: 'always' }`],
     ['a class the compiler cannot read', `{ accessibility: cls }`],

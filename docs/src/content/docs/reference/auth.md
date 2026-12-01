@@ -98,6 +98,7 @@ const auth = useOidc({
 - Giving two providers the same `nativeRedirectUri` (one app scheme) — the compiler warns in one file and the native runtime refuses sign-in unless both send `iss`; use one path per provider (`com.example.app:/oauth/google`)
 - Building the options at runtime (a prop, a fetch result) — native bakes them at compile time; the call is reported and not emitted
 - Reading `auth.status` without calling it — every member is a call on the web
+- Expecting the native session to move to a new phone with a backup — since 0.56 it is stored `afterFirstUnlockThisDeviceOnly` (never restored elsewhere; the user signs in again there). `sessionAccessibility: 'afterFirstUnlock'` (a string literal) keeps the 0.55 behaviour on iOS; Android always keeps the session on the device; the web ignores it
 - Expecting a refresh token without `offline_access` in `scope` (and, for Google, `authorizationParams: { access_type: "offline", prompt: "consent" }`)
 - Forgetting the Android manifest entries for PyreonAuthActivity / PyreonAuthRedirectActivity — without them the redirect never returns to the app
 - Relying on a custom scheme on Android — another app can register it and receive the redirect; use a verified App Link (https nativeRedirectUri, `android:autoVerify="true"`, assetlinks.json)

@@ -78,6 +78,19 @@ import { isServer } from '@pyreon/reactivity'
  *
  * Use one class per key: a store with another class re-protects the item
  * the next time it reads it.
+ *
+ * When the Keychain refuses to apply the class to an existing item, `read`
+ * still returns the value and `write` returns `false` if the requested class
+ * is stricter than the one the item keeps (nothing is written; the previous
+ * value stays readable); one `[Pyreon]` warning per key names both classes.
+ * `'whenPasscodeSetThisDeviceOnly'` writes fail on a device without a
+ * passcode, which includes most simulators.
+ *
+ * An app that keeps an ENCRYPTION KEY for backed-up data (an encrypted
+ * database, end-to-end keys) here gets that data back after a restore or a
+ * device transfer WITHOUT the key, and the data is permanently unreadable.
+ * Choose deliberately: `'afterFirstUnlock'` so the key travels with the
+ * backup, or exclude the encrypted data from backup too.
  */
 export type SecureStorageAccessibility =
   | 'afterFirstUnlock'

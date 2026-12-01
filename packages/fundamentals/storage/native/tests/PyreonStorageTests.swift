@@ -27,6 +27,11 @@ final class KeychainModel: PyreonKeychainAPI {
     var refuseClassChange = false
     /// Refuse every add and update (simulates a locked device for a class it cannot write).
     var refuseWrites = false
+    /// Classes the Keychain will not store (`whenPasscodeSetThisDeviceOnly` on a device without a passcode): an add
+    /// or an update that asks for one is refused.
+    var refusedClasses: Set<String> = []
+    /// Updates that asked to change an item's class (accepted or not).
+    var classChangeAttempts = 0
     var deletes = 0
 
     static func id(service: String, account: String) -> String { "\(service)|\(account)" }
@@ -61,6 +66,7 @@ final class KeychainModel: PyreonKeychainAPI {
         if refuseWrites { return errSecInteractionNotAllowed }
         let key = id(attributes)
         if items[key] != nil { return errSecDuplicateItem }
+        if let cls = attributes[kSecAttrAccessible as String] as? String, refusedClasses.contains(cls) { return errSecAuthFailed }
         items[key] = Item(
             data: attributes[kSecValueData as String] as! Data,
             accessible: (attributes[kSecAttrAccessible as String] as? String) ?? (kSecAttrAccessibleWhenUnlocked as String)
@@ -73,7 +79,9 @@ final class KeychainModel: PyreonKeychainAPI {
         guard let (key, item) = found(query) else { return errSecItemNotFound }
         var next = item
         if let cls = attributes[kSecAttrAccessible as String] as? String, cls != item.accessible {
+            classChangeAttempts += 1
             if refuseClassChange { return errSecInteractionNotAllowed }
+            if refusedClasses.contains(cls) { return errSecAuthFailed }
             next.accessible = cls
         }
         if let data = attributes[kSecValueData as String] as? Data { next.data = data }
@@ -186,6 +194,8 @@ struct PyreonStorageTests {
         eq(sec2.read(key: "b"), "b-val", "secure: b survives a's removal")
 
         keychainAccessibility()
+        strictnessTable()
+        refusedClassContract()
 
         print("[PyreonStorageTests] all assertions passed")
     }
@@ -237,16 +247,17 @@ struct PyreonStorageTests {
 
         // A Keychain that refuses the class change: the secret stays readable under its old class, a write still
         // lands, and the next access that can re-protect it does.
+        // A Keychain that refuses the class change (#4987 review): the secret stays readable under its old class;
+        // the next access that can re-protect it does. (The write half of a refusal is covered in
+        // `refusedClassContract` below.)
         let stuck = KeychainModel()
         stuck.seed("session", "old-secret", kSecAttrAccessibleAfterFirstUnlock)
         stuck.refuseClassChange = true
-        let patient = KeychainSecureBackend(keychain: stuck)
+        let patient = KeychainSecureBackend(keychain: stuck, warnings: PyreonKeychainClassWarnings(emit: { _ in }))
         eq(patient.read(key: "session"), "old-secret", "refused upgrade: still readable")
         check(stuck.item("session") != nil, "refused upgrade: the item is kept")
-        check(patient.write(key: "session", value: "rotated"), "refused upgrade: the write still lands")
-        eq(stuck.value("session"), "rotated", "refused upgrade: under the old class")
         stuck.refuseClassChange = false
-        eq(patient.read(key: "session"), "rotated", "refused upgrade: read once the Keychain allows it")
+        eq(patient.read(key: "session"), "old-secret", "refused upgrade: read once the Keychain allows it")
         eq(stuck.item("session")?.accessible, thisDeviceOnly, "refused upgrade: re-protected on the next read")
         eq(stuck.deletes, 0, "refused upgrade: nothing deleted")
 
@@ -281,5 +292,87 @@ struct PyreonStorageTests {
         check(a.remove(key: "k"), "remove"); check(a.read(key: "k") == nil, "removed")
         check(a.remove(key: "k"), "remove absent is idempotent")
         eq(b.read(key: "k"), "from-b", "removing from a leaves b")
+    }
+
+    /// "Stricter" (#4987 review): requested class vs the class an item keeps, on both axes — stays on the device,
+    /// and lock (whenPasscodeSet > whenUnlocked > afterFirstUnlock). Row = requested, column = kept.
+    static func strictnessTable() {
+        let kept: [String] = ["ck", "cku", "ak", "aku", "akpu", "dk", "dku", "zz"]
+        let expected: [PyreonSecureAccessibility: [Bool]] = [
+            //                               ck     cku    ak     aku    akpu   dk     dku    unknown
+            .afterFirstUnlock:              [false, false, false, false, false, true,  true,  true],
+            .afterFirstUnlockThisDeviceOnly:[true,  false, true,  false, false, true,  true,  true],
+            .whenUnlocked:                  [true,  true,  false, false, false, true,  true,  true],
+            .whenUnlockedThisDeviceOnly:    [true,  true,  true,  false, false, true,  true,  true],
+            .whenPasscodeSetThisDeviceOnly: [true,  true,  true,  true,  false, true,  true,  true],
+        ]
+        for (requested, row) in expected {
+            for (i, k) in kept.enumerated() {
+                eq(requested.isStricter(thanKeychainValue: k), row[i], "\(requested.rawValue) stricter than \(k)")
+            }
+        }
+        // The codes in the table are the real constants.
+        eq(kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly as String, "akpu", "akpu")
+    }
+
+    /// A write or read never reports a class it did not apply, and never loses a readable secret (#4987 review).
+    static func refusedClassContract() {
+        // Refused on WRITE, requested class stricter: false, nothing written, old value readable, one warning.
+        var logs: [String] = []
+        let noPasscode = KeychainModel()
+        noPasscode.refusedClasses = [kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly as String]
+        noPasscode.seed("token", "old-secret", kSecAttrAccessibleAfterFirstUnlock)
+        let strict = KeychainSecureBackend(
+            accessibility: .whenPasscodeSetThisDeviceOnly, keychain: noPasscode,
+            warnings: PyreonKeychainClassWarnings(emit: { logs.append($0) })
+        )
+        check(!strict.write(key: "token", value: "new-secret"), "stricter refused: write returns false")
+        eq(noPasscode.value("token"), "old-secret", "stricter refused: the new secret is not stored under the weaker class")
+        eq(noPasscode.item("token")?.accessible, kSecAttrAccessibleAfterFirstUnlock as String, "stricter refused: class unchanged")
+        eq(strict.read(key: "token"), "old-secret", "stricter refused: the previous value is still readable")
+        check(!strict.write(key: "token", value: "new-secret"), "stricter refused: still false on a retry")
+        eq(logs.count, 1, "stricter refused: one warning per item per process")
+        let log = logs.first ?? ""
+        check(log.hasPrefix("[Pyreon]"), "warning is a [Pyreon] message")
+        check(log.contains("com.pyreon.securestorage") && log.contains("\"token\""), "warning names service and account")
+        check(log.contains("'afterFirstUnlock'") && log.contains("'whenPasscodeSetThisDeviceOnly'"), "warning names both classes")
+        check(!log.contains("secret"), "warning never contains the value")
+        eq(noPasscode.deletes, 0, "stricter refused: nothing deleted")
+        // A NEW key under a class the Keychain will not store: not stored, false (consistent with the above).
+        check(!strict.write(key: "fresh", value: "x"), "refused class on a new item: false")
+        check(noPasscode.item("fresh") == nil, "refused class on a new item: nothing stored")
+
+        // Refused on READ: the value is returned, one warning, and the change is retried on every read.
+        var readLogs: [String] = []
+        let lockedClass = KeychainModel()
+        lockedClass.seed("token", "old-secret", kSecAttrAccessibleAfterFirstUnlock)
+        lockedClass.refuseClassChange = true
+        let reader = KeychainSecureBackend(keychain: lockedClass, warnings: PyreonKeychainClassWarnings(emit: { readLogs.append($0) }))
+        eq(reader.read(key: "token"), "old-secret", "read refused: value returned")
+        eq(reader.read(key: "token"), "old-secret", "read refused: value returned again")
+        eq(readLogs.count, 1, "read refused: one warning")
+        eq(lockedClass.classChangeAttempts, 2, "read refused: retried on each read")
+        // Once the change goes through, a later refusal warns again (the entry is cleared when the class is applied).
+        lockedClass.refuseClassChange = false
+        eq(reader.read(key: "token"), "old-secret", "read: upgraded")
+        eq(lockedClass.item("token")?.accessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String, "read: upgraded class")
+        lockedClass.seed("token", "old-secret", kSecAttrAccessibleAfterFirstUnlock)
+        lockedClass.refuseClassChange = true
+        _ = reader.read(key: "token")
+        eq(readLogs.count, 2, "a refusal after the class was applied warns again")
+
+        // Refused on WRITE, requested class NOT stricter (opt-out to afterFirstUnlock over a ThisDeviceOnly item): the
+        // value is stored under the item's (stricter) class, true, and the warning still names it.
+        var optLogs: [String] = []
+        let optOut = KeychainModel()
+        optOut.seed("token", "old-secret", kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+        optOut.refuseClassChange = true
+        let lenient = KeychainSecureBackend(
+            accessibility: .afterFirstUnlock, keychain: optOut, warnings: PyreonKeychainClassWarnings(emit: { optLogs.append($0) })
+        )
+        check(lenient.write(key: "token", value: "rotated"), "not stricter: write returns true")
+        eq(optOut.value("token"), "rotated", "not stricter: the value is stored")
+        eq(optOut.item("token")?.accessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String, "not stricter: under the item's class")
+        eq(optLogs.count, 1, "not stricter: one warning")
     }
 }

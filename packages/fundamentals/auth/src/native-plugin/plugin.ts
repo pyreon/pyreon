@@ -1,7 +1,7 @@
 // How `@pyreon/auth` crosses to native: `useOidc(…)` lowers to the native OIDC session container.
 //
 //   const auth = useOidc({ issuer, clientId, redirectUri, nativeRedirectUri?, scope?,
-//                          postLogoutRedirectUri?, authorizationParams? })
+//                          postLogoutRedirectUri?, authorizationParams?, sessionAccessibility? })
 //     iOS     → @State private var auth = PyreonOidcAuth(issuer: …, clientId: …, redirectUri: …)
 //     Android → val auth = rememberPyreonOidcAuth(issuer = …, clientId = …, redirectUri = …)
 //
@@ -44,11 +44,20 @@ interface OidcPayload {
   readonly scope?: string
   readonly postLogoutRedirectUri?: string
   readonly authorizationParams?: Readonly<Record<string, string>>
+  readonly sessionAccessibility?: string
 }
 
 /** Options whose meaning is web-only: the native runtime supplies its own store, browser and transport. */
 const WEB_ONLY_OPTIONS = new Set(['flows', 'redirect', 'fetch'])
 const STRING_OPTIONS = ['issuer', 'clientId', 'redirectUri', 'nativeRedirectUri', 'scope', 'postLogoutRedirectUri'] as const
+/** `sessionAccessibility` values: the Swift `PyreonSecureAccessibility` cases and the Kotlin enum entries. */
+export const SESSION_ACCESSIBILITY: ReadonlySet<string> = new Set([
+  'afterFirstUnlock',
+  'afterFirstUnlockThisDeviceOnly',
+  'whenUnlocked',
+  'whenUnlockedThisDeviceOnly',
+  'whenPasscodeSetThisDeviceOnly',
+])
 const RESERVED_PARAMS = new Set(['response_type', 'response_mode', 'client_id', 'redirect_uri', 'scope', 'state', 'nonce', 'code_challenge', 'code_challenge_method'])
 
 const isLoopback = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
@@ -75,6 +84,7 @@ const recognizeOidc: CallRecognizer = (_call, ctx) => {
   }
   const strings: Record<string, string> = {}
   let params: Record<string, string> | undefined
+  let sessionAccessibility: string | undefined
   const problems: string[] = []
   for (const prop of (arg.properties as AnyNode[]) ?? []) {
     if (prop.type !== 'Property' && prop.type !== 'ObjectProperty') {
@@ -91,6 +101,18 @@ const recognizeOidc: CallRecognizer = (_call, ctx) => {
       const v = ctx.staticString(prop.value)
       if (v === null) problems.push(`\`${key}\` must be a string literal (or a module-level const holding one)`)
       else strings[key] = v
+      continue
+    }
+    if (key === 'sessionAccessibility') {
+      const raw = ctx.unwrap(prop.value) as AnyNode
+      // `undefined` means the default, as on the web.
+      if (raw?.type === 'Identifier' && raw.name === 'undefined') continue
+      const v = ctx.staticString(prop.value)
+      if (v === null || !SESSION_ACCESSIBILITY.has(v)) {
+        problems.push(`\`sessionAccessibility\` must be one of ${[...SESSION_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')} (a string literal)`)
+      } else {
+        sessionAccessibility = v
+      }
       continue
     }
     if (key === 'authorizationParams') {
@@ -135,6 +157,7 @@ const recognizeOidc: CallRecognizer = (_call, ctx) => {
     ...(strings.scope === undefined ? {} : { scope: strings.scope }),
     ...(strings.postLogoutRedirectUri === undefined ? {} : { postLogoutRedirectUri: strings.postLogoutRedirectUri }),
     ...(params === undefined || Object.keys(params).length === 0 ? {} : { authorizationParams: params }),
+    ...(sessionAccessibility === undefined ? {} : { sessionAccessibility }),
   }
   // RFC 9700 §4.4 (OAuth mix-up): two providers on ONE native redirect URI let a malicious or
   // compromised provider receive the other's code and PKCE verifier when that one sends no `iss`.
@@ -186,6 +209,10 @@ const oidcDecl: DeclEmitter = {
       const entries = Object.entries(p.authorizationParams).map(([k, v]) => `${swiftStr(k)}: ${swiftStr(v)}`)
       args.push(`authorizationParams: [${entries.join(', ')}]`)
     }
+    // The session store with the requested class: the default store's service, so the session it already holds is found.
+    if (p.sessionAccessibility !== undefined) {
+      args.push(`store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .${p.sessionAccessibility})`)
+    }
 
     return `@State private var ${ctx.ident(d.name)} = PyreonOidcAuth(${args.join(', ')})`
   },
@@ -198,6 +225,7 @@ const oidcDecl: DeclEmitter = {
       const entries = Object.entries(p.authorizationParams).map(([k, v]) => `${kotlinStr(k)} to ${kotlinStr(v)}`)
       args.push(`authorizationParams = mapOf(${entries.join(', ')})`)
     }
+    if (p.sessionAccessibility !== undefined) args.push(`sessionAccessibility = PyreonSecureAccessibility.${p.sessionAccessibility}`)
 
     return `val ${ctx.ident(d.name)} = rememberPyreonOidcAuth(${args.join(', ')})`
   },

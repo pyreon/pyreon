@@ -1310,7 +1310,11 @@ Kotlin runtime the emitted code drives):
   If your app already has backup rules, add the `<exclude>` lines to them; an `<exclude>` with no `<include>` keeps everything else in the backup.
 - **Web**: secrets live in process memory only, so no backup copies them; the option is ignored.
 
-What changed for existing apps: a user who restores an iPhone backup onto a new device, or transfers to one, signs in again there. To keep the old behaviour, pass `accessibility: 'afterFirstUnlock'`.
+What changed for existing apps: a user who restores an iPhone backup onto a new device, or transfers to one, signs in again there. To keep the old behaviour, pass `accessibility: 'afterFirstUnlock'` (`sessionAccessibility: 'afterFirstUnlock'` on `useOidc`).
+
+**The worse case: an encryption key for backed-up data.** An app that keeps the key of data that IS backed up (an encrypted database, end-to-end encryption keys) in `useSecureStorage` gets the data back after a restore or device transfer WITHOUT the key, and that data is permanently unreadable. Choose deliberately: `accessibility: 'afterFirstUnlock'` so the key travels with the iOS backup, or exclude the encrypted data from backup as well (on Android the Keystore key never travels, so excluding the data is the only consistent choice there).
+
+**A class the Keychain refuses.** Neither call reports a class it did not apply. `read` still returns the value; `write` over an existing item returns `false` when the requested class is stricter than the one the item keeps (it writes nothing, and the previous value stays readable); one `[Pyreon]` warning per key per process names the service, the account and both classes, never the value. `'whenPasscodeSetThisDeviceOnly'` cannot be stored on a device without a passcode, which includes most simulators.
 
 ### The supported TypeScript surface
 

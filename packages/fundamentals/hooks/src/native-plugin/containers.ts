@@ -108,8 +108,10 @@ export const recognizeSecureStorage: CallRecognizer = (_call, ctx) => {
   if (opts === undefined) return { type: SECURE_STORAGE_TYPE }
   const props = opts.type === 'ObjectExpression' ? ((opts.properties ?? []) as { type?: string; value?: unknown }[]) : undefined
   const named = props?.map((p) => ((p.type === 'Property' || p.type === 'ObjectProperty') ? ctx.propKey(p as never) : undefined))
-  const prop = props?.find((_p, i) => named?.[i] === 'accessibility')
-  const value = prop === undefined ? undefined : (ctx.unwrap(prop.value as never) as { type?: string; value?: unknown } | undefined)
+  const found = props?.find((_p, i) => named?.[i] === 'accessibility')
+  const value = found === undefined ? undefined : (ctx.unwrap(found.value as never) as { type?: string; value?: unknown; name?: string } | undefined)
+  // `{ accessibility: undefined }` means the default, as it does on the web: no class, no warning.
+  const prop = value?.type === 'Identifier' && value.name === 'undefined' ? undefined : found
   const accessibility = value?.type === 'Literal' && typeof value.value === 'string' ? value.value : undefined
   const unknown = named?.filter((n) => n !== 'accessibility') ?? []
   if (props === undefined || unknown.length > 0 || (prop !== undefined && (accessibility === undefined || !SECURE_ACCESSIBILITY.has(accessibility)))) {
