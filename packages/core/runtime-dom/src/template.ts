@@ -1129,30 +1129,21 @@ export function _tpl(
  * exactly what `<Show>` does — on hide then show, and on a `when` re-run — so a
  * `<Show>` toggled twice froze its content at the first value.
  *
- * This item remembers how it was made. Its cleanup marks it dead, and
- * `__revive()` (called by `mountChild` before re-inserting) builds a fresh clone
- * and re-runs `bind` against it — the same thing a first mount does, so a revived
- * item is indistinguishable from a new one. The item's identity is stable across
- * revivals, which is what lets a boundary recognize "the same value" and skip an
- * unnecessary teardown.
+ * This item remembers how it was made. Its cleanup marks it dead, and its next
+ * use (the `el` read of whichever boundary mounts it again — `mountChild`, the
+ * keyed reconciler, hydration) builds a fresh clone and re-runs `bind` against
+ * it — the same thing a first mount does, so a revived item is
+ * indistinguishable from a new one. No boundary checks anything: the revival
+ * is the item's own, so a consumer cannot forget it. The item's identity is
+ * stable across revivals, which is what lets a boundary recognize "the same
+ * value" and skip an unnecessary teardown. A teardown must read `el` BEFORE it
+ * calls `cleanup` (a read after it is a new use and builds again).
  *
  * Cost is paid only by templates emitted in a component-child position and by
  * keyed roots (one object per item, the disposer closure on first mount);
  * `<For>` rows and unkeyed component roots stay on the plain path. The class is
  * `RemountableItem`, below.
  */
-/**
- * A `_tpl` item built with the compiler's re-mountable flag. `__dead` is true once
- * its cleanup has run (its bindings are disposed and the DOM it holds is dead);
- * a mount boundary that mounts the SAME item again must call `__revive()` first,
- * or it would re-insert an element nothing updates. Kept here rather than on
- * core's `NativeItem`: only the template runtime creates and consumes it.
- */
-export interface RemountableNativeItem extends NativeItem {
-  readonly __dead: boolean
-  __revive(): void
-}
-
 /**
  * The re-mountable item, as ONE object per call. Built on FIRST USE, not at
  * creation: a compiled component child is created while its parent's JSX
@@ -1175,9 +1166,9 @@ class RemountableItem {
   readonly __isNative = true as const
   // One-letter fields: property names survive minification, and this class
   // ships in every bundle that compiles a component child.
-  /** The current build, null until first use and after `__revive()`. */
+  /** The current build, null until first use. */
   private c: NativeItem | null = null
-  /** Dead: the cleanup ran, so a re-mount must rebuild first. */
+  /** Dead: the cleanup ran, so the next use rebuilds (see `built`). */
   private d = false
   /** The stable disposer handed out by `cleanup`, made on first read. */
   private x: (() => void) | null = null
@@ -1191,7 +1182,19 @@ class RemountableItem {
     readonly key: string | number | null,
   ) {}
 
+  // A DEAD item rebuilds on its next use. The item revives itself rather than
+  // asking each mount boundary to check first: a boundary that skipped the
+  // check (the keyed reconciler's `renderInto` did) re-inserted the disposed
+  // build, and a memoised keyed row closed and reopened never updated again.
+  // Every first-use read (`el`, `__deferred`, `__adoptAt`) goes through here,
+  // so every consumer mounts a live build. The flip side is a contract on
+  // TEARDOWN: read `el` BEFORE calling `cleanup`, or the read builds again.
+  // One branch on a field for the never-dead case; nothing allocated.
   private built(): NativeItem {
+    if (this.d) {
+      this.d = false
+      this.c = null
+    }
     return (this.c ??= _tpl(this.h, this.b, this.f))
   }
 
@@ -1201,20 +1204,14 @@ class RemountableItem {
 
   // Always a function: even a bind with no disposers must mark the item dead.
   // The same function on every read — callers keep it as the row's cleanup.
+  // Idempotent: a second call before the item is rebuilt disposes nothing, so
+  // a build's bindings are disposed exactly once.
   get cleanup(): () => void {
     return (this.x ??= () => {
+      if (this.d) return
       this.d = true
       this.c?.cleanup?.()
     })
-  }
-
-  get __dead(): boolean {
-    return this.d
-  }
-
-  __revive(): void {
-    this.d = false
-    this.c = null
   }
 
   // Hydration hands a DEFERRED item its real cursor; forward to the item

@@ -1709,30 +1709,27 @@ function hydrateChild(
       native.__adoptAt!(domNode as Element)
     }
     const next = domNode ? nextReal(domNode) : null
-    if (native.el === domNode) {
+    // Swap fallback (below): for a deferred item whose cursor was not an
+    // element (or whose adoption bailed), this read is what triggers the lazy
+    // clone build — today's eager behavior, just moved to first use. Read ONCE
+    // and before any cleanup: a re-mountable item read after its cleanup builds
+    // again (see `RemountableItem` in template.ts).
+    const el = native.el
+    const cleanup = () => {
+      native.cleanup?.()
+      detachNode(el)
+    }
+    if (el === domNode) {
       // ADOPTED — `_tpl` bound against this very node (target armed by
       // hydrateComponent). It is already in place; replacing it with itself
       // would detach + reattach, destroying focus/selection for nothing.
-      const adoptedCleanup = () => {
-        native.cleanup?.()
-        detachNode(native.el)
-      }
-
-      return [adoptedCleanup, next]
+      return [cleanup, next]
     }
-    // Swap fallback. For a deferred item whose cursor was not an element (or
-    // whose adoption bailed), reading `native.el` here is what triggers the
-    // lazy clone build — today's eager behavior, just moved to first use.
-    if (process.env.NODE_ENV !== 'production' && native.el.nodeType === 1)
-      reportSwappedTemplate(domNode, native.el, parent)
+    if (process.env.NODE_ENV !== 'production' && el.nodeType === 1) reportSwappedTemplate(domNode, el, parent)
     if (domNode && domNode.parentNode) {
-      domNode.parentNode.replaceChild(native.el, domNode)
+      domNode.parentNode.replaceChild(el, domNode)
     } else {
-      parent.insertBefore(native.el, anchor)
-    }
-    const cleanup = () => {
-      native.cleanup?.()
-      detachNode(native.el)
+      parent.insertBefore(el, anchor)
     }
 
     return [cleanup, next]
