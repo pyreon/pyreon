@@ -71,6 +71,7 @@
     "@pyreon/core": "workspace:^"
   },
   "devDependencies": {
+    "@pyreon/compiler": "workspace:*",
     "@pyreon/core": "workspace:*",
     "@pyreon/i18n": "workspace:*",
     "@pyreon/manifest": "workspace:*",
