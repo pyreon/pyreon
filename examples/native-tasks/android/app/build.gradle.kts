@@ -95,8 +95,6 @@ android {
                 srcDir("../../../../packages/fundamentals/query/native/kotlin")
                 srcDir("../../../../packages/fundamentals/http/native/kotlin")
                 srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
-                // <WebView> document start (use-gated: this app renders WebViews; needs androidx.webkit below).
-                srcDir("../../../../packages/fundamentals/hooks/native/kotlin-webview")
                 // Flow-native device proof (FlowScreen): PyreonFlowState + the edge geometry/canvas.
                 srcDir("../../../../packages/fundamentals/flow/native/kotlin")
                 // Added with the ToolkitScreen. The stub gate knows these types
@@ -154,8 +152,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")
-    // <WebView> document start — the use-gated hooks/native/kotlin-webview srcDir
-    // above (PyreonWebViewDocumentStartWebkit.kt) calls androidx.webkit. No R8 rule
+    // <WebView> document start — the use-gated hooks/native/kotlin-webview source root
+    // (below) calls androidx.webkit. No R8 rule
     // needed here: this app's builds are not minified.
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
@@ -177,6 +175,20 @@ dependencies {
     // test-services is what runs the `pm clear` on the device.
     androidTestUtil("androidx.test:orchestrator:1.6.1")
     androidTestUtil("androidx.test.services:test-services:1.6.0")
+}
+
+// <WebView> document start: the use-gated hooks/native/kotlin-webview source root
+// (PyreonWebViewDocumentStartWebkit.kt, which calls androidx.webkit, declared in
+// dependencies above). Its own block, apart from the main source-root list, and
+// added with `directories` (AGP 9 deprecates `srcDir`).
+android {
+    sourceSets {
+        getByName("main") {
+            kotlin {
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin-webview")
+            }
+        }
+    }
 }
 
 tasks.register<Exec>("pyreonCompile") {

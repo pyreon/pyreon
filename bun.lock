@@ -2547,6 +2547,7 @@
       },
       "dependencies": {
         "@pyreon/native-compiler": "workspace:*",
+        "oxc-parser": "^0.159.0",
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",

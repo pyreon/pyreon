@@ -107,7 +107,8 @@
           "gradle": [
             "androidx.webkit:webkit:1.18.0"
           ],
-          "proguard": "native/kotlin-webview/proguard.pro"
+          "proguard": "native/kotlin-webview/proguard.pro",
+          "degradable": true
         }
       ],
       "plugin": "./lib/native-plugin.js",

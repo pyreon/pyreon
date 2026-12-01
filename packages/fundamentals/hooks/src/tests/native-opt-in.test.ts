@@ -12,7 +12,7 @@ const pkgDir = join(import.meta.dirname, '..', '..')
 
 const native = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).pyreon.native as {
   kotlin: string
-  kotlinOptIn: { dir: string; whenUses: string[]; gradle: string[]; proguard?: string }[]
+  kotlinOptIn: { dir: string; whenUses: string[]; gradle: string[]; proguard?: string; degradable?: boolean }[]
 }
 
 const files: string[] = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).files
@@ -39,6 +39,10 @@ describe('use-gated native capabilities stay out of the always-wired Kotlin dir'
     const web = native.kotlinOptIn.find((o) => o.whenUses.includes('WebView'))
     expect(web?.gradle).toEqual(['androidx.webkit:webkit:1.18.0'])
     expect(web?.whenUses).toEqual(['WebView', 'FlowWebView', 'CodeWebView', 'RichTextWebView'])
+    // DEGRADABLE: an app module that cannot take the artifact gets the late bridge and a warning, not a broken build
+    // (the host finds the class by name and falls back). WorkManager is not: useBackgroundTasks needs its sources.
+    expect(web?.degradable).toBe(true)
+    expect(native.kotlinOptIn.find((o) => o.whenUses.includes('useBackgroundTasks'))?.degradable).toBeUndefined()
     const impl = join(pkgDir, web!.dir, 'com/pyreon/runtime/PyreonWebViewDocumentStartWebkit.kt')
     expect(readFileSync(impl, 'utf8')).toMatch(/^import androidx\.webkit\.WebViewCompat$/m)
     // The always-compiled seam finds the class by this name; R8 must keep exactly it, or a release falls back silently.

@@ -1705,10 +1705,12 @@ whenHosted(() => window.pyreonPostMessage('ready'))
 ```
 
 On Android the document-start bridge needs androidx.webkit, which
-`pyreon-native wire` adds (with an R8 keep rule) only to an app whose source
+`pyreon-native wire` adds (with an R8 keep rule) only to an app whose code
 uses `<WebView>`; an app without it builds and uses the late bridge plus
-`pyreonready`. An app module created before `wire` wrote
-`pyreon-native.dependencies` is told by `wire` the exact Gradle line to add.
+`pyreonready`. An app module from create-multiplatform 0.54 or earlier (it does
+not read `pyreon-native.dependencies`) keeps building with the late bridge, and
+`wire` prints the Gradle lines that bring the document-start one in
+(androidx.webkit 1.18 needs compileSdk 33 and minSdk 24).
 On the web a `srcdoc` page inherits the app's Content-Security-Policy: under a
 `script-src` without `'unsafe-inline'` the bridge arrives on load (announced by
 `pyreonready`) instead of at document start.
