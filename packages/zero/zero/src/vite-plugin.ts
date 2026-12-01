@@ -940,7 +940,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			});
 		},
 
-		config(viteUserConfig, configEnv: ConfigEnv) {
+		async config(viteUserConfig, configEnv: ConfigEnv) {
 			// Discover all @pyreon/* packages installed in node_modules.
 			// The "bun" export condition points to TS source — esbuild's
 			// dep optimizer would compile them with the wrong JSX runtime.
@@ -950,7 +950,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// Snapshot public (ZERO_PUBLIC_*) env for build-time inlining — read
 			// once here from `.env*` + shell env; both client and SSR bundles get
 			// the SAME values so `publicEnv()` is hydration-consistent.
-			const publicEnvVars = loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
+			const publicEnvVars = await loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
 
 			// Router loader flag (production builds only). `false` compiles the
 			// router's loader engine out of the bundle (~0.9–1 KB gz); `true` folds
