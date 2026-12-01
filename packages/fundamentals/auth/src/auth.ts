@@ -13,6 +13,7 @@ import {
   redirectUriProblem,
   refreshTokens,
   requiresIdToken,
+  resolveTimeoutMs,
   revokeToken,
 } from './oidc'
 import type { ClientConfig, FetchLike, OidcMetadata, PendingFlow, TokenResponse } from './oidc'
@@ -64,8 +65,12 @@ export interface AuthOptions {
   /**
    * How long each request to the provider (discovery, the key set, the code exchange, a refresh,
    * a revocation) may take, response body included, before it fails with `AuthError` `timeout`.
-   * Default 30 000 ms; `0` or `Infinity` disables it. A refresh that times out keeps the session
-   * (status `error`, code `timeout`) and the next `refresh()` sends a new request.
+   * Default 30 000 ms; `0`, `Infinity` or a value above 2 147 483 647 (about 24.8 days, the largest
+   * timer delay) disables it. A negative number, `NaN` or a non-number throws `AuthError`
+   * `invalid_timeout` here. A refresh that times out keeps the session (status `error`, code
+   * `timeout`) and the next `refresh()` sends a new request — but see the README on refresh-token
+   * rotation: a provider that rotated the token before the client gave up may treat that retry as
+   * token reuse and end the session. Raise this for a slow provider that rotates refresh tokens.
    */
   timeoutMs?: number | undefined
 }
@@ -187,8 +192,11 @@ export function createAuth(opts: AuthOptions): Auth {
   let metaPromise: Promise<OidcMetadata> | undefined
   let metaResolved: OidcMetadata | undefined
   let jwks: JwksCache | undefined
-  // Every request to the provider runs under this deadline (see RequestOptions).
+  // Every request to the provider runs under this deadline (see RequestOptions). Checked here, at
+  // construction, so a bad value is a configuration error now, not a failed sign-in later.
   const timeoutMs = opts.timeoutMs
+  resolveTimeoutMs(timeoutMs)
+  resolveTimeoutMs(opts.jwks?.timeoutMs, 'jwks.timeoutMs')
   const meta = () =>
     (metaPromise ??= (opts.metadata ? Promise.resolve(opts.metadata) : discover(opts.issuer ?? '', opts.fetch, { timeoutMs })).then(
       (m) => {
@@ -287,7 +295,17 @@ export function createAuth(opts: AuthOptions): Auth {
       const next: TokenResponse = { ...t, refresh_token: t.refresh_token ?? current.refresh_token }
       if (next.id_token === undefined && current.id_token !== undefined) next.id_token = current.id_token
       let verified = claims.peek()
-      if (t.id_token) {
+      // Identity is established at sign-in, where the nonce binds it to this browser. A refresh
+      // carries no nonce, so it can confirm that identity but never introduce one. Checked BEFORE
+      // the token is verified: it needs no keys, so the outcome cannot depend on whether the key
+      // set is reachable (an outage must not turn this refusal into a kept session).
+      if (t.id_token && verified === null) {
+        throw new AuthError(
+          'subject_changed',
+          'refresh returned an id_token for a session that was signed in without one — sign in again with the openid scope to establish an identity',
+        )
+      }
+      if (t.id_token && verified !== null) {
         // A refreshed ID token carries no new nonce (OIDC Core §12.2) but must be
         // for the same user: a different `sub` means the session changed hands.
         let c: IdTokenClaims
@@ -311,14 +329,6 @@ export function createAuth(opts: AuthOptions): Auth {
             return
           }
           throw e
-        }
-        // Identity is established at sign-in, where the nonce binds it to this browser. A refresh
-        // carries no nonce, so it can confirm that identity but never introduce one.
-        if (verified === null) {
-          throw new AuthError(
-            'subject_changed',
-            'refresh returned an id_token for a session that was signed in without one — sign in again with the openid scope to establish an identity',
-          )
         }
         if (c.sub !== verified.sub) {
           throw new AuthError('subject_changed', 'refreshed id_token is for a different user — sign in again')

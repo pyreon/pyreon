@@ -5,7 +5,7 @@
  * nonce check skipped (#4930).
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { createAuth, memoryFlowStore, useOidc } from '../index'
+import { AuthError, createAuth, discover, memoryFlowStore, useOidc } from '../index'
 import { base64url } from '../pkce'
 import type { FetchLike, Jwk, OidcMetadata } from '../index'
 import { _resetRedirectClaims } from '../redirects'
@@ -24,10 +24,12 @@ interface Mode {
   refreshIdTokenSub: string | undefined
   /** Advertise jwks_uri (an OIDC provider) in discovery. */
   jwks: boolean
+  /** The key set's HTTP status (503: the key set is unreachable). */
+  jwksStatus: number
 }
 
 async function provider(init: Partial<Mode> = {}) {
-  const mode: Mode = { codeIdToken: true, refreshIdTokenSub: 'u1', jwks: true, ...init }
+  const mode: Mode = { codeIdToken: true, refreshIdTokenSub: 'u1', jwks: true, jwksStatus: 200, ...init }
   const k = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair
   const jwk = { ...((await crypto.subtle.exportKey('jwk', k.publicKey)) as Jwk), kid: 'k1', alg: 'ES256', use: 'sig' }
   const sign = async (claims: object) => {
@@ -48,7 +50,7 @@ async function provider(init: Partial<Mode> = {}) {
   }
   const fetchImpl: FetchLike = async (u, req) => {
     if (u.endsWith('openid-configuration')) return json(mode.jwks ? { ...meta, jwks_uri: `${issuer}/jwks` } : meta)
-    if (u.endsWith('/jwks')) return json({ keys: [jwk] })
+    if (u.endsWith('/jwks')) return mode.jwksStatus === 200 ? json({ keys: [jwk] }) : json({}, mode.jwksStatus)
     const body = new URLSearchParams(String(req?.body))
     if (u.endsWith('/revoke')) {
       revoked.push(body.get('token') ?? '')
@@ -66,13 +68,13 @@ async function provider(init: Partial<Mode> = {}) {
     return json({ access_token: 'at0', refresh_token: 'rt0', token_type: 'Bearer', expires_in: 60, ...(id_token ? { id_token } : {}) })
   }
 
-  return { mode, fetchImpl, revoked, setNonce: (n: string) => (nonce = n) }
+  return { mode, meta, fetchImpl, revoked, setNonce: (n: string) => (nonce = n) }
 }
 
-async function signedIn(p: Awaited<ReturnType<typeof provider>>, scope?: string) {
+async function signedIn(p: Awaited<ReturnType<typeof provider>>, scope?: string, metadata?: OidcMetadata) {
   const redirects: string[] = []
   const auth = createAuth({
-    issuer,
+    ...(metadata === undefined ? { issuer } : { metadata }),
     client: { clientId: 'app', redirectUri: 'https://app.example/cb', ...(scope === undefined ? {} : { scope }) },
     flows: memoryFlowStore(),
     binding: 'b1',
@@ -129,11 +131,45 @@ describe('an openid sign-in requires an ID token (#4930)', () => {
     expect(auth.tokens()?.access_token).toBe('at0')
   })
 
-  it('a provider that publishes no jwks_uri is OAuth 2.0-only: no ID token needed', async () => {
-    const p = await provider({ codeIdToken: false, jwks: false })
-    const auth = await signedIn(p)
+  it('EXPLICIT metadata without jwks_uri (oauth2(…), github, facebook) is OAuth 2.0-only: no ID token needed', async () => {
+    const p = await provider({ codeIdToken: false })
+    // p.meta has no jwks_uri: what oauth2(issuer, authorize, token) returns.
+    const auth = await signedIn(p, undefined, p.meta)
     expect(auth.status()).toBe('signedIn')
     expect(auth.claims()).toBeNull()
+  })
+})
+
+describe('discovered metadata is always OpenID Connect', () => {
+  // A discovery document is a RESPONSE: letting its shape (no jwks_uri) waive the ID token would
+  // let the provider, or whoever answers for it, turn an openid sign-in into one with no identity
+  // and no nonce check. OIDC Discovery §3 makes jwks_uri REQUIRED, so such a document is refused.
+  it('discover() refuses a document without jwks_uri, saying how to configure plain OAuth 2.0', async () => {
+    const p = await provider({ jwks: false })
+    const e = await discover(issuer, p.fetchImpl).catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(AuthError)
+    expect((e as AuthError).code).toBe('no_jwks')
+    expect((e as AuthError).message).toMatch(/^\[Pyreon\] auth: .*jwks_uri.*oauth2\(/)
+  })
+
+  it('createAuth({ issuer }): the sign-in fails before any redirect, so no token is ever issued', async () => {
+    const p = await provider({ codeIdToken: false, jwks: false })
+    const redirects: string[] = []
+    const auth = createAuth({ issuer, client: { clientId: 'app', redirectUri: 'https://app.example/cb' }, flows: memoryFlowStore(), binding: 'b1', redirect: (u) => redirects.push(u), fetch: p.fetchImpl })
+    await auth.signIn()
+    expect(auth.status()).toBe('error')
+    expect(auth.error()?.code).toBe('no_jwks')
+    expect(redirects).toEqual([])
+  })
+
+  it('useOidc (which always discovers): the same document never reports authenticated', async () => {
+    const p = await provider({ codeIdToken: false, jwks: false })
+    const redirects: string[] = []
+    const auth = useOidc({ issuer, clientId: 'app', redirectUri: 'https://app.example/cb', flows: memoryFlowStore(), redirect: (u) => redirects.push(u), fetch: p.fetchImpl })
+    await auth.signIn()
+    expect(auth.error()).toBe('no_jwks')
+    expect(auth.isAuthenticated()).toBe(false)
+    expect(redirects).toEqual([])
   })
 })
 
@@ -157,6 +193,19 @@ describe('refresh and the ID token (#4930)', () => {
     p.mode.refreshIdTokenSub = 'mallory'
     await auth.refresh()
     expect(auth.error()?.code).toBe('subject_changed')
+    expect(auth.tokens()).toBeNull()
+  })
+
+  it('that refusal does not depend on the key set: with the JWKS unreachable it still ends the session', async () => {
+    // The check needs no keys, so it runs before verification. Run after it, an unreachable key
+    // set took the transient `jwks_failed` branch instead: session kept, new tokens committed.
+    const p = await provider({ codeIdToken: false })
+    const auth = await signedIn(p, 'read:user')
+    p.mode.refreshIdTokenSub = 'u1'
+    p.mode.jwksStatus = 503
+    await auth.refresh()
+    expect(auth.error()?.code).toBe('subject_changed')
+    expect(auth.status()).toBe('error')
     expect(auth.tokens()).toBeNull()
   })
 

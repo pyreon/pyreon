@@ -1,4 +1,4 @@
-import { AuthError, assertHttps, request, timingSafeEqual } from './oidc'
+import { AuthError, assertHttps, request, resolveTimeoutMs, timingSafeEqual } from './oidc'
 import type { FetchLike, OidcMetadata, RequestOptions } from './oidc'
 import { decodeBase64url } from './pkce'
 
@@ -102,7 +102,9 @@ export interface JwksCacheOptions {
   now?: () => number
   /**
    * How long one key-set fetch may take before it fails with `AuthError` `timeout`. Default
-   * 30 000 ms; `0` or `Infinity` disables it. `createAuth` passes its own `timeoutMs`.
+   * 30 000 ms; `0`, `Infinity` or a value above 2 147 483 647 (the largest timer delay) disables
+   * it; a negative number or `NaN` throws `AuthError` `invalid_timeout` when the cache is created.
+   * `createAuth` passes its own `timeoutMs`.
    */
   timeoutMs?: number | undefined
 }
@@ -127,6 +129,8 @@ export function createJwksCache(
   fetchImpl: FetchLike = (i, o) => fetch(i, o),
   opts: JwksCacheOptions = {},
 ): JwksCache {
+  // A bad deadline is a configuration error now, not a failed key fetch on the first sign-in.
+  resolveTimeoutMs(opts.timeoutMs)
   const maxAge = opts.maxAgeMs ?? 3_600_000
   const minRefresh = opts.minRefreshMs ?? 60_000
   const now = opts.now ?? Date.now

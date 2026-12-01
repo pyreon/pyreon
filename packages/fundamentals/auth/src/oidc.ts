@@ -32,8 +32,10 @@ export const DEFAULT_SCOPE = 'openid profile email'
 /**
  * True when the sign-in is OpenID Connect and so must end with a verified ID token
  * (OIDC Core §3.1.3.3): the requested scope includes `openid` AND the provider publishes signing
- * keys (`jwks_uri`). A scope without `openid`, or a provider without `jwks_uri` (plain OAuth 2.0:
- * `oauth2(…)`, `github`, `facebook`), signs in without identity — `claims` stays `null`.
+ * keys (`jwks_uri`). Discovered metadata always has `jwks_uri` (`discover` refuses a document
+ * without one), so the only providers without it are EXPLICIT metadata for plain OAuth 2.0
+ * (`oauth2(…)`, `github`, `facebook`). Those, and a scope without `openid`, sign in without
+ * identity — `claims` stays `null`. Decided from what the app configured, never from a response.
  */
 export function requiresIdToken(meta: OidcMetadata, client: Pick<ClientConfig, 'scope'>): boolean {
   return Boolean(meta.jwks_uri) && (client.scope ?? DEFAULT_SCOPE).split(/\s+/).includes('openid')
@@ -90,11 +92,35 @@ export class AuthError extends Error {
 /** How long one request to the identity provider may take by default, in milliseconds. */
 export const DEFAULT_TIMEOUT_MS = 30_000
 
+/** The longest delay a timer supports (2^31 − 1 ms, about 24.8 days); runtimes clamp a longer one to 1 ms. */
+export const MAX_TIMEOUT_MS = 2_147_483_647
+
+/**
+ * The deadline a `timeoutMs` option means, in milliseconds, or `null` for none. `undefined` is the
+ * default (30 000 ms); `0`, `Infinity` and anything above `MAX_TIMEOUT_MS` mean no deadline (a
+ * runtime would clamp a longer timer to 1 ms and fail every request at once). Anything else — a
+ * negative number, `NaN`, a non-number — throws, instead of silently disabling the deadline.
+ */
+export function resolveTimeoutMs(value: unknown, option = 'timeoutMs'): number | null {
+  if (value === undefined) return DEFAULT_TIMEOUT_MS
+  if (typeof value !== 'number' || Number.isNaN(value) || value < 0) {
+    throw new AuthError(
+      'invalid_timeout',
+      `${option} must be a number of milliseconds ≥ 0 (0 or Infinity for no deadline; omit it for the 30 000 ms default), got ${typeof value === 'number' ? String(value) : typeof value}`,
+    )
+  }
+  if (value === 0 || value > MAX_TIMEOUT_MS) return null
+
+  return value
+}
+
 /** Per-request options shared by every call to the identity provider. */
 export interface RequestOptions {
   /**
    * How long the request may take, response body included, before it fails with `AuthError`
-   * `timeout`. Default 30 000 ms. `0` or `Infinity` disables the deadline.
+   * `timeout`. Default 30 000 ms. `0`, `Infinity` or a value above 2 147 483 647 (the largest
+   * timer delay, about 24.8 days) disables the deadline; a negative number or `NaN` throws
+   * `AuthError` `invalid_timeout`.
    */
   timeoutMs?: number | undefined
   /** Abort the request early; combined with the deadline. An abort fails with `network_error`. */
@@ -115,7 +141,7 @@ export async function request<T>(
   opts: RequestOptions,
 ): Promise<T> {
   const endpoint = url.split('?')[0]
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const timeoutMs = resolveTimeoutMs(opts.timeoutMs)
   const ctl = new AbortController()
   let failure: AuthError | undefined
   let rejectAborted: (e: AuthError) => void = () => {}
@@ -137,7 +163,7 @@ export async function request<T>(
     // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- an AbortSignal inside one request, not a DOM node in a component; removed in finally on every path
     caller?.addEventListener('abort', onCallerAbort, { once: true })
   }
-  if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
+  if (timeoutMs !== null) {
     timer = setTimeout(
       () =>
         abort(
@@ -190,7 +216,9 @@ export function assertHttps(url: string, what: string): URL {
 /**
  * Fetch + validate OIDC discovery. The returned `issuer` MUST equal the URL it was
  * fetched from (OIDC Discovery §4.3) — otherwise a hostile document could redirect
- * the whole flow. Every advertised endpoint must also be https.
+ * the whole flow. Every advertised endpoint must also be https, and the document must publish
+ * `jwks_uri` (`AuthError` `no_jwks` otherwise): discovery is OpenID Connect, so its sign-ins end
+ * with a verified ID token. Configure a plain OAuth 2.0 provider with explicit metadata instead.
  */
 export async function discover(
   issuer: string,
@@ -220,8 +248,18 @@ export async function discover(
   }
   assertHttps(meta.authorization_endpoint, 'authorization_endpoint')
   assertHttps(meta.token_endpoint, 'token_endpoint')
-  // Optional endpoints must be https too when present. jwks_uri matters most:
-  // it is where the ID-token signing keys come from.
+  // A discovery document is OpenID Connect by definition, and OIDC Discovery §3 makes jwks_uri
+  // REQUIRED: without it no ID token could be verified, and a sign-in would complete with no
+  // identity and no nonce check. A plain OAuth 2.0 provider has no discovery document; it is
+  // configured with explicit metadata instead, which is the only way to opt out of the ID token.
+  if (typeof meta.jwks_uri !== 'string' || meta.jwks_uri === '') {
+    throw new AuthError(
+      'no_jwks',
+      `discovery document for "${issuer}" has no jwks_uri, which OpenID Connect Discovery §3 requires — for a plain OAuth 2.0 provider pass its endpoints as metadata (oauth2(issuer, authorizationEndpoint, tokenEndpoint)) instead of issuer`,
+    )
+  }
+  // Every endpoint must be https too. jwks_uri matters most: it is where the ID-token signing
+  // keys come from.
   for (const k of ['jwks_uri', 'userinfo_endpoint', 'end_session_endpoint', 'revocation_endpoint'] as const) {
     const v = meta[k]
     if (v !== undefined) assertHttps(String(v), k)

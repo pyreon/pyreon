@@ -5,7 +5,7 @@
  * `signingIn`. Fake timers throughout: nothing here waits in real time.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createAuth, createJwksCache, discover, exchangeCode, memoryFlowStore, refreshTokens, revokeToken } from '../index'
+import { createAuth, createJwksCache, discover, exchangeCode, memoryFlowStore, refreshTokens, revokeToken, useOidc } from '../index'
 import type { FetchLike, OidcMetadata, PendingFlow } from '../index'
 import { _resetRedirectClaims } from '../redirects'
 
@@ -167,5 +167,65 @@ describe('createAuth with a stalled provider (#4931)', () => {
     expect(r).toEqual({ value: undefined })
     expect(auth.status()).toBe('error')
     expect(auth.error()?.code).toBe('timeout')
+  })
+})
+
+describe('timeoutMs is validated at the option boundary', () => {
+  const BAD: unknown[] = [-1, -Infinity, Number.NaN, '5000', null]
+
+  it('a value above the largest timer delay means no deadline, not an instant timeout', async () => {
+    // Real timers: Node and Bun clamp a delay above 2^31 − 1 ms to 1 ms (TimeoutOverflowWarning),
+    // so a "never" meant as 2^31 failed every request with `timeout` at once.
+    vi.useRealTimers()
+    const p = discover(issuer, (_u, i) => stall(i), { timeoutMs: 2 ** 31 })
+    let settled: unknown = 'pending'
+    p.then(
+      (v) => (settled = v),
+      (e: unknown) => (settled = e),
+    )
+    await new Promise((r) => setTimeout(r, 30))
+    expect(settled).toBe('pending')
+  })
+
+  it('above the maximum no timer is armed at all; the maximum itself still arms one', async () => {
+    void discover(issuer, (_u, i) => stall(i), { timeoutMs: 2 ** 31 }).catch(() => {})
+    await Promise.resolve()
+    expect(vi.getTimerCount()).toBe(0)
+    const r = await outcome(discover(issuer, (_u, i) => stall(i), { timeoutMs: 2 ** 31 - 1 }), 0)
+    expect(r.pending).toBe(true)
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('negative, NaN and non-number values throw instead of silently disabling the deadline', async () => {
+    for (const timeoutMs of BAD) {
+      const opt = { timeoutMs: timeoutMs as number }
+      // Construction-time options throw synchronously.
+      expect(() => createAuth({ issuer, client, flows: memoryFlowStore(), binding: 'b1', redirect: () => {}, ...opt }), String(timeoutMs)).toThrow(
+        expect.objectContaining({ name: 'AuthError', code: 'invalid_timeout', message: expect.stringMatching(/^\[Pyreon\] auth: timeoutMs must be a number of milliseconds ≥ 0/) }),
+      )
+      expect(() => createAuth({ issuer, client, flows: memoryFlowStore(), binding: 'b1', redirect: () => {}, jwks: opt })).toThrow(
+        expect.objectContaining({ code: 'invalid_timeout', message: expect.stringContaining('jwks.timeoutMs') }),
+      )
+      expect(() => useOidc({ issuer, clientId: 'app', redirectUri: client.redirectUri, flows: memoryFlowStore(), redirect: () => {}, ...opt })).toThrow(
+        expect.objectContaining({ code: 'invalid_timeout' }),
+      )
+      expect(() => createJwksCache(meta, (_u, i) => stall(i), opt)).toThrow(expect.objectContaining({ code: 'invalid_timeout' }))
+      // Per-call RequestOptions reject, before any request is sent.
+      let sent = 0
+      const f: FetchLike = (_u, i) => {
+        sent++
+        return stall(i)
+      }
+      for (const run of [
+        () => discover(issuer, f, opt),
+        () => exchangeCode(meta, client, flow, 'c', f, opt),
+        () => refreshTokens(meta, client, 'rt', f, opt),
+        () => revokeToken(meta, client, 'at', { fetch: f, ...opt }),
+      ]) {
+        await expect(run()).rejects.toMatchObject({ name: 'AuthError', code: 'invalid_timeout' })
+      }
+      expect(sent).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    }
   })
 })

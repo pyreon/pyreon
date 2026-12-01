@@ -132,6 +132,16 @@ public object PyreonOidcClient {
         }
         PyreonAuthUrl.assertHttps(auth)
         PyreonAuthUrl.assertHttps(token)
+        // A discovery document is OpenID Connect, and OIDC Discovery §3 makes jwks_uri REQUIRED:
+        // without it no ID token could be verified and a sign-in would complete with no identity.
+        // A plain OAuth 2.0 provider is configured with explicit metadata instead (mirrors the web).
+        val jwks = m["jwks_uri"]
+        if (jwks !is String || jwks.isEmpty()) {
+            throw PyreonAuthError(
+                "no_jwks",
+                "discovery document for \"$issuer\" has no jwks_uri, which OpenID Connect Discovery §3 requires — for a plain OAuth 2.0 provider pass its endpoints as explicit metadata instead of an issuer",
+            )
+        }
         for (k in listOf("jwks_uri", "userinfo_endpoint", "end_session_endpoint", "revocation_endpoint")) {
             val v = m[k]
             if (v == null || v === PyreonJsonNull) continue
@@ -142,7 +152,7 @@ public object PyreonOidcClient {
             issuer = got,
             authorizationEndpoint = auth,
             tokenEndpoint = token,
-            jwksUri = m["jwks_uri"] as? String,
+            jwksUri = jwks,
             endSessionEndpoint = m["end_session_endpoint"] as? String,
             issParameterSupported = m["authorization_response_iss_parameter_supported"] == true,
             revocationEndpoint = m["revocation_endpoint"] as? String,
@@ -197,7 +207,8 @@ public object PyreonOidcClient {
     /**
      * True when the sign-in is OpenID Connect and so must end with a verified ID token (OIDC Core
      * §3.1.3.3): the scope includes `openid` AND the provider publishes signing keys (`jwks_uri`).
-     * Mirrors the web `requiresIdToken`.
+     * Discovered metadata always has `jwks_uri` ([discover] refuses a document without one), so only
+     * explicit metadata for plain OAuth 2.0 opts out. Mirrors the web `requiresIdToken`.
      */
     public fun requiresIdToken(meta: PyreonOidcMetadata, scope: String): Boolean =
         meta.jwksUri != null && scope.split(Regex("\\s+")).contains("openid")

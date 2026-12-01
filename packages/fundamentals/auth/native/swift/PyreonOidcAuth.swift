@@ -338,6 +338,13 @@ public final class PyreonOidcAuth {
             let m = try await metadata()
             let t = try await PyreonOidcClient.refresh(m, clientId: clientId, refreshToken: current, transport: transport)
             issued = (m, t)
+            // Identity is established at sign-in (the nonce binds it to this device's flow); a
+            // refresh can confirm it but never introduce one into a session signed in without it.
+            // Checked BEFORE verification: it needs no keys, so a key-set outage cannot turn this
+            // refusal into a kept session (mirrors the web).
+            if t.idToken != nil && subject == nil {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a session signed in without one — sign in again")
+            }
             // A refreshed ID token carries no nonce (OIDC Core §12.2) but must name the same user.
             let verified: [String: String]?
             do {
@@ -350,14 +357,12 @@ public final class PyreonOidcAuth {
                 keepRotated(t, refreshToken: t.refreshToken ?? current, code: e.code)
                 return
             }
-            // Identity is established at sign-in (the nonce binds it to this device's flow); a
-            // refresh can confirm it but never introduce one into a session signed in without it.
-            if let verified, subject == nil || verified["sub"] != subject {
-                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user, or for a session signed in without one — sign in again")
+            if let verified, verified["sub"] != subject {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user — sign in again")
             }
             guard stillCurrent() else { discardIssued(m, t); return }
             // Providers may rotate the refresh token; keep the old one when they do not.
-            commit(t, refreshToken: t.refreshToken ?? current, claims: verified ?? claims)
+            commit(t, refreshToken: t.refreshToken ?? current, claims: verified ?? claims, refreshed: true)
         } catch {
             if let (m, t) = issued { discardIssued(m, t) }
             guard stillCurrent() else { return }
@@ -496,13 +501,15 @@ public final class PyreonOidcAuth {
         persist()
     }
 
-    private func commit(_ t: PyreonTokenSet, refreshToken: String?, claims: [String: String]?) {
+    /// `refreshed`: the response came from a refresh, which may omit the ID token (OIDC Core §12.2)
+    /// — the session's last one then stays the logout hint, whatever the status was (an earlier
+    /// transient error, or a relaunch with an expired access token). A sign-in replaces it.
+    private func commit(_ t: PyreonTokenSet, refreshToken: String?, claims: [String: String]?, refreshed: Bool = false) {
         signedOutExplicitly = false
         sessionGen += 1
         currentAccessToken = t.accessToken
         self.refreshToken = refreshToken
-        // A refresh response may omit the ID token; the last one stays the logout hint.
-        if let id = t.idToken { idToken = id } else if status != PyreonOidcStatus.signedIn { idToken = nil }
+        if let id = t.idToken { idToken = id } else if !refreshed { idToken = nil }
         self.claims = claims ?? [:]
         subject = claims?["sub"]
         expiresAt = t.expiresIn.map { (clock() + $0) * 1000 }

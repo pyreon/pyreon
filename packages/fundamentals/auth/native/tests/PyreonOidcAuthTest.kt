@@ -50,6 +50,10 @@ class FakeProvider : PyreonAuthTransport {
     var nonceOverride: String? = null
     /** Answer the code exchange WITHOUT an ID token (a client not registered for OpenID Connect). */
     var omitIdToken = false
+    /** Answer refreshes WITHOUT an ID token (allowed: OIDC Core §12.2). */
+    var omitRefreshIdToken = false
+    /** Publish jwks_uri in discovery (OIDC Discovery §3 requires it). */
+    var advertiseJwks = true
     var advertiseIss = false
     /** Issue fresh refresh AND access tokens per sign-in (`rt-cN` / `at-cN`), as a real provider does. */
     var uniqueTokens = false
@@ -80,7 +84,8 @@ class FakeProvider : PyreonAuthTransport {
         val url = request.url
         if (url.endsWith("/.well-known/openid-configuration")) {
             val m = linkedMapOf<String, Any?>("issuer" to ISS, "authorization_endpoint" to "$ISS/auth", "token_endpoint" to "$ISS/token",
-                "jwks_uri" to "$ISS/jwks", "end_session_endpoint" to "$ISS/logout")
+                "end_session_endpoint" to "$ISS/logout")
+            if (advertiseJwks) m["jwks_uri"] = "$ISS/jwks"
             if (advertiseIss) m["authorization_response_iss_parameter_supported"] = true
             if (revocationStatus != null) m["revocation_endpoint"] = "$ISS/revoke"
             return ok(m)
@@ -113,8 +118,8 @@ class FakeProvider : PyreonAuthTransport {
             if (refreshStatus != 200) return PyreonAuthResponse(refreshStatus)
             if (refreshDelayMs > 0) Thread.sleep(refreshDelayMs)
             refreshCount++
-            val t = linkedMapOf<String, Any?>("access_token" to "at-$refreshCount", "token_type" to "Bearer", "expires_in" to 3600.0,
-                "id_token" to idToken(null))
+            val t = linkedMapOf<String, Any?>("access_token" to "at-$refreshCount", "token_type" to "Bearer", "expires_in" to 3600.0)
+            if (!omitRefreshIdToken) t["id_token"] = idToken(null)
             if (rotateRefresh) t["refresh_token"] = "rt-$refreshCount"
             return ok(t)
         }
@@ -556,6 +561,77 @@ fun testRotatedTokenKeptWhenKeysUnavailable() {
     check(p.presentedRefreshTokens == listOf("rt-0", "rt-1")) { "the retry presents the rotated token: ${p.presentedRefreshTokens}" }
 }
 
+private const val SESSION_KEY = "pyreon.auth.session.app|https://idp.example"
+
+private fun storedIdToken(s: MemStore): String? = s.entries[SESSION_KEY]?.let { PyreonAuthJson.obj(it)?.get("idToken") as? String }
+
+/**
+ * Discovered metadata is always OpenID Connect: a document without jwks_uri is refused (OIDC
+ * Discovery §3) before the browser opens, so a provider cannot waive the ID token by leaving its
+ * keys out. Plain OAuth 2.0 is explicit metadata only (mirrors the web).
+ */
+fun testDiscoveryRequiresJwksUri() {
+    val p = FakeProvider().apply { advertiseJwks = false; omitIdToken = true }
+    val b = FakeBrowser(p)
+    val auth = make(p, MemStore(), b)
+    auth.signIn()
+    check(auth.status.value == PyreonOidcStatus.ERROR && auth.error.value == "no_jwks") { "discovery without jwks_uri is refused: ${auth.error.value}" }
+    check(b.opened.isEmpty() && auth.accessToken.value == null) { "the browser never opens without jwks_uri" }
+    val code = try {
+        PyreonOidcClient.discover(ISS, p)
+        null
+    } catch (e: PyreonAuthError) {
+        e.code
+    }
+    check(code == "no_jwks") { "discover() throws no_jwks: $code" }
+}
+
+/**
+ * A refresh that brings an ID token to a session signed in without one is refused BEFORE the token
+ * is verified: with the key set down it must not take the transient branch (session kept, new
+ * tokens stored) — the same refusal as with the keys reachable.
+ */
+fun testIdentityRefusalBeforeVerification() {
+    val p = FakeProvider().apply { omitIdToken = true }
+    val store = MemStore()
+    val auth = PyreonOidcAuth(
+        issuer = ISS, clientId = "app", redirectUri = "com.example.app:/oauth", scope = "profile", store = store,
+        browser = FakeBrowser(p), transport = p, executor = INLINE,
+    )
+    auth.signIn()
+    check(auth.status.value == PyreonOidcStatus.SIGNED_IN && auth.subject.value == null) { "plain OAuth 2.0 session: ${auth.error.value}" }
+    p.jwksStatus = 503
+    auth.refresh()
+    check(auth.error.value == "subject_changed" && auth.accessToken.value == null) { "identity refusal does not depend on the key set: ${auth.error.value}" }
+    check(store.entries[SESSION_KEY] == null) { "the refused session is not stored" }
+}
+
+/** A refresh without an ID token keeps the last one as the logout hint whatever the status was. */
+fun testLogoutHintKeptAcrossRefresh() {
+    // After a relaunch with an expired access token.
+    val rp = FakeProvider().apply { omitRefreshIdToken = true }
+    val rs = MemStore()
+    rs.entries[SESSION_KEY] =
+        """{"issuer":"https://idp.example","accessToken":"expired","expiresAt":1,"refreshToken":"rt-0","idToken":"h.i.nt","claims":{"sub":"user-1"}}"""
+    val relaunched = make(rp, rs, FakeBrowser(rp))
+    relaunched.refresh()
+    check(relaunched.status.value == PyreonOidcStatus.SIGNED_IN && storedIdToken(rs) == "h.i.nt") { "logout hint kept across a refresh after a relaunch: ${storedIdToken(rs)}" }
+    // After a transient refresh error.
+    val p = FakeProvider()
+    val store = MemStore()
+    val auth = make(p, store, FakeBrowser(p))
+    auth.signIn()
+    val hint = storedIdToken(store)
+    check(hint != null) { "signed in with an ID token" }
+    p.refreshStatus = 503
+    auth.refresh()
+    check(auth.status.value == PyreonOidcStatus.ERROR) { "a transient refresh failure: ${auth.error.value}" }
+    p.refreshStatus = 200
+    p.omitRefreshIdToken = true
+    auth.refresh()
+    check(auth.status.value == PyreonOidcStatus.SIGNED_IN && storedIdToken(store) == hint) { "logout hint kept across a refresh after an error: ${storedIdToken(store)}" }
+}
+
 fun testNoAdoptionWithoutSubject() {
     val p = FakeProvider()
     val store = MemStore()
@@ -883,6 +959,9 @@ fun main() {
     testClaimTakenOnActivate()
     testRotatedTokenKeptWhenKeysUnavailable()
     testNoAdoptionWithoutSubject()
+    testDiscoveryRequiresJwksUri()
+    testIdentityRefusalBeforeVerification()
+    testLogoutHintKeptAcrossRefresh()
     testExpiredTokenNeverExposed()
     testFreshAccessTokenRefusesMainThread()
     testSignOutRevokesTokens()

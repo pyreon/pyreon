@@ -34,7 +34,8 @@ export interface UseOidcOptions {
   fetch?: FetchLike | undefined
   /**
    * Web only: how long each request to the provider may take before it fails with the error
-   * code `timeout`. Default 30 000 ms; `0` or `Infinity` disables it. The native transports
+   * code `timeout`. Default 30 000 ms; `0`, `Infinity` or a value above 2 147 483 647 (the
+   * largest timer delay) disables it; a negative number or `NaN` throws. The native transports
    * bound each request with their own 30 s timeout, reported as the same `timeout` code.
    */
   timeoutMs?: number | undefined
