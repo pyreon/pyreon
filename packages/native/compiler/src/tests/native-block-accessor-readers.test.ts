@@ -77,6 +77,7 @@ export function Diagram() {
   return <Flow instance={flow} nodeTypes={{ icon: IconNode }} edgeTypes={{ wire: WireEdge }} />
 }
 `
+
 const PLUGIN_READERS: readonly [string, string, RegExp][] = [
   [
     'a chart host `data` (charts `chartAttrExpr`)',
@@ -247,6 +248,32 @@ function kindOf(n: unknown): string | undefined {
   return k?.endsWith('.kind') === true ? k.slice(0, -'.kind'.length) : undefined
 }
 
+/** `K.kind === 'arrow'` (or `!==`): the arrow fact when the comparison is `want`. */
+function arrowFact(test: Node, want: boolean, out: Facts): boolean {
+  const kindKey = kindOf(test.left) ?? kindOf(test.right)
+  const other = kindOf(test.left) === undefined ? test.left : test.right
+  if (kindKey === undefined || !isNode(other) || other.type !== 'Literal' || other.value !== 'arrow') return false
+  const op = test.operator as string
+  if (((op === '===' || op === '==') && want) || ((op === '!==' || op === '!=') && !want)) add(out, kindKey, 'arrow')
+
+  return true
+}
+
+const MIRRORED: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=': '<=' }
+const ZERO_IF_TRUE: Record<string, number> = { '===': 0, '==': 0, '<': 1, '<=': 0 }
+const ZERO_IF_FALSE: Record<string, number> = { '!==': 0, '!=': 0, '>': 0, '>=': 1 }
+
+/** `K.params.length <op> n` (either side): the zero fact when the comparison is `want`. */
+function zeroFact(test: Node, want: boolean, out: Facts): void {
+  const left = paramsLengthOf(test.left)
+  const k = left ?? paramsLengthOf(test.right)
+  const n = left === undefined ? num(test.left) : num(test.right)
+  const op = left === undefined ? (MIRRORED[test.operator as string] ?? (test.operator as string)) : (test.operator as string)
+  if (k === undefined || n === undefined) return
+  const table = want ? ZERO_IF_TRUE : ZERO_IF_FALSE
+  if (table[op] === n) add(out, k, 'zero')
+}
+
 /**
  * What `test` being TRUE (`want`) or FALSE (`!want`) proves about each key: `zero` (`K.params.length === 0`) and
  * `arrow` (`K.kind === 'arrow'`).
@@ -260,11 +287,10 @@ function factsWhen(test: unknown, want: boolean, out: Facts = new Map()): Facts 
     case 'UnaryExpression': {
       if (test.operator !== '!') return out
       const k = paramsLengthOf(test.argument)
-      if (k !== undefined) {
-        if (want) add(out, k, 'zero')
-        return out
-      }
-      return factsWhen(test.argument, !want, out)
+      if (k === undefined) return factsWhen(test.argument, !want, out)
+      if (want) add(out, k, 'zero')
+
+      return out
     }
     case 'LogicalExpression':
       // `a && b` true ⇒ both true; `a || b` false ⇒ both false.
@@ -272,34 +298,18 @@ function factsWhen(test: unknown, want: boolean, out: Facts = new Map()): Facts 
         factsWhen(test.left, want, out)
         factsWhen(test.right, want, out)
       }
+
       return out
     case 'MemberExpression': {
       const k = paramsLengthOf(test)
       if (k !== undefined && !want) add(out, k, 'zero')
+
       return out
     }
-    case 'BinaryExpression': {
-      const op0 = test.operator as string
-      const kindKey = kindOf(test.left) ?? kindOf(test.right)
-      const other = kindOf(test.left) === undefined ? test.left : test.right
-      if (kindKey !== undefined && isNode(other) && other.type === 'Literal' && other.value === 'arrow') {
-        if (((op0 === '===' || op0 === '==') && want) || ((op0 === '!==' || op0 === '!=') && !want)) add(out, kindKey, 'arrow')
-        return out
-      }
-      let op = op0
-      let k = paramsLengthOf(test.left)
-      let n = num(test.right)
-      if (k === undefined) {
-        k = paramsLengthOf(test.right)
-        n = num(test.left)
-        op = ({ '<': '>', '>': '<', '<=': '>=', '>=': '<=' } as Record<string, string>)[op] ?? op
-      }
-      if (k === undefined || n === undefined) return out
-      const zeroIfTrue = ((op === '===' || op === '==') && n === 0) || (op === '<' && n === 1) || (op === '<=' && n === 0)
-      const zeroIfFalse = ((op === '!==' || op === '!=') && n === 0) || (op === '>' && n === 0) || (op === '>=' && n === 1)
-      if ((zeroIfTrue && want) || (zeroIfFalse && !want)) add(out, k, 'zero')
+    case 'BinaryExpression':
+      if (!arrowFact(test, want, out)) zeroFact(test, want, out)
+
       return out
-    }
     default:
       return out
   }
@@ -310,6 +320,7 @@ function refine(scope: Facts, test: unknown, want: boolean): Facts {
   const out: Facts = new Map([...scope].map(([k, v]) => [k, new Set(v)]))
   for (const [k, fs] of factsWhen(test, want)) for (const f of fs) add(out, k, f)
   for (const k of stmtsReadIn(test)) add(out, k, 'stmts')
+
   return out
 }
 
@@ -324,6 +335,7 @@ function stmtsReadIn(test: unknown): string[] {
     for (const v of Object.values(n)) if (typeof v === 'object') visit(v)
   }
   visit(test)
+
   return out
 }
 
@@ -343,6 +355,7 @@ function typedArrowParams(fn: Node, source: string, scope: Facts): Facts {
     if (out === scope) out = new Map([...scope].map(([k, v]) => [k, new Set(v)]))
     out.set(p.name as string, new Set<Fact>(['arrow']))
   }
+
   return out
 }
 
@@ -350,6 +363,7 @@ const exits = (n: unknown): boolean => {
   if (!isNode(n)) return false
   if (['ReturnStatement', 'ThrowStatement', 'ContinueStatement', 'BreakStatement'].includes(n.type)) return true
   if (n.type === 'BlockStatement') return exits((n.body as unknown[]).at(-1))
+
   return false
 }
 
@@ -364,50 +378,60 @@ export function zeroParamBodyReads(filename: string, source: string): number[] {
       if (isNode(st) && st.type === 'IfStatement' && exits(st.consequent)) s = refine(s, st.test, false)
     }
   }
-  const walk = (n: unknown, scope: Facts): void => {
-    if (Array.isArray(n)) {
-      for (const c of n) walk(c, scope)
-      return
+  /** A `.body` / `{ body }` read of a narrowed receiver. */
+  const record = (n: Node, scope: Facts): void => {
+    if (n.type === 'MemberExpression' && n.computed !== true && (n.property as Node).name === 'body' && bypassed(scope, keyOf(n.object))) {
+      hits.push(n.start)
     }
-    if (!isNode(n)) return
+    const id = n.id as Node | undefined
+    if (n.type === 'VariableDeclarator' && id?.type === 'ObjectPattern' && bypassed(scope, keyOf(n.init))) {
+      if ((id.properties as Node[]).some((p) => p.type === 'Property' && keyOf(p.key) === 'body')) hits.push(n.start)
+    }
+  }
+  /** The node kinds that narrow (or open a scope); true when `n` was walked here. */
+  const narrowing = (n: Node, scope: Facts): boolean => {
     switch (n.type) {
       case 'Program':
       case 'BlockStatement':
       case 'StaticBlock':
-        return statements(n.body as unknown[], scope)
+        statements(n.body as unknown[], scope)
+        return true
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression':
         walk(n.params, scope)
         walk(n.body, typedArrowParams(n, source, scope))
-        return
+        return true
       case 'SwitchCase':
         walk(n.test, scope)
-        return statements(n.consequent as unknown[], scope)
+        statements(n.consequent as unknown[], scope)
+        return true
       case 'IfStatement':
       case 'ConditionalExpression':
         walk(n.test, scope)
         walk(n.consequent, refine(scope, n.test, true))
         walk(n.alternate, refine(scope, n.test, false))
-        return
+
+        return true
       case 'LogicalExpression':
         walk(n.left, scope)
         walk(n.right, n.operator === '??' ? scope : refine(scope, n.left, n.operator === '&&'))
-        return
-      case 'MemberExpression':
-        if (n.computed !== true && (n.property as Node).name === 'body' && bypassed(scope, keyOf(n.object))) hits.push(n.start)
-        break
-      case 'VariableDeclarator': {
-        const id = n.id as Node
-        if (id.type === 'ObjectPattern' && bypassed(scope, keyOf(n.init))) {
-          if ((id.properties as Node[]).some((p) => p.type === 'Property' && keyOf(p.key) === 'body')) hits.push(n.start)
-        }
-        break
-      }
+        return true
+      default:
+        return false
     }
+  }
+  const walk = (n: unknown, scope: Facts): void => {
+    if (Array.isArray(n)) {
+      for (const c of n) walk(c, scope)
+      return
+    }
+    if (!isNode(n) || narrowing(n, scope)) return
+    record(n, scope)
     for (const [key, v] of Object.entries(n)) if (key !== 'type' && typeof v === 'object') walk(v, scope)
   }
   walk(program, new Map())
+
   return hits
 }
 
@@ -423,6 +447,7 @@ function sourcesUnder(dir: string): string[] {
       out.push(p)
     }
   }
+
   return out
 }
 
@@ -438,6 +463,7 @@ function readerSources(): string[] {
       if (existsSync(join(src, 'native-plugin'))) files.push(...sourcesUnder(join(src, 'native-plugin')))
     }
   }
+
   return files
 }
 
