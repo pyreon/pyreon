@@ -1276,6 +1276,13 @@ function emitKotlinStruct(s: StructIR): string {
       `clash). Rename one of the keys in the source type (for a generated client, in the spec).`
     if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
   }
+  // Kotlin reserves every all-underscore name (twin of the Swift struct's `_` warning).
+  for (const f of s.fields.filter((field) => /^_+$/.test(field.name))) {
+    const w =
+      `struct \`${s.name}\`: the key ${JSON.stringify(f.name)} is a name Kotlin reserves, so the generated Kotlin does NOT ` +
+      `compile. Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   const params = s.fields
     .map((f) => {
       const suffix = typeIsOptional(f.type) ? ' = null' : ''

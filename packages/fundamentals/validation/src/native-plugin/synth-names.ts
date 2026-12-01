@@ -180,13 +180,19 @@ function allocate(
  * `_2` suffix in that target. The key itself is still what the struct reads, writes and reports.
  */
 export function fieldNames(keys: readonly string[]): FieldNames[] {
-  const swift = allocate(keys, swiftIdent, bare, (k) => bare(swiftIdent(k)))
+  // A key of underscores only (`_`) is a legal identifier, but no property name: Swift's `var _` binds nothing and
+  // Kotlin reserves every all-underscore name. It takes the `_empty` spelling a rewritten name with no identifier
+  // character gets (`_` → `__empty`).
+  const blank = (k: string): string | undefined => (/^_+$/.test(k) ? `${k}_empty` : undefined)
+  const swiftSpell = (k: string): string => blank(k) ?? swiftIdent(k)
+  const kotlinSpell = (k: string): string => blank(k) ?? kotlinMember(k)
+  const swift = allocate(keys, swiftSpell, bare, (k) => bare(swiftSpell(k)))
   const getter = (ident: string): string => {
     const b = bare(ident)
 
     return `get${b.charAt(0).toUpperCase()}${b.slice(1)}`
   }
-  const kotlin = allocate(keys, kotlinMember, getter, localBase)
+  const kotlin = allocate(keys, kotlinSpell, getter, (k) => bare(kotlinSpell(k)))
   const local = allocate(keys, localBase, (ident) => ident, localBase)
 
   return keys.map((key, i) => ({ key, swift: swift[i]!, kotlin: kotlin[i]!, local: local[i]! }))

@@ -1698,6 +1698,14 @@ function emitSwiftStruct(s: StructIR): string {
       `Rename one of the keys in the source type (for a generated client, in the spec).`
     if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
   }
+  // `_` is the wildcard in every position that reads a member (`x._`, a memberwise label), so it cannot be renamed
+  // here alone: name it instead of leaving "property declaration does not bind any variables".
+  for (const f of s.fields.filter((field) => /^_+$/.test(field.name))) {
+    const w =
+      `struct \`${s.name}\`: the key ${JSON.stringify(f.name)} is no Swift property name (\`var ${f.name}\` binds nothing), so ` +
+      `the generated Swift does NOT compile. Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   lines.push(`struct ${swiftIdent(s.name)}${codable} {`)
   for (const f of s.fields) {
     // Optional field (`label?: string` → union-with-undefined) gets an

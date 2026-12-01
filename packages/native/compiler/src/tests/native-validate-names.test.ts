@@ -160,6 +160,15 @@ describe('the empty key lowers, spelled `_empty`, read and written by its key', 
 })
 
 describe('a member name a key spells is legal and unique in its struct', () => {
+  it('a key of underscores only (`_`) is `__empty`, read by its key', () => {
+    const out = lower(zod(`_: z.string(), __: z.string()`))
+    expect(out.swift.code).toContain('var __empty: String = ""')
+    expect(out.swift.code).toContain('case __empty = "_"')
+    expect(out.kotlin.code).toContain('var ___empty: String = ""')
+    expect(out.kotlin.code).toContain('input["_"]')
+    expectCompiles(out)
+  })
+
   it('`Type` and `Protocol` are backticked Swift members', () => {
     const out = lower(zod(`Type: z.string(), Protocol: z.string()`))
     expect(out.swift.code).toContain('var `Type`: String = ""')
@@ -262,6 +271,15 @@ describe("PMTC's own struct: a key that cannot be spelled is kept, a collision i
     const { warnings } = transform(`export type T = { 'x-m': string; xM: string }\n`, { target: 'swift' })
     expect(warnings).toEqual([
       'struct `T`: the keys "x-m" and "xM" are all the Swift property `xM`, so the generated Swift does NOT compile (invalid redeclaration). Rename one of the keys in the source type (for a generated client, in the spec).',
+    ])
+  })
+
+  it('a key `_` (no property name on either target): a named "does NOT compile" warning', () => {
+    expect(transform(`export type T = { _: string }\n`, { target: 'swift' }).warnings).toEqual([
+      'struct `T`: the key "_" is no Swift property name (`var _` binds nothing), so the generated Swift does NOT compile. Rename the key in the source type (for a generated client, in the spec).',
+    ])
+    expect(transform(`export type T = { _: string }\n`, { target: 'kotlin' }).warnings).toEqual([
+      'struct `T`: the key "_" is a name Kotlin reserves, so the generated Kotlin does NOT compile. Rename the key in the source type (for a generated client, in the spec).',
     ])
   })
 
