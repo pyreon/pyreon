@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { transform } from './first-party-plugins'
+import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-cross-file-hook-closure-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -125,5 +125,57 @@ export function App() {
     const out = transform(app, { target: 'swift' })
     expect(named(out.warnings, 'useAuth')).toEqual([])
     expect(out.code).toContain('PyreonStore_auth.shared.token')
+  })
+})
+
+// Review of #4971: the rule is "not declared by any compiled file's output", not "a `use*` import survived".
+describe('a call is named only when no compiled file declares it (#4953 review)', () => {
+  const UTIL = `export function useLabel(n: number): string {
+  return 'n' + String(n)
+}
+`
+  const USES = `import { Stack, Text, Button } from '@pyreon/primitives'
+import { useLabel } from './Util'
+export function App() {
+  return (
+    <Stack>
+      <Text>{useLabel(1)}</Text>
+      <Button onPress={() => console.log(useLabel(2))}>go</Button>
+    </Stack>
+  )
+}
+`
+
+  it('a plain function a compiled sibling exports is not named, and the pair compiles as one module', async () => {
+    const w = warningsOf({ 'Util.tsx': UTIL, 'App.tsx': USES }, 'App.tsx')
+    expect(named(w.swift, 'useLabel')).toEqual([])
+    expect(named(w.kotlin, 'useLabel')).toEqual([])
+    const dir = join(root, `p${seq++}`)
+    mkdirSync(dir, { recursive: true })
+    const files = { 'Util.tsx': UTIL, 'App.tsx': USES }
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+    const out = (target: 'swift' | 'kotlin'): string[] =>
+      Object.entries(files).map(([name, text]) => transform(text, { target, filename: join(dir, name) }).code)
+    const s = validateSwiftFilesWithStubs(out('swift'))
+    expect(s.ok ? [] : [s.error]).toEqual([])
+    const k = await validateKotlinFiles(out('kotlin'))
+    expect(k.ok ? [] : [k.error]).toEqual([])
+  })
+
+  it('the same function in a `.ts` module (not compiled) is named', () => {
+    const w = warningsOf({ 'util.ts': UTIL, 'App.tsx': USES.replace("'./Util'", "'./util'") }, 'App.tsx')
+    expect(named(w.swift, 'useLabel')).toHaveLength(1)
+  })
+
+  it('the issue shape through a path alias (`@/stores/auth`) is named', () => {
+    const w = warningsOf({ 'Shared.tsx': SHARED, 'App.tsx': APP.replace("'./Shared'", "'@/stores/auth'") }, 'App.tsx')
+    expect(named(w.swift, 'useAuth')).toHaveLength(1)
+    expect(named(w.kotlin, 'useAuth')).toHaveLength(1)
+  })
+
+  it('a namespace import (`auth.useAuth()`) is named', () => {
+    const app = APP.replace("import { useAuth } from './Shared'", "import * as auth from './Shared'").replace('useAuth().store', 'auth.useAuth().store')
+    const w = warningsOf({ 'Shared.tsx': SHARED, 'App.tsx': app }, 'App.tsx')
+    expect(w.swift.filter((x) => x.startsWith('auth.useAuth() is imported from '))).toHaveLength(1)
   })
 })
