@@ -377,6 +377,17 @@ function relativeToValue(rtf: Intl.RelativeTimeFormat, target: DateInput, base: 
   return relativeFrom(rtf, { ms: t, plain: plainT }, { ms: b, plain: plainB }, zone)
 }
 
+/**
+ * Whole seconds of `diffMs`, truncated toward zero, keeping the direction when that is zero: under a second in the past is `-0`,
+ * which `Intl.RelativeTimeFormat` says in the past tense ("0 seconds ago"), under a second in the future `+0` ("in 0 seconds").
+ * Exactly no difference (also `-0 - 0`) is `+0`, Intl's own reading of zero ("in 0 seconds", or "now" with `numeric: 'auto'`).
+ */
+function signedSeconds(diffMs: number): number {
+  const n = Math.trunc(diffMs / 1000)
+
+  return n !== 0 ? n : diffMs < 0 ? -0 : 0
+}
+
 /** An instant in milliseconds, or the UTC midnight of a calendar value (`plain`). */
 interface Moment {
   ms: number
@@ -402,7 +413,7 @@ function relativeFrom(rtf: Intl.RelativeTimeFormat, target: Moment, base: Moment
   let n: number
   if (!calendar && abs < MIN) {
     unit = 'second'
-    n = Math.trunc(diff / 1000)
+    n = signedSeconds(diff)
   } else if (!calendar && abs < HOUR) {
     unit = 'minute'
     n = Math.trunc(diff / MIN)
@@ -434,7 +445,8 @@ function relativeFrom(rtf: Intl.RelativeTimeFormat, target: Moment, base: Moment
     }
   }
 
-  return formatRelativeValue(rtf, 'formatRelativeTo', n === 0 ? 0 : n, unit)
+  // Only the seconds tier carries a direction at zero (see signedSeconds); a zero elsewhere is the same calendar day, so +0.
+  return formatRelativeValue(rtf, 'formatRelativeTo', unit === 'second' ? n : n + 0, unit)
 }
 
 export function relativeToIn(
