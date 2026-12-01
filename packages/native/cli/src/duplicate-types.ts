@@ -1,9 +1,8 @@
 // Two app files whose output declares the same top-level type do not build: every emitted file of an app compiles
-// into ONE Swift module and ONE Kotlin package ("invalid redeclaration" / "Redeclaration"). A type copied from a sibling
-// `.tsx` is declared only by that sibling (#4949), but a type in a module the native build does not compile (a `.ts`
-// types file) has nowhere else to live, so each file that imports it declares it — fine for one importer, a
-// redeclaration for two. Each file is compiled alone, so only the build or check of the whole tree can see it; this
-// names it there, before the native build fails on it.
+// into ONE Swift module and ONE Kotlin package ("invalid redeclaration" / "Redeclaration"). A type one file imports
+// from another is declared once per build (#4949, `compiledSet`), so what is left is two files each declaring their
+// OWN type of one name (a local `type Row` is module-level natively). Each file is compiled alone, so only the build
+// or check of the whole tree can see it; this names it there, before the native build fails on it.
 import type { TargetLanguage } from '@pyreon/native-compiler'
 
 /** Top-level type declarations the emitters write at column 0. */
@@ -33,7 +32,7 @@ export function duplicateTypeWarnings(
     if (files.length < 2) continue
     out.push({
       file: files[1]!,
-      warning: `\`${name}\` is declared by ${files.length} files (${files.join(', ')}), and an app's files compile into one ${target === 'swift' ? 'Swift module' : 'Kotlin package'}, so the native build fails with a redeclaration. A type imported from a module the native build does not compile (a \`.ts\` file) is declared by each file that imports it: move it into a \`.tsx\` module (which declares it once) or import it in one file only.`,
+      warning: `\`${name}\` is declared by ${files.length} files (${files.join(', ')}), and an app's files compile into one ${target === 'swift' ? 'Swift module' : 'Kotlin package'}, so the native build fails with a redeclaration. Each of these files declares its own type of that name (a local \`interface Props\` / \`type Row\` is a module-level type natively): rename one, or declare it once in one \`.tsx\` file and import it from there`,
     })
   }
 

@@ -315,11 +315,12 @@ export function createCompiler<Target extends string = never>(
 
   function run(original: string, options: CompilerOptions<TargetLanguage | Target>): TransformResult {
     // Capture declared values once, including class/prototype getters.
-    const { target, filename, fonts, runtimeSource } = options
+    const { target, filename, fonts, runtimeSource, compiledModules } = options
     const resolvedOptions = Object.freeze({
       target,
       ...(filename !== undefined ? { filename } : {}),
       ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
+      ...(compiledModules !== undefined ? { compiledModules: Object.freeze([...compiledModules]) } : {}),
     })
     const backend = backends.get(resolvedOptions.target)
     if (!backend) {
@@ -328,7 +329,10 @@ export function createCompiler<Target extends string = never>(
       )
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource)
-    let module = parsePyreon(swift.source, resolvedOptions.filename, swift.enabled ? { readTypeModule: readRenamedSibling } : {})
+    let module = parsePyreon(swift.source, resolvedOptions.filename, {
+      ...(swift.enabled ? { readTypeModule: readRenamedSibling } : {}),
+      ...(resolvedOptions.compiledModules === undefined ? {} : { compiledModules: resolvedOptions.compiledModules }),
+    })
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({

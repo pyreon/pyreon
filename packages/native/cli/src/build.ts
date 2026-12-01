@@ -642,6 +642,8 @@ export function build(options: BuildOptions): BuildResult {
   const ext = outputExtension(options.target)
 
   const inputs = findTsxFiles(sourceAbs)
+  // What this build compiles decides who declares a type one file imports from another (#4949).
+  const compiledModules = inputs.filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
   const warnings: BuildResult['warnings'] = []
   const outputs: BuildResult['outputs'] = []
   const skippedWebEntries: string[] = []
@@ -660,6 +662,7 @@ export function build(options: BuildOptions): BuildResult {
       // The real path, so a parse error names the file the user has open
       // rather than the compiler's in-memory default.
       filename: input,
+      compiledModules,
       ...(options.fonts ? { fonts: options.fonts } : {}),
     })
     for (const w of result.warnings) warnings.push({ file: input, warning: w })

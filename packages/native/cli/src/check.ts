@@ -149,6 +149,8 @@ export interface CheckSourceOptions {
   targets: TargetLanguage[]
   /** Also run `swiftc -typecheck` on the Swift emit (macOS-only). */
   typecheck?: boolean
+  /** Every file the check compiles together (`EmitOptions.compiledModules`); omitted, the file stands alone. */
+  compiledModules?: readonly string[] | undefined
 }
 
 export interface CheckSourceResult {
@@ -190,7 +192,11 @@ export function checkSource(
   for (const target of options.targets) {
     let emitted: string | undefined
     try {
-      const result = (options.compiler ?? { transform }).transform(code, { target, filename: fileName })
+      const result = (options.compiler ?? { transform }).transform(code, {
+        target,
+        filename: fileName,
+        ...(options.compiledModules === undefined ? {} : { compiledModules: options.compiledModules }),
+      })
       emitted = result.code
       if (target === 'swift') swift = emitted
       else kotlin = emitted
@@ -264,15 +270,17 @@ function typecheckAppModule(emitted: readonly { file: string; swift: string }[],
     return emitted.map((e) => ({ file: e.file, target: 'swift' as const, kind: 'typecheck-skipped' as const, message: verdict.skipped! }))
   }
   const findings: CheckFinding[] = []
+  // Say when the check ran against the macOS SDK (no iOS simulator SDK installed): UIKit-only runtime code then fails.
+  const sdkNote = verdict.sdk === 'macosx' ? '[macOS SDK — the iOS simulator SDK is not installed] ' : ''
   for (const [file, message] of verdict.errors) {
-    findings.push(withPosition({ file, target: 'swift', kind: 'typecheck-error', message }))
+    findings.push(withPosition({ file, target: 'swift', kind: 'typecheck-error', message: sdkNote + message }))
   }
   if (verdict.environment !== undefined) {
     findings.push({
       file: resolve(source),
       target: 'swift',
       kind: 'typecheck-error',
-      message: `[Pyreon] the app's Swift module does not typecheck in the runtime or a package's co-located Swift (an app type may shadow a runtime name, or the installed @pyreon packages are of different versions):\n${verdict.environment}`,
+      message: `${sdkNote}[Pyreon] the app's Swift module does not typecheck in the runtime or a package's co-located Swift (an app type may shadow a runtime name, or the installed @pyreon packages are of different versions):\n${verdict.environment}`,
     })
   }
 
@@ -291,10 +299,15 @@ export function check(options: CheckOptions): CheckResult {
   const runtime = options.typecheck === true && targets.includes('swift') ? appRuntimeSwift(options.source) : undefined
   const emitted: { file: string; swift: string }[] = []
   const kotlinOut: { file: string; code: string }[] = []
+  // The files compiled together, as `build` compiles them. A file-by-file Swift typecheck (no runtime installed)
+  // checks each file alone, so each declares the types it imports, as before (#4949).
+  const perFile = options.typecheck === true && runtime === undefined
+  const compiledModules = perFile ? undefined : inputs.filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
   for (const file of inputs) {
     const code = readFileSync(file, 'utf8')
     const result = checkSource(code, file, {
       targets,
+      compiledModules,
       compiler: options.compiler,
       ...(options.typecheck === true && runtime === undefined ? { typecheck: true } : {}),
     })

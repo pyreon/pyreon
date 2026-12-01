@@ -31,21 +31,23 @@ const PACKAGES: Record<string, string> = {
 
 let seq = 0
 
-function app(files: Record<string, string>): string {
+/** An app with the workspace packages linked in; `runtime: false` leaves the Swift runtime out (hand-wired apps). */
+function app(files: Record<string, string>, runtime = true): string {
   const dir = join(root, `app${seq++}`)
   mkdirSync(join(dir, 'src'), { recursive: true })
   mkdirSync(join(dir, 'node_modules', '@pyreon'), { recursive: true })
-  for (const [name, path] of Object.entries(PACKAGES)) symlinkSync(join(REPO, path), join(dir, 'node_modules', name))
-  const deps = Object.fromEntries(Object.keys(PACKAGES).map((n) => [n, '*']))
+  const linked = Object.entries(PACKAGES).filter(([n]) => runtime || !n.startsWith('@pyreon/native-'))
+  for (const [name, path] of linked) symlinkSync(join(REPO, path), join(dir, 'node_modules', name))
+  const deps = Object.fromEntries(linked.map(([n]) => [n, '*']))
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'app', private: true, type: 'module', dependencies: deps }))
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, 'src', name), text)
 
   return dir
 }
 
-async function checkApp(dir: string, typecheck: boolean): Promise<ReturnType<typeof check>> {
+async function checkApp(dir: string, typecheck: boolean, source = 'src'): Promise<ReturnType<typeof check>> {
   const compiler = createCompiler({ discovered: (await discoverPlugins(dir)).map((d) => d.plugin) })
-  return check({ source: join(dir, 'src'), targets: ['swift', 'kotlin'], typecheck, compiler })
+  return check({ source: join(dir, source), targets: ['swift', 'kotlin'], typecheck, compiler })
 }
 
 const FETCH = `import { useFetch } from '@pyreon/hooks'
@@ -111,17 +113,51 @@ export function Bad() {
     expect(errors[0]!.message).toContain("cannot convert value of type 'String' to expected argument type 'Mode'")
   }, 300_000)
 
-  it('names a type two files declare (a `.ts` types module imported twice)', async () => {
-    const use = (name: string): string => `import { Text } from '@pyreon/primitives'
+  const use = (name: string): string => `import { Text } from '@pyreon/primitives'
 import type { Item } from './types'
-const f = (x: Item): string => x.id
-export function ${name}() { return <Text>{f({ id: 'a' })}</Text> }
+const f${name} = (x: Item): string => x.id
+export function ${name}() { return <Text>{f${name}({ id: 'a' })}</Text> }
 `
-    const res = await checkApp(app({ 'types.ts': 'export type Item = { id: string }\n', 'A.tsx': use('A'), 'B.tsx': use('B') }), false)
+  const SHARED = {
+    'Shared.tsx': `import { Text } from '@pyreon/primitives'
+export type Item = { id: string; name: string }
+export function ItemRow(props: { item: Item }) { return <Text>{props.item.name}</Text> }
+`,
+    'App.tsx': `import { Stack, Text } from '@pyreon/primitives'
+import type { Item } from './Shared'
+const first = (items: Item[]): string => (items.length > 0 ? items[0].name : '')
+export function App() { return <Stack><Text>{first([])}</Text></Stack> }
+`,
+  }
+
+  it('a `.ts` types module imported by two files is declared once: no duplicate, and it typechecks', async () => {
+    const res = await checkApp(app({ 'types.ts': 'export type Item = { id: string }\n', 'A.tsx': use('A'), 'B.tsx': use('B') }), isSwiftUIAvailable())
+    expect(res.findings).toEqual([])
+  }, 300_000)
+
+  it('names two files that each declare their OWN type of one name, with advice for that case', async () => {
+    const own = (name: string): string => `import { Text } from '@pyreon/primitives'
+type Row = { id: string }
+const g${name} = (r: Row): string => r.id
+export function ${name}() { return <Text>{g${name}({ id: 'a' })}</Text> }
+`
+    const res = await checkApp(app({ 'A.tsx': own('A'), 'B.tsx': own('B') }), false)
     const w = res.findings.filter((f) => f.kind === 'warning').map((f) => `${f.target}: ${f.message}`)
     expect(w).toHaveLength(2)
     for (const target of ['swift', 'kotlin']) {
-      expect(w.some((m) => m.startsWith(`${target}: \`Item\` is declared by 2 files`))).toBe(true)
+      const m = w.find((x) => x.startsWith(`${target}: \`Row\` is declared by 2 files`))
+      expect(m).toContain('Each of these files declares its own type of that name')
+      expect(m).not.toContain('does not compile')
     }
   })
+
+  it.skipIf(!isSwiftUIAvailable())('a single-file check (--source=src/App.tsx --typecheck) declares the types it imports', async () => {
+    const res = await checkApp(app(SHARED), true, 'src/App.tsx')
+    expect(res.findings).toEqual([])
+  }, 300_000)
+
+  it.skipIf(!isSwiftUIAvailable())('the file-by-file typecheck (no runtime installed) declares the types each file imports', async () => {
+    const res = await checkApp(app(SHARED, false), true)
+    expect(res.findings.filter((f) => f.kind === 'typecheck-error')).toEqual([])
+  }, 300_000)
 })

@@ -62,9 +62,54 @@ export interface InlineHooksResult {
   readonly externalTypes?: readonly string[]
 }
 
-/** Whether the native build compiles `path` itself (it compiles every `.tsx` source but tests). */
-function isCompiledModule(path: string): boolean {
-  return path.endsWith('.tsx') && !path.endsWith('.test.tsx')
+/**
+ * What this build compiles — the one fact that decides who DECLARES a type copied in from a sibling (#4949). A type
+ * whose home file is compiled by this build is declared by that file's output, so the importer only uses it. A type
+ * from a file the build does NOT compile (a `.ts` module, or a `.tsx` outside `--source`) is declared by ONE importer:
+ * the first compiled file, in sorted path order, that imports from the same module. Without an input set (a single
+ * file compiled on its own, a programmatic `transform`) every copy is declared, as before.
+ */
+export interface CompiledSet {
+  /** Whether the build compiles `path` itself. */
+  readonly compiles: (path: string) => boolean
+  /** Whether a type whose home is `typeHome`, reached through an import of `importTarget`, is declared elsewhere. */
+  readonly declaredElsewhere: (typeHome: string, importTarget: string) => boolean
+}
+
+export function compiledSet(
+  filename: string,
+  compiledModules: readonly string[] | undefined,
+  readModule: (p: string) => string | undefined,
+): CompiledSet {
+  if (compiledModules === undefined) return { compiles: () => false, declaredElsewhere: () => false }
+  const set = new Set(compiledModules.map((p) => resolve(p)))
+  const sorted = [...set].sort()
+  const caller = isAbsolute(filename) ? filename : resolve(filename)
+  const owners = new Map<string, string | undefined>()
+  const ownerOf = (target: string): string | undefined => {
+    if (!owners.has(target)) owners.set(target, sorted.find((file) => importsFrom(file, target, readModule)))
+    return owners.get(target)
+  }
+
+  return {
+    compiles: (path) => set.has(path),
+    declaredElsewhere: (typeHome, importTarget) => {
+      if (set.has(typeHome)) return true
+      const owner = ownerOf(importTarget)
+      return owner !== undefined && owner !== caller
+    },
+  }
+}
+
+/** Whether the source file at `file` imports anything from the module at `target`. */
+function importsFrom(file: string, target: string, readModule: (p: string) => string | undefined): boolean {
+  const source = readModule(file)
+  if (source === undefined) return false
+  const parsed = parseSync(file, source, { sourceType: 'module', lang: 'tsx' })
+
+  return ((parsed.program as Node).body as Node[]).some(
+    (imp) => imp.type === 'ImportDeclaration' && isRelative(imp.source.value) && resolveModule(file, imp.source.value, readModule)?.path === target,
+  )
 }
 
 interface HookDef {
@@ -104,6 +149,8 @@ export interface InlineHooksOptions {
    * this file's own rename already spells.
    */
   readonly readTypeModule?: ((absolutePath: string) => string | undefined) | undefined
+  /** Every file this build compiles (absolute paths): see `compiledSet`. */
+  readonly compiledModules?: readonly string[] | undefined
 }
 
 const readFromDisk = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
@@ -112,13 +159,14 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
   if (!/\buse[A-Z0-9]\w*\s*(?:=|\(|<)/.test(source) && !/\bfrom\s+['"]\.{1,2}\//.test(source)) return null
   const readModule = options.readModule ?? readFromDisk
   const readTypeModule = options.readTypeModule ?? readModule
+  const compiled = compiledSet(filename, options.compiledModules, readModule)
   let code = source
   const warnings: string[] = []
   const seenWarnings = new Set<string>()
   let changed = false
   const externalTypes = new Set<string>()
   for (let pass = 0; pass < MAX_PASSES; pass++) {
-    const step = inlineOnce(code, filename, readModule, readTypeModule)
+    const step = inlineOnce(code, filename, readModule, readTypeModule, compiled)
     if (!step) break
     for (const t of step.externalTypes ?? []) externalTypes.add(t)
     for (const w of step.warnings) {
@@ -141,6 +189,7 @@ function inlineOnce(
   filename: string,
   readModule: (absolutePath: string) => string | undefined,
   readTypeModule: (absolutePath: string) => string | undefined,
+  compiled: CompiledSet,
 ): InlineHooksResult | null {
   const ast = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
   if (ast.errors.length > 0) return null
@@ -154,7 +203,7 @@ function inlineOnce(
   const additions = new Map<string, string>()
   const externalTypes = new Set<string>()
   // Types imported from a sibling module travel too: natively there is no other file to resolve them from.
-  const copy: TypeCopy = { readModule: readTypeModule, callerTop, additions, externalTypes, warnings, modules: new Map() }
+  const copy: TypeCopy = { readModule: readTypeModule, callerTop, additions, externalTypes, warnings, modules: new Map(), compiled }
   const importedTypes = collectImportedTypes(program, filename, copy)
   // A render callback handed to a sibling's component is typed from that component's declaration.
   const annotations = annotateImportedRenderProps(program, source, filename, copy)
@@ -190,7 +239,7 @@ function inlineOnce(
           continue
         }
         if (hook.origin) {
-          const conflict = mergeRequirements(hook.origin, isAbsolute(filename) ? filename : resolve(filename), callerTop, additions, externalTypes)
+          const conflict = mergeRequirements(hook.origin, isAbsolute(filename) ? filename : resolve(filename), callerTop, additions, { externalTypes, compiled })
           if (conflict) {
             warnings.push(`${hook.name}() cannot be inlined into ${fnName(fn)} for native: ${conflict}.`)
             continue
@@ -713,7 +762,7 @@ function collectImportedTypes(program: Node, filename: string, copy: TypeCopy): 
         )
         continue
       }
-      const conflict = copyTypes(typeClosure(name, home, readModule, modules), callerTop, additions, externalTypes)
+      const conflict = copyTypes(typeClosure(name, home, readModule, modules), copy, mod.path)
       if (conflict) {
         warnings.push(`The type \`${name}\` imported from '${imp.source.value}' cannot be copied in for native: ${conflict}.`)
         continue
@@ -763,10 +812,10 @@ function typeClosure(
  */
 function copyTypes(
   texts: ReadonlyMap<string, { text: string; path: string }>,
-  callerTop: Map<string, TopBinding>,
-  additions: Map<string, string>,
-  externalTypes: Set<string>,
+  copy: TypeCopy,
+  importTarget: string,
 ): string | undefined {
+  const { callerTop, additions, externalTypes, compiled } = copy
   for (const [t, { text }] of texts) {
     const existing = callerTop.get(t)
     if (existing?.kind === 'import') continue // an import being replaced
@@ -779,7 +828,7 @@ function copyTypes(
   for (const [t, { text, path }] of texts) {
     if (callerTop.get(t)?.kind === 'type') continue
     additions.set(typeKey(t), text)
-    if (isCompiledModule(path)) externalTypes.add(t)
+    if (compiled.declaredElsewhere(path, importTarget)) externalTypes.add(t)
   }
 
   return undefined
@@ -806,7 +855,7 @@ function annotateImportedRenderProps(program: Node, source: string, filename: st
       callerExists ??= readModule(callerPath) !== undefined
       if (!callerExists) return []
       const mod = resolveModule(callerPath, imp.source.value, readModule)
-      if (!mod || !isCompiledModule(mod.path)) continue
+      if (!mod || !copy.compiled.compiles(mod.path)) continue
       const sig = componentRenderSlots(mod.path, mod.source, (sp.imported.name ?? sp.imported.value) as string)
       if (sig === undefined || sig.size === 0) continue
       const home = loadModule(mod.path, readModule, modules)
@@ -826,7 +875,7 @@ function annotateImportedRenderProps(program: Node, source: string, filename: st
       const sig = signatures.get(tag)!
       for (const ref of collectTypeRefs(parseSync('t.ts', `type __T = ${type}`, { sourceType: 'module', lang: 'ts' }).program)) {
         if (ref === '__T' || callerTop.get(ref)?.kind === 'type') continue
-        const conflict = copyTypes(typeClosure(ref, sig.home, readModule, modules), callerTop, additions, externalTypes)
+        const conflict = copyTypes(typeClosure(ref, sig.home, readModule, modules), copy, sig.home.path)
         if (conflict) {
           warnings.push(`The parameter \`${param.name}\` of a render callback passed to <${tag}> cannot be typed from its declaration for native: ${conflict}. Annotate it.`)
           return
@@ -936,6 +985,7 @@ interface TypeCopy {
   readonly externalTypes: Set<string>
   readonly warnings: string[]
   readonly modules: Map<string, ModuleTypes | null>
+  readonly compiled: CompiledSet
 }
 
 /** A parsed module's top-level bindings, for type lookup. */
@@ -1090,7 +1140,7 @@ function mergeRequirements(
   callerFile: string,
   callerTop: Map<string, TopBinding>,
   additions: Map<string, string>,
-  externalTypes: Set<string>,
+  into: { readonly externalTypes: Set<string>; readonly compiled: CompiledSet },
 ): string | undefined {
   const lines = new Map<string, string>()
   const external: string[] = []
@@ -1118,10 +1168,10 @@ function mergeRequirements(
       return `it names the type \`${name}\`, and this file already declares a different \`${name}\``
     }
     lines.set(typeKey(name), copied)
-    if (isCompiledModule(origin.modulePath)) external.push(name)
+    if (into.compiled.compiles(origin.modulePath)) external.push(name)
   }
   for (const [k, v] of lines) additions.set(k, v)
-  for (const t of external) externalTypes.add(t)
+  for (const t of external) into.externalTypes.add(t)
 
   return undefined
 }

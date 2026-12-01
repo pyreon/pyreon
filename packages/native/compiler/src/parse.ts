@@ -259,6 +259,8 @@ export interface ParseOptions {
    * it agree (`Box` → `Box_` in both). Defaults to the filesystem as written.
    */
   readonly readTypeModule?: ((absolutePath: string) => string | undefined) | undefined
+  /** Every file the build compiles (`EmitOptions.compiledModules`): who declares a type copied from a sibling. */
+  readonly compiledModules?: readonly string[] | undefined
 }
 
 export function parsePyreon(
@@ -266,15 +268,15 @@ export function parsePyreon(
   filename = 'input.tsx',
   options: ParseOptions = {},
 ): ParseResult {
-  const { registries, readTypeModule: readModule } = options
+  const { registries } = options
   return registries === undefined
-    ? parsePyreonWithPlain(source, filename, readModule)
-    : withRegistries(registries, () => parsePyreonWithPlain(source, filename, readModule))
+    ? parsePyreonWithPlain(source, filename, options)
+    : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = ParseOptions['readTypeModule']
+type ModuleReader = Pick<ParseOptions, 'readTypeModule' | 'compiledModules'>
 
-function parsePyreonWithPlain(source: string, filename: string, readModule?: ModuleReader): ParseResult {
+function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
 }
 
@@ -282,14 +284,17 @@ function parsePyreonWithPlain(source: string, filename: string, readModule?: Mod
  * Inline same-file custom hooks (`inline-hooks.ts`) into the components that call them, then parse. Runs AFTER the
  * Plain-Mode pre-pass so a Plain-Mode hook is inlined in its classic form. Warnings from the inlining are prepended.
  */
-function parseWithInlinedHooks(source: string, filename: string, readModule?: ModuleReader): ParseResult {
+function parseWithInlinedHooks(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   // Component declarations first (every spelling → a `function` declaration), then props destructuring (→ `props.x`),
   // then hook inlining. Each is a property of how a component is WRITTEN, so each normalises the source into the one
   // form the parser lowers.
   const forms = normalizeComponentForms(source, filename)
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
-  const inlined = inlineCustomHooks(code, filename, readModule === undefined ? {} : { readTypeModule: readModule })
+  const inlined = inlineCustomHooks(code, filename, {
+    ...(readModule.readTypeModule === undefined ? {} : { readTypeModule: readModule.readTypeModule }),
+    ...(readModule.compiledModules === undefined ? {} : { compiledModules: readModule.compiledModules }),
+  })
   const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []))
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
@@ -297,7 +302,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule?: Mo
   return result
 }
 
-function parsePyreonPlainStage(source: string, filename: string, readModule?: ModuleReader): ParseResult {
+function parsePyreonPlainStage(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   // Plain-Mode shared source: run the SAME source-to-source pre-pass the web
   // compiler runs (`@pyreon/compiler/plain` — a light subpath: magic-string +
   // oxc-parser only), so PMTC parses the classic shapes it already

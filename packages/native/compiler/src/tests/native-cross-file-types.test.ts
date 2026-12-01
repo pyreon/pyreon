@@ -7,7 +7,7 @@
 // importer). Every project is compiled as ONE module on both toolchains, as an app builds it.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 
@@ -17,16 +17,25 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 let seq = 0
 
 /** Write a project and compile every `.tsx` file of it for `target`, each from its own path. */
-function compile(files: Record<string, string>, target: 'swift' | 'kotlin'): { file: string; code: string; warnings: string[] }[] {
+/**
+ * Write a project and compile its `.tsx` files for `target`, each from its own path. `build` is the set of files this
+ * build compiles (`EmitOptions.compiledModules`, default: every `.tsx`); only those are compiled and returned.
+ */
+function compile(
+  files: Record<string, string>,
+  target: 'swift' | 'kotlin',
+  build?: readonly string[],
+): { file: string; code: string; warnings: string[] }[] {
   const dir = join(root, `p${seq++}`)
-  mkdirSync(dir, { recursive: true })
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true })
+    writeFileSync(join(dir, name), text)
+  }
+  const compiled = (build ?? Object.keys(files).filter((f) => f.endsWith('.tsx'))).slice().sort()
+  const compiledModules = compiled.map((f) => join(dir, f))
 
-  return Object.keys(files)
-    .filter((f) => f.endsWith('.tsx'))
-    .sort()
-    .map((f) => {
-      const r = transform(files[f]!, { target, filename: join(dir, f) })
+  return compiled.map((f) => {
+      const r = transform(files[f]!, { target, filename: join(dir, f), compiledModules })
       return { file: f, code: r.code, warnings: r.warnings }
     })
 }
@@ -182,5 +191,53 @@ export function App() { return <Text>{f({ id: 'a' })}</Text> }
 `,
     }
     for (const target of ['swift', 'kotlin'] as const) expect(declares(compile(files, target)[0]!.code, 'Item'), target).toBe(true)
+  })
+})
+
+// Review of #4967: who declares a copied type is decided by what the BUILD compiles, not by the home file's name.
+describe('a cross-file type is declared exactly once per build (#4949 review)', () => {
+  const MODELS = 'export type Item = { id: string; name: string }\n'
+  const app = (spec: string, name = 'App'): string => `import { Text } from '@pyreon/primitives'
+import type { Item } from '${spec}'
+const first${name} = (items: Item[]): string => (items.length > 0 ? items[0].name : '')
+export function ${name}() { return <Text>{first${name}([])}</Text> }
+`
+
+  it('a `.tsx` home OUTSIDE the build (`../shared/Models.tsx`) is declared by the importer, and compiles alone', async () => {
+    const files = { 'shared/Models.tsx': MODELS, 'src/App.tsx': app('../shared/Models') }
+    const swift = compile(files, 'swift', ['src/App.tsx'])
+    const kotlin = compile(files, 'kotlin', ['src/App.tsx'])
+    expect(declares(swift[0]!.code, 'Item')).toBe(true)
+    expect(declares(kotlin[0]!.code, 'Item')).toBe(true)
+    const s = validateSwiftFilesWithStubs(swift.map((o) => o.code))
+    expect(s.ok ? [] : [s.error]).toEqual([])
+    const k = await validateKotlinFiles(kotlin.map((o) => o.code))
+    expect(k.ok ? [] : [k.error]).toEqual([])
+  })
+
+  it('a home INSIDE the build declares it; the importer only uses it', () => {
+    const files = { 'shared/Models.tsx': MODELS, 'src/App.tsx': app('../shared/Models') }
+    const [models, appOut] = compile(files, 'swift', ['shared/Models.tsx', 'src/App.tsx'])
+    expect(declares(models!.code, 'Item')).toBe(true)
+    expect(declares(appOut!.code, 'Item')).toBe(false)
+  })
+
+  it('an outside type imported by two compiled files is declared by ONE of them; the pair compiles as one module', async () => {
+    const files = { 'types.ts': MODELS, 'A.tsx': app('./types', 'A'), 'B.tsx': app('./types', 'B') }
+    for (const target of ['swift', 'kotlin'] as const) {
+      const out = compile(files, target)
+      expect(out.filter((o) => declares(o.code, 'Item')).map((o) => o.file), target).toEqual(['A.tsx'])
+    }
+    await compilesTogether(files)
+  })
+
+  it('a file compiled on its own (no input set) declares what it imports, as before', () => {
+    const files = { 'Shared.tsx': MODELS, 'App.tsx': app('./Shared') }
+    const dir = join(root, `p${seq++}`)
+    mkdirSync(dir, { recursive: true })
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(declares(transform(files['App.tsx'], { target, filename: join(dir, 'App.tsx') }).code, 'Item'), target).toBe(true)
+    }
   })
 })
