@@ -2814,9 +2814,12 @@ describe('JSX transform — DOM properties use property assignment', () => {
     expect(result).not.toContain('setAttribute("value"')
   })
 
-  test('reactive checked on input emits property assignment', () => {
+  test('reactive checked on input writes the property through _setProp', () => {
+    // The direct tier (`_bindDirect`) uses the same `_setProp` sink as the
+    // tracked tier, so the setter reports the element to devtools (#4446).
     const result = t('<div><input checked={done()} /></div>')
-    expect(result).toContain('.checked = v')
+    expect(result).toContain('_bindDirect(done, (v) => _setProp(__e0, "checked", v))')
+    expect(result).not.toContain('.checked = v')
     expect(result).not.toContain('setAttribute("checked"')
   })
 
@@ -2830,16 +2833,16 @@ describe('JSX transform — DOM properties use property assignment', () => {
     expect(result).not.toContain('setAttribute("value"')
   })
 
-  test('value on a NON-input element keeps the plain property assignment', () => {
+  test('value on a NON-input element writes the plain property (_setProp), not _setValue', () => {
     // `_setValue` is scoped by TAG: only input/textarea own a `defaultValue`.
     // Everything else that has a `value` property must be untouched by the
-    // reflection — and must not pay for a runtime helper import either.
+    // reflection: `_setProp` assigns the property as is.
     for (const [tag, code] of [
       ['progress', '<div><progress value={pct()} /></div>'],
       ['option', '<div><option value={v()}>x</option></div>'],
     ] as const) {
       const result = t(code)
-      expect(result, tag).toContain('.value = v')
+      expect(result, tag).toContain('_setProp(__e0, "value", v)')
       expect(result, tag).not.toContain('_setValue')
     }
   })
@@ -2861,13 +2864,13 @@ describe('JSX transform — DOM properties use property assignment', () => {
 
   test('selected on option emits property assignment', () => {
     const result = t('<div><option selected={isSelected()}>x</option></div>')
-    expect(result).toContain('.selected = v')
+    expect(result).toContain('_setProp(__e0, "selected", v)')
     expect(result).not.toContain('setAttribute("selected"')
   })
 
   test('disabled on button emits property assignment', () => {
     const result = t('<div><button disabled={isDisabled()}>x</button></div>')
-    expect(result).toContain('.disabled = v')
+    expect(result).toContain('_setProp(__e0, "disabled", v)')
     expect(result).not.toContain('setAttribute("disabled"')
   })
 

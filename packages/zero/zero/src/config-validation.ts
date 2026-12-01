@@ -18,6 +18,7 @@ const ZERO_CONFIG_KEYS = {
   perfAdvisor: true,
   env: true,
   routeRules: true,
+  serverIslands: true,
   ssg: true,
   isr: true,
   adapter: true,

@@ -16,6 +16,7 @@ export { createSelector } from './createSelector'
 export { defineCrossModuleState } from './cross-module-state'
 export { isClient, isServer } from './environment'
 export {
+  allowSecondCopyOfRegistered,
   registerSingleton,
   withSilent,
   withSilentSync,

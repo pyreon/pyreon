@@ -256,6 +256,7 @@ export function bindSpread(el: Element, getProps: () => Props, deferRef?: 1): De
     wire()
     return NOOP_CLEANUP
   }
+
   return d
 }
 
@@ -703,6 +704,10 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
 export function applyClassProp(el: Element, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'class')
   const resolved = (typeof value === 'string' ? value : cx(value as ClassValue)) || ''
+  // Dev: `cx` calls accessor values (`{ on: isOn }`); report the write again
+  // after those reads so they are attributed to this element (#4446). Every
+  // setter that reads (an accessor value, a `cx` entry) re-notes after it.
+  if (process.env.NODE_ENV !== 'production' && typeof value !== 'string') _rdNoteTarget(el, 'class')
   // Skip-if-equal: reactive class effects re-run with unchanged output, and
   // hydration-adoption's initial run writes the value the SSR attr already
   // holds — a getAttribute compare is far cheaper than a setAttribute
@@ -917,6 +922,9 @@ export function applyAttrProp(el: Element, key: string, value: unknown): void {
     // agreeing; inside the compiler's usual `_bind(() => _setAttr(...))` wrapper
     // the call runs in a tracked frame, so signal reads stay live.
     value = (value as () => unknown)()
+    // Dev: report the write again once an accessor value has been read, so the
+    // reads it made are attributed to this element (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'attr', key)
   }
   // URL guard — the SAME predicate `setStaticProp` runs as its FIRST branch
   // (`isBlockedUrl`), so a compiled `<a href={u}>` refuses exactly what the h()
@@ -989,7 +997,12 @@ export function _setSelectWaitHook(hook: (sel: HTMLSelectElement, value: unknown
  */
 export function applyDomProp(el: Element, key: string, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', key)
-  if (typeof value === 'function') value = (value as () => unknown)()
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    // Dev: report the write again once an accessor value has been read, so the
+    // reads it made are attributed to this element (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', key)
+  }
   if (key === 'value' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
     applyValueProp(el, value)
     return
@@ -1057,7 +1070,12 @@ export function applyValueProp(el: Element, value: unknown): void {
   // prop — reaches the compiled sink as the function itself, and assigning it
   // wrote the closure SOURCE into the box. Inside the compiler's reactive
   // `_bind` wrapper this call is tracked, so the read stays live (#4086).
-  if (typeof value === 'function') value = (value as () => unknown)()
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    // Dev: report the write again once an accessor value has been read, so the
+    // reads it made are attributed to this element (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', 'value')
+  }
   if (el.tagName === 'SELECT') {
     if (value != null) node.value = value as string
     selectWaitHook?.(el as HTMLSelectElement, value)

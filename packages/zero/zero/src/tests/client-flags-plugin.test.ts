@@ -8,9 +8,10 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly } from '../client-flags-plugin'
+import { allPagesIslandsOnly, clientFlagsPlugin, isSpaEverywhere, mayDeclareIslandsOnly, mayDeclareServerIslands } from '../client-flags-plugin'
 
 const dirs: string[] = []
+
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -23,6 +24,7 @@ function project(files: Record<string, string>): string {
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, src)
   }
+
   return root
 }
 
@@ -183,7 +185,7 @@ describe('mayDeclareIslandsOnly', () => {
  */
 describe('every page islands-only', () => {
   type Hook = (c: object, e: { command: string; mode: string; isSsrBuild?: boolean }) => Promise<
-    { define?: Record<string, string>; build?: { rolldownOptions?: { output?: { codeSplitting?: { groups?: { name: string; test: RegExp }[] } } } } } | undefined
+    { define?: Record<string, string>; build?: { rolldownOptions?: { output?: { codeSplitting?: { groups?: { name: string; test: RegExp | ((id: string) => boolean); priority: number; includeDependenciesRecursively?: boolean }[] } } } } } | undefined
   >
   const build = { command: 'build', mode: 'production' }
   const LAYOUT = 'export function layout() { return null }\n'
@@ -219,9 +221,133 @@ describe('every page islands-only', () => {
       '/app/node_modules/@pyreon/server/lib/client.js',
       '/repo/packages/zero/zero/src/client-islands.ts',
       '/app/node_modules/@pyreon/zero/lib/_chunks/client-islands-Ab1_c.js',
-    ]) expect(group?.test.test(id), id).toBe(true)
-    expect(group?.test.test('/repo/packages/zero/zero/src/client.ts')).toBe(false)
+    ]) expect((group!.test as RegExp).test(id), id).toBe(true)
+    expect((group!.test as RegExp).test('/repo/packages/zero/zero/src/client.ts')).toBe(false)
     expect((await hook({ root: none }, build))?.build).toBeUndefined()
     expect((await hook({ root: some }, { ...build, isSsrBuild: true }))?.build).toBeUndefined()
+  })
+
+  it('mayDeclareServerIslands: an import of serverIsland in the app source', () => {
+    const none = project({ 'index.tsx': PAGE })
+    expect(mayDeclareServerIslands(none)).toBe(false)
+    const some = project({ 'index.tsx': `import { serverIsland } from '@pyreon/zero'\n${PAGE}` })
+    expect(mayDeclareServerIslands(some)).toBe(true)
+    // A mention that is not an import (a comment, a doc string) does not count.
+    const mention = project({ 'index.tsx': `// serverIsland() would go here\n${PAGE}` })
+    expect(mayDeclareServerIslands(mention)).toBe(false)
+  })
+
+  /** A project whose package.json depends on `deps`, each installed under node_modules. */
+  function withDeps(deps: Record<string, { pkg: object; files: Record<string, string> }>, rootDeps = Object.keys(deps)): string {
+    const root = project({ 'index.tsx': PAGE })
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: Object.fromEntries(rootDeps.map((d) => [d, '*'])) }))
+    for (const [name, { pkg, files }] of Object.entries(deps)) {
+      const dir = join(root, 'node_modules', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, ...pkg }))
+      for (const [rel, src] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, rel)), { recursive: true })
+        writeFileSync(join(dir, rel), src)
+      }
+    }
+
+    return root
+  }
+
+  it('a server island declared only inside a dependency keeps the support in the build', async () => {
+    // A component library: depends on @pyreon/server and ships a built file
+    // that imports serverIsland (the shape a bundled lib has).
+    const lib = {
+      pkg: { dependencies: { '@pyreon/server': '*' } },
+      files: { 'lib/index.js': 'import { serverIsland as e } from "@pyreon/server/client";\nexport const Cart = e(() => import("./cart.js"), { name: "Cart" });\n' },
+    }
+    const root = withDeps({ 'ui-lib': lib })
+    expect(mayDeclareServerIslands(root)).toBe(true)
+    // ...and the build's define says so (the value zero's client compiles against).
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    expect((await hook({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('true')
+    // Through a dependency of a dependency too.
+    const outer = { pkg: { dependencies: { '@pyreon/zero': '*', 'ui-lib': '*' } }, files: { 'index.js': 'export {}\n' } }
+    expect(mayDeclareServerIslands(withDeps({ 'design-system': outer, 'ui-lib': lib }, ['design-system']))).toBe(true)
+  })
+
+  it('a dependency that cannot declare a server island is not scanned, and none means false', async () => {
+    const plain = { pkg: { dependencies: { 'left-pad': '*' } }, files: { 'index.js': 'export const serverIsland = 1\n' } }
+    const quiet = { pkg: { dependencies: { '@pyreon/server': '*' } }, files: { 'index.js': 'export const x = 1 // serverIsland\n' } }
+    const root = withDeps({ plain, quiet })
+    expect(mayDeclareServerIslands(root)).toBe(false)
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    expect((await hook({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('false')
+    // zero({ serverIslands: true }) keeps it regardless.
+    const forced = clientFlagsPlugin({ serverIslands: true }, 'ssg').config as unknown as Hook
+    expect((await forced({ root }, build))?.define?.__ZERO_SERVER_ISLANDS__).toBe('true')
+  })
+
+  it('an app with app pages keeps the DOM runtime apart from the island hydration code', async () => {
+    const some = project({ 'index.tsx': PAGE, 'docs.tsx': `${PAGE}export const hydrate = 'islands'\n` })
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    const groups = (await hook({ root: some }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
+    const dom = groups.find((g) => g.name === 'pyreon-runtime')!
+    const islands = groups.find((g) => g.name === 'islands-runtime')!
+    expect(dom.priority).toBeGreaterThan(islands.priority)
+    expect((dom.test as RegExp).test('/repo/packages/core/runtime-dom/src/hydrate.ts')).toBe(true)
+    expect((islands.test as RegExp).test('/repo/packages/core/server/src/client.ts')).toBe(true)
+    expect((islands.test as RegExp).test('/repo/packages/core/reactivity/src/signal.ts')).toBe(false)
+  })
+
+  it('keeps the framework runtime out of the entry: one shared runtime chunk the entry and the islands import', async () => {
+    // Every page islands-only: the shape that shares the runtime with the entry.
+    const some = project({ '_layout.tsx': `${LAYOUT}export const hydrate = 'islands'\n`, 'index.tsx': PAGE })
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    const groups = (await hook({ root: some }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
+    const runtime = groups.find((g) => g.name === 'islands-runtime')!
+    const entry = groups.find((g) => g.name === 'entry-deps')!
+    const matches = (g: typeof runtime, id: string) => (typeof g.test === 'function' ? g.test(id) : g.test.test(id))
+    // The signal module is the runtime's, source or lib chunk.
+    for (const id of [
+      '/repo/packages/core/reactivity/src/signal.ts',
+      '/app/node_modules/@pyreon/reactivity/lib/_chunks/signal-HShCVx2e.js',
+    ]) expect(matches(runtime, id), id).toBe(true)
+    // The entry group takes the entry's own code and leaves every framework
+    // runtime module to the runtime group (it would otherwise copy the
+    // signal core the entry shares with the islands into the entry).
+    for (const id of [
+      '/repo/packages/core/reactivity/src/signal.ts',
+      '/repo/packages/core/reactivity/src/batch.ts',
+      '/repo/packages/core/core/src/h.ts',
+      '/repo/packages/core/runtime-dom/src/mount.ts',
+      '/repo/packages/core/server/src/client.ts',
+      '/app/node_modules/@pyreon/reactivity/lib/index.js',
+    ]) expect(matches(entry, id), id).toBe(false)
+    for (const id of ['/app/src/entry-client.ts', '/repo/packages/zero/zero/src/client-marker.ts', '\0vite/preload-helper.js']) {
+      expect(matches(entry, id), id).toBe(true)
+    }
+    expect(entry.priority).toBeGreaterThan(runtime.priority)
+    expect(entry.includeDependenciesRecursively).toBe(false)
+  })
+
+  it('puts the server-island marker code in a group of its own, above the runtime', async () => {
+    const some = project({ 'index.tsx': PAGE, 'docs.tsx': `${PAGE}export const hydrate = 'islands'\n` })
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    const groups = (await hook({ root: some }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
+    const group = groups.find((g) => g.name === 'islands-runtime')
+    // A group takes its modules' dependencies along, and the runtime's barrel
+    // imports the marker code; this one must not take the codec and the base.
+    const si = groups.find((g) => g.name === 'server-island')
+    expect(si?.priority).toBeGreaterThan(group?.priority ?? Infinity)
+    expect(si?.includeDependenciesRecursively).toBe(false)
+    for (const id of [
+      '/repo/packages/core/server/src/server-island.ts',
+      '/app/node_modules/@pyreon/server/lib/_chunks/server-island-Dc_g-L3.js',
+      '/repo/packages/zero/zero/src/client-server-islands.ts',
+      '/app/node_modules/@pyreon/zero/lib/_chunks/client-server-islands-BCLf9JJ3.js',
+    ]) expect((si!.test as RegExp).test(id), id).toBe(true)
+    for (const id of [
+      '/repo/packages/core/server/src/server-island-render.ts',
+      '/repo/packages/core/server/src/fragment-base.ts',
+      '/repo/packages/core/server/src/client.ts',
+      '/app/node_modules/@pyreon/server/lib/client.js',
+      '/repo/packages/zero/zero/src/client-islands.ts',
+    ]) expect((si!.test as RegExp).test(id), id).toBe(false)
   })
 })
