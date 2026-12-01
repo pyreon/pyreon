@@ -180,9 +180,110 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
     code = step.code
     changed = true
   }
+  for (const w of remainingImportedHookCalls(code, filename, warnings, readModule, options.compiledModules)) warnings.push(w)
   if (!changed && warnings.length === 0) return null
 
   return externalTypes.size > 0 ? { code, warnings, externalTypes: [...externalTypes] } : { code, warnings }
+}
+
+/**
+ * A call of a hook or store imported from another source file that inlining left in place — inside a closure handed to
+ * a runtime helper (`createHttp({ use: [bearer(() => useAuth().store.token())] })`), a handler, a nested expression
+ * or module scope — and that NO compiled file's output declares (#4953). A plain function the sibling exports
+ * (`export function useLabel(n) { … }`) is emitted by that sibling as a module-level `func` / `fun`, so a call of it
+ * builds and is not named. What is named: an export that is not a function (a `defineStore(…)` store, any other
+ * value), a home file the build does not compile (a `.ts` module, or a file outside the build's input set), and an
+ * import PMTC cannot resolve to a file (a path alias such as `@/stores/auth`, whose `tsconfig` paths it does not
+ * read). Named once per hook, unless a statement-level warning already names it. Namespace imports
+ * (`auth.useAuth()`) count too.
+ */
+function remainingImportedHookCalls(
+  code: string,
+  filename: string,
+  warnings: readonly string[],
+  readModule: (p: string) => string | undefined,
+  compiledModules: readonly string[] | undefined,
+): string[] {
+  const parsed = parseSync(filename, code, { sourceType: 'module', lang: 'tsx' })
+  if (parsed.errors.length > 0) return []
+  const program = parsed.program as Node
+  // local name (or `ns.useX`) → { spec, exported name }
+  const imported = new Map<string, { spec: string; name: string }>()
+  const namespaces = new Map<string, string>()
+  for (const imp of program.body as Node[]) {
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isAppModuleSpec(imp.source.value)) continue
+    for (const sp of imp.specifiers as Node[]) {
+      if (sp.type === 'ImportNamespaceSpecifier') namespaces.set(sp.local.name, imp.source.value)
+      else if (sp.importKind !== 'type' && HOOK_NAME.test(sp.local.name)) {
+        imported.set(sp.local.name, { spec: imp.source.value, name: sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string) })
+      }
+    }
+  }
+  if (imported.size === 0 && namespaces.size === 0) return []
+  const called = new Map<string, { spec: string; name: string }>()
+  const visit = (n: Node): void => {
+    if (!n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const callee = n.type === 'CallExpression' ? n.callee : undefined
+    if (callee?.type === 'Identifier' && imported.has(callee.name)) called.set(callee.name, imported.get(callee.name)!)
+    if (callee?.type === 'MemberExpression' && callee.object?.type === 'Identifier' && namespaces.has(callee.object.name) && HOOK_NAME.test(callee.property?.name ?? '')) {
+      called.set(`${callee.object.name}.${callee.property.name}`, { spec: namespaces.get(callee.object.name)!, name: callee.property.name })
+    }
+    for (const [k, v] of Object.entries(n)) if (k !== 'parent') visit(v)
+  }
+  visit(program.body)
+  const caller = isAbsolute(filename) ? filename : resolve(filename)
+  const compiled = compiledModules === undefined ? undefined : new Set(compiledModules.map((p) => resolve(p)))
+
+  return [...called]
+    .filter(([local]) => !warnings.some((w) => w.startsWith(`${local}() `)))
+    .filter(([, { spec, name }]) => !emittedBySibling(caller, spec, name, readModule, compiled))
+    .map(
+      ([local, { spec }]) =>
+        `${local}() is imported from '${spec}' and called where native code cannot lower it: only a whole \`const x = ${local}(…)\` statement in a component body inlines a hook from another file, a store lowers only in the file that defines it, and no compiled file declares \`${local}\` as a function — inside a closure (a \`createHttp({ use: [bearer(() => …)] })\` token, a handler) or at module scope the emit names it, and it does not exist natively, so the build fails. Define it in this file, or read it in the component and pass the value in.`,
+    )
+}
+
+/** An import of an app file: relative, or through a path alias (`@/`, `~/`, `#`) — the set the Swift rename treats as app files. */
+function isAppModuleSpec(spec: string): boolean {
+  return isRelative(spec) || /^(?:@\/|~\/?|#)/.test(spec)
+}
+
+/**
+ * Whether a compiled file's output declares `name` as a module-level function: the home file is resolvable, the build
+ * compiles it (in the input set; without one, a `.tsx` source), and it exports `name` as a function declaration or a
+ * `const` arrow / function expression.
+ */
+function emittedBySibling(
+  caller: string,
+  spec: string,
+  name: string,
+  readModule: (p: string) => string | undefined,
+  compiled: ReadonlySet<string> | undefined,
+): boolean {
+  if (!isRelative(spec) || readModule(caller) === undefined) return false
+  const mod = resolveModule(caller, spec, readModule)
+  if (mod === undefined) return false
+  const isCompiled = compiled === undefined ? mod.path.endsWith('.tsx') && !mod.path.endsWith('.test.tsx') : compiled.has(mod.path)
+  if (!isCompiled) return false
+  const parsed = parseSync(mod.path, mod.source, { sourceType: 'module', lang: 'tsx' })
+  if (parsed.errors.length > 0) return false
+
+  return ((parsed.program as Node).body as Node[]).some((stmt) => exportsFunction(stmt, name))
+}
+
+function exportsFunction(stmt: Node, name: string): boolean {
+  if (stmt.type !== 'ExportNamedDeclaration' || !stmt.declaration) return false
+  const d = stmt.declaration
+  if (d.type === 'FunctionDeclaration') return d.id?.name === name && d.async !== true && d.generator !== true
+  if (d.type !== 'VariableDeclaration') return false
+
+  return (d.declarations as Node[]).some(
+    (v) => v.id?.name === name && (v.init?.type === 'ArrowFunctionExpression' || v.init?.type === 'FunctionExpression'),
+  )
 }
 
 function inlineOnce(
