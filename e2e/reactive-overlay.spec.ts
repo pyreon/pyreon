@@ -130,7 +130,7 @@ test.describe('reactive overlay — Inspect picker (real compiled app)', () => {
         .nodesForElement(el)
         .map((b: any) => ({ name: b.name, kind: b.kind }))
     })
-    // The <p class="value"> displays exactly one reactive value — a signal.
+    // The <p class="value"> shows exactly one reactive value — a signal.
     expect(bound.length).toBeGreaterThanOrEqual(1)
     expect(bound[0].kind).toBe('signal')
   })
@@ -149,7 +149,7 @@ test.describe('reactive overlay — Inspect picker (real compiled app)', () => {
     await page.locator('.value').click()
 
     const body = page.locator('#__pyreon-rx-body')
-    await expect(body).toContainText('displays')
+    await expect(body).toContainText('shows 1 reactive value')
     await expect(body).toContainText('(signal)')
   })
 })

@@ -282,8 +282,8 @@ describe('reactive overlay — Inspect view (DOM→signal picker)', () => {
     el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     const text = bodyText()
-    expect(text).toContain('displays 1 reactive value')
-    expect(text).toContain('count (signal)')
+    expect(text).toContain('shows 1 reactive value')
+    expect(text).toContain('count (signal) → text')
   })
 
   it('picking an element with only static text reports no tracked bindings', () => {
@@ -296,7 +296,7 @@ describe('reactive overlay — Inspect view (DOM→signal picker)', () => {
     ;(document.getElementById(PICK_BTN) as HTMLButtonElement).click()
     el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
-    expect(bodyText()).toContain('no tracked reactive text')
+    expect(bodyText()).toContain('shows no reactive value')
   })
 
   it('clicks inside the overlay do not get picked (own buttons keep working)', () => {

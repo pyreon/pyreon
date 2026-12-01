@@ -249,6 +249,7 @@ export function createHook(devtools: PyreonDevtools, opts: HookOptions): Hook {
         id: b.id,
         name: b.name,
         kind: b.kind,
+        ...(b.binding ? { via: b.key ? `${b.binding} ${b.key}` : b.binding } : {}),
         value: n?.value ?? '',
         fires: n?.fires ?? 0,
         lastFire: n?.lastFire ?? null,

@@ -7,6 +7,7 @@ import {
   _rdLabelBinding,
   _rdLabelDirect,
   _rdNodeId,
+  _rdNoteTarget,
   _rdOpenBindingFrame,
   _renderBind,
 } from '@pyreon/reactivity/internal'
@@ -578,6 +579,22 @@ export function _bindText(
   return bindTextTracked(resolveSlowCaller(source, caller, receiver), node, ownerAtSetup)
 }
 
+// ─── Compiled text sink ──────────────────────────────────────────────────────
+
+/**
+ * Compiled sink for a text node that a single-source updater writes with an
+ * already-formatted value: a signal method call (`{n().toFixed(2)}` →
+ * `_bindDirect(n, (v) => _setText(t, v.toFixed(2)))`) and a selector ternary
+ * (`{isSel(k) ? 'X' : 'Y'}` → `sel.subscribe(k, (m) => _setText(t, …))`).
+ * The write is the raw `.data` assignment those updaters always made; the
+ * helper exists so the write is reported to devtools (#4446), as every other
+ * compiled sink's is (`_setAttr`, `_setClass`, …).
+ */
+export function _setText(node: Text, value: unknown): void {
+  if (process.env.NODE_ENV !== 'production') _rdNoteTarget(node, 'text')
+  node.data = value as string
+}
+
 // ─── Direct signal binding (bypasses effect system) ──────────────────────────
 
 /**
@@ -615,11 +632,17 @@ export function _bindDirect(
     // binding, then the node `direct()` registered is labelled (`dom` when no
     // setter reported a write) and its disposer tagged. One body for both
     // builds: in production the dev calls fold away and `dispose` collapses
-    // into the return. No try/finally — Bun keeps an emptied `finally {}`; see
-    // `renderEffect` for why a frame left open by a throw is harmless.
-    if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
-    updater(source._v)
-    if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
+    // into the return. The frame closes in a `finally` (dev branch only — Bun
+    // keeps an emptied `finally {}`, see `renderEffect`), so a throwing
+    // updater cannot leave it open.
+    if (process.env.NODE_ENV !== 'production') {
+      _rdOpenBindingFrame()
+      try {
+        updater(source._v)
+      } finally {
+        _rdCloseBindingFrame()
+      }
+    } else updater(source._v)
     const dispose = source.direct(() => updater(source._v))
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(dispose, 1)
 

@@ -25,6 +25,8 @@
  * (`derived#12` / `effect#7`).
  */
 
+import * as targets from './binding-targets'
+
 export type ReactiveNodeKind = 'signal' | 'derived' | 'effect'
 
 /**
@@ -38,10 +40,11 @@ export type ReactiveNodeKind = 'signal' | 'derived' | 'effect'
  *   - `prop`  — a DOM property (`value`, `checked`, `innerHTML`, …)
  *   - `child` — a reactive child subtree (`<Show>`, an accessor child, a slot)
  *   - `list`  — a keyed or unkeyed list (`<For>`, a reactive array child)
- *   - `dom`   — a binding whose write the runtime cannot see: a compiled
- *     updater that assigns the DOM directly (`el.checked = v`,
- *     `t.data = v.toFixed(2)`) instead of calling a setter. It is a binding;
- *     only what it writes is unknown, so it has no `target` / `key`.
+ *   - `dom`   — a binding whose write the runtime cannot see: one that
+ *     assigns the DOM itself instead of calling a setter (a hand-written
+ *     `renderEffect(() => { el.textContent = … })`; compiled updaters always go
+ *     through a setter). It is a binding; only what it writes is unknown, so it
+ *     has no `target` / `key`.
  */
 export type ReactiveBindingKind =
   | 'text'
@@ -304,9 +307,17 @@ export function _rdScopeNodes(scope: object): OwnedReactiveNode[] {
       out.push({ id, name: recName(rec), kind: rec.kind })
     }
     ids.length = live
+
     return out
   }
+
   return []
+}
+
+// Which bindings write a DOM node (#4446) lives in `binding-targets.ts`; this
+// module owns the graph records, so it supplies the liveness check.
+if (process.env.NODE_ENV !== 'production') {
+  targets._rdSetLiveCheck((id) => _byId.get(id)?.ref.deref() !== undefined)
 }
 
 // ── Coverage retention ───────────────────────────────────────────────────
@@ -323,6 +334,7 @@ export function _setCoverageRetention(on: boolean): void {
   _retain = on
   if (!on) _retained.clear()
 }
+
 // Subscriber-callback identity → node id. Lets `getReactiveGraph()`
 // resolve `_s` Set membership (anonymous `recompute`/`run` closures)
 // back to graph nodes for edge extraction. A WeakMap so a disposed
@@ -375,6 +387,7 @@ function preview(v: unknown): string {
   } catch {
     s = '[unstringifiable]'
   }
+
   return s.length > PREVIEW_MAX ? `${s.slice(0, PREVIEW_MAX)}…` : s
 }
 
@@ -467,6 +480,7 @@ export function _captureCallerLocation(skipFrames: number): DeferredLocation {
   Error.stackTraceLimit = skipFrames + 2
   const err = new Error()
   Error.stackTraceLimit = limit
+
   return { __deferred: true, err, skipFrames }
 }
 
@@ -490,6 +504,7 @@ function resolveDeferred(d: DeferredLocation): SourceLocation | undefined {
   // form's contract.
   const target = lines[startIdx + 1 + d.skipFrames]
   if (!target) return undefined
+
   return parseStackLine(target)
 }
 
@@ -515,6 +530,7 @@ function _resolveLoc(rec: NodeRec): SourceLocation | undefined {
   // "not yet resolved" undefined). Drop the Error so it's GC-eligible.
   rec.loc = parsed ?? null
   _pendingLoc.delete(node!)
+
   return parsed
 }
 
@@ -548,6 +564,7 @@ function parseStackLine(line: string): SourceLocation | undefined {
     const col = Number.parseInt(jsc[3], 10)
     if (Number.isFinite(lineN) && Number.isFinite(col)) return { file, line: lineN, col }
   }
+
   return undefined
 }
 
@@ -618,6 +635,7 @@ export function _rdRegister(
     enumerable: false,
     configurable: true,
   })
+
   return id
 }
 
@@ -697,12 +715,15 @@ export function _rdRecordFire(node: object): void {
 //
 // What the binding WRITES is captured cheaply and formatted lazily:
 //   - The DOM setters (`_setAttr`, `_setClass`, …) call `_rdNoteTarget` in dev.
-//     It writes only while a binding's FIRST run is open (`_rdOpenBindingFrame`)
-//     and only the first target, so a re-run pays one integer compare.
+//     It writes only while a binding's FIRST run is open (`_rdOpenBindingFrame`):
+//     the first write names the binding, and every written node is linked to it
+//     (`_rdTargetBindings`) once it registers. A re-run pays one integer compare.
 //   - Helpers whose kind the setters cannot see (a text node, a child subtree,
 //     a list) label their binding afterwards with `_rdLabelBinding`.
 // The record stores the tag and key as primitive strings — never the element —
-// so the registry cannot keep a detached DOM tree alive.
+// so the registry cannot keep a detached DOM tree alive. The written nodes are
+// tracked by `binding-targets.ts`, held only while the first run is open; the
+// lasting link is its node-keyed WeakMap.
 
 /**
  * The binding-label frame. `depth > 0` while some binding's first run is open;
@@ -715,7 +736,8 @@ export function _rdRecordFire(node: object): void {
  * (`renderEffect`, `_bind`, `_bindDirect`), so closes are strictly LIFO and no
  * reactive boundary can interleave them. Entries are primitive strings, at most
  * three per nesting level, and the stack is truncated whenever the outermost
- * frame closes. Dev only.
+ * frame closes. `binding-targets.ts` mirrors every open and close with its
+ * written-node record (same LIFO pairing, same truncation). Dev only.
  */
 const _bf: {
   depth: number
@@ -723,7 +745,9 @@ const _bf: {
   target: string | undefined
   key: string | undefined
 } = { depth: 0, kind: null, target: undefined, key: undefined }
+
 const _bfSaved: (ReactiveBindingKind | string | undefined | null)[] = []
+
 // What the most recently CLOSED frame captured, consumed by the
 // `_rdRegisterBinding` call that immediately follows the close (the binding
 // primitives close in a `finally` and register on the next statement). Held
@@ -743,11 +767,17 @@ function tagOf(el: { localName?: string; parentNode?: unknown } | null | undefin
   // A Text node has no `localName`; report the element that holds it.
   if (typeof el.localName === 'string') return el.localName
   const p = el.parentNode as { localName?: string } | null | undefined
+
   return typeof p?.localName === 'string' ? p.localName : undefined
 }
 
-/** @internal — open the label frame around a binding's first run. Dev only. */
-export function _rdOpenBindingFrame(): void {
+/**
+ * @internal — open the label frame around a binding's first run. Dev only.
+ * `owner` is the tracked binding's run (`renderEffect`, `_bind`); the reads it
+ * collects are split by the node each setter writes. Omitted for an untracked
+ * binding (`_bindDirect`, a selector updater).
+ */
+export function _rdOpenBindingFrame(owner?: object): void {
   // Dev-block guard on every helper `@pyreon/runtime-dom` imports: the package
   // entry re-exports them, and an exported body would otherwise keep the
   // registry machinery in a production bundle of that entry (see
@@ -758,6 +788,7 @@ export function _rdOpenBindingFrame(): void {
     _bf.kind = null
     _bf.target = undefined
     _bf.key = undefined
+    targets.openWrites(owner ?? null)
   }
 }
 
@@ -778,6 +809,7 @@ export function _rdCloseBindingFrame(): BindingTarget | null {
     _bfLast = out
     _lastDirect = null
     _bf.depth--
+    targets.closeWrites(_bf.depth === 0)
     if (_bf.depth > 0) {
       _bf.key = _bfSaved.pop() as string | undefined
       _bf.target = _bfSaved.pop() as string | undefined
@@ -790,19 +822,24 @@ export function _rdCloseBindingFrame(): BindingTarget | null {
       // truncating anyway bounds it even if a caller ever broke the pairing.
       _bfSaved.length = 0
     }
+
     return out
   }
+
   return null
 }
 
 /**
  * @internal — a DOM setter reports what it writes. Recorded only inside an
- * open binding frame and only once per frame (the first write names the
- * binding). Called from `@pyreon/runtime-dom` behind its dev gate.
+ * open binding frame: the first write names the binding, and every written
+ * node is kept for `_rdTargetBindings` (a combined `_bind` writes several
+ * elements). Called from `@pyreon/runtime-dom` behind its dev gate.
  */
 export function _rdNoteTarget(el: object | string | null, kind: ReactiveBindingKind, key?: string): void {
   if (process.env.NODE_ENV !== 'production') {
-    if (_bf.depth === 0 || _bf.kind !== null) return
+    if (_bf.depth === 0) return
+    if (typeof el === 'object' && el !== null) targets.noteWrite(el, kind, key)
+    if (_bf.kind !== null) return
     _bf.kind = kind
     _bf.target = typeof el === 'string' ? el : tagOf(el as { localName?: string } | null)
     _bf.key = key
@@ -823,6 +860,7 @@ export function _rdRegisterBinding(
     const target = _bfLast
     _bfLast = null
     const id = _rdRegister(run, 'effect', null, run, undefined, loc)
+    targets.linkLast(id)
     const rec = _byId.get(id as number) as NodeRec
     rec.fires = 1
     if (target !== null) {
@@ -863,6 +901,7 @@ export function _rdDirect(updater: () => void): () => void {
     w = wrapped
   }
   _lastDirect = w
+
   return w
 }
 
@@ -891,9 +930,14 @@ export function _rdLabelDirect(
     // An explicit kind means the caller did not open a frame, so `_bfLast` is
     // some earlier binding's and must not be read.
     const target = kind === undefined ? _bfLast : null
+    if (kind !== undefined) targets.dropLast()
     _lastDirect = null
     _bfLast = null
-    if (w === null) return
+    if (w === null) {
+      targets.dropLast()
+      return
+    }
+    targets.linkLast((w as { __pxRdId?: number }).__pxRdId)
     _rdTagHandle(dispose, w)
     _rdLabelBinding(
       dispose,
@@ -937,6 +981,7 @@ export function _rdSelectorUpdater(
         updater(m)
       } finally {
         const t = _rdCloseBindingFrame()
+        targets.linkLast((wrapped as { __pxRdId?: number }).__pxRdId)
         const rec = _byId.get((wrapped as { __pxRdId?: number }).__pxRdId as number)
         if (rec !== undefined) {
           rec.fires = 1
@@ -952,6 +997,7 @@ export function _rdSelectorUpdater(
     _selectorWrap.set(updater, wrapped)
     w = wrapped
   }
+
   return w
 }
 
@@ -987,6 +1033,7 @@ export function _rdLabelBinding(
     if (id === undefined) return
     const rec = _byId.get(id)
     if (rec === undefined) return
+    if (typeof el === 'object' && el !== null) targets.linkTarget(el, id, null)
     // The helper wrote the initial value itself (a `direct()` subscription
     // only records later notifications), so that mount run is fire 1.
     if (mounted && rec.fires === 0) rec.fires = 1
@@ -1069,7 +1116,10 @@ export function _rdLabelSubscribers(source: object, kind: ReactiveBindingKind, e
     for (const sub of subs) {
       const id = resolveSubId(sub)
       const rec = id === undefined ? undefined : _byId.get(id)
-      if (rec !== undefined && rec.binding === kind) rec.target = tag
+      if (rec !== undefined && rec.binding === kind) {
+        rec.target = tag
+        if (el !== null) targets.linkTarget(el, rec.id, null)
+      }
     }
   }
 }
@@ -1103,8 +1153,10 @@ function recName(rec: NodeRec): string {
     const what = rec.key ?? BINDING_VERB[b]
     if (rec.target === undefined) return `${what}#${rec.id}`
     const prep = b === 'text' ? 'in' : b === 'child' || b === 'list' ? 'of' : 'on'
+
     return `${what} ${prep} <${rec.target}>`
   }
+
   return `${rec.kind}#${rec.id}`
 }
 
@@ -1213,8 +1265,10 @@ export function getReactiveGraph(): ReactiveGraph {
         }
       }
     }
+
     return { nodes, edges }
   }
+
   return { nodes: [], edges: [] }
 }
 
@@ -1299,8 +1353,10 @@ export function getFireSummaries(): FireSummary[] {
         })
       }
     }
+
     return [...byKey.values()]
   }
+
   return []
 }
 
@@ -1317,6 +1373,7 @@ export function getReactiveFires(): ReactiveFire[] {
     const e = _fireBuf[(start + i) % FIRE_CAP]
     if (e) out.push(e)
   }
+
   return out
 }
 
@@ -1449,6 +1506,7 @@ export function getUpdateCause(nodeId: number): UpdateCause | null {
     currentId = causeId
   }
   chain.reverse() // root-first
+
   return { target: toLink(nodeId, targetTs), chain, rootReached }
 }
 
@@ -1469,6 +1527,7 @@ export function formatUpdateCause(cause: UpdateCause): string {
     lines.push(
       `  ${cause.target.name} was updated directly (no upstream dependency fired before it).`,
     )
+
     return lines.join('\n')
   }
   cause.chain.forEach((l, i) => {
@@ -1484,5 +1543,6 @@ export function formatUpdateCause(cause: UpdateCause): string {
   if (!cause.rootReached) {
     lines.push('  (chain truncated — earlier fires aged out of the ring buffer)')
   }
+
   return lines.join('\n')
 }
