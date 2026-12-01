@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import pyreon from '@pyreon/vite-plugin'
 import { build, createServer } from 'vite'
+import { testCacheDir } from './vite-test-cache'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { ZeroConfig } from '../types'
 import { zeroPlugin } from '../vite-plugin'
@@ -34,6 +35,7 @@ async function buildShowcase(viteBase: string | undefined, zero: ZeroConfig): Pr
   const outDir = mkdtempSync(join(tmpdir(), 'pyreon-base-build-'))
   outDirs.push(outDir)
   await build({
+    cacheDir: testCacheDir(),
     root: SHOWCASE,
     configFile: false,
     logLevel: 'silent',
@@ -123,6 +125,7 @@ describe('zero base — real builds (#4269)', () => {
     const outDir = mkdtempSync(join(tmpdir(), 'pyreon-base-build-'))
     outDirs.push(outDir)
     await build({
+      cacheDir: testCacheDir(),
       root: SHOWCASE,
       configFile: false,
       logLevel: 'silent',
@@ -174,6 +177,7 @@ describe('zero base — real builds (#4269)', () => {
 
   it('dev server under a Vite path base renders the page with base-prefixed links', async () => {
     const server = await createServer({
+      cacheDir: testCacheDir(),
       root: SHOWCASE,
       configFile: false,
       logLevel: 'silent',

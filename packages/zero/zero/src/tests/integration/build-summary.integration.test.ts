@@ -16,6 +16,7 @@
 import { cp, rm } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { build, type Logger } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { zeroPlugin } from '../../vite-plugin'
 import type { ZeroConfig } from '../../types'
@@ -65,6 +66,7 @@ async function buildFixture(
   })
   try {
     await build({
+      cacheDir: testCacheDir(),
       root: FIXTURE,
       configFile: false,
       logLevel,
