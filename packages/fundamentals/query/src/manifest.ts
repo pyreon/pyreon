@@ -163,7 +163,7 @@ export function layout() {
       kind: 'class',
       signature: 'class QueryClient extends TanStackQueryClient { constructor(config?: QueryClientConfig & { shareAcrossRequests?: boolean }) }',
       summary:
-        "TanStack's `QueryClient` (a subclass: `instanceof` the query-core class, every method and option unchanged), request-scoped on a server. Outside a server request — in a browser, a script, a test — it is exactly TanStack's client. While a server request is active (its render, its route loaders and everything they await, identified by the request's owner scope, not `typeof document`), every method runs on that request's own TanStack client, created on first use with this client's default options, `setQueryDefaults` / `setMutationDefaults` and cache callbacks, and cleared when the request ends (rendered, thrown or aborted). So one client at module scope can serve hooks, loaders (`client.ensureQueryData`), `dehydrate(client)`, `useContext(QueryClientContext)` and devtools without one visitor's data reaching another, and a loader and the render of one request share its cache. `shareAcrossRequests: true` opts a client out: every request reads and writes its one cache (public data only).",
+        "TanStack's `QueryClient` (a subclass: `instanceof` the query-core class, same methods and options, plus `shareAcrossRequests`), request-scoped on a server. Outside a server request — in a browser, a script, a test — every call runs on the instance. While a server request is active (its render, its route loaders and everything they await, identified by the request's owner scope, not `typeof document`), every method runs on that request's own client, cleared when the request ends (rendered, thrown or aborted). That client is built from this one without re-running constructors: same default options, `setQueryDefaults` / `setMutationDefaults` read through, the same subclass (overrides run on it; own fields copied by reference), caches of the same class and `config` whose events reach listeners subscribed on this client's caches, and starting from data this client holds (put in OUTSIDE a request, e.g. a startup prefetch); writes inside the request stay in it. So one client at module scope can serve hooks, loaders (`client.ensureQueryData`), `dehydrate(client)`, `useContext(QueryClientContext)` and devtools without one visitor's data reaching another, and a loader and the render of one request share its cache. `shareAcrossRequests: true` opts a client out: every request reads and writes its one cache (public data only).",
       example: `// src/lib/query-client.ts — one client for the app (defineQueryClient = a lazy module const)
 export const getQueryClient = defineQueryClient(
   () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
@@ -177,7 +177,8 @@ export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareA
       mistakes: [
         'Importing `QueryClient` from `@tanstack/query-core` in a server-rendered app — that class is not request-scoped',
         'Using the client in an API route, server action or middleware: those run outside a render request, so there it is ONE cache for every caller (dev warns once). Create a client per call there, or wrap the code in `runWithRequestContext` from `@pyreon/runtime-server`',
-        'Dehydrating after the request has ended (after a bare `await renderToString(...)` returned): the request\'s cache is cleared by then and the module client is empty. Dehydrate inside the render, or run prefetch + render + `dehydrate` inside one `runWithRequestContext`',
+        'Writing per-visitor data into the client OUTSIDE a request (an API route, middleware, a callback that lost its async context): it is shared, and every later request starts from it. Prefetch outside a request only data that is the same for everyone, or run prefetch + render + `dehydrate` inside one `runWithRequestContext`',
+        'Keeping an object obtained from the client during a request (a `QueryObserver`, `getQueryCache()`) at module scope — it belongs to that request, and a later request reusing it sees the first one\'s data',
         '`shareAcrossRequests: true` on a client whose queries depend on the visitor — every later request renders and dehydrates them',
       ],
       seeAlso: ['QueryClientProvider', 'defineQueryClient', 'useQueryClient'],
@@ -570,7 +571,7 @@ export const getQueryClient = defineQueryClient(
 // browser: hydrate(getQueryClient(), window.__PYREON_QUERY_STATE__) before mount`,
       mistakes: [
         'Calling `create` (`new QueryClient()`) in a layout body instead — a layout re-runs when its loader key changes or its `errorComponent` replaces it, dropping the browser cache each time',
-        'Dehydrating after the request has ended (after a bare `await renderToString(...)` returned) — the request\'s cache is cleared then; dehydrate inside the render or in the loader',
+        'Expecting `dehydrate(getQueryClient())` after a bare `await renderToString(...)` returned to carry what the render fetched — that was the request\'s cache, cleared when it ended; only data put in outside a request is there. Dehydrate inside the render, or run the sequence inside one `runWithRequestContext`',
       ],
       seeAlso: ['QueryClientProvider', 'useQueryClient', 'HydrationBoundary'],
     },

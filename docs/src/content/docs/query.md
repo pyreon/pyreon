@@ -119,7 +119,14 @@ Before #4998 a client created at module scope was therefore one cache for every 
 
 #### A `QueryClient` is request-scoped on the server
 
-`QueryClient` from `@pyreon/query` extends TanStack's. Outside a server request (in a browser, a script, a test) it is exactly TanStack's client. **While a server request is active, every method runs on that request's own client**: it is created on first use with the same `defaultOptions`, `setQueryDefaults` / `setMutationDefaults` and `QueryCache` / `MutationCache` callbacks, and cleared when the request ends, whether it rendered, threw or was aborted. A request is its render, its route loaders and everything they await; it is identified by the request itself, not `typeof document`, so a server that registers DOM globals is covered.
+`QueryClient` from `@pyreon/query` extends TanStack's. Outside a server request (in a browser, a script, a test) every call runs on the instance itself. **While a server request is active, every method runs on that request's own client**, created on first use and cleared when the request ends, whether it rendered, threw or was aborted. A request is its render, its route loaders and everything they await; it is identified by the request itself, not `typeof document`, so a server that registers DOM globals is covered.
+
+The request's client is built from yours without running your constructors again:
+
+- the same `defaultOptions`, and `setQueryDefaults` / `setMutationDefaults` read through to yours (registrations made during the request win);
+- your `QueryClient` subclass: its overrides (`defaultQueryOptions`, `fetchQuery`, …) run on the request's client, and its own fields are copied to it **by reference** (a mutable object in a field is shared by every request; the subclass constructor does not run again);
+- your `QueryCache` / `MutationCache`: the same class and `config` callbacks, the subclass's own fields copied by reference, and every event forwarded to the listeners you subscribed on your cache (`cache.subscribe(...)` for monitoring keeps working; the entries stay in the request);
+- the data your client already holds, put there **outside** any request (a prefetch at startup): when the request looks up a query it does not have, it starts from a copy of yours. Writes inside the request stay in the request and never reach your client.
 
 Every path goes through those methods, so all of them see the same per-request cache: hooks, `useQueryClient()`, `useContext(QueryClientContext)`, `HydrationBoundary`, `QueryDevtools`, a route loader calling the client directly, and `dehydrate(client)` / `hydrate(client, state)` (also when imported from `@tanstack/query-core`). The instance's own cache is never written during a request. Declare the client once:
 
@@ -162,11 +169,16 @@ export const loader = async () => {
 }
 ```
 
-#### Where there is no request
+#### Where there is no request, and what is not covered
 
-- **API routes, server actions and middleware** run before the render, outside a request. There the client is one cache for every caller, as on any server. Create a client per call there (`new QueryClient()`), or wrap the code in `runWithRequestContext` from `@pyreon/runtime-server`. Dev mode warns once when a client that served requests is used on the server outside one.
-- **Your own server code** (a custom handler that prefetches, renders with `renderToString` and dehydrates): a bare `renderToString` is a request of its own that ends when it returns, so a `dehydrate(client)` after it reads the client's own, empty cache. Run the whole sequence inside one `runWithRequestContext(async () => { … })`; `renderToString` inside it joins that request.
+Data written to the client outside a request is shared: every caller sees it, and every later request starts from it. That is right for data that is the same for everyone and wrong for anything per visitor:
+
+- **API routes, server actions and middleware** run before the render, outside a request. There the client is one cache for every caller, and a query written there is read by every later request. Create a client per call there (`new QueryClient()`), or wrap the code in `runWithRequestContext` from `@pyreon/runtime-server`. Dev mode warns once per client when it is used on the server outside a request (also for a legitimate startup prefetch, which it cannot tell apart; the warning says so).
+- **Your own server code** (a custom handler): prefetching into the client, then `renderToString`, then `dehydrate(client)` works as with TanStack: the render starts from the prefetched data, and the dehydrated state carries it. Only do this with a client created for that one request, or with data that is the same for every visitor. To prefetch per visitor into a shared client, run the whole sequence inside one `runWithRequestContext(async () => { … })`; `renderToString` inside it joins that request.
+- **A lost async context.** Isolation follows the request through `AsyncLocalStorage`. A callback that loses it (a native emitter that does not propagate the store) sees no request, and a call there reads and writes the shared client. A callback registered by one request and called synchronously by **another** request's code (a listener on a module-level `EventEmitter`) runs in that other request's context and writes into **that** visitor's client.
+- **Objects obtained from the client during a request** (a `QueryObserver`, the result of `getQueryCache()`, a `Query`) belong to that request. Kept at module scope and reused by a later request, they hand it the first request's data.
 - **A `QueryClient` imported from `@tanstack/query-core`** is not request-scoped. `useQueryClient()` gives hooks a per-request copy of it (dev mode warns), but loaders and `dehydrate(client)` read and write its one shared cache. Import `QueryClient` from `@pyreon/query`.
+- **Subclasses**: a field a subclass sets in its constructor is copied to each request's client by reference, so a mutable object there (a `Map` you write to) is shared by every request; a field added to the instance later is not seen by a request that already started.
 
 #### `shareAcrossRequests`: sharing public data on purpose
 

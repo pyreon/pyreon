@@ -66,8 +66,10 @@ export function useQueryClient(): QueryClient {
 
 /**
  * @internal What this package's hooks use: the client `useQueryClient()`
- * returns, resolved once to the TanStack client it runs on now (this request's
- * own client during a server request), so observers call it directly.
+ * returns, resolved once to the client it runs on now. During a server request
+ * that is the request's own client, which observers call directly; in a browser
+ * it is the instance, whose methods go through the request wrappers (a null
+ * check per call).
  */
 export function _useHookClient(): QueryClient {
   return _hookClient(useQueryClient())

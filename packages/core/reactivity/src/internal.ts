@@ -45,6 +45,7 @@ export {
   _claimContextOwner,
   _currentScope,
   _devOwner,
+  _hasRequestOwnerReader,
   _requestOwner,
   _setRequestOwnerReader,
   _swapPendingOwner,

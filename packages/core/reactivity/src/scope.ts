@@ -296,6 +296,16 @@ export function _requestOwner(): EffectScope | null {
 }
 
 /**
+ * @internal Whether a request-owner reader is installed: `true` in a process
+ * that renders server requests (`@pyreon/runtime-server` is loaded), whether or
+ * not a request is active right now; `false` on a client. Lets a package tell
+ * "on a server, but outside any request" from "in a browser".
+ */
+export function _hasRequestOwnerReader(): boolean {
+  return _sc.r !== null
+}
+
+/**
  * @internal The scope a node created NOW registers with: the current scope, or
  * else the active server request's scope (see `_setRequestOwnerReader`).
  */

@@ -7,6 +7,7 @@ import {
   signal,
 } from '../index'
 import {
+  _hasRequestOwnerReader,
   _requestOwner,
   _setRequestOwnerReader,
 } from '../internal'
@@ -67,6 +68,14 @@ describe('request owner reader', () => {
     })
     expect(g.debug().subscriberCount).toBe(1)
     e.dispose()
+  })
+
+  test('_hasRequestOwnerReader reports an installed reader, whether or not a request is active', () => {
+    expect(_hasRequestOwnerReader()).toBe(false)
+    _setRequestOwnerReader(() => undefined)
+    expect(_hasRequestOwnerReader()).toBe(true)
+    _setRequestOwnerReader(null)
+    expect(_hasRequestOwnerReader()).toBe(false)
   })
 
   test('_requestOwner is the active request scope, ignoring the current scope', () => {
