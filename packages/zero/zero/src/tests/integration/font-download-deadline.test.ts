@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { build } from 'vite'
 import { testCacheDir } from '../vite-test-cache'
 import { fontPlugin } from '../../font'
+import { _setFontFetchBackoffForTests } from '../../internal-server'
 
 const FONT_CSS =
   '@font-face{font-family:"Inter";src:url(https://fonts.gstatic.com/test.woff2);font-weight:400}'
@@ -15,6 +16,8 @@ const FONT_CSS =
 // Headers and response bodies still go
 // through fetch's real abort machinery, including socket teardown.
 async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => void }) {
+  // The production waits (1 s, 3 s, 9 s) are locked in font-fetch-retry.test.ts.
+  _setFontFetchBackoffForTests([0, 0, 0])
   const root = mkdtempSync(join(tmpdir(), 'zero-font-deadline-'))
   writeFileSync(join(root, 'index.html'), '<html><head></head><body>font build</body></html>')
   let stalled: 'headers' | 'css-body' | 'font-body' | 'css-status' | 'font-status' | null = null
@@ -35,6 +38,7 @@ async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => v
           fn(...args)
       }
     }
+
     return timer
   })
   const server = createServer((req, res) => {
@@ -59,8 +63,10 @@ async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => v
         closed++
       })
       if (stalled === 'headers') queueMicrotask(() => expireDownload())
+
       return
     }
+    res.writeHead(200, { 'Content-Type': css ? 'text/css; charset=utf-8' : 'font/woff2' })
     res.end(css ? FONT_CSS : Buffer.from('complete-font-bytes'))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -76,12 +82,14 @@ async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => v
         if ((css && stalled === 'css-body') || (!css && stalled === 'font-body')) {
           setImmediate(() => expireDownload())
         }
+
         return response
       },
     )
   })
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   context.onTestFinished(async () => {
+    _setFontFetchBackoffForTests()
     vi.restoreAllMocks()
     for (const timer of timers) realClearTimeout(timer)
     server.closeAllConnections()
@@ -102,6 +110,7 @@ async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => v
         }),
       ],
     })
+
   return {
     root,
     signals,

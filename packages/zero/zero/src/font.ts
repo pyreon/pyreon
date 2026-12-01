@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import {
   type AutoFallback,
@@ -10,6 +10,7 @@ import {
   renderFontFamilyVars,
   resolveApplyToSelector,
 } from './font-fallback'
+import { fontFetchBackoffMs } from './font-fetch-state'
 
 // ─── Font optimization ──────────────────────────────────────────────────────
 //
@@ -125,9 +126,8 @@ export interface FontConfig {
 }
 
 /** Download attempts for Google Fonts self-hosting (CSS + every font file). */
-const FONT_FETCH_ATTEMPTS = 3
-/** Wait before each retry, in ms (attempt 2, attempt 3). */
-const FONT_FETCH_BACKOFF_MS = [300, 900]
+const FONT_FETCH_ATTEMPTS = 4
+// Retry waits: `font-fetch-state.ts` (1 s, 3 s, 9 s).
 
 function waitOrAbort(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -159,7 +159,7 @@ async function withFontFetchRetries<T>(
 ): Promise<T> {
   let lastError: unknown
   for (let i = 0; i < FONT_FETCH_ATTEMPTS; i++) {
-    if (i > 0) await waitOrAbort(FONT_FETCH_BACKOFF_MS[i - 1] ?? 0, deadline)
+    if (i > 0) await waitOrAbort(fontFetchBackoffMs()[i - 1] ?? 0, deadline)
     const controller = new AbortController()
     const signal = AbortSignal.any([deadline, controller.signal])
     try {
@@ -457,6 +457,12 @@ async function downloadGoogleFontsCSS(url: string, signal: AbortSignal): Promise
   if (!response.ok) {
     throw new Error(`[Pyreon] Failed to fetch Google Fonts CSS: ${response.status}`)
   }
+  // A captive portal or corporate proxy answers 200 with an HTML page; an
+  // outage can answer 200 with nothing. Neither is a stylesheet.
+  const type = response.headers.get('content-type') ?? ''
+  if (!/^text\/css\b/i.test(type)) {
+    throw new Error(`[Pyreon] Google Fonts CSS came back as ${type || 'no content type'}, not text/css`)
+  }
 
   return response.text()
 }
@@ -468,6 +474,7 @@ async function downloadFontFile(url: string, signal: AbortSignal): Promise<Buffe
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error(`[Pyreon] Failed to download font: ${url}`)
   const arrayBuffer = await response.arrayBuffer()
+  if (arrayBuffer.byteLength === 0) throw new Error(`[Pyreon] Downloaded font is empty: ${url}`)
 
   return Buffer.from(arrayBuffer)
 }
@@ -647,6 +654,41 @@ function sniffFontExtension(b: Uint8Array): string {
 }
 
 /**
+ * Where downloaded fonts are cached: `PYREON_FONT_CACHE_DIR` (absolute, or
+ * relative to the working directory) when set, so CI and several app roots
+ * can share one cache that a fresh `bun install` does not wipe; otherwise
+ * `<root>/node_modules/.cache/zero-fonts`.
+ */
+function fontCacheDir(root: string): string {
+  const fromEnv = process.env.PYREON_FONT_CACHE_DIR
+  return fromEnv ? resolve(fromEnv) : join(root, 'node_modules', '.cache', 'zero-fonts')
+}
+
+/**
+ * Why a self-hosting result is unusable, or `null` when it is good: it must
+ * carry an `@font-face`, at least one downloaded font file, and no URL that
+ * still points at a Google host.
+ */
+function selfHostedProblem(css: string, fontFiles: ReadonlyArray<{ content: Uint8Array }>): string | null {
+  if (!/@font-face\b/.test(css)) return 'the CSS has no @font-face rule'
+  if (fontFiles.length === 0) return 'no font file URL was found in the CSS'
+  if (fontFiles.some((f) => f.content.byteLength === 0)) return 'a font file is empty'
+  if (/fonts\.(?:googleapis|gstatic)\.com/i.test(css)) return 'the CSS still references a Google host'
+
+  return null
+}
+
+/** `onFetchError` from `PYREON_FONT_FETCH_ERROR`, below an explicit config value. */
+function fetchErrorFromEnv(): 'fallback' | 'error' | undefined {
+  const raw = process.env.PYREON_FONT_FETCH_ERROR
+  if (raw === undefined || raw === '') return undefined
+  if (raw === 'fallback' || raw === 'error') return raw
+  throw new Error(
+    `[Pyreon] fontPlugin: PYREON_FONT_FETCH_ERROR must be 'fallback' or 'error', got ${JSON.stringify(raw)}.`,
+  )
+}
+
+/**
  * Self-host Google Fonts: download CSS + font files, rewrite URLs to local paths.
  *
  * `allowedSubsets` (optional) narrows the emitted `@font-face` blocks —
@@ -665,20 +707,23 @@ async function selfHostFonts(
   fontFiles: Array<{ name: string; content: Buffer }>
 }> {
   // Cache fonts between builds to avoid re-downloading (~6s penalty).
-  const cacheDir = join(root, 'node_modules', '.cache', 'zero-fonts')
+  const cacheDir = fontCacheDir(root)
   const cachePath = join(cacheDir, `${fontCacheKey(cssUrl, allowedSubsets)}.json`)
 
   try {
     const cached = JSON.parse(await readFile(cachePath, 'utf-8'))
-    if (cached.css && cached.fontFiles) {
-      return {
-        css: cached.css,
-        fontFiles: cached.fontFiles.map((f: any) => ({
+    const fontFiles = Array.isArray(cached.fontFiles)
+      ? cached.fontFiles.map((f: { name: string; content: string }) => ({
           name: f.name,
           content: Buffer.from(f.content, 'base64'),
-        })),
-      }
+        }))
+      : []
+    if (typeof cached.css === 'string' && selfHostedProblem(cached.css, fontFiles) === null) {
+      return { css: cached.css, fontFiles }
     }
+    // A poisoned entry (an earlier build cached a block page or an empty
+    // download): drop it and download again.
+    await rm(cachePath, { force: true })
   } catch {
     // No cache — download fresh
   }
@@ -706,6 +751,11 @@ async function selfHostFonts(
     rewrittenCss = rewrittenCss.replaceAll(url, `/${fontsSubDir}/${fileName}`)
   }
 
+  // Not self-hosted after all (no @font-face, nothing downloaded, a Google
+  // URL left in the CSS): a failure like a network error, never cached.
+  const problem = selfHostedProblem(rewrittenCss, fontFiles)
+  if (problem !== null) throw new Error(`[Pyreon] Google Fonts download is unusable: ${problem}`)
+
   // Write cache
   try {
     await mkdir(cacheDir, { recursive: true })
@@ -730,27 +780,31 @@ function onSelfHostFailure(cause: unknown, mode: 'fallback' | 'error'): void {
     throw new Error(
       `[Pyreon] fontPlugin: self-hosting Google Fonts failed after ${FONT_FETCH_ATTEMPTS} attempts (${reason}). ` +
         'The build stops instead of shipping HTML that loads the fonts from fonts.googleapis.com, which would send ' +
-        "every visitor's IP address to Google. Fix it one of these ways: " +
-        '(1) run the build again with network access to fonts.googleapis.com and fonts.gstatic.com ' +
-        '(a successful download is cached in node_modules/.cache/zero-fonts and reused offline); ' +
-        "(2) vendor the font files: put the .woff2 files in your project and declare them with `font: { local: [...] }` " +
-        '(or import them with `?font`) instead of `google`; ' +
-        "(3) accept the Google CDN explicitly with `font: { onFetchError: 'fallback' }` (falls back only when the " +
-        "download fails) or `font: { selfHost: false }` (always).",
+        "every visitor's IP address to Google. The options below go in `zero({ font: { ... } })` in vite.config.ts, " +
+        'or directly in `fontPlugin({ ... })` if you use the plugin on its own. Fix it one of these ways:\n' +
+        '  1. Build again with network access to fonts.googleapis.com and fonts.gstatic.com. A successful download is ' +
+        'cached in node_modules/.cache/zero-fonts, which a fresh install, a new CI runner or a new Docker layer does ' +
+        'not keep: set PYREON_FONT_CACHE_DIR to a directory your CI caches (or bake into the image) to reuse it offline.\n' +
+        '  2. Vendor the font files: put the .woff2 files in public/fonts/ and replace `google` with ' +
+        "`local: [{ family: 'Inter', src: '/fonts/inter-400.woff2', weight: 400 }]` (one entry per file). No network needed.\n" +
+        "  3. Accept the Google CDN explicitly: `onFetchError: 'fallback'` (link the CDN only when the download fails), " +
+        "`selfHost: false` (always), or PYREON_FONT_FETCH_ERROR=fallback in the build environment (an explicit " +
+        '`onFetchError` in the config wins over it).',
       { cause },
     )
   }
-  // Explicit opt-in (`onFetchError: 'fallback'`): keep the CDN link so the
-  // build survives a network blip. Still say so LOUDLY: two cross-origin
-  // connections, Google's short-cached CSS and visitors' IPs sent to Google
-  // are a perf + privacy change the developer must be able to see.
+  // Explicit opt-in (`onFetchError: 'fallback'` or PYREON_FONT_FETCH_ERROR):
+  // keep the CDN link so the build survives a network blip. Still say so
+  // LOUDLY: two cross-origin connections, Google's short-cached CSS and
+  // visitors' IPs sent to Google are a perf + privacy change the developer
+  // must be able to see.
   // oxlint-disable-next-line no-console
   console.warn(
     `[Pyreon] fontPlugin: self-hosting Google Fonts FAILED after ${FONT_FETCH_ATTEMPTS} attempts — falling back to the fonts.googleapis.com CDN <link> (onFetchError: 'fallback').\n` +
       '  The built site will make cross-origin font requests (slower first paint, IP shared with Google).\n' +
       `  Cause: ${reason}\n` +
-      '  Fix: check network access from the build machine (node_modules/.cache/zero-fonts caches prior downloads),\n' +
-      '  vendor the fonts with `font: { local: [...] }`, or remove `onFetchError` to fail the build instead.',
+      '  Fix: check network access from the build machine (set PYREON_FONT_CACHE_DIR to a cached directory to reuse downloads),\n' +
+      '  vendor the fonts as `local` fonts, or remove the fallback opt-in to fail the build instead.',
   )
 }
 
@@ -796,6 +850,11 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
   let selfHostedCSS = ''
   let selfHostedFontFiles: Array<{ name: string; content: Buffer }> = []
   let autoFallbacks: AutoFallback[] = []
+  // Set ONLY when self-hosting failed and the app opted in to the CDN
+  // (`onFetchError: 'fallback'`). Together with `selfHost: false` and dev, the
+  // only states in which Google URLs may reach the HTML (#4993).
+  let usedCdnFallback = false
+  let onFetchError: 'fallback' | 'error' = 'error'
 
   return {
     name: 'pyreon-zero-fonts',
@@ -804,6 +863,8 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
       isBuild = resolvedConfig.command === 'build'
       root = resolvedConfig.root
       base = resolvedConfig.base
+      // Explicit config > PYREON_FONT_FETCH_ERROR (CI / air-gapped builders) > 'error'.
+      onFetchError = config.onFetchError ?? fetchErrorFromEnv() ?? 'error'
     },
 
     async buildStart() {
@@ -828,7 +889,8 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
           // An HTTP error can arrive before an unfinished error body. Abort
           // that body too, before clearing the deadline and using the CDN.
           controller.abort(cause)
-          onSelfHostFailure(cause, config.onFetchError ?? 'error')
+          onSelfHostFailure(cause, onFetchError)
+          usedCdnFallback = true
         } finally {
           clearTimeout(deadline)
         }
@@ -872,6 +934,7 @@ export function fontPlugin(config: FontConfig = {}): Plugin {
 
       collectGoogleFontTags(tags, {
         isBuild,
+        cdnAllowed: !isBuild || !shouldSelfHost || usedCdnFallback,
         selfHostedCSS,
         shouldPreload,
         googleFamilies,
@@ -893,6 +956,7 @@ function collectGoogleFontTags(
   tags: string[],
   opts: {
     isBuild: boolean
+    cdnAllowed: boolean
     selfHostedCSS: string
     shouldPreload: boolean
     googleFamilies: ResolvedFont[]
@@ -916,6 +980,14 @@ function collectGoogleFontTags(
       }
     }
   } else if (opts.googleFamilies.length > 0) {
+    // Google URLs only by choice (dev, `selfHost: false`, the explicit
+    // fallback), never because self-hosting produced nothing.
+    if (!opts.cdnAllowed) {
+      throw new Error(
+        '[Pyreon] fontPlugin: Google Fonts were not self-hosted and no CDN fallback was chosen; refusing to link fonts.googleapis.com. ' +
+          'This is a bug in fontPlugin (the download step did not run or did not report a failure): please report it.',
+      )
+    }
     const cssUrl = googleFontsUrl(opts.googleFamilies, opts.display)
     tags.push(`<link rel="preconnect" href="https://fonts.googleapis.com">`)
     tags.push(`<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>`)
