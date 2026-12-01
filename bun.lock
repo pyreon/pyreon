@@ -2720,6 +2720,7 @@
         "@pyreon/ansi": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/http": "workspace:*",
+        "@pyreon/lint": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/query": "workspace:*",
