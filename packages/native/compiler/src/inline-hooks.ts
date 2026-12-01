@@ -154,9 +154,10 @@ function inlineOnce(
   const additions = new Map<string, string>()
   const externalTypes = new Set<string>()
   // Types imported from a sibling module travel too: natively there is no other file to resolve them from.
-  const importedTypes = collectImportedTypes(program, filename, readTypeModule, callerTop, additions, warnings, externalTypes)
+  const copy: TypeCopy = { readModule: readTypeModule, callerTop, additions, externalTypes, warnings, modules: new Map() }
+  const importedTypes = collectImportedTypes(program, filename, copy)
   // A render callback handed to a sibling's component is typed from that component's declaration.
-  const annotations = annotateImportedRenderProps(program, source, filename, readTypeModule, callerTop, additions, externalTypes, warnings)
+  const annotations = annotateImportedRenderProps(program, source, filename, copy)
   if (hooks.size === 0 && unresolved.size === 0 && importedTypes.size === 0 && annotations.length === 0) {
     return warnings.length > 0 ? { code: source, warnings } : null
   }
@@ -686,18 +687,10 @@ function moduleTopBindings(program: Node, source: string, path = ''): Map<string
  * then spent. Natively there is no other file to resolve a type from, so without this a struct the file uses simply
  * does not exist. An aliased type import is left alone, and a different same-named declaration here is refused.
  */
-function collectImportedTypes(
-  program: Node,
-  filename: string,
-  readModule: (p: string) => string | undefined,
-  callerTop: Map<string, TopBinding>,
-  additions: Map<string, string>,
-  warnings: string[],
-  externalTypes: Set<string>,
-): Set<string> {
+function collectImportedTypes(program: Node, filename: string, copy: TypeCopy): Set<string> {
+  const { readModule, callerTop, additions, externalTypes, warnings, modules } = copy
   const spent = new Set<string>()
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
-  const modules = new Map<string, ModuleTypes | null>()
   let callerExists: boolean | undefined
   for (const imp of program.body as Node[]) {
     if (imp.type !== 'ImportDeclaration' || !isRelative(imp.source.value)) continue
@@ -800,18 +793,9 @@ function copyTypes(
  * b.score })` over a `Double` field, which does not compile — while the same component in the same file was typed.
  * A parameter the author annotated, a generic component and a callback the component does not declare are left alone.
  */
-function annotateImportedRenderProps(
-  program: Node,
-  source: string,
-  filename: string,
-  readModule: (p: string) => string | undefined,
-  callerTop: Map<string, TopBinding>,
-  additions: Map<string, string>,
-  externalTypes: Set<string>,
-  warnings: string[],
-): Edit[] {
+function annotateImportedRenderProps(program: Node, source: string, filename: string, copy: TypeCopy): Edit[] {
+  const { readModule, callerTop, additions, externalTypes, warnings, modules } = copy
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
-  const modules = new Map<string, ModuleTypes | null>()
   // local tag name → slot name → parameter type texts, and the module that declares them
   const signatures = new Map<string, { slots: Map<string, (string | undefined)[]>; home: ModuleTypes }>()
   let callerExists: boolean | undefined
@@ -852,27 +836,27 @@ function annotateImportedRenderProps(
       edits.push({ start: param.start, end: param.end, text: parenthesized ? text : `(${text})` })
     })
   }
+  // Each callback a sibling component's element is handed: its function children, and each callback attribute.
+  const annotateElement = (n: Node): void => {
+    const tag = n.openingElement.name.name as string
+    const sig = signatures.get(tag)
+    if (!sig) return
+    const children = sig.slots.get('children')
+    for (const c of children ? (n.children as Node[]) : []) {
+      if (c.type === 'JSXExpressionContainer') annotate(c.expression, children!, tag)
+    }
+    for (const a of n.openingElement.attributes as Node[]) {
+      const slot = a.type === 'JSXAttribute' && a.value?.type === 'JSXExpressionContainer' ? sig.slots.get(a.name?.name as string) : undefined
+      if (slot) annotate(a.value.expression, slot, tag)
+    }
+  }
   const visit = (n: Node): void => {
     if (!n || typeof n !== 'object') return
     if (Array.isArray(n)) {
       for (const c of n) visit(c)
       return
     }
-    if (n.type === 'JSXElement' && n.openingElement?.name?.type === 'JSXIdentifier') {
-      const tag = n.openingElement.name.name as string
-      const sig = signatures.get(tag)
-      if (sig) {
-        const children = sig.slots.get('children')
-        if (children) {
-          for (const c of n.children as Node[]) if (c.type === 'JSXExpressionContainer') annotate(c.expression, children, tag)
-        }
-        for (const a of n.openingElement.attributes as Node[]) {
-          if (a.type !== 'JSXAttribute' || a.value?.type !== 'JSXExpressionContainer') continue
-          const slot = sig.slots.get(a.name?.name as string)
-          if (slot) annotate(a.value.expression, slot, tag)
-        }
-      }
-    }
+    if (n.type === 'JSXElement' && n.openingElement?.name?.type === 'JSXIdentifier') annotateElement(n)
     for (const [k, v] of Object.entries(n)) if (k !== 'parent') visit(v)
   }
   visit(program)
@@ -888,43 +872,70 @@ function annotateImportedRenderProps(
 function componentRenderSlots(path: string, source: string, exportName: string): Map<string, (string | undefined)[]> | undefined {
   const parsed = parseSync(path, source, { sourceType: 'module', lang: 'tsx' })
   if (parsed.errors.length > 0) return undefined
-  const body = (parsed.program as Node).body as Node[]
-  let fn: Node | undefined
-  for (const stmt of body) {
-    const d = stmt.type === 'ExportNamedDeclaration' && stmt.declaration ? stmt.declaration : stmt
-    if (d.type === 'FunctionDeclaration' && d.id?.name === exportName) fn = d
-    if (d.type === 'VariableDeclaration') {
-      for (const v of d.declarations as Node[]) {
-        if (v.id?.name === exportName && (v.init?.type === 'ArrowFunctionExpression' || v.init?.type === 'FunctionExpression')) fn = v.init
-      }
-    }
-  }
+  const body = ((parsed.program as Node).body as Node[]).map(unwrapExport)
+  const fn = componentFunction(body, exportName)
   if (!fn || fn.typeParameters) return undefined
-  let t = fn.params?.[0]?.typeAnnotation?.typeAnnotation as Node
-  if (t?.type === 'TSTypeReference' && t.typeName?.type === 'Identifier') {
-    const alias = body
-      .map((st: Node) => (st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st))
-      .find((d: Node) => (d.type === 'TSTypeAliasDeclaration' || d.type === 'TSInterfaceDeclaration') && d.id?.name === t.typeName.name)
-    if (!alias || alias.typeParameters) return undefined
-    t = alias.type === 'TSInterfaceDeclaration' ? { members: alias.body.body } : alias.typeAnnotation
-  }
-  const members = (t?.members ?? []) as Node[]
+  const members = propsMembers(fn.params?.[0]?.typeAnnotation?.typeAnnotation as Node, body)
+  if (members === undefined) return undefined
   const out = new Map<string, (string | undefined)[]>()
   for (const m of members) {
-    if (m.type !== 'TSPropertySignature' || m.key?.type !== 'Identifier') continue
-    let ft = m.typeAnnotation?.typeAnnotation as Node
-    if (ft?.type === 'TSUnionType') ft = (ft.types as Node[]).find((x) => x.type === 'TSFunctionType')
-    if (ft?.type !== 'TSFunctionType') continue
-    out.set(
-      m.key.name as string,
-      (ft.params as Node[]).map((p) => {
-        const a = p.typeAnnotation?.typeAnnotation as Node
-        return a ? source.slice(a.start, a.end) : undefined
-      }),
-    )
+    const params = callbackParams(m)
+    if (params === undefined) continue
+    out.set(m.key.name as string, params.map((p) => typeText(p.typeAnnotation?.typeAnnotation as Node, source)))
   }
 
   return out
+}
+
+/** A top-level statement's declaration (`export function X` → `function X`). */
+function unwrapExport(stmt: Node): Node {
+  return stmt.type === 'ExportNamedDeclaration' && stmt.declaration ? stmt.declaration : stmt
+}
+
+/** The function a module declares under `name` (`function X() {}` or `const X = () => …`). */
+function componentFunction(body: readonly Node[], name: string): Node | undefined {
+  for (const d of body) {
+    if (d.type === 'FunctionDeclaration' && d.id?.name === name) return d
+    if (d.type !== 'VariableDeclaration') continue
+    const v = (d.declarations as Node[]).find((x) => x.id?.name === name)
+    if (v?.init?.type === 'ArrowFunctionExpression' || v?.init?.type === 'FunctionExpression') return v.init
+  }
+
+  return undefined
+}
+
+/** The members of a props type: inline, or a non-generic type alias / interface of the same module. */
+function propsMembers(t: Node, body: readonly Node[]): Node[] | undefined {
+  if (t?.type !== 'TSTypeReference' || t.typeName?.type !== 'Identifier') return (t?.members ?? []) as Node[]
+  const alias = body.find(
+    (d) => (d.type === 'TSTypeAliasDeclaration' || d.type === 'TSInterfaceDeclaration') && d.id?.name === t.typeName.name,
+  )
+  if (!alias || alias.typeParameters) return undefined
+
+  return (alias.type === 'TSInterfaceDeclaration' ? alias.body.body : (alias.typeAnnotation?.members ?? [])) as Node[]
+}
+
+/** The parameters of a callback prop (`render: (row: Row) => VNodeChild`, optional or `| undefined` too). */
+function callbackParams(m: Node): Node[] | undefined {
+  if (m.type !== 'TSPropertySignature' || m.key?.type !== 'Identifier') return undefined
+  let ft = m.typeAnnotation?.typeAnnotation as Node
+  if (ft?.type === 'TSUnionType') ft = (ft.types as Node[]).find((x) => x.type === 'TSFunctionType')
+
+  return ft?.type === 'TSFunctionType' ? (ft.params as Node[]) : undefined
+}
+
+function typeText(t: Node | undefined, source: string): string | undefined {
+  return t ? source.slice(t.start, t.end) : undefined
+}
+
+/** What copying sibling types into a calling file reads and writes (one pass of `inlineOnce`). */
+interface TypeCopy {
+  readonly readModule: (p: string) => string | undefined
+  readonly callerTop: Map<string, TopBinding>
+  readonly additions: Map<string, string>
+  readonly externalTypes: Set<string>
+  readonly warnings: string[]
+  readonly modules: Map<string, ModuleTypes | null>
 }
 
 /** A parsed module's top-level bindings, for type lookup. */
@@ -973,29 +984,36 @@ function findExportedType(
   if (mod === undefined) return undefined
   const own = mod.top.get(name)
   if (own?.kind === 'type') return mod
-  const program = mod.program
-  const follow = (spec: string, local: string): ModuleTypes | undefined => {
+  const follow = (spec: string): ModuleTypes | undefined => {
     if (!isRelative(spec)) return undefined
     const next = resolveModule(path, spec, readModule)
-    return next ? findExportedType(next.path, local, readModule, modules, seen) : undefined
+    return next ? findExportedType(next.path, name, readModule, modules, seen) : undefined
   }
+  const named = namedReExport(mod.program, name, own)
+  if (named !== undefined) return named === null ? undefined : follow(named)
+  for (const stmt of mod.program.body as Node[]) {
+    if (stmt.type !== 'ExportAllDeclaration' || stmt.exported) continue
+    const found = follow(stmt.source.value as string)
+    if (found) return found
+  }
+
+  return undefined
+}
+
+/**
+ * Where a named export of `name` leads: the specifier of `export { X } from './x'`, or of the import a bare
+ * `export { X }` re-exports; `null` when `name` is exported some other way (aliased: natively one name per type, or
+ * a local value); `undefined` when no named export mentions it.
+ */
+function namedReExport(program: Node, name: string, own: TopBinding | undefined): string | null | undefined {
   for (const stmt of program.body as Node[]) {
     if (stmt.type !== 'ExportNamedDeclaration' || stmt.declaration) continue
-    for (const sp of (stmt.specifiers as Node[] | undefined) ?? []) {
-      if ((sp.exported.name ?? sp.exported.value) !== name) continue
-      const local = (sp.local.name ?? sp.local.value) as string
-      if (local !== name) return undefined // an aliased re-export: one name per type natively
-      if (stmt.source) return follow(stmt.source.value as string, name)
-      // `import type { X } from './x'; export type { X }`
-      if (own?.kind === 'import' && own.imported === name) return follow(own.spec, name)
-
-      return undefined
-    }
-  }
-  for (const stmt of program.body as Node[]) {
-    if (stmt.type !== 'ExportAllDeclaration' || stmt.exported) continue
-    const found = follow(stmt.source.value as string, name)
-    if (found) return found
+    const sp = ((stmt.specifiers as Node[] | undefined) ?? []).find((x) => (x.exported.name ?? x.exported.value) === name)
+    if (sp === undefined) continue
+    if ((sp.local.name ?? sp.local.value) !== name) return null
+    if (stmt.source) return stmt.source.value as string
+    // `import type { X } from './x'; export type { X }`
+    return own?.kind === 'import' && own.imported === name ? own.spec : null
   }
 
   return undefined
