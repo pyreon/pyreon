@@ -1,11 +1,16 @@
 /**
  * Build-time loader for public (`ZERO_PUBLIC_*`) environment variables.
  *
- * Server-only (imports Vite's `loadEnv`). Kept in its own tiny module — NOT in
+ * Server-only (uses Vite's `loadEnv`). Kept in its own tiny module — NOT in
  * `vite-plugin.ts` — so it can be unit-tested without dragging the whole plugin
  * graph (router / sized-map / sub-plugins) into the test.
+ *
+ * Vite is imported LAZILY, inside the function. `vite` is a peer that apps
+ * keep in devDependencies, and this module is reachable from
+ * `@pyreon/zero/server`, which a deployed SSR server loads after a
+ * `--production` install: a static import made the server fail at boot with
+ * `Cannot find package 'vite'` (#4926, locked by `no-static-vite-import.test.ts`).
  */
-import { loadEnv } from 'vite'
 import { PUBLIC_ENV_PREFIX, type SchemaEntry, validateEnv } from './env'
 
 /**
@@ -15,7 +20,11 @@ import { PUBLIC_ENV_PREFIX, type SchemaEntry, validateEnv } from './env'
  * isomorphically. ONLY prefixed vars are included — a secret (no prefix) can
  * never reach the client bundle.
  */
-export function loadPublicEnvVars(mode: string, root: string): Record<string, string> {
+export async function loadPublicEnvVars(
+  mode: string,
+  root: string,
+): Promise<Record<string, string>> {
+  const { loadEnv } = await import('vite')
   const raw = loadEnv(mode, root, PUBLIC_ENV_PREFIX)
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {

@@ -20,7 +20,7 @@ describe('loadPublicEnvVars — the ZERO_PUBLIC_ security boundary', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('reads ZERO_PUBLIC_* from .env, strips the prefix, EXCLUDES secrets', () => {
+  it('reads ZERO_PUBLIC_* from .env, strips the prefix, EXCLUDES secrets', async () => {
     writeFileSync(
       join(dir, '.env'),
       [
@@ -31,7 +31,7 @@ describe('loadPublicEnvVars — the ZERO_PUBLIC_ security boundary', () => {
       ].join('\n'),
     )
 
-    const vars = loadPublicEnvVars('production', dir)
+    const vars = await loadPublicEnvVars('production', dir)
 
     expect(vars).toEqual({
       API_URL: 'https://api.example.com',
@@ -45,15 +45,15 @@ describe('loadPublicEnvVars — the ZERO_PUBLIC_ security boundary', () => {
     expect(serialized).not.toContain('sk_live')
   })
 
-  it('layers .env.<mode> over .env (Vite cascade)', () => {
+  it('layers .env.<mode> over .env (Vite cascade)', async () => {
     writeFileSync(join(dir, '.env'), 'ZERO_PUBLIC_API_URL=https://default')
     writeFileSync(join(dir, '.env.production'), 'ZERO_PUBLIC_API_URL=https://prod')
-    expect(loadPublicEnvVars('production', dir).API_URL).toBe('https://prod')
+    expect((await loadPublicEnvVars('production', dir)).API_URL).toBe('https://prod')
   })
 
-  it('returns an empty object when no public vars are set', () => {
+  it('returns an empty object when no public vars are set', async () => {
     writeFileSync(join(dir, '.env'), 'DATABASE_URL=postgres://secret')
-    expect(loadPublicEnvVars('production', dir)).toEqual({})
+    expect((await loadPublicEnvVars('production', dir))).toEqual({})
   })
 })
 

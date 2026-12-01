@@ -9,8 +9,10 @@ Wraps Vite with framework-aware defaults: the dev command prints the route table
 ## Install
 
 ```bash
-bun add -D @pyreon/zero-cli
+bun add -D @pyreon/zero-cli vite
 ```
+
+`vite` (`^8.3.8`) is a required peer dependency: `zero dev` / `build` / `preview` run your app's Vite.
 
 Most apps don't install this directly — `bun create @pyreon/zero my-app` adds it as a dev dep for you.
 

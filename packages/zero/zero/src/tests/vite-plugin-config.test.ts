@@ -34,14 +34,14 @@ describe('zero vite-plugin config', () => {
   it('config() returns resolve.conditions with bun', async () => {
     const { zeroPlugin } = await vitePluginModulePromise
     const plugin = getMainPlugin(zeroPlugin())
-    const config = plugin.config({ root: process.cwd() })
+    const config = await plugin.config({ root: process.cwd() })
     expect(config.resolve.conditions).toContain('bun')
   })
 
   it('config() returns optimizeDeps.exclude array', async () => {
     const { zeroPlugin } = await vitePluginModulePromise
     const plugin = getMainPlugin(zeroPlugin())
-    const config = plugin.config({ root: process.cwd() })
+    const config = await plugin.config({ root: process.cwd() })
     expect(Array.isArray(config.optimizeDeps.exclude)).toBe(true)
   })
 
@@ -49,14 +49,14 @@ describe('zero vite-plugin config', () => {
     const { zeroPlugin } = await vitePluginModulePromise
     const plugin = getMainPlugin(zeroPlugin())
     // Nonexistent root — no @pyreon packages found
-    const config = plugin.config({ root: '/tmp/nonexistent-project' })
+    const config = await plugin.config({ root: '/tmp/nonexistent-project' })
     expect(config.optimizeDeps.exclude).toEqual([])
   })
 
   it('config() includes define for __ZERO_MODE__ and __ZERO_BASE__', async () => {
     const { zeroPlugin } = await vitePluginModulePromise
     const plugin = getMainPlugin(zeroPlugin())
-    const config = plugin.config({ root: process.cwd() })
+    const config = await plugin.config({ root: process.cwd() })
     expect(config.define.__ZERO_MODE__).toBeDefined()
     expect(config.define.__ZERO_BASE__).toBeDefined()
   })
@@ -81,7 +81,7 @@ describe('zero vite-plugin config', () => {
       process.argv = ['/usr/bin/bun', 'vite']
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin())
-      const config = plugin.config({ root: process.cwd() })
+      const config = await plugin.config({ root: process.cwd() })
       expect(config.server.port).toBe(3000)
     })
 
@@ -89,7 +89,7 @@ describe('zero vite-plugin config', () => {
       process.argv = ['/usr/bin/bun', 'vite']
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin({ port: 4242 }))
-      const config = plugin.config({ root: process.cwd() })
+      const config = await plugin.config({ root: process.cwd() })
       expect(config.server.port).toBe(4242)
     })
 
@@ -97,7 +97,7 @@ describe('zero vite-plugin config', () => {
       process.argv = ['/usr/bin/bun', 'vite', '--port', '5173']
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin())
-      const config = plugin.config({ root: process.cwd() })
+      const config = await plugin.config({ root: process.cwd() })
       expect(config.server).toBeUndefined()
     })
 
@@ -105,7 +105,7 @@ describe('zero vite-plugin config', () => {
       process.argv = ['/usr/bin/bun', 'vite', '--port=5173']
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin())
-      const config = plugin.config({ root: process.cwd() })
+      const config = await plugin.config({ root: process.cwd() })
       expect(config.server).toBeUndefined()
     })
 
@@ -113,7 +113,7 @@ describe('zero vite-plugin config', () => {
       process.argv = ['/usr/bin/bun', 'vite', '-p', '5173']
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin())
-      const config = plugin.config({ root: process.cwd() })
+      const config = await plugin.config({ root: process.cwd() })
       expect(config.server).toBeUndefined()
     })
 
@@ -125,7 +125,7 @@ describe('zero vite-plugin config', () => {
       process.argv = ['/usr/bin/bun', 'vite', '--port', '5173']
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin({ port: 4242 }))
-      const config = plugin.config({ root: process.cwd() })
+      const config = await plugin.config({ root: process.cwd() })
       expect(config.server.port).toBe(4242)
     })
   })
@@ -173,21 +173,21 @@ describe('zero vite-plugin config', () => {
     it('returns NO base when zero({ base }) is unset (Vite default / CLI / vite.config stand)', async () => {
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin())
-      const config = plugin.config({ root: process.cwd(), base: '/from-vite/' })
+      const config = await plugin.config({ root: process.cwd(), base: '/from-vite/' })
       expect(config.base).toBeUndefined()
     })
 
     it('honours zero({ base: "/sub/" })', async () => {
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin({ base: '/sub/' }))
-      const config = plugin.config({ root: process.cwd() })
+      const config = await plugin.config({ root: process.cwd() })
       expect(config.base).toBe('/sub/')
     })
 
     it('an explicit zero({ base }) wins over a Vite-level base', async () => {
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin({ base: '/zero/' }))
-      const config = plugin.config({ root: process.cwd(), base: '/cli/' })
+      const config = await plugin.config({ root: process.cwd(), base: '/cli/' })
       expect(config.base).toBe('/zero/')
     })
   })
@@ -217,7 +217,7 @@ describe('zero vite-plugin config', () => {
       // CLI base, so the server routed `/sub/about` as an unknown page.
       const { zeroPlugin } = await vitePluginModulePromise
       const plugin = getMainPlugin(zeroPlugin({ mode: 'ssr' }))
-      const config = plugin.config({ root: process.cwd() }, { command: 'build', mode: 'production' })
+      const config = await plugin.config({ root: process.cwd() }, { command: 'build', mode: 'production' })
       const resolved = {
         root: process.cwd(),
         base: '/sub/',
@@ -305,7 +305,7 @@ describe('zero vite-plugin — server config define', () => {
     const { zeroPlugin } = await vitePluginModulePromise
     const plugins = zeroPlugin({ mode: 'isr', base: '/app/', isr: { revalidate: 30 } })
     const plugin = getMainPlugin(plugins)
-    const config = plugin.config({ root: process.cwd() }, { command: 'build', mode: 'production' })
+    const config = await plugin.config({ root: process.cwd() }, { command: 'build', mode: 'production' })
     const injected = JSON.parse(config.define.__ZERO_SERVER_CONFIG__)
     expect(injected).toMatchObject({ mode: 'isr', base: '/app/', isr: { revalidate: 30 } })
   })
