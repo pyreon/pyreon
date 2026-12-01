@@ -56,8 +56,9 @@ function valueSpecifiers(file: string, code: string): string[] {
   const out: string[] = []
   for (const imp of module.staticImports) {
     // `import 'x'` (no entries) is a value import; so is any non-type binding.
-    if (imp.entries.length === 0 || imp.entries.some((e) => !e.isType))
+    if (imp.entries.length === 0 || imp.entries.some((e) => !e.isType)) {
       out.push(imp.moduleRequest.value)
+    }
   }
   for (const exp of module.staticExports) {
     for (const e of exp.entries) {
