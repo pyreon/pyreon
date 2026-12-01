@@ -36,6 +36,16 @@ const PYREON_VERSION = PYREON_DEP_RANGE
 export const OXLINT_RANGE = '^1.93.0'
 export const OXFMT_RANGE = '^0.78.0'
 
+/**
+ * The `vite` range a scaffold installs. `@pyreon/zero`, `@pyreon/zero-cli` and
+ * `@pyreon/zero-content` declare `vite` as a PEER, so the app's Vite is the
+ * only one: a second copy under `node_modules/@pyreon/zero/node_modules/vite`
+ * broke `zero build` (#4926). This floor must satisfy each of those peer
+ * ranges, or a fresh install can resolve a Vite the framework does not accept
+ * (locked by `vite-range.test.ts`).
+ */
+export const VITE_RANGE = '^8.3.8'
+
 function pyreonVersion(_pkg: string): string {
   return PYREON_VERSION
 }
@@ -165,7 +175,7 @@ export function generatePackageJson(
     '@pyreon/vite-plugin': pyreonVersion('@pyreon/vite-plugin'),
     '@pyreon/zero-cli': pyreonVersion('@pyreon/zero-cli'),
     typescript: '^6.0.3',
-    vite: '^8.3.7',
+    vite: VITE_RANGE,
   }
   if (config.aiTools.includes('mcp')) {
     devDeps['@pyreon/mcp'] = pyreonVersion('@pyreon/mcp')

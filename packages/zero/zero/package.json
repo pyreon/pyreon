@@ -249,7 +249,8 @@
     "@pyreon/core": "workspace:^",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/runtime-dom": "workspace:^",
-    "sharp": "^0.33.0 || ^0.34.0 || ^0.35.0"
+    "sharp": "^0.33.0 || ^0.34.0 || ^0.35.0",
+    "vite": "^8.3.8"
   },
   "peerDependenciesMeta": {
     "sharp": {
@@ -268,8 +269,7 @@
     "@pyreon/sized-map": "workspace:*",
     "@pyreon/vite-plugin": "workspace:^",
     "@standard-schema/spec": "^1.1.0",
-    "oxc-parser": "^0.159.0",
-    "vite": "^8.3.8"
+    "oxc-parser": "^0.159.0"
   },
   "devDependencies": {
     "@pyreon/ansi": "workspace:*",
@@ -279,7 +279,8 @@
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
     "sharp": "^0.35.5",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8"
   },
   "engines": {
     "node": ">=22"

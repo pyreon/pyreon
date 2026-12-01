@@ -344,7 +344,12 @@ function expandFileRefs(type: IrType, models: ReadonlyMap<string, IrType>, expan
  * The error type a hook built on `op` reports: `EndpointError<typeof op>` --
  * the endpoint's validated, status-discriminated rejection -- when the spec
  * declares typed error bodies, and plain `Error` when it declares none.
+ *
+ * `ref` is the identifier the emitting module uses for the endpoint. It is
+ * `op.id` unless that module imports the endpoint under an alias (a queries
+ * module that declares a local `process` imports `process as process$ep`), and
+ * the type must name the endpoint, never the local it would shadow.
  */
-export function errorTypeOf(op: IrOperation): string {
-  return (op.errors?.length ?? 0) > 0 ? `EndpointError<typeof ${op.id}>` : 'Error'
+export function errorTypeOf(op: IrOperation, ref: string = op.id): string {
+  return (op.errors?.length ?? 0) > 0 ? `EndpointError<typeof ${ref}>` : 'Error'
 }
