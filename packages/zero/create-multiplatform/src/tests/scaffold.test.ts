@@ -355,6 +355,8 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(act).not.toContain('import android.app.Activity')
     // The runtime's BiometricPrompt gate compiles into every app that wires @pyreon/hooks.
     expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.biometric:biometric:1.1.0")')
+    // <WebView>'s document-start bridge (PyreonWebView.kt imports androidx.webkit, always wired).
+    expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.webkit:webkit:1.18.0")')
     // A USE-gated capability (useBackgroundTasks → WorkManager) is NOT a fixed dependency: an app that never uses it
     // gets no androidx.work, no WorkManager initializer and no Room keep rule. The artifacts and R8 rules arrive from
     // the files `pyreon-native wire` writes for the capabilities the source uses.

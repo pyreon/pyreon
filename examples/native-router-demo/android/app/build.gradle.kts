@@ -146,6 +146,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")
+    // <WebView> — PyreonWebView.kt (hooks srcDir above) defines the page bridge at
+    // document start through androidx.webkit (WebViewCompat.addDocumentStartJavaScript).
+    implementation("androidx.webkit:webkit:1.18.0")
     // useBackgroundTasks (src/BackgroundPage.tsx) — its WorkManager edge is a USE-gated source dir
     // (hooks' pyreon.native.kotlinOptIn, srcDir above): an app wires it, this artifact and its R8 rules
     // only when it uses the hook. `pyreon-native wire` does that for a scaffolded app; this example

@@ -36,6 +36,36 @@
 // can drive native signals. The payload is a plain string. Same unified
 // `window.pyreonPostMessage(...)` API on web + iOS.
 //
+// ## When the bridge exists (document start, `pyreonready`)
+//
+// The bridge must exist before the page's first script, as on iOS (a
+// `WKUserScript` at document start): a page that checks for it while it starts
+// must find it (#4958). `evaluateJavascript` from a page-lifecycle callback gives
+// no ordering against the new document's scripts, so before every load it
+// starts the host registers the page-side scripts with
+// `WebViewCompat.addDocumentStartJavaScript` (androidx.webkit), when
+// `WebViewFeature.DOCUMENT_START_SCRIPT` is supported, for the origin the load
+// is expected to land on (`pyreonWebViewExpectedOrigin`); a server redirect to
+// another origin registers them again for that origin's later documents. All of
+// them run through `pyreonWebViewDocumentStartScript`, which keeps them to the
+// main frame of that origin (see "Origin scope").
+//
+// The same scripts are still evaluated from `onPageStarted` / `onPageFinished`
+// (a no-op where document start already defined them). That is the whole
+// mechanism on a WebView without the feature, and for the first document after
+// a cross-origin redirect: there the bridge appears after the page started, and
+// it dispatches a `pyreonready` window event when it does. The readiness
+// contract, identical on every target: use `window.pyreonPostMessage` if it is a
+// function, otherwise wait for `pyreonready` (`connectWebHost` does this and
+// queues what is emitted meanwhile).
+//
+// A document-start bridge can post before `onPageStarted` pinned the origin of
+// the host's load; such messages are held (at most
+// `PYREON_WEBVIEW_HELD_MESSAGES_MAX`) and delivered once the page has started,
+// on the same origin check (`pyreonWebViewMessageRoute`). Each message carries
+// the id of the host load whose bridge sent it, so a message from the page
+// being replaced is not mistaken for one from the new page.
+//
 // ## DOM storage (`domStorage`)
 //
 // `WebSettings.domStorageEnabled` is `false` by default on Android, which
@@ -103,12 +133,15 @@
 //   applied to every http(s) main-frame request in `shouldInterceptRequest` (an
 //   off-origin one gets an empty 204 and the page stays).
 //   Sub-frames navigate freely but never get the bridge or the data.
-// - `addJavascriptInterface` exposes `__pyreonNative` to EVERY frame and there
-//   is no per-frame filter without androidx.webkit, so the shim — evaluated in
-//   the main frame only, and only on the allowed origin — closes over a
-//   per-view random token that every message must carry; a cross-origin
-//   sub-frame cannot read it. Each message is also dropped unless the main
-//   frame still shows the allowed origin.
+// - `addJavascriptInterface` exposes `__pyreonNative` to EVERY frame and has
+//   no per-frame filter, so the shim — run in the main frame only, and only on
+//   the allowed origin — closes over a per-view random token that every message
+//   must carry; a cross-origin sub-frame cannot read it. Each message is also
+//   dropped unless the main frame still shows the allowed origin. A
+//   document-start script is injected into every frame its origin rules match
+//   (`*` for `file://`, which no rule can name), so the scripts carry their own
+//   guard (`pyreonWebViewDocumentStartScript`: top frame, expected origin) and
+//   reach exactly the frames the evaluated shim reached.
 // - `data` is pushed, and a host-group relay evaluated, only while the main
 //   frame shows the allowed origin.
 // - No file access beyond `file:///android_asset/` (`allowFileAccess`,
@@ -187,6 +220,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.lang.ref.WeakReference
 import org.json.JSONObject
 
@@ -284,7 +320,12 @@ fun PyreonWebView(
             onRelease = { view ->
                 PyreonWebViewGroups.leave(state)
                 // After a renderer loss the replacement may already be in `state`.
-                if (state.webView?.get() === view) state.webView = null
+                if (state.webView?.get() === view) {
+                    state.webView = null
+                    state.docStart = null
+                    state.docStartOrigin = null
+                    state.heldMessages.clear()
+                }
                 // A pending file chooser / permission / dialog / save must still be answered.
                 chrome.release()
                 // Page downloads still streaming are discarded with the view.
@@ -355,6 +396,10 @@ fun PyreonWebView(
                     // The app's new page starts a new history: Back must not return
                     // to the page the app replaced (see doUpdateVisitedHistory).
                     state.clearHistoryOnCommit = true
+                    // A new host load: its bridge carries a new id, and the page-side
+                    // scripts are registered for its document start BEFORE it begins.
+                    state.newLoad()
+                    pyreonWebViewArmDocumentStart(webView, state, pyreonWebViewExpectedOrigin(html, src))
                     if (!loadPyreonWebView(webView, html, src)) {
                         state.initialLoadPending = false
                         state.clearHistoryOnCommit = false
@@ -431,9 +476,14 @@ private fun pyreonHostClient(state: PyreonWebViewState, chrome: PyreonWebChrome)
             if (state.initialLoadPending) {
                 state.initialLoadPending = false
                 state.allowedOrigin = pyreonWebViewOrigin(url)
+                // A redirect landed elsewhere: this document missed the document-start
+                // scripts (the evaluation below covers it); its origin's later ones get them.
+                if (state.allowedOrigin != state.docStartOrigin) pyreonWebViewArmDocumentStart(view, state, state.allowedOrigin)
+                // What a document-start bridge posted before this point.
+                state.releaseHeldMessages()
             }
-            // Define the unified reverse-bridge API early so page
-            // scripts can call it — only on the allowed origin.
+            // The fallback where document start is unsupported or missed this
+            // document (a no-op where it ran) — only on the allowed origin.
             if (pyreonWebViewMayDeliver(url, state.allowedOrigin)) {
                 view.evaluateJavascript(state.bridgeShim(), null)
                 view.evaluateJavascript(pyreonWebViewDownloadShim(state.bridgeToken), null)
@@ -521,6 +571,10 @@ private fun pyreonHostClient(state: PyreonWebViewState, chrome: PyreonWebChrome)
             state.loaded = false
             state.allowedOrigin = null
             state.initialLoadPending = false
+            // The scripts were registered on the view that is gone.
+            state.docStart = null
+            state.docStartOrigin = null
+            state.heldMessages.clear()
             // The new view starts with no history.
             state.canGoBack.value = false
             state.failedUrl = null
@@ -658,11 +712,89 @@ private class PyreonWebViewState {
         return pyreonWebViewMayDeliver(view.url, allowedOrigin)
     }
 
+    /** The id of the host load in progress or shown; every bridge message carries it. */
+    @Volatile
+    var loadId: String = "0"
+    private var loads = 0
+
+    /** A new host load starts: messages from the page it replaces are no longer its own. */
+    fun newLoad() {
+        loads++
+        loadId = loads.toString()
+        heldMessages.clear()
+        heldOverflowLogged = false
+    }
+
+    /** The registered document-start scripts and the origin they are for (main thread). */
+    var docStart: ScriptHandler? = null
+    var docStartOrigin: String? = null
+
+    /** Messages this load's bridge posted before its page started (main thread; bounded). */
+    val heldMessages = ArrayList<String>()
+    private var heldOverflowLogged = false
+
+    /** The main-thread decision for one message from the page (see [pyreonWebViewMessageRoute]). */
+    fun receive(message: String, load: String?) {
+        when (pyreonWebViewMessageRoute(initialLoadPending, load == loadId, mainFrameAllowed())) {
+            PyreonWebViewMessageRoute.DELIVER -> deliver(message)
+            PyreonWebViewMessageRoute.DROP -> {}
+            PyreonWebViewMessageRoute.HOLD -> {
+                if (heldMessages.size < PYREON_WEBVIEW_HELD_MESSAGES_MAX) {
+                    heldMessages.add(message)
+                } else if (!heldOverflowLogged) {
+                    heldOverflowLogged = true
+                    android.util.Log.w(
+                        "PyreonWebView",
+                        "[Pyreon] <WebView>: the page posted more than $PYREON_WEBVIEW_HELD_MESSAGES_MAX messages before it started loading; later ones were dropped. Post fewer during startup.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** The page started: deliver what was held, on the usual origin check. */
+    fun releaseHeldMessages() {
+        if (heldMessages.isEmpty()) return
+        val held = heldMessages.toList()
+        heldMessages.clear()
+        for (message in held) if (mainFrameAllowed()) deliver(message)
+    }
+
+    private fun deliver(message: String) {
+        // Reserved host-group traffic is consumed and never forwarded.
+        if (!PyreonWebViewGroups.handle(message, this)) onMessage?.invoke(message)
+    }
+
     /** The unified `window.pyreonPostMessage(...)` reverse-bridge API (mirror of
      *  the iOS WKUserScript shim), closing over this view's [bridgeToken]. */
-    fun bridgeShim(): String =
-        "(function(){var n=window.__pyreonNative,t=${JSONObject.quote(bridgeToken)};" +
-            "window.pyreonPostMessage=function(m){n.postMessage(t,String(m));};})();"
+    fun bridgeShim(): String = pyreonWebViewBridgeShim(bridgeToken, loadId)
+}
+
+/**
+ * Register the page-side scripts to run at the start of every main-frame
+ * document of [origin] (see "When the bridge exists"), replacing any registered
+ * for another origin. Nothing happens where androidx.webkit's
+ * `DOCUMENT_START_SCRIPT` is unsupported (the `onPageStarted` evaluation is then
+ * the mechanism) or when [origin] is null. Main thread only.
+ */
+private fun pyreonWebViewArmDocumentStart(view: WebView, state: PyreonWebViewState, origin: String?) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+    // Re-registered per load too: the bridge carries the load's id.
+    state.docStart?.remove()
+    state.docStart = null
+    state.docStartOrigin = null
+    if (origin == null) return
+    val script = pyreonWebViewDocumentStartScript(origin, listOf(state.bridgeShim()))
+    state.docStart = try {
+        WebViewCompat.addDocumentStartJavaScript(view, script, pyreonWebViewDocumentStartRules(origin))
+    } catch (e: IllegalArgumentException) {
+        android.util.Log.w(
+            "PyreonWebView",
+            "[Pyreon] <WebView>: cannot run the bridge at document start for $origin (${e.message}); it is defined when the page starts instead, and announced with the pyreonready event.",
+        )
+        null
+    }
+    if (state.docStart != null) state.docStartOrigin = origin
 }
 
 /**
@@ -781,19 +913,17 @@ private class PyreonJsBridge(private val state: PyreonWebViewState, private val 
         }
     }
 
+    /** `window.pyreonPostMessage(m)`: the token, the id of the host load whose bridge sent it, the message. */
     @JavascriptInterface
-    fun postMessage(token: String?, message: String?) {
+    fun postMessage(token: String?, load: String?, message: String?) {
         if (message == null) return
         // A frame without the main-frame shim's token (any sub-frame, whatever
         // its origin) gets nothing through.
         if (!pyreonWebViewTokenMatches(state.bridgeToken, token)) return
-        mainHandler.post {
-            // ...and only while the main frame shows the allowed origin (read on
-            // the main thread: WebView.getUrl() is main-thread only).
-            if (!state.mainFrameAllowed()) return@post
-            // Reserved host-group traffic is consumed and never forwarded.
-            if (!PyreonWebViewGroups.handle(message, state)) state.onMessage?.invoke(message)
-        }
+        // ...and only while the main frame shows the allowed origin (read on the
+        // main thread: WebView.getUrl() is main-thread only), or held until this
+        // load's page has started.
+        mainHandler.post { state.receive(message, load) }
     }
 }
 

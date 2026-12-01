@@ -6,7 +6,15 @@
 // two ends are pinned to one contract here.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { connectWebHost, parseWebHostGroupMessage, webHostDocument } from '../web-host-bridge'
+import {
+  connectWebHost,
+  parseWebHostGroupMessage,
+  webHostDocument,
+  webViewSrcdoc,
+  WEB_HOST_FRAME_BRIDGE_PROP,
+  WEB_HOST_PENDING_MAX,
+  WEB_HOST_READY_EVENT,
+} from '../web-host-bridge'
 
 type HostWindow = typeof window & {
   __pyreonData?: unknown
@@ -59,8 +67,13 @@ describe('connectWebHost — guest end of the WebView bridge', () => {
     expect(received).toEqual(['bar-3'])
   })
 
-  it('emit() is a safe no-op when the host has not defined pyreonPostMessage yet', () => {
-    expect(() => connectWebHost().emit('x')).not.toThrow()
+  it('emit() before the host defined pyreonPostMessage does not throw, and is kept for it', () => {
+    const host = connectWebHost()
+    expect(() => host.emit('x')).not.toThrow()
+    const received: string[] = []
+    w.pyreonPostMessage = (m) => received.push(m)
+    w.dispatchEvent(new Event('pyreonready'))
+    expect(received).toEqual(['x'])
   })
 })
 
@@ -139,5 +152,121 @@ describe('host groups — the guest half + the reserved protocol', () => {
     offA()
     entry!('two')
     expect(seen).toEqual(['a:one', 'b:one', 'b:two'])
+  })
+})
+
+// #4958: the readiness contract. A host defines window.pyreonPostMessage before
+// the page's first script where it can, and otherwise dispatches `pyreonready`
+// when it does; the guest helper must not lose what it emitted meanwhile.
+describe('readiness contract — pyreonready and the emit queue', () => {
+  const define = (received: string[]): void => {
+    w.pyreonPostMessage = (m) => received.push(m)
+    w.dispatchEvent(new Event(WEB_HOST_READY_EVENT))
+  }
+
+  it('the event name is the one every host dispatches', () => {
+    expect(WEB_HOST_READY_EVENT).toBe('pyreonready')
+  })
+
+  it('emit() before the bridge exists is queued and sent in order on pyreonready', () => {
+    const host = connectWebHost()
+    host.emit('first')
+    host.joinGroup('g')
+    host.emit('second')
+    const received: string[] = []
+    define(received)
+    expect(received).toEqual(['first', '{"__pyreonWebViewGroup":1,"join":"g"}', 'second'])
+    host.emit('third')
+    expect(received).toHaveLength(4)
+    // A later pyreonready (another document) sends nothing twice.
+    w.dispatchEvent(new Event(WEB_HOST_READY_EVENT))
+    expect(received).toHaveLength(4)
+  })
+
+  it('a pyreonready without a bridge (a forged event) keeps the queue', () => {
+    const host = connectWebHost()
+    host.emit('kept')
+    w.dispatchEvent(new Event(WEB_HOST_READY_EVENT))
+    const received: string[] = []
+    define(received)
+    expect(received).toEqual(['kept'])
+  })
+
+  it('onReady runs at once when the bridge exists, else after the queue went out', () => {
+    const received: string[] = []
+    const host = connectWebHost()
+    const order: string[] = []
+    host.onReady(() => {
+      order.push('ready')
+      host.emit('from-ready')
+    })
+    host.emit('queued')
+    define(received)
+    expect(received).toEqual(['queued', 'from-ready'])
+    expect(order).toEqual(['ready'])
+    const now = vi.fn()
+    host.onReady(now)
+    expect(now).toHaveBeenCalledTimes(1)
+  })
+
+  it('onReady unsubscribe drops the callback', () => {
+    const host = connectWebHost()
+    const cb = vi.fn()
+    const off = host.onReady(cb)
+    off()
+    define([])
+    expect(cb).not.toHaveBeenCalled()
+  })
+
+  it('the queue is bounded: the oldest are dropped, with one dev warning', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = connectWebHost()
+    for (let i = 0; i < WEB_HOST_PENDING_MAX + 2; i++) host.emit(String(i))
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]?.[0])).toContain('[Pyreon] connectWebHost')
+    const received: string[] = []
+    define(received)
+    expect(received).toHaveLength(WEB_HOST_PENDING_MAX)
+    expect(received[0]).toBe('2')
+    warn.mockRestore()
+  })
+})
+
+describe('webViewSrcdoc — the web host defines the bridge at document start', () => {
+  it('puts the prelude after the doctype (never before it: quirks mode)', () => {
+    const doc = webViewSrcdoc('<!DOCTYPE html><p>x</p>')
+    expect(doc.startsWith('<!DOCTYPE html><script>')).toBe(true)
+    expect(doc.endsWith('</script><p>x</p>')).toBe(true)
+  })
+
+  it('prepends it to a page without a doctype', () => {
+    expect(webViewSrcdoc('<p>x</p>').startsWith('<script>')).toBe(true)
+    expect(webViewSrcdoc('<p>x</p>').endsWith('</script><p>x</p>')).toBe(true)
+  })
+
+  it("the prelude installs the iframe's bridge function and announces it", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(webViewSrcdoc(''))?.[1] ?? ''
+    const host = vi.fn()
+    // Run it as the frame's first script would: window.frameElement is the host's iframe.
+    const frame = { [WEB_HOST_FRAME_BRIDGE_PROP]: host }
+    const ready = vi.fn()
+    w.addEventListener(WEB_HOST_READY_EVENT, ready)
+    const original = Object.getOwnPropertyDescriptor(window, 'frameElement')
+    Object.defineProperty(window, 'frameElement', { value: frame, configurable: true })
+    try {
+      new Function(script)()
+    } finally {
+      if (original) Object.defineProperty(window, 'frameElement', original)
+      else delete (window as { frameElement?: unknown }).frameElement
+      w.removeEventListener(WEB_HOST_READY_EVENT, ready)
+    }
+    expect(w.pyreonPostMessage).toBe(host)
+    expect(ready).toHaveBeenCalledTimes(1)
+  })
+
+  it('the prelude does nothing without a same-origin host frame', () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(webViewSrcdoc(''))?.[1] ?? ''
+    new Function(script)()
+    expect(w.pyreonPostMessage).toBeUndefined()
   })
 })

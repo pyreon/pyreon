@@ -1528,6 +1528,7 @@ const base = signal(1.0)
 - Expecting native look-and-feel — content renders as a web view, not native widgets
 - Expecting an unsized WebView to fill the screen — it is 150 high on every target (the iframe default); pass \`grow\` as a direct child of the \`<Stack>\` whose remaining space it should take
 - Putting \`grow\` inside a \`<Scroll>\` — there is no free space to fill; native drops it with a warning and the view stays 150 high
+- Looking for \`window.pyreonPostMessage\` once while the page starts and giving up — every host defines it before the page's first script where it can (iOS; Android with androidx.webkit's document-start scripts; web \`html\`), but on a web \`src\` page, an Android WebView without that feature or the first page after a cross-origin redirect it appears later. Use it if it is a function, otherwise wait for the \`pyreonready\` window event (or use \`connectWebHost\`, whose \`emit\` queues until then); never poll
 - Starting a download from script with no user gesture, or from an iframe — both hosts refuse it (logged, no \`onDownload\`); a download must follow a tap or key press in the main frame, one per gesture
 - Expecting \`onDownload\` to fire on web — the browser downloads from the iframe itself; \`onDownload\` / \`saveDownloads\` are native-only
 - Expecting a hosted page to read the location or camera without declaring it — add the permission (AndroidManifest) / usage string (Info.plist); an undeclared one is denied and logged
@@ -1537,13 +1538,14 @@ const base = signal(1.0)
   },
 
   'primitives/connectWebHost': {
-    signature: 'connectWebHost<T>() => { data(): T | undefined; onData(cb: (data: T | undefined) => void): () => void; emit(message: string): void; joinGroup(group: string): void; leaveGroup(): void; relay(message: string): void; onRelay(cb: (message: string) => void): () => void }',
+    signature: 'connectWebHost<T>() => { data(): T | undefined; onData(cb: (data: T | undefined) => void): () => void; emit(message: string): void; onReady(cb: () => void): () => void; joinGroup(group: string): void; leaveGroup(): void; relay(message: string): void; onRelay(cb: (message: string) => void): () => void }',
     example: `const host = connectWebHost<{ rows: number[] }>()
 host.onData((d) => renderChart(root, d?.rows ?? []))
 bar.onclick = () => host.emit(String(bar.dataset.id))`,
     notes: 'The guest-side glue for the `<WebView>` bridge — the reusable OTHER half of the WebView-host pattern. A web-only-rich component (flow diagram, editor) built as a self-contained bundle runs `connectWebHost()` INSIDE the hosted page (an `<iframe srcdoc>` on web, a WKWebView on iOS, an Android WebView) to read host-pushed props (`data()` / `onData(cb)` fires on every `pyreondata` push) and send events back (`emit(msg)` → the host `onMessage`). Same code on every platform, so a webview-hosted panel is truly 1:1. HOST GROUPS: `joinGroup(name)` puts the page in a group; `relay(msg)` reaches every OTHER hosted page of that group (a sibling iframe on web, a sibling WKWebView / Android WebView natively — the host does the fan-out, since separate pages can never see each other) and `onRelay(cb)` receives what siblings relay; this is how separate hosted pages mirror shared state (a viewport, a selection) with each other. Guest-only: every method is an inert no-op off-browser, so importing it can never crash a build. See also: WebView, webHostDocument, Web / NativeIOS / NativeAndroid.',
     mistakes: `- Hand-rolling \`window.__pyreonData\` / \`window.pyreonPostMessage\` in the bundle instead of this helper — the two ends can silently drift and the panel stops updating.
-- Calling it in the HOST component (the one rendering \`<WebView>\`) — it runs in the GUEST bundle inside the WebView, not the host.`,
+- Calling it in the HOST component (the one rendering \`<WebView>\`) — it runs in the GUEST bundle inside the WebView, not the host.
+- Polling for the host before the first \`emit\` — \`emit\` sends at once when the host's bridge exists and otherwise keeps the message (up to 256) and sends it on the host's \`pyreonready\` event; \`onReady(cb)\` runs \`cb\` at that moment, after the queued messages.`,
   },
 
   'primitives/webHostDocument': {

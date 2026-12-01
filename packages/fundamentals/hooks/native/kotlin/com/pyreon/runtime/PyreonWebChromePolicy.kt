@@ -203,6 +203,121 @@ fun pyreonWebViewTokenMatches(expected: String, given: String?): Boolean {
     return diff == 0
 }
 
+// ---- When the bridge exists: document start (#4958) -----------------------------
+//
+// A host-injected page API must exist before ANY page script runs, or a page that
+// checks for it while it starts (the documented use) finds nothing on some loads.
+// `evaluateJavascript` from `onPageStarted` gives no ordering against the new
+// document's scripts, so the host registers the page-side scripts with
+// `WebViewCompat.addDocumentStartJavaScript` (androidx.webkit, behind
+// `WebViewFeature.DOCUMENT_START_SCRIPT`) before each load it starts, as iOS does
+// with a `WKUserScript` at `.atDocumentStart`. Where the feature is missing the
+// same scripts are still evaluated from `onPageStarted` / `onPageFinished`, and
+// the bridge announces itself with a `pyreonready` window event, so a page waits
+// for that event instead of polling (the readiness contract, same on every
+// target).
+//
+// Every page-side script goes through ONE wrapper,
+// [pyreonWebViewDocumentStartScript]: it runs its parts only in the MAIN frame
+// (a document-start script is injected into every frame its origin rules match)
+// and only while that frame shows the origin the host's load expects, so the
+// scripts, and the token they close over, reach exactly what the evaluated shim
+// reached before. A `file://` origin has no androidx.webkit rule (only http(s),
+// custom schemes and `*`), so for it the rule is `*` and this guard is the scope.
+// The native side still checks the token and the main frame's origin on every
+// message.
+//
+// The scripts are function expressions kept as raw strings with no `$`, so
+// `hooks/src/__tests__/webview-document-start.test.ts` lifts them out of this file
+// and runs them; the host appends the call with every value as a JS string literal.
+
+/**
+ * The document-start wrapper, as `(w = window, o = the expected origin, parts)`:
+ * runs each part (a function) when `w` is the top frame and its origin, computed
+ * the way [pyreonWebViewOrigin] computes it, is `o`. A part that throws does not
+ * stop the next one.
+ */
+internal const val PYREON_WEBVIEW_DOCUMENT_START_JS = """(function(w,o,parts){
+try{if(w!==w.top)return;var l=w.location,p=String(l.protocol).toLowerCase();
+var g=p==='file:'?'file://':(p==='http:'||p==='https:')?p+'//'+String(l.host).toLowerCase():null;
+if(g===null||g!==o)return;}catch(e){return;}
+for(var i=0;i<parts.length;i++){try{parts[i]();}catch(e){}}
+})"""
+
+/**
+ * The unified reverse-bridge API, as `(w = window, n = window.__pyreonNative,
+ * t = the per-view token, l = the host load's id)`: defines
+ * `window.pyreonPostMessage(m)` (forwarding `String(m)` with the token and the
+ * load id) once per document, then dispatches `pyreonready` on the window. A
+ * second evaluation in the same document (the `onPageFinished` fallback after a
+ * document-start definition) changes nothing and fires nothing.
+ */
+internal const val PYREON_WEBVIEW_BRIDGE_JS = """(function(w,n,t,l){
+if(w.__pyreonBridge)return;
+Object.defineProperty(w,'__pyreonBridge',{value:1});
+w.pyreonPostMessage=function(m){(n||w.__pyreonNative).postMessage(t,l,String(m));};
+try{w.dispatchEvent(new Event('pyreonready'));}catch(e){}
+})"""
+
+/** The bridge script for the view whose token is [token], for the host load [loadId] (see [PYREON_WEBVIEW_BRIDGE_JS]). */
+fun pyreonWebViewBridgeShim(token: String, loadId: String): String =
+    PYREON_WEBVIEW_BRIDGE_JS + "(window,window.__pyreonNative," + pyreonJsString(token) + "," + pyreonJsString(loadId) + ");"
+
+/**
+ * One document-start script running [scripts] (each a complete script, such as
+ * [pyreonWebViewBridgeShim]) in the main frame of [origin] only (see
+ * [PYREON_WEBVIEW_DOCUMENT_START_JS]).
+ */
+fun pyreonWebViewDocumentStartScript(origin: String, scripts: List<String>): String =
+    PYREON_WEBVIEW_DOCUMENT_START_JS + "(window," + pyreonJsString(origin) + ",[" +
+        scripts.joinToString(",") { "function(){$it}" } + "]);"
+
+/**
+ * The androidx.webkit `allowedOriginRules` for a document-start script of
+ * [origin]: the origin itself for http(s); `*` for `file://`, which no rule can
+ * name (the script's own guard then keeps it to the main frame of `file://`).
+ */
+fun pyreonWebViewDocumentStartRules(origin: String): Set<String> =
+    if (origin.startsWith("http://") || origin.startsWith("https://")) setOf(origin) else setOf("*")
+
+/**
+ * The origin a host load of [html] / [src] is expected to land on, before any
+ * server redirect: `file://` for inline html and a bundled asset, the URL's
+ * origin for a remote `src`, null when nothing would load. A redirect to another
+ * origin is pinned in `onPageStarted`, where the scripts are registered again
+ * for that origin's later documents.
+ */
+fun pyreonWebViewExpectedOrigin(html: String?, src: String?): String? = when {
+    html != null -> "file://"
+    src == null -> null
+    pyreonWebViewIsRemoteSrc(src) -> pyreonWebViewOrigin(src)
+    pyreonWebViewAssetPath(src) != null -> "file://"
+    else -> null
+}
+
+/** What the host does with a message from the page, read on the main thread. */
+enum class PyreonWebViewMessageRoute { DELIVER, HOLD, DROP }
+
+/**
+ * A document-start bridge can post before `onPageStarted` has pinned the origin
+ * of the host's own load. Such a message (from THIS load, [fromCurrentLoad]) is
+ * held and re-decided once the page has started, instead of being dropped; a
+ * message from the page being replaced is dropped, as before. Otherwise a
+ * message is delivered only while the main frame shows the allowed origin.
+ */
+fun pyreonWebViewMessageRoute(
+    initialLoadPending: Boolean,
+    fromCurrentLoad: Boolean,
+    mainFrameAllowed: Boolean,
+): PyreonWebViewMessageRoute = when {
+    initialLoadPending -> if (fromCurrentLoad) PyreonWebViewMessageRoute.HOLD else PyreonWebViewMessageRoute.DROP
+    mainFrameAllowed -> PyreonWebViewMessageRoute.DELIVER
+    else -> PyreonWebViewMessageRoute.DROP
+}
+
+/** The most messages held while a load has not started; later ones are dropped and logged. */
+const val PYREON_WEBVIEW_HELD_MESSAGES_MAX = 256
+
 /**
  * A `src` that names a BUNDLED asset: a relative path with no `..` / `.` /
  * empty segment, no scheme and no backslash (also after percent-decoding).

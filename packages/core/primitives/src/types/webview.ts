@@ -89,6 +89,24 @@ export interface WebViewProps {
    * `srcdoc`). The payload is a plain string — JSON-stringify structured
    * data in the page and parse it here.
    *
+   * WHEN IT EXISTS. Before the page's first script wherever the platform
+   * allows: iOS always, Android when the system WebView supports androidx.webkit's
+   * document-start scripts, web for `html`. Otherwise (a web `src` page, an
+   * older Android WebView, the first page after a cross-origin redirect) it
+   * appears after the page started, and the host dispatches a `pyreonready`
+   * window event when it does. In the page:
+   *
+   * ```js
+   * function whenHosted(cb) {
+   *   if (typeof window.pyreonPostMessage === 'function') cb()
+   *   else window.addEventListener('pyreonready', cb, { once: true })
+   * }
+   * whenHosted(() => window.pyreonPostMessage('ready'))
+   * ```
+   *
+   * `connectWebHost().emit` does this for you and keeps what is emitted
+   * meanwhile. A page that never sees either is not in a host (a browser tab).
+   *
    * HOST GROUPS. A hosted page may post the reserved `__pyreonWebViewGroup`
    * messages (see `connectWebHost().joinGroup` / `relay`) through this same
    * channel. The host consumes them — they never reach `onMessage` — and

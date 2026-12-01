@@ -1684,6 +1684,29 @@ const selected = signal('')
 bar.addEventListener('click', () => window.pyreonPostMessage(region))
 ```
 
+**When the bridge exists.** Every host defines `window.pyreonPostMessage`
+before the page's first script wherever the platform allows it: iOS always (a
+document-start `WKUserScript`), Android when the system WebView supports
+androidx.webkit's document-start scripts (`WebViewCompat.addDocumentStartJavaScript`),
+and the web for `html` (the `srcdoc` starts with the bridge). Otherwise (a web
+`src` page, an Android WebView without that feature, the first page after a
+cross-origin redirect) it appears after the page started, and the host
+dispatches a `pyreonready` window event when it does. A page that posts while it
+starts therefore uses the bridge if it is a function and otherwise waits for
+that event; it never needs to poll, and `connectWebHost().emit` does it for you,
+keeping what it is given meanwhile:
+
+```js
+function whenHosted(cb) {
+  if (typeof window.pyreonPostMessage === 'function') cb()
+  else window.addEventListener('pyreonready', cb, { once: true })
+}
+whenHosted(() => window.pyreonPostMessage('ready'))
+```
+
+Android apps need `implementation("androidx.webkit:webkit:1.18.0")` in
+`android/app/build.gradle.kts` (new apps from `create-multiplatform` have it).
+
 Together these make a webview-hosted chart a first-class interactive
 member of the native app: live native data flows in, user events flow
 back out. `packages/native/compiler/src/fixtures/showcase-analytics.tsx`
