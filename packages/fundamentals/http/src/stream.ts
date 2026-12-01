@@ -564,7 +564,13 @@ function createStream<E>(
     external?.removeEventListener('abort', onExternalAbort)
     controller.abort(reason)
     emit(isTimeoutReason(reason) ? 'error' : 'closed')
-    if (iterator) void iterator.return(undefined).catch(() => undefined)
+    // A timeout must reach the consumer as a throw. `return()` on a generator
+    // suspended at a `yield` (the consumer is busy inside its loop body)
+    // finishes it there, before `run()` can throw, and the next `next()` would
+    // report a normal end. So a timeout leaves the generator alone: the aborted
+    // signal ends the connection loop on the consumer's next pull, and `run()`
+    // throws the TimeoutError then.
+    if (iterator && !isTimeoutReason(reason)) void iterator.return(undefined).catch(() => undefined)
   }
   const onExternalAbort = (): void => stopWith(external?.reason)
   const close = (): void => stopWith(streamClosed())

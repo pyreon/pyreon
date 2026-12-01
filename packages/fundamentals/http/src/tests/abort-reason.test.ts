@@ -457,4 +457,33 @@ describe('abort reason — streams', () => {
     expect((error as TimeoutError).cause).toBe(reason)
     expect(statuses.at(-1)).toBe('error')
   })
+
+  // The consumer is inside its loop body (the generator is suspended at a
+  // `yield`) when the deadline passes. Its next pull must throw, not report a
+  // normal end.
+  it('an external timeout that fires while the consumer is busy still throws on the next pull', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"n":1}\n{"n":2}\n'))
+      },
+    })
+    const external = new AbortController()
+    const statuses: string[] = []
+    const stream = openNdjsonStream<{ n: number }>(() => Promise.resolve(body), {
+      signal: external.signal,
+      onStatus: (s) => statuses.push(s),
+    })
+    const it = stream[Symbol.asyncIterator]()
+
+    const first = await it.next()
+    expect(first.value).toEqual({ n: 1 })
+
+    const reason = new DOMException('The operation timed out.', 'TimeoutError')
+    external.abort(reason)
+
+    const error = await it.next().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect((error as TimeoutError).cause).toBe(reason)
+    expect(statuses.at(-1)).toBe('error')
+  })
 })
