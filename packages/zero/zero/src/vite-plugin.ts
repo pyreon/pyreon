@@ -91,12 +91,12 @@ import { seoPlugin } from "./seo";
 import { ssgPlugin } from "./ssg-plugin";
 import { ssrPlugin } from "./ssr-plugin";
 import { themeScript } from "./theme";
-import { clientFlagsPlugin } from "./client-flags-plugin";
+import { clientFlagsPlugin, mayDeclareIslandsOnly, rulesDeclareHydrate } from "./client-flags-plugin";
 import { serializeServerConfig } from "./server-config";
 import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
-import { withSilent } from "@pyreon/reactivity";
+import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
 
 const VIRTUAL_ROUTES_ID = "virtual:zero/routes";
 
@@ -559,6 +559,14 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		},
 
 		configureServer(server) {
+			// The dev render imports lazy route modules, and one can reach a
+			// package this process already loaded with the Vite config
+			// (pyreon.dev's blog plugin loads `@pyreon/zero-content`'s lib; the
+			// route loads its source through the SSR graph). That pair is
+			// expected, so each package loaded so far may register ONE more
+			// location; a real duplicate (a third copy, or two copies of a
+			// package the config never loaded) still throws with both paths.
+			allowSecondCopyOfRegistered();
 			// PZ-11 — visibility: when the user configures `server.proxy`,
 			// zero's dev middlewares yield matching URLs to Vite's proxy
 			// (registered downstream). Say so once — the original bug report
@@ -625,7 +633,20 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// matched route server-side instead of serving the SPA shell.
 			// Runs BEFORE the 404 handler so matched routes are SSR'd and
 			// unmatched ones fall through to the 404 handler.
-			if (config.mode === "ssr") {
+			//
+			// In the other server-rendered modes (ssg, isr, auto) it renders
+			// only the islands-only pages (#4371): production serves them as
+			// server HTML whose islands alone hydrate, and the SPA shell made
+			// dev mount the whole app there instead (a handler outside an
+			// island ran in dev and did nothing in production; pyreon.dev's
+			// page was empty under its old client). Registered only when a
+			// route file or a rule can declare `hydrate`.
+			const devSsrAll = config.mode === "ssr";
+			const devSsrIslandsOnly =
+				!devSsrAll &&
+				config.mode !== "spa" &&
+				(rulesDeclareHydrate(userConfig) || mayDeclareIslandsOnly(join(root, "src", "routes")));
+			if (devSsrAll || devSsrIslandsOnly) {
 				server.middlewares.use((req, res, next) => {
 					const accept = req.headers.accept ?? "";
 					if (!accept.includes("text/html") && !accept.includes("*/*"))
@@ -648,6 +669,15 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					)
 						return next();
 
+					// Every page in `ssr` mode; otherwise only an islands-only one
+					// (an unmatched URL falls through to the 404 handler).
+					const render = () => {
+						if (devSsrAll) return runSsr();
+						islandsOnlyPageRoute(server, pathname).then(
+							(islandsOnly) => (islandsOnly ? runSsr() : next()),
+							() => next(),
+						);
+					};
 					const runSsr = () => {
 						// Build a Web Request from the Node IncomingMessage so loaders
 						// can read cookies / auth headers via `ctx.request` and call
@@ -742,7 +772,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					if (pathname.startsWith("/api/")) {
 						pageRouteMatches(server, pathname).then(
 							(matches) => {
-								if (matches) runSsr();
+								if (matches) render();
 								else next();
 							},
 							() => next(),
@@ -750,7 +780,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						return;
 					}
 
-					runSsr();
+					render();
 				});
 			}
 
@@ -1579,6 +1609,28 @@ async function renderDevActionPage(
 	}
 	headers.set("Content-Type", "text/html; charset=utf-8");
 	return new Response(result.html, { status: result.status, headers });
+}
+
+/**
+ * Is `pathname` an islands-only page (`meta.hydrate: 'islands'` on its
+ * resolved chain, the value `renderPage` keys on)? Read through the dev SSR
+ * module graph, so it follows route edits like the render does.
+ */
+async function islandsOnlyPageRoute(
+	server: ViteDevServer,
+	pathname: string,
+): Promise<boolean> {
+	const mod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
+	const router = (await ssrLoadModuleQuiet(
+		server,
+		"@pyreon/router",
+	)) as unknown as typeof import("@pyreon/router");
+	const resolved = router.resolveRoute(
+		withoutRouteBase(pathname, devRouteBase(server)),
+		mod.routes as import("@pyreon/router").RouteRecord[],
+	);
+
+	return resolved.matched.length > 0 && (resolved.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
 }
 
 /**

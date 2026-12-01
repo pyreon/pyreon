@@ -678,6 +678,7 @@ struct Ctx<'a> {
     needs_set_prop_import: bool,
     needs_set_prop_static_import: bool,
     needs_set_html_import: bool,
+    needs_set_text_import: bool,
     needs_ref_import: bool,
     /// Template cleanup helpers used in the file: `_dispose2`, `_dispose3`,
     /// `_dispose4`, `_disposeN` (in that index order).
@@ -976,6 +977,7 @@ impl<'a> Ctx<'a> {
             needs_set_prop_import: false,
             needs_set_prop_static_import: false,
             needs_set_html_import: false,
+            needs_set_text_import: false,
             needs_ref_import: false,
             needs_dispose_import: [false; 4],
             needs_bind_text_import: false,
@@ -1183,6 +1185,9 @@ impl<'a> Ctx<'a> {
             }
             if self.needs_set_html_import {
                 imports.push("_setHtml");
+            }
+            if self.needs_set_text_import {
+                imports.push("_setText");
             }
             if self.needs_ref_import {
                 imports.push("_ref");
@@ -9604,6 +9609,7 @@ struct TemplateBuilder {
     needs_set_prop: bool,
     needs_set_prop_static: bool,
     needs_set_html: bool,
+    needs_set_text: bool,
     needs_ref: bool,
     /// Preserved holes — absorbed COMPONENT children whose source range must
     /// survive into the output so the walk can transform them in place. Each is
@@ -9648,6 +9654,7 @@ impl TemplateBuilder {
             needs_set_prop: false,
             needs_set_prop_static: false,
             needs_set_html: false,
+            needs_set_text: false,
             needs_ref: false,
             hole_spans: Vec::new(),
         }
@@ -9818,6 +9825,9 @@ fn build_template_call(
     }
     if tb.needs_set_html {
         ctx.needs_set_html_import = true;
+    }
+    if tb.needs_set_text {
+        ctx.needs_set_text_import = true;
     }
     if tb.needs_ref {
         ctx.needs_ref_import = true;
@@ -10771,7 +10781,11 @@ fn emit_dynamic_attr(
             tb.needs_set_value = true;
             format!("(v) => _setValue({}, v)", var_name)
         } else if is_dom_prop(html_attr_name) {
-            format!("(v) => {{ {}.{} = v }}", var_name, html_attr_name)
+            // The same sink the tracked path uses (`attr_setter`), so both
+            // tiers write a DOM property identically and the setter reports
+            // the element to devtools (#4446). Mirrors jsx.ts.
+            tb.needs_set_prop = true;
+            format!("(v) => _setProp({}, \"{}\", v)", var_name, html_attr_name)
         } else {
             tb.needs_set_attr = true;
             format!("(v) => _setAttr({}, \"{}\", v)", var_name, html_attr_name)
@@ -11132,17 +11146,20 @@ fn emit_reactive_text_child(
     } else if let Some(sel) = try_direct_selector_ternary(expr_node, ctx) {
         // Selector-ternary auto-promotion for text children — companion
         // to className path (PR #898). See `try_direct_selector_ternary`.
+        // `_setText` is the raw `.data` write, reported to devtools (#4446).
         let d = tb.next_disp();
+        tb.needs_set_text = true;
         tb.bind_lines.push(format!(
-            "const {} = {}.subscribe({}, (m) => {{ {}.data = (m ? {} : {}) }})",
+            "const {} = {}.subscribe({}, (m) => _setText({}, (m ? {} : {})))",
             d, sel.selector_ref, sel.key_expr, t_var, sel.consequent, sel.alternate
         ));
     } else if let Some(sig_method) = try_direct_signal_method_call(expr_node, ctx) {
         // Signal-method-call auto-promotion. See `try_direct_signal_method_call`.
         tb.needs_bind_direct = true;
+        tb.needs_set_text = true;
         let d = tb.next_disp();
         tb.bind_lines.push(format!(
-            "const {} = _bindDirect({}, (v) => {{ {}.data = v{} }})",
+            "const {} = _bindDirect({}, (v) => _setText({}, v{}))",
             d, sig_method.signal_ref, t_var, sig_method.method_call
         ));
     } else {

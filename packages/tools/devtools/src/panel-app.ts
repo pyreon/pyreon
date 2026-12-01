@@ -611,14 +611,14 @@ export function createPanelApp(
     } else if (!detail || detail.id !== entry.id) {
       nodes.push(el('p', { class: 'note', text: 'Reading…' }))
     } else if (!detail.hasElement) {
-      nodes.push(el('p', { class: 'note', text: 'This component rendered no element, so there is no text to trace.' }))
+      nodes.push(el('p', { class: 'note', text: 'This component rendered no element, so there is nothing to trace.' }))
     } else if (detail.reads.length === 0) {
-      nodes.push(el('p', { class: 'note', text: 'No signal or computed is rendered as text inside this component.' }))
+      nodes.push(el('p', { class: 'note', text: 'No signal or computed drives the text or attributes inside this component.' }))
     } else {
       nodes.push(
-        el('p', { class: 'note', text: 'Signals and computeds rendered as text inside this component (attribute bindings are not traced).' }),
+        el('p', { class: 'note', text: 'Signals and computeds behind the text, attributes, classes and styles inside this component.' }),
         kv(
-          detail.reads.map((r) => [displayName(r.name, r.loc), nodeSummary(r)]),
+          detail.reads.map((r) => [displayName(r.name, r.loc), r.via ? `${nodeSummary(r)} · ${r.via}` : nodeSummary(r)]),
         ),
       )
     }

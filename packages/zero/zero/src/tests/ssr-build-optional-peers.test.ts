@@ -51,7 +51,6 @@ describe('optional native peers are external in the node SSR sub-build', () => {
       outputFilename: 'entry-server.js',
       envFlag: ENV_FLAG,
       userConfig: {},
-      userPlugins: [],
     })
   }, 120_000)
 

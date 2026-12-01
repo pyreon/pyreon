@@ -25,6 +25,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { zeroPlugin } from '../../vite-plugin'
 import type { Adapter, ZeroConfig } from '../../types'
@@ -49,6 +50,7 @@ const DIST = join(FIXTURE, 'dist')
 
 async function buildFixture(zeroConfig: ZeroConfig): Promise<void> {
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',

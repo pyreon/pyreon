@@ -25,6 +25,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   _resetSentinel,
+  allowSecondCopyOfRegistered,
   registerSingleton,
   withSilent,
   withSilentSync,
@@ -509,5 +510,34 @@ describe('workerd / undefined import.meta.url (Cloudflare Pages)', () => {
         'file:///workspace/reactivity/lib/index.js',
       )
     }).toThrow(/Multiple instances/)
+  })
+})
+
+describe('Singleton sentinel — allowSecondCopyOfRegistered (a dev server next to its config)', () => {
+  const LIB = 'file:///workspace/zero-content/lib/index.js'
+  const SRC = 'file:///workspace/zero-content/src/index.ts'
+  const COPY = 'file:///workspace/node_modules/@pyreon/zero-content/lib/index.js'
+
+  it('a package the config loaded may register one more location (the SSR graph copy), and re-evaluate there', () => {
+    registerSingleton('@pyreon/zero-content', '1.0.0', LIB)
+    allowSecondCopyOfRegistered()
+    expect(() => registerSingleton('@pyreon/zero-content', '1.0.0', SRC)).not.toThrow()
+    expect(() => registerSingleton('@pyreon/zero-content', '1.0.0', `${SRC}?t=1`)).not.toThrow()
+  })
+
+  it('a third location of that package still throws', () => {
+    registerSingleton('@pyreon/zero-content', '1.0.0', LIB)
+    allowSecondCopyOfRegistered()
+    registerSingleton('@pyreon/zero-content', '1.0.0', SRC)
+    expect(() => registerSingleton('@pyreon/zero-content', '1.0.0', COPY)).toThrow(/Multiple instances of @pyreon\/zero-content/)
+  })
+
+  it('a package the config never loaded gets no allowance: a real duplicate throws', () => {
+    registerSingleton('@pyreon/zero-content', '1.0.0', LIB)
+    allowSecondCopyOfRegistered()
+    registerSingleton('@pyreon/query', '1.0.0', 'file:///workspace/query/src/index.ts')
+    expect(() =>
+      registerSingleton('@pyreon/query', '1.0.0', 'file:///workspace/node_modules/@pyreon/query/lib/index.js'),
+    ).toThrow(/Multiple instances of @pyreon\/query/)
   })
 })

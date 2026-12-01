@@ -10,7 +10,16 @@ import { computed, effect, signal } from '@pyreon/reactivity'
 import { __resetReactiveDevtoolsForTesting } from '@pyreon/reactivity/internal'
 import { _bindText, mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { compactGraph, CONSOLE_CAP, createHook, fileBase, type Hook, MOUNTED_IDS_CAP } from './hook'
+import {
+  compactGraph,
+  CONSOLE_CAP,
+  createHook,
+  DETECT_PYREON_EXPRESSION,
+  fileBase,
+  type Hook,
+  isPyreonDevtools,
+  MOUNTED_IDS_CAP,
+} from './hook'
 import type { HookMessage, PyreonDevtools } from './types'
 
 type TextSource = Parameters<typeof _bindText>[0]
@@ -153,6 +162,52 @@ describe('createHook', () => {
     // The latest read to fire is the computed; its cause is the draft write.
     expect(detail.cause!.target.kind).toBe('derived')
     expect(detail.cause!.chain.map((l) => l.name)).toEqual(['draft'])
+  })
+
+  it('inspect reports the signals behind attribute, class, style and property bindings and multi-signal text (#4446)', () => {
+    const active = signal(false, { name: 'active' })
+    const busy = signal(false, { name: 'busy' })
+    const color = signal('red', { name: 'color' })
+    const given = signal('Ada', { name: 'given' })
+    const family = signal('Lovelace', { name: 'family' })
+    keepAlive.push(active, busy, color, given, family)
+    // h() path: every function prop becomes a binding whose setter reports
+    // the element it writes (the h() path writes `disabled` as an attribute);
+    // the text child reads two signals, one of them shown nowhere else.
+    function Badge() {
+      return h(
+        'button',
+        {
+          class: () => (active() ? 'on' : 'off'),
+          disabled: () => busy(),
+          style: () => ({ color: color() }),
+          'aria-label': () => given(),
+        },
+        () => `${given()} ${family()}`,
+      )
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposeApp = mount(h(Badge, null), container)
+    const h1 = start()
+    h1.handle({ type: 'reactive-activate' })
+    busy.set(true)
+    h1.handle({ type: 'get-all' })
+    const badge = last('all-result').entries.find((e) => e.name === 'Badge')!
+    h1.handle({ type: 'inspect', id: badge.id })
+    const { detail } = last('component-detail')
+    expect(detail.reads.map((r) => [r.name, r.via])).toEqual([
+      ['active', 'class'],
+      ['busy', 'attr disabled'],
+      ['color', 'style'],
+      ['given', 'attr aria-label'],
+      ['family', 'text'],
+    ])
+    expect(detail.reads[1]).toMatchObject({ kind: 'signal', value: 'true', fires: 1 })
+    // The latest fire among the reads is the `busy` write.
+    expect(detail.cause!.target.name).toBe('busy')
+    // Plain data across the bridge.
+    expect(JSON.parse(JSON.stringify(detail))).toEqual(detail)
   })
 
   it('inspect of a component with no bindings, or one that is gone', () => {
@@ -479,5 +534,55 @@ describe('createHook', () => {
     expect(out.edges).toBe(edges)
     expect(fileBase('/a/b/c.ts#frag')).toBe('c.ts')
     expect(fileBase('plain.ts')).toBe('plain.ts')
+  })
+})
+
+// Window named access (#4765): on a page without Pyreon, markup with
+// `id="__PYREON_DEVTOOLS__"` makes the global that element. Truthiness took it
+// for the framework hook (the page hook then drove an element, and the panel
+// opened on a page with no Pyreon). happy-dom has no named access, so the
+// element is assigned.
+describe('detecting the framework hook', () => {
+  const g = globalThis as Record<string, unknown>
+  let saved: unknown
+
+  beforeEach(() => {
+    saved = g.__PYREON_DEVTOOLS__
+  })
+  afterEach(() => {
+    g.__PYREON_DEVTOOLS__ = saved
+  })
+
+  it('accepts the real hook and refuses an element shadowing it', () => {
+    disposeApp = mount(h('div', null, 'x'), document.body.appendChild(document.createElement('main')))
+    expect(isPyreonDevtools(devtools())).toBe(true)
+    // The panel's in-page expression, evaluated against the same global.
+    const detect = new Function(`return ${DETECT_PYREON_EXPRESSION}`) as () => boolean
+    expect(detect()).toBe(true)
+
+    g.__PYREON_DEVTOOLS__ = Object.assign(document.createElement('div'), { id: '__PYREON_DEVTOOLS__' })
+    expect(isPyreonDevtools(g.__PYREON_DEVTOOLS__)).toBe(false)
+    expect(detect()).toBe(false)
+    expect(isPyreonDevtools(undefined)).toBe(false)
+  })
+
+  // `<iframe name="__PYREON_DEVTOOLS__" src="https://other.example">` makes the
+  // global a cross-origin WindowProxy, and reading any key of it throws
+  // SecurityError. happy-dom has no cross-origin frames: a Proxy whose `get`
+  // throws stands in for it.
+  it('refuses, without throwing, a global whose key reads throw (a cross-origin frame)', () => {
+    const crossOrigin = new Proxy(
+      {},
+      {
+        get() {
+          throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError')
+        },
+      },
+    )
+    g.__PYREON_DEVTOOLS__ = crossOrigin
+    expect(() => isPyreonDevtools(crossOrigin)).not.toThrow()
+    expect(isPyreonDevtools(crossOrigin)).toBe(false)
+    const detect = new Function(`return ${DETECT_PYREON_EXPRESSION}`) as () => boolean
+    expect(detect()).toBe(false)
   })
 })

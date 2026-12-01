@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { connect } from 'node:tls'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createServer } from 'vite'
+import { testCacheDir } from './vite-test-cache'
 
 import { resolveCertificate } from '../https/cert'
 import { https } from '../https'
@@ -37,6 +38,7 @@ describe('https() on a real dev server', () => {
   it('serves TLS, and `lan: true` binds the host even against an inline host:false', async () => {
     const root = makeRoot()
     const server = await createServer({
+      cacheDir: testCacheDir(),
       root,
       configFile: false,
       logLevel: 'silent',
@@ -70,6 +72,7 @@ describe('https() on a real dev server', () => {
   it('leaves the host alone when `lan` is not requested', async () => {
     const root = makeRoot()
     const server = await createServer({
+      cacheDir: testCacheDir(),
       root,
       configFile: false,
       logLevel: 'silent',
@@ -131,6 +134,7 @@ describe('https() on a real dev server', () => {
     }
 
     const misconfigured = await createServer({
+      cacheDir: testCacheDir(),
       root,
       configFile: false,
       logLevel: 'info',
@@ -148,6 +152,7 @@ describe('https() on a real dev server', () => {
 
     warned.length = 0
     const correct = await createServer({
+      cacheDir: testCacheDir(),
       root,
       configFile: false,
       logLevel: 'info',

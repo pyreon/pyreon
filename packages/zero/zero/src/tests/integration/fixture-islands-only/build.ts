@@ -12,6 +12,7 @@
 import { resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
+import { testCacheDir } from '../../vite-test-cache'
 import type { ZeroConfig } from '../../../types'
 import { zeroPlugin } from '../../../vite-plugin'
 
@@ -22,8 +23,11 @@ export async function buildIslandsOnlyFixture(
   server?: { mode: 'ssr'; port: number },
   /** `routeRules` for the build: `{ '/**': { hydrate: 'islands' } }` makes every page islands-only. */
   routeRules?: ZeroConfig['routeRules'],
+  /** Another client entry (`/src/entry-client-shared.ts`: an entry that reads shared signal state). */
+  entryClient?: string,
 ): Promise<void> {
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',
@@ -32,6 +36,7 @@ export async function buildIslandsOnlyFixture(
       ...zeroPlugin({
         ...(server ? { mode: server.mode, port: server.port } : { mode: 'ssg' as const }),
         ...(routeRules ? { routeRules } : {}),
+        ...(entryClient ? { entryClient } : {}),
       }),
     ],
     resolve: { conditions: ['bun'] },

@@ -8,6 +8,7 @@ import { connect } from "node:net";
 import { resolve } from "node:path";
 import pyreon from "@pyreon/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
+import { testCacheDir } from "../vite-test-cache";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actionId } from "../../actions-transform";
 import { zeroPlugin } from "../../vite-plugin";
@@ -20,6 +21,7 @@ const state = () => `baseUrl=${baseUrl} listening=${Boolean(server?.httpServer?.
 
 beforeAll(async () => {
 	server = await createServer({
+		cacheDir: testCacheDir(),
 		root: FIXTURE_DIR,
 		configFile: false,
 		plugins: [

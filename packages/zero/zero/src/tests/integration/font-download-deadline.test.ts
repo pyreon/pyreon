@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { fontPlugin } from '../../font'
 
 const FONT_CSS =
@@ -89,6 +90,7 @@ async function fixture(context: { onTestFinished: (fn: () => Promise<void>) => v
   })
   const runBuild = () =>
     build({
+      cacheDir: testCacheDir(),
       root,
       configFile: false,
       logLevel: 'silent',
