@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { identifierPart, jsIdentifier, jsStringLiteral } from '@pyreon/zero/internal'
 import { emitRuntimeSlugHelper } from './_shared/derive-slug'
 import { toJsExpression } from './pipeline/serialize'
 import type { ContentConfig } from './types'
@@ -22,6 +23,27 @@ import type { ContentConfig } from './types'
  * excerpt of every entry, and no bodies. Listings load this one chunk.
  */
 export const VIRTUAL_META_PREFIX = 'virtual:zero-content/meta/'
+
+/**
+ * The metadata module id of a collection. The name is URI-encoded, so a name
+ * with a space, `?`, `#`, `%` or non-ASCII characters is still one plain id
+ * (Vite reads a `?` as a query and the dev client requests ids as URLs).
+ * Every name made of `[A-Za-z0-9_.~-]` encodes to itself.
+ */
+export function metaModuleId(collectionName: string): string {
+  return VIRTUAL_META_PREFIX + encodeURIComponent(collectionName)
+}
+
+/** Inverse of `metaModuleId` for a resolved (`\0`-prefixed) id; `null` for any other id. */
+export function collectionFromMetaId(resolvedId: string): string | null {
+  const prefix = '\0' + VIRTUAL_META_PREFIX
+  if (!resolvedId.startsWith(prefix)) return null
+  try {
+    return decodeURIComponent(resolvedId.slice(prefix.length))
+  } catch {
+    return null
+  }
+}
 
 export interface RenderVirtualCollectionsArgs {
   config: ContentConfig
@@ -59,6 +81,15 @@ import { _setRegistry } from '@pyreon/zero-content/internal'
 _setRegistry({})
 `
   }
+  // Collection names are user-controlled strings (`docs-en`, `2024`, `class`,
+  // `über`): each gets its own binding through the shared mangler, and the
+  // ORIGINAL name stays the registry key `getCollection(name)` looks up. The
+  // module's own bindings are claimed first so no name can shadow them.
+  const taken = new Set(['_setRegistry', '__zcSlug'])
+  const bindings = new Map<string, string>()
+  for (const [name] of collectionEntries) {
+    bindings.set(name, jsIdentifier(`__${identifierPart(name)}_modules`, taken))
+  }
   const lines: string[] = []
   for (const [name, def] of collectionEntries) {
     const collectionDir = def.path ?? `src/content/${name}`
@@ -74,7 +105,7 @@ _setRegistry({})
       .sort()
     const globArg = excluded.length > 0 ? [globPath, ...excluded] : globPath
     lines.push(
-      `const __${name}_modules = import.meta.glob(${JSON.stringify(globArg)})`,
+      `const ${bindings.get(name)!} = import.meta.glob(${JSON.stringify(globArg)})`,
     )
   }
 
@@ -94,12 +125,12 @@ _setRegistry({})
         : '')
     // Slug derivation matches `deriveSlug` in parse.ts: strip ext + `/index`
     registryLines.push(
-      `  ${JSON.stringify(name)}: {
-    name: ${JSON.stringify(name)},
+      `  ${jsStringLiteral(name)}: {
+    name: ${jsStringLiteral(name)},
     type: ${JSON.stringify(def.type)},${publishLines}
-    meta: () => import(${JSON.stringify(VIRTUAL_META_PREFIX + name)}),
+    meta: () => import(${jsStringLiteral(metaModuleId(name))}),
     loaders: Object.fromEntries(
-      Object.entries(__${name}_modules).map(([file, loader]) => [
+      Object.entries(${bindings.get(name)!}).map(([file, loader]) => [
         __zcSlug(file, ${JSON.stringify(relAbsDir)}),
         loader,
       ]),

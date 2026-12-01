@@ -11,6 +11,12 @@ description: "Common ssg / e2e test-server mistakes in Pyreon and how to fix the
 
 ---
 
+### A dual-load window that covers only the bundle's entry import
+
+SSG prerenders in the build process, which already holds `@pyreon/*` packages loaded by `vite.config.ts` or a `content.config.ts` (a published package's `lib/`), while the SSR bundle carries its own copy. `withSilent` wrapped only `import(entry-server.mjs)`; a LAZY chunk (a route's `import()`, a markdown page's components) is evaluated later, while pages render, and its `registerSingleton` threw "Multiple instances" — only on pages that reached that chunk, so the failure looked content-dependent (#5003: every page with a `:::tip`, with published packages). Every call into the bundle (`renderPath`, `getStaticPaths` via `resolvePaths`, `__renderNotFound`) runs inside the window (`inBundle` in `ssg-plugin.ts`). Worker renders start in a fresh realm and keep full detection. A workspace build hides the bug: the bundle resolves the package's `src/` barrel, whose `registerSingleton` is tree-shaken, so reproduce against published packages or a fixture that registers in a lazy chunk. Lock: `zero/src/tests/integration/ssg-lazy-dual-load.test.ts`.
+
+---
+
 ### Routing a deploy's static files by a hardcoded NAME LIST — every other `public/` file is shadowed by SSR
 
 The Vercel/Netlify/Cloudflare adapters carved out `/favicon.*`, `/robots.txt`, `/sitemap.xml`, `/site.webmanifest` and sent everything else to the SSR function, so `humans.txt`, `og.png`, `/.well-known/…` came back as a server-rendered HTML page, status 200; on Netlify Edge (which runs BEFORE static files) even `robots.txt` did. Unit tests could not see it — routing is the PLATFORM's, and a Node-invoked adapter test never routes. Fix: enumerate the client output at build time (`adapters/static-files.ts:listStaticFiles`) and route each file to the static layer; the edge has no filesystem, so a runtime existence check is not an option. Caught by running the artifacts in Deno, Vercel's Edge Runtime and workerd (`e2e/edge-runtimes.spec.ts`); locked by `public-static-files.test.ts` (bisect-verified per adapter).

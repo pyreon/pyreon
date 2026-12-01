@@ -187,6 +187,23 @@ describe('the middleware answers only the URLs it owns', () => {
   })
 })
 
+describe('a configured collection is served whatever its name', () => {
+  it('decodes the URL-encoded name of a configured collection; an unconfigured odd name still falls through', async () => {
+    const config = {
+      collections: {
+        'docs en': { type: 'pages', path: 'src/content/docs', schema: {}, searchable: true },
+      },
+    }
+    const { request } = await boot({ ssrLoad: defaultSsrLoad(config) })
+    const ours = await request('/search-index-docs%20en.json')
+    expect(ours.nexted).toBe(false)
+    expect(ours.body).toContain('docs en')
+    // Not configured and outside `[a-z0-9_-]`: a static file of the app.
+    expect((await request('/search-index-v2.1.json')).nexted).toBe(true)
+    expect((await request('/search-index-%E0%A4%A.json')).nexted).toBe(true)
+  })
+})
+
 describe('an unknown collection is a 404, not an empty index', () => {
   it('404s with a message naming the collection', async () => {
     // An empty `{docs:[]}` would read as "this collection has no

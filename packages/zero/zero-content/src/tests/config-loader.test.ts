@@ -8,6 +8,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   defaultLoader,
+  emptyConfigWarning,
   findConfigFile,
   loadConfig,
   validateConfigShape,
@@ -163,11 +164,70 @@ describe('loadConfig', () => {
 })
 
 describe('defaultLoader', () => {
-  // We don't unit-test `defaultLoader` against a freshly-created tmp
-  // file — bun's vitest runner refuses to `import()` files outside the
-  // workspace. The function is exercised end-to-end via the plugin
-  // integration tests, which use Vite's ssrLoadModule path.
-  it('is exported and callable', () => {
-    expect(typeof defaultLoader).toBe('function')
+  // A Vite module runner, so a config resolves its imports like the app.
+  it('loads a .ts config whose imports are extensionless and index files', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zero-content-runner-'))
+    try {
+      await fs.mkdir(path.join(dir, 'lib', 'paths'), { recursive: true })
+      await fs.writeFile(path.join(dir, 'lib', 'schema.ts'), 'export const schema: object = {}\n')
+      await fs.writeFile(path.join(dir, 'lib', 'paths', 'index.ts'), "export const docs = 'src/content/docs'\n")
+      await fs.writeFile(
+        path.join(dir, 'content.config.ts'),
+        "import { schema } from './lib/schema'\nimport { docs } from './lib/paths'\nexport default { collections: { docs: { type: 'pages', path: docs, schema } } }\n",
+      )
+      const loaded = await loadConfig(dir, defaultLoader)
+      expect(loaded?.config.collections.docs?.path).toBe('src/content/docs')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
+
+describe('loadConfig — a failure names the file and the cause', () => {
+  it('wraps the loader error in a [Pyreon] error with the cause attached', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zero-content-fail-'))
+    try {
+      await fs.writeFile(path.join(dir, 'content.config.ts'), '')
+      const cause = new Error('Cannot find module ./lib/schema')
+      const err = await loadConfig(dir, async () => {
+        throw cause
+      }).catch((e: Error) => e)
+      expect((err as Error).message).toBe(
+        '[Pyreon] zero-content: Failed to load content config content.config.ts: Cannot find module ./lib/schema\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.',
+      )
+      expect((err as Error).cause).toBe(cause)
+      const nonError = await loadConfig(dir, async () => {
+        throw 'plain string'
+      }).catch((e: Error) => e.message)
+      expect(nonError).toContain('content.config.ts: plain string')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('collection names', () => {
+  const withName = (name: string) => ({ collections: { [name]: { type: 'pages', schema: {} } } })
+
+  it.each(['docs-en', 'docs.en', 'a b', '2024', 'class', 'über', ''])('accepts %j', (name) => {
+    expect(() => validateConfigShape(withName(name), '/abs/content.config.ts', '/abs')).not.toThrow()
+  })
+
+  it.each(['a/b', 'a\\b', '.', '..', 'a\nb'])('rejects %j, which would be a path', (name) => {
+    expect(() => validateConfigShape(withName(name), '/abs/content.config.ts', '/abs')).toThrow(
+      /\[Pyreon\] zero-content: content\.config\.ts: collection name .* cannot be used/,
+    )
+  })
+})
+
+describe('emptyConfigWarning', () => {
+  it('warns only for a config with no collections', () => {
+    const configFile = '/abs/content.config.ts'
+    expect(emptyConfigWarning({ config: { collections: {} }, configFile }, '/abs')).toContain(
+      'content.config.ts declares no collections',
+    )
+    expect(
+      emptyConfigWarning({ config: { collections: { docs: { type: 'pages', schema: {} } } }, configFile }, '/abs'),
+    ).toBeNull()
   })
 })

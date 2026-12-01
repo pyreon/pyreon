@@ -220,7 +220,9 @@ export async function buildSearchIndex(
     // Prefix with the configured base (empty for root deploys) so
     // the runtime's `fetch()` lands on the right asset under any
     // subpath deployment.
-    catalog.collections.push({ name, url: `${basePrefix}/${filename}` })
+    // The file keeps the collection's name; the URL encodes it, so a name
+    // with a space, `#`, `?` or non-ASCII characters still fetches that file.
+    catalog.collections.push({ name, url: `${basePrefix}/search-index-${encodeURIComponent(name)}.json` })
   }
 
   if (catalog.collections.length > 0) {

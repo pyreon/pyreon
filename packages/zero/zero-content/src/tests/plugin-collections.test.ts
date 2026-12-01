@@ -124,8 +124,10 @@ describe('content() plugin — virtual:zero-content/collections', () => {
     ) => Promise<void>
     await configResolved.call({} as never, { root: tmpDir, logger: { warn } })
     expect(warn).toHaveBeenCalled()
+    // Dev logs the shape error itself (a hand-built logger without `error`
+    // gets it on `warn`); a build throws it.
     const msg = warn.mock.calls[0]![0]
-    expect(msg).toContain('Failed to load content config')
+    expect(msg).toContain('content.config.js: collection "broken" has invalid type "invalid"')
   })
 })
 
@@ -248,29 +250,83 @@ body
     expect(msg).toContain('title: title is required')
   })
 
-  it('buildStart loads config as a fallback for .ts files', async () => {
-    // .ts config — configResolved doesn't fast-load .ts (waits for
-    // ssrLoadModule). buildStart's fallback path runs defaultLoader,
-    // which throws for .ts under Bun + Node; the catch swallows it
-    // silently so the build proceeds.
+  it('buildStart loads a .ts config in a build, through Vite (extensionless imports resolve)', async () => {
+    // A build has no dev server: buildStart loads the `.ts` config through a
+    // Vite module runner. It used Node's `import()` and swallowed every
+    // error, so a config with an extensionless import built a site with
+    // empty collections and said nothing (#5005).
+    await writeProjectFile('lib/schema.ts', `export const schema = {}\n`)
     await writeProjectFile(
       'content.config.ts',
-      `export default { collections: { docs: { type: 'pages', schema: {} } } }`,
+      `import { schema } from './lib/schema'\nexport default { collections: { docs: { type: 'pages', schema } } }`,
     )
     const mdxDir = path.join(tmpDir, 'src', 'mdx')
     await fs.mkdir(mdxDir, { recursive: true })
     const plugin = content({ highlight: false, mdxDir, compileJsx: false })
-    const configResolved = plugin.configResolved as (
-      this: unknown,
-      config: { root: string; logger: { warn: typeof vi.fn } },
-    ) => Promise<void>
-    await configResolved.call({} as never, {
+    const warn = vi.fn()
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
       root: tmpDir,
+      command: 'build',
+      logger: { warn },
+    })
+    await (plugin.buildStart as (this: unknown) => Promise<void>).call({})
+    const generated = await fs.readFile(path.join(tmpDir, '.pyreon', 'content-types.d.ts'), 'utf8')
+    expect(generated).toContain('"docs"')
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('buildStart fails the build, naming the file and the cause, when a .ts config cannot load', async () => {
+    await writeProjectFile(
+      'content.config.ts',
+      `import { schema } from './lib/nowhere'\nexport default { collections: { docs: { type: 'pages', schema } } }`,
+    )
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+      root: tmpDir,
+      command: 'build',
       logger: { warn: vi.fn() },
     })
-    const buildStart = plugin.buildStart as (this: unknown) => Promise<void>
-    // Should not throw — the catch swallows .ts loader failures.
-    await expect(buildStart.call({} as never)).resolves.toBeUndefined()
+    await expect((plugin.buildStart as (this: unknown) => Promise<void>).call({})).rejects.toThrow(
+      /\[Pyreon\] zero-content: Failed to load content config content\.config\.ts: .*nowhere/,
+    )
+  })
+
+  it('a .js config that fails to load in a build throws at configResolved', async () => {
+    await writeProjectFile('content.config.js', `import { schema } from './lib/nowhere'\nexport default { collections: {} }`)
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    await expect(
+      (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+        root: tmpDir,
+        command: 'build',
+        logger: { warn: vi.fn() },
+      }),
+    ).rejects.toThrow(/Failed to load content config content\.config\.js/)
+  })
+
+  it('warns when the config declares no collections', async () => {
+    await writeProjectFile('content.config.js', `export default { collections: {} }`)
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    const warn = vi.fn()
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+      root: tmpDir,
+      command: 'build',
+      logger: { warn },
+    })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[Pyreon] zero-content: content.config.js declares no collections'))
+  })
+
+  it('dev logs a load failure at error level when the logger has one', async () => {
+    await writeProjectFile('content.config.js', `import { schema } from './lib/nowhere'\nexport default { collections: {} }`)
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    const error = vi.fn()
+    const warn = vi.fn()
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+      root: tmpDir,
+      command: 'serve',
+      logger: { warn, error },
+    })
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Failed to load content config content.config.js'))
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('buildStart fast-loads .js when configResolved did not run', async () => {

@@ -5,6 +5,18 @@ description: "Common build pipeline mistakes in Pyreon and how to fix them."
 
 > **Generated** from `.agents/rules/anti-patterns.md` (the same source as MCP `get_anti_patterns`). Each entry is a real mistake + its fix; where a detector code is listed, the linter / `pyreon doctor` / MCP `validate` catches it automatically.
 
+### A user-controlled name interpolated as an identifier in generated code
+
+`const __${name}_modules` broke on `docs-en` (#5004); `import new from './new.svg'`, an icon named `create-icon` (duplicate `createIcon`) and `"${fullPath}"` with a quote in a file name broke the same way. Every name that becomes a binding goes through `jsIdentifier` (valid, non-reserved, collision-suffixed with `_`, unchanged when already a free identifier; seed `taken` with the module's own bindings) and every string through `jsStringLiteral` (`singleQuotedLiteral` where a generator always emitted `'…'`), both in `packages/zero/zero/src/codegen-literal.ts` and exported from `@pyreon/zero/internal` for zero-content. The original string stays the lookup key. Locks: `zero/src/tests/codegen-literal.test.ts`, `zero-content/src/tests/{virtual-collections,content-config-build}.test.ts`.
+
+---
+
+### Loading a user config with Node's `import()`, and swallowing the error
+
+Node resolves no extensionless relative import, no index file and no alias, so `import { schema } from './lib/schema'` failed, and the catch let the build ship every collection empty with no diagnostic (#5005). Load user TypeScript configs through Vite (the dev server's `ssrLoadModule`, or `runnerImport` with the app's `alias` / `tsconfigPaths` where there is no server), make a load failure a `[Pyreon]` error naming the file and the cause (a build throws, dev logs at error level and an edit retries), and warn when a config loads but declares nothing. Reference: `zero-content/src/config-loader.ts` (`viteRunnerLoader`, `emptyConfigWarning`).
+
+---
+
 ### A compiler hook whose first test witness is a method that lowers BY NAME proves nothing — pick a receiver-TYPE-dependent method, then bisect
 
 (`DeclTyping.value`, `useUrlState` list defaults, 2026-10). The first assertion for "the bare `tags()` call is typed" was `tags().length` → `.count`. Reverting the hook left it GREEN: `length` lowers by name on both targets, receiver type irrelevant. The same pass produced a second wrong conclusion in the other direction ("the core change is unnecessary — a wide probe emitted identical output with and without it"), because every method in the probe was also name-lowered. The witness that discriminates is a method whose lowering depends on a KNOWN array receiver: `tags().slice()` is `Array(x)` / `x.toList()` with the type and verbatim `.slice()` without it — which neither Swift nor Kotlin accepts. Bisect failed exactly the two specs asserting it, and passed on restore. **Rule: before trusting a hook is dead OR live, diff the full emit with it on and off over a method set that includes receiver-typed ones, and validate both targets with the real toolchains; a probe made only of name-lowered methods answers "does it matter for THESE" and nothing wider.** Reference: `packages/native/compiler/src/tests/native-url-state.test.ts` ("types the bare call …"), `infer-type.ts` (the callable-declaration branch).
