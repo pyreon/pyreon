@@ -5567,8 +5567,8 @@
       "warnings": 1
     },
     "golden-fixture:rx-46.tsx|kotlin": {
-      "sha": "3cfc34c0923bec417358c3c5a3502d6d9cc3cc003d014fe01fca95141a3d286f",
-      "bytes": 852,
+      "sha": "e537f73c850af9e0ce911403ef1a2fed3ec634d205df54a2cd86057ff26726e4",
+      "bytes": 860,
       "warnings": 1
     },
     "golden-fixture:rx-47.tsx|swift": {
@@ -6427,8 +6427,8 @@
       "warnings": 0
     },
     "golden-fixture:toast-11.tsx|kotlin": {
-      "sha": "860a46a80fd2f1bfc9344a3984f418f85aafe72b8db3f01881cfb20ab879853b",
-      "bytes": 416,
+      "sha": "51e1413ad1250415a81ec54ec2821fb52daa91ef78680d4ccf1881ef7308cb1c",
+      "bytes": 419,
       "warnings": 0
     },
     "golden-fixture:toast-12.tsx|swift": {
@@ -6437,8 +6437,8 @@
       "warnings": 0
     },
     "golden-fixture:toast-12.tsx|kotlin": {
-      "sha": "eb1d3da4571a3131bae5620b7a06af24dcd08dac8e000a92990875f664d8b400",
-      "bytes": 417,
+      "sha": "30a38cc37ae4f8b2e84afe8392ab20a6ecc3339cafd170678c371a8f408fe1f3",
+      "bytes": 421,
       "warnings": 0
     },
     "golden-fixture:toast-13.tsx|swift": {
@@ -6447,8 +6447,8 @@
       "warnings": 0
     },
     "golden-fixture:toast-13.tsx|kotlin": {
-      "sha": "7d4953273106f9448d1014d421dd2879f6edb7bdb7020bf099831c4797969278",
-      "bytes": 418,
+      "sha": "26b8af919049c7ede3a0d8992259607bfd05e75511914c61db0c302077d42491",
+      "bytes": 421,
       "warnings": 0
     },
     "golden-fixture:toast-14.tsx|swift": {
@@ -6457,8 +6457,8 @@
       "warnings": 0
     },
     "golden-fixture:toast-14.tsx|kotlin": {
-      "sha": "9ed63b71702c639bc01736bc6ac0ba781a319967b3dc1400cd7f4361f335ec89",
-      "bytes": 413,
+      "sha": "76876f699fe17b829a76db5df7e108c12048cc7a762a39f4491b5b1946b4041b",
+      "bytes": 416,
       "warnings": 0
     },
     "golden-fixture:toast-15.tsx|swift": {
@@ -6467,8 +6467,8 @@
       "warnings": 0
     },
     "golden-fixture:toast-15.tsx|kotlin": {
-      "sha": "c76246d19a2ad3e5640459dc8cb087e4390c0789a08dce03e1493d499946e99f",
-      "bytes": 425,
+      "sha": "94d462f1edc6aee56b811f4493d6b5a8484e6da1cfc823f8960cacdadff014a6",
+      "bytes": 428,
       "warnings": 0
     },
     "golden-fixture:toast-16.tsx|swift": {

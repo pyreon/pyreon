@@ -8,7 +8,7 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
-import { blockAccessorWarning, valueBlockOf } from './block-accessor-lift'
+import { accessorBody } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -10107,8 +10107,7 @@ function dynamicWebViewAttr(
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
       const v = a.value
-      if (v.kind === 'arrow' && v.params.length === 0) return v.body
-      return v
+      return accessorBody(v, _emitWarnings)
     }
   }
 
@@ -12514,16 +12513,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
  * emit-kotlin.ts.
  */
 function unwrapAccessorArrow(e: ExprIR): ExprIR {
-  if (e.kind !== 'arrow' || e.params.length > 0) return e
-  // A block-bodied VALUE accessor carries its statements in `stmts` and an empty-literal `body` sentinel. The
-  // component-scope ones were lifted into a `computed` at parse (`block-accessor-lift.ts`); one that still reaches an
-  // accessor position is named here, never read as `""` in silence (#4950).
-  if (valueBlockOf(e) !== undefined) {
-    const w = blockAccessorWarning()
-    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-  }
-
-  return e.body
+  return accessorBody(e, _emitWarnings)
 }
 
 /**

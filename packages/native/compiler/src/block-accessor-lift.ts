@@ -25,7 +25,7 @@ import type { ChildIR, DeclIR, ExprIR, StatementIR } from './types'
 type Arrow = Extract<ExprIR, { kind: 'arrow' }>
 
 /** Elements whose attributes are values (or a `by` key callback, which has a parameter and is never lifted). */
-const CONTROL_FLOW_TAGS = new Set(['For', 'Show'])
+const CONTROL_FLOW_TAGS = new Set(['For', 'Show', 'WebView'])
 
 function hostsValues(tag: string): boolean {
   return CONTROL_FLOW_TAGS.has(tag) || isCanonicalPrimitive(tag)
@@ -87,8 +87,45 @@ export function valueBlockOf(e: ExprIR): StatementIR[] | undefined {
   if (stmts === undefined || stmts.length === 0) return undefined
   const returns = returnExprs(stmts)
   if (returns.length === 0 || returns.some((r) => r === undefined || containsJsx(r))) return undefined
+  // Every path must return a value: a path that falls off the end is `undefined` on the web, which a native getter
+  // of the block's type cannot return (Swift "missing return", Kotlin `Any` where `Boolean` is expected).
+  if (!alwaysReturns(stmts)) return undefined
 
   return stmts
+}
+
+/** Whether every path through `stmts` ends in a `return` (or a `throw`). */
+function alwaysReturns(stmts: readonly StatementIR[]): boolean {
+  const last = stmts[stmts.length - 1]
+  if (last === undefined) return false
+  if (last.kind === 'return' || (last.kind as string) === 'throw') return true
+  if (last.kind === 'if') return last.elseBody !== undefined && alwaysReturns(last.then) && alwaysReturns(last.elseBody)
+
+  return false
+}
+
+/**
+ * THE read of a zero-parameter accessor arrow's value (`each={() => list()}` → `list()`), for every position that
+ * takes a value from one. An arrow with a block body keeps its statements in `stmts` and an empty-literal `body`
+ * sentinel; one that reaches a reader here was not lifted (`liftBlockAccessors`), so it is NAMED into `warnings`
+ * rather than read as `""` (#4950), and so is an `async` accessor, whose value is a Promise. No reader may take
+ * `.body` of a zero-parameter arrow itself: `accessor-body-invariant.test.ts` holds the sources to that.
+ */
+export function accessorBody(e: ExprIR, warnings: string[]): ExprIR {
+  if (e.kind !== 'arrow' || e.params.length > 0) return e
+  const w =
+    e.async === true
+      ? asyncAccessorWarning()
+      : e.stmts !== undefined && e.stmts.length > 0
+        ? blockAccessorWarning()
+        : undefined
+  if (w !== undefined && !warnings.includes(w)) warnings.push(w)
+
+  return e.body
+}
+
+export function asyncAccessorWarning(): string {
+  return 'An `async` accessor (`() => { … await … }`) has no native lowering — its value is a Promise on the web, and natively it would read as the body\'s bare value or an empty value. Load the data with a query / fetch hook or in an `effect` that sets a signal, and read the signal.'
 }
 
 /** An immediately invoked value block: `(() => { …; return x })()`. */
@@ -103,7 +140,7 @@ function invokedValueBlockOf(e: ExprIR): StatementIR[] | undefined {
  * accessor unwrap, so the text is shared and identical on both targets.
  */
 export function blockAccessorWarning(): string {
-  return 'A block-bodied accessor (`() => { const x = …; return x }`) in this position has no native lowering — it would read as an empty value. Block accessors lower when written directly on a control-flow element (`<For each>`, `<Show when>`) or a primitive, or as a child, at the component\'s own JSX level; inside a callback (a `<For>` row, a render prop) or on a user component\'s prop, write an expression body (`() => list().filter(…)`) or move the statements into a component-level `computed(() => { … })` and pass it.'
+  return 'A block-bodied accessor (`() => { const x = …; return x }`) in this position has no native lowering — it would read as an empty value. A block lowers only when every path returns a value and none returns JSX. Block accessors lower when written directly on a control-flow element (`<For each>`, `<Show when>`) or a primitive, or as a child, at the component\'s own JSX level; inside a callback (a `<For>` row, a render prop) or on a user component\'s prop, write an expression body (`() => list().filter(…)`) or move the statements into a component-level `computed(() => { … })` and pass it.'
 }
 
 /**

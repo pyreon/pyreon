@@ -19,6 +19,7 @@
  *   caller gets a NAMED warning rather than a silent drop.
  */
 
+import { accessorBody } from './block-accessor-lift'
 import type { AttrIR, ExprIR } from './types'
 
 /**
@@ -51,10 +52,6 @@ function findAttr(e: JsxElement, name: string): Extract<AttrIR, { kind: 'attr' }
   )
 }
 
-/** `() => x` reads as the value `x` — the same unwrap the emitters apply. */
-function unwrapZeroArgArrow(e: ExprIR): ExprIR {
-  return e.kind === 'arrow' && e.params.length === 0 ? e.body : e
-}
 
 export function resolveFieldShape(e: JsxElement, readStatic: ReadStatic): FieldShape {
   const warnings: string[] = []
@@ -99,7 +96,7 @@ export function resolveFieldShape(e: JsxElement, readStatic: ReadStatic): FieldS
           `<Field multiline lines>: \`lines\` must be a number — the default of ${FIELD_DEFAULT_LINES} is used.`,
         )
       } else {
-        lines = { kind: 'dynamic', expr: unwrapZeroArgArrow(linesAttr.value) }
+        lines = { kind: 'dynamic', expr: accessorBody(linesAttr.value, warnings) }
       }
     }
   }
