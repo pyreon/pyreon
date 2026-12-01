@@ -373,10 +373,17 @@ export function islandsRuntimeChunk(
               // app client imports the renderer) never loads the island
               // hydration code below; in one group with it, every app page did.
               { name: 'pyreon-runtime', priority: 2, test: RUNTIME_DOM_MODULE },
-              // `@pyreon/server/client` and zero's own `client-islands` (source
-              // or lib chunk) with what is left of their dependencies (the
-              // island codec, the strategies): loaded by islands-only pages only.
-              { name: 'islands-runtime', priority: 1, test: ISLANDS_RUNTIME_BOOTSTRAP },
+              // `@pyreon/server/client` (the hydrator, the island codec, the
+              // strategies: all under its own `src/`/`lib/`) and zero's own
+              // `client-islands`: loaded by islands-only pages only. Without
+              // their dependencies: a group takes its modules' dependencies
+              // along, so a module the APP client shares with the island code
+              // (zero's `object-literal.ts`, `@pyreon/core`'s environment
+              // flags) landed in this chunk and every app page imported it
+              // from here, hydrator and all (Vite 8.4 / Rolldown 1.3 placed
+              // them so; 8.3 happened not to). Such a module now gets a shared
+              // chunk of its own.
+              { name: 'islands-runtime', priority: 1, test: ISLANDS_RUNTIME_BOOTSTRAP, includeDependenciesRecursively: false },
             ],
           },
         },
