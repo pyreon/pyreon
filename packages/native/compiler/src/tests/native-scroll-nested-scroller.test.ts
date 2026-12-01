@@ -9,7 +9,8 @@
 // with a `height` / `maxHeight` (`width` / `maxWidth`) style bounds it again; the other axis passes through. It is
 // applied where each element is EMITTED (any position), and a same-file component or view helper carries the same
 // facts in its summary — the axis of each scroller it renders, lazy or eager, bounded inside it or not — so the call
-// site is judged exactly like the inline twin. The table below asserts each layout both ways: the warning it gets
+// site is judged exactly like the inline twin. Content passed INTO a same-file component (`children`, a view slot, a
+// render prop) is emitted at the call site, so it is judged inside the frames that component puts around that slot. The table below asserts each layout both ways: the warning it gets
 // and, for the shapes Compose lays out fine, silence. The emit itself is unchanged; SwiftUI has no such rule.
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -58,6 +59,27 @@ const SLOT = `function Slot(props: { render: (xs: Row[]) => VNodeChild }) {
 const comp = (name: string, view: string): string => `function ${name}() {
   return ${view}
 }`
+
+const CLAMP = 'function Clamp(props: { children?: VNodeChild }) { return <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> }'
+const BOX = 'function Box(props: { children?: VNodeChild }) { return <Stack style={{ height: 200 }}>{props.children}</Stack> }'
+const NARROW = 'function Narrow(props: { children?: VNodeChild }) { return <Stack style={{ maxWidth: 200 }}>{props.children}</Stack> }'
+const PAGE = 'function Page(props: { children?: VNodeChild }) { return <Scroll><Text>title</Text>{props.children}</Scroll> }'
+const CARD = `function Card(props: { header: VNodeChild; children?: VNodeChild }) {
+  return <Stack><Stack style={{ height: 120 }}>{props.header}</Stack>{props.children}</Stack>
+}`
+const PANE = 'function Pane(props: { render: (xs: Row[]) => VNodeChild }) { return <Stack style={{ maxHeight: 200 }}>{props.render(rows)}</Stack> }'
+const FEED = 'function Feed(props: { render: (xs: Row[]) => VNodeChild }) { return <Scroll><Text>title</Text>{props.render(rows)}</Scroll> }'
+const MAYBE = `function Maybe(props: { tight: boolean; children?: VNodeChild }) {
+  return props.tight ? <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> : <Stack>{props.children}</Stack>
+}`
+const EITHER = `function Either(props: { tight: boolean; children?: VNodeChild }) {
+  return props.tight ? <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> : <Stack style={{ height: 300 }}>{props.children}</Stack>
+}`
+const FRAMED = `function Framed(props: { children?: VNodeChild }) {
+  const frame = () => <Stack style={{ height: 200 }}>{props.children}</Stack>
+  return <Stack>{frame()}</Stack>
+}`
+const VIA_PAGE = /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Page> puts around its children/
 
 const LIST_IN_SCROLL = /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\)/
 const LIST_IN_ROW = /^A <For> \(a LazyColumn\) is rendered inside a <For> row \(a LazyColumn item\)/
@@ -109,6 +131,23 @@ const TABLE: [string, string, RegExp | null][] = [
   ['a horizontal <Scroll> holding a list, at the root', screen(`<Stack><Scroll axis="horizontal"><Text>a</Text>${FOR}</Scroll></Stack>`), null],
   ['a list beside a <Scroll>, not in it', screen(`<Stack><Scroll><Text>a</Text></Scroll>${FOR}</Stack>`), null],
   ['a component rendering a <For>, at the root', screen('<Stack><Rows /></Stack>', comp('Rows', FOR)), null],
+
+  // ── content passed INTO a same-file component: judged inside the frames the component puts around that slot ──
+  ['a <For> passed into a wrapper that caps its children (maxHeight), in a <For> row', inRow(`<Clamp>${FOR}</Clamp>`, CLAMP), null],
+  ['a <For> passed into a wrapper sized height: 200, in a kept <Scroll>', inScroll(`<Box>${FOR}</Box>`, BOX), null],
+  ['a <For> passed into a wrapper that caps only its WIDTH, in a <For> row', inRow(`<Narrow>${FOR}</Narrow>`, NARROW), LIST_IN_ROW],
+  ['a carousel passed into a wrapper that caps only its HEIGHT, in a horizontal <Scroll>', screen(`<Scroll axis="horizontal"><Text>a</Text><Clamp>${CAROUSEL}</Clamp></Scroll>`, CLAMP), HSCROLL_IN_HSCROLL],
+  ['a <For> passed into a wrapper that scrolls its children, at the root', screen(`<Stack><Page>${FOR}</Page></Stack>`, PAGE), VIA_PAGE],
+  ['  the same wrapper given plain content', screen('<Stack><Page><Text>a</Text></Page></Stack>', PAGE), null],
+  ['a <For> through a wrapper that forwards its children into the capping wrapper, in a <For> row', inRow(`<Outer>${FOR}</Outer>`, `${CLAMP}\nfunction Outer(props: { children?: VNodeChild }) { return <Stack><Clamp>{props.children}</Clamp></Stack> }`), null],
+  ['a <For> through a wrapper that forwards its children into the scrolling wrapper, at the root', screen(`<Stack><Shell>${FOR}</Shell></Stack>`, `${PAGE}\nfunction Shell(props: { children?: VNodeChild }) { return <Stack><Page>{props.children}</Page></Stack> }`), /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Shell> puts around its children/],
+  ['a <For> in a view slot the component sizes, in a <For> row', inRow(`<Card header={${FOR}}><Text>body</Text></Card>`, CARD), null],
+  ['  the same component given the <For> as its unsized children', inRow(`<Card header={<Text>h</Text>}>${FOR}</Card>`, CARD), LIST_IN_ROW],
+  ['a <For> in a render prop the component caps, in a <For> row', inRow(`<Pane render={(xs: Row[]) => <For each={xs} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>} />`, PANE), null],
+  ['a <For> in a render prop the component scrolls, at the root', screen(`<Stack><Feed render={(xs: Row[]) => <For each={xs} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>} /></Stack>`, FEED), /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Feed> puts around its `render`/],
+  ['a <For> in a wrapper that caps its children in only ONE branch, in a <For> row', inRow(`<Maybe tight={true}>${FOR}</Maybe>`, MAYBE), LIST_IN_ROW],
+  ['a <For> in a wrapper that caps its children in EVERY branch, in a <For> row', inRow(`<Either tight={true}>${FOR}</Either>`, EITHER), null],
+  ['a <For> in a wrapper that caps its children through its own local view function, in a <For> row', inRow(`<Framed>${FOR}</Framed>`, FRAMED), null],
 ]
 
 describe('#4970: a scroller nested in an unbounded scroller of its axis is named wherever it sits (Kotlin)', () => {

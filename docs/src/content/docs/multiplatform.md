@@ -458,7 +458,11 @@ is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
 `check` names the shape wherever the inner scroller sits: a nested element, a
 render-prop callback (`<Data>{(list) => <For …/>}</Data>`), a conditional, a
 slot, or a same-file component or view helper that renders one, judged by the
-same rule as the inline shape (#4970). The fix it suggests depends on the shape:
+same rule as the inline shape (#4970). Content you pass into a same-file
+component (`children`, a view slot, a render prop) is judged inside the frames
+that component puts around it: a list passed to a wrapper that caps its
+children's height is fine, and a list passed to a wrapper that renders its
+children inside its own `<Scroll>` is named. The fix it suggests depends on the shape:
 a list in a `<Scroll>` gets a `<Scroll>` of its own (or a fixed height); a list
 in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
 lazy list. Not yet seen: a component from ANOTHER file that renders a list, and
