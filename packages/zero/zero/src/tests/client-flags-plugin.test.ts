@@ -289,6 +289,9 @@ describe('every page islands-only', () => {
     const groups = (await hook({ root: some }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
     const dom = groups.find((g) => g.name === 'pyreon-runtime')!
     const islands = groups.find((g) => g.name === 'islands-runtime')!
+    // The island chunk takes only its own modules: a dependency it shares
+    // with the app client must not drag every app page into it.
+    expect(islands.includeDependenciesRecursively).toBe(false)
     expect(dom.priority).toBeGreaterThan(islands.priority)
     expect((dom.test as RegExp).test('/repo/packages/core/runtime-dom/src/hydrate.ts')).toBe(true)
     expect((islands.test as RegExp).test('/repo/packages/core/server/src/client.ts')).toBe(true)

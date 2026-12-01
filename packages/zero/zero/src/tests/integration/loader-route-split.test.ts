@@ -9,6 +9,7 @@ import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { zeroPlugin } from '../../vite-plugin'
 
@@ -20,6 +21,7 @@ let chunks: { file: string; code: string }[] = []
 beforeAll(async () => {
   await rm(DIST, { recursive: true, force: true })
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     plugins: [pyreon(), ...zeroPlugin({ mode: 'spa' })],

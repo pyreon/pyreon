@@ -7,6 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, expect, it } from 'vitest'
 import { imagePlugin } from '../../image-plugin'
 
@@ -24,6 +25,7 @@ it('emits content-hashed variants and a descriptor that points at them', async (
   writeFileSync(join(root, 'main.js'), "import hero from './hero.png?optimize'\nexport const src = hero.srcset\n")
 
   await build({
+    cacheDir: testCacheDir(),
     root,
     configFile: false,
     logLevel: 'error',

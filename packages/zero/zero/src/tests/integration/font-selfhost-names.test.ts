@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { fontPlugin } from '../../font'
 
 // Google serves dynamically subset files at `…/l/font?kit=…`. Their last path
@@ -33,6 +34,7 @@ describe('self-hosted Google font file names through a real Vite build', () => {
     })
     try {
       await build({
+        cacheDir: testCacheDir(),
         root,
         configFile: false,
         logLevel: 'silent',
