@@ -833,6 +833,110 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
     }
 
+    // Media — Image `fit` GEOMETRY. The square red fixture goes into two
+    // frames twice as wide as they are tall. `contain` keeps the whole
+    // square, so the edges of its frame are empty; `cover` fills the frame,
+    // so the same spots are red. `cover` must also stay INSIDE its frame:
+    // `.scaledToFill()` draws a 96x96 image over a 96x48 frame, and without
+    // `.clipped()` the extra 24 points paint over whatever is above and below.
+    //
+    // Every reading is a SCREEN pixel at a position computed from the row's
+    // layout: the 48-point dot, then the two 96x48 frames, 8 points apart,
+    // top-aligned. The elements' own accessibility frames are not used for
+    // that, because an image's accessibility frame is the drawn image, not
+    // the layout frame around it — the first version of this test read a
+    // contained image as "painted edge to edge" for that reason.
+    func test_imageFitGeometryFollowsTheProp() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+
+        XCTAssertTrue(
+            app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
+            "Home page did not render"
+        )
+        app.buttons["View media"].tap()
+        XCTAssertTrue(
+            app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
+            "Media page did not render"
+        )
+        let dot = app.descendants(matching: .any)["remote-dot"].firstMatch
+        XCTAssertTrue(dot.waitToExist(timeout: 15), "remote-dot element missing")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["fit-contain"].firstMatch.waitToExist(timeout: 15),
+            "fit-contain element missing"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["fit-cover"].firstMatch.waitToExist(timeout: 15),
+            "fit-cover element missing"
+        )
+
+        let window = app.windows.firstMatch.frame
+        let origin = dot.frame
+        XCTAssertEqual(origin.width, 48, accuracy: 1, "the dot is not the 48-point anchor the layout maths assumes")
+        let containLeft = origin.minX + 48 + 8
+        let coverLeft = containLeft + 96 + 8
+        let midY = origin.midY
+
+        // Red within a 6-point box centred on a screen point.
+        func isRed(_ screen: UIImage, x: CGFloat, y: CGFloat) -> Bool {
+            let unit = CGRect(
+                x: (x - 3) / window.width, y: (y - 3) / window.height,
+                width: 6 / window.width, height: 6 / window.height
+            )
+            guard let px = Self.averageColor(of: screen, in: unit) else { return false }
+            return px.r > 200 && px.g < 80 && px.b < 80
+        }
+
+        // Both images have loaded once the centres of their frames are red.
+        var screen = XCUIScreen.main.screenshot().image
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            screen = XCUIScreen.main.screenshot().image
+            if isRed(screen, x: containLeft + 48, y: midY), isRed(screen, x: coverLeft + 48, y: midY) { break }
+            usleep(500_000)
+        }
+        XCTAssertTrue(isRed(screen, x: containLeft + 48, y: midY), "the contained image never rendered red")
+        XCTAssertTrue(isRed(screen, x: coverLeft + 48, y: midY), "the covering image never rendered red")
+
+        XCTAssertFalse(
+            isRed(screen, x: containLeft + 8, y: midY),
+            "fit=contain painted the left edge of its frame — the image was cropped or stretched"
+        )
+        XCTAssertFalse(
+            isRed(screen, x: containLeft + 88, y: midY),
+            "fit=contain painted the right edge of its frame — the image was cropped or stretched"
+        )
+        XCTAssertTrue(
+            isRed(screen, x: coverLeft + 8, y: midY),
+            "fit=cover left the left edge of its frame empty — the image was not scaled to fill"
+        )
+        XCTAssertTrue(
+            isRed(screen, x: coverLeft + 88, y: midY),
+            "fit=cover left the right edge of its frame empty — the image was not scaled to fill"
+        )
+        // Overflow: 9 points above and below the cover frame. An unclipped
+        // cover image is 24 points taller than its frame on each side.
+        XCTAssertFalse(
+            isRed(screen, x: coverLeft + 48, y: origin.minY - 9),
+            "fit=cover drew above its frame — the scaled image is not clipped"
+        )
+        XCTAssertFalse(
+            isRed(screen, x: coverLeft + 48, y: origin.maxY + 9),
+            "fit=cover drew below its frame — the scaled image is not clipped"
+        )
+    }
+
+    /// Average colour of a region of a UIImage. `unit` is the region in unit
+    /// coordinates (0...1 on both axes, origin top-left).
+    private static func averageColor(of image: UIImage, in unit: CGRect) -> (r: Int, g: Int, b: Int)? {
+        guard let cg = image.cgImage else { return nil }
+        let w = CGFloat(cg.width)
+        let h = CGFloat(cg.height)
+        let rect = CGRect(x: unit.minX * w, y: unit.minY * h, width: unit.width * w, height: unit.height * h).integral
+        guard let cropped = cg.cropping(to: rect) else { return nil }
+        return averageColor(of: UIImage(cgImage: cropped))
+    }
+
     /// Average colour of a UIImage: draw the whole image into a 1x1 RGBA
     /// context — for the solid-red fixture the average IS the fixture
     /// colour, and averaging is immune to off-by-center sampling.
