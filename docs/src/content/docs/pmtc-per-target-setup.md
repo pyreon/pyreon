@@ -168,8 +168,14 @@ val pyreonWire = providers.exec {
         "--android-out=" + file("pyreon-native.srcdirs").path,
         "--json", // the wiring on stdout: a configuration-cache entry is invalidated when it changes
     )
+    // Without this, a failing wire stops the build with only "Process 'command 'node'' finished
+    // with non-zero exit value 2": check the exit value yourself and show wire's own error.
+    isIgnoreExitValue = true
 }
-pyreonWire.result.get() // fails the configuration with wire's error if it exits non-zero
+val pyreonWireExit = pyreonWire.result.get().exitValue
+if (pyreonWireExit != 0) {
+    throw GradleException("pyreon-native wire failed:\n" + pyreonWire.standardError.asText.get())
+}
 
 android {
     sourceSets {
@@ -186,7 +192,7 @@ android {
 }
 ```
 
-The scaffold's `app/build.gradle.kts` is the complete version: it finds `@pyreon/native-cli` in a hoisted install too, and turns a missing install, a missing `node` and a failed `wire` into `[Pyreon]` messages that name the fix.
+The scaffold's `app/build.gradle.kts` is the complete version ([the block to copy](/docs/create-multiplatform#upgrading-an-app-scaffolded-with-055-or-earlier)): it finds `@pyreon/native-cli` in a hoisted install, finds `node` where an IDE launched from the Dock can see it and hands the same one to the compile task, and turns a missing install, a missing `node` and a failed `wire` into `[Pyreon]` messages that name the fix.
 
 The runtimes also need their own library dependencies on the app module (Compose, kotlinx-serialization, OkHttp, and the media/imaging artifacts for the primitives you use). Copy the `dependencies { }` block from a scaffolded project's `app/build.gradle.kts` rather than assembling it by hand. See [Native Packages → Android](./native-packages.md#android-a-generated-srcdir-list) for the details.
 

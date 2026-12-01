@@ -73,7 +73,7 @@ describe('scaffold ios/project.yml — structure', () => {
 
   it('build-ios.sh passes --app to wire (Xcode runs it with cwd = ios/, which has no package.json)', () => {
     const sh = buildScaffold({ name: 'my-app' }).find((f) => f.path === 'scripts/build-ios.sh')!.content
-    expect(sh).toMatch(/pyreon-native wire\b[^\n]*--app="\$\{PROJECT_DIR\}"/)
+    expect(sh).toMatch(/pyreon_native wire\b[^\n]*--app="\$\{PROJECT_DIR\}"/)
   })
 })
 

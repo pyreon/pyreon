@@ -124,10 +124,10 @@ describe('buildScaffold — file tree', () => {
     // Both build scripts invoke stage-web, gated on a `web/` dir so it's
     // a no-op when the app ships no viz bundle.
     const buildIos = get('scripts/build-ios.sh')
-    expect(buildIos).toContain('pyreon-native stage-web --target=ios')
+    expect(buildIos).toContain('pyreon_native stage-web --target=ios')
     expect(buildIos).toContain('${PROJECT_DIR}/web')
     const buildAndroid = get('scripts/build-android.sh')
-    expect(buildAndroid).toContain('pyreon-native stage-web --target=android')
+    expect(buildAndroid).toContain('pyreon_native stage-web --target=android')
     // Android stages into app/src/main → assets/ (file:///android_asset/).
     expect(buildAndroid).toContain('${PROJECT_DIR}/android/app/src/main')
   })
@@ -237,8 +237,8 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     const buildAndroid = get('scripts/build-android.sh')
     // It runs as the pyreonCompile TASK, after Gradle has fixed the source set, so wiring here
     // came one build too late. build.gradle.kts runs wire at configuration time instead.
-    expect(buildAndroid).not.toMatch(/^\s*npx pyreon-native wire/m)
-    expect(buildAndroid).toContain('pyreon-native build --target=android')
+    expect(buildAndroid).not.toMatch(/^\s*(npx pyreon-native|pyreon_native) wire/m)
+    expect(buildAndroid).toContain('pyreon_native build --target=android')
     expect(get('android/app/build.gradle.kts')).toContain('"wire"')
   })
 
