@@ -271,6 +271,15 @@ import type {
 // `_enumNames` / `_signalEnumTypes` / `_activeEnumType` comment for
 // the structural rationale (avoiding ctx-threading at all call sites).
 let _enumNames: Set<string> = new Set()
+/** Mirror of emit-swift's `_enumCases`. */
+let _enumCasesKotlin: Map<string, ReadonlySet<string>> = new Map()
+
+/** Mirror of emit-swift's `constEnumCase`: a module const holding a case of the active enum, read as that case. */
+function constEnumCaseKotlin(name: string): string | undefined {
+  if (_activeEnumType === undefined || _kotlinExprInferCtx.locals.has(name) || _signalNames.has(name)) return undefined
+  const value = _constStringMapKotlin.get(name)
+  return typeof value === 'string' && _enumCasesKotlin.get(_activeEnumType)?.has(value) === true ? value : undefined
+}
 
 /**
  * One template-literal interpoland. A Double goes through the runtime's
@@ -649,6 +658,12 @@ function expectedStructForKotlin(fields: readonly { name: string }[]): string | 
 let _currentReturnTypeKotlin: TypeIR | undefined
 
 /** Mirror of `withEnumReturnCtx` in emit-swift.ts — see that copy. */
+/** Mirror of emit-swift's `enumAnnotation`: `t` when it names an enum (optionally `| undefined`), else undefined (#4972). */
+function enumAnnotationKotlin(t: TypeIR | undefined): TypeIR | undefined {
+  const u = t === undefined ? undefined : unwrapOptionalType(t)
+  return u?.kind === 'typeRef' && u.args.length === 0 && _enumNames.has(u.name) ? t : undefined
+}
+
 function withEnumReturnCtxKotlin<T>(fn: () => T): T {
   const rt = _currentReturnTypeKotlin
   const isEnum = rt !== undefined && rt.kind === 'typeRef' && _enumNames.has(rt.name)
@@ -869,7 +884,8 @@ function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: 
   if (arg.kind === 'identifier' && _helperFnNames.has(arg.name) && !_kotlinExprInferCtx.locals.has(arg.name)) {
     return `::${kotlinIdent(arg.name)}`
   }
-  const text = emitKotlinExpr(arg, indent)
+  // Through the parameter's type (mirror of the Swift twin): a string literal into an enum parameter is a case.
+  const text = withExpectedTypeKotlin(expected, () => emitKotlinExpr(arg, indent))
   if (expected === undefined) return text
   const actual = inferType(arg, _kotlinExprInferCtx)
   if (
@@ -979,6 +995,7 @@ export function emitKotlin(
     if (!md.mutable) _moduleConstExprsKotlin.set(md.name, md.initial)
   }
   _enumNames = new Set(enums.map((e) => e.name))
+  _enumCasesKotlin = new Map(enums.map((e) => [e.name, new Set(e.cases)]))
   // Build the struct-fields key map — mirror of emit-swift's logic.
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()
@@ -1865,10 +1882,11 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
   if (d.kind === 'on-mount' || d.kind === 'effect') return ''
   // Phase 5b: a plain value const → a composable-body `val` (captures-once).
   if (d.kind === 'value') {
+    // An enum annotation steers the value too (`val m = Mode.off`), as an object/array one steers its struct (#4972).
     const steer =
       d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
         ? d.type
-        : undefined
+        : enumAnnotationKotlin(d.type)
 
     return `val ${kotlinIdent(d.name)} = ${withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))}`
   }
@@ -2041,15 +2059,24 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     // computed-body emit is the third statement-body path (after handler /
     // function-decl decls). Restored after. Mirror of the Swift side.
     const savedLocals = seedHandlerLocals(d.body, _kotlinExprInferCtx)
-    const bodyLines = emitKotlinStmtLines(d.body, 6, bodyCtx).join('\n')
+    // `computed<Mode>(() => { … return 'on' })`: its returns are emitted against the enum (#4972).
+    const prevReturnType = _currentReturnTypeKotlin
+    if (enumAnnotationKotlin(d.type) !== undefined) _currentReturnTypeKotlin = d.type
+    let bodyLines: string
+    try {
+      bodyLines = emitKotlinStmtLines(d.body, 6, bodyCtx).join('\n')
+    } finally {
+      _currentReturnTypeKotlin = prevReturnType
+    }
     _kotlinExprInferCtx.locals = savedLocals
 
     return [`val ${kotlinIdent(d.name)} by remember { derivedStateOf {`, bodyLines, `    } }`].join(
       '\n',
     )
   }
+  const value = withExpectedTypeKotlin(enumAnnotationKotlin(d.type), () => emitKotlinExpr(d.expr!, 0))
 
-  return `val ${kotlinIdent(d.name)} by remember { derivedStateOf { ${emitKotlinExpr(d.expr!, 0)} } }`
+  return `val ${kotlinIdent(d.name)} by remember { derivedStateOf { ${value} } }`
 }
 
 /**
@@ -2872,7 +2899,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const steer =
         s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
           ? s.declaredType
-          : undefined
+          : enumAnnotationKotlin(s.declaredType)
       try {
         return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${ann} = ${withExpectedTypeKotlin(steer, () => emitKotlinExpr(s.expr, indent))}`
       } finally {
@@ -3840,6 +3867,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
     case 'identifier': {
       const constant = lowerPluginIdentifier(e.name, 'kotlin', () => kotlinEmitContext(0))
       if (constant !== undefined) return constant
+      const asCase = constEnumCaseKotlin(e.name)
+      if (asCase !== undefined) return `${_activeEnumType}.${kotlinEnumEntry(asCase)}`
       const numberGlobal = _kotlinExprInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'kotlin')
       if (numberGlobal !== undefined) return numberGlobal
       if (isModuleStateReadKt(e.name)) return `${moduleStateClassName()}.${kotlinIdent(e.name)}`
@@ -10344,7 +10373,8 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       const expected = isUserComponent
         ? _componentPropsMapKotlin.get(e.tag)?.find((p) => p.name === a.name)?.type
         : undefined
-      const value = emitKotlinExpr(a.value, indent)
+      // An enum-typed prop takes its case (`<Badge mode="on" />` → `mode = Mode.on`).
+      const value = withExpectedTypeKotlin(enumAnnotationKotlin(expected), () => emitKotlinExpr(a.value, indent))
       argParts.push(
         `${kotlinIdent(safeIdent(a.name))} = ${isValueAccessorForFunction(a.value, expected, _kotlinExprInferCtx) ? `{ ${value} }` : value}`,
       )

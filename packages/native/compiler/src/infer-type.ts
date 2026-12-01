@@ -578,6 +578,9 @@ function inferComputedReturnType(
   d: Extract<DeclIR, { kind: 'computed' }>,
   ctx: InferenceCtx,
 ): TypeIR {
+  // `computed<Mode>(…)` over a string-literal union IS that enum (the emitters declare it so); a named struct keeps
+  // the value's own inference, as before.
+  if (d.type?.kind === 'typeRef' && !ctx.structs.has(d.type.name)) return d.type
   if (d.expr !== undefined) return inferType(d.expr, ctx)
   if (d.body !== undefined) {
     const ret = findFirstReturnExpr(d.body, ctx)

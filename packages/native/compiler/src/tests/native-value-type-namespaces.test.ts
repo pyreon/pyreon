@@ -44,7 +44,9 @@ describe('a value and a type of the same name', () => {
       })
 
       it('references follow the rename; type positions do not', () => {
-        expect(out.code).toContain(`${bind} shelf = ShelfValue`)
+        // `const shelf: Shelf = Shelf` reads the const in an ENUM position, so it is the case the const holds (#4972),
+        // not the renamed String binding (which a `Shelf`-typed use of `shelf` would reject).
+        expect(out.code).toContain(target === 'swift' ? 'let shelf: Shelf = .reading' : 'val shelf = Shelf.reading')
         expect(out.code).toContain('LimitsValue')
         expect(out.code).toContain(target === 'swift' ? 'PyreonQuery<Book>' : 'PyreonQuery<Book>(')
       })

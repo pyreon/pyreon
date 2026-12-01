@@ -706,6 +706,12 @@ The dedicated emitters look attributes up BY NAME (`attrs.find(a => a.name === '
 
 ---
 
+### PMTC: a type annotation honoured only for the value shapes one bug needed.
+
+A `const` annotation steered only object/array literals to their struct, so `const m: Mode = 'off'` (a string-literal union, an enum natively) emitted a String and `show(m)` failed to compile with no warning; `computed<Mode>` dropped its type argument and a component prop never saw its type (#4972). An annotation or type argument is a TYPED POSITION: emit the value against it (`withExpectedType`), whatever the value's shape. Lock: `native-typed-enum-values.test.ts`.
+
+---
+
 ### PMTC component constructors treated as plain values.
 
 A mutable package class stored as a body-local `value` was recreated on every native render; Swift's value-const substitution created another instance at every handler use, and map-shaped type inference changed class methods into dictionary operations. Package-owned `declConstructs` must claim such constructor sites and return an `ext` declaration with stable storage and member/method typing. `@pyreon/sized-map` uses `@State` / `remember`; its constructor remains an expression outside component setup. Match imported constructors through `ModuleScan.isImportedReference`, not a file-wide set of local spellings: parameters, local declarations, and nested scopes can shadow the import. Locked by `native-sized-map-bindings.test.ts` and `import-reference.test.ts`, plus `native-sized-map-state.test.ts` against the shipped classes and platform stubs, plus real SwiftUI when available.

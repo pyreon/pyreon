@@ -382,13 +382,13 @@
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|swift": {
-      "sha": "168c32e43e445e7ecffe614d2597a9bb2efc191666662aeef2da9b9d5955a987",
-      "bytes": 7936,
+      "sha": "93e50cbf6b83cf27e8b8c0dfa82864c6527709c70fcb490aa3d290e2b928ed49",
+      "bytes": 7941,
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|kotlin": {
-      "sha": "2b3f9ad3e8716aed7911142425befc16b95477ca147c7a4b6b5c9424c55ff1e3",
-      "bytes": 7898,
+      "sha": "05de7aba16de2b76c2bdc0db0ea15e73e87659346ca1940cc2d2052786494558",
+      "bytes": 7901,
       "warnings": 0
     },
     "fixture:webview-data-bridge.tsx|swift": {

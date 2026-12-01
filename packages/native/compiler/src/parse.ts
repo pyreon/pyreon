@@ -4691,6 +4691,9 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
     return { kind: 'signal', name, type, initial }
   }
   if (calleeName === 'computed') {
+    // `computed<Mode>(…)`: a NAMED type argument is kept; the emitters apply it when it names an enum (see DeclIR).
+    const written = ((init.typeArguments?.params as AnyNode[] | undefined)?.length ?? 0) > 0 ? parseGenericTypeArg(init, ctx) : undefined
+    const typed = written?.kind === 'typeRef' && written.args.length === 0 ? { type: written } : {}
     const arg = init.arguments?.[0]
     if (!arg || arg.type !== 'ArrowFunctionExpression') {
       ctx.warnings.push(
@@ -4713,7 +4716,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       // Both shapes type-check identically; the legacy form keeps the
       // existing snapshots stable for the common-case 1-return body.
       if (stmts.length === 1 && stmts[0]?.kind === 'return' && stmts[0].expr !== undefined) {
-        return { kind: 'computed', name, expr: stmts[0].expr }
+        return { kind: 'computed', name, expr: stmts[0].expr, ...typed }
       }
       // Multi-statement body — populate `body` with the full statement
       // sequence. The emit pass renders this as a Swift multi-statement
@@ -4722,11 +4725,11 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       // etc. Phase 2 follow-up closing the TodoMVC `visible: Any { xs }`
       // typecheck blocker — pre-PR the parser silently dropped
       // pre-return statements and emitted a synthetic expression.
-      return { kind: 'computed', name, body: stmts }
+      return { kind: 'computed', name, body: stmts, ...typed }
     }
     const expr: ExprIR = parseExpr(body, ctx)
 
-    return { kind: 'computed', name, expr }
+    return { kind: 'computed', name, expr, ...typed }
   }
   // C4 — `@pyreon/router` hook recognition. Three shapes:
   //
@@ -4847,8 +4850,32 @@ function withValueDeclType(
   const ann = (node.id as AnyNode | undefined)?.typeAnnotation?.typeAnnotation as
     | AnyNode
     | undefined
+  if (ann) return { ...d, type: parseTypeAnnotation(ann, ctx) }
+  const cast = castNamedType(node.init as AnyNode | undefined, ctx)
 
-  return ann ? { ...d, type: parseTypeAnnotation(ann, ctx) } : d
+  return cast ? { ...d, type: cast } : d
+}
+
+/**
+ * The NAMED type an initializer is cast to (`'on' as Mode`), which types its binding as an annotation would: the cast
+ * is transparent to the value, so without this `const m = 'on' as Mode` emitted a String where the `Mode` enum is
+ * expected (#4972). Only a plain named type over string literals (the values a union names): any other cast keeps
+ * its existing lowering.
+ */
+function castNamedType(init: AnyNode | undefined, ctx: ParseCtx): TypeIR | undefined {
+  if (init?.type !== 'TSAsExpression' && init?.type !== 'TSTypeAssertion') return undefined
+  if (!isStringLiteralLeaves(init.expression as AnyNode)) return undefined
+  const t = parseTypeAnnotation(init.typeAnnotation, ctx)
+
+  return t.kind === 'typeRef' && t.args.length === 0 ? t : undefined
+}
+
+/** A string literal, or a conditional / parenthesis whose every branch is one (`flag ? 'on' : 'off'`). */
+function isStringLiteralLeaves(n: AnyNode | undefined): boolean {
+  if (n?.type === 'ParenthesizedExpression') return isStringLiteralLeaves(n.expression)
+  if (n?.type === 'ConditionalExpression') return isStringLiteralLeaves(n.consequent) && isStringLiteralLeaves(n.alternate)
+
+  return (n?.type === 'Literal' || n?.type === 'StringLiteral') && typeof n.value === 'string'
 }
 
 /**
@@ -6337,7 +6364,7 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       const ann = (d.id as AnyNode | undefined)?.typeAnnotation?.typeAnnotation as
         | AnyNode
         | undefined
-      const declaredType = ann ? parseTypeAnnotation(ann, ctx) : undefined
+      const declaredType = ann ? parseTypeAnnotation(ann, ctx) : castNamedType(d.init, ctx)
       // `let out: string` with no initializer — assigned later, typically once
       // per branch. Dropping it (the old behavior) left every later assignment
       // naming a variable that was never declared, which both toolchains reject
