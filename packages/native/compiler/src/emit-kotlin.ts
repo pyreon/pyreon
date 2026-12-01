@@ -13,6 +13,7 @@ import { dateFieldWarning, kotlinDateSerializer } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
 import {
@@ -733,31 +734,96 @@ function moduleFunctionNamesKotlin(): Set<string> {
   return new Set([..._helperFnNames, ..._moduleViewHelpersKotlin.keys(), ..._moduleClosureNames])
 }
 
+/** The module-level callables (helpers, view helpers, closure consts) of the component being emitted; empty outside one. */
+let _scopeModuleFunctions: ReadonlySet<string> = new Set()
+/** What each name means where the active component writes it (scope-resolve.ts). */
+let _componentScopes: ComponentScopes | undefined
 /**
- * The module-level functions (helpers, view helpers, closure consts) a component can CALL: every one but those a
- * binding of the component itself shadows (a signal, computed, const, prop or local function of the same name). A
- * local callable re-adds itself while the component's declarations are read.
+ * The active component's FUNCTION-typed props (name → parameter count) when it reads them as `props.x`. Natively each
+ * is a parameter of the composable, and Kotlin resolves `fmt()` to an applicable invocable local before a top-level
+ * function, so a module function of the same name is reached through its file-scope alias there
+ * (`kotlinModuleCallableRef`). A prop that is not invocable with those arguments does not capture the call: Kotlin
+ * goes on to the top-level function.
  */
-function moduleFunctionsInScope(all: ReadonlySet<string>, shadowed: ReadonlySet<string>): Set<string> {
-  return new Set([...all].filter((n) => !shadowed.has(n)))
+let _activeFunctionProps: ReadonlyMap<string, number> = new Map()
+/** Module callables referenced through their alias in this file: each gets one `private val` at file scope. */
+let _kotlinModuleAliases: Set<string> = new Set()
+
+/**
+ * Whether `name` is CALLED where it is read (`ref`, the identifier node, says where): a function in scope, unless the
+ * innermost binding of that name there (scope-resolve.ts) is a component binding, a handler's local, a callback
+ * parameter or a loop variable that is not itself callable.
+ */
+function isFunctionInScope(name: string, ref?: object): boolean {
+  if (!_functionNames.has(name)) return false
+  if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
+  const binding = _componentScopes.resolve(name, ref)
+
+  return binding.kind === 'module' || binding.callable
 }
 
-/** The module functions in scope for the component being emitted (`moduleFunctionsInScope`). */
-let _scopeModuleFunctions: ReadonlySet<string> = new Set()
+/** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
+const moduleAliasName = (name: string): string => `__pyreonFn_${name}`
 
 /**
- * Whether `name` is CALLED where it is read: a function in scope, unless a nested binding (a handler's local, a
- * callback parameter, a loop variable) that is not itself a function shadows the module-level one there.
+ * Whether `x` names a view helper where it is written: a component's own, or a module one no closer binding shadows
+ * there (a signal, a handler's local, a callback parameter of the same name is read instead).
  */
-function isFunctionInScope(name: string): boolean {
-  if (!_functionNames.has(name)) return false
-  if (!_scopeModuleFunctions.has(name)) return true
-  for (const locals of [_kotlinExprInferCtx.locals]) {
-    const t = locals.get(name)
-    if (t !== undefined && t.kind !== 'function') return false
+function isViewHelperRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
+  if (x.kind !== 'identifier' || !_viewHelpersKotlin.has(x.name)) return false
+
+  return !_scopeModuleFunctions.has(x.name) || isFunctionInScope(x.name, x)
+}
+
+/**
+ * How a reference to a module callable is spelled at `ref`: its own name, or its file-scope alias when a
+ * function-typed prop of the component taking as many arguments has the same name (`props.fmt() + fmt()` would
+ * otherwise call the prop twice).
+ */
+function kotlinModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
+  const propArity = _activeFunctionProps.get(ref.name)
+  const arity = _componentScopes?.arity(ref)
+  if (
+    propArity !== undefined &&
+    (arity === undefined || arity === propArity) &&
+    _scopeModuleFunctions.has(ref.name) &&
+    _componentScopes?.resolve(ref.name, ref).kind === 'module'
+  ) {
+    _kotlinModuleAliases.add(ref.name)
+
+    return moduleAliasName(ref.name)
   }
 
-  return true
+  return kotlinIdent(ref.name)
+}
+
+/**
+ * Whether `x` names a top-level helper FUNCTION where it is written (a value position takes `::name` in Kotlin). In a
+ * component, by lexical scope (a `catch (stamp)` or a handler's `const stamp` is that binding, not the helper); in a
+ * module-level body, unless a local of the body has the name.
+ */
+function isHelperFunctionRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
+  if (x.kind !== 'identifier' || !_helperFnNames.has(x.name)) return false
+  if (_componentScopes === undefined || !_scopeModuleFunctions.has(x.name)) return !_kotlinExprInferCtx.locals.has(x.name)
+
+  return _componentScopes.resolve(x.name, x).kind === 'module'
+}
+
+/**
+ * The file-scope alias declaration: a function by reference, a closure const by value, and a composable view helper
+ * (which has no function reference) through a forwarding composable.
+ */
+function kotlinModuleAlias(name: string): string {
+  const vh = _moduleViewHelpersKotlin.get(name)
+  if (vh !== undefined) {
+    const params = vh.params.map((p, i) => `a${i}: ${kotlinParamType(p.type, undefined, p.name)}`).join(', ')
+    const args = vh.params.map((_, i) => `a${i}`).join(', ')
+
+    return `@Composable\nprivate fun ${moduleAliasName(name)}(${params}) { ${kotlinIdent(name)}(${args}) }`
+  }
+  const target = _moduleClosureNames.has(name) ? kotlinIdent(name) : `::${kotlinIdent(name)}`
+
+  return `private val ${moduleAliasName(name)} = ${target}`
 }
 
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
@@ -908,7 +974,7 @@ export function _pushKotlinEmitWarning(msg: string): void {
 function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: number): string {
   // A top-level helper passed as a VALUE (`renderChart(spec, measureText)`) is a function reference in Kotlin:
   // the bare name is "function invocation expected". Swift takes the bare name.
-  if (arg.kind === 'identifier' && _helperFnNames.has(arg.name) && !_kotlinExprInferCtx.locals.has(arg.name)) {
+  if (isHelperFunctionRefKotlin(arg)) {
     return `::${kotlinIdent(arg.name)}`
   }
   // Through the parameter's type (mirror of the Swift twin): a string literal into an enum parameter is a case.
@@ -950,6 +1016,7 @@ export function emitKotlin(
 ): { code: string; warnings: string[] } {
   const typedHelpers = [...helperFns, ...(crossFile?.helperFns ?? [])]
   _exportedNames = new Set(crossFile?.exported ?? [])
+  _kotlinModuleAliases = new Set()
   _emitWarnings = []
   _kotlinLayout.reset()
   // Module-scope signals / computeds are the file's shared state (module-state.ts).
@@ -1218,6 +1285,9 @@ export function emitKotlin(
   // Gap 3 PR-3.2/3.3/3.4 — prepend wrapper composables if needed.
   if (_needsKotlinKeepAliveWrapper) parts.push(KOTLIN_KEEP_ALIVE_WRAPPER)
   for (const cp of componentParts) parts.push(cp)
+  // A module function a function prop hides inside a component is called there through its file-scope alias.
+  for (const name of _kotlinModuleAliases) parts.push(kotlinModuleAlias(name))
+  _kotlinModuleAliases = new Set()
   _enumNames = new Set()
   _structFieldsToName = new Map()
   _synthExprStructs = []
@@ -1519,8 +1589,15 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Seed with file-scope helper names so a `dbl(21)` call in this component
   // resolves as a free function.
   // File-scope view helpers are CALLED (`row()`), never read like a signal.
-  _functionNames = moduleFunctionsInScope(moduleFunctionNamesKotlin(), shadowingNames(c.decls, c.props))
+  // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
+  _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set(_functionNames)
+  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
+  _activeFunctionProps = new Map(
+    c.propsParamName === undefined
+      ? []
+      : c.props.flatMap((p) => (p.type.kind === 'function' ? [[p.name, p.type.params.length] as const] : [])),
+  )
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _valueArgFnNames = componentNamesTakingAValue(c, _valueArgHelperNames)
   _serviceBindingsKotlin = bindServices(c.decls)
@@ -1805,6 +1882,8 @@ function emitKotlinComponent(c: ComponentIR): string {
   _signalNames = new Set()
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
+  _componentScopes = undefined
+  _activeFunctionProps = new Map()
   _serviceBindingsKotlin = new Map()
   _asyncDeclsKotlin = []
   _routerRoutes = new Map()
@@ -2563,7 +2642,7 @@ function kotlinCallRendersView(e: ExprIR): boolean {
   const slot = activeSlotRefKotlin(x.callee)
   if (slot !== undefined && !slot.bare) return true
 
-  return x.callee.kind === 'identifier' && _viewHelpersKotlin.has(x.callee.name)
+  return isViewHelperRefKotlin(x.callee)
 }
 
 /**
@@ -2625,7 +2704,7 @@ function emitKotlinSlotArg(
   }
   const forwarded = activeSlotRefKotlin(x)
   if (forwarded !== undefined) return kotlinIdent(forwarded.name)
-  if (x.kind === 'identifier' && _viewHelpersKotlin.has(x.name)) {
+  if (isViewHelperRefKotlin(x)) {
     // Wrapped, never `::renderRow` — the Compose compiler rejects a function
     // reference to a @Composable.
     const h = _viewHelpersKotlin.get(x.name)!
@@ -2653,7 +2732,7 @@ function emitKotlinSlotArg(
 function isKotlinSlotValue(value: ExprIR): boolean {
   const x = value.kind === 'paren' ? value.inner : value
   if (isRenderArrow(x) || isViewShaped(x)) return true
-  return x.kind === 'identifier' && _viewHelpersKotlin.has(x.name)
+  return isViewHelperRefKotlin(x)
 }
 
 /**
@@ -3920,7 +3999,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (numberGlobal !== undefined) return numberGlobal
       if (isModuleStateReadKt(e.name)) return `${moduleStateClassName()}.${kotlinIdent(e.name)}`
 
-      return kotlinIdent(e.name)
+      return kotlinModuleCallableRef(e)
     }
     case 'await':
       // M4.5: a Kotlin suspend call carries NO `await` keyword — the enclosing
@@ -4523,8 +4602,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // identifiers continue to round-trip via Kotlin's auto-read
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (isFunctionInScope(e.callee.name)) {
-          return `${kotlinIdent(e.callee.name)}()`
+        if (isFunctionInScope(e.callee.name, e.callee)) {
+          return `${kotlinModuleCallableRef(e.callee)}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`);
         // natively the container exposes the value as a property (services.ts
@@ -5497,7 +5576,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           const raw = emitKotlinExpr(x, indent)
           // A top-level fn used as a VALUE needs the reference operator —
           // `format ?: plainF` is "function invocation expected" without it.
-          return x.kind === 'identifier' && _helperFnNames.has(x.name) ? `::${x.name}` : raw
+          return isHelperFunctionRefKotlin(x) ? `::${x.name}` : raw
         }
         // Mirror of the Swift branch: an enum-typed optional's DEFAULT is
         // written as the literal the union declares, and Kotlin rejects the
@@ -6865,11 +6944,11 @@ function emitKotlinActionBody(handler: ExprIR, indent: number): string {
   // Resolve to a function-typed identifier (bare OR props-member),
   // mirroring emit-swift.ts:resolveFunctionHandler. Closes the
   // `Button { onRemove }` no-op trap for both handler shapes.
-  if (handler.kind === 'identifier' && isFunctionInScope(handler.name)) {
+  if (handler.kind === 'identifier' && isFunctionInScope(handler.name, handler)) {
     if (_kotlinThrowingFns.has(handler.name))
       _pushKotlinEmitWarning(uncaughtThrowWarning(`The handler \`${handler.name}\`, which can throw,`))
 
-    return `{ ${kotlinIdent(handler.name)}() }`
+    return `{ ${kotlinModuleCallableRef(handler)}() }`
   }
   if (
     handler.kind === 'member' &&
@@ -10442,7 +10521,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
     lone !== undefined &&
     (isRenderArrow(lone) ||
       activeSlotRefKotlin(lone) !== undefined ||
-      (lone.kind === 'identifier' && _viewHelpersKotlin.has(lone.name)))
+      isViewHelperRefKotlin(lone))
   if (loneIsCallback && (calleeSlots === undefined || childrenSlot !== undefined)) {
     argParts.push(
       `children = ${emitKotlinSlotArg(lone!, childrenSlot, `<${e.tag}>{…}</${e.tag}>`, indent)}`,

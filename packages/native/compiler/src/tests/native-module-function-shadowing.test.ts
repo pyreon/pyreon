@@ -1,7 +1,9 @@
 // A call keeps its call natively only when the callee resolves to a module-level FUNCTION in that scope (a helper, a
-// view helper, a closure const — this file's or an imported sibling's). A binding of the component of the same name
-// shadows it, exactly as in TypeScript: a signal or computed read (`label()` → the property `label`), a prop, a const,
-// a name an inlined hook destructures, or a local function (which is then the one called).
+// view helper, a closure const — this file's or an imported sibling's). The innermost binding of the name shadows it,
+// exactly as in TypeScript (scope-resolve.ts): a signal or computed read (`label()` → the property `label`), a
+// destructured prop, a const, a name an inlined hook destructures, or a local function (which is then the one called).
+// A prop read as `props.label` binds nothing. The full table, with every scope kind and its exact emit, is in
+// native-cross-file-compat.test.ts.
 //
 // Before, the module set was never narrowed per component: with `const label = (): string => 'x'` at module scope and
 // `const label = signal('a')` in the component, Swift emitted `label()` (swiftc: "refers to instance method rather than

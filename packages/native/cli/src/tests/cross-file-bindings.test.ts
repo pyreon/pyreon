@@ -159,4 +159,32 @@ export function Other() {
       expect(narrowed.findings.filter((f) => f.message.includes('does not compile')), source).toEqual([])
     }
   })
+
+  // Review round 3 of #4994: an app WITHOUT `src/` (`app/screens` beside `app/components`) took the file's own folder
+  // as the tree, so the sibling folder's components counted as files the build does not compile.
+  it('check of one file in an app without src/ knows the top-level source folder (and --app-source)', () => {
+    const app = join(root, `p${seq++}`)
+    mkdirSync(join(app, 'app', 'screens'), { recursive: true })
+    mkdirSync(join(app, 'app', 'components'), { recursive: true })
+    mkdirSync(join(app, 'tooling'), { recursive: true })
+    writeFileSync(join(app, 'package.json'), '{ "name": "app", "private": true }')
+    writeFileSync(
+      join(app, 'app', 'components', 'Panel.tsx'),
+      `import { Button } from '@pyreon/primitives'\nexport function Panel(props: { label: string; onDone: () => void }) {\n  return <Button onPress={() => props.onDone()}>{props.label}</Button>\n}\n`,
+    )
+    const home = join(app, 'app', 'screens', 'Home.tsx')
+    writeFileSync(
+      home,
+      `import { signal } from '@pyreon/reactivity'\nimport { Stack, Text } from '@pyreon/primitives'\nimport { Panel } from '../components/Panel'\nexport function Home() {\n  const n = signal('a')\n  return <Stack><Text>{n()}</Text><Panel label="x" onDone={() => n.set('b')} /></Stack>\n}\n`,
+    )
+    const whole = check({ source: join(app, 'app'), targets: ['swift', 'kotlin'] })
+    const narrowed = check({ source: home, targets: ['swift', 'kotlin'] })
+    expect(narrowed.findings.filter((f) => f.message.includes('does not compile'))).toEqual([])
+    expect(narrowed.findings).toEqual(whole.findings.filter((f) => f.file === home))
+    // `--app-source` names the tree explicitly; one that does not contain the file is ignored.
+    const explicit = check({ source: home, appSource: join(app, 'app'), targets: ['swift', 'kotlin'] })
+    expect(explicit.findings).toEqual(narrowed.findings)
+    const unrelated = check({ source: home, appSource: join(app, 'tooling'), targets: ['swift', 'kotlin'] })
+    expect(unrelated.findings).toEqual(narrowed.findings)
+  })
 })

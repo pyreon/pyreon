@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { canRunKotlinLite, canRunSwift, caseNames, mismatches, runKotlinLite, runSwift, runWeb } from './differential-harness'
 import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-cross-file-compat-'))
@@ -184,6 +185,226 @@ const COMPAT: Record<string, { files: Record<string, string>; compiled?: string[
     compiled: ['src/App.tsx'],
   },
 }
+
+// A NAME MEANS WHAT LEXICAL SCOPE SAYS (scope-resolve.ts). A call of a module function (`stamp()`, `fmt()`) keeps its
+// call exactly where the innermost binding of the name is that function; any closer binding — a signal, a computed, a
+// const, a destructured prop, a callback or loop parameter, a handler's local, a `catch` parameter — is read instead. A
+// prop read as `props.fmt` binds nothing. Review round 3 of #4994 found the previous rule (one flat name set per
+// component, plus the TYPE maps, which on Swift kept a handler's locals for the rest of the component) losing the call:
+// iOS showed the function's debug description, or swiftc failed where main compiled; Android computed a wrong value.
+//
+// Each row pins the EXACT emitted expressions on both targets (a wrong value compiles, so compiling proves nothing on
+// its own) and then compiles every file as one module. A Swift "debug description for a function value" warning fails
+// the compile (validate.ts `SILENT_MISCOMPILE_WARNINGS`), so a lost call cannot pass as a warning. `[main: …]` records what
+// main's sources do with the row (an A/B run of this table against them); the plain-function corpus fails there in
+// `c_closure_const` (a module closure const was not called).
+const STAMP = `function stamp(): string {\n  return 'm'\n}\n`
+const SCOPE_IMPORTS = `import { computed, signal } from '@pyreon/reactivity'\nimport { Button, For, Stack, Text } from '@pyreon/primitives'\n`
+const FMT = `function fmt(): string {\n  return 'f'\n}\n`
+
+interface ScopeRow {
+  files: Record<string, string>
+  /** Substrings the entry file's emit must contain, per target. */
+  swift: string[]
+  kotlin: string[]
+  /** Substrings it must NOT contain. */
+  notSwift?: string[]
+  notKotlin?: string[]
+}
+
+const app = (body: string): Record<string, string> => ({ 'App.tsx': `${SCOPE_IMPORTS}${STAMP}${body}` })
+
+const SCOPE: Record<string, ScopeRow> = {
+  // Regression 1: a handler's own local is visible only inside that handler.
+  "a handler's local (arrow handler) does not hide the module function from the JSX [main: correct]": {
+    files: app(`export function App() {\n  const onPress = () => {\n    const stamp = 3\n    console.log(stamp)\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Text>{stamp()}</Text></Stack>\n}\n`),
+    swift: ['let stamp = 3', 'Text(verbatim: "\\(stamp())")'],
+    kotlin: ['val stamp = 3L', 'Text(text = "${stamp()}")'],
+  },
+  "a handler's local (function declaration handler) does not hide the module function from the JSX [main: correct]": {
+    files: app(`export function App() {\n  function onPress() {\n    const stamp = 3\n    console.log(stamp)\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Text>{stamp()}</Text></Stack>\n}\n`),
+    swift: ['let stamp = 3', 'Text(verbatim: "\\(stamp())")'],
+    kotlin: ['val stamp = 3L', 'Text(text = "${stamp()}")'],
+  },
+  'a second handler calls the module function a sibling handler shadows [main: correct]': {
+    files: app(`export function App() {\n  const out = signal('')\n  function onPress() {\n    const stamp = 3\n    console.log(stamp)\n  }\n  const onOther = () => {\n    out.set(stamp())\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Button onPress={onOther}>o</Button><Text>{out()}</Text></Stack>\n}\n`),
+    swift: ['out = stamp()'],
+    kotlin: ['out = stamp()'],
+  },
+  'a helper imported from another file, shadowed in one handler, called in another and in the JSX [main: bare `stamp`, fails to build]': {
+    files: {
+      'Util.tsx': `export function stamp(): string {\n  return 'm'\n}\n`,
+      'App.tsx': `${SCOPE_IMPORTS}import { stamp } from './Util'\nexport function App() {\n  const out = signal('')\n  const onPress = () => {\n    const stamp = 3\n    console.log(stamp)\n  }\n  const onOther = () => {\n    out.set(stamp())\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Button onPress={onOther}>o</Button><Text>{out() + stamp()}</Text></Stack>\n}\n`,
+    },
+    swift: ['out = stamp()', 'Text(verbatim: "\\(out + stamp())")'],
+    kotlin: ['out = stamp()', 'Text(text = "${out + stamp()}")'],
+  },
+  'a nested block that has ended no longer shadows [main: correct]': {
+    files: app(`export function App() {\n  const out = signal('')\n  const onPress = () => {\n    if (out() === '') {\n      const stamp = 'b'\n      out.set(stamp)\n    }\n    out.set(stamp())\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Text>{out()}</Text></Stack>\n}\n`),
+    swift: ['out = stamp\n', 'out = stamp()'],
+    kotlin: ['out = stamp\n', 'out = stamp()'],
+  },
+  'a same-named signal in a DIFFERENT component does not shadow [main: the signal is called — swiftc error, Kotlin a wrong value]': {
+    files: app(`export function A() {\n  const stamp = signal('s')\n  return <Text>{stamp()}</Text>\n}\nexport function B() {\n  return <Text>{stamp()}</Text>\n}\n`),
+    swift: ['Text(verbatim: "\\(stamp)")', 'Text(verbatim: "\\(stamp())")'],
+    kotlin: ['Text(text = "${stamp}")', 'Text(text = "${stamp()}")'],
+  },
+  // Regression 2: `props.fmt` binds nothing; natively the prop is a bare name, so the module function is aliased.
+  'a prop read as `props.fmt` next to a call of the module function `fmt()` [main: Kotlin correct, Swift fails to build]': {
+    files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row(props: { fmt: string }) {\n  return <Text>{props.fmt + fmt()}</Text>\n}\n` },
+    swift: ['Text(verbatim: "\\(fmt + __pyreonFn_fmt())")', 'private let __pyreonFn_fmt = fmt'],
+    kotlin: ['Text(text = "${fmt + fmt()}")'],
+    notKotlin: ['__pyreonFn_'],
+  },
+  'a FUNCTION prop called as `props.fmt()` next to the module function `fmt()` [main: Kotlin calls the prop twice, Swift fails to build]': {
+    files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row(props: { fmt: () => string }) {\n  return <Text>{props.fmt() + fmt()}</Text>\n}\n` },
+    swift: ['fmt() + __pyreonFn_fmt()', 'private let __pyreonFn_fmt = fmt'],
+    kotlin: ['fmt() + __pyreonFn_fmt()', 'private val __pyreonFn_fmt = ::fmt'],
+  },
+  'a destructured prop `{ fmt }` is the prop; another component calls the module function [main: the prop is called — swiftc error, Kotlin a wrong value]': {
+    files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row({ fmt }: { fmt: string }) {\n  return <Text>{fmt}</Text>\n}\nexport function Other() {\n  return <Text>{fmt()}</Text>\n}\n` },
+    swift: ['Text(verbatim: "\\(fmt)")', 'Text(verbatim: "\\(fmt())")'],
+    kotlin: ['Text(text = "${fmt}")', 'Text(text = "${fmt()}")'],
+    notSwift: ['__pyreonFn_'],
+    notKotlin: ['__pyreonFn_'],
+  },
+  '`const { fmt } = props` is the prop [main: correct]': {
+    files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row(props: { fmt: string }) {\n  const { fmt } = props\n  return <Text>{fmt}</Text>\n}\n` },
+    swift: ['Text(verbatim: "\\(fmt)")'],
+    kotlin: ['Text(text = "${fmt}")'],
+    notSwift: ['__pyreonFn_'],
+    notKotlin: ['__pyreonFn_'],
+  },
+  'a destructured FUNCTION prop that is called reaches the prop [main: correct]': {
+    files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row({ fmt }: { fmt: () => string }) {\n  return <Text>{fmt()}</Text>\n}\n` },
+    swift: ['let fmt: () -> String', 'Text(verbatim: "\\(fmt())")'],
+    kotlin: ['fun Row(fmt: () -> String)', 'Text(text = "${fmt()}")'],
+    notSwift: ['__pyreonFn_'],
+    notKotlin: ['__pyreonFn_'],
+  },
+  'a module view helper called in a component whose prop has its name [main: Swift fails to build]': {
+    files: { 'App.tsx': `import { Stack, Text } from '@pyreon/primitives'\nconst badge = (s: string) => <Text>{s}</Text>\nexport function Card(props: { badge: string }) {\n  return <Stack><Text>{props.badge}</Text>{badge('x')}</Stack>\n}\n` },
+    swift: ['__pyreonFn_badge("x")', '@ViewBuilder private func __pyreonFn_badge(_ a0: String) -> some View { badge(a0) }'],
+    kotlin: ['    badge("x")'],
+    notKotlin: ['__pyreonFn_'],
+  },
+  // What must still shadow.
+  'a component signal shadows [main: called — swiftc error, Kotlin a wrong value]': {
+    files: app(`export function App() {\n  const stamp = signal('s')\n  return <Text>{stamp()}</Text>\n}\n`),
+    swift: ['Text(verbatim: "\\(stamp)")'],
+    kotlin: ['Text(text = "${stamp}")'],
+    notSwift: ['Text(verbatim: "\\(stamp())")'],
+    notKotlin: ['Text(text = "${stamp()}")'],
+  },
+  'a component computed shadows [main: called — swiftc error, Kotlin a wrong value]': {
+    files: app(`export function App() {\n  const n = signal(1)\n  const stamp = computed(() => String(n()))\n  return <Text>{stamp()}</Text>\n}\n`),
+    swift: ['Text(verbatim: "\\(stamp)")'],
+    kotlin: ['Text(text = "${stamp}")'],
+    notSwift: ['Text(verbatim: "\\(stamp())")'],
+    notKotlin: ['Text(text = "${stamp()}")'],
+  },
+  'a plain component const shadows (a bare `{stamp}` is not called) [main: called — swiftc error, Kotlin a wrong value]': {
+    files: app(`export function App() {\n  const stamp = 'c'\n  return <Text>{stamp}</Text>\n}\n`),
+    swift: ['Text(verbatim: "\\(stamp)")'],
+    kotlin: ['Text(text = "${stamp}")'],
+    notSwift: ['Text(verbatim: "\\(stamp())")'],
+    notKotlin: ['Text(text = "${stamp()}")'],
+  },
+  'a `.map` callback parameter shadows [main: correct]': {
+    files: app(`export function App() {\n  const items = signal(['a', 'b'])\n  return <Stack><Text>{items().map((stamp) => stamp + '!').join(',')}</Text><Text>{stamp()}</Text></Stack>\n}\n`),
+    swift: ['{ stamp in stamp + "!" }', 'Text(verbatim: "\\(stamp())")'],
+    kotlin: ['{ stamp -> stamp + "!" }', 'Text(text = "${stamp()}")'],
+  },
+  'a `<For>` loop variable shadows [main: called — swiftc error, Kotlin a wrong value]': {
+    files: app(`export function App() {\n  const items = signal(['a', 'b'])\n  return <Stack><For each={items()} by={(s) => s}>{(stamp) => <Text>{stamp}</Text>}</For><Text>{stamp()}</Text></Stack>\n}\n`),
+    swift: ['{ stamp in\n        Text(verbatim: "\\(stamp)")', 'Text(verbatim: "\\(stamp())")'],
+    kotlin: ['{ stamp ->\n        Text(text = "${stamp}")', 'Text(text = "${stamp()}")'],
+  },
+  'a closure local of a handler (a nested function) is the one called [main: correct]': {
+    files: app(`export function App() {\n  const out = signal('')\n  const onPress = () => {\n    const stamp = (): string => 'n'\n    out.set(stamp())\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Text>{out() + stamp()}</Text></Stack>\n}\n`),
+    swift: ['let stamp = { "n" }', 'out = stamp()', 'Text(verbatim: "\\(out + stamp())")'],
+    kotlin: ['val stamp = { "n" }', 'out = stamp()', 'Text(text = "${out + stamp()}")'],
+  },
+  'a local function of the component is the one called [main: correct]': {
+    files: app(`export function App() {\n  function stamp(): string {\n    return 'l'\n  }\n  return <Text>{stamp()}</Text>\n}\n`),
+    swift: ['private func stamp() -> String { "l" }', 'Text(verbatim: "\\(stamp())")'],
+    kotlin: ['  fun stamp(): String = "l"', 'Text(text = "${stamp()}")'],
+  },
+  'a name an inlined hook introduces shadows; another component calls the module function [main: called — swiftc error, Kotlin a wrong value]': {
+    files: app(`function useStamp() {\n  const stamp = signal('h')\n  return { stamp }\n}\nexport function App() {\n  const { stamp } = useStamp()\n  return <Text>{stamp()}</Text>\n}\nexport function Other() {\n  return <Text>{stamp()}</Text>\n}\n`),
+    swift: ['Text(verbatim: "\\(stamp)")', 'Text(verbatim: "\\(stamp())")'],
+    kotlin: ['Text(text = "${stamp}")', 'Text(text = "${stamp()}")'],
+  },
+  'a `catch` parameter shadows inside the catch block only [main: Kotlin passes the module function `::stamp`]': {
+    files: app(`export function App() {\n  const out = signal('')\n  const onPress = () => {\n    try {\n      if (out() === 'x') throw new Error('boom')\n      out.set(stamp())\n    } catch (stamp) {\n      out.set(String(stamp))\n    }\n    out.set(out() + stamp())\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Text>{out()}</Text></Stack>\n}\n`),
+    swift: ['out = stamp()', 'catch let stamp {', 'out = pyreonErrorString(stamp)', 'out = out + stamp()'],
+    kotlin: ['out = stamp()', 'catch (stamp: Exception) {', 'out = pyreonErrorString(stamp)', 'out = out + stamp()'],
+    notKotlin: ['::stamp'],
+  },
+}
+
+describe('a module function name means what lexical scope says (both targets, exact emit, one module)', () => {
+  for (const [label, row] of Object.entries(SCOPE)) {
+    it(label, () => {
+      const built = build(row.files)
+      for (const target of ['swift', 'kotlin'] as const) {
+        const entry = built[target].find((o) => o.file === 'App.tsx')!
+        expect(entry.warnings, target).toEqual([])
+        for (const want of row[target]) expect(entry.code, `${target}: ${want}`).toContain(want)
+        for (const not of (target === 'swift' ? row.notSwift : row.notKotlin) ?? []) expect(entry.code, `${target}: not ${not}`).not.toContain(not)
+      }
+      expectCompiles(built)
+    })
+  }
+})
+
+// The same rule in plain functions, RUN: the corpus executes as JavaScript and as the compiled Swift and Kotlin, and
+// every case must print the web's value (differential-harness.ts runs plain functions only; component code is pinned
+// by its emitted expressions above).
+const SCOPE_CORPUS = `function stamp(): string {
+  return 'm'
+}
+const label = (): string => 'L'
+export function c_local_closure(): string {
+  const stamp = (): string => 'l'
+  return stamp()
+}
+export function c_block_ended(): string {
+  let out = ''
+  if (out === '') {
+    const stamp = 'b'
+    out = out + stamp
+  }
+  return out + stamp()
+}
+export function c_callback_param(): string {
+  return ['a', 'b'].map((stamp) => stamp + '!').join(',') + stamp()
+}
+export function c_loop_variable(): string {
+  let out = ''
+  for (const stamp of ['x', 'y']) {
+    out = out + stamp
+  }
+  return out + stamp()
+}
+export function c_closure_const(): string {
+  return label() + stamp()
+}
+`
+
+describe('a module function name in plain functions: the web value on both targets', () => {
+  it('the web values are what the corpus claims', () => {
+    expect(runWeb(SCOPE_CORPUS)).toEqual(['l', 'bm', 'a!,b!m', 'xym', 'Lm'])
+  })
+
+  it.runIf(canRunSwift())('Swift prints the web values', () => {
+    expect(mismatches(caseNames(SCOPE_CORPUS), runWeb(SCOPE_CORPUS), runSwift(SCOPE_CORPUS))).toEqual([])
+  }, 600_000)
+
+  it.runIf(canRunKotlinLite())('Kotlin prints the web values', () => {
+    expect(mismatches(caseNames(SCOPE_CORPUS), runWeb(SCOPE_CORPUS), runKotlinLite(SCOPE_CORPUS))).toEqual([])
+  }, 600_000)
+})
 
 describe('cross-file compatibility: what compiled on main still compiles (both targets, one module)', () => {
   for (const [label, { files, compiled }] of Object.entries(COMPAT)) {

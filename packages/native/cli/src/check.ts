@@ -18,7 +18,7 @@
 
 import { duplicateBindingWarnings } from './duplicate-bindings'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   createModuleIndex,
   transform,
@@ -47,6 +47,11 @@ export interface CheckOptions {
    * the multi-module gate is a separate concern), never a false error.
    */
   typecheck?: boolean
+  /**
+   * The app's source root (`--app-source`): the tree the module index treats as the build's input set when `source`
+   * is one file or a subdirectory of it. Defaults to `appSourceRoot`'s inference.
+   */
+  appSource?: string | undefined
 }
 
 export type CheckFindingKind = 'error' | 'warning' | 'typecheck-error' | 'typecheck-skipped'
@@ -259,18 +264,28 @@ function appRuntimeSwift(source: string): string[] | undefined {
 }
 
 /**
- * The app's compiled source tree for a `--source` path: the `src/` of the nearest package (the scaffold's layout, what
- * `build` / `dev` compile) when it contains that path; otherwise the path itself when it is a directory, else the
- * directory of the file.
+ * The app's compiled source tree for a `--source` path — what `build --source=<root>` compiles, so the module index
+ * knows every sibling the build compiles: `--app-source` when it contains the path (the flag `wire` and `assets` read
+ * too); else, in the nearest package, its `src/` (the scaffold's layout) or the top-level folder holding the path
+ * (`app/` for `app/screens/Home.tsx`, beside `app/components`); otherwise the path itself when it is a directory, else
+ * the directory of the file.
  */
-export function appSourceRoot(source: string): string {
+export function appSourceRoot(source: string, appSource?: string): string {
   const abs = resolve(source)
   const isDir = statSync(abs).isDirectory()
+  const isDirectory = (p: string): boolean => existsSync(p) && statSync(p).isDirectory()
+  const contains = (root: string): boolean => {
+    const rel = relative(root, abs)
+
+    return !rel.startsWith('..') && !isAbsolute(rel)
+  }
+  if (appSource !== undefined && isDirectory(resolve(appSource)) && contains(resolve(appSource))) return resolve(appSource)
   const appDir = nearestPackageDir(abs)
   if (appDir !== null) {
     const src = join(appDir, 'src')
-    const rel = relative(src, abs)
-    if (existsSync(src) && statSync(src).isDirectory() && !rel.startsWith('..') && !isAbsolute(rel)) return src
+    if (isDirectory(src) && contains(src)) return src
+    const top = relative(appDir, abs).split(sep)[0]
+    if (top !== undefined && top !== '' && top !== '..' && isDirectory(join(appDir, top))) return join(appDir, top)
   }
 
   return isDir ? abs : dirname(abs)
@@ -323,7 +338,7 @@ export function check(options: CheckOptions): CheckResult {
   // What the index knows is the APP's compiled source tree, as `build` compiles it — `--source` narrows what is
   // REPORTED, never what the index knows (a single file or a subdirectory would otherwise see its siblings as files
   // the build does not compile, and lose their typing).
-  const appFiles = perFile ? inputs : findTsxFiles(appSourceRoot(options.source)).filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
+  const appFiles = perFile ? inputs : findTsxFiles(appSourceRoot(options.source, options.appSource)).filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
   const compiledModules = perFile ? undefined : appFiles
   const reported = new Set(inputs.map((f) => resolve(f)))
   // The module typecheck compiles the whole app module, so every app file is emitted for it; only `inputs` report.

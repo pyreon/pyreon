@@ -166,7 +166,7 @@ PMTC compiles one `.tsx` file at a time; an app's files compile into ONE Swift m
 `importedDeclarations` folds the answers into `ParseResult.crossFile` and the module items:
 
 - a component: its call sites lower like a same-file one's (`on*` callbacks, spreads, render props, children, Swift memberwise order, the names of its inline prop structs); never declared here;
-- an exported `const` / `let` / helper / view helper: typed and called like a same-file one (a zero-argument call of a closure const keeps its call, unless a binding of the component or a nested non-function local shadows it: `moduleFunctionsInScope` / `isFunctionInScope` in both emitters);
+- an exported `const` / `let` / helper / view helper: typed and called like a same-file one (a call of a module function or closure const keeps its call exactly where lexical scope resolves the name to it: `scope-resolve.ts`, read by `isFunctionInScope` in both emitters; a prop read as `props.x` binds nothing, and a module function a prop's bare native name would hide is called through a file-private `__pyreonFn_<name>` alias);
 - a `use*` export is a hook (inlined, or named by `remainingImportedHookCalls`), never a component, in any file;
 - a module item whose owner sets `ModuleItemEmitter.shared` (a store): appended `external` (typing and receivers, not emitted); `ModuleScan.importedItems` lets the owner's scanner bind it as it does its own (a store's alias factory);
 - the structs and enums those name: appended `external`.

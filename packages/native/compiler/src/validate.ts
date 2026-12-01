@@ -490,9 +490,13 @@ function swiftRuntimeHelpers(source: string): string {
  * swiftc warnings that mean the emitted code COMPILES but behaves unlike the web — a silent miscompile, so a
  * validation that sees one fails. `"\(x)"` over an optional prints `Optional(3)` / `nil` where the web prints `3` /
  * `undefined`; the emitters route every optional interpoland through `pyreonOptionalText`, and this keeps any
- * position they miss from shipping.
+ * position they miss from shipping. `"\(stamp)"` over a FUNCTION prints `(Function)` where the web called it: a call
+ * the emit lost (a module function read as a bare reference, scope-resolve.ts).
  */
-const SILENT_MISCOMPILE_WARNINGS: readonly RegExp[] = [/string interpolation produces a debug description for an optional value/]
+const SILENT_MISCOMPILE_WARNINGS: readonly RegExp[] = [
+  /string interpolation produces a debug description for an optional value/,
+  /string interpolation produces a debug description for a function value/,
+]
 
 /**
  * Run `swiftc` for a typecheck. A failed compile is `processFailure`'s, as before; a successful one is still

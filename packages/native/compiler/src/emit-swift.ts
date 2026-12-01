@@ -17,6 +17,7 @@ import { dateFieldWarning, swiftDateWrapper } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
@@ -668,31 +669,75 @@ function moduleFunctionNamesSwift(): Set<string> {
   return new Set([..._helperFnNames, ..._moduleViewHelpersSwift.keys(), ..._moduleClosureNames])
 }
 
+/** The module-level callables (helpers, view helpers, closure consts) of the component being emitted; empty outside one. */
+let _scopeModuleFunctions: ReadonlySet<string> = new Set()
+/** What each name means where the active component writes it (scope-resolve.ts). */
+let _componentScopes: ComponentScopes | undefined
 /**
- * The module-level functions (helpers, view helpers, closure consts) a component can CALL: every one but those a
- * binding of the component itself shadows (a signal, computed, const, prop or local function of the same name). A
- * local callable re-adds itself while the component's declarations are read.
+ * The active component's props when it reads them as `props.x`. Natively each is a stored property of the struct, so
+ * inside it a bare `fmt` names the prop, and a module function of the same name is reached through its file-scope
+ * alias (`swiftModuleCallableRef`).
  */
-function moduleFunctionsInScope(all: ReadonlySet<string>, shadowed: ReadonlySet<string>): Set<string> {
-  return new Set([...all].filter((n) => !shadowed.has(n)))
+let _activeMemberPropNames: ReadonlySet<string> = new Set()
+/** Module callables referenced through their alias in this file: each gets one `private let` at file scope. */
+let _swiftModuleAliases: Set<string> = new Set()
+
+/**
+ * Whether `name` is CALLED where it is read (`ref`, the identifier node, says where): a function in scope, unless the
+ * innermost binding of that name there (scope-resolve.ts) is a component binding, a handler's local, a callback
+ * parameter or a loop variable that is not itself callable.
+ */
+function isFunctionInScope(name: string, ref?: object): boolean {
+  if (!_functionNames.has(name)) return false
+  if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
+  const binding = _componentScopes.resolve(name, ref)
+
+  return binding.kind === 'module' || binding.callable
 }
 
-/** The module functions in scope for the component being emitted (`moduleFunctionsInScope`). */
-let _scopeModuleFunctions: ReadonlySet<string> = new Set()
+/**
+ * The file-scope alias declaration. A function or closure const is bound by reference; a view helper (an opaque
+ * `some View` result, which a stored property cannot hold) gets a forwarding view function instead.
+ */
+function swiftModuleAlias(name: string): string {
+  const vh = _moduleViewHelpersSwift.get(name)
+  if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
+  const params = vh.params.map((p, i) => `_ a${i}: ${swiftParamType(p.type)}`).join(', ')
+  const args = vh.params.map((_, i) => `a${i}`).join(', ')
+
+  return `@ViewBuilder private func ${moduleAliasName(name)}(${params}) -> some View { ${swiftIdent(name)}(${args}) }`
+}
+
+/** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
+const moduleAliasName = (name: string): string => `__pyreonFn_${name}`
 
 /**
- * Whether `name` is CALLED where it is read: a function in scope, unless a nested binding (a handler's local, a
- * callback parameter, a loop variable) that is not itself a function shadows the module-level one there.
+ * Whether `x` names a view helper where it is written: a component's own, or a module one no closer binding shadows
+ * there (a signal, a handler's local, a callback parameter of the same name is read instead).
  */
-function isFunctionInScope(name: string): boolean {
-  if (!_functionNames.has(name)) return false
-  if (!_scopeModuleFunctions.has(name)) return true
-  for (const locals of [_activeInferCtx.locals, _exprInferCtx.locals]) {
-    const t = locals.get(name)
-    if (t !== undefined && t.kind !== 'function') return false
+function isViewHelperRefSwift(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
+  if (x.kind !== 'identifier' || !_viewHelpersSwift.has(x.name)) return false
+
+  return !_scopeModuleFunctions.has(x.name) || isFunctionInScope(x.name, x)
+}
+
+/**
+ * How a reference to a module callable is spelled at `ref`: its own name, or its file-scope alias when a prop of the
+ * component (a stored property of the struct) has the same name. Swift resolves a bare name to the member first and
+ * does not fall back to the free function, so `props.fmt + fmt()` emitted as `fmt + fmt()` failed to compile.
+ */
+function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
+  if (
+    _activeMemberPropNames.has(ref.name) &&
+    _scopeModuleFunctions.has(ref.name) &&
+    _componentScopes?.resolve(ref.name, ref).kind === 'module'
+  ) {
+    _swiftModuleAliases.add(ref.name)
+
+    return moduleAliasName(ref.name)
   }
 
-  return true
+  return swiftIdent(ref.name)
 }
 
 /** File-scope helper name → return type, assigned onto each component's infer
@@ -1205,6 +1250,7 @@ export function emitSwift(
   const importedHelpers = crossFile?.helperFns ?? []
   const typedHelpers = [...helperFns, ...importedHelpers]
   _exportedNames = new Set(crossFile?.exported ?? [])
+  _swiftModuleAliases = new Set()
   // Per-FILE counters: reset on every emit so generated names depend only on
   // THIS source — not on what else the process compiled before it (a CLI
   // build, a watcher, a test file compiling twice all saw drifting names).
@@ -1486,6 +1532,9 @@ export function emitSwift(
   // consulted AFTER helper + component emission — the flag is set during it
   if (_needsSwiftThrown) parts.push(SWIFT_THROWN_PREAMBLE)
   for (const cp of componentParts) parts.push(cp)
+  // A module callable a prop hides inside a component is called there through its file-scope alias.
+  for (const name of _swiftModuleAliases) parts.push(swiftModuleAlias(name))
+  _swiftModuleAliases = new Set()
   _enumNames = new Set()
   _structFieldsToName = new Map()
   _synthExprStructs = []
@@ -1988,8 +2037,11 @@ function emitSwiftComponent(c: ComponentIR): string {
   // them only for `count()` (signal read). Seed with the file-scope helper
   // names so a `dbl(21)` call in this component resolves as a free function.
   // File-scope view helpers are CALLED (`row()`), never read like a signal.
-  _functionNames = moduleFunctionsInScope(moduleFunctionNamesSwift(), shadowingNames(c.decls, c.props))
+  // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
+  _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set(_functionNames)
+  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
+  _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => p.name))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _valueArgFnNames = componentNamesTakingAValue(c, _valueArgHelperNames)
   _serviceBindings = bindServices(c.decls)
@@ -2543,6 +2595,8 @@ function emitSwiftComponent(c: ComponentIR): string {
   _signalNames = new Set()
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set()
+  _componentScopes = undefined
+  _activeMemberPropNames = new Set()
   _usesRouter = false
   _routerRoutes = new Map()
   _routerTabs = new Map()
@@ -3564,7 +3618,7 @@ function swiftCallRendersView(e: ExprIR): boolean {
   const slot = activeSlotRef(x.callee)
   if (slot !== undefined && !slot.bare) return true
 
-  return x.callee.kind === 'identifier' && _viewHelpersSwift.has(x.callee.name)
+  return isViewHelperRefSwift(x.callee)
 }
 
 /**
@@ -3633,7 +3687,7 @@ function emitSwiftSlotArg(
   // Forwarding the enclosing component's own render prop: same closure type.
   const forwarded = activeSlotRef(x)
   if (forwarded !== undefined) return swiftIdent(forwarded.name)
-  if (x.kind === 'identifier' && _viewHelpersSwift.has(x.name)) {
+  if (isViewHelperRefSwift(x)) {
     const h = _viewHelpersSwift.get(x.name)!
     // The closure must name every parameter the SLOT passes, even when the
     // helper takes fewer (JS ignores the extra arguments) — the same padding
@@ -3664,7 +3718,7 @@ function emitSwiftSlotArg(
 function isSwiftSlotValue(value: ExprIR): boolean {
   const x = value.kind === 'paren' ? value.inner : value
   if (isRenderArrow(x) || isViewShaped(x)) return true
-  return x.kind === 'identifier' && _viewHelpersSwift.has(x.name)
+  return isViewHelperRefSwift(x)
 }
 
 /**
@@ -4910,7 +4964,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       if (numberGlobal !== undefined) return numberGlobal
       if (isModuleStateRead(e.name)) return `${moduleStateClassName()}.shared.${swiftIdent(e.name)}`
 
-      return swiftIdent(e.name)
+      return swiftModuleCallableRef(e)
     }
     case 'await':
       // M4.5: `await x.method()` — emit the `await` keyword before the awaited
@@ -5625,8 +5679,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // type-mapper doesn't yet handle) keep the pre-G2 bare-emit so
       // the snapshot doesn't expose lurking gaps prematurely.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (isFunctionInScope(e.callee.name)) {
-          return `${swiftIdent(e.callee.name)}()`
+        if (isFunctionInScope(e.callee.name, e.callee)) {
+          return `${swiftModuleCallableRef(e.callee)}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`); natively
         // the container exposes the value as a property (services.ts
@@ -8381,13 +8435,14 @@ function emitSwiftActionBody(handler: ExprIR, indent: number): string {
   // Closes the TodoMVC `Button("Remove") { onRemove }` trap.
   const resolved = resolveFunctionHandler(handler)
   if (resolved !== undefined) {
+    const callee = handler.kind === 'identifier' ? swiftModuleCallableRef(handler) : swiftIdent(resolved)
     // A throwing helper used directly as a handler: nothing can catch it there.
     if (_swiftThrowingFns.has(resolved)) {
       _pushSwiftEmitWarning(uncaughtThrowWarning(`The handler \`${resolved}\`, which can throw,`))
-      return `{ try! ${swiftIdent(resolved)}() }`
+      return `{ try! ${callee}() }`
     }
 
-    return `{ ${swiftIdent(resolved)}() }`
+    return `{ ${callee}() }`
   }
 
   return `{ ${emitSwiftExpr(handler, indent)} }`
@@ -8451,7 +8506,7 @@ function swiftProjectedSignal(value: ExprIR, handler: ExprIR | undefined): strin
  * parameter binding name).
  */
 function resolveFunctionHandler(handler: ExprIR): string | undefined {
-  if (handler.kind === 'identifier' && isFunctionInScope(handler.name)) {
+  if (handler.kind === 'identifier' && isFunctionInScope(handler.name, handler)) {
     return handler.name
   }
   if (
@@ -12319,7 +12374,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
     lone !== undefined &&
     (isRenderArrow(lone) ||
       activeSlotRef(lone) !== undefined ||
-      (lone.kind === 'identifier' && _viewHelpersSwift.has(lone.name)))
+      isViewHelperRefSwift(lone))
   if (loneIsCallback && (calleeSlots === undefined || childrenSlot !== undefined)) {
     const forwarded = swiftForwardedOptionalSlot(lone!)
     argEntries.push({
