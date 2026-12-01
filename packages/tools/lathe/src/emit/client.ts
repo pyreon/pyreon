@@ -1382,7 +1382,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       // the object is not a literal — and the option silently does nothing.
       if (!args) {
         f.line(
-          `    if (a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
+          `    if (process.env.NODE_ENV !== 'production' && a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
         );
       }
       f.line("    const { key, ...extra } = options?.() ?? {}");
@@ -1867,15 +1867,23 @@ export function emitNativeModules(
  * path ever reaches it.
  */
 /**
- * Name a QUERY option passed where the request options go, once per hook. Not
- * dev-gated: generated code cannot assume `process` (or Vite's `import.meta.env`)
- * is typed in the consumer, and the check is a few `in` tests on misuse-only
- * input. `$` in the names, so no operation or model can collide with them.
+ * Name a QUERY option passed where the request options go, once per hook.
+ *
+ * A developer-misuse hint, so it is dev-only (#4925): gated on the bare
+ * `process.env.NODE_ENV` check every bundler replaces (the shape
+ * `pyreon/dev-guard-warnings` accepts), at the call site too, so a production
+ * build drops the helper entirely. The consumer may not have Node's types, so
+ * the module declares the one field it reads; the declaration is erased and
+ * shadows a global `process` without conflicting with `@types/node`. An
+ * operation id `process` is renamed (`EMITTER_VALUES` in `core/naming.ts`).
+ * `$` in the helper names, so no operation or model can collide with them.
  */
 const QUERY_OPTIONS_IN_ARGS = [
+  "declare const process: { env: { NODE_ENV?: string } }",
   "const lathe$QUERY_ONLY = ['enabled', 'staleTime', 'gcTime', 'select', 'refetchInterval', 'refetchOnWindowFocus', 'refetchOnMount', 'refetchOnReconnect', 'retry', 'retryDelay', 'placeholderData', 'initialData', 'queryKey', 'queryFn', 'key']",
   "const lathe$warned = new Set<string>()",
   "function lathe$queryOptionsInArgs(hook: string, args: object): void {",
+  "  if (process.env.NODE_ENV === 'production') return",
   "  if (lathe$warned.has(hook)) return",
   "  const misplaced = lathe$QUERY_ONLY.filter((k) => k in args)",
   "  if (misplaced.length === 0) return",

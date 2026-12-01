@@ -220,6 +220,8 @@ const EMITTER_VALUES = new Set([
   'webhookSchemas',
   // `use<Id>` must never equal an imported hook
   'query', 'mutation', 'queryClient', 'infiniteQuery', 'queries', 'isFetching', 'isMutating',
+  // the queries module declares `process` for its dev gate (#4925)
+  'process',
 ])
 const EMITTER_TYPES = new Set([
   // helpers the emitters import or reference by name

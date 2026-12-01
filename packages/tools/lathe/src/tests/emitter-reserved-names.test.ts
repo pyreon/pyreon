@@ -18,6 +18,7 @@ const SPEC = JSON.stringify({
     '/d': { get: { operationId: 'keys', responses: ok } },
     '/e': { get: { operationId: 'query', responses: ok } },
     '/f': { post: { operationId: 'mutation', responses: ok } },
+    '/g': { get: { operationId: 'process', responses: ok } },
   },
   components: {
     schemas: {
@@ -33,6 +34,7 @@ describe('emitter-reserved names', () => {
   it('suffixes names the emitters bind, leaves ordinary ones alone', () => {
     expect(operationIdent('api')).toBe('apiOp')
     expect(operationIdent('query')).toBe('queryOp')
+    expect(operationIdent('process')).toBe('processOp') // the queries dev gate declares `process` (#4925)
     expect(operationIdent('listPets')).toBe('listPets')
     expect(modelIdent('Record')).toBe('Record_') // a language global: typeIdent's own suffix
     expect(modelIdent('ApiConfig')).toBe('ApiConfigModel')
