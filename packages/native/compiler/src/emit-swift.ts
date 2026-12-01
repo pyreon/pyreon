@@ -3979,6 +3979,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           if (helper !== undefined) return `${target} = ${helper}(${target}, ${value})`
         }
       }
+
       return `${target} ${s.op} ${spelled ?? value}`
     }
     case 'return': {
@@ -7038,6 +7039,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         return `{ let __v = ${arg}; ${arg} = ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1); return __v }()`
       }
       const step = e.op === '++' ? '+= 1' : '-= 1'
+
       return `{ let __v = ${arg}; ${arg} ${step}; return __v }()`
     }
     case 'arrow': {
@@ -10149,6 +10151,7 @@ function emitSwiftMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { k
     defaultParamType.kind === 'string'
       ? ((handler.kind === 'arrow' ? handler.paramTypes?.[0] : undefined) ?? defaultParamType)
       : defaultParamType
+
   return withSwiftLocals(messageParam !== undefined ? [[messageParam, paramType]] : [], () => {
     if (handler.kind === 'arrow') {
       // A BLOCK body (`(event) => { a.set(x); b.set(y) }`) parses to an empty
@@ -10410,6 +10413,13 @@ function emitSwiftImage(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   if (height !== undefined) frameArgs.push(`height: ${height}`)
   if (frameArgs.length > 0) {
     result += `.frame(${frameArgs.join(', ')})`
+    // `.frame` sizes the layout box, not the drawing. A `cover` image scaled
+    // past its frame (`.scaledToFill()` on a frame with a different aspect
+    // ratio) and an unscaled `none` image both draw outside it, over their
+    // neighbours. Web (`object-fit` clips to the content box) and Android
+    // (`ContentScale.Crop` clips to the bounds) both crop. `contain` and
+    // `fill` never leave the frame, so they stay unclipped.
+    if (fit !== 'contain' && fit !== 'fill') result += '.clipped()'
   }
   if (typeof alt === 'string') {
     result += `.accessibilityLabel(${swiftStr(alt)})`
@@ -11111,6 +11121,7 @@ function emitSwiftPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
         `${onNeg ? 'else ' : ''}if value.translation.${axis} > 40 { (${emitSwiftAction(onPos.handler, indent)})() }`,
       )
     }
+
     return out
   }
   // `onSwipeUp` / `onSwipeDown` ride the SAME drag behind a vertical-dominance

@@ -21,21 +21,27 @@ This page is a quick-start + feature overview. SSG has its own dedicated referen
 
 ```bash [npm]
 npm install @pyreon/zero
+npm install -D vite
 ```
 
 ```bash [bun]
 bun add @pyreon/zero
+bun add -D vite
 ```
 
 ```bash [pnpm]
 pnpm add @pyreon/zero
+pnpm add -D vite
 ```
 
 ```bash [yarn]
 yarn add @pyreon/zero
+yarn add -D vite
 ```
 
 :::
+
+`vite` is a peer dependency, and your app's `devDependencies` is the place for it. Zero builds with your app's Vite, so there is exactly one copy (a second copy under `node_modules/@pyreon/zero/node_modules/vite` is what made older versions fail with `Cannot redefine property: filter`). Nothing Zero loads at runtime imports Vite, so a deployed server installed with `--production` (as the scaffolded Dockerfiles do) runs without it.
 
 ## Quick Start
 
