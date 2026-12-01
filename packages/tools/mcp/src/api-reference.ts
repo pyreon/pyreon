@@ -63,7 +63,7 @@ const initial = isClient ? navigator.onLine : true`,
   },
 
   'reactivity/computed': {
-    signature: '<T>(fn: () => T, options?: { equals?: (a: T, b: T) => boolean }) => Computed<T>',
+    signature: '<T>(fn: () => T, options?: { equals?: (a: T, b: T) => boolean; name?: string }) => Computed<T>',
     example: `const count = signal(0)
 const doubled = computed(() => count() * 2)
 doubled()  // 0
@@ -100,9 +100,9 @@ const kept = linked(options, (opts, prev): string =>
   },
 
   'reactivity/effect': {
-    signature: '(fn: () => (() => void) | void) => () => void',
+    signature: '(fn: () => (() => void) | void, options?: { name?: string }) => Effect',
     example: `const count = signal(0)
-const dispose = effect(() => {
+const e = effect(() => {
   console.log("Count:", count())
   onCleanup(() => console.log("cleaning up"))
 })
@@ -112,7 +112,7 @@ effect(() => {
   window.addEventListener("resize", handler)
   return () => window.removeEventListener("resize", handler)
 })`,
-    notes: 'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns a dispose function that unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. For DOM-specific effects with lighter overhead, use `renderEffect()` instead. See also: onCleanup, computed, renderEffect.',
+    notes: 'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. For DOM-specific effects with lighter overhead, use `renderEffect()` instead. See also: onCleanup, computed, renderEffect.',
     mistakes: `- Passing a dependency array — Pyreon auto-tracks; no array needed
 - \`effect(() => { count })\` — must call the signal: \`effect(() => { count() })\`
 - Nesting \`effect()\` inside \`effect()\` — use \`computed()\` for derived values instead
@@ -1002,7 +1002,7 @@ declare const todos: AsyncLike<{ id: number; title: string }[]>
 >
   <App />
 </ErrorBoundary>`,
-    notes: 'Catches render errors thrown by descendant components. The `fallback` receives the caught error (typed `unknown`) and a `reset()` function — calling `reset()` clears the error and re-renders children. Without an ErrorBoundary, uncaught errors propagate to the nearest `registerErrorHandler` or crash the app. There is no `onCatch` prop — for logging/telemetry, log inside `fallback` or use `registerErrorHandler`. See also: Suspense, registerErrorHandler.',
+    notes: 'Catches render errors thrown by descendant components — the boundary that ENCLOSES the component in the tree (resolved through the context owner chain), never a sibling. Also receives a `<Defer>` chunk that fails to load and an async component that rejects, whenever that happens. An error thrown while the boundary already shows its fallback (the fallback threw) goes to the next boundary out. The `fallback` receives the caught error (typed `unknown`) and a `reset()` function — calling `reset()` clears the error and re-renders children. Without an ErrorBoundary, uncaught errors propagate to the nearest `registerErrorHandler` or crash the app. There is no `onCatch` prop — for logging/telemetry, log inside `fallback` or use `registerErrorHandler`. See also: Suspense, registerErrorHandler.',
     mistakes: `- Passing an \`onCatch\` prop — it does not exist. \`fallback\` is the only prop (besides children); log the error inside it or via \`registerErrorHandler\`
 - Reading \`err.message\` directly — \`err\` is typed \`unknown\`; narrow it (\`err instanceof Error ? err.message : String(err)\`) or \`String(err)\``,
   },
@@ -1189,30 +1189,13 @@ export const RouterView = nativeCompat(function RouterView(props) {
   provide(RouterContext, ...)
   return <div>{children}</div>
 })`,
-    notes: `Mark a Pyreon framework component as "self-managing" so compat layers (\`@pyreon/{react,preact,vue,solid}-compat\`) skip their wrapping and route the component through Pyreon's mount path. Use on every \`@pyreon/*\` JSX component whose setup body uses \`provide()\` / lifecycle hooks / signal subscriptions — wrapping breaks those by running the body inside the compat layer's render context instead of Pyreon's. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (\`Symbol.for("pyreon:native-compat")\`), so framework and compat sides share it without an import dependency between them. See also: isNativeCompat, NATIVE_COMPAT_MARKER.`,
+    notes: `Mark a Pyreon framework component as "self-managing" so compat layers (\`@pyreon/{react,preact,vue,solid}-compat\`) skip their wrapping and route the component through Pyreon's mount path. Use on every \`@pyreon/*\` JSX component whose setup body uses \`provide()\` / lifecycle hooks / signal subscriptions — wrapping breaks those by running the body inside the compat layer's render context instead of Pyreon's. Idempotent; non-function inputs pass through unchanged. The marker is a registry symbol (\`Symbol.for("pyreon:native-compat")\`), so framework and compat sides share it without an import dependency between them. The compat layers read it through \`isNativeCompat()\` from \`@pyreon/core/compat\`, an internal subpath with no semver promise. See also: createContext, provide.`,
     mistakes: `- Forgetting to mark a new framework JSX export — under compat mode, the component's \`provide()\` / \`onMount()\` calls fail with "called outside component setup" warnings and the rendered DOM silently breaks.
 - Marking user-app components — only \`@pyreon/*\` framework components that already manage their own reactivity should be marked. User components in compat mode are SUPPOSED to be wrapped (that's how they get re-render-on-state-change semantics).`,
   },
 
-  'core/isNativeCompat': {
-    signature: '(fn: unknown) => boolean',
-    example: `// In a compat layer's jsx-runtime:
-if (isNativeCompat(type)) return h(type, props)
-return wrapCompatComponent(type)(props)`,
-    notes: 'Compat-layer-side: read whether a function has been marked as a Pyreon native framework component via `nativeCompat()`. Compat `jsx()` calls this to decide whether to skip the React/Vue/Solid/Preact-style wrapping. Always returns `false` for non-function inputs. See also: nativeCompat, NATIVE_COMPAT_MARKER.',
-  },
-
-  'core/NATIVE_COMPAT_MARKER': {
-    signature: 'symbol',
-    example: `import { NATIVE_COMPAT_MARKER } from '@pyreon/core'
-
-// Equivalent to nativeCompat(MyComponent):
-;(MyComponent as Record<symbol, boolean>)[NATIVE_COMPAT_MARKER] = true`,
-    notes: 'The well-known registry symbol (`Symbol.for("pyreon:native-compat")`) used to mark a component as a Pyreon native framework component. Most callers should use `nativeCompat()` / `isNativeCompat()` instead of touching the symbol directly; exported for advanced cases (e.g., a compat layer that wants to inspect the property without going through the helper). See also: nativeCompat, isNativeCompat.',
-  },
-
   'core/Defer': {
-    signature: `<Defer chunk={() => import('./X')} when={() => boolean} | on='visible'|'idle' fallback? rootMargin?>{(Component) => VNodeChild}</Defer>`,
+    signature: `<Defer chunk={() => import('./X')} when={boolean | (() => boolean)} | on='visible'|'idle' fallback? rootMargin?>{(Component) => VNodeChild}</Defer>`,
     example: `// Signal-driven (modal) — explicit form:
 <Defer chunk={() => import('./ConfirmDeleteModal')} when={open} fallback={<Spinner/>}>
   {Modal => <Modal onClose={() => setOpen(false)} />}
@@ -1222,7 +1205,7 @@ return wrapCompatComponent(type)(props)`,
 <Defer on="visible">
   <Comments postId={id} />
 </Defer>`,
-    notes: `Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided): \`when={accessor}\` loads once the accessor becomes truthy (the modal-open pattern); \`on="visible"\` loads when the wrapper scrolls into the viewport (\`IntersectionObserver\`, \`rootMargin\` default \`'200px'\` so it's typically ready before the user scrolls to it); \`on="idle"\` loads during browser idle time (\`requestIdleCallback\`, falling back to \`setTimeout(1)\`). The chunk fetch fires EXACTLY ONCE per \`Defer\` instance — a \`when\` accessor oscillating true/false/true does not re-fetch. Two authoring forms: the EXPLICIT render-prop form shown above (works everywhere), and an INLINE JSX form (\`<Defer when={x}><Modal/></Defer>\`) that \`@pyreon/compiler\`'s \`transformDeferInline\` rewrites into the explicit form at BUILD time — the inline form requires \`@pyreon/vite-plugin\`; without it, \`Defer\` throws a clear dev-mode error naming the fix. \`fallback\` renders while the chunk loads (default \`null\`); a chunk-load failure is caught, dev-warned, and re-thrown into the nearest \`ErrorBoundary\` on render. See also: lazy, Suspense, ErrorBoundary.`,
+    notes: `Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided): \`when\` loads once the condition becomes truthy (the modal-open pattern) and, like \`<Show when>\`, takes a value or an accessor — \`when={open}\` with a component-local signal/computed, \`when={open()}\` and \`when={() => open()}\` are all reactive; \`on="visible"\` loads when the wrapper scrolls into the viewport (\`IntersectionObserver\`, \`rootMargin\` default \`'200px'\` so it's typically ready before the user scrolls to it); \`on="idle"\` loads during browser idle time (\`requestIdleCallback\`, falling back to \`setTimeout(1)\`). The chunk fetch fires EXACTLY ONCE per \`Defer\` instance — a \`when\` accessor oscillating true/false/true does not re-fetch. Two authoring forms: the EXPLICIT render-prop form shown above (works everywhere), and an INLINE JSX form (\`<Defer when={x}><Modal/></Defer>\`) that \`@pyreon/compiler\`'s \`transformDeferInline\` rewrites into the explicit form at BUILD time — the inline form requires \`@pyreon/vite-plugin\`; without it, \`Defer\` throws a clear dev-mode error naming the fix. \`fallback\` renders while the chunk loads (default \`null\`). A chunk-load failure (offline, a deploy replaced the hashed file) goes to the enclosing \`<ErrorBoundary>\` like any other render error — on mount or on a later load — so its fallback and \`reset()\` (which remounts the \`Defer\` and retries) handle it; with no boundary it is reported to \`registerErrorHandler\`, dev-logged, and the slot renders nothing. See also: lazy, Suspense, ErrorBoundary.`,
     mistakes: `- Using the inline JSX form WITHOUT \`@pyreon/vite-plugin\` enabled — the compiler pass that rewrites \`<Defer on="visible"><Comments/></Defer>\` into the chunk-prop form never runs, so \`Defer\` throws a clear "\`<Defer>\` has no \`chunk\` prop" error the moment the trigger fires; use the explicit render-prop form instead in a non-Vite build
 - Expecting the chunk to re-fetch when a \`when\` accessor flips false then true again — it loads exactly once per mounted \`Defer\`; unmount and remount the \`<Defer>\` itself if you need a fresh fetch
 - Forgetting the module needs a \`default\` export — \`Defer\` accepts either \`{ default: Component }\` or a bare \`ComponentFn\`, matching \`lazy()\`'s contract; a module with neither dev-warns and renders nothing`,
@@ -1308,7 +1291,7 @@ type Props = ExtractProps<typeof Iterator>
   'primitives/Stack': {
     signature: `(props: { direction?: 'column' | 'row'; align?: Align; justify?: Justify; gap?: Space; wrap?: boolean; padding?: Space; children }) => VNode`,
     example: '<Stack gap="md" align="center"><Text>a</Text><Text>b</Text></Stack>',
-    notes: 'Primary layout container. Web → `<div style="display:flex;flex-direction:column|row">`; iOS → `VStack`/`HStack`; Android → `Column`/`Row`. Default `direction="column"`. Without `align`, children start at the cross-axis start on every target (web flex `stretch`, iOS `VStack(alignment: .leading)` / `HStack(alignment: .top)`, Android Column/Row Start/Top), so rows and unequal columns line up the same way everywhere. `gap`/`padding` are theme-space tokens (number index OR "sm"|"md"|"lg"). See also: Inline, Layer, Scroll.',
+    notes: `Primary layout container. Web → \`<div style="display:flex;flex-direction:column|row">\`; iOS → \`VStack\`/\`HStack\`; Android → \`Column\`/\`Row\`. Default \`direction="column"\`. Without \`align\`, children start at the cross-axis start on every target (web flex \`stretch\`, iOS \`VStack(alignment: .leading)\` / \`HStack(alignment: .top)\`, Android Column/Row Start/Top), so rows and unequal columns line up the same way everywhere. \`gap\`/\`padding\` are theme-space tokens (number index OR "sm"|"md"|"lg"). Every primitive's inline \`style\` accepts a two-element \`[compact, regular]\` responsive pair as a value (\`style={{ padding: [8, 24] }}\`), resolved per size class at the 600 px/pt/dp boundary \`useSizeClass\` uses: web through a \`(min-width: 600px)\` media query that follows the window, iOS \`horizontalSizeClass\`, Android \`screenWidthDp\`. A longer array is dropped with a warning on every target. See also: Inline, Layer, Scroll.`,
     mistakes: `- Using \`<View>\` / \`<VStack>\` / \`<div>\` — the canonical name is \`<Stack>\` (one name, all platforms)
 - Expecting responsive props (breakpoint arrays) — not supported in v1; use @pyreon/elements for responsive web
 - Relying on \`justify\` or \`wrap\` natively — both are IGNORED on iOS and Android (the compiler warns); use \`<Spacer />\` between children to distribute them`,
@@ -1398,9 +1381,9 @@ type Props = ExtractProps<typeof Iterator>
   },
 
   'primitives/Press': {
-    signature: '(props: { onPress: () => void; onLongPress?: () => void; onSwipeLeft?: () => void; onSwipeRight?: () => void; disabled?: boolean; children }) => VNode',
+    signature: '(props: { onPress: () => void; onLongPress?: () => void; onSwipeLeft?: () => void; onSwipeRight?: () => void; onSwipeUp?: () => void; onSwipeDown?: () => void; disabled?: boolean; children }) => VNode',
     example: '<Press onPress={() => select(item)}><Card item={item} /></Press>',
-    notes: 'Unstyled tap target (no chrome). Web `<div role="button">`; iOS `Button {}` (plain); Android `Box(clickable)`. Use to make arbitrary content tappable; supports `onLongPress` and `onSwipeLeft`/`onSwipeRight` (horizontally-dominant ≥40px swipe — iOS high-priority DragGesture, Android direction-locked drag detector, web pointer-delta polyfill; taps still fire `onPress`). See also: Button, Gesture.',
+    notes: 'Unstyled tap target (no chrome). Web `<div role="button">`; iOS `Button {}` (plain); Android `Box(clickable)`. Use to make arbitrary content tappable; supports `onLongPress`, `onSwipeLeft`/`onSwipeRight` and `onSwipeUp`/`onSwipeDown` (a ≥40px swipe along the dominant axis — iOS one high-priority DragGesture, Android a direction-locked drag detector per axis, web a pointer-delta polyfill that sets `touch-action` for a vertical swipe; taps still fire `onPress`). See also: Button, Gesture.',
     mistakes: '- Using `<Press>` for a primary action — use `<Button>` for styled CTAs',
   },
 
@@ -1519,9 +1502,9 @@ const base = signal(1.0)
   },
 
   'primitives/Transition': {
-    signature: `(props: { show: boolean | (() => boolean); name?: 'fade' | 'scale-in' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right'; duration?: number; easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out'; enterDuration?: number; leaveDuration?: number; enterEasing?: TransitionEasing; leaveEasing?: TransitionEasing; children }) => VNode`,
+    signature: `(props: { show: boolean | (() => boolean); name?: 'fade' | 'scale-in' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right'; duration?: number; easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'spring'; bounce?: number; enterDuration?: number; leaveDuration?: number; enterEasing?: TransitionEasing; leaveEasing?: TransitionEasing; children }) => VNode`,
     example: '<Transition name="slide-up" show={isOpen()} enterDuration={200} leaveDuration={400}><Panel /></Transition>',
-    notes: 'The MULTIPLATFORM animation vocabulary — animate a subtree in and out of view. Web renders a wrapper div driven by real CSS transitions; iOS emits `ZStack { if show { … .transition(…) } }.animation(…, value: show)`; Android emits `AnimatedVisibility(visible = show, enter =, exit =)`. `name` picks a preset every target translates natively (camelCase AND kebab-case both accepted — `slideUp` === `slide-up`), and direction is the direction of TRAVEL, so a slide-up rises INTO place from below. `duration`/`easing` are symmetric; `enterDuration`/`leaveDuration`/`enterEasing`/`leaveEasing` override one side and fall back to the symmetric value, which is how "quick in, slow out" is spelled. Import it from HERE, not from `@pyreon/runtime-dom` — that package is web-only and warns on native. See also: TransitionGroup.',
+    notes: 'The MULTIPLATFORM animation vocabulary — animate a subtree in and out of view. Web renders a wrapper div driven by real CSS transitions; iOS emits `ZStack { if show { … .transition(…) } }.animation(…, value: show)`; Android emits `AnimatedVisibility(visible = show, enter =, exit =)`. `name` picks a preset every target translates natively (camelCase AND kebab-case both accepted — `slideUp` === `slide-up`), and direction is the direction of TRAVEL, so a slide-up rises INTO place from below. `duration`/`easing` are symmetric; `enterDuration`/`leaveDuration`/`enterEasing`/`leaveEasing` override one side and fall back to the symmetric value, which is how "quick in, slow out" is spelled. `easing="spring"` is a physical spring on every target with the SwiftUI definition — `duration` is its response, `bounce` (0–1, default 0) its overshoot: iOS `.spring(duration:bounce:)`, Android `spring(dampingRatio = 1 - bounce, stiffness = (2π / response)²)`, web a CSS `linear()` curve sampled from the same spring. A spring runs until it settles, so it lasts longer than `duration`. Import it from HERE, not from `@pyreon/runtime-dom` — that package is web-only and warns on native. See also: TransitionGroup.',
     mistakes: `- Importing \`Transition\` from \`@pyreon/runtime-dom\` — it lowers fine, but the package is WEB-ONLY so PMTC warns; \`@pyreon/primitives\` is the import that resolves on all three targets
 - Passing a non-literal \`duration\` (a signal read, a computed value) — the native emitters require a static number of milliseconds and warn + fall back to the default otherwise
 - Expecting the children to UNMOUNT on web when \`show\` is false — the wrapper goes \`display:none\` and keeps them mounted, so an animation wrapper never gates content out of SSR (it also contributes no flex \`gap\` while hidden)
@@ -1538,15 +1521,19 @@ const base = signal(1.0)
   },
 
   'primitives/WebView': {
-    signature: '(props: { html?: string; src?: string; data?: unknown; onMessage?: (message: string) => void; domStorage?: boolean; grow?: boolean }) => VNode',
+    signature: '(props: { html?: string; src?: string; data?: unknown; onMessage?: (message: string) => void; domStorage?: boolean; grow?: boolean; onLoad?: () => void; onError?: (error: WebViewError) => void; reloadKey?: string | number; backNavigation?: boolean; onDownload?: (download: WebViewDownload) => void; saveDownloads?: boolean }) => VNode',
     example: '<WebView html={CHART_HTML} data={metrics()} onMessage={(m) => selected.set(m)} />',
-    notes: `Host a web page/component natively (WKWebView on iOS, Android WebView; \`<iframe srcdoc>\` on web). THE escape hatch for web-only packages (flow/code/document) on native — they run inside the WebView. Bidirectional bridge: \`data\` is pushed in as \`window.__pyreonData\` (+ a \`pyreondata\` event, live, no reload); the page calls \`window.pyreonPostMessage(payload)\` → your \`onMessage\` closure. \`domStorage\` (default true, native-only literal) keeps \`localStorage\` available in the hosted page (Android disables it by default; \`false\` opts out). SIZING: unsized it is the \`<iframe>\` default on every target — full width, 150 high; \`grow\` (literal, native) takes the free main-axis space of its parent \`<Stack>\`/\`<Inline>\` (\`Modifier.weight(1f)\` / a greedy SwiftUI frame / \`flex: 1 1 150px\`), fills a non-stack parent, and keeps 150 inside a \`<Scroll>\` (warned + dropped on native). BROWSER CHROME works natively: \`<input type=file>\` (picker, or camera for \`capture\` via the app's FileProvider), \`alert\`/\`confirm\`/\`prompt\` as native dialogs, geolocation / camera / microphone after a per-site consent AND only for permissions the app declares (AndroidManifest / Info.plist usage string), \`window.open\` / \`target=_blank\` handed to the system browser for http(s)/mailto/tel/sms. ORIGIN SCOPE (native): the host pins the origin its own load lands on (\`file://\` for \`html\`/bundled \`src\`, else the remote origin after redirects); the main frame stays on it (a tapped off-origin link opens in the system browser, other off-origin navigations are cancelled) and \`data\`/\`onMessage\` reach only the MAIN frame of that origin — never an iframe — matching the web host. Bundled \`src\` names with \`..\` are refused; a non-bundled \`src\` must be http(s). See also: Web, connectWebHost.`,
+    notes: `Host a web page/component natively (WKWebView on iOS, Android WebView; \`<iframe srcdoc>\` on web). THE escape hatch for web-only packages (flow/code/document) on native — they run inside the WebView. Bidirectional bridge: \`data\` is pushed in as \`window.__pyreonData\` (+ a \`pyreondata\` event, live, no reload); the page calls \`window.pyreonPostMessage(payload)\` → your \`onMessage\` closure. \`domStorage\` (default true, native-only literal) keeps \`localStorage\` available in the hosted page (Android disables it by default; \`false\` opts out). SIZING: unsized it is the \`<iframe>\` default on every target — full width, 150 high; \`grow\` (literal, native) takes the free main-axis space of its parent \`<Stack>\`/\`<Inline>\` (\`Modifier.weight(1f)\` / a greedy SwiftUI frame / \`flex: 1 1 150px\`), fills a non-stack parent, and keeps 150 inside a \`<Scroll>\` (warned + dropped on native). LOAD OUTCOME: \`onLoad\` runs per main-frame document loaded; \`onError(e: WebViewError)\` reports a failed MAIN-frame load with \`kind\` 'load' (offline/DNS/refused/TLS), 'http' (status >= 400, \`code\` = status) or 'crash' (the native host stopped reloading a dying renderer) — never a subresource or a cancelled navigation, and never on web (a browser hides iframe failures); a CHANGED \`reloadKey\` loads \`html\`/\`src\` again (every target) — the retry. BACK: \`backNavigation\` (native; default true for a \`grow\` view) sends Android system Back into the page history while it has one and turns on the iOS back/forward swipe. BROWSER CHROME works natively: \`<input type=file>\` (picker, or camera for \`capture\` via the app's FileProvider), \`alert\`/\`confirm\`/\`prompt\` as native dialogs, geolocation / camera / microphone after a per-site consent AND only for permissions the app declares (AndroidManifest / Info.plist usage string), \`window.open\` / \`target=_blank\` handed to the system browser for http(s)/mailto/tel/sms. DOWNLOADS (native): an \`<a download>\` (including page-built \`blob:\`/\`data:\` URLs), a \`Content-Disposition: attachment\` response or an undisplayable type is saved for the user — iOS the share sheet (Save to Files), Android \`DownloadManager\` for http(s) and the system "save as" picker for \`blob:\`/\`data:\` (streamed from the page in chunks, up to 256 MB) — and then reported to \`onDownload({ url, filename, mimeType })\`; \`saveDownloads={false}\` (literal) reports it as it starts and leaves it to the app. Only the MAIN frame on the host's origin may download, after a user gesture there (one download per gesture), one at a time; others are refused with a log and never reach \`onDownload\`. On web the browser handles downloads in the iframe itself and both props are ignored. ORIGIN SCOPE (native): the host pins the origin its own load lands on (\`file://\` for \`html\`/bundled \`src\`, else the remote origin after redirects); the main frame stays on it (a tapped off-origin link opens in the system browser, other off-origin navigations are cancelled) and \`data\`/\`onMessage\` reach only the MAIN frame of that origin — never an iframe — matching the web host. Bundled \`src\` names with \`..\` are refused; a non-bundled \`src\` must be http(s). See also: Web, connectWebHost.`,
     mistakes: `- Using it for core UI (nav/forms/lists) — pays WebView boot + bundle cost; use native primitives there. Reserve <WebView> for self-contained web-island panes (editors/diagrams)
 - Expecting native look-and-feel — content renders as a web view, not native widgets
 - Expecting an unsized WebView to fill the screen — it is 150 high on every target (the iframe default); pass \`grow\` as a direct child of the \`<Stack>\` whose remaining space it should take
 - Putting \`grow\` inside a \`<Scroll>\` — there is no free space to fill; native drops it with a warning and the view stays 150 high
+- Starting a download from script with no user gesture, or from an iframe — both hosts refuse it (logged, no \`onDownload\`); a download must follow a tap or key press in the main frame, one per gesture
+- Expecting \`onDownload\` to fire on web — the browser downloads from the iframe itself; \`onDownload\` / \`saveDownloads\` are native-only
 - Expecting a hosted page to read the location or camera without declaring it — add the permission (AndroidManifest) / usage string (Info.plist); an undeclared one is denied and logged
-- Expecting \`target="_blank"\` to open inside the view — it hands the URL to the system browser (http(s)/mailto/tel/sms only), keeping the hosted page in place`,
+- Expecting \`target="_blank"\` to open inside the view — it hands the URL to the system browser (http(s)/mailto/tel/sms only), keeping the hosted page in place
+- Retrying a failed load by setting the same \`src\` again — that is not a change and nothing reloads; bump \`reloadKey\` (e.g. \`reloadKey={attempt()}\`)
+- Expecting \`onError\` for a failed image or XHR inside the page, or on web — it reports the MAIN frame only, and only on native (a browser does not expose an iframe load failure)`,
   },
 
   'primitives/connectWebHost': {
@@ -1565,7 +1552,7 @@ bar.onclick = () => host.emit(String(bar.dataset.id))`,
 // <WebView html={html} data={metrics()} onMessage={(m) => selected.set(m)} />`,
     notes: 'Build the self-contained HTML page a `<WebView html={…}>` hosts — the document shell for the guest side of the WebView-host pattern. Pairs with `connectWebHost`: bundle a web-only component to an IIFE that calls `connectWebHost()`, wrap it with `webHostDocument({ script })`, pass the result as `<WebView html={…}>`. Everything is INLINED (no external `<script>`/`<link>`) so the same page works as `<iframe srcdoc>` on web and `loadHTMLString` on a WKWebView / Android WebView — truly 1:1, no network, no CSP surprises. See also: connectWebHost, WebView.',
     mistakes: `- Passing a module (import/export) as \`script\` — the guest page runs it as a plain inline \`<script>\`; build to a self-contained IIFE first.
-- Referencing an external asset (CDN font, remote image) — a WKWebView \`loadHTMLString\` page has no base URL; inline everything (data: URIs, \`css\`).`,
+- Referencing an external asset (CDN font, remote image) — a native \`html\` page is a document at the \`file://\` URL of the app bundle, not a site; inline everything (data: URIs, \`css\`).`,
   },
 
   'primitives/Web / NativeIOS / NativeAndroid': {
@@ -2008,10 +1995,10 @@ const Admin = () => (
     <RouterView />  {/* renders Settings, Users, etc. */}
   </div>
 )`,
-    notes: `Render the matched route's component. For nested routes, the parent route component includes a \`<RouterView />\` that renders the matched child. Each \`<RouterView>\` renders one level of the route tree. See also: RouterProvider, createRouter.`,
+    notes: `Render the matched route's component. For nested routes, the parent route component includes a \`<RouterView />\` that renders the matched child. Each \`<RouterView>\` renders one level of the route tree. The page component receives \`params\`, \`query\` and \`meta\` as live props (the page being replaced keeps its own params until it unmounts). It is remounted when its matched record, its params or its LOADER KEY (\`loaderKey\`, else path + params) change, and kept mounted through a navigation that changes only the query or the hash, so a search box or a filter written to the URL with \`router.replace\`, \`useSearchParams().set\` or \`@pyreon/url-state\` keeps its focus and local state. Loader data that changes under the same key (\`revalidate()\`, \`staleWhileRevalidate\`, \`gcTime: 0\`, a server loader) is delivered in place through the \`useLoaderData()\` accessor, never by a remount; the page being replaced never sees the next page's data. A route error boundary's \`errorComponent\` receives \`error\` and \`reset\`. A route error boundary showing its \`errorComponent\` is remounted on any navigation, so it recovers. A \`replace()\` that changes only the query neither scrolls nor starts a view transition; pass \`{ scroll, viewTransition }\` to \`push\`/\`replace\` to decide explicitly. See also: RouterProvider, createRouter.`,
     mistakes: `- SSR renders a BLANK page for a lazy route when the handler only ran \`prefetchLoaderData\` — that runs LOADERS ONLY, it does NOT resolve \`lazy()\` route components. \`renderToString\` is synchronous, so an unresolved lazy component falls back to its empty loading state. The SSR handler must call \`preloadRoute(router, path, req)\` (resolves lazy components into \`_componentCache\` AND runs the loaders) before rendering.
 - Forgetting the inner \`<RouterView />\` inside a LAYOUT component — nested child routes render by placing a SECOND \`<RouterView />\` in the layout body, one per depth level. Without it the layout renders but its children never appear (they have no mount point).
-- Expecting a param-only navigation (\`/user/1 → /user/2\`) to re-run the layout body — it does NOT. Each depth is a single atomic \`computed\` keyed on (matched record, component, its own loader data, route ref); it re-emits only when the matched RECORD or that depth's own loader data changes. A loader-LESS layout mounts ONCE and persists; only the page leaf re-renders (via reactive props). Do not put per-navigation side effects in a layout body expecting them to re-fire.
+- Expecting a param-only navigation (\`/user/1 → /user/2\`) to re-run the layout body — it does NOT. Each depth is a single atomic \`computed\` keyed on (matched record, component, its own loader key); the leaf is ALSO keyed on the route params. It re-emits only when the matched RECORD or that depth's loader key changes, plus a param change at the leaf. A loader-LESS layout mounts ONCE and persists; only the page leaf re-renders. A query- or hash-only navigation (same records, same params) does not remount the page unless its loader key changes (a \`loaderKey\` that reads the query) or its route error boundary is showing the error page; new loader data under the same key arrives in place through the \`useLoaderData()\` accessor. The page reads the new query through its live \`props.query\` (in an accessor or effect — a value read once in the body is NOT refreshed), \`useRoute()\` or \`useSearchParams()\` (#4814). Do not put per-navigation side effects in a layout body expecting them to re-fire.
 - Passing the route component as a prop or child to \`<RouterView>\` — it takes none except \`router?\` (explicit router override; defaults to the context/active router) and \`announceRouteChanges\` (a11y live-region opt-out). It reads the matched chain from \`RouterContext\`; configure routes in \`createRouter\`, never on RouterView.
 - In a \`*-compat\` app, wrapping \`<RouterView>\` in your OWN layout helper that uses \`provide()\`/\`onMount()\`/\`effect()\` at body scope without marking it \`nativeCompat()\` — the compat jsx runtime relocates its setup into a wrapper accessor. RouterView itself ships \`nativeCompat\`-marked; your helpers around it must be too.
 - Passing \`layout\` to \`@pyreon/zero\`'s \`createApp\`/\`startClient\` when fs-router already emits \`_layout.tsx\` — the layout is a parent route in the matched chain that RouterView renders, so the explicit \`layout\` mounts it a SECOND time (two navbars / two providers). Let \`_layout.tsx\` be the canonical registration; do not also pass \`layout\`.`,
@@ -2023,7 +2010,7 @@ const Admin = () => (
 <RouterLink to="https://github.com/pyreon">GitHub</RouterLink>{/* auto target=_blank + secure rel */}`,
     notes: 'Declarative navigation link that renders an `<a>` element. Applies `activeClass` when the current route matches the link path (prefix), and `exactActiveClass` for exact matches. Only INTERNAL navigations are intercepted (`router.push()` + `preventDefault`); external URLs, `mailto:`/`tel:`, and `#hash` are detected from `to` at runtime and left to the browser — external links auto-get `target="_blank" rel="noopener noreferrer"`. Resolves its router like every hook does (context ?? active router), so links outside the provider subtree still client-navigate; with NO router resolvable it degrades to a plain anchor (plain-path `href`, no click interception → full-load navigation) and warns once per `to` in dev. `to` is generic (`CheckHref<T>`): with routes registered via the `RegisteredRoutes` augmentation, a mistyped internal path is a compile error, while dynamic `string`s and external URLs are always accepted. See also: useRouter, useIsActive, createRouter.',
     mistakes: `- \`<a href="/about" onClick={() => router.push("/about")}>\` — use \`<RouterLink to="/about">\` instead; it handles the anchor element, active class, and click interception
-- Plain internal \`<a href="/about">\` in a router app — triggers a FULL page reload (dev warns at the document level with the RouterLink replacement). Deliberate full-load links opt out via \`target\`, \`download\`, or \`data-allow-reload\`.
+- Plain internal \`<a href="/about">\` in a router app — triggers a FULL page reload (dev warns at the document level with the RouterLink replacement). Deliberate full-load links opt out via \`target\`, \`download\`, or \`data-allow-reload\` (on the anchor, or on an ancestor to opt out a whole region — embedded content, a component preview).
 - Rendering \`<RouterLink>\` with no \`<RouterProvider>\` ancestor (and no \`setActiveRouter\`) — the link degrades to a plain anchor: plain-path \`href\`, full page load on click (dev warns once per \`to\`). Wrap the tree in \`<RouterProvider router={…}>\` for client-side navigation.
 - Wrapping an external URL in a plain \`<a>\` to avoid router interception — unnecessary: \`<RouterLink to="https://x.com">\` already detects it as external, renders \`target="_blank" rel="noopener noreferrer"\`, and does NOT client-navigate. Override with \`external\` / \`target\` / \`rel\` props or the \`createRouter({ links })\` config.
 - \`<RouterLink to={dynamicPath}>\` without calling the signal — must call: \`<RouterLink to={dynamicPath()}>\` (or let the compiler handle it via \`_rp()\`)`,
@@ -2036,11 +2023,13 @@ const Admin = () => (
 router.push("/settings")
 router.push({ name: "user", params: { id: "42" } })
 router.replace("/login")
+router.push("/list?page=2", { scroll: false, viewTransition: false }) // edit in place
 router.back()
 router.forward()
 router.go(-2)`,
     notes: `Access the router instance for programmatic navigation. Returns the \`Router\` object with \`push()\`, \`replace()\`, \`back()\`, \`forward()\`, \`go()\`. \`await router.push()\` resolves after the View Transition \`updateCallbackDone\` (DOM commit is complete, new route state is live), NOT after the animation finishes — and resolves WITH a \`NavigationResult\`: \`'committed'\` (route changed), \`'cancelled'\` (a blocker/guard/middleware refused), or \`'superseded'\` (a newer navigation won). Browser Back/Forward routes through the same pipeline (guards, blockers, loaders, afterEach, scroll, \`meta.title\`). On iOS and Android \`useRouter()\` lowers to a handle with \`push(path)\`, \`replace(path)\`, \`back()\` and \`forward()\` (string paths, no awaited result); the other members have no native counterpart and fail the native build. See also: useRoute, RouterLink, createRouter.`,
-    mistakes: `- \`router.push("/path")\` at the top level of a component body — this is synchronous imperative navigation during render, causing an infinite loop. Wrap in \`onMount\`, event handler, or \`effect\`
+    mistakes: `- Expecting a query-only \`push()\` to keep the scroll position — a push is a new entry and scrolls to the top (\`scrollBehavior\`). Pass \`router.push(path, { scroll: false })\`; add \`viewTransition: false\` to skip the view transition. A \`replace()\` that changes only the query (same route, params and hash) defaults to both off; \`{ scroll: true }\` turns scrolling back on. With \`scroll: false\` the \`scrollBehavior\` option is not consulted.
+- \`router.push("/path")\` at the top level of a component body — this is synchronous imperative navigation during render, causing an infinite loop. Wrap in \`onMount\`, event handler, or \`effect\`
 - \`await router.push("/path")\` expecting animation completion — \`push\` resolves after DOM commit (\`updateCallbackDone\`), not after View Transition animation finishes. Use the returned transition object's \`.finished\` if you need to wait for animation
 - Calling \`useRouter()\` outside a \`<RouterProvider>\` — throws because no router context exists`,
   },
@@ -2111,16 +2100,28 @@ const data = useMiddlewareData()
   },
 
   'router/useLoaderData': {
-    signature: 'useLoaderData<T>(): T',
+    signature: 'useLoaderData<T>(): () => T',
     example: `// Route: { path: "/user/:id", component: User, loader: ({ params }) => fetchUser(params.id) }
-
 const User = () => {
   const data = useLoaderData<UserData>()
-  return <div>{data.name}</div>
+  return <h1>{data().name}</h1>
+}
+
+// A search page whose server loader re-runs on every keystroke keeps its input
+const Search = () => {
+  const data = useLoaderData<{ hits: Hit[] }>()
+  const q = useUrlState('q', '')
+  return (
+    <>
+      <input value={q()} onInput={(e) => q.set(e.currentTarget.value)} />
+      <For each={() => data().hits} by={(h) => h.id}>{(h) => <li>{h.title}</li>}</For>
+    </>
+  )
 }`,
-    notes: `Access the data returned by the current route's \`loader\` function. The loader runs before the route component mounts; its return value is cached and available synchronously via this hook. Generic over the loader return type. See also: useMiddlewareData, useRoute.`,
-    mistakes: `- Getting \`undefined\` when the route has NO \`loader\` — it reads \`LoaderDataContext\` (default \`undefined\`). The \`<T>\` generic is an unchecked CAST, not validation; \`data.name\` then throws on the undefined.
-- Wrapping \`useLoaderData()\` in an \`effect\` expecting it to re-fire on navigation — it is a plain (non-reactive) context READ, a snapshot at mount, NOT an accessor. RouterView RE-MOUNTS the route component on a real navigation, which re-runs the body and re-reads the hook; there is no signal to subscribe to.
+    notes: `The current route's loader data as a reactive accessor (like \`useRoute()\`). The loader runs before the route component mounts, so \`data()\` is available on the first render. Read it inside JSX, an \`effect\` or a \`computed\`: the page is not remounted when the data changes under the same loader key (\`router.revalidate()\`, a \`staleWhileRevalidate\` refresh, a \`gcTime: 0\` loader, a server loader re-run on a query-only navigation), so inputs keep their focus and local state survives while the data updates in place. A different loader key (\`loaderKey\`, else path + params) is a different resource and remounts the page. Generic over the loader return type. See also: useMiddlewareData, useRoute, RouterView.`,
+    mistakes: `- Reading \`data()\` ONCE in the component body (\`const user = useLoaderData<User>()()\`, or \`const { name } = data()\`) — that is a snapshot, and the page is not remounted when the data changes under the same key, so it goes stale. Read \`data()\` inside JSX, \`<For each={() => data().list}>\`, \`<Show when={() => data().x}>\`, an \`effect\` or a \`computed\`.
+- Destructuring the result (\`const { title } = useLoaderData()\`) — it is an accessor (#4814); bind it and read \`data().title\`.
+- Getting \`undefined\` when the route has NO \`loader\` — the accessor reads \`LoaderDataContext\` (default \`undefined\`). The \`<T>\` generic is an unchecked CAST, not validation; \`data().name\` then throws on the undefined.
 - SSR returning \`undefined\` at render time — loaders are async but \`renderToString\` is synchronous, so the handler must run loaders (\`preloadRoute\` or \`prefetchLoaderData\`) BEFORE rendering. An un-prefetched loader has not resolved when the component reads the hook.
 - Calling it in a component NOT rendered by \`<RouterView>\` (a sibling inside \`<RouterProvider>\`, a portal outside the route tree) — no \`LoaderDataProvider\` wraps it, so the context is the default \`undefined\`.
 - Expecting a nested LAYOUT's \`useLoaderData()\` to return the child PAGE's data — each depth is wrapped with its OWN \`LoaderDataProvider\`, so a layout reads its own loader's data and the page reads the page's. The hook reads the nearest provider, not the leaf.`,
@@ -2351,7 +2352,7 @@ safeRedirectLocation('javascript:alert(1)')  // '/' — blocked`,
   },
 
   'router/serializeLoaderData / stringifyLoaderDataForScript / stringifyLoaderData / hydrateLoaderData': {
-    signature: 'serializeLoaderData(router: RouterInstance) => Record<string, unknown> · stringifyLoaderDataForScript(data: object) => string · stringifyLoaderData(loaderData: Record<string, unknown>) => string · hydrateLoaderData(router: RouterInstance, serialized: Record<string, unknown>) => void',
+    signature: 'serializeLoaderData(router: RouterInstance) => Record<string, unknown> · stringifyLoaderDataForScript(data: object) => string · stringifyLoaderData(loaderData: Record<string, unknown>) => string · hydrateLoaderData(router: RouterInstance, serialized: unknown) => boolean',
     example: `// Server (SSR handler):
 await prefetchLoaderData(router, req.url)
 const expr = stringifyLoaderDataForScript(serializeLoaderData(router))
@@ -2359,9 +2360,9 @@ const html = \`...<script>window.__PYREON_LOADER_DATA__=\${expr}</script>...\`
 
 // Client entry (before mount):
 const router = createRouter({ routes })
-hydrateLoaderData(router, window.__PYREON_LOADER_DATA__ ?? {})
+hydrateLoaderData(router, window.__PYREON_LOADER_DATA__)
 mount(h(App, null), document.getElementById('app')!)`,
-    notes: `The SSR ⇄ client loader-data transit pipeline \`@pyreon/server\`/\`@pyreon/zero\` build on. Server side: \`serializeLoaderData(router)\` collects the matched chain's loader results into a plain object keyed by route path (a layout and its index page can share a path — the SECOND record at the same path gets a \`path#1\` suffix so neither clobbers the other); \`stringifyLoaderDataForScript(data)\` then turns that into a JavaScript EXPRESSION ready for an inline \`<script>window.X=…</script>\` assignment, and \`stringifyLoaderData(data)\` into script-safe JSON TEXT (a JSON response body or a \`<script type="application/json">\` block). Both strip functions/symbols, throws a clear \`[Pyreon] Loader returned circular reference at "<path>"\` naming the offending key on a real cycle (a DAG with a SHARED reference, like two fields pointing at the same ORM instance, is NOT a cycle and serializes fine), and neutralizes the whole \`<\` character class plus U+2028/U+2029 so an adversarial loader value can never break out of the \`<script>\` boundary. The \`ForScript\` form additionally rewrites every \`"__proto__"\` KEY to the computed \`["__proto__"]\`, because a JS object literal treats a \`"__proto__":\` key as a PROTOTYPE SETTER: a user-keyed map holding that key would lose it on the client and every missing-key lookup would inherit the smuggled fields; without such a key its output is byte-identical to \`stringifyLoaderData\`. Client side: \`hydrateLoaderData(router, serialized)\` — called once, BEFORE \`mount()\`, right after \`createRouter()\` — populates the router's internal loader-data map from the deserialized blob so the initial render uses the server-fetched data instead of re-running loaders. See also: useLoaderData, prefetchLoaderData.`,
+    notes: `The SSR ⇄ client loader-data transit pipeline \`@pyreon/server\`/\`@pyreon/zero\` build on. Server side: \`serializeLoaderData(router)\` collects the matched chain's loader results into a plain object keyed by route path (a layout and its index page can share a path — the SECOND record at the same path gets a \`path#1\` suffix so neither clobbers the other); \`stringifyLoaderDataForScript(data)\` then turns that into a JavaScript EXPRESSION ready for an inline \`<script>window.X=…</script>\` assignment, and \`stringifyLoaderData(data)\` into script-safe JSON TEXT (a JSON response body or a \`<script type="application/json">\` block). Both strip functions/symbols, throws a clear \`[Pyreon] Loader returned circular reference at "<path>"\` naming the offending key on a real cycle (a DAG with a SHARED reference, like two fields pointing at the same ORM instance, is NOT a cycle and serializes fine), and neutralizes the whole \`<\` character class plus U+2028/U+2029 so an adversarial loader value can never break out of the \`<script>\` boundary. The \`ForScript\` form additionally rewrites every \`"__proto__"\` KEY to the computed \`["__proto__"]\`, because a JS object literal treats a \`"__proto__":\` key as a PROTOTYPE SETTER: a user-keyed map holding that key would lose it on the client and every missing-key lookup would inherit the smuggled fields; without such a key its output is byte-identical to \`stringifyLoaderData\`. Client side: \`hydrateLoaderData(router, serialized)\` — called once, BEFORE \`mount()\`, right after \`createRouter()\` — populates the router's internal loader-data map from the deserialized blob so the initial render uses the server-fetched data instead of re-running loaders. It applies only an object literal (prototype exactly \`Object.prototype\`; a null-prototype object is refused, because a cross-origin frame's WindowProxy reports prototype \`null\` and throws on key reads) and returns whether it did, so a client entry runs the loaders on \`false\`. Pass the global as it is: on a page whose inline script was not written, markup with \`id="__PYREON_LOADER_DATA__"\` makes \`window.__PYREON_LOADER_DATA__\` that element (named access on Window), and \`?? {}\` does not catch an element. See also: useLoaderData, prefetchLoaderData.`,
     mistakes: `- Calling \`JSON.stringify(serializeLoaderData(router))\` directly instead of \`stringifyLoaderData\` — loses the circular-reference diagnostic (a bare \`JSON.stringify\` throws an opaque "Converting circular structure to JSON" naming no route) AND the \`<script>\`-context escaping (a loader value containing \`</script>\` or \`<!--<script>\` can corrupt the page)
 - Interpolating \`stringifyLoaderData\` (JSON text) into an EXECUTABLE \`window.X=…\` assignment — the script is a JS object literal, where a \`"__proto__":\` key sets the prototype instead of creating the key. Use \`stringifyLoaderDataForScript\` for executable embeds; keep \`stringifyLoaderData\` for JSON responses and \`type="application/json"\` blocks
 - Calling \`hydrateLoaderData\` AFTER \`mount()\` — it populates the loader-data map the FIRST render reads; called too late, the initial render re-fetches instead of using the server data
@@ -2549,17 +2550,17 @@ parseRRule('DTSTART:20261118T090000\\nRRULE:FREQ=DAILY;COUNT=3').start   // => '
   },
 
   'schedule/describeRule': {
-    signature: '(rule: Recurrence, options?: { locale?, messages? }) => string',
+    signature: '(rule: Recurrence, options?: { locale?, messages?, formatTime? }) => string',
     example: `describeRule({ every: 'week', interval: 2, on: { weekdays: [2] }, start: '2026-11-17' })   // => 'Every 2 weeks on Tuesday'
 describeRule({ every: 'month', on: { weekdays: [{ weekday: 5, nth: -1 }] }, start: '2026-11-27T09:00' })   // => 'Every month on the last Friday at 09:00'`,
-    notes: '[EXPERIMENTAL] A rule in words, in English by default; weekday and month names follow `locale` through `Intl`, and `messages` replaces any of about 30 phrases so an app can translate through its own i18n. Rules with no natural sentence (week numbers, year days, set positions) return the `custom` phrase, "Custom schedule". `except` and `also` are not described. Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] A rule in words, in English by default; weekday and month names follow \`locale\` through \`Intl\`, and \`messages\` replaces any of about 30 phrases so an app can translate through its own i18n. For languages that inflect a name after a preposition, \`messages.weekdays\` / \`nthWeekdays\` / \`months\` give the forms (Czech \`ve středu\`, not \`ve středa\`), and \`messages.onNthWeekdays\` wraps the n-th weekdays with their own preposition (\`v poslední pátek\`). Times follow the locale's hour cycle through \`Intl\` (\`7:00 PM\` for \`en-US\`, \`19:00\` for \`cs\`; \`HH:mm\` without a \`locale\`), and \`formatTime\` replaces them. Rules with no natural sentence (week numbers, year days, set positions) return the \`custom\` phrase, "Custom schedule". \`except\` and \`also\` are not described. Added in v0.53.0.`,
   },
 
   'schedule/isBusinessDay': {
     signature: '(date, calendar: BusinessCalendar) => boolean',
     example: `isBusinessDay('2026-11-18', {})   // => true
 isBusinessDay('2026-12-25', { holidays: ['2026-12-25'] })   // => false`,
-    notes: `[EXPERIMENTAL] Not on the calendar's \`weekend\` (default Saturday and Sunday) and not a holiday. Added in v0.53.0.`,
+    notes: `[EXPERIMENTAL] Not on the calendar's \`weekend\` (default Saturday and Sunday) and not a holiday. A date with its own \`specialHours\` entry is a business day when that entry has a window (even on a weekend or holiday), and not one when it is empty. Added in v0.53.0.`,
   },
 
   'schedule/addBusinessDays': {
@@ -2611,6 +2612,13 @@ isOpen('2026-11-20T17:00', { hours: { 1: [{ from: '09:00', to: '17:00' }], 5: [{
     signature: '(at: PlainDateTime, calendar) => PlainDateTime | null',
     example: `nextOpening('2026-11-20T18:00', { hours: { 1: [{ from: '09:00', to: '17:00' }], 5: [{ from: '09:00', to: '17:00' }] } })   // => '2026-11-23T09:00'`,
     notes: '[EXPERIMENTAL] The next time the calendar opens, strictly after `at`; `null` when it never opens within ten years. Added in v0.53.0.',
+  },
+
+  'schedule/openingWindows': {
+    signature: '(date: PlainDate, calendar) => Interval[]',
+    example: `openingWindows('2026-12-24', { hours: { 4: [{ from: '09:00', to: '17:00' }] }, specialHours: { '2026-12-24': [{ from: '09:00', to: '13:00' }] } })   // => [{ start: '2026-12-24T09:00', end: '2026-12-24T13:00' }]
+openingWindows('2026-11-21', { hours: { 5: [{ from: '22:00', to: '02:00' }] } })   // => [{ start: '2026-11-21T00:00', end: '2026-11-21T02:00' }]`,
+    notes: `[EXPERIMENTAL] The times the calendar is open within one date (midnight to midnight), in order: the same answer \`isOpen\` gives for every moment of it. Includes the tail of an overnight window that started the day before (even when the date itself is closed), and ends a window that runs past midnight at the next day's \`T00:00\`. One interpretation of a calendar for views: \`@pyreon/calendar\` shades business hours with it. Added in v0.53.0.`,
   },
 
   'schedule/nextClosing': {
@@ -2681,9 +2689,15 @@ overlaps({ start: '2026-11-18T09:00', end: '2026-11-18T10:00' }, { start: '2026-
   },
 
   'schedule/BusinessCalendar': {
-    signature: 'interface BusinessCalendar { weekend?: Weekday[]; hours?: WorkingHours; holidays?: PlainDate[] | ((date) => boolean); timeZone? }',
-    example: `const cal: BusinessCalendar = { holidays: ['2026-12-25'] }`,
-    notes: '[EXPERIMENTAL] Business days and opening hours. No holiday data is shipped: pass a list or a predicate. Added in v0.53.0.',
+    signature: 'interface BusinessCalendar { weekend?: Weekday[]; hours?: WorkingHours; holidays?: PlainDate[] | ((date) => boolean); specialHours?: SpecialHours; timeZone? }',
+    example: `const cal: BusinessCalendar = { holidays: ['2026-12-25'], specialHours: { '2026-12-24': [{ from: '09:00', to: '13:00' }] } }`,
+    notes: '[EXPERIMENTAL] Business days and opening hours. No holiday data is shipped: pass a list or a predicate. `specialHours` gives particular dates their own windows (a shortened day, a Sunday opening); they replace the weekday hours and decide the date over `weekend` and `holidays`. Added in v0.53.0.',
+  },
+
+  'schedule/SpecialHours': {
+    signature: 'type SpecialHours = { [date: PlainDate]: OpeningWindow[] } | ((date: PlainDate) => OpeningWindow[] | undefined)',
+    example: `const special: SpecialHours = { '2026-12-24': [{ from: '09:00', to: '13:00' }], '2026-12-31': [] }`,
+    notes: '[EXPERIMENTAL] Opening windows of particular dates, as a map or a function (`undefined` = the usual hours). An empty list closes the date. Used by every business-day and business-time function. Added in v0.53.0.',
   },
 
   'schedule/WorkingHours': {
@@ -2793,6 +2807,13 @@ isOpen({ hours: { 3: [{ from: '09:00', to: '17:00' }] } })('2026-11-18T10:00')  
     example: `import { nextOpening } from '@pyreon/schedule/fp'
 nextOpening({ hours: { 4: [{ from: '09:00', to: '17:00' }] } })('2026-11-18T10:00')   // => '2026-11-19T09:00'`,
     notes: '[EXPERIMENTAL] Value-last `nextOpening`. Added in v0.53.0.',
+  },
+
+  'schedule/fp.openingWindows': {
+    signature: '(calendar) => (date: PlainDate) => Interval[]',
+    example: `import { openingWindows } from '@pyreon/schedule/fp'
+openingWindows({ hours: { 3: [{ from: '09:00', to: '17:00' }] } })('2026-11-18')   // => [{ start: '2026-11-18T09:00', end: '2026-11-18T17:00' }]`,
+    notes: '[EXPERIMENTAL] Value-last `openingWindows`. Added in v0.53.0.',
   },
 
   'schedule/fp.nextClosing': {
@@ -2973,7 +2994,7 @@ gridMove('2026-11-18', { key: 'ArrowRight' }, { rtl: true })   // => '2026-11-17
   'calendar/slotMove': {
     signature: '(cursor, key, options) => SlotCursor | null',
     example: `slotMove({ date: '2026-11-18', minute: 540 }, { key: 'ArrowDown' }, { from: 0, to: 1440, slot: 30, dates: ['2026-11-18'] })   // => { date: '2026-11-18', minute: 570 }`,
-    notes: '[EXPERIMENTAL] Where a key moves the focused slot of a time grid: Up and Down by a slot, Left and Right by a day (swapped in right-to-left), Home and End to the first and last slot, PageUp and PageDown by a week of columns. It stays inside the grid. Added in v0.53.0.',
+    notes: '[EXPERIMENTAL] Where a key moves the focused slot of a time grid: Up and Down by a slot, Left and Right by a day (swapped in right-to-left), Home and End to the first and last slot, PageUp and PageDown by a week of columns (seven slots in a one-day view). It stays inside the grid. Added in v0.53.0.',
   },
 
   'calendar/applyEventChange': {
@@ -3100,13 +3121,13 @@ export const Year = () => <YearView calendar={calendar} onDayClick={(date) => ca
   },
 
   'calendar/TimelineView': {
-    signature: '(props: ViewProps) => VNode',
+    signature: '(props: TimelineViewProps) => VNode',
     example: `import { TimelineView } from '@pyreon/calendar/components'
 import { createCalendar } from '@pyreon/calendar'
 
 const calendar = createCalendar({ events: () => [], view: 'timeline', resources: () => [{ id: 'a', title: 'Room A' }] })
 export const Rooms = () => <TimelineView calendar={calendar} />`,
-    notes: '[EXPERIMENTAL] Resources by time: a row per resource (`resources` option), the shown days side by side, each event a bar in the row of its `resourceId` (an event with several resources is in each row; overlaps stack in lanes). Rows are windowed, so 200 resources cost the rows on screen; the resource column and header stay in place. Drag a bar to another row to change its resource. Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] Resources by time: a row per resource (\`resources\` option), the shown days side by side, each event a bar in the row of its \`resourceId\` (an event with several resources is in each row; overlaps stack in lanes). A WAI-ARIA grid like the month and time grid: a row per resource numbered by \`aria-rowindex\`, one gridcell per day under the day headers (a bar sits in the cell of the day it starts on), \`businessHours\` marked (\`data-business\` on the cells, the open hours drawn light), one tab stop with arrows by day and resource, Home/End, Ctrl+Home/End, PageUp/PageDown, Enter into a day (or selecting it when empty), Escape back. More than \`windowed\` resources (default 100) are windowed, so 200 resources cost the rows on screen; \`windowed: false\` draws every row for a screen reader's reading cursor. The resource column and header stay in place. Drag a bar to another row to change its resource. Added in v0.53.0.`,
   },
 
   'calendar/DayPopover': {
@@ -3401,7 +3422,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
   },
 
   'runtime-dom/Transition': {
-    signature: '<Transition name={name} show={() => boolean} appear={boolean} onAfterEnter={fn} onAfterLeave={fn}>{children}</Transition>',
+    signature: '<Transition name={name} show={boolean | (() => boolean)} appear={boolean} onAfterEnter={fn} onAfterLeave={fn}>{children}</Transition>',
     example: `const visible = signal(true)
 
 <Transition name="fade" show={() => visible()}>
@@ -3412,15 +3433,15 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
 .fade-enter-active, .fade-leave-active { transition: opacity 0.3s }
 .fade-enter-from, .fade-leave-to { opacity: 0 }
 */`,
-    notes: 'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show: () => boolean` accessor — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount. Has a 5-second safety timeout — if `transitionend`/`animationend` never fires, the transition completes automatically. `onAfterEnter`/`onAfterLeave` fire when each phase settles. See also: TransitionGroup, @pyreon/kinetic.',
-    mistakes: `- Omitting \`show\` — it is REQUIRED (\`() => boolean\`); Transition drives visibility itself, so a plain child with no \`show\` will not animate
+    notes: 'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount. Has a 5-second safety timeout — if `transitionend`/`animationend` never fires, the transition completes automatically. `onAfterEnter`/`onAfterLeave` fire when each phase settles. See also: TransitionGroup, @pyreon/kinetic.',
+    mistakes: `- Omitting \`show\` — it is REQUIRED; Transition drives visibility itself, so a plain child with no \`show\` will not animate
 - Wrapping the child in a \`<Show>\` — \`show\` already toggles visibility; a nested \`<Show>\` double-gates it
 - Missing CSS classes — \`<Transition name="fade">\` does nothing without \`.fade-enter-active\` / \`.fade-leave-active\` CSS
 - Passing a \`mode\` prop — Transition has no \`mode\`; for sequenced list moves use TransitionGroup`,
   },
 
   'runtime-dom/TransitionGroup': {
-    signature: '<TransitionGroup items={() => T[]} keyFn={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />',
+    signature: '<TransitionGroup items={T[] | (() => T[])} keyFn={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />',
     example: `const items = signal([{ id: 1, name: "a" }, { id: 2, name: "b" }])
 
 <TransitionGroup
@@ -3436,33 +3457,32 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
 .list-enter-from, .list-leave-to { opacity: 0; transform: translateY(10px) }
 .list-move { transition: transform 0.3s }
 */`,
-    notes: 'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (a reactive accessor), `keyFn` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`). See also: Transition, For.',
+    notes: 'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `keyFn` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`). See also: Transition, For.',
     mistakes: `- Passing a \`<For>\` as children — TransitionGroup owns iteration via \`items\`/\`keyFn\`/\`render\`, it is not a \`<For>\` wrapper
 - A \`render\` that returns a component or fragment — it must return a single DOM-element VNode (string \`type\`) so the group can inject a ref`,
   },
 
   'runtime-dom/KeepAlive': {
-    signature: '<KeepAlive active={() => boolean}>{children}</KeepAlive>',
+    signature: '<KeepAlive active={boolean | (() => boolean)}>{children}</KeepAlive>',
     example: `// One KeepAlive per route — each keeps its own subtree mounted + hidden.
 <KeepAlive active={() => route() === "/a"}><RouteA /></KeepAlive>
 <KeepAlive active={() => route() === "/b"}><RouteB /></KeepAlive>`,
-    notes: 'Mount children ONCE and keep them alive when hidden — when `active()` returns false the children are CSS-hidden (`display: none`) but stay mounted, so their signals, effects, scroll position, and form inputs are PRESERVED. This is the opposite of conditional rendering (`<Show>`/ternary), which destroys and recreates component state on every toggle. `active` defaults to `true` (always visible). Use one KeepAlive per slot you want cached (e.g. one per route or tab). See also: Transition, Show.',
-    mistakes: `- \`active\` MUST be a thunk — write \`active={() => cond()}\`, not \`active={cond}\`; the runtime calls \`props.active?.()\`, so any non-function value (a boolean, or a bare signal the compiler auto-calls to a value) THROWS \`TypeError: props.active is not a function\` at mount — there is no \`<Show when>\`-style value-form normalization; only omitting \`active\` entirely defaults to visible
-- KeepAlive CSS-HIDES when inactive, it does NOT unmount — the hidden component's effects, timers, subscriptions, and signals keep RUNNING (memory + side-effect cost); use it ONLY for expensive-to-recreate state, not as a default wrapper
+    notes: 'Mount children ONCE and keep them alive when hidden — when `active` is false the children are CSS-hidden (`display: none`) but stay mounted, so their signals, effects, scroll position, and form inputs are PRESERVED. This is the opposite of conditional rendering (`<Show>`/ternary), which destroys and recreates component state on every toggle. `active` defaults to `true` (always visible). Use one KeepAlive per slot you want cached (e.g. one per route or tab). See also: Transition, Show.',
+    mistakes: `- KeepAlive CSS-HIDES when inactive, it does NOT unmount — the hidden component's effects, timers, subscriptions, and signals keep RUNNING (memory + side-effect cost); use it ONLY for expensive-to-recreate state, not as a default wrapper
 - It is the OPPOSITE of \`<Show>\`/ternary — those DESTROY + recreate state on toggle; reach for KeepAlive precisely when you need state PRESERVED across hide/show (form drafts, scroll, heavy trees)
 - Each KeepAlive slot keeps its OWN children mounted — wrapping N routes in N KeepAlives keeps ALL N subtrees mounted + their effects live simultaneously, not just the active one
 - There is NO \`include\`/\`exclude\`/\`max\`/name-based cache or LRU eviction (that is Vue's KeepAlive) — visibility is driven solely by the \`active\` accessor`,
   },
 
   'runtime-dom/_tpl': {
-    signature: '_tpl(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number): NativeItem',
+    signature: '_tpl(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number, key?: string | number | null): NativeItem',
     example: `// Compiler output for <div class="box">{text()}</div>:
 _tpl("<div class=\\"box\\"> </div>", (__root) => {
   const __t0 = __root.firstChild as Text
   const __d0 = _bindText(text, __t0)
   return () => { __d0() }
 })`,
-    notes: 'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (`{ __isNative, el, cleanup }`) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when a template is emitted as a component child (that item is built once but may be torn down and mounted again — `<Show>` re-showing — so its cleanup marks it dead and `mountChild` rebuilds it before re-inserting), and `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace; the compiler decides this from the root tag, so the runtime carries no SVG tag list). Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically. See also: _bindText, _bindDirect.',
+    notes: 'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (`{ __isNative, el, cleanup }`) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when a template is emitted as a component child (that item is built once but may be torn down and mounted again — `<Show>` re-showing — so its cleanup marks it dead and `mountChild` rebuilds it before re-inserting), and `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace; the compiler decides this from the root tag, so the runtime carries no SVG tag list). The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged, and the item builds only when it is mounted (a keyed `.map()` re-runs for every row and mounts only the new keys). Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically. See also: _bindText, _bindDirect.',
     mistakes: `- COMPILER-EMITTED — never hand-write \`_tpl()\`; the html string + the bind walks (\`.firstChild\`/\`.nextSibling\` captures) are generated to match the JSX exactly, and a hand-written mismatch corrupts the ref walks
 - The html is parsed + cached per DISTINCT string (module-level) then \`cloneNode(true)\`d — a dynamically-built html string defeats the cache (a \`<template>\` parse per unique string)
 - Bindings run against the CLONE after ALL node references are captured (the two-phase ref-hoist) — this is what keeps a dynamic slot before static siblings from corrupting their walks; the capture-before-mutate ordering is load-bearing, not cosmetic`,
@@ -3799,10 +3819,10 @@ html = html.replace('</head>',
   },
 
   'store/hydrateStores': {
-    signature: '(data: Record<string, Record<string, unknown>>) => void',
+    signature: '(data: unknown) => void',
     example: `// client entry, before mount:
-hydrateStores(window.__PYREON_STORE_STATE__ ?? {})`,
-    notes: `CLIENT side of the SSR store-hydration handshake. Call once at boot BEFORE the app mounts — it seeds stores from the server snapshot so components/islands read the hydrated values immediately (no flash of default state). Stores that already exist are patched in place; stores not yet created (the common lazy-island case) are seeded on their first use. Each store seeds exactly once (a boot-time one-shot) — a later \`resetStore\` + re-create falls back to the store's own \`setup()\` initial values, not stale boot state. Unknown keys in the snapshot are ignored (patch writes only the store's declared signal keys). See also: dehydrateStores, setStoreRegistryProvider.`,
+hydrateStores(window.__PYREON_STORE_STATE__)`,
+    notes: `CLIENT side of the SSR store-hydration handshake. Call once at boot BEFORE the app mounts — it seeds stores from the server snapshot so components/islands read the hydrated values immediately (no flash of default state). Stores that already exist are patched in place; stores not yet created (the common lazy-island case) are seeded on their first use. Each store seeds exactly once (a boot-time one-shot) — a later \`resetStore\` + re-create falls back to the store's own \`setup()\` initial values, not stale boot state. Unknown keys in the snapshot are ignored (patch writes only the store's declared signal keys). Pass the global as it is: anything that is not an object literal is ignored — including the element (or, for \`<iframe name>\`, the WindowProxy) a browser returns for \`window.__PYREON_STORE_STATE__\` when page markup has that \`id\` and no inline script was written (named access on Window). See also: dehydrateStores, setStoreRegistryProvider.`,
     mistakes: `- Calling it AFTER mount — components already read default state; hydrate before \`mount\`/\`hydrateRoot\` so the first render sees server values
 - Expecting it to create stores eagerly — it seeds lazily: a store only hydrates when first used. The snapshot is stashed until then
 - Trusting the snapshot blob as validated input for a schema store — hydration patches the inner per-field store directly, bypassing schema validation (the value was validated server-side when set). Treat the embedded JSON as the same trust boundary as loader data`,
@@ -4039,22 +4059,25 @@ convert(money('100.00', 'EUR'), 'JPY', '162.5')     // => { amount: '16250', cur
     signature: '(code: CurrencyCode) => number',
     example: `currencyDigits('EUR')                     // => 2
 currencyDigits('JPY')                     // => 0
-currencyDigits('KWD')                     // => 3`,
-    notes: '[EXPERIMENTAL] The minor-unit digits of a currency from the platform (`Intl`; no table is shipped) or `defineCurrency`. Added in v0.53.0.',
+currencyDigits('KWD')                     // => 3
+currencyDigits('HUF')                     // => 2`,
+    notes: '[EXPERIMENTAL] The minor-unit digits of a currency: what `defineCurrency` gave it, else its ISO 4217 minor unit. The same on every engine (`Intl` is never asked for digits: V8 reports CLDR display digits, 0 for HUF, IDR, COP, IQD and others, while JavaScriptCore reports ISO 4217). Added in v0.53.0.',
   },
 
   'money/isCurrency': {
     signature: '(code: string) => boolean',
     example: `isCurrency('EUR')                         // => true
 isCurrency('eur')                         // => false`,
-    notes: '[EXPERIMENTAL] Whether `code` is an upper-case ISO 4217 code the platform knows, or a registered one. Never throws. Added in v0.53.0.',
+    notes: '[EXPERIMENTAL] Whether `code` is a current ISO 4217 code (list one as amended 2026-09-17, shipped: engines list different codes) or a registered one. Never throws. Added in v0.53.0.',
   },
 
   'money/defineCurrency': {
     signature: '(code: string, spec: { digits: number }) => void',
     example: `defineCurrency('PTS', { digits: 0 })
-currencyDigits('PTS')                     // => 0`,
-    notes: '[EXPERIMENTAL] Register a currency the platform does not know (crypto, points, a test currency). The code is 2 to 12 upper-case letters or digits starting with a letter. Re-registering with the same digits is fine; different digits throw, as does changing an ISO currency. At most 64 are registered. Added in v0.53.0.',
+currencyDigits('PTS')                     // => 0
+defineCurrency('ISK', { digits: 2 })
+fromMinor(12345, 'ISK')                   // => { amount: '123.45', currency: 'ISK' }`,
+    notes: '[EXPERIMENTAL] Register a currency the platform does not know (crypto, points, a test currency), or give an ISO currency the digits your payment provider uses (ISK in hundredths). The code is 2 to 12 upper-case letters or digits starting with a letter. A code is defined once, at startup, in a module both the server and client entries import (each realm has its own registry): the same digits again is fine, different digits throw. At most 64 are registered. Added in v0.53.0.',
   },
 
   'money/Money': {
@@ -4719,7 +4742,7 @@ errorFromStatus(422).retryable   // => false`,
   'upload/tusTransport': {
     signature: '(options: { endpoint, chunkSize?, metadata?, headers?, withCredentials?, timeout? }) => Transport',
     example: `typeof tusTransport({ endpoint: '/files' }).upload   // => 'function'`,
-    notes: `[EXPERIMENTAL] The tus 1.0 resumable upload protocol with the creation and termination extensions: \`POST\` to create (with \`Upload-Length\` and \`Upload-Metadata\`), \`PATCH\` at the right \`Upload-Offset\`, \`HEAD\` to ask the offset on a resume, \`DELETE\` when the file is cancelled or removed. The upload URL is saved after creation, so a retry, a pause or a reload continues where the server is; a 404 or 410 for a saved URL, or a different length, starts a new upload. Retries are the queue's, not the transport's. Added in v0.53.0.`,
+    notes: `[EXPERIMENTAL] The tus 1.0 resumable upload protocol with the creation and termination extensions: \`POST\` to create (with \`Upload-Length\` and \`Upload-Metadata\`), \`PATCH\` at the right \`Upload-Offset\`, \`HEAD\` to ask the offset on a resume, \`DELETE\` when the file is cancelled or removed. The upload URL is saved after creation, so a retry, a pause or a reload continues where the server is; a 404 or 410 for a saved URL, or a different length, starts a new upload. A \`PATCH\` answered 409 (offset conflict) re-reads the offset with \`HEAD\` and continues from it, up to three conflicts in a row. Retries are the queue's, not the transport's. Added in v0.53.0.`,
   },
 
   'upload/createResumeStore': {
@@ -4894,7 +4917,7 @@ onUnmount(stop)`,
 // → t('validate.string.too-short', { min: 2 }) when key + t resolve
 // → issue.fallback ('Must be at least 2 characters') when t echoes the key
 // → issue.message (raw lib message) when no key at all`,
-    notes: 'Resolve a single issue to a human-readable string. Resolution order: (1) `issue.key` + `t` provided AND `t` returns a non-key string → resolved string; (2) `issue.fallback` if set; (3) `issue.message` (always present per StdSchema spec). Native StdSchema issues without `key`/`fallback` fall through to `message` immediately — no overhead. See also: formatErrors, formatErrorsByPath.',
+    notes: `Resolve a single issue to a human-readable string. Resolution order: (1) \`issue.key\` + \`t\` provided AND \`t\` returns a non-key string → resolved string; (2) \`issue.fallback\` if set; (3) \`issue.message\` (always present per StdSchema spec). Native StdSchema issues without \`key\`/\`fallback\` fall through to \`message\` immediately — no overhead. \`TFn\` accepts \`@pyreon/i18n\`'s \`t\` as-is (also a key-typed instance's \`t\`) and any \`(key, params?) => string\` translate function — no cast wrapper. See also: formatErrors, formatErrorsByPath.`,
   },
 
   'validate/formatErrors': {
@@ -4921,7 +4944,7 @@ const messages = formatErrors(result.issues ?? [], t)`,
     example: `const schema = s.object({ email: s.string().email(), age: s.number().int().min(18) })
 const { t } = useI18n()
 const form = useForm({
-  fields: [emailField, ageField],
+  initialValues: { email: '', age: 0 },
   schema: toFormValidator(schema, t),
   onSubmit,
 })`,
@@ -5220,7 +5243,7 @@ const parse = wrapStandardSchema(schema)
 const r = parse(input)
 if (r instanceof Promise) throw new Error('async schema unsupported')
 if (r.ok) use(r.value)`,
-    notes: 'Convert a Standard Schema into a synchronous parser returning `SchemaParseResult<T>` (`{ ok: true, value } | { ok: false, issues }`). Unlike standardSchemaToValidator (which returns per-key ERRORS for forms), this returns the coerced VALUE on success — what `@pyreon/store` / `@pyreon/state-tree` need. Surfaces async validation as a `Promise` return so callers can detect and reject async-only schemas. @internal — most consumers go through extractParseFn. See also: extractParseFn, standardSchemaToValidator.',
+    notes: 'Convert a Standard Schema into a synchronous parser returning `SchemaParseResult<T>` (`{ ok: true, value } | { ok: false, issues }`). Unlike standardSchemaToValidator (which returns per-key ERRORS for forms), this returns the coerced VALUE on success — what `@pyreon/store` / `@pyreon/state-tree` need. Surfaces async validation as a `Promise` return so callers can detect and reject async-only schemas. Most consumers go through extractParseFn; call this directly when building your own Standard-Schema-derived parser. See also: extractParseFn, standardSchemaToValidator.',
     mistakes: `- Treating it like standardSchemaToValidator — this returns a coerced-value ParseResult, not a form error record
 - Not probing for a Promise return — an async Standard Schema returns a Promise, which is not a valid sync ParseResult`,
   },
@@ -5363,7 +5386,7 @@ const issues: ValidationIssue[] = [{ path: 'address.city', message: 'Required' }
 // Bind inputs with register():
 // h('input', form.register('email'))
 // h('input', { type: 'checkbox', ...form.register('remember', { type: 'checkbox' }) })`,
-    notes: `Create a signal-based form. \`initialValues\` drives field keys and types end-to-end — TValues is inferred from it, so all downstream typings (\`useField\` field name, \`useWatch\` keys, validator signatures) are fully typed without annotation. Returns \`FormState<TValues>\` with per-field signals, form-level signals (\`isSubmitting\`, \`isValidating\`, \`isValid\`, \`isDirty\`, \`submitCount\`, \`isSubmitted\`, \`isSubmitSuccessful\`, \`submitError\`), and handlers (\`handleSubmit\`, \`reset\`, \`validate\`, \`trigger\`, \`focusFirstError\`, \`registerField\`, \`unregisterField\`). react-hook-form-parity accessors: \`trigger(name?)\` validates a field/subset/whole-form on demand; \`getValues(name?)\` reads one value or all; \`dirtyFields()\` / \`touchedFields()\` return the changed/visited fields as records; \`getFieldState(name)\` returns a field's live signals (\`undefined\` for a name matching no field — an existence probe for dynamic fields); \`isSubmitted\` / \`isSubmitSuccessful\` track submit lifecycle. \`validateOn\` defaults to \`"blur"\` (not \`"change"\`) so users aren't scolded mid-keystroke. \`schema\` accepts a RAW Standard Schema (zod / valibot / arktype / \`@pyreon/validate\`'s \`s\`) directly — no adapter, no \`as never\` cast — as well as a plain \`SchemaValidateFn\` or a \`@pyreon/validation\` typed adapter (\`zodSchema\` / \`valibotSchema\` / \`arktypeSchema\`); it runs after per-field validators, field-level errors win on the same field, and a key matching no field invalidates the form (never silently dropped). A field key with a dot (\`"address.city"\`) declares a FIRST-CLASS leaf field: per-field validators route to the exact leaf, and a DECLARATIVE schema (raw Standard Schema or typed adapter — never a plain function) over a dot-path-leaf form is fed the NESTED value shape (rebuilt from the flat model) so a real nested \`z.object({ address: z.object({ city }) })\` validates correctly and its \`address.city\` error auto-splits to the leaf field; a nested error with no leaf field routes to the nearest ancestor object field. The value model is FLAT (\`values()\` / \`onSubmit\` keep the dot-path keys — honest field-name types); \`nestValues\` / \`flattenValues\` convert to/from a nested API payload. an UNRECOGNIZED \`schema\` object (e.g. a zod<3.24 schema with no \`~standard\` support, or a mistyped object) THROWS at creation instead of silently disabling validation. \`register(field, { type })\` binds an input per type — \`"checkbox"\` → \`checked\`, \`"number"\` → \`valueAsNumber\`, \`"file"\` → a value-less bag whose \`onInput\` writes the \`FileList\`. \`registerField(name, initial?, validator?)\` / \`unregisterField(name)\` add or remove first-class fields at runtime for data-driven forms (idempotent; no silent auto-registration; dynamic fields are runtime-typed). On a failed submit, focus moves to the first errored + \`register()\`-bound field unless \`focusOnError: false\` (also exposed as \`focusFirstError()\`). \`reset(values?, { keepErrors?, keepTouched?, keepDirty?, keepSubmitCount? })\` resets to a new baseline — DURABLY: named fields become the new baseline for the dirty compare, \`resetField\`, and any later plain \`reset()\` (react-hook-form defaultValues-replacement parity); unnamed fields revert to their current baseline. \`resetField(field, { keepError?, keepTouched? })\` resets one field. An explicit \`null\`/\`undefined\` field value is first-class — \`values()\` and the submit payload never fall back to the initial for it (a cleared \`FileList | null\` file field submits \`null\`). See also: useField, FormProvider, useFormState.`,
+    notes: `Create a signal-based form. \`initialValues\` drives field keys and types end-to-end — TValues is inferred from it, so all downstream typings (\`useField\` field name, \`useWatch\` keys, validator signatures) are fully typed without annotation. Returns \`FormState<TValues>\` with per-field signals, form-level signals (\`isSubmitting\`, \`isValidating\`, \`isValid\`, \`isDirty\`, \`submitCount\`, \`isSubmitted\`, \`isSubmitSuccessful\`, \`submitError\`), and handlers (\`handleSubmit\`, \`reset\`, \`validate\`, \`trigger\`, \`focusFirstError\`, \`registerField\`, \`unregisterField\`). react-hook-form-parity accessors: \`trigger(name?)\` validates a field/subset/whole-form on demand; \`getValues(name?)\` reads one value or all; every read accessor (\`values()\`, \`getValues()\`, \`getValues(name)\`, \`errors()\`, \`dirtyFields()\`, \`touchedFields()\`) is REACTIVE — a computed/effect over it re-runs when a field it read (or the registered field set) changes; \`dirtyFields()\` / \`touchedFields()\` return the changed/visited fields as records; \`getFieldState(name)\` returns a field's live signals (\`undefined\` for a name matching no field — an existence probe for dynamic fields); \`isSubmitted\` / \`isSubmitSuccessful\` track submit lifecycle. \`validateOn\` defaults to \`"blur"\` (not \`"change"\`) so users aren't scolded mid-keystroke. \`schema\` accepts a RAW Standard Schema (zod / valibot / arktype / \`@pyreon/validate\`'s \`s\`) directly — no adapter, no \`as never\` cast — as well as a plain \`SchemaValidateFn\` or a \`@pyreon/validation\` typed adapter (\`zodSchema\` / \`valibotSchema\` / \`arktypeSchema\`); it runs after per-field validators, field-level errors win on the same field, and a key matching no field invalidates the form (never silently dropped). A field key with a dot (\`"address.city"\`) declares a FIRST-CLASS leaf field: per-field validators route to the exact leaf, and a DECLARATIVE schema (raw Standard Schema or typed adapter — never a plain function) over a dot-path-leaf form is fed the NESTED value shape (rebuilt from the flat model) so a real nested \`z.object({ address: z.object({ city }) })\` validates correctly and its \`address.city\` error auto-splits to the leaf field; a nested error with no leaf field routes to the nearest ancestor object field. The value model is FLAT (\`values()\` / \`onSubmit\` keep the dot-path keys — honest field-name types); \`nestValues\` / \`flattenValues\` convert to/from a nested API payload. an UNRECOGNIZED \`schema\` object (e.g. a zod<3.24 schema with no \`~standard\` support, or a mistyped object) THROWS at creation instead of silently disabling validation. \`register(field, { type })\` binds an input per type — \`"checkbox"\` → \`checked\`, \`"number"\` → \`valueAsNumber\`, \`"file"\` → a value-less bag whose \`onInput\` writes the \`FileList\`. \`registerField(name, initial?, validator?)\` / \`unregisterField(name)\` add or remove first-class fields at runtime for data-driven forms (idempotent; no silent auto-registration; dynamic fields are runtime-typed). On a failed submit, focus moves to the first errored + \`register()\`-bound field unless \`focusOnError: false\` (also exposed as \`focusFirstError()\`). \`reset(values?, { keepErrors?, keepTouched?, keepDirty?, keepSubmitCount? })\` resets to a new baseline — DURABLY: named fields become the new baseline for the dirty compare, \`resetField\`, and any later plain \`reset()\` (react-hook-form defaultValues-replacement parity); unnamed fields revert to their current baseline. \`resetField(field, { keepError?, keepTouched? })\` resets one field. An explicit \`null\`/\`undefined\` field value is first-class — \`values()\` and the submit payload never fall back to the initial for it (a cleared \`FileList | null\` file field submits \`null\`). See also: useField, FormProvider, useFormState.`,
     mistakes: `- Mutating \`initialValues\` after creation — it is read once at setup; use \`setFieldValue\` for programmatic updates
 - Reading \`form.fields[name].value\` as a plain value — it is \`Signal<T>\`, call it: \`form.fields.email.value()\`
 - Passing \`validateOn: "change"\` without \`debounceMs\` on async validators — fires a network request on every keystroke
@@ -5402,9 +5425,10 @@ tags.remove(0)
 <For each={tags.items()} by={(i) => i.key}>
   {(item) => <input value={item.value()} onInput={(e) => item.value.set(e.currentTarget.value)} />}
 </For>`,
-    notes: 'Manage a dynamic array of form fields with stable keys. Each item is `{ key: number, value: Signal<T> }` — use `item.key` inside `<For by={i => i.key}>` so reordering / inserts do not remount child components. Full mutation surface: `append`, `prepend`, `insert`, `remove`, `update`, `move`, `swap`, `replace`. See also: useForm.',
+    notes: 'Manage a dynamic array of form fields with stable keys. Each item is `{ key: number, value: Signal<T> }` — use `item.key` inside `<For by={i => i.key}>` so reordering / inserts do not remount child components. Full mutation surface: `append`, `prepend`, `insert`, `remove`, `update`, `move`, `swap`, `replace`. `values()` is REACTIVE — it reads `items()` and every `item.value()`, so a computed/effect over it re-runs on any add/remove/reorder AND any item edit (the same contract as `form.values()`; wrap in `untrack` for a one-off snapshot inside an effect). See also: useForm.',
     mistakes: `- Rendering with <For by={(_, i) => i}> — index-based keys lose identity on reorder, defeating the stable-key design
-- Calling tags.items() inside setup and storing the array — it is a Signal, read inside reactive scopes`,
+- Calling tags.items() inside setup and storing the array — it is a Signal, read inside reactive scopes
+- Reading tags.values() inside an effect that also writes the array (append/update) — values() tracks every item, so the effect re-triggers itself; read it through \`untrack(() => tags.values())\` there`,
   },
 
   'form/useWatch': {
@@ -5934,7 +5958,7 @@ const user = await api.get('/users/1').json() // decoded body`,
 await getUser({ params: { id: '1' } })
 const options = getUser.query({ params: { id: '1' } })
 console.log(options.queryKey)`,
-    notes: `Declare a reusable endpoint. One declaration yields the callable, a stable structural cache key, and the response type — which is what stops queryKey and URL from drifting apart, the single biggest pain with axios plus TanStack Query. \`params\` is REQUIRED by the type system exactly when the path declares \`:placeholders\`, and its keys are extracted from the path literal, so a typo is a compile error. \`.query(args)\` emits \`{ queryKey, queryFn }\` with the AbortSignal already forwarded; \`.mutation()\` emits \`{ mutationFn, invalidates }\`. \`responseType\` (\`text\` / \`blob\` / \`arrayBuffer\` / \`stream\` / \`void\`) decodes non-JSON bodies and types the result accordingly; \`queryStyle\` states OpenAPI query serialization per key (\`form\` / \`spaceDelimited\` / \`pipeDelimited\` / \`tabDelimited\` / \`deepObject\`, \`explode\` — \`tabDelimited\` is the Swagger 2 \`collectionFormat: tsv\`); \`keyScope\` namespaces the cache key; \`validate\` (\`strict\` / \`warn\` / \`off\`) overrides the client response-validation mode for that one endpoint (a per-request \`validate\` option does the same for a single call). The third generic \`I\` narrows what a call sends (\`api.endpoint<S, typeof Schema, { json: NewPet }>(…)\`) — how a generated client types \`query\` and \`json\` on direct calls. In a path, \`\\\\:\` is a literal colon (\`/v1/:name\\\\:cancel\`).`,
+    notes: `Declare a reusable endpoint. One declaration yields the callable, a stable structural cache key, and the response type — which is what stops queryKey and URL from drifting apart, the single biggest pain with axios plus TanStack Query. \`params\` is REQUIRED by the type system exactly when the path declares \`:placeholders\`, and its keys are extracted from the path literal, so a typo is a compile error. \`.query(args, { key? })\` emits \`{ queryKey, queryFn }\` with the AbortSignal already forwarded (\`key: (base) => [...base, tenant]\` extends the cache key when headers change the result, so a loader prefetch matches a hook that does the same); \`.mutation({ invalidates? })\` emits \`{ mutationFn, invalidates }\` — on iOS/Android each \`invalidates\` target lowers to a native key root that a successful mutation refetches. \`responseType\` (\`text\` / \`blob\` / \`arrayBuffer\` / \`stream\` / \`void\`) decodes non-JSON bodies and types the result accordingly; \`queryStyle\` states OpenAPI query serialization per key (\`form\` / \`spaceDelimited\` / \`pipeDelimited\` / \`tabDelimited\` / \`deepObject\`, \`explode\` — \`tabDelimited\` is the Swagger 2 \`collectionFormat: tsv\`); \`keyScope\` namespaces the cache key; \`validate\` (\`strict\` / \`warn\` / \`off\`) overrides the client response-validation mode for that one endpoint (a per-request \`validate\` option does the same for a single call). The third generic \`I\` narrows what a call sends (\`api.endpoint<S, typeof Schema, { json: NewPet }>(…)\`) — how a generated client types \`query\` and \`json\` on direct calls. In a path, \`\\\\:\` is a literal colon (\`/v1/:name\\\\:cancel\`).`,
     mistakes: `- Hand-writing a \`queryKey\` next to an endpoint call. Use \`endpoint.query(...)\` so the key is derived from the same declaration as the URL.
 - Expecting \`mutationFn\` to receive an AbortSignal. TanStack gives mutations no context at all — pass one in the variables if the mutation must be cancellable.
 - Writing the spec without a method (\`"/users"\`). It must be \`"<METHOD> <path>"\`.
@@ -6054,7 +6078,7 @@ await api.post('/orders', { json: { id: 9007199254740993n } })`,
     signature: '(baseUrl: string | undefined, path: string, params: PathParams | undefined, query: QueryParams | undefined) => string',
     example: `buildUrl('/api', '/users/:id', { id: '1' }, { includeDeleted: true })
 // -> '/api/users/1?includeDeleted=true'`,
-    notes: 'The full URL-resolution pipeline `createHttp`/`endpoint` build every request URL through: `applyPathParams` (substitutes `:name` placeholders through `encodePathParam` — `encodeURIComponent`, so an id containing `/` cannot escape its segment, plus a value of exactly `.` / `..` encoded as `%252E` because the URL parser resolves both `..` and `%2E%2E` as dot segments and the request would reach another endpoint — throws on a missing param rather than leaving a literal `:id` in the URL) → `joinUrl` (base + path with exactly one slash between them; a PREFIX join, not `new URL(path, base)` — see the "baseUrl is a PREFIX" gotcha) → `buildQuery` (serializes a query object, DROPPING `undefined`/`null` entries so they never land in the URL as the literal text `"undefined"`, and repeating the key for array values). Each step is also individually exported (`applyPathParams`, `encodePathParam`, `joinUrl`, `buildQuery`, `isAbsoluteUrl`) for anything building URLs outside the client — a custom transport, a test assertion, a devtools panel. See also: createHttp.',
+    notes: 'The full URL-resolution pipeline `createHttp`/`endpoint` build every request URL through: `applyPathParams` (substitutes `:name` placeholders — read in the PATH part only, before the first `?` / `#`, so a colon in a written query string or fragment like `/search?tag=a:b` is sent as written; the type-level `PathParamNames` and the native lowering cut at the same point — through `encodePathParam` — `encodeURIComponent`, so an id containing `/` cannot escape its segment, plus a value of exactly `.` / `..` encoded as `%252E` because the URL parser resolves both `..` and `%2E%2E` as dot segments and the request would reach another endpoint — throws on a missing param rather than leaving a literal `:id` in the URL) → `joinUrl` (base + path with exactly one slash between them; a PREFIX join, not `new URL(path, base)` — see the "baseUrl is a PREFIX" gotcha) → `buildQuery` (serializes a query object, DROPPING `undefined`/`null` entries so they never land in the URL as the literal text `"undefined"`, and repeating the key for array values). Each step is also individually exported (`applyPathParams`, `encodePathParam`, `joinUrl`, `buildQuery`, `isAbsoluteUrl`, and `pathPartStart` / `pathPartEnd` — where the placeholder-bearing PATH part of a URL starts and ends, after `scheme://authority` and before the first `?` / `#`) for anything building URLs outside the client — a custom transport, a test assertion, a devtools panel. See also: createHttp.',
     mistakes: `- Interpolating a param into the path string yourself (\`\` \`/users/\${id}\` \`\`) instead of \`:id\` + \`params\` — that skips encoding, so an id containing \`/\` or \`?\` escapes its segment
 - Expecting \`joinUrl\` to follow WHATWG \`new URL(path, base)\` semantics — a leading slash does NOT discard the base path here; \`joinUrl('/api/v1', '/users')\` is \`/api/v1/users\`, never \`/users\`
 - Passing \`undefined\` in a query object and expecting it omitted only sometimes — it is ALWAYS dropped, on every value including array entries`,
@@ -6193,7 +6217,7 @@ useFocusReturn(() => isOpen())   // returns focus to the opener on close
 
 // Or the single-arg form: inert while getEl() is null, no focus move.
 useFocusTrap(() => modalRef())`,
-    notes: 'Trap focus inside the element returned by `getEl()` — Tab/Shift+Tab edge wrapping PLUS focusin containment (a programmatic `.focus()` or mouse click that lands focus outside the container is recaptured back in; Tab-only trapping misses those escapes). Required for modals / drawers / fullscreen overlays to be keyboard-accessible. The getter is read live on every event, so the trap is INERT while `getEl()` returns null — render the trapped element conditionally and it turns on/off with it. Concurrent traps form a scope STACK: only the most recently ACTIVATED trap whose container exists handles events, and deactivating/unmounting it reactivates the one beneath (stacked modals no longer fight over the same Tab) — arm each trap with `active` tied to its open state so the stack tracks OPEN order, not mount order. The optional 2nd argument arms the trap reactively WITHOUT unmounting (`active: () => isOpen()`, or the positional shorthand `useFocusTrap(getEl, () => isOpen())`) and moves focus INTO the container on activation (`initialFocus: true` focuses the `[data-autofocus]` descendant when present, else the first tabbable; or a selector / element / getter; default is no focus move, backward-compatible). Initial focus is placed one microtask after activation, so content revealed by the same write (`hidden={!open()}`, a `<Show>`) is focusable by then. The focusable query is spec-grade — it includes `contenteditable`, `audio`/`video[controls]`, and `details > summary`; filters `display:none` / `visibility:hidden` / `[hidden]` / `inert` / disabled / zero-size nodes (via `checkVisibility` in real browsers); and orders positive-`tabindex` first. Restoring focus to the trigger on close is a SEPARATE concern — use `useFocusReturn`; making the background actually inert is `useInertOthers`. See also: useFocusReturn, useInertOthers, useScrollLock, useDialog, useClickOutside.',
+    notes: 'Trap focus inside the element returned by `getEl()` — Tab/Shift+Tab edge wrapping PLUS focusin containment (a programmatic `.focus()` or mouse click that lands focus outside the container is recaptured back in; Tab-only trapping misses those escapes). Required for modals / drawers / fullscreen overlays to be keyboard-accessible. The getter is read live on every event, so the trap is INERT while `getEl()` returns null — render the trapped element conditionally and it turns on/off with it. Concurrent traps form a scope STACK: only the most recently ACTIVATED trap whose container exists handles events, and deactivating/unmounting it reactivates the one beneath (stacked modals no longer fight over the same Tab) — arm each trap with `active` tied to its open state so the stack tracks OPEN order, not mount order. The optional 2nd argument arms the trap reactively WITHOUT unmounting (`active: () => isOpen()`, or the positional shorthand `useFocusTrap(getEl, () => isOpen())`) and moves focus INTO the container on activation (`initialFocus: true` focuses the `[data-autofocus]` descendant when present, else the first tabbable; or a selector / element / getter; default is no focus move, backward-compatible). Initial focus is placed one microtask after activation, so content revealed by the same write (`hidden={!open()}`, a `<Show>`) is focusable by then. With focus already inside the container, `true` never moves it; a named target (selector / element / getter) moves it only on the first activation or when the activation ran inside a user event at the focused element (a toggle inside the trapped container), and never when focus is already inside that target — so re-arming while the user types in a field leaves the field alone. The focusable query is spec-grade — it includes `contenteditable`, `audio`/`video[controls]`, and `details > summary`; filters `display:none` / `visibility:hidden` / `[hidden]` / `inert` / disabled / zero-size nodes (via `checkVisibility` in real browsers); and orders positive-`tabindex` first. Restoring focus to the trigger on close is a SEPARATE concern — use `useFocusReturn`; making the background actually inert is `useInertOthers`. See also: useFocusReturn, useInertOthers, useScrollLock, useDialog, useClickOutside.',
     mistakes: `- Keeping the element permanently mounted (e.g. \`display: none\`) and expecting the trap to disable when hidden — either unmount it (so \`getEl()\` returns null) or pass \`active: () => isOpen()\` to disarm without unmounting; visibility alone does not gate it
 - Expecting the trap to MOVE focus into the container on open — by default it only contains focus. Pass \`initialFocus: true\` (or a selector / element / getter) to place focus on activation, and pair with \`useFocusReturn\` to restore it on close
 - Expecting it to also RETURN focus to the trigger on close — that is useFocusReturn; useFocusTrap only contains focus within the container
@@ -6248,7 +6272,7 @@ effect(() => fetchResults(debouncedSearch()))`,
 const quotes = useFetch<Quote[]>('/api/quotes.json')
 <Show when={quotes.isPending}><Text>Loading…</Text></Show>
 <For each={() => quotes.data() ?? []} by={(q) => q.id}>{(q) => <Text>{q.text}</Text>}</For>`,
-    notes: 'Thin reactive JSON fetch matching the multiplatform `useFetch<T>(url)` contract — the SAME call in a shared `.tsx` compiles to native `PyreonFetch<T>` containers on iOS (URLSession `.task {}`) and Android (`LaunchedEffect` + kotlinx-serialization) via PMTC, while this runs on web. Fires once at component setup (client only — SSR renders the not-yet-loaded state); each `refetch()` aborts the previous in-flight request so a slow stale response can never clobber a fresh one; unmount aborts too. Deliberately thinner than `@pyreon/query`: no cache, no dedup, no retries. See also: useOnline.',
+    notes: `Thin reactive JSON fetch matching the multiplatform \`useFetch<T>(url)\` contract — the SAME call in a shared \`.tsx\` compiles to native \`PyreonFetch<T>\` containers on iOS (\`PyreonHttp\` over URLSession in a \`.task {}\`) and Android (\`PyreonHttp\` over OkHttp in a \`LaunchedEffect\`, kotlinx-serialization) via PMTC, while this runs on web. A non-2xx rejects with this hook's own error on all three — \`error()?.message\` is \`[Pyreon] useFetch <url>: HTTP <status>\` (the URL as written); \`useFetch(endpoint(…))\` rejects with \`@pyreon/http\`'s \`HttpError\` instead and settles an answer without JSON (204 / empty) with no data, as the endpoint's promise resolves \`undefined\`. Fires once at component setup (client only — SSR renders the not-yet-loaded state); each \`refetch()\` aborts the previous in-flight request so a slow stale response can never clobber a fresh one; unmount aborts too. Deliberately thinner than \`@pyreon/query\`: no cache, no dedup, no retries. See also: useOnline.`,
     mistakes: `- Reading \`quotes.data\` without calling it in non-JSX code — the fields are Signals; \`quotes.data()\` reads the value. In JSX child position the bare signal works (accessor children render reactively)
 - Expecting data during SSR — the fetch only runs client-side; server HTML renders the \`undefined\`-data state and the request fires after hydration
 - Using a reactive/computed URL — v1 takes a plain string captured once (PMTC requires a string literal for native emit anyway); call \`refetch()\` for manual re-runs, or use \`@pyreon/query\` for signal-driven keys
@@ -6746,10 +6770,24 @@ const status = signal<'idle' | 'unlocked' | 'denied'>('idle')
 map.setCamera({ latitude: 51.5, longitude: -0.12, zoom: 12 })
 map.addMarker({ id: 'a', latitude: 51.5, longitude: -0.12, title: 'Here' })
 <Show when={() => map.selectedMarker}>{(m) => <span>{m.title}</span>}</Show>`,
-    notes: 'Map STATE — camera, markers, selection — shared across web / iOS / Android, mirroring the native `PyreonMapState` container field-for-field. Deliberately NOT a renderer: the actual drawing is MapKit / the Android Maps SDK natively, and on web this hook imposes no mapping-library choice — feed `map.camera`/`map.markers` to Leaflet, MapLibre, Google Maps, or a plain `<svg>`. Semantics worth knowing: `addMarker` UPSERTS by id and preserves the existing list position; `removeMarker` clears the selection if the removed marker was selected; `moveTo` keeps the CURRENT zoom when `zoom` is omitted; `selectedMarker` is DERIVED from `selectedMarkerId`, never stored separately. There is no `error` field by design — the container performs no I/O and cannot fail. See also: useGeolocation.',
+    notes: 'Map STATE — camera, markers, selection — shared across web / iOS / Android, mirroring the native `PyreonMapState` container field-for-field. Deliberately NOT a renderer: the actual drawing is MapKit / the Android Maps SDK natively, and on web this hook imposes no mapping-library choice — feed `map.camera`/`map.markers` to Leaflet, MapLibre, Google Maps, or a plain `<svg>`. Semantics worth knowing: `addMarker` UPSERTS by id and preserves the existing list position; `removeMarker` clears the selection if the removed marker was selected; `moveTo` keeps the CURRENT zoom when `zoom` is omitted; `selectedMarker` is DERIVED from `selectedMarkerId`, never stored separately. There is no `error` field by design — the container performs no I/O and cannot fail. See also: useGeolocation, MapView.',
     mistakes: `- Expecting this hook to render a map — it is pure state; wire \`map.camera\`/\`map.markers\` into your mapping library of choice (or MapKit/Android Maps natively)
 - Calling \`moveTo(lat, lng, 0)\` to reset zoom — \`0\` is a valid zoom value, not "unset"; omit the third argument entirely to keep the current zoom
 - Expecting an \`error\` field — none exists on any target; the container never performs I/O`,
+  },
+
+  'hooks/MapView': {
+    signature: '(props: { map: UseMapResult; height?: number }) => VNode',
+    example: `const map = useMap()
+onMount(() => {
+  map.setCamera({ latitude: 50.0875, longitude: 14.4213, zoom: 13 })
+  map.addMarker({ id: 'castle', latitude: 50.0911, longitude: 14.4016, title: 'Prague Castle' })
+})
+<MapView map={map} height={320} />
+<Text>Selected: {map.selectedMarkerId ?? 'none'}</Text>`,
+    notes: 'The renderer for a `useMap()` state: the camera and the markers, with the selection bound both ways. iOS lowers it to `PyreonMapView`, a SwiftUI `Map` (MapKit, iOS 17, no API key) whose pins are the markers — tapping one selects it in the state, and `map.selectMarker(id)` selects it on the map. The web renders an OpenStreetMap embed (no key, no mapping library) centred on the camera and pinned at the selected marker (or the first; the embed shows one pin), plus the markers as buttons that select. Android has no renderer yet: the compiler names it and lowers it to an empty box of the same height. `height` (default 240) must be a static number on native. See also: useMap.',
+    mistakes: `- Expecting a map on Android — there is no renderer there yet; the compiler warns and lowers it to an empty box
+- Passing a non-literal \`height\` — native reads it at compile time and falls back to 240`,
   },
 
   'hooks/useWebSocket': {
@@ -6799,17 +6837,38 @@ onMount(() => push.start((handlers) => {
   },
 
   'hooks/usePayments': {
-    signature: '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; purchase(id): void; restore(): void }',
-    example: `const pay = usePayments()
+    signature: '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
+    example: `// The platform store (StoreKit 2 on iOS):
+const pay = usePayments()
+<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
+
+// Your own provider (any target):
 onMount(() => pay.connect({
   purchase: (id) => store.buy(id).then(() => pay.purchaseSucceeded(id)).catch((e) => pay.purchaseFailed(e)),
   restore: () => store.restorePurchases().then((ids) => pay.restored(ids)),
 }))
 <Button disabled={() => pay.owns('pro')} onPress={() => pay.purchase('pro')}>Buy Pro — {product.price}</Button>`,
-    notes: 'In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. See also: useAuth, useSecureStorage.',
+    notes: 'In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. `connectStore(productIds)` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (`Product.products(for:)` in the given order, `Product.purchase()` with verified transactions finished, ownership from `Transaction.currentEntitlements` at connect and on `restore()`, `Transaction.updates` for the container lifetime), proven on the iOS Simulator against a local `.storekit` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): `connectStore` sets `error` and the compiler warns. The web has no platform store: `connectStore` sets `error` and warns once in development. See also: useAuth, useSecureStorage, useBackgroundTasks.',
     mistakes: `- Calling \`purchase(id)\` before \`connect(actions)\` — it is a total no-op (does not even set \`purchasing\`) rather than an error, so a missing \`connect()\` call silently does nothing
 - Assuming \`purchaseSucceeded\` clears \`error\` — it does not; only \`productsLoaded\`/\`purchaseStarted\`/\`restored\` clear it
-- Carrying \`price\` as a number and formatting it yourself — it is already a localized, pre-formatted string on every target; reformatting risks disagreeing with the storefront`,
+- Carrying \`price\` as a number and formatting it yourself — it is already a localized, pre-formatted string on every target; reformatting risks disagreeing with the storefront
+- Expecting \`connectStore\` to work on Android or the web — it is StoreKit 2 on iOS only; Android reports the missing Play Billing edge in \`error\` (and the compiler warns), the web reports that it has no platform store. Wire those targets through \`connect(actions)\`
+- Calling \`connectStore\` after \`connect(actions)\` (or the reverse) — both are idempotent connects, so the second one is a no-op`,
+  },
+
+  'hooks/useBackgroundTasks': {
+    signature: '() => { readonly runs: number; readonly lastRun: string; isScheduled(name: string): boolean; schedule(name: string, run: () => void): void; schedulePeriodic(name: string, everyMinutes: number, run: () => void): void; cancel(name: string): void }',
+    example: `const bg = useBackgroundTasks()
+const synced = signal(0)
+
+<Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
+<Button onPress={() => bg.schedulePeriodic('refresh', 15, () => refresh())}>Refresh every 15 min</Button>
+<Text>Runs: {bg.runs} (last: {bg.lastRun === '' ? 'none' : bg.lastRun})</Text>`,
+    notes: `Named deferred work from one shared source, run by each platform's own mechanism. Android: WorkManager (unique one-off / periodic work per name; the worker runs the handler on the main thread, so a task survives the app leaving the foreground, and a run with no mounted owner is retried). iOS: in-process (the main queue for \`schedule\`, a run-loop timer for \`schedulePeriodic\`) while the scheduling screen is shown, cancelled when it goes away; BGTaskScheduler is not used, and the compiler says so with a named warning. Web: idle time (\`requestIdleCallback\`, else a 0 ms timer) and \`setInterval\` while the page is open, with a one-time dev warning that the web has no background execution. On every target scheduling a name again replaces it, \`schedulePeriodic\` clamps to WorkManager's 15-minute floor, \`isScheduled(name)\` is reactive, and \`runs\` / \`lastRun\` count completed runs in this session. See also: useInterval, usePush, useAppState.`,
+    mistakes: `- Expecting a task to run with the app suspended on iOS or after the tab closes on the web — only Android (WorkManager) runs work outside the foreground; iOS and the web run it while the screen or page is shown, and both say so (a compiler warning on iOS, a dev warning on the web)
+- Passing an async handler and expecting the platform to wait for it — the handler is \`() => void\`; the run counts as done when it returns. Start async work from it and keep its result in a signal
+- Scheduling under one name from two screens and expecting both handlers to run — a name is unique on every target; the newest \`schedule\` replaces the earlier task
+- Asking for a period under 15 minutes — every target clamps it to 15 (WorkManager's minimum), so the three agree`,
   },
 
   'hooks/useDatabase': {
@@ -7042,10 +7101,13 @@ function dispatch(e: EventOf<typeof light>) { light.send(e) }`,
     notes: 'A reactive OIDC sign-in with the SAME surface on web, iOS and Android — the shared-source entry point. Every member is read as a call (`auth.status()`, `auth.subject()`, `auth.claim("email")`, `auth.accessToken()`, `auth.expiresAt()`, `auth.error()`, `auth.isAuthenticated()`), and the strings it returns (status spellings, error codes) are identical on all three targets. On the web it is `createAuth` with browser defaults: pending sign-ins in `sessionStorage` (they must survive the full-page round trip), navigation by `location.assign`, and on the redirect page the callback is completed automatically, with the code scrubbed from the address bar and history first. In shared source it lowers to the native `PyreonOidcAuth`, which runs the system browser, verifies the ID token against the provider keys, refreshes, and keeps the session in the Keychain / Keystore so the app is still signed in after a relaunch. Persistence is the one deliberate divergence: the web holds tokens in memory only, so a reload starts at `signedOut` — storing them in `localStorage` / `sessionStorage` would make any XSS bug a stolen long-lived session. Re-run `signIn()` on load (it completes without a prompt while the provider session lasts) or keep the session server-side behind an HttpOnly cookie (`signSession`). Options must be static (literals or module consts) because native bakes them in. Call it ONCE at the app root and pass `auth` down. See also: createAuth, sessionStorageFlowStore.',
     mistakes: `- Omitting \`nativeRedirectUri\` — a native app cannot receive a redirect to the web page unless it is a claimed universal link / App Link; register an app-scheme redirect with the provider
 - Calling useOidc in several components — each call is its own session object; create one at the root and pass it down
+- Giving two providers the same \`nativeRedirectUri\` (one app scheme) — the compiler warns in one file and the native runtime refuses sign-in unless both send \`iss\`; use one path per provider (\`com.example.app:/oauth/google\`)
 - Building the options at runtime (a prop, a fetch result) — native bakes them at compile time; the call is reported and not emitted
 - Reading \`auth.status\` without calling it — every member is a call on the web
 - Expecting a refresh token without \`offline_access\` in \`scope\` (and, for Google, \`authorizationParams: { access_type: "offline", prompt: "consent" }\`)
 - Forgetting the Android manifest entries for PyreonAuthActivity / PyreonAuthRedirectActivity — without them the redirect never returns to the app
+- Relying on a custom scheme on Android — another app can register it and receive the redirect; use a verified App Link (https nativeRedirectUri, \`android:autoVerify="true"\`, assetlinks.json)
+- Reading \`auth.tokens()?.access_token\` from the lower-level \`createAuth\` for a request — that is the raw response; \`useOidc().accessToken()\` (and native \`accessToken\`) return null once the token has expired
 - Expecting the web session to survive a reload like native does — web tokens live in memory only; re-run \`signIn()\` on load or keep the session server-side behind an HttpOnly cookie, never in \`localStorage\``,
   },
 
@@ -7058,26 +7120,28 @@ function dispatch(e: EventOf<typeof light>) { light.send(e) }`,
   },
 
   'auth/beginAuthorization': {
-    signature: '(meta: OidcMetadata, client: ClientConfig, now?: number) => Promise<{ url: string; flow: PendingFlow }>',
+    signature: '(meta: OidcMetadata, client: ClientConfig, binding: string, now?: number) => Promise<{ url: string; flow: PendingFlow }>',
     example: `const meta = await discover('https://accounts.example')
-const { url, flow } = await beginAuthorization(meta, { clientId: 'app', redirectUri: 'https://app.example/cb' })
-// store \`flow\`, then redirect the user to \`url\``,
-    notes: 'Builds the authorization redirect (code flow, S256 PKCE, state, nonce) and returns the `PendingFlow` that must survive the round trip. Persist the flow server-side or in a short-lived HttpOnly cookie — never in localStorage — and delete it after the callback whether or not it succeeded. See also: parseCallback, exchangeCode, discover.',
-    mistakes: `- Storing the PendingFlow in localStorage — it holds the PKCE verifier; keep it server-side or in an HttpOnly cookie
+const binding = createFlowBinding(req.headers.get('cookie'))
+const { url, flow } = await beginAuthorization(meta, { clientId: 'app', redirectUri: 'https://app.example/cb' }, binding.value)
+// store \`flow\` under its state, then redirect to \`url\` with Set-Cookie: binding.setCookie`,
+    notes: 'Builds the authorization redirect (code flow, S256 PKCE, state, nonce) and returns the `PendingFlow` that must survive the round trip. The flow records its issuer, client id, redirect URI and the browser `binding` (from `createFlowBinding`), and `parseCallback` checks all of them. Persist the flow server-side — never in localStorage — and delete it after the callback whether or not it succeeded. `createAuth` does all of this for you. See also: parseCallback, exchangeCode, discover.',
+    mistakes: `- Storing the flow without the browser binding check on the way back — anyone holding the callback URL could complete it in another browser (login CSRF); pass the binding to parseCallback
+- Storing the PendingFlow in localStorage — it holds the PKCE verifier; keep it server-side or in an HttpOnly cookie
 - Reusing a flow for a second callback — it is single-use; delete it after the first attempt`,
   },
 
   'auth/parseCallback': {
-    signature: '(callback: string | URL, flow: PendingFlow, meta: OidcMetadata, now?: number) => { code: string }',
-    example: 'const { code } = parseCallback(req.url, flow, meta)',
-    notes: 'Validates the redirect back from the provider in a fixed order — expiry, provider error, state, `iss` (RFC 9207), then the code — and throws an `AuthError` with a stable `code` on any failure. See also: beginAuthorization, exchangeCode.',
+    signature: '(callback: string | URL, flow: PendingFlow, meta: OidcMetadata, binding: string, now?: number) => { code: string }',
+    example: `const { code } = parseCallback(req.url, flow, meta, readFlowBinding(req.headers.get('cookie')) ?? '')`,
+    notes: `Validates the redirect back from the provider in a fixed order — expiry; the flow belongs to this issuer (\`issuer_mismatch\`); it was started in THIS browser (\`unbound_flow\`, the login-CSRF check); the callback arrived at the flow's own redirect URI (\`redirect_mismatch\` — with one redirect URI per provider, the mix-up check that needs no \`iss\`); provider error; state; \`iss\` (RFC 9207); then the code — and throws an \`AuthError\` with a stable \`code\` on any failure. \`callback\` must be the absolute PUBLIC URL the provider redirected to (\`invalid_callback\` for a path; behind a proxy rebuild it from your configured origin). See also: beginAuthorization, exchangeCode.`,
     mistakes: '- Catching AuthError and continuing — every failure means the attempt is untrusted',
   },
 
   'auth/exchangeCode': {
     signature: '(meta: OidcMetadata, client: ClientConfig, flow: PendingFlow, code: string, fetchImpl?: FetchLike) => Promise<TokenResponse>',
     example: 'const tokens = await exchangeCode(meta, client, flow, code)',
-    notes: 'Exchanges the authorization code using the PKCE verifier (public client, no secret) and rejects anything that is not a bearer token response. Redirects from the token endpoint are refused. See also: parseCallback.',
+    notes: 'Exchanges the authorization code using the PKCE verifier (public client, no secret) and rejects anything that is not a bearer token response. A flow started for another client or issuer is refused before any request, and redirects from the token endpoint are refused. See also: parseCallback.',
     mistakes: '- Sending a client secret from a browser or native app — public clients rely on PKCE',
   },
 
@@ -7090,16 +7154,23 @@ const { url, flow } = await beginAuthorization(meta, { clientId: 'app', redirect
 
   'auth/createAuth': {
     signature: '(opts: AuthOptions) => Auth',
-    example: `const auth = createAuth({ issuer: google.issuer, client, flows, redirect: (u) => location.assign(u) })
+    example: `// a server (backend-for-frontend): one shared store, one createAuth per request
+const binding = createFlowBinding(req.headers.get('cookie')) // send binding.setCookie with the redirect
+const auth = createAuth({ issuer: google.issuer, client, flows, binding: binding.value, redirect: (u) => respond(u) })
 await auth.signIn()
 // on the callback route:
-await auth.handleCallback(location.href)`,
-    notes: `Reactive auth state machine over the OIDC primitives. Exposes \`status\` (signedOut | signingIn | signedIn | error), \`tokens\`, \`claims\`, \`expiresAt\` and \`error\` as signals plus \`signIn\`, \`handleCallback\`, \`refresh\` and \`signOut\`. Keys come from a cached JWKS that is re-fetched (throttled) when a token names an unknown \`kid\`, so provider key rotation needs no restart. \`refresh()\` keeps the old refresh token when the provider does not rotate it and refuses a refreshed ID token with a different \`sub\`. \`signOut({ endProviderSession: true })\` also redirects to the \`end_session_endpoint\` of the provider with an \`id_token_hint\`; plain \`signOut()\` clears local state only. When the provider returns an ID token, \`handleCallback\` verifies it (signature against the provider JWKS, iss/aud/exp/nbf and this flow's nonce) BEFORE reporting \`signedIn\`, and exposes the verified payload as \`claims\`; a provider that returns an ID token but publishes no \`jwks_uri\` is refused. An epoch counter guarantees a late token exchange can never resurrect a session after \`signOut()\`; pending flows are read-and-deleted from the \`FlowStore\` so a callback URL cannot be replayed, and \`memoryFlowStore\` drops abandoned flows after the 10-minute flow lifetime. See also: beginAuthorization, google, keycloak.`,
-    mistakes: `- Backing the FlowStore with localStorage — it holds the PKCE verifier; use a server store or an HttpOnly cookie
+const back = createAuth({ issuer: google.issuer, client, flows, binding: readFlowBinding(req.headers.get('cookie')), redirect: respond })
+await back.handleCallback(req.url)`,
+    notes: `Reactive auth state machine over the OIDC primitives. Exposes \`status\` (signedOut | signingIn | signedIn | error), \`tokens\`, \`claims\`, \`expiresAt\` and \`error\` as signals plus \`signIn\`, \`handleCallback\`, \`refresh\` and \`signOut\`. Keys come from a cached JWKS that is re-fetched (throttled) when a token names an unknown \`kid\`, so provider key rotation needs no restart. \`refresh()\` keeps the old refresh token when the provider does not rotate it and refuses a refreshed ID token with a different \`sub\`. \`signOut()\` clears the local session at once and, when the provider advertises a \`revocation_endpoint\`, revokes the refresh and access tokens there (RFC 7009; \`revokeTokens: false\` skips it); it resolves to \`{ revoked, error }\` (covering the tokens held at the call), and a failed revocation still signs out locally; a token response from a sign-in or refresh still in flight, or one discarded for any reason, is revoked when it lands. \`signOut({ endProviderSession: true })\` also redirects to the \`end_session_endpoint\` of the provider with an \`id_token_hint\`, after the revocation (bounded to 5 s). When the provider returns an ID token, \`handleCallback\` verifies it (signature against the provider JWKS, iss/aud/exp/nbf and this flow's nonce) BEFORE reporting \`signedIn\`, and exposes the verified payload as \`claims\`; a provider that returns an ID token but publishes no \`jwks_uri\` is refused. An epoch counter guarantees a late token exchange can never resurrect a session after \`signOut()\`; pending flows are stored under a key derived from the state, issuer, client id, redirect URI and browser \`binding\`, and read-and-deleted, so a callback URL cannot be replayed, another provider's or client's instance never reads the flow, and a callback from another browser finds nothing (login CSRF). One redirect URI per provider (OAuth mix-up, RFC 9700 §4.4): instances are registered process-wide by redirect URI; two providers may share one only if both send RFC 9207 \`iss\` — a provider known not to is refused at construction (explicit metadata) or at sign-in (\`redirect_shared\`, after discovery), and every callback on a shared URI must carry \`iss\`. \`dispose()\` releases the claim (\`useOidc\` does it with its scope); a disposed instance that signs in again registers again. \`handleCallback\` takes an absolute URL or the request path and query (resolved against the configured redirect origin — what a server behind a TLS-terminating proxy must pass). A redirect URI the matcher refuses (non-ASCII host — use punycode —, \`%2e\`, backslash, whitespace) throws at construction. A refresh that fails because the provider is unreachable or unavailable (\`network_error\`, \`provider_unavailable\`, \`discovery_failed\`, \`jwks_failed\`) keeps the session for a retry with \`status\` \`error\`; any other failure ends it. Concurrent \`refresh()\` calls for one session share one request (a call after a sign-out and new sign-in starts its own), and a refresh never discards a sign-in in flight nor overwrites a newer session. \`memoryFlowStore\` drops abandoned flows after the 10-minute flow lifetime. See also: beginAuthorization, google, keycloak.`,
+    mistakes: `- Leaving out \`binding\` on a server — the flow is then not tied to the browser and an attacker can sign a victim in to the attacker's account (login CSRF); createAuth refuses to start without it unless the store is tab-scoped
+- Pointing two providers at one redirect URI — give each its own (e.g. /auth/callback/github); sharing works only between providers that all send RFC 9207 \`iss\`
+- Passing the server's internal absolute URL behind a proxy (\`http://127.0.0.1:3000/…\`) — it fails with \`redirect_mismatch\`; pass the path and query (\`req.url\` in Node) or the public URL
+- Backing the FlowStore with localStorage — it holds the PKCE verifier; use a server store or an HttpOnly cookie
 - Reading \`auth.status\` without calling it — it is a signal
 - Reading identity from \`auth.tokens()?.id_token\` — that is the raw token; use the verified \`auth.claims()\`
 - Expecting a refresh token without asking for one — request \`offline_access\`, and pass provider params via \`client.authorizationParams\` (Google: \`access_type: offline\`)
 - Calling \`signOut()\` and expecting the next sign-in to prompt — the provider session survives; use \`signOut({ endProviderSession: true })\`
+- Treating a resolved \`signOut()\` as proof the tokens are dead — check \`revoked\`: a provider without a \`revocation_endpoint\`, or a refused revocation, leaves them valid until they expire
 - Using \`memoryFlowStore\` behind a load balancer — a callback landing on another instance fails with \`unknown_flow\`; back \`FlowStore\` with a shared store`,
   },
 
@@ -7144,10 +7215,10 @@ if (r.ok) limiter.reset(userId)`,
   },
 
   'auth/verifyIdToken': {
-    signature: '(token: string, keys: readonly Jwk[], meta: OidcMetadata, opts: VerifyOptions) => Promise<IdTokenClaims>',
-    example: `const keys = await fetchJwks(meta)
-const claims = await verifyIdToken(tokens.id_token!, keys, meta, { clientId: client.clientId, nonce: flow.nonce })`,
-    notes: 'Verifies an OIDC ID token on Web Crypto: algorithm allowlist (RS256 and ES256 only — `none` and every HS* alg are refused to rule out algorithm confusion), signature against the provider JWKS key chosen by `kid` and the header alg, then `iss`, `aud` (+ `azp` for multi-audience tokens), `exp` and `nbf` with 60 s skew, `sub` and the `nonce` you stored in the pending flow. A token declaring `crit` header extensions is refused (none are understood), and malformed input fails with an `AuthError`, never a raw TypeError. Fetch keys with `fetchJwks(meta)` and cache them server-side; call this on the server, never trust an unverified `id_token`. See also: fetchJwks, exchangeCode.',
+    signature: '(token: string, keys: readonly Jwk[] | JwksCache, meta: OidcMetadata, opts: VerifyOptions) => Promise<IdTokenClaims>',
+    example: `const jwks = createJwksCache(meta)
+const claims = await verifyIdToken(tokens.id_token!, jwks, meta, { clientId: client.clientId, nonce: flow.nonce })`,
+    notes: 'Verifies an OIDC ID token on Web Crypto: algorithm allowlist (RS256 and ES256 only — `none` and every HS* alg are refused to rule out algorithm confusion), signature against a provider key chosen by `kid`, the header alg, `use`, `key_ops` (must allow `verify`) and size (RSA keys under 2048 bits are ignored), then `iss`, `aud`, `azp` (required for multi-audience tokens, and when present it must be this client), `exp` / `nbf` / `iat` with 60 s skew (`maxAge` optionally bounds the age), `sub` and the `nonce` you stored in the pending flow. A token declaring `crit` header extensions is refused, and malformed input fails with an `AuthError`, never a raw TypeError. Pass a `createJwksCache` cache as `keys` and a token that fails against the cached keys (rotation, or no `kid`) triggers one throttled re-fetch. See also: createJwksCache, exchangeCode.',
     mistakes: `- Decoding the id_token payload without verifying the signature — anyone can forge it
 - Skipping the nonce — it binds the token to this login attempt and defeats replay
 - Refetching the JWKS on every request — cache it and refresh only on an unknown \`kid\``,
@@ -7158,16 +7229,16 @@ const claims = await verifyIdToken(tokens.id_token!, keys, meta, { clientId: cli
     example: `import { runStrategy } from '@pyreon/auth/passport'
 const out = await runStrategy(new LocalStrategy(verify), { method: 'POST', url: '/login', body })
 if (out.type === 'success') startSession(out.user)`,
-    notes: 'Passport bridge (`@pyreon/auth/passport`, server only). Runs any Passport strategy — passport-local, passport-oauth2, Keycloak, SAML — without Express or the `passport` package: the strategy is cloned, its `success/fail/redirect/pass/error` hooks are bound to a promise, and the result is a discriminated outcome. Strategies that keep OAuth state in `req.session` write it into the `session` object you pass, so back that with the pending-flow store. Rejects only when the strategy calls `error()` or throws. See also: createAuth, signSession.',
-    mistakes: `- Passing a shared \`session\` object across users — create one per attempt, it carries OAuth state/verifier
+    notes: `Passport bridge (\`@pyreon/auth/passport\`, server only). Runs any Passport strategy — passport-local, passport-oauth2, Keycloak, SAML — without Express or the \`passport\` package: the strategy is cloned, its \`success/fail/redirect/pass/error\` hooks are bound to a promise, and the result is a discriminated outcome. Strategies that keep OAuth state in \`req.session\` (passport-oauth2: state and PKCE verifier) write it into the \`session\` object you pass and check it on the callback — that check is what ties the sign-in to the browser, so \`session\` must be the same browser's session on both requests: persist it server-side keyed by a cookie of that browser (\`createFlowBinding\` / \`readFlowBinding\`), never by the \`state\` from the callback URL (that reopens login CSRF). The bridge itself stores nothing. Rejects only when the strategy calls \`error()\` or throws. See also: createAuth, signSession.`,
+    mistakes: `- Sharing one \`session\` object across browsers, or loading it by the callback's \`state\` — key it by a cookie of the browser (\`readFlowBinding\`), so only the browser that started the sign-in can finish it
 - Treating \`fail\` as an exception — it is a normal outcome (bad credentials); only \`error\` rejects`,
   },
 
   'auth/verifyTotp': {
-    signature: '(secret: string, code: string, opts?: { now?: number; window?: number; lastUsedStep?: number | undefined }) => Promise<{ ok: true; step: number } | { ok: false }>',
+    signature: '(secret: string, code: string, opts?: { period?: number; digits?: number; allowShortSecret?: boolean; now?: number; window?: number; lastUsedStep?: number }) => Promise<{ ok: true; step: number } | { ok: false }>',
     example: `const r = await verifyTotp(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
 if (r.ok) await save({ lastTotpStep: r.step })`,
-    notes: 'RFC 6238 TOTP second factor (HMAC-SHA1, 6 digits, 30 s) on Web Crypto, verified against the RFC test vectors and compatible with Google Authenticator. Accepts +/-1 step by default and returns the matched step so you can persist it and pass it back as lastUsedStep, which is what rejects replay of a code inside its window. generateTotpSecret() makes a 160-bit base32 setup key; totp() generates a code. See also: createAttemptLimiter, signSession.',
+    notes: 'RFC 6238 TOTP second factor (HMAC-SHA1, default 6 digits and 30 s, both configurable and shared with totp()) on Web Crypto, verified against the RFC test vectors and compatible with Google Authenticator. A secret under 128 bits throws (RFC 4226; `allowShortSecret: true` admits existing 80-bit secrets) — a setup error, not a wrong code. Accepts +/-1 step by default and returns the matched step so you can persist it and pass it back as lastUsedStep, which is what rejects replay of a code inside its window. generateTotpSecret() makes a 160-bit base32 setup key; totp() generates a code. See also: createAttemptLimiter, signSession.',
     mistakes: `- Not storing the returned step: without lastUsedStep a captured code can be replayed for up to 90 s
 - Rate-limiting nothing: six digits is brute-forceable, so limit attempts per account before calling this`,
   },
@@ -7197,8 +7268,171 @@ if (r.ok) await db.credentials.insert({ id: r.credentialId, jwk: r.publicKey, si
     signature: '<S>(opts: GuardOptions<S>) => (path: string) => GuardResult',
     example: `const guard = createGuard({ session: () => user(), loginPath: '/login' })
 guard('/account') // true | { redirect: '/login?returnTo=%2Faccount' }`,
-    notes: `Framework-neutral route guard: returns \`true\` or \`{ redirect }\` to the login path carrying an open-redirect-safe \`returnTo\`. Adapt it to a router \`beforeEnter\`. \`safeReturnTo\` accepts only a same-origin path: it rejects \`//\`, backslashes and every control character (browsers strip tab/CR/LF before parsing, so \`/\\t/evil.example\` would otherwise navigate to \`//evil.example\`), then confirms the value resolves to the same origin under the WHATWG URL parser. See also: safeReturnTo.`,
+    notes: 'Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`. See also: safeReturnTo.',
     mistakes: '- Trusting a `returnTo` query param directly — run it through `safeReturnTo`',
+  },
+
+  'auth/safeReturnTo': {
+    signature: '(value: string | null | undefined, fallback?: string) => string',
+    example: `const to = safeReturnTo(new URL(req.url).searchParams.get('returnTo'))
+return Response.redirect(new URL(to, req.url), 303)`,
+    notes: 'Open-redirect guard for a `returnTo` value: returns the value only when it is a same-origin path, else `fallback` (default `/`). It rejects `//`, backslashes and every control character (browsers strip tab/CR/LF before parsing), confirms the value resolves to the same origin under the WHATWG URL parser, and rejects a path that RESOLVES (dot segments) or DECODES (`%2F%2F`, `%5C`, double-encoded) to a protocol-relative `//host`. Returns the normalised path. See also: createGuard.',
+    mistakes: `- Checking only \`startsWith("/")\` — \`//evil.example\`, \`/\\evil.example\` and \`/a/../..//evil.example\` all leave the site`,
+  },
+
+  'auth/createFlowBinding': {
+    signature: '(cookieHeader?: string | null, opts?: { name?: string }) => { value: string; setCookie: string }',
+    example: `const binding = createFlowBinding(req.headers.get('cookie'))
+const auth = createAuth({ issuer, client, flows, binding: binding.value, redirect: (url) => (location = url) })
+await auth.signIn()
+return new Response(null, { status: 302, headers: { location, 'set-cookie': binding.setCookie } })`,
+    notes: `Server side (backend-for-frontend): the browser binding to start a sign-in with, and the \`Set-Cookie\` header for it — a random value in a \`__Host-\` cookie (HttpOnly, Secure, SameSite=Lax, 10 minutes). Pass \`value\` as \`createAuth({ binding })\` and send \`setCookie\` with the redirect to the provider. It reuses the binding the request already carries, so sign-ins started in two tabs do not invalidate each other. Without it, an attacker can start a sign-in, finish it at the provider as themselves and send the callback URL to a victim, who is then signed in to the attacker's account (login CSRF; PKCE does not help because the verifier is on your server). See also: readFlowBinding, createAuth.`,
+    mistakes: `- Using one constant binding for every request — that binds nothing; it must come from the requesting browser's cookie`,
+  },
+
+  'auth/readFlowBinding': {
+    signature: '(cookieHeader: string | null | undefined, opts?: { name?: string }) => string | null',
+    example: `const auth = createAuth({ issuer, client, flows, binding: readFlowBinding(req.headers.get('cookie')), redirect: () => {} })
+await auth.handleCallback(req.url)`,
+    notes: 'Server side: the browser binding a callback request carries (set by `createFlowBinding` when the sign-in started), or null. Pass it as `createAuth({ binding })` on the callback route, or to `parseCallback`; a null binding fails the callback with `unbound_flow`, as does a callback opened in a different browser. See also: createFlowBinding.',
+    mistakes: '- Falling back to a fresh binding when the cookie is missing — the callback must fail, not be re-bound to whoever presents it',
+  },
+
+  'auth/memoryFlowStore': {
+    signature: '() => FlowStore',
+    example: `const flows = memoryFlowStore()
+const auth = createAuth({ issuer, client, flows, binding: createFlowBinding(cookie).value, redirect })`,
+    notes: 'In-process `FlowStore` (tests, single-process servers): flows read-and-deleted by key, expired flows dropped on save, at most 1000 held. A `FlowStore` maps opaque keys (derived from state, issuer, client id, redirect URI and browser binding) to `PendingFlow`s; with several server instances implement it over a shared store whose `take` is atomic (Redis `GETDEL`). See also: createAuth, sessionStorageFlowStore.',
+    mistakes: '- Using it behind a load balancer — a callback landing on another instance fails with `unknown_flow`',
+  },
+
+  'auth/AuthError': {
+    signature: 'class AuthError extends Error { readonly code: string }',
+    example: `try {
+  parseCallback(req.url, flow, meta, binding)
+} catch (e) {
+  if (e instanceof AuthError && e.code === 'provider_error') showCancelled()
+  else throw e
+}`,
+    notes: 'Every failure of the sign-in flow and token checks is an `AuthError` with a stable `code` shared by web, iOS and Android (`unknown_flow`, `unbound_flow`, `redirect_mismatch`, `redirect_shared`, `invalid_redirect_uri`, `invalid_callback`, `provider_unavailable`, `issuer_mismatch`, `state_mismatch`, `provider_error`, `network_error`, `bad_nonce`, `bad_aud`, `bad_azp`, `expired`, `not_yet_valid`, `too_old`, `no_key`, `bad_signature`, …). Messages never contain tokens, codes or verifiers. Branch on `code`, not on the message. See also: createAuth, parseCallback.',
+    mistakes: '- Rendering `message` as HTML — a provider error string is attacker-controlled text',
+  },
+
+  'auth/refreshTokens': {
+    signature: '(meta: OidcMetadata, client: ClientConfig, refreshToken: string, fetchImpl?: FetchLike) => Promise<TokenResponse>',
+    example: `const t = await refreshTokens(meta, client, session.refreshToken)
+session.refreshToken = t.refresh_token ?? session.refreshToken`,
+    notes: 'One refresh-token grant (public client), validated like the code exchange; the provider may rotate the refresh token, so store the one it returns. With rotation and reuse detection, never run two at once for one session — `createAuth().refresh()` already shares one in-flight request. See also: createAuth, exchangeCode.',
+    mistakes: '- Refreshing the same token twice concurrently — a provider with reuse detection revokes the whole token family',
+  },
+
+  'auth/endSessionUrl': {
+    signature: '(meta: OidcMetadata, opts?: { idTokenHint?: string; postLogoutRedirectUri?: string; clientId?: string; state?: string }) => string | null',
+    example: `const url = endSessionUrl(meta, { idTokenHint: tokens.id_token, postLogoutRedirectUri: 'https://app.example/' })
+if (url) location.assign(url)`,
+    notes: 'The RP-initiated logout URL (OpenID Connect RP-Initiated Logout 1.0), or null when the provider advertises no `end_session_endpoint`. Navigate there to end the session AT THE PROVIDER; clearing local state alone leaves the provider session alive. It does not revoke tokens (RFC 7009) — an access or refresh token already issued stays valid until it expires. See also: createAuth, revokeToken.',
+    mistakes: '- Expecting it to revoke tokens — it ends the provider session; `createAuth().signOut()` revokes them (RFC 7009) when the provider advertises a revocation_endpoint, or call `revokeToken`',
+  },
+
+  'auth/revokeToken': {
+    signature: `(meta: OidcMetadata, client: { clientId: string }, token: string, opts?: { tokenTypeHint?: 'refresh_token' | 'access_token'; fetch?: FetchLike; signal?: AbortSignal }) => Promise<void>`,
+    example: `if (meta.revocation_endpoint) await revokeToken(meta, { clientId: 'app' }, tokens.refresh_token, { tokenTypeHint: 'refresh_token' })`,
+    notes: 'Revoke a token at the provider (RFC 7009) as a public client (`client_id`, no secret), over https only. Revoking the refresh token also ends the access tokens of its grant at most providers. The provider answers 200 for a token it does not know, so success means "no longer usable". Throws `no_revocation_endpoint` when discovery advertised none, `provider_unavailable` on 429 / 5xx, `revocation_failed` on any other refusal, `network_error` when unreachable. `createAuth().signOut()` calls it for you. See also: createAuth, endSessionUrl.',
+    mistakes: '- Revoking only the access token — the refresh token keeps minting new ones; revoke the refresh token',
+  },
+
+  'auth/createJwksCache': {
+    signature: '(meta: OidcMetadata, fetchImpl?: FetchLike, opts?: JwksCacheOptions) => JwksCache',
+    example: `const jwks = createJwksCache(meta)
+const claims = await verifyIdToken(idToken, jwks, meta, { clientId: 'bff', nonce })`,
+    notes: `A provider's JWKS, cached for \`maxAgeMs\` (default 1 hour). Concurrent callers share one in-flight fetch, a failed fetch is not cached, and an unknown \`kid\` (or, through \`verifyIdToken\`, a token that fails against the cached keys) triggers a re-fetch throttled to one per \`minRefreshMs\` (default 60 s), so key rotation needs no restart and forged tokens cannot flood the provider. Pass the cache straight to \`verifyIdToken\`. See also: verifyIdToken.`,
+    mistakes: '- Creating a cache per request — it then fetches the JWKS on every verification',
+  },
+
+  'auth/google': {
+    signature: 'Preset',
+    example: `const auth = createAuth({
+  issuer: google.issuer,
+  client: withPreset(google, { clientId: 'app', redirectUri: 'https://app.example/auth/callback/google' }),
+  flows: sessionStorageFlowStore(),
+  redirect: (u) => location.assign(u),
+})`,
+    notes: 'Provider presets: `google` and `keycloak(baseUrl, realm)` are OIDC issuers (discovery) with a default scope; `withPreset(preset, client)` merges the scope into a `ClientConfig`. `github`, `facebook(version)` and `oauth2(issuer, authorize, token)` are plain OAuth2 endpoint sets for `createAuth({ metadata })`. Give each provider its own redirect URI. See also: keycloak, withPreset, github.',
+    mistakes: '- Sharing one redirect URI between two presets — createAuth refuses it (OAuth mix-up)',
+  },
+
+  'auth/keycloak': {
+    signature: '(baseUrl: string, realm: string) => Preset',
+    example: `const kc = keycloak('https://sso.example.com', 'staff')
+const auth = createAuth({ issuer: kc.issuer, client: withPreset(kc, client), flows, binding, redirect })`,
+    notes: 'The OIDC preset for a Keycloak realm: issuer `<baseUrl>/realms/<realm>`, discovered at sign-in. See also: google, withPreset.',
+  },
+
+  'auth/withPreset': {
+    signature: '(preset: Preset, client: ClientConfig) => ClientConfig',
+    example: `const client = withPreset(google, { clientId: 'app', redirectUri: 'https://app.example/auth/callback/google' })`,
+    notes: `Merges a preset's default scope into your client configuration; a \`scope\` you set wins. See also: google, keycloak.`,
+  },
+
+  'auth/facebook': {
+    signature: '(version: string) => OidcMetadata',
+    example: `const auth = createAuth({ metadata: facebook('v20.0'), client, flows, binding, redirect })`,
+    notes: 'Facebook Login endpoints for a pinned Graph API version (plain OAuth2: no ID token). Use with `createAuth({ metadata })`. See also: github, oauth2.',
+  },
+
+  'auth/oauth2': {
+    signature: '(issuer: string, authorizationEndpoint: string, tokenEndpoint: string) => OidcMetadata',
+    example: `const meta = oauth2('https://git.example', 'https://git.example/oauth/authorize', 'https://git.example/oauth/token')`,
+    notes: 'Endpoints for any plain OAuth2 provider (no discovery, no ID token). The endpoints must be https (loopback http for development) — checked where they are used. See also: github, facebook.',
+  },
+
+  'auth/verifyTotpWithMigration': {
+    signature: '(secret: string, code: string, opts?: { period?: number; digits?: number; now?: number; window?: number; lastUsedStep?: number }) => Promise<{ ok: true; step: number; reEnrol: string | null } | { ok: false }>',
+    example: `const r = await verifyTotpWithMigration(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
+if (r.ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it`,
+    notes: 'The way off legacy 80-bit TOTP enrolments: `verifyTotp` with 80-bit secrets allowed, returning `reEnrol` — a fresh 160-bit secret — when the stored secret is under 128 bits (null otherwise), so it can replace `verifyTotp` for every user while old enrolments drain. Show `reEnrol` as a new setup key, confirm a code with `verifyTotp(reEnrol, code)`, and only then replace the stored secret. See also: verifyTotp, generateTotpSecret.',
+    mistakes: '- Replacing the stored secret as soon as `reEnrol` is returned — a user who never scans it is locked out; swap only after a code from the new secret verifies',
+  },
+
+  'auth/totp': {
+    signature: '(secret: string, opts?: { period?: number; digits?: number; allowShortSecret?: boolean; now?: number }) => Promise<string>',
+    example: 'const code = await totp(secret)',
+    notes: 'The current RFC 6238 code for a base32 secret, with the same `period` / `digits` / `allowShortSecret` options `verifyTotp` takes (defaults 30 s, 6 digits, at least 128-bit secrets). See also: verifyTotp, generateTotpSecret.',
+  },
+
+  'auth/generateTotpSecret': {
+    signature: '() => string',
+    example: `const secret = generateTotpSecret()
+const otpauth = \`otpauth://totp/App:\${email}?secret=\${secret}&issuer=App\``,
+    notes: 'A fresh 160-bit TOTP secret, base32 — the setup key or QR payload an authenticator app scans. Store it server-side, encrypted at rest. See also: verifyTotp, totp.',
+  },
+
+  'auth/passkeyChallenge': {
+    signature: '() => string',
+    example: `const challenge = passkeyChallenge()
+await store.set(userId, challenge)`,
+    notes: 'A fresh 32-byte random WebAuthn challenge (base64url). Store it server-side for the ceremony and use it once. See also: verifyAssertion, verifyRegistration.',
+    mistakes: '- Reusing a challenge — each ceremony needs a new one, consumed on verification',
+  },
+
+  'auth/sessionCookie': {
+    signature: '(name: string, value: string, maxAge?: number) => string',
+    example: `const value = await signSession({ sub: user.id }, opts)
+headers.set('set-cookie', sessionCookie('session', value))`,
+    notes: 'A `Set-Cookie` header value with secure attributes: `__Host-` prefix, Path=/, HttpOnly, Secure, SameSite=Lax, Max-Age (default 8 h). Throws on a name that is not a cookie token, a value with spaces, quotes, commas, semicolons or backslashes, or a negative or fractional Max-Age — anything that could inject attributes. See also: signSession, verifySession.',
+  },
+
+  'auth/generateCodeVerifier': {
+    signature: '() => string',
+    example: `const verifier = generateCodeVerifier()
+const challenge = await codeChallengeS256(verifier)`,
+    notes: 'A 43-character PKCE code verifier (32 random bytes, base64url) — the RFC 7636 minimum length. `codeChallengeS256(verifier)` gives its S256 challenge. `beginAuthorization` uses both; call them yourself only for a custom flow or a test provider. See also: codeChallengeS256, beginAuthorization.',
+  },
+
+  'auth/codeChallengeS256': {
+    signature: '(verifier: string) => Promise<string>',
+    example: 'const challenge = await codeChallengeS256(generateCodeVerifier())',
+    notes: 'The S256 PKCE challenge of a verifier: base64url(SHA-256(verifier)). `plain` is deliberately not offered (RFC 9700 §2.1.1). See also: generateCodeVerifier.',
   },
   // <gen-docs:api-reference:end @pyreon/auth>
 
@@ -7221,7 +7455,7 @@ theme.set('dark') // persists again`,
 - Reading \`.remove()\` return value — it returns void, not the removed value
 - Treating \`.remove()\` as a teardown — it deletes the STORED VALUE and resets the shared signal, and the binding stays alive: a later \`.set()\` persists again and cross-tab updates keep arriving. There is no need to call \`useStorage\` again after \`.remove()\`. The binding is released by its lifecycle: each call holds a refcount that the calling component's (owner scope's) disposal releases, and the entry plus the cross-tab listener go away with the last holder. A call made outside any component holds the key for the page.
 - Evolving the stored shape without \`version\` + \`migrate\` — a user with the OLD shape on disk loads it as-is (or \`onError\`/default if it no longer parses). Bump \`version\` and provide \`migrate\` to transform the old shape; a pre-versioning value is migrated as version \`0\`.
-- Assuming a \`.set()\` that exceeds quota throws — the in-memory signal always updates; the \`setItem\` failure is routed to \`onError\` (a notification) instead of throwing. Provide \`onError\` to surface quota problems to the user.`,
+- Assuming a \`.set()\` that exceeds quota throws — the in-memory signal always updates; the \`setItem\` failure is routed to \`onError\` (a notification) instead of throwing. Provide \`onError\` to surface quota problems to the user. A FULL storage stays readable: the value stored before the quota ran out is what \`useStorage\` returns on the next load, and \`.remove()\` still deletes (#4812). \`onError\` fires on EVERY failed write, so a permanently unwritable storage (legacy Safari private mode, quota 0) reports each \`.set()\` — throttle user-facing notifications.`,
   },
 
   'storage/useCookie': {
@@ -7275,7 +7509,7 @@ const html = await renderToString(<App />)`,
 draft.set({ title: 'New Article', body: 'Content...' })`,
     notes: 'Reactive signal backed by IndexedDB for large data. Writes are debounced to avoid excessive I/O. The signal initializes with `defaultValue` synchronously and hydrates from IndexedDB asynchronously — the value updates reactively once the read completes. Silent init error logging in dev mode. See also: useStorage, useMemoryStorage.',
     mistakes: `- Reading the signal in render and expecting the persisted value on FIRST render — IDB initialization is async. The signal starts at \`defaultValue\`, then the persisted value flows in on the next tick. UIs that need the persisted value before paint should pair with a synchronous fallback (e.g. \`useStorage\` for a small marker).
-- Storing huge blobs without considering quota — IDB has per-origin quotas (~50% of free disk, browser-dependent). Bumping into the quota throws on \`setItem\` async; handle with try/catch around \`.set()\` if the write may exceed.
+- Storing huge blobs without considering quota — IDB has per-origin quotas (~50% of free disk, browser-dependent). A write over the quota aborts its transaction: the signal keeps the new value, the stored value stays the old one, and the error reaches \`onError\` (a try/catch around \`.set()\` catches nothing — the write is debounced and async).
 - Expecting cross-tab sync — IndexedDB does NOT fire storage events. Two tabs writing to the same key will overwrite each other silently. Use \`BroadcastChannel\` alongside if multi-tab consistency matters.
 - Setting the value rapidly in a loop — writes are debounced but unbounded loop assignments still queue. Throttle at the caller for high-frequency mutations.`,
   },
@@ -7295,20 +7529,22 @@ const secret = useEncrypted('api-key', '')`,
   },
 
   'storage/removeStorage': {
-    signature: `removeStorage(key: string, options?: { type?: 'local' | 'session' | 'cookie' | 'indexeddb' }) => void`,
+    signature: `removeStorage(key: string, options?: { type?: 'local' | 'session' | 'cookie' | 'indexeddb'; dbName?: string; storeName?: string }) => Promise<void>`,
     example: `import { removeStorage } from '@pyreon/storage'
 
 removeStorage('theme')                       // localStorage
 removeStorage('step', { type: 'session' })   // sessionStorage
-removeStorage('locale', { type: 'cookie' })  // deletes the cookie`,
+removeStorage('locale', { type: 'cookie' })  // deletes the cookie
+await removeStorage('draft', { type: 'indexeddb' }) // resolves once deleted (dbName/storeName for a non-default db)`,
     notes: 'Imperatively remove a single key from storage and RESET its signal to the default value. Default backend is `local`; pass `{ type: "session" | "cookie" | "indexeddb" }` for the others. Works whether or not a `useStorage`-family signal is currently registered for the key: a registered key routes through `signal.remove()` (reactive reset + storage delete), an unregistered key clears the raw storage directly (`removeItem` / cookie `max-age=0`). See also: clearStorage, useStorage.',
     mistakes: `- Expecting the signal to read \`undefined\` afterward — \`removeStorage(key)\` RESETS the signal to its \`useStorage\` DEFAULT (a \`useStorage("theme", "light")\` reads \`"light"\` again, not \`undefined\`).
+- Not awaiting an IndexedDB removal before reading the database again — \`removeStorage\` / \`clearStorage\` (and \`useIndexedDB().remove()\`) return a promise that resolves once the delete has committed. Local, session and cookie removals are done when the call returns. An unbound IndexedDB removal never creates or upgrades a database or store.
 - Omitting \`{ type }\` for a non-local backend — it defaults to \`local\`; use \`removeStorage("locale", { type: "cookie" })\` for a cookie, etc.
 - Mixing up the arg shape with \`clearStorage\` — \`removeStorage\` takes the backend in an OPTIONS object (\`{ type }\`), while \`clearStorage\` takes it POSITIONALLY (\`clearStorage("session")\`). The two are asymmetric.`,
   },
 
   'storage/clearStorage': {
-    signature: `clearStorage(type?: 'local' | 'session' | 'cookie' | 'indexeddb' | 'all') => void`,
+    signature: `clearStorage(type?: 'local' | 'session' | 'cookie' | 'indexeddb' | 'all') => Promise<void>`,
     example: `import { clearStorage } from '@pyreon/storage'
 
 clearStorage()          // all MANAGED localStorage entries
@@ -7711,7 +7947,7 @@ const json = flow.toJSON(); flow.fromJSON(json)       // round-trip serializatio
 - Reading \`NodeComponentProps.data\` / \`.selected\` / \`.dragging\` as plain values — all three are REACTIVE ACCESSORS: \`props.data()\`, \`props.selected()\`, \`props.dragging()\`
 - Calling \`props.data()\` OUTSIDE a reactive scope — captures the value once at component setup, defeating the per-node reactivity. Read it inside JSX expression thunks, \`effect\`, or \`computed\`
 - Adding \`[key: string]: unknown\` index signature to your node data interface — no longer needed now that \`createFlow\` is generic. Pass \`createFlow<MyData>(...)\` instead
-- Setting \`LayoutOptions.direction\` (or \`layerSpacing\`, or \`edgeRouting\`) on a force / stress / radial / box / rectpacking layout and expecting a directional result — these options are namespaced under ELK's layered / tree pipelines and silently ignored by the geometric algorithms. Dev-mode \`console.warn\` fires when this happens
+- Setting \`LayoutOptions.direction\` (or \`layerSpacing\`, or \`edgeRouting\`) on a force / stress / radial / box / rectpacking layout and expecting a directional result — these options are grouped by layout algorithm (layered / tree) and silently ignored by the geometric algorithms. Dev-mode \`console.warn\` fires when this happens
 - Missing \`<Flow nodeTypes={{ key: Component }}>\` registration — \`node.type\` strings dispatch to that map, unregistered types fall through to the default renderer
 - Using \`createFlow\` inside a component body without \`onUnmount(() => flow.dispose())\` — prefer \`useFlow\` which auto-disposes
 - Using \`direction: 'row'\` on flow's containing Element layout — Pyreon \`Element\` accepts \`'inline'\` / \`'rows'\` / \`'reverseInline'\` / \`'reverseRows'\`, not CSS flex-direction values like \`'row'\` or \`'column'\`
@@ -7962,7 +8198,7 @@ for (const { id, position } of positioned) flow.updateNode(id, { position })`,
     notes: 'Auto-layout from the built-in engine. Runs `algorithm` (default `layered`) over the graph and returns a NEW array of `{ id, position }` pairs (positions only). The engine is PURE and synchronous — the same graph always produces the same positions — but the function stays `async` because that is the published signature, and it leaves room to move heavy layouts to a worker later without another breaking change. See also: createFlow, useFlow.',
     mistakes: `- Forgetting to \`await\` it — \`computeLayout\` returns a Promise even though the engine underneath is synchronous.
 - Expecting it to move your nodes — it does NOT mutate \`nodes\`; it returns only \`{ id, position }\` pairs (no width/height/data). Map the positions back onto your node objects (e.g. via \`updateNode\`).
-- Passing \`direction\` / \`layerSpacing\` / \`edgeRouting\` to a non-\`layered\` algorithm — those apply only to \`layered\` (and \`direction\` to \`tree\`); ELK silently ignores them (a dev-mode warning fires).`,
+- Passing \`direction\` / \`layerSpacing\` / \`edgeRouting\` to a non-\`layered\` algorithm — those apply only to \`layered\` (and \`direction\` to \`tree\`); the layout engine silently ignores them (a dev-mode warning fires).`,
   },
   // <gen-docs:api-reference:end @pyreon/flow>
 
@@ -7989,7 +8225,7 @@ const rows: Row[] = [{ month: 'Jan', revenue: 3200, target: 3000 }, { month: 'Fe
   <Tooltip />
   <Legend />
 </Chart>`,
-    notes: `The chart — \`<Chart data x>\` with MARK CHILDREN, from \`@pyreon/charts\`. Channels are FIELD NAMES (\`y="revenue"\`) or accessors — checked against the row when the chart and the mark are given its type (\`<Chart<Row>>\`, \`<Bar<Row> y>\`), since JSX cannot pass a type argument from a parent to its children; marks are JSX children (\`<Bar y stack? group? waterfall?>\`, \`<Line y>\`, \`<Area y>\`, \`<Dot y r?>\` — \`r\` makes area-mapped bubbles; every cartesian mark takes \`errorLow\` / \`errorHigh\` channels for error bars) and draw in order; \`<Rule y | from to>\`, \`<Axis x|y|y2 format domain time hidden title labels scale>\`, \`<Scale y="log"|"time" x="time" normalize>\` (the log view, calendar labels, the 100% stack), \`<Histogram x bins>\` (bins the rows and draws one bar per bin — the whole plot, like the pivot), \`<Tooltip crosshair format>\`, \`<Legend toggle maxRows position>\`, \`<Zoom inside navigator presets link brush>\`, \`<Toolbox saveAsImage restore magicType dataZoom dataView brush>\` and \`<Label text at series>\` (a datum-anchored point marker) declare annotations, axes, scales, the tooltip, the legend, every zoom surface, the tool strip and markers as data beside the marks. \`<Zoom>\` and \`<Toolbox>\` carry their implementations, and every cartesian mark carries the plot host, so \`<Chart>\` bundles only what its children use: a chart without \`<Toolbox>\` has no tool strip or SVG serializer in it, and a pie through \`<Arc>\` has no cartesian plot. \`facet="region"\` renders small multiples — one titled panel per value in a \`facetColumns\` grid, every panel sharing the y domain; \`locale="de-DE"\` formats every number surface through Intl. The FAMILY marks cover the row-array hosts with the same grammar — \`<Arc value label color? innerRadius?>\` (pie / donut), \`<Stage value label color? sort? gap?>\` (funnel), \`<Cell x y value colors? gap?>\` (heatmap), \`<Candle open high low close upColor? downColor?>\` (candlestick, the plot's \`x\` labels the period) — one family per chart, and \`<Chart>\` renders that host instead of the cartesian plot (\`<Tooltip>\` / \`<Legend>\` / \`<Axis y format>\` still apply; a cartesian mark or \`<Zoom>\` beside one is reported and ignored). A \`<Show>\` around a mark adds/removes its series, and a \`<For each>\` (or a plain \`.map()\`) generates one per item — its render callback is resolved here, inside the resolving computed, so an accessor \`each\` tracks. A child that is not a mark renders nothing and says so in dev. Mark and axis props are read through the reactive-prop contract (compiler-branded \`_rp\` thunks are unwrapped inside the resolving computed, so \`stack={hidden}\` with \`const hidden = props.hide\` works and re-resolves when the signal changes), while channel accessors, \`format\` and handlers are plain functions and are never called. \`color="region"\` switches to LONG format: one series per distinct value, categories from \`x\`, gaps where a (category, series) pair is absent, bars grouped unless \`stack\`. Marks are branded components \`<Chart>\` scans structurally (never invoked); it resolves them into the \`marks={[bars(…)]}\` props \`<PlotChart>\` takes, so the array form is the same spec — \`resolveGrammar\` is exported for that equivalence. Native: the compiler desugars \`<Chart>\` to \`<PlotChart marks>\` (byte-identical emit); the runtime \`color\` pivot warns by name and renders wide-format. See also: PlotChart, ChartThemeProvider.`,
+    notes: `The chart — \`<Chart data x>\` with MARK CHILDREN, from \`@pyreon/charts\`. Channels are FIELD NAMES (\`y="revenue"\`) or accessors — checked against the row when the chart and the mark are given its type (\`<Chart<Row>>\`, \`<Bar<Row> y>\`), since JSX cannot pass a type argument from a parent to its children; marks are JSX children (\`<Bar y stack? group? waterfall?>\`, \`<Line y>\`, \`<Area y>\`, \`<Dot y r?>\` — \`r\` makes area-mapped bubbles; every cartesian mark takes \`errorLow\` / \`errorHigh\` channels for error bars) and draw in order; \`<Rule y | from to>\`, \`<Axis x|y|y2 format domain time hidden title labels scale>\`, \`<Scale y="log"|"time" x="time" normalize>\` (the log view, calendar labels, the 100% stack), \`<Histogram x bins>\` (bins the rows and draws one bar per bin — the whole plot, like the pivot), \`<Tooltip crosshair format>\`, \`<Legend toggle maxRows position>\`, \`<Zoom inside navigator presets link brush>\`, \`<Toolbox saveAsImage restore magicType dataZoom dataView brush>\` and \`<Label text at series>\` (a datum-anchored point marker) declare annotations, axes, scales, the tooltip, the legend, every zoom surface, the tool strip and markers as data beside the marks. \`<Zoom>\` and \`<Toolbox>\` carry their implementations, and every cartesian mark carries the plot host, so \`<Chart>\` bundles only what its children use: a chart without \`<Toolbox>\` has no tool strip or SVG serializer in it, and a pie through \`<Arc>\` has no cartesian plot. \`facet="region"\` renders small multiples — one titled panel per value in a \`facetColumns\` grid, every panel sharing the y domain; \`locale="de-DE"\` formats every number surface through Intl, and picks the words of a \`registerLocale(tag, { messages })\` pack: the spoken description, the accessible table's headers, the keyboard announcements and the data view are English only until given as \`ChartMessages\` (templates with \`{slots}\`, unset fields English), in the pack or in the chart's own \`messages\` prop (which wins field by field; the family hosts take it too, and it lowers to iOS/Android so VoiceOver/TalkBack read the same words) — the mark kind in the sentence (\`kindBars\`…), the series names a family gives itself (\`valueLabel\`, \`openLabel\`, \`closeLabel\`…) and the sign of a change (\`percent\`, \`multiple\`) included, with the figures a sentence writes itself (\`3,2×\`, counts) in the \`locale\`'s digits (family charts take \`locale\` too, for every number they say or draw, natively through the platform number formatter; every \`*ToSvg\` export takes \`locale\` as well); \`description\` (a string or a function of the accessible data) replaces the sentence outright. The FAMILY marks cover the row-array hosts with the same grammar — \`<Arc value label color? innerRadius?>\` (pie / donut), \`<Stage value label color? sort? gap?>\` (funnel), \`<Cell x y value colors? gap?>\` (heatmap), \`<Candle open high low close upColor? downColor?>\` (candlestick, the plot's \`x\` labels the period) — one family per chart, and \`<Chart>\` renders that host instead of the cartesian plot (\`<Tooltip>\` / \`<Legend>\` / \`<Axis y format>\` still apply; a cartesian mark or \`<Zoom>\` beside one is reported and ignored). A \`<Show>\` around a mark adds/removes its series, and a \`<For each>\` (or a plain \`.map()\`) generates one per item — its render callback is resolved here, inside the resolving computed, so an accessor \`each\` tracks. A child that is not a mark renders nothing and says so in dev. Mark and axis props are read through the reactive-prop contract (compiler-branded \`_rp\` thunks are unwrapped inside the resolving computed, so \`stack={hidden}\` with \`const hidden = props.hide\` works and re-resolves when the signal changes), while channel accessors, \`format\` and handlers are plain functions and are never called. \`color="region"\` switches to LONG format: one series per distinct value, categories from \`x\`, gaps where a (category, series) pair is absent, bars grouped unless \`stack\`. Marks are branded components \`<Chart>\` scans structurally (never invoked); it resolves them into the \`marks={[bars(…)]}\` props \`<PlotChart>\` takes, so the array form is the same spec — \`resolveGrammar\` is exported for that equivalence. Native: the compiler desugars \`<Chart>\` to \`<PlotChart marks>\` (byte-identical emit); the runtime \`color\` pivot warns by name and renders wide-format. See also: PlotChart, ChartThemeProvider.`,
     mistakes: `- Passing \`marks={[…]}\` to \`<Chart>\` — the grammar takes marks as CHILDREN; the array form belongs to \`<PlotChart>\` (same spec, other spelling)
 - Passing \`title\` and expecting it drawn — \`title\` names the chart for screen readers and the accessible table (like the HTML \`title\` attribute, it is not visible); add \`showTitle\` to draw it above the chart
 - Expecting \`<Bar y="revenu">\` to fail the build — a mark infers its row type from its own props, and JSX cannot pass \`<Chart<Row>>\`'s type argument down to it, so a field-name typo on a bare mark is not checked; declare typed marks once per row type — \`const RowBar = Bar<Row>\` (a TypeScript instantiation expression: it compiles to \`Bar\` itself, tree-shakes, and lowers to native unchanged) — and every \`<RowBar y>\` is checked, its accessors typed without annotation
@@ -8205,7 +8441,7 @@ const svg = chartToSvg({
   title: 'Monthly revenue',
 })
 // -> '<svg xmlns="..." role="img" aria-labelledby=...>...</svg>'`,
-    notes: 'Render a chart to a standalone `<svg>` STRING. Pure — no DOM, no canvas, no measurement context — so it runs in an SSG build, a serverless function or an email pipeline, where a canvas surface does not exist. Output is deterministic (coordinates rounded to two decimals, negative zero normalised), which makes an SVG snapshot a real assertion about geometry rather than a pixel flake. Labels are XML-escaped. The `<svg>` is `role="img"` named by its `<title>`; given a title and no description, the long form is DERIVED from the data via `describeChart`. Text width comes from `measureApprox` by default — an honest estimate, since a server has no font metrics; pass `canvasMeasure(ctx, font)` in a browser when label widths must be exact. The whole family has the same one-call form — `pieToSvg`, `gaugeToSvg`, `radarToSvg`, `candlestickToSvg`, `heatmapToSvg`, `funnelToSvg`, `treemapToSvg`, `sunburstToSvg`, `treeToSvg`, `riverToSvg`, `polarToSvg`, `sankeyToSvg`, `graphToSvg`, `calendarToSvg`, `ganttToSvg`, `parallelToSvg`, `boxplotToSvg` — so every chart type the engine draws renders on a server. Each takes the same `theme` its canvas host takes, and reads the same fields from it, so the static export matches the chart the browser paints. See also: PlotChart.',
+    notes: `Render a chart to a standalone \`<svg>\` STRING. Pure — no DOM, no canvas, no measurement context — so it runs in an SSG build, a serverless function or an email pipeline, where a canvas surface does not exist. Output is deterministic (coordinates rounded to two decimals, negative zero normalised), which makes an SVG snapshot a real assertion about geometry rather than a pixel flake. Labels are XML-escaped. The \`<svg>\` is \`role="img"\` named by its \`<title>\`; given a title and no description, the long form is DERIVED from the data via \`describeChart\`, in the words of \`messages\` when given (\`ChartMessages\`; every \`*ToSvg\` export takes \`messages\` and \`locale\` — the registered pack's words under \`messages\`, and the locale's digits in the description and what it draws). Text width comes from \`measureApprox\` by default — an honest estimate, since a server has no font metrics; pass \`canvasMeasure(ctx, font)\` in a browser when label widths must be exact. The whole family has the same one-call form — \`pieToSvg\`, \`gaugeToSvg\`, \`radarToSvg\`, \`candlestickToSvg\`, \`heatmapToSvg\`, \`funnelToSvg\`, \`treemapToSvg\`, \`sunburstToSvg\`, \`treeToSvg\`, \`riverToSvg\`, \`polarToSvg\`, \`sankeyToSvg\`, \`graphToSvg\`, \`calendarToSvg\`, \`ganttToSvg\`, \`parallelToSvg\`, \`boxplotToSvg\` — so every chart type the engine draws renders on a server. Each takes the same \`theme\` its canvas host takes, and reads the same fields from it, so the static export matches the chart the browser paints. See also: PlotChart.`,
     mistakes: `- Expecting exact label widths on a server — \`measureApprox\` estimates from glyph counts; axis gutters have slack so a few percent moves nothing visible, but do not use it for tight text layout
 - Passing a title and assuming that is enough for a screen reader — a graphic whose only accessible text is its name says a chart exists and nothing about what it shows; leave \`description\` unset to get the derived one, or write your own
 - Rendering several charts into one page without changing \`svg.idPrefix\` — the \`<title>\`/\`<desc>\` ids collide and \`aria-labelledby\` resolves to the first one
@@ -8620,15 +8856,20 @@ formatNumber(null, { fallback: '-' }) // → "-"`,
   },
 
   'format/formatCurrency': {
-    signature: '(value: NumberInput, currency: string, options?: CurrencyOptions | CurrencyPreset) => string',
+    signature: '(value: NumberInput, currency: string, options?: CurrencyOptions | CurrencyPreset) => string | (value: MoneyLike, options?: CurrencyOptions | CurrencyPreset) => string',
     example: `formatCurrency(9.99, 'EUR', { locale: 'en-US' }) // → "€9.99"
+formatCurrency('12345678901234567.89', 'EUR', { locale: 'en-US' }) // → "€12,345,678,901,234,567.89"
+formatCurrency({ amount: '9.99', currency: 'EUR' }, { locale: 'en-US' }) // → "€9.99"
+formatCurrency({ amount: '1234.50', currency: 'USDT' }, { locale: 'de' }) // → "1.234,50 USDT"
 formatCurrency(1234.5, 'EUR', { locale: 'de' }) // → "1.234,50 €"
 formatCurrency(1234.5, 'CZK', { locale: 'cs' }) // → "1 234,50 Kč"
 formatCurrency(-5, 'USD', { locale: 'en-US', currencySign: 'accounting' }) // → "($5.00)"
 formatCurrency(5, 'USD', { locale: 'en-US', currencyDisplay: 'name' }) // → "5.00 US dollars"`,
-    notes: 'Format money. `currency` is an ISO 4217 code; a malformed code returns the `fallback` with a dev warning. Presets: `symbol`, `narrowSymbol`, `code`, `name`, `accounting`. See also: formatNumber, defineFormats.',
+    notes: `Format money: a number, bigint or decimal string with an ISO 4217 \`currency\` code, or a Money (\`{ amount, currency }\`, what \`@pyreon/money\` produces) on its own. A decimal string or a Money amount is formatted exactly, at any size (never converted to a float); a Money shows its own digits, so a currency given other digits with \`defineCurrency\` displays them. A plain value with a code uses the engine's display digits for that currency (HUF: 0 in V8, 2 in JavaScriptCore), so format a Money when the digits must not depend on the engine. A custom code such as \`USDT\` (2 to 12 upper-case letters or digits) is placed where the locale puts a currency code, always shown as the code (whatever \`currencyDisplay\` says), with 2 fraction digits for a plain value and the Money's own scale for a Money. An amount with more than 100 fraction digits, or a malformed code or value, returns the \`fallback\` with a dev warning. Presets: \`symbol\`, \`narrowSymbol\`, \`code\`, \`name\`, \`accounting\`. See also: formatNumber, defineFormats, MoneyLike.`,
     mistakes: `- Formatting an amount in minor units (cents) without dividing: \`formatCurrency(999, 'EUR')\` is 999 euros
-- Passing the symbol (\`'€'\`) instead of the code (\`'EUR'\`)`,
+- Passing the symbol (\`'€'\`) instead of the code (\`'EUR'\`)
+- Formatting a Money as \`formatCurrency(Number(m.amount), m.currency)\`: a large amount loses precision; pass the Money (\`formatCurrency(m)\`)
+- Passing a currency next to a Money (\`formatCurrency(m, 'EUR')\`): a Money carries its currency, and this throws`,
   },
 
   'format/formatPercent': {
@@ -8759,8 +9000,10 @@ formatRelativeTo('2026-11-18', '2026-11-18', { locale: 'de' }) // → "heute"`,
     example: `formatDateRange('2026-11-12', '2026-11-15', { locale: 'en-US' }) // → "Nov 12 – 15, 2026"
 formatDateRange('2026-11-15', '2026-11-12', { locale: 'en-US' }) // → "Nov 12 – 15, 2026"
 formatDateRange('2026-11-28', '2026-12-02', { locale: 'en-US' }) // → "Nov 28 – Dec 2, 2026"
-formatDateRange('2026-11-12', '2026-11-15', { locale: 'de' }) // → "12.–15.11.2026"`,
-    notes: 'Format a range with the shared parts collapsed. Two calendar strings are a range of calendar days in every zone. A reversed pair (a range picker mid-selection) is ordered first, so the earlier date always comes first; equal ends give the single value where Intl does. See also: formatDate.',
+formatDateRange('2026-11-12', '2026-11-15', { locale: 'de' }) // → "12.–15.11.2026"
+formatDateRange('2026-10-21', '2026-10-27', { locale: 'cs', dateStyle: 'long' }) // → "21.–27. 10. 2026"`,
+    notes: `Format a range with the shared parts collapsed, by the locale's CLDR interval pattern (\`Intl.DateTimeFormat#formatRange\`; Pyreon joins no text itself). Two calendar strings are a range of calendar days in every zone. A reversed pair (a range picker mid-selection) is ordered first, so the earlier date always comes first; equal ends give the single value where Intl does. What is collapsed is locale data and differs between engines' CLDR versions: Czech numeric dates give \`21.10.2026 – 27.10.2026\` (no year collapse), while \`dateStyle: 'long'\` gives \`21.–27. 10. 2026\`. See also: formatDate.`,
+    mistakes: `- Comparing a range with a typed literal: the text is the engine's CLDR data (thin spaces, and some locales such as sk and pl differ between V8 and JavaScriptCore); compare with \`Intl\`'s own \`formatRange\` output`,
   },
 
   'format/formatNumberRange': {
@@ -8849,7 +9092,7 @@ n.parts(1.5).map((p) => p.type) // → ["integer","decimal","fraction"]`,
   },
 
   'format/currencyFormatter': {
-    signature: `(currency: string, options?: CurrencyOptions | CurrencyPreset) => Formatter<NumberInput, 'currency'>`,
+    signature: `(currency: string, options?: CurrencyOptions | CurrencyPreset) => Formatter<CurrencyInput, 'currency'>`,
     example: `const price = currencyFormatter('EUR', { locale: 'en-US' })
 price(9.99) // → "€9.99"
 price.with({ maximumFractionDigits: 0 })(9.99) // → "€10"
@@ -8857,7 +9100,7 @@ price.from((cents) => cents / 100)(999) // → "€9.99"
 ;[999, 1250].map(price.from((cents) => cents / 100)) // → ["€9.99","€12.50"]
 price.range(10, 20) // → "€10.00 – €20.00"
 price.parts(9.99).map((p) => p.type) // → ["currency","integer","decimal","fraction"]`,
-    notes: 'A reusable currency formatter. `price.with({ maximumFractionDigits: 0 })` derives a rounded one, `price.from((cents) => cents / 100)` adapts cents, `price.range(10, 20)` formats a range. A malformed code returns the fallback with a dev warning. See also: formatCurrency, numberFormatter.',
+    notes: 'A reusable currency formatter. `price.with({ maximumFractionDigits: 0 })` derives a rounded one, `price.from((cents) => cents / 100)` adapts cents, `price.range(10, 20)` formats a range. It takes numbers, decimal strings and Money values in its currency (a Money in another currency is the fallback with a dev warning). A malformed code returns the fallback with a dev warning. See also: formatCurrency, numberFormatter.',
     mistakes: `- Building "€9.99 per month" by concatenation: the platform has no locale data for a currency "per" pattern; format the value and put it in a translated message
 - Passing cents without \`.from\`: \`price(999)\` is nine hundred ninety-nine euros`,
   },
@@ -9105,7 +9348,7 @@ formatDateTime(Date.UTC(2026, 10, 18, 23, 30), { locale: 'en-US', dateStyle: 'sh
   'format/ConvertedUnitOptions': {
     signature: `interface ConvertedUnitOptions extends UnitOptions { convertTo?: Unit; system?: 'auto' | 'metric' | 'us' | 'uk' }`,
     example: `// formatUnit(100, 'kilometer', { system: 'auto', locale: 'en-US' })`,
-    notes: `Options of \`formatUnit\` and \`unitFormatter\` from \`@pyreon/format/units\`: everything in \`UnitOptions\`, plus a conversion before formatting. \`convertTo\` names the unit; \`system\` picks the locale's own (\`'auto'\`, which follows the active locale in the reactive entry) or a fixed system. \`convertTo\` wins when both are given. See also: formatUnit, convert.`,
+    notes: `Options of \`formatUnit\` and \`unitFormatter\` from \`@pyreon/format/units\`: everything in \`UnitOptions\`, plus a conversion before formatting. \`convertTo\` names the unit; \`system\` picks the locale's own (\`'auto'\`, which follows the active locale in the reactive entry) or a fixed system. \`convertTo\` wins when both are given. A conversion is arithmetic on a binary float (\`Number(value)\` times a factor), so a converted decimal string or bigint is no longer exact: \`formatUnit('12345678901234567.89', 'meter', { convertTo: 'kilometer' })\` shows about 17 significant digits. Without \`convertTo\` or \`system\`, a decimal string is formatted exactly. See also: formatUnit, convert.`,
   },
 
   'format/MeasurementSystem': {
@@ -9121,9 +9364,16 @@ formatDateTime(Date.UTC(2026, 10, 18, 23, 30), { locale: 'en-US', dateStyle: 'sh
   },
 
   'format/NumberInput': {
-    signature: 'type NumberInput = number | bigint | null | undefined',
-    example: '// formatNumber(null) // → ""',
-    notes: 'A number-like input. Nullish formats as the `fallback`. See also: DateInput.',
+    signature: 'type NumberInput = number | bigint | string | null | undefined',
+    example: `// formatNumber(null) // → ""
+// formatNumber('12345678901234567890.5', { locale: 'en-US' }) // → "12,345,678,901,234,567,890.5"`,
+    notes: 'A number-like input: a number, a bigint, or a decimal string (an optional `-`, digits, an optional `.` and digits), which is formatted exactly at any size. Nullish formats as the `fallback`; any other string (`"1e3"`, `" 12 "`, `""`) is invalid. See also: DateInput, MoneyLike.',
+  },
+
+  'format/MoneyLike': {
+    signature: 'interface MoneyLike { readonly amount: string; readonly currency: string }',
+    example: `// formatCurrency({ amount: '9.99', currency: 'EUR' }, { locale: 'en-US' }) // → "€9.99"`,
+    notes: 'The structural shape of a `@pyreon/money` Money, which `formatCurrency` and `currencyFormatter` take. No dependency on that package. `CurrencyInput = NumberInput | MoneyLike`. See also: formatCurrency, NumberInput.',
   },
 
   'format/DateInput': {
@@ -10470,17 +10720,6 @@ HTML_TEXT_TAGS.includes('div')    // false — div is structural, not text`,
     notes: `The two tag allowlists \`@pyreon/elements\`' Element/Text bases dispatch on: \`HTML_TAGS\` is every recognized host tag (used to validate/narrow a \`tag\` prop), \`HTML_TEXT_TAGS\` is the subset of TEXT-flavored tags (\`span\`, \`p\`, \`label\`, \`h1\`-\`h6\`, …) Text defaults \`component\` to when no explicit tag is given.`,
   },
 
-  'ui-core/getThemeEngine / setThemeEngine': {
-    signature: 'getThemeEngine(): ThemeEngine · setThemeEngine(engine: ThemeEngine): void',
-    example: `// User code never calls this — it's how @pyreon/unistyle wires itself into
-// <PyreonUI> without ui-core depending on unistyle. Documented here because
-// "theme isn't enriched" / "no CSS variables" debugging starts here: import
-// "@pyreon/unistyle" somewhere in your app to register the real engine.`,
-    notes: `@internal — the registration seam that breaks the \`ui-core ↔ unistyle\` dependency cycle. \`@pyreon/unistyle\` calls \`setThemeEngine({ enrichTheme, themeToCssVars, cpseRewrite, responsiveStyles })\` at module load (a side effect its \`package.json\` marks \`sideEffects\` for, so tree-shaking can't drop the registration); \`<PyreonUI>\` reads it lazily via \`getThemeEngine()\` at each use-site, never eagerly at setup. When unistyle is NOT in the module graph (a bare \`@pyreon/rocketstyle\`-only app), \`getThemeEngine()\` returns a minimal FALLBACK — identity \`enrichTheme\`, no CSS vars, no CPSE — and dev-warns ONCE, so \`<PyreonUI>\` degrades instead of crashing. See also: PyreonUI.`,
-    mistakes: `- Seeing an un-enriched theme (missing default breakpoints/spacing, no CSS variables) and not realizing \`@pyreon/unistyle\` was never imported — every styled \`@pyreon\` UI package except bare \`@pyreon/rocketstyle\` pulls it in transitively, but a minimal custom setup can miss it
-- Calling \`setThemeEngine()\` from app code — it is for a THEME ENGINE PACKAGE to register itself (the unistyle precedent); overwriting it from an app silently replaces every consumer's theme resolution`,
-  },
-
   'ui-core/resolveCssVariables': {
     signature: 'resolveCssVariables(): { enabled: boolean; prefix: string; attribute: string }',
     example: `import { resolveCssVariables } from '@pyreon/ui-core'
@@ -10952,15 +11191,6 @@ hashFinalize(hashUpdate(hashUpdate(HASH_INIT, "a"), "b")) === hash("ab")`,
     notes: 'The FNV-1a non-cryptographic hash styler uses for compact, deduped class names + rule keys. `hash(str)` is the one-shot form → a base-36 string. The streaming trio composes it: `hashUpdate(HASH_INIT, "ab")` folds bytes into a running 32-bit numeric state, `hashFinalize(state)` renders `(state >>> 0).toString(36)`, and `hashUpdate(hashUpdate(HASH_INIT, "ab"), "cd") === hash("abcd")`. Exported for tooling/consumers that need the SAME class-name hash styler emits (e.g. precomputing a class name before injection). Low-level — most apps never call it. See also: createSheet, styled.',
     mistakes: `- Using it for anything security-sensitive — FNV-1a is NON-cryptographic (fast, collision-cheap for CSS keys, NOT collision-resistant against adversarial input).
 - Feeding the base-36 STRING from \`hashFinalize\` back into \`hashUpdate\` — the streaming state is the 32-bit NUMBER; keep folding numbers with \`hashUpdate\` and call \`hashFinalize\` ONCE at the end.`,
-  },
-
-  'styler/setStyleExtraction': {
-    signature: 'setStyleExtraction(enabled: boolean, rewrite?: (cssText: string, varsOut: Record<string, string>) => string) => void',
-    example: `// Apps enable CPSE through ui-core, not this call:
-import { init } from "@pyreon/ui-core"
-init({ styleExtraction: true }) // ui-core calls setStyleExtraction under the hood`,
-    notes: `Internal dependency-injection seam for Custom-Property Style Extraction (CPSE). \`@pyreon/ui-core\`'s \`init({ styleExtraction: true })\` calls this to enable CPSE and inject the \`cpseRewrite\` function — which lives in \`@pyreon/unistyle\` (styler cannot import unistyle: dep direction), so it is threaded in at init time. When on, the static + SSR resolve path rewrites resolved CSS to hoist per-instance values into custom properties. Apps do NOT call this directly — enable CPSE via the \`@pyreon/ui-core\` init flag; it is exported only so ui-core can wire it. See also: styled, createSheet.`,
-    mistakes: '- Calling `setStyleExtraction(true)` directly to turn on CPSE — without the `rewrite` from `@pyreon/unistyle` (which `@pyreon/ui-core` supplies) it enables the branch with no rewriter. Use `init({ styleExtraction: true })` from `@pyreon/ui-core`.',
   },
   // <gen-docs:api-reference:end @pyreon/styler>
 
@@ -11496,7 +11726,7 @@ editor.text()                       // computed plain text
 editor.chain()?.toggleBold().run()  // run a command
 
 <RichText instance={editor} style="min-height: 12rem" />`,
-    notes: `Create a reactive WYSIWYG editor instance. \`editor.json\` is a writable Signal<JSONContent> — \`editor.json()\` reads reactively, \`editor.json.set(next)\` replaces the editor content (loop-safe). \`html\`/\`text\`/\`isEmpty\`/\`characterCount\`/\`wordCount\`/\`canUndo\`/\`canRedo\` are computed signals; \`editable\` is a writable Signal<boolean> (runtime read-only toggle); \`editor.isActive('bold')\` is the reactive toolbar primitive. \`characterCount\`/\`wordCount\`/\`isEmpty\` derive from the document JSON, so they report accurately BEFORE the (lazy) engine mounts (stored-JSON draft lists), count VISIBLE characters (not the \`\\n\\n\` block separators \`getText()\` inserts), and — like \`text\`/\`html\`/\`canUndo\` — re-derive only on a CONTENT change, never a pure cursor move (a live word-counter effect doesn't re-fire on every arrow-key); \`isActive\` still tracks the selection. Commands run through \`editor.chain()\` (toggleBold/toggleHeading/toggleBulletList/…) plus \`undo\`/\`redo\`/\`focus\`/\`blur\` helpers. The TipTap \`Editor\` (over ProseMirror) is created lazily when mounted via \`<RichText>\`, so \`@tiptap/*\` stays out of the initial bundle. Config accepts content (HTML string or ProseMirror JSON), editable, ariaLabel, starterKit, extensions, autofocus, onChange, and onError (mount failures route here instead of an unhandled rejection). The instance is framework-independent — mount it via \`<RichText instance={editor} />\`. See also: RichText, bindRichTextToSignal.`,
+    notes: `Create a reactive WYSIWYG editor instance. \`editor.json\` is a writable Signal<JSONContent> — \`editor.json()\` reads reactively, \`editor.json.set(next)\` replaces the editor content (loop-safe). \`html\`/\`text\`/\`isEmpty\`/\`characterCount\`/\`wordCount\`/\`canUndo\`/\`canRedo\` are computed signals; \`editable\` is a writable Signal<boolean> (runtime read-only toggle); \`editor.isActive('bold')\` is the reactive toolbar primitive. \`characterCount\`/\`wordCount\`/\`isEmpty\` derive from the document JSON, so they report accurately BEFORE the (lazy) engine mounts (stored-JSON draft lists), count VISIBLE characters (not the \`\\n\\n\` block separators \`getText()\` inserts), and — like \`text\`/\`html\`/\`canUndo\` — re-derive only on a CONTENT change, never a pure cursor move (a live word-counter effect doesn't re-fire on every arrow-key); \`isActive\` still tracks the selection. Commands run through \`editor.chain()\` (toggleBold/toggleHeading/toggleBulletList/…) plus \`undo\`/\`redo\`/\`focus\`/\`blur\` helpers. The TipTap \`Editor\` (over ProseMirror) is created lazily when mounted via \`<RichText>\`, so \`@tiptap/*\` stays out of the initial bundle. Config accepts content (HTML string or ProseMirror JSON), editable, placeholder, ariaLabel, starterKit, extensions, autofocus, onChange, onError (mount failures route here instead of an unhandled rejection), and the CSP pair \`nonce\` / \`injectStyles\`: the editor injects TipTap's base CSS and the placeholder rule as \`<style>\` elements, so under a policy without \`'unsafe-inline'\` pass \`nonce\`, or \`injectStyles: false\` plus \`import '@pyreon/rich-text/styles.css'\` (the same rules as a file). The instance is framework-independent — mount it via \`<RichText instance={editor} />\`. See also: RichText, bindRichTextToSignal.`,
     mistakes: `- Forgetting to declare @pyreon/runtime-dom in consumer app deps — <RichText> JSX emits _tpl() which needs runtime-dom
 - Calling editor.json(newDoc) to write — that reads and ignores the argument. Use editor.json.set(newDoc)
 - Reading editor.html() / editor.chain() before mount — the TipTap Editor is created on mount (async, lazy import). html falls back to the initial string (verbatim — it is your own input; sanitize stored HTML before rendering it), or, after a pre-mount json.set / with JSON content, to an engine-free serialization that drops \`javascript:\` / \`data:\` link hrefs (the same \`isUnsafeUrl\` rule the framework applies to every URL attribute); chain() returns null. Use editor.json.set(...) to set content independently of the view
@@ -12285,9 +12515,13 @@ toast.promise(fetchData(), {
 
 // Dismiss:
 toast.dismiss(id)  // one
-toast.dismiss()    // all`,
-    notes: 'Create a toast notification imperatively. Returns the toast ID for later `update()` or `dismiss()`. Works from anywhere in the app — no context or provider needed. Options include `type`, `duration` (0 = persistent), `description` (a secondary line), `icon` (any VNode), `action` (a button), `dismissible`, and `onDismiss`. The function also exposes `.success()`, `.error()`, `.warning()`, `.info()`, `.loading()` preset methods, `.update(id, options)` for modifying an existing toast (message/type/duration/description), `.dismiss(id?)` for SOFT removal (plays the CSS leave animation, then removes), `.remove(id?)` for HARD instant removal (no animation), and `.promise(promise, messages)` for async operation tracking. See also: Toaster.',
+toast.dismiss()    // all
+
+// Read the live queue reactively:
+<span>{() => toast.list().length} notifications</span>`,
+    notes: 'Create a toast notification imperatively. Returns the toast ID for later `update()` or `dismiss()`. Works from anywhere in the app — no context or provider needed. Options include `type`, `duration` (0 = persistent), `description` (a secondary line), `icon` (any VNode), `action` (a button), `dismissible`, and `onDismiss`. The function also exposes `.success()`, `.error()`, `.warning()`, `.info()`, `.loading()` preset methods, `.update(id, options)` for modifying an existing toast (message/type/duration/description), `.dismiss(id?)` for SOFT removal (plays the CSS leave animation, then removes), `.remove(id?)` for HARD instant removal (no animation), `.promise(promise, messages)` for async operation tracking, and `.list()`, a reactive read of the live queue (`readonly Readonly<Toast>[]`, oldest first) for a notification count or a custom history view. See also: Toaster.',
     mistakes: `- Forgetting to render \`<Toaster />\` — toasts are created but have no visual container to render into
+- Mutating the array \`toast.list()\` returns — it is the queue's own snapshot; change the queue through \`toast()\` / \`toast.update\` / \`toast.dismiss\` / \`toast.remove\`
 - Calling \`toast.update()\` after the toast has been auto-dismissed — the ID is no longer valid, the update is silently ignored
 - Using \`toast.promise()\` with a function instead of a promise — pass the promise directly, not \`() => fetch(...)\`
 - Expecting \`toast.dismiss(id)\` to remove the toast synchronously — it is SOFT (plays the ~200ms leave animation first); reach for \`toast.remove(id)\` when you need it gone instantly
@@ -12299,10 +12533,20 @@ toast.dismiss()    // all`,
 
   'toast/Toaster': {
     signature: '(props?: ToasterProps) => VNodeChild',
-    example: '<Toaster position="top-right" duration={5000} />',
-    notes: 'Render container for toast notifications. Mount once at the app root. Renders via Portal with CSS transitions, auto-dismiss timer, and a countdown suspended on hover, on keyboard focus, and while the tab is hidden. Position configurable via `position` prop (`top-right`, `top-left`, `bottom-right`, `bottom-left`, `top-center`, `bottom-center`). Duration configurable via `duration` prop (default 4000ms). See also: toast.',
+    example: `<Toaster position="top-right" duration={5000} />
+
+// Localised names that follow a locale signal:
+<Toaster label={() => t('toast.region')} dismissLabel={() => t('toast.dismiss')} />
+
+// Strict CSP (style-src 'self'): load the CSS as a file instead of an inline <style>
+import '@pyreon/toast/styles.css'
+<Toaster injectStyles={false} />
+// …or keep the injection and allow it by nonce:
+<Toaster nonce={cspNonce} />`,
+    notes: `Render container for toast notifications. Mount once at the app root. Renders via Portal with CSS transitions, auto-dismiss timer, and a countdown suspended on hover, on keyboard focus, and while the tab is hidden. Position configurable via \`position\` prop (\`top-right\`, \`top-left\`, \`bottom-right\`, \`bottom-left\`, \`top-center\`, \`bottom-center\`). Duration configurable via \`duration\` prop (default 4000ms). \`label\` / \`dismissLabel\` (a string or an accessor) set the region's and the dismiss buttons' accessible names (default "Notifications" / "Dismiss"; a toast's own \`dismissLabel\` option wins). The stylesheet is injected once as \`<style data-pyreon-toast>\`: under a Content Security Policy without \`'unsafe-inline'\` pass \`nonce\`, or set \`injectStyles={false}\` and \`import '@pyreon/toast/styles.css'\` (the same rules as a file). See also: toast.`,
     mistakes: `- Mounting multiple \`<Toaster />\` instances — toasts render in all of them, causing duplicates
-- Conditional rendering of \`<Toaster />\` — if unmounted, toasts created via \`toast()\` are queued but invisible until the Toaster mounts`,
+- Conditional rendering of \`<Toaster />\` — if unmounted, toasts created via \`toast()\` are queued but invisible until the Toaster mounts
+- \`injectStyles={false}\` without importing \`@pyreon/toast/styles.css\` (or your own rules) — the container is no longer \`position: fixed\` and nothing animates`,
   },
   // <gen-docs:api-reference:end @pyreon/toast>
 
@@ -12658,7 +12902,7 @@ plugins: [pyreon(), zero({
 // Subpath deploy (e.g. served at /blog/)
 plugins: [pyreon(), zero({ base: '/blog/', mode: 'ssg' })]`,
     notes: `Top-level Vite plugin chain for @pyreon/zero. Single config object selects rendering mode (\`'ssr' | 'ssg' | 'isr' | 'spa'\`), subpath base (\`base: '/blog/'\`), SSG settings (paths, concurrency, workers — opt-in worker-thread prerender, onProgress, emit404, emitRedirects), i18n config (locales / defaultLocale / strategy), and deployment adapter. Returns \`Plugin[]\` because the SSG mode adds a companion \`ssgPlugin()\` automatically — Vite's plugins array natively flattens nested arrays so \`plugins: [pyreon(), zero()]\` works without spread. See also: I18nRoutingConfig, GetStaticPaths, Adapter, createISRHandler.`,
-    mistakes: `- Setting \`base\` in BOTH \`vite.config.base\` AND \`zero({ base })\` and expecting them to merge — user's explicit \`vite.config.base\` overrides the plugin-returned base. Set base ONCE via \`zero({ base })\`; let it propagate to Vite + router automatically
+    mistakes: `- Setting \`base\` in BOTH \`vite.config.base\` (or \`vite build --base\`) AND \`zero({ base })\` and expecting them to merge — an explicit \`zero({ base })\` wins; without it Vite's base (CLI flag, inline \`build({ base })\`, \`vite.config.base\`) is the ASSET base, and the ROUTE base (router links, \`__ZERO_BASE__\`, server routing) only when it is a path — a CDN URL or \`./\` leaves routes at \`/\`. \`./\` is rejected for every mode but \`spa\`, and \`zero({ base })\` itself must be a root-relative path (a CDN URL or \`./\` belongs in \`vite.config.base\`). Set base ONCE, in either place
 - Passing \`layout\` to \`createApp\` / \`startClient\` when fs-router already emits \`_layout.tsx\` as a parent route — double-mounts the layout. Drop the explicit option; \`_layout.tsx\` is the canonical layout registration
 - Mixing \`mode: 'ssg'\` with a runtime adapter that has no SSG branch (e.g. expecting \`nodeAdapter\` to write platform routing config under SSG) — node/bun/static adapters no-op for SSG; use vercel/cloudflare/netlify if you need platform routing emission
 - Configuring \`ssg.paths\` AND per-route \`getStaticPaths\` together for the same dynamic route — both produce the same path list and the SSG plugin renders each path TWICE (the second pass overwrites). Pick one: \`ssg.paths\` for top-down explicit lists, \`getStaticPaths\` for per-route enumerators
@@ -13202,7 +13446,7 @@ export default function NewPost() {
 <Link href="/about" prefetch="viewport" activeClass="nav-active">About</Link>
 <Link href="https://example.com">External</Link>  // auto target="_blank" rel="noopener noreferrer"
 <Link href="/report.pdf" external>PDF</Link>       // force external for a same-origin asset`,
-    notes: 'Default navigation link built on an `<a>` tag. Only INTERNAL navigations are intercepted (`router.push()` + prefetch + `activeClass`); external URLs, `mailto:`/`tel:`, and `#hash` are detected from `href` at runtime and left to the browser — external links auto-get `target="_blank" rel="noopener noreferrer"`. `href` is generic (`CheckHref<T, RoutePath>`): once typed-routes codegen has run, a mistyped internal path is a compile error while dynamic strings + external URLs are always accepted. Built on `createLink` so consumers can swap the rendered element via `createLink(MyCustomLink)` without losing any of this. See also: useLink, createLink, prefetchRoute.',
+    notes: `Default navigation link built on an \`<a>\` tag. An internal root-relative \`href\` renders with the router base (\`/about\` → \`/blog/about\` under \`base: '/blog/'\`), like \`<RouterLink>\`. Only INTERNAL navigations are intercepted (\`router.push()\` + prefetch + \`activeClass\`); external URLs, \`mailto:\`/\`tel:\`, and \`#hash\` are detected from \`href\` at runtime and left to the browser — external links auto-get \`target="_blank" rel="noopener noreferrer"\`. \`href\` is generic (\`CheckHref<T, RoutePath>\`): once typed-routes codegen has run, a mistyped internal path is a compile error while dynamic strings + external URLs are always accepted. Built on \`createLink\` so consumers can swap the rendered element via \`createLink(MyCustomLink)\` without losing any of this. See also: useLink, createLink, prefetchRoute.`,
     mistakes: `- Wrapping an external URL in a plain \`<a>\` to avoid \`router.push\` — unnecessary: \`<Link href="https://x.com">\` auto-detects it as external, renders \`target="_blank" rel="noopener noreferrer"\`, and does NOT client-navigate. Override with \`external\` / \`target\` / \`rel\` or \`createApp({ links })\`
 - Using \`<a href={path} onClick={() => router.push(path)}>\` instead of \`<Link>\` — manual approach skips prefetch, active-state class merging, and the keyboard-modifier guard (Cmd+click should open new tab, not navigate in-place)
 - Setting \`prefetch="hover"\` (default) and expecting prefetch on mobile — mobile devices don't fire mouseenter; use \`prefetch="viewport"\` for IntersectionObserver-based prefetch (or accept that touchstart triggers prefetch too)
@@ -13229,7 +13473,7 @@ function CardLink(props: LinkProps) {
     </div>
   )
 }`,
-    notes: 'Composable that returns all link behavior — `{ ref, handleClick, handleMouseEnter, handleTouchStart, isActive, isExactActive, classes }`. Use when `createLink` is too opinionated (e.g. you need a `<button>` link, a card-shaped link, or want to compose with another framework primitive). Internals: hover/viewport prefetch via IntersectionObserver, keyboard-modifier guard (Cmd+click opens new tab), active/exact-active path matching, class-string composition. See also: Link, createLink, UseLinkReturn.',
+    notes: 'Composable that returns all link behavior — `{ href, ref, handleClick, handleMouseEnter, handleTouchStart, isActive, isExactActive, classes, isInternal, target, rel }`. `href()` is the value to render: an internal root-relative path carries the router base (like `<RouterLink>`), anything else is returned as written. Use when `createLink` is too opinionated (e.g. you need a `<button>` link, a card-shaped link, or want to compose with another framework primitive). Internals: hover/viewport prefetch via IntersectionObserver, keyboard-modifier guard (Cmd+click opens new tab), active/exact-active path matching, class-string composition. See also: Link, createLink, UseLinkReturn.',
     mistakes: `- Reading \`link.classes\` as a plain string — it's a \`() => string\` accessor. Call it inside reactive scopes (JSX expression thunks, \`class={link.classes}\`) so the active class updates on route change
 - Forgetting to wire \`link.ref\` to the root element under \`prefetch="viewport"\` — without the ref the IntersectionObserver has nothing to observe; viewport-based prefetch never fires
 - Calling \`link.handleClick(e)\` synchronously in the component body — handlers are meant to be JSX event props (\`onClick={link.handleClick}\`); synchronous invocation in the render body triggers \`router.push\` during render which the lint rule \`no-imperative-navigate-in-render\` flags
@@ -13254,7 +13498,7 @@ const ButtonLink = createLink((props) => (
 ))
 
 <ButtonLink href="/dashboard" activeClass="active">Dashboard</ButtonLink>`,
-    notes: 'HOC that wraps any component with link behavior. The wrapped component receives `LinkRenderProps` with all handlers + state pre-wired (`href`, `ref`, `onClick`, `onMouseEnter`, `onTouchStart`, `isActive`, `isExactActive`, `class`, `target`, `rel`). Use this to build styled link variants (button-links, card-links, design-system anchors) without re-implementing the prefetch + active-state machine. See also: Link, useLink, LinkRenderProps.',
+    notes: 'HOC that wraps any component with link behavior. The wrapped component receives `LinkRenderProps` with all handlers + state pre-wired (`href` — base-prefixed for an internal path, `ref`, `onClick`, `onMouseEnter`, `onTouchStart`, `isActive`, `isExactActive`, `class`, `target`, `rel`). Use this to build styled link variants (button-links, card-links, design-system anchors) without re-implementing the prefetch + active-state machine. See also: Link, useLink, LinkRenderProps.',
     mistakes: `- Not forwarding \`props.ref\` to the rendered element — the prefetch IntersectionObserver and active-state observer both need a real DOM ref to attach to
 - Calling the user-provided \`props.class\` as a function in JSX (\`class={props.class()}\`) — \`class\` is a string-or-accessor union; pass it directly (\`class={props.class}\`) and let the renderer call it if needed
 - Forgetting \`onTouchStart\` — mobile devices don't fire mouseenter; without \`onTouchStart\` mobile users get no prefetch benefit
@@ -13666,7 +13910,7 @@ export default {
     })
   ]
 }`,
-    notes: 'Vite plugin that auto-optimizes Google Fonts and local fonts declared in `zero({ font: { google, local } })`. In dev mode, injects CDN links for fast startup; in build mode, downloads fonts at build time, self-hosts them from `/assets/fonts/` with hashed filenames, injects preload + preconnect hints into the HTML, applies `font-display: swap` to prevent FOIT (Flash of Invisible Text), and optionally generates size-adjusted fallback `@font-face` rules to reduce CLS. Self-hosting shares a 60-second download deadline across CSS and all font bodies; failure aborts active requests, warns and falls back to the CDN. Complete downloads are cached. Auto-wired by the zero plugin unless disabled via `zero({ font: false })`. See also: fontImportPlugin, FontConfig, usePreloadFont.',
+    notes: 'Vite plugin that auto-optimizes Google Fonts and local fonts declared in `zero({ font: { google, local } })`. In dev mode, injects CDN links for fast startup; in build mode, downloads fonts at build time, self-hosts them from `<base>assets/fonts/` (the resolved build base) with hashed filenames, injects preload + preconnect hints into the HTML, applies `font-display: swap` to prevent FOIT (Flash of Invisible Text), and optionally generates size-adjusted fallback `@font-face` rules to reduce CLS. Self-hosting shares a 60-second download deadline across CSS and all font bodies; failure aborts active requests, warns and falls back to the CDN. Complete downloads are cached. Auto-wired by the zero plugin unless disabled via `zero({ font: false })`. See also: fontImportPlugin, FontConfig, usePreloadFont.',
     mistakes: `- Declaring fonts in both \`google\` and \`local\` with the same family name — the plugin applies all CSS at once; duplicate families cause cascade conflicts
 - Using \`display: 'block'\` for all fonts — this causes FOIT (Flash of Invisible Text); \`'swap'\` is the default for a reason and avoids invisible text during font load
 - Forgetting to add fallback metrics when using variable-weight fonts — without CLS-reduction fallback overrides, layout shift occurs when the custom font replaces the system fallback
@@ -14067,6 +14311,25 @@ console.log(a()) // 5`,
     mistakes: `- Disagreeing on \`T\` across two callers with the same key — both get the same runtime signal but mismatched compile-time types (author error, no runtime safeguard).
 - Calling \`clearAllSharedSignals()\` in production (default-page-nav handler etc.) — signals are normally session-scoped; clearing wipes intentional app-wide state (theme/locale/...).
 - Re-implementing the registry per-feature instead of reusing this — the registry is the canonical home for module-level shared signals across mount boundaries.`,
+  },
+
+  'zero-content/resolvePageLayout': {
+    signature: 'resolvePageLayout(args: { frontmatter: Record<string, unknown>; registry: ContentLayoutRegistry; defaultLayout: ContentLayout }): { layout: ContentLayout; fellBack: boolean; missingName?: string }',
+    example: `import { resolvePageLayout } from '@pyreon/zero-content'
+import DocsLayout from './layouts/docs'
+import LandingLayout from './layouts/landing'
+
+const { layout: Layout, fellBack, missingName } = resolvePageLayout({
+  frontmatter: page.frontmatter,          // e.g. { title: 'Home', layout: 'landing' }
+  registry: { landing: LandingLayout },
+  defaultLayout: DocsLayout,
+})
+if (fellBack) console.warn(\`[content] unknown layout "\${missingName}"\`)
+
+return <Layout>{page.content}</Layout>`,
+    notes: `Pick the layout for one content page from its \`layout:\` frontmatter field. Pure and runtime-agnostic: call it from the route that renders the page, with a \`registry\` you build (usually from \`import.meta.glob('./layouts/*.tsx', { eager: true })\`) and the route's default layout. No \`layout\` field (or an empty one) returns \`defaultLayout\`; a name missing from the registry also returns \`defaultLayout\`, with \`fellBack: true\` and the requested name in \`missingName\` so the route can warn. The plugin does not call it for you: per-page \`layout:\` only takes effect when the route does.`,
+    mistakes: `- Expecting \`layout:\` frontmatter to switch layouts on its own — nothing calls \`resolvePageLayout\` automatically; the rendering route must
+- Ignoring \`fellBack\` — a typo in \`layout:\` silently renders the default layout unless the route reports \`missingName\``,
   },
 
   'zero-content/Details': {
@@ -15796,18 +16059,19 @@ setMode('dark') // reactive re-style — same element, new classes`,
   },
 
   'testing/renderWithRouter': {
-    signature: `renderWithRouter(ui: VNodeChild | null, options: { routes?: RouteRecord[]; route?: string; mode?: 'hash' | 'history'; router?: Router; wrapper?; container?; baseElement? }) => Promise<RenderResult & { router: Router; navigate(path): Promise<NavigationResult> }> (from '@pyreon/testing/router')`,
+    signature: `renderWithRouter(ui: VNodeChild | null, options: { routes?: RouteRecord[]; route?: string; mode?: 'memory' | 'hash' | 'history'; router?: Router; wrapper?; container?; baseElement? }) => Promise<RenderResult & { router: Router; navigate(path): Promise<NavigationResult> }> (from '@pyreon/testing/router')`,
     example: `const { router, navigate, getByText } = await renderWithRouter(null, {
   routes: [{ path: '/posts/:id', component: Post, loader: fetchPost }],
   route: '/posts/1',
 })
 expectRouter(router).toBeAt('/posts/:id')
 await navigate('/posts/2')`,
-    notes: `ASYNC render harness for \`@pyreon/router\`. Creates a router pinned to \`route\` (default \`'/'\`), then \`await preloadRoute(router, route)\` — the SSR-handler contract: lazy route components resolved into the cache AND the matched chain's loaders run — so the FIRST render shows final content (\`useLoaderData()\` populated, no loading fallbacks). Mounts \`ui\` inside \`<RouterProvider>\` (pass \`null\` for a bare \`<RouterView/>\`); \`unmount()\` destroys the router. \`navigate(path)\` = \`router.push\` — resolves with \`NavigationResult\` AFTER guards + loaders + DOM commit. See also: expectRouter, render.`,
+    notes: `ASYNC render harness for \`@pyreon/router\`. Creates a router pinned to \`route\` (default \`'/'\`) — in \`'memory'\` mode by default, so the router keeps its own entry stack and never reads or writes the page URL (no navigation leaks between tests through \`location\`; pass \`mode: 'hash' | 'history'\` to test code that reads the URL) — then \`await preloadRoute(router, route)\` — the SSR-handler contract: lazy route components resolved into the cache AND the matched chain's loaders run — so the FIRST render shows final content (\`useLoaderData()\` populated, no loading fallbacks). Mounts \`ui\` inside \`<RouterProvider>\` (pass \`null\` for a bare \`<RouterView/>\`); \`unmount()\` destroys the router. \`navigate(path)\` = \`router.push\` — resolves with \`NavigationResult\` AFTER guards + loaders + DOM commit. See also: expectRouter, render.`,
     mistakes: `- Not awaiting \`renderWithRouter\` itself — it is ASYNC (initial lazy components + loaders resolve before mount); an un-awaited call hands you a Promise, not a render result.
 - Not awaiting \`navigate()\` — assertions race the guards/loaders pipeline; the promise resolves only after the DOM committed.
 - Ignoring the \`NavigationResult\` — \`'cancelled'\` (guard/blocker refused) and \`'superseded'\` (a newer navigation won) resolve WITHOUT an error; assert the result when the test depends on the navigation landing.
 - Passing both \`routes\` and \`router\` — \`router\` wins and \`routes\` is ignored; a pre-built router must already carry its route table.
+- Asserting \`window.location\` after \`navigate()\` with the default mode — the default is \`'memory'\`, which never touches the page URL; assert \`router.currentRoute()\` / \`expectRouter\`, or pass \`mode: 'hash'\` or \`'history'\` when the code under test reads the URL.
 - Reusing one router across tests — RouterProvider \`destroy()\`s it on unmount; create per test (the default path does).`,
   },
 
@@ -15965,10 +16229,7 @@ loom scan · . · 5 packages
      ↳ packages/app/package.json (^2.0.0)
      ↳ packages/util/package.json (^3.0.0)
 
-  ! 3 warnings
-  ! peer-mismatch · \`@fix/plugin\` peer-requires \`@fix/util\` at \`^9.0.0\` but the workspace ships
-     1.0.0 — the peer contract and the local reality disagree by a major
-     ↳ packages/plugin/package.json
+  ! 2 warnings
   ! prod-import-of-dev-dep · \`@fix/app\` imports \`dev-only-pkg\` in shipping source but declares it
      only in devDependencies — consumers won't have it installed
      ↳ packages/app/src/index.ts
@@ -15985,7 +16246,7 @@ loom scan · . · 5 packages
      ↳ packages/app/package.json
   ✗ internal-range · \`@fix/plugin\` declares workspace member \`@fix/util\` as \`^9.0.0\` (not
      \`workspace:\`) — a version slip silently installs the REGISTRY copy instead of linking the
-     workspace
+     workspace; as a peer range it also misses the workspace copy (1.0.0) by a major
      ↳ packages/plugin/package.json
   ✗ phantom-dep · \`@fix/app\` imports \`undeclared-pkg\` in shipping source but never declares it —
      resolvable only through hoisting luck
@@ -15995,8 +16256,8 @@ loom scan · . · 5 packages
      ↳ packages/app/package.json (^1.0.0)
      ↳ packages/util/package.json (^2.0.0)
 
-✗ 5 errors, 3 warnings, 8 info · 5 packages · 3 ms`,
-    notes: 'Read the workspace, analyze the dependency fabric, and report. Discovery reads the same declarations an install tool reads; analysis splits edges by semantics (runtime vs dev); eight detectors emit findings with stable codes, honest severities (error gates, warning advises, info knows its own limits), and structured evidence (which files import the phantom, which packages declare which range). Writes `loom-report.json` next to the root manifest and EXITS NON-ZERO on error-severity findings — the CI contract. `--strict` reds on warnings too; `--no-imports` skips the lexical detectors (phantom/dev-dep/unused); `--json` prints the full report to stdout and ONLY that (the write notice moves to stderr), so `loom scan . --json > report.json` is a valid JSON file. See also: loom dev.',
+✗ 5 errors, 2 warnings, 8 info · 5 packages · 3 ms`,
+    notes: 'Read the workspace, analyze the dependency fabric, and report. Discovery reads the same declarations an install tool reads; analysis splits edges by semantics (runtime vs dev); the detectors emit findings under eight codes with stable codes, honest severities (error gates, warning advises, info knows its own limits), and structured evidence (which files import the phantom, which packages declare which range). Writes `loom-report.json` next to the root manifest and EXITS NON-ZERO on error-severity findings — the CI contract. `--strict` reds on warnings too; `--no-imports` skips the lexical detectors (phantom/dev-dep/unused); `--json` prints the full report to stdout and ONLY that (the write notice moves to stderr), so `loom scan . --json > report.json` is a valid JSON file. See also: loom dev.',
     mistakes: `- Treating a dev-edge "cycle" as a bug — loom deliberately excludes devDependencies from cycle detection; monorepos legitimately share test utilities both ways, and a detector that cries wolf is a dead gate
 - Reading \`unused-dep\` as a removal order — it is INFO with lexical evidence only; bins, plugin autoloads, and CSS imports load without an import statement
 - Expecting outdated-vs-latest or duplicate-install findings — loom reads DECLARED truth; lockfile + registry layers are documented future work, not silently half-done
@@ -16088,7 +16349,7 @@ const config = resolveConfig({
 })
 
 const { files } = generate(specText, config)`,
-    notes: `Fills defaults and validates one project's settings, and is where the whole option surface lives: \`plugins\` (which emitters run — built-in names and \`definePlugin\` plugins), \`filters\` / \`patches\` / \`operations\` / \`naming\` / \`format\` (author control over the subset, the spec, per-operation hooks and validation, generated names, and formatting), \`client\` (\`pyreon\` | \`fetch\` | \`axios\` | \`ky\`), \`validator\` (\`pyreon\` | \`zod\`), \`target\` (\`web\` | \`multiplatform\`), \`baseUrl\`, \`strictNative\` and \`responseValidation\` (\`strict\` | \`warn\` | \`off\`, what the web client does with a response that does not match its schema). A plugin selection is EXPANDED to cover what its output imports rather than refused -- asking for \`components\` gets \`queries\`, \`client\` and \`schemas\` too, and the CLI report says what came along. Use \`resolveProjects\` instead when the config may declare \`projects: [...]\`; it always returns a LIST, so a single-project config is a one-element list rather than a special case.`,
+    notes: `Fills defaults and validates one project's settings, and is where the whole option surface lives: \`plugins\` (which emitters run — built-in names and \`definePlugin\` plugins), \`filters\` / \`patches\` / \`operations\` / \`naming\` / \`format\` (author control over the subset, the spec, per-operation hooks and validation, generated names, and formatting), \`client\` (\`pyreon\` | \`fetch\` | \`axios\` | \`ky\`), \`validator\` (\`pyreon\` | \`zod\`), \`target\` (\`web\` | \`multiplatform\`), \`baseUrl\`, \`strictNative\`, \`nativeModels\` (\`kotlinPackage\`, \`swiftAccess\` for the \`swift\` / \`kotlin\` plugins) and \`responseValidation\` (\`strict\` | \`warn\` | \`off\`, what the web client does with a response that does not match its schema; \`off\` emits those endpoints types-only, with no schema). A plugin selection is EXPANDED to cover what its output imports rather than refused -- asking for \`components\` gets \`queries\`, \`client\` and \`schemas\` too, and the CLI report says what came along. Use \`resolveProjects\` instead when the config may declare \`projects: [...]\`; it always returns a LIST, so a single-project config is a one-element list rather than a special case.`,
     mistakes: `- Expecting \`plugins: ['faker']\` to emit ONLY factories. It expands to include \`schemas\`, because the factories exist to produce data the schema accepts and are typed against the model types it exports.
 - Combining \`target: 'multiplatform'\` with a non-Pyreon \`client\`. It is REFUSED, not downgraded: PMTC lowers \`createHttp\` and \`api.endpoint(...)\` by name and cannot see through axios or ky, so native modules over one would lower to nothing -- the exact silent regression that target exists to catch.
 - Importing \`installMocks\`, \`mockRoutes\` or the faker factories from the generated \`index.ts\`. They are NOT there by design -- they live in \`./dev\`, so a page bundle has no import edge that could reach a fixture table or \`@faker-js/faker\`.
@@ -16312,7 +16573,7 @@ atlas verify Button · 1 component · 9 scenarios · static (--no-mount)
     signature: 'atlas dev [dir] [--port=5210]',
     example: `$ atlas dev . --port=5210
 atlas dev: 10 component(s) → http://localhost:5210/`,
-    notes: 'Boot the workbench: real Vite + the real Pyreon compiler over your source, a derived catalog in the sidebar (nested by directory), live controls (bool/string/number/color editors), canvas addons (viewport / background / zoom / measure overlay / pseudo-state force), an A11y panel with on-demand axe-core, autodocs pages, an Actions log, and the Reactivity Lens. Components in files that import `@pyreon/atlas` are treated as workbench HOSTS and excluded from the nav (import-specifier match, never substrings). Every @pyreon package any workspace package declares or links is kept out of Vite’s dependency optimizer and deduped, so a framework package only a COMPONENT package depends on (not the root manifest) keeps ONE runtime instance on a cold node_modules/.cache/atlas-vite too — a raw + optimized pair trips the singleton sentinel and the first preview fails to load. See also: atlas scan.',
+    notes: `Boot the workbench: the workbench is a \`@pyreon/zero\` app shipped in the package (\`app/\`: \`/\` and \`/:component\` file routes under one \`_layout\`, every route \`renderMode = 'spa'\`), served by zero's dev mode with the real Pyreon compiler over your source, so \`/<component>/\` is a real URL in dev exactly as on the built site. Needs \`vite\`, \`@pyreon/vite-plugin\` and \`@pyreon/zero\` (optional peers; \`atlas scan\` needs none). Your components are imported by absolute path, so the project's own \`src/routes\` and \`index.html\` are never served. It gives you a derived catalog in the sidebar (nested by directory), live controls (bool/string/number/color editors), canvas addons (viewport / background / zoom / measure overlay / pseudo-state force), an A11y panel with on-demand axe-core, autodocs pages, an Actions log, and the Reactivity Lens. Components in files that import \`@pyreon/atlas\` are treated as workbench HOSTS and excluded from the nav (import-specifier match, never substrings). Every @pyreon package any workspace package declares or links is kept out of Vite’s dependency optimizer and deduped, so a framework package only a COMPONENT package depends on (not the root manifest) keeps ONE runtime instance on a cold node_modules/.cache/atlas-vite too — a raw + optimized pair trips the singleton sentinel and the first preview fails to load. See also: atlas scan.`,
     mistakes: `- Expecting authored \`play\` functions to run on DERIVED catalogs in the workbench — play crosses no JSON boundary; the ▶ button appears for hand catalogs, and derived play scripts run in \`atlas scan\` / the verify pipeline
 - Styling per-instance frames with inline styles — the workbench styles through the Element \`css\` prop channel (hashed classes); custom viewport widths ship zero inline styles`,
   },
@@ -16322,9 +16583,10 @@ atlas dev: 10 component(s) → http://localhost:5210/`,
     example: `$ atlas build . --out docs/components --title "Acme DS"
 atlas build: 10 component(s) → /repo/docs/components
   title: Acme DS`,
-    notes: 'Compile the workbench into a STATIC, deployable site — the same derived catalog `atlas dev` serves, as plain files for Pages / Netlify / Cloudflare / S3, with no server component. Crucially it BAKES the two node-answered panels: the Docs source block and the Reactivity Lens read files and run the TypeScript compiler API, neither of which can run in a page, so the build precomputes them per component and ships the answers as data — the Lens still reports real per-expression live/static verdicts on a fully static page. An answer that genuinely cannot be computed bakes its REASON, so the panel says what is wrong instead of surfacing a network error about a request that was never going to work. `--out` defaults to `atlas-dist` and a RELATIVE `--out` resolves against the scanned project, not your shell — `atlas build packages/ui --out site` writes `packages/ui/site`, the same base Vite uses for `outDir` and the same place `atlas scan` writes its catalog. Pass an absolute path when you want it elsewhere; the resolved directory is always printed. Emits a DIRECTORY PER COMPONENT, so `/button/` is a real page on a plain file server — pasteable, bookmarkable, and readable back by the workbench from its own path (the component leaves the query string, so the two can never disagree). Real URLs, not prerendered pages: the body is empty until JS runs. Skipped for a relative `--base`, whose assets would resolve against the wrong directory. `--base` is for a subdirectory deploy (`--base /my-repo/` for a GitHub Pages project site); `--title` wins over `atlas.config.ts`’s `title`. Fails loudly when discovery finds nothing rather than deploying an empty site. See also: atlas dev, atlas scan.',
+    notes: `Compile the workbench into a STATIC, deployable site — the same derived catalog \`atlas dev\` serves, as plain files for Pages / Netlify / Cloudflare / S3, with no server component. Crucially it BAKES the two node-answered panels: the Docs source block and the Reactivity Lens read files and run the TypeScript compiler API, neither of which can run in a page, so the build precomputes them per component and ships the answers as data — the Lens still reports real per-expression live/static verdicts on a fully static page. An answer that genuinely cannot be computed bakes its REASON, so the panel says what is wrong instead of surfacing a network error about a request that was never going to work. \`--out\` defaults to \`atlas-dist\` and a RELATIVE \`--out\` resolves against the scanned project, not your shell — \`atlas build packages/ui --out site\` writes \`packages/ui/site\`, the same base Vite uses for \`outDir\` and the same place \`atlas scan\` writes its catalog. Pass an absolute path when you want it elsewhere; the resolved directory is always printed. It is the SAME zero app \`atlas dev\` serves, built by zero's SSG pass with \`ssg.paths\` naming \`/\` plus one path per component: every route is \`spa\`, so each page is the client shell written at its own path (plus a \`404.html\` shell). That makes \`/button/\` a real page on a plain file server — pasteable, bookmarkable, and readable back by the workbench from its own path (the component leaves the query string, so the two can never disagree). Real URLs, not prerendered pages: the body is empty until JS runs. \`--base\` must be absolute; a relative one is refused before any work. \`--base\` is for a subdirectory deploy (\`--base /my-repo/\` for a GitHub Pages project site); \`--title\` wins over \`atlas.config.ts\`’s \`title\`. Fails loudly when discovery finds nothing rather than deploying an empty site. See also: atlas dev, atlas scan.`,
     mistakes: `- Assuming a plain \`vite build\` of the workbench is equivalent — it produces a site that LOOKS complete while the Docs source block and the Reactivity Lens are permanently dark, because nothing baked their node-only answers
 - Deploying to a subdirectory without \`--base\` — assets are requested from the domain root and every one 404s, leaving a blank page with no error on the page itself
+- Passing a RELATIVE \`--base\` (\`./\`) — refused before any work: each component page lives in its own directory, so relative asset URLs and the workbench router would resolve against the wrong path; pass \`/\` or \`/my-repo/\`
 - Expecting \`pages.<name>.title\` to rename the component — it is a DISPLAY label only; the usage snippet, the source/Lens lookup and an agent’s import all use the real \`name\`, which is exactly why the two are separate fields
 - Expecting \`pages.<name>.order\` to sort across groups — it pins a component within its OWN group; a cross-group sort would scramble the tree from a single config line
 - Expecting \`--dir\` to apply when \`atlas.config.ts\` declares \`projects\` — the declared roots win, because a monorepo that listed its packages meant it and silently scanning \`src\` instead would emit an empty site`,

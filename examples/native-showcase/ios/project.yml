@@ -36,6 +36,12 @@ targets:
       - package: PyreonRuntime
       - package: PyreonRouter
 
+    # The app's ONE version source (../version.xcconfig, shared with the Android
+    # build): MARKETING_VERSION / CURRENT_PROJECT_VERSION become the two
+    # Info.plist version keys below.
+    configFiles:
+      Debug: ../version.xcconfig
+      Release: ../version.xcconfig
     info:
       path: Info.plist
       properties:
@@ -46,8 +52,8 @@ targets:
         CFBundleInfoDictionaryVersion: '6.0'
         CFBundleName: $(PRODUCT_NAME)
         CFBundlePackageType: APPL
-        CFBundleShortVersionString: 0.0.1
-        CFBundleVersion: '1'
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

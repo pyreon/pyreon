@@ -40,6 +40,15 @@ const PLUGIN_NAME = '@pyreon/hooks'
 const ERROR_OBJECT: TypeIR = { kind: 'typeRef', name: 'Error', args: [] }
 const nullable = (t: TypeIR): TypeIR => ({ kind: 'union', branches: [t, { kind: 'null' }] })
 
+/** The runtimes' `PyreonRecord`: an id and a string-to-string field bag. */
+const DB_RECORD: TypeIR = {
+  kind: 'object',
+  fields: [
+    { name: 'id', type: { kind: 'string' } },
+    { name: 'fields', type: { kind: 'map', key: { kind: 'string' }, value: { kind: 'string' } } },
+  ],
+}
+
 const WEBSOCKET_FIELDS: ReadonlySet<string> = new Set(['lastMessage', 'messages', 'isConnected', 'error'])
 const MAP_FIELDS: ReadonlySet<string> = new Set(['camera', 'markers', 'selectedMarkerId'])
 const AUTH_FIELDS: ReadonlySet<string> = new Set(['status', 'user', 'error'])
@@ -115,8 +124,13 @@ export const databaseDecl: DeclEmitter = {
   kotlin: (d, ctx) => kotlinCtxDecl(d, ctx, 'PyreonDatabase'),
   // `db.get(collection, id)` returns an optional RECORD on both runtimes, which makes the most common database shape — read a row,
   // branch on whether it exists — fail on both targets without this ("optional type cannot be used as a boolean"). The branch is
-  // `unknown`, not a record type: the condition lowering only needs the type to be OPTIONAL.
-  typing: { methodReturn: (_d, method) => (method === 'get' ? nullable({ kind: 'unknown' }) : undefined) },
+  // A RECORD type — `{ id, fields: Record<string, string> }`, the runtimes' `PyreonRecord` — so a field read through the record
+  // (`rec.fields.title`) is typed: it lowers to a dictionary / map subscript. Typed `unknown`, it was emitted verbatim as
+  // `.fields.title`, which neither runtime has, and failed both builds with no warning.
+  typing: {
+    methodReturn: (_d, method) =>
+      method === 'get' ? nullable(DB_RECORD) : method === 'all' || method === 'find' ? { kind: 'array', element: DB_RECORD } : undefined,
+  },
 }
 
 export const secureStorageDecl: DeclEmitter = {
@@ -304,7 +318,73 @@ const stateFieldsReceiver = (fields: ReadonlySet<string>, labels?: Labels): Rece
   },
 })
 
-export const mapReceiver = stateFieldsReceiver(MAP_FIELDS, MAP_LABELS)
+/**
+ * `map.setCamera({ … })`, `map.addMarker({ … })`, `map.setMarkers([{ … }])` and `map.moveTo(lat, lng, zoom)`. The object
+ * literals used to go down the generic path, which synthesizes an anonymous struct — never the runtime's nominal
+ * `PyreonMapCamera` / `PyreonMapMarker`, so the call compiled on neither target, with no warning. They are built here,
+ * field by field; every coordinate and zoom is a `Double` on both runtimes, so a whole-number literal (`zoom: 13`) is
+ * spelled as one (Kotlin rejects a `Long` there). A field the runtime type does not have is named, and the call declines.
+ */
+const MAP_SHAPES: Readonly<Record<string, { type: string; fields: Readonly<Record<string, 'double' | 'string' | 'optional-string'>> }>> = {
+  camera: { type: 'PyreonMapCamera', fields: { latitude: 'double', longitude: 'double', zoom: 'double' } },
+  marker: { type: 'PyreonMapMarker', fields: { id: 'string', latitude: 'double', longitude: 'double', title: 'optional-string' } },
+}
+
+const DOUBLE: TypeIR = { kind: 'number', float: true }
+
+/** A coordinate or zoom as a `Double` on both targets: a whole-number literal gets its `.0` (Kotlin rejects a `Long`). */
+const asDouble = (e: ExprIR, ctx: SwiftEmitContext | KotlinEmitContext): string =>
+  e.kind === 'literal' && typeof e.value === 'number' && Number.isInteger(e.value) ? `${e.value}.0` : ctx.exprAs(DOUBLE, e)
+
+function mapValue(shape: 'camera' | 'marker', lit: ExprIR, ctx: SwiftEmitContext | KotlinEmitContext, swift: boolean): string | undefined {
+  if (lit.kind !== 'object') return undefined
+  const { type, fields } = MAP_SHAPES[shape]!
+  const unknown = lit.fields.filter((f) => !(f.name in fields))
+  if (unknown.length > 0) {
+    ctx.warn(`${type} has no field ${unknown.map((f) => `\`${f.name}\``).join(', ')}; the map call is left as written and will not compile.`)
+
+    return undefined
+  }
+  const args = Object.entries(fields).flatMap(([name, kind]) => {
+    const f = lit.fields.find((x) => x.name === name)
+    if (f === undefined) return kind === 'optional-string' ? [] : [`${name}${swift ? ':' : ' ='} ${kind === 'double' ? '0.0' : '""'}`]
+    const value = kind === 'double' ? asDouble(f.value, ctx) : ctx.expr(f.value)
+
+    return [`${name}${swift ? ':' : ' ='} ${value}`]
+  })
+
+  return `${type}(${args.join(', ')})`
+}
+
+function mapCall(site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitContext, swift: boolean): string | undefined {
+  if (site.kind !== 'call') return undefined
+  const method = methodOf(site)
+  const args = site.expr.args
+  const name = ctx.ident(site.receiver.name)
+  if ((method === 'setCamera' || method === 'addMarker') && args.length === 1) {
+    const value = mapValue(method === 'setCamera' ? 'camera' : 'marker', args[0]!, ctx, swift)
+
+    return value === undefined ? undefined : `${name}.${method}(${value})`
+  }
+  if (method === 'setMarkers' && args.length === 1 && args[0]!.kind === 'array') {
+    const items = (args[0] as Extract<ExprIR, { kind: 'array' }>).elements.map((el) => mapValue('marker', el, ctx, swift))
+    if (items.some((i) => i === undefined)) return undefined
+
+    return swift ? `${name}.setMarkers([${items.join(', ')}])` : `${name}.setMarkers(listOf(${items.join(', ')}))`
+  }
+  if (method === 'moveTo' && !swift && args.length >= 2 && args.length <= 3) {
+    return `${name}.moveTo(${args.map((a) => asDouble(a, ctx)).join(', ')})`
+  }
+
+  return undefined
+}
+
+const mapFields = stateFieldsReceiver(MAP_FIELDS, MAP_LABELS)
+
+export const mapReceiver: ReceiverLowering = {
+  swift: { expr: (site, ctx) => mapCall(site, ctx, true) ?? mapFields.swift?.expr?.(site, ctx) },
+  kotlin: { expr: (site, ctx) => mapCall(site, ctx, false) ?? mapFields.kotlin?.expr?.(site, ctx) },
+}
 export const authReceiver = stateFieldsReceiver(AUTH_FIELDS)
 
 // ---------------------------------------------------------------------------------------------------------------------

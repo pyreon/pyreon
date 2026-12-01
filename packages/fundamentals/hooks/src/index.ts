@@ -46,6 +46,7 @@ export { useGeolocation } from './useGeolocation'
 // State only: camera + markers + selection, exactly as the native container
 // holds them. Rendering stays the app's choice on every target.
 export { useMap } from './useMap'
+export { MapView, type MapViewProps } from './MapView'
 export type {
   PyreonMapCamera,
   PyreonMapMarker,
@@ -72,6 +73,9 @@ export { usePush } from './usePush'
 export type { PyreonPushHandlers, PyreonPushNotification, UsePushResult } from './usePush'
 export { usePayments } from './usePayments'
 export type { PyreonPaymentActions, PyreonProduct, UsePaymentsResult } from './usePayments'
+// useBackgroundTasks — named deferred work: WorkManager on Android, in-process on iOS and the web (BG-1).
+export { MIN_PERIODIC_MINUTES, useBackgroundTasks } from './useBackgroundTasks'
+export type { UseBackgroundTasksResult } from './useBackgroundTasks'
 // useSecureStorage — the web half of the imperative secret store
 // (Keychain on iOS, AndroidKeyStore AES-GCM on Android; module-scoped
 // in-memory on web, which has no OS secret store — persisting secrets to

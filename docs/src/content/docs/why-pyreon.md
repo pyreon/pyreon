@@ -25,39 +25,40 @@ No VDOM, no reconciliation, no `useMemo` to stop re-renders you didn't want. The
 
 ## Is it fast? Honestly.
 
-**This section summarises the benchmark run of 2026-11-05** (`main` at `779a82f01`, Apple M3 Max, close cells measured twice). The complete, authoritative record is [`BENCHMARKS.md`](https://github.com/pyreon/pyreon/blob/main/BENCHMARKS.md) at the repo root; the [benchmarks page](/docs/benchmarks) summarises it with every number and caveat.
+**This section summarises the benchmark record as re-measured on 2026-11-26** (row board, core scenarios and keyed list re-measured on `28d24b6ed` with fixtures where every framework builds the same DOM, two runs each, Apple M3 Max, Chromium 159; author-written suites, one machine, Chromium only). The complete, authoritative record is [`BENCHMARKS.md`](https://github.com/pyreon/pyreon/blob/main/BENCHMARKS.md) at the repo root; the [benchmarks page](/docs/benchmarks) summarises it with every number and caveat.
 
 On the krausest-style synthetic row-list suite (real Chromium via Playwright, production builds, 10 frameworks) Pyreon is **not alone at the front**. Read the numbers, not a headline. Wall-clock, lower is better, first of two runs:
 
-| Operation | **Pyreon** | Vue 3.6 Vapor (RC) | Octane 0.16 | Vue 3 | Solid | Svelte 5 | React 19 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Create 1,000 rows | 7.26 | 🤝 7.35 | 7.47 | 🤝 7.33 | 7.88 | 8.07 | 9.04 |
-| Create 10,000 rows | 72.64 | 74.83 | 74.31 | 🤝 73.99 | 78.75 | 87.51 | 192.01 |
-| Partial update (every 10th) | 705µs | 🤝 710µs | 🤝 735µs | 1.04 | 1.27 | 810µs | 885µs |
-| Swap rows | 805µs | 🤝 755µs | 🤝 765µs | 1.06 | 🤝 955µs | 1.50 | 6.06 |
-| Remove row | 5.70 | 🤝 5.76 | 🤝 5.74 | 5.89 | 🤝 5.76 | 6.35 | 🤝 5.78 |
-| Clear rows | **130µs** | 145µs | 150µs | 255µs | 460µs | 335µs | 920µs |
-| Append 1k→10k rows | 13.06 | 62.20 | 🤝 13.25 | 62.83 | 13.71 | 19.25 | 15.22 |
+| Operation | **Pyreon** | Vue 3.6 Vapor (RC) | Octane 0.19 | Vue 3 | Solid 1.9 | Solid 2.0 | Svelte 5 | React 19 | Published verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Create 1,000 rows | 7.40 | 7.50 | 7.46 | 7.42 | 8.09 | 8.07 | 8.23 | 9.44 | tie |
+| Create 10,000 rows | 74.33 | 76.31 | 76.41 | 75.94 | 80.45 | 82.08 | 89.92 | 198.63 | split, not claimed |
+| Partial update (every 10th) | 505µs | 535µs | 540µs | 840µs | 1.08 | 1.05 | 625µs | 750µs | tie (held back) |
+| Swap rows | 480µs | 490µs | 500µs | 730µs | 625µs | 510µs | 1.18 | 5.89 | split (held back) |
+| Remove row | 5.78 | 5.78 | 5.76 | 6.01 | 5.84 | 5.81 | 6.50 | 6.08 | tie |
+| Clear rows | 95µs | 115µs | 115µs | 190µs | 440µs | 255µs | 300µs | 610µs | split (held back) |
+| Append 1k→10k rows | 13.11 | 63.19 | 13.47 | 64.14 | 14.10 | 14.09 | 19.47 | 15.51 | tie (held back) |
 
-(ms unless noted. `🤝` = statistical tie with Pyreon in that run, cluster-bootstrap CI95 overlaps. Bold = Pyreon outright in both runs.)
+(ms unless noted. The verdict compares Pyreon with the fastest rival across both runs; no row is a published Pyreon win.) In this session every framework, hand-written Vanilla included, ran partial update, swap and clear much faster than the day before, for a reason not yet found. Pyreon's intervals cleared every rival's on partial update, clear rows and append in both runs, but because the session's baseline moved, those rows keep the previous session's verdict until a second session agrees.
 
 The honest read:
 
-- **Pyreon wins one op in both runs** — clear rows (1.11–1.12×). Create 10,000 and append win one run by 2% and tie the other. It **ties** the Vue 3.6 Vapor release candidate, Octane and Vue 3 on create 1,000, replace, partial update, swap and remove.
-- **The margins are small and the harness overstated its own precision**: its confidence intervals treated samples from the same page load as independent. These verdicts are recomputed with a bootstrap that resamples whole page loads; on the narrow intervals swap had read as a 1.07× loss and create 10,000 and append as wins.
-- **`select row` is resolved by a batch instrument.** Pyreon is flat at about 0.43µs against Octane's 0.83µs at every list size (1.86–2.04×), while Solid's select is O(n).
+- **Pyreon wins one row-board result outright: the batch-timed select row** (1.78–1.85× over Octane, both runs). It **ties** the Vue 3.6 Vapor release candidate, Octane and Vue 3 on create 1,000, replace, partial update, remove and append. Clear rows, swap and create 10,000 split between runs, so none is claimed. The batch-timed clear cycle lost 1.02× to Octane in both runs of one session and tied in the other two; it is not claimed either way.
+- **Against Solid 1.9 and Solid 2.0** Pyreon is faster on create, replace, partial update, clear, create 10,000 and append in both runs.
+- **The margins are small.** Every interval here resamples whole page loads, because samples from one page load are not independent.
 - **Most of these ops are layout-bound.** Create, replace, remove and append are dominated by browser layout that every framework pays identically.
-- **Memory:** retained heap after the suite ties Pyreon (3.08MB) with Preact (3.09MB) as the lightest framework.
+- **Memory:** after the suite Pyreon (3.16MB) and Preact (3.15MB) are level, 0.01MB apart with no confidence interval, so neither is called the lightest.
 
 ### Where Pyreon does *not* win
 
-- **Deep component-tree mount is the clearest loss.** Mounting 2,047 components, Pyreon is **1.15–1.18× slower than Solid** (3.59ms vs 3.06ms); React ties Pyreon.
+- **Memory per component.** A mounted 2,047-component tree retains 356KB in Pyreon against 207KB in Solid 1.9 (1.72×); it is below Solid 2.0's 410KB. Mounting that tree ties Solid 1.9 in both runs (not a win) and is faster than Solid 2.0 and React in both.
+- **A keyed list with conditional cells** (the `maplist` scenario): create and replace lose in both runs, with `<For>` (1.02–1.04×) and with a plain `.map()` of JSX rows (1.03–1.08×). Clearing 1,000 rows is a win with either (1.09–1.19× over Vue 3).
 - **dbmon-style updates**, where every cell changes every tick, are a three-way tie with Octane and Svelte.
 - **Signal creation** is about 5× slower than Preact Signals, and Preact also leads deep unobserved computed chains. Pyreon wins the computed diamond, effect propagation and batching on both V8 and JavaScriptCore.
-- **Bundle size**: the same keyed-table app is 17.2KB gzipped in Pyreon against Solid's 7.5KB and Preact's 10.1KB.
-- **This is synthetic, and author-judged.** Real-app shapes are measured too — TodoMVC against `react-dom@19`, a 12-field form against six form libraries, compiled SSR against Vue, Svelte and React, where Pyreon leads — but Pyreon's authors wrote and judge every one of these benches, and no independent third-party run exists yet. Until one does, any performance claim stops at this evidence and does not extrapolate to your app.
+- **Bundle size**: the same keyed-table app is 18.5KB gzipped in Pyreon against Solid's 7.7KB and Preact's 10.1KB.
+- **This is synthetic, and author-judged.** Real-app shapes are measured too — TodoMVC against `react-dom@19`, a 12-field form against six form libraries, compiled SSR against Vue, Svelte and React, where Pyreon leads — but Pyreon's authors wrote and judge every one of these benches, on one machine in one browser engine, and no independent third-party run exists yet. Until one does, any performance claim stops at this evidence and does not extrapolate to your app.
 
-So: a tie at the front of the row-list suite with one outright win (clear rows), tied for lightest on memory, and behind on deep-tree mount, signal creation and bundle size.
+So: a tie at the front of the row-list suite with one outright win (batch-timed select) and one batch-timed loss (clear cycle), level with Preact on the row-list heap and behind Solid 1.9 on memory per component, and behind on signal creation and bundle size.
 
 ## Full-stack, not just a renderer
 
@@ -77,7 +78,7 @@ Pyreon ships `llms.txt`, `llms-full.txt`, and a real [MCP server](/docs/mcp) (`g
 ## When *not* to choose Pyreon
 
 - **You need a large, battle-tested ecosystem today.** React/Vue/Svelte/Solid have years of components, hiring pools, and corporate backing. Pyreon's ecosystem is young. Its compat layers (`@pyreon/react-compat` et al.) let you bring some existing code, but they're a migration aid, not a replacement for an ecosystem.
-- **Memory is your tightest constraint** (very large client-held lists). Virtualize, or measure first. Pyreon ties Preact for the lightest retained heap on the row-list suite — tied, not ahead — and, like Solid, it allocates a per-row signal that plain-object frameworks do not.
+- **Memory is your tightest constraint** (very large client-held lists or very large component trees). Virtualize, or measure first. Preact retains less heap than Pyreon on the row-list suite, a mounted component tree costs Pyreon more memory than Solid, and, like Solid, Pyreon allocates a per-row signal that plain-object frameworks do not.
 - **You need the proof before the promise.** Every benchmark here, including the real-app shapes, is written and judged by Pyreon's authors, and an independent upstream submission doesn't exist yet. If "trust, but verify" means you need third-party verification, it isn't here yet — and we'd rather tell you that than pretend.
 
 ## How it compares, in one table

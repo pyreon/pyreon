@@ -1,10 +1,12 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, isServer } from '@pyreon/core'
-import type { ResolvedRoute, RouteRecord } from '@pyreon/router'
-import { hydrateLoaderData, RouterProvider, stringifyQuery } from '@pyreon/router'
+import type { RouteRecord } from '@pyreon/router'
+import { hydrateLoaderData, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
+import { islandsOnlyNavigation } from './islands-navigation'
+import { isObjectLiteral } from './object-literal'
 
 export type { IslandRootLoader, IslandsOnlyOptions, IslandsRegistry } from './client-marker'
 
@@ -39,33 +41,13 @@ declare const __ZERO_ISLANDS_ONLY__: boolean | undefined
 
 // ─── Client entry factory ───────────────────────────────────────────────────
 
-/**
- * The navigation guard that sends a client-side navigation TO an islands-only
- * route (`meta.hydrate === 'islands'`) to the server as a full page load.
- * Exported for its unit test; `assign` is the browser's `location.assign`.
- * @internal
- */
-export function islandsOnlyNavigation(
-  base: string,
-  assign: (href: string) => void = (href) => globalThis.location.assign(href),
-): (to: ResolvedRoute, from: ResolvedRoute) => boolean | undefined {
-  return (to, from) => {
-    if ((to.meta as { hydrate?: unknown }).hydrate !== 'islands') return undefined
-    // The route the app is already on (a cold start re-running loaders for
-    // the current URL) is rendered here, never reloaded: reloading it would
-    // loop when a static host served this app's shell at that URL.
-    if (to.path === from.path) return undefined
-    assign(`${base}${to.path}${stringifyQuery(to.query as Record<string, string>)}${to.hash ? `#${to.hash}` : ''}`)
-
-    return false
-  }
-}
-
 export interface StartClientOptions extends IslandsOnlyOptions {
   /** Route definitions. */
   routes: RouteRecord[]
   /** Root layout component. */
   layout?: ComponentFn
+  /** Trailing-slash policy for the client router (see `CreateAppOptions.trailingSlash`). */
+  trailingSlash?: 'strip' | 'add' | 'ignore'
 }
 
 /**
@@ -112,14 +94,14 @@ function guardIslandsOnlyRoutes(router: { beforeEach: (g: ReturnType<typeof isla
  * - **SPA cold start (no SSR content)**: no `__PYREON_LOADER_DATA__` was
  *   embedded, so we call `router.replace(currentPath)` after mount to
  *   trigger the loader pipeline for the initial route. The first render
- *   shows whatever the component displays for `useLoaderData() === undefined`
- *   (typically a loading state or fallback); once loaders resolve, the
- *   reactive `useLoaderData` re-renders with the data. This matches
+ *   shows whatever the component displays while its `useLoaderData()`
+ *   accessor reads `undefined` (typically a loading state or fallback); once
+ *   loaders resolve, the accessor's readers update with the data. This matches
  *   standard SPA loading behavior.
  *
  * Without this wiring, direct URL navigation to a loader-backed route
  * (e.g. `/posts/3`) showed the "Post not found" fallback indefinitely
- * because `useLoaderData()` returned `undefined` forever. The router
+ * because the loader data stayed `undefined` forever. The router
  * only ran loaders on in-app navigation (push/replace), not on initial
  * mount.
  *
@@ -163,6 +145,7 @@ export function startClient(options: StartClientOptions) {
     routerMode: 'history',
     ...(options.layout ? { layout: options.layout } : {}),
     ...(base ? { base } : {}),
+    trailingSlash: options.trailingSlash,
   })
 
   // A client-side navigation to an islands-only route becomes a full page
@@ -174,32 +157,31 @@ export function startClient(options: StartClientOptions) {
   // If the server embedded loader data, hydrate it BEFORE mounting so the
   // initial render sees the same data the SSR pass produced. This avoids
   // hydration mismatches and eliminates the flash-of-fallback.
+  // Only an object literal is server data: on a page whose inline script was not
+  // written, markup with `id="__PYREON_LOADER_DATA__"` makes the global an
+  // element (named access on Window). Taking that for server data skipped the
+  // initial loaders, and the page rendered without its data.
   const ssrLoaderData = (window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__
-  const hasSSRLoaderData =
-    !isStaticFallback && ssrLoaderData !== undefined && typeof ssrLoaderData === 'object' && ssrLoaderData !== null
+  const hasSSRLoaderData = !isStaticFallback && isObjectLiteral(ssrLoaderData)
   if (hasSSRLoaderData) {
     // `router` is the public Router<> type; hydrateLoaderData uses the
     // internal RouterInstance shape. The cast is safe because they're
     // the same object at runtime — just narrower/wider type views.
-    hydrateLoaderData(router as never, ssrLoaderData as Record<string, unknown>)
+    hydrateLoaderData(router as never, ssrLoaderData)
   }
 
   // ── Store-state hydration (SSR path) ───────────────────────────────────────
   // Seed @pyreon/store stores from the server snapshot BEFORE mounting so the
   // initial render (and any island sharing a store) reads server values, not
   // defaults. Decoupled bridge — `__PYREON_HYDRATE_STORES__` is set by
-  // @pyreon/store on import; undefined (one null check) when the app uses no
-  // stores. This is what makes cross-island shared state hydrate ONCE.
-  const hydrateStores = (
-    globalThis as {
-      __PYREON_HYDRATE_STORES__?: (d: Record<string, Record<string, unknown>>) => void
-    }
-  ).__PYREON_HYDRATE_STORES__
-  if (hydrateStores) {
+  // @pyreon/store on import; undefined when the app uses no stores. This is
+  // what makes cross-island shared state hydrate ONCE. `typeof` and a plain
+  // record, not truthiness: without @pyreon/store, markup with that `id` makes
+  // the bridge an element, and the same goes for the state.
+  const hydrateStores = (globalThis as { __PYREON_HYDRATE_STORES__?: unknown }).__PYREON_HYDRATE_STORES__
+  if (typeof hydrateStores === 'function') {
     const ssrStoreState = (window as unknown as Record<string, unknown>).__PYREON_STORE_STATE__
-    if (ssrStoreState && typeof ssrStoreState === 'object') {
-      hydrateStores(ssrStoreState as Record<string, Record<string, unknown>>)
-    }
+    if (isObjectLiteral(ssrStoreState)) hydrateStores(ssrStoreState)
   }
 
   // PR-S1: App is router-AGNOSTIC; supply the RouterProvider at this call

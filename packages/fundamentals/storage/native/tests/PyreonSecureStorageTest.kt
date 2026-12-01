@@ -85,7 +85,47 @@ fun testSecureFacadeRoutesThroughBackend() {
     check(removes == 1) { "remove routed once" }
 }
 
+/** Preferences that keep entries in a map — the stub Context's own throw. */
+private class MapPrefs : android.content.SharedPreferences {
+    val map = HashMap<String, String>()
+    override fun getString(key: String, defValue: String?): String? = map[key] ?: defValue
+    override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+        override fun putString(key: String, value: String?): android.content.SharedPreferences.Editor {
+            if (value == null) map.remove(key) else map[key] = value
+            return this
+        }
+        override fun remove(key: String): android.content.SharedPreferences.Editor { map.remove(key); return this }
+        override fun apply() {}
+    }
+}
+
+/**
+ * `location` names what two Keystore backends actually share: every alias writes the one
+ * preferences file, so backends with different aliases report the SAME location (one removing an
+ * entry removes the other's), and the file they open is the one the location names.
+ */
+fun testKeystoreLocationIsTheSharedFile() {
+    val opened = ArrayList<String>()
+    val prefs = MapPrefs()
+    val ctx = object : android.content.Context() {
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+            opened.add(name)
+            return prefs
+        }
+    }
+    val app = KeystoreSecureBackend(ctx)
+    val auth = KeystoreSecureBackend(ctx, keyAlias = "pyreon.auth")
+    check(opened == listOf(KeystoreSecureBackend.PREFS_FILE, KeystoreSecureBackend.PREFS_FILE)) { "every alias opens the one file: $opened" }
+    check(app.location == auth.location) { "two aliases over one file report one location: ${app.location} / ${auth.location}" }
+    check(app.location == "android-keystore:${KeystoreSecureBackend.PREFS_FILE}") { "the location names the file: ${app.location}" }
+    // What the shared location stands for: a removal through one backend removes the other's entry.
+    prefs.map["k"] = "iv:ct"
+    auth.remove("k")
+    check(prefs.map["k"] == null) { "one alias removed the entry the other wrote" }
+}
+
 fun main() {
+    testKeystoreLocationIsTheSharedFile()
     testSecureWriteReadRoundTrip()
     testSecureOverwrite()
     testSecureRemove()

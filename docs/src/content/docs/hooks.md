@@ -732,6 +732,16 @@ useFocusTrap(() => modalRef(), {
 useFocusTrap(() => modalRef(), () => isOpen())
 ```
 
+Initial focus is placed one microtask after activation, so content the same write reveals (`hidden={!open()}`, a `<Show>`) is focusable by then. With focus already inside the container, `initialFocus: true` never moves it. A named target (selector, element, getter) moves it only on the first activation, or when the activation ran inside a user event (click, key) at the focused element — so a menu button that sits inside the trapped header, focused by its own click, still sends focus to the menu on every open, while a trap that re-arms after `saving()` clears leaves the field the user is typing in alone. It never moves focus that is already inside the target:
+
+```ts
+// The toggle lives inside `headerEl`; the sheet renders on the same click.
+useFocusTrap(() => headerEl, {
+  active: () => sheetOpen(),
+  initialFocus: () => headerEl?.querySelector<HTMLElement>('#sheet a') ?? null,
+})
+```
+
 ### Accessible Modal Example
 
 ```tsx
@@ -2311,6 +2321,38 @@ const payments = usePayments()
 </Show>
 ```
 
+`connectStore(productIds)` connects the platform store with no app code. On iOS it is StoreKit 2: products load in the order you pass them, `purchase(id)` runs `Product.purchase()` and finishes the verified transaction, ownership comes from the store's current entitlements (at connect and on `restore()`), and transaction updates are listened to while the container lives. Android has no Google Play Billing edge yet, because testing Billing needs a Play Console account: there `connectStore` sets `error` and the compiler warns. The web has no platform store, so `connectStore` sets `error` and warns once in development; use `connect(actions)` with your payment provider on those targets.
+
+```tsx
+const pay = usePayments()
+<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
+<Button onPress={() => pay.purchase('pro')}>Buy Pro</Button>
+<Text>{pay.owns('pro') ? 'Pro unlocked' : 'Free plan'}</Text>
+```
+
+#### `useBackgroundTasks`
+
+Named deferred work, run by each platform's own mechanism. `schedule(name, run)` runs `run` once as soon as the platform allows; `schedulePeriodic(name, everyMinutes, run)` repeats it (at least every 15 minutes, WorkManager's floor, on every target); `cancel(name)` unschedules. `isScheduled(name)` is reactive, and `runs` / `lastRun` count completed runs in this session. Scheduling a name again replaces the earlier task.
+
+| Target | Runs a task with | Runs outside the foreground |
+| --- | --- | --- |
+| Android | WorkManager (unique work per name) | Yes; a run with no mounted screen to own it is retried |
+| iOS | The main queue and a run-loop timer, while the screen is shown | No: BGTaskScheduler is not used, and the compiler warns by name |
+| Web | `requestIdleCallback` (or a 0 ms timer) and `setInterval`, while the page is open | No: a one-time development warning says so |
+
+```ts
+function useBackgroundTasks(): UseBackgroundTasksResult
+```
+
+```tsx
+const bg = useBackgroundTasks()
+const synced = signal(0)
+<Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
+<Text>Runs: {bg.runs}</Text>
+```
+
+The handler is synchronous: the run counts as done when it returns. Start async work from it and keep the result in a signal.
+
 #### `useAppState`
 
 Reactive foreground/background phase (`'active' | 'inactive' | 'background'`) — use it to pause work (polling, animation, media) while the app isn't visible.
@@ -2427,7 +2469,8 @@ A native release stack is unreadable by design (R8 renames classes; an iOS relea
 | `useMap` | `(options?) => UseMapResult` | Shared map-view state (camera/markers/selection) |
 | `useWebSocket` | `(url, options?) => UseWebSocketResult` | Reactive WebSocket client (isConnected/messages/error) |
 | `usePush` | `() => UsePushResult` | Push-notification registration + inbox |
-| `usePayments` | `() => UsePaymentsResult` | In-app purchase state (products/owned/purchasing) |
+| `usePayments` | `() => UsePaymentsResult` | In-app purchase state (products/owned/purchasing); `connectStore` is StoreKit 2 on iOS |
+| `useBackgroundTasks` | `() => UseBackgroundTasksResult` | Named deferred work: WorkManager on Android, in-process on iOS and the web |
 | `useAppState` | `() => () => AppStatePhase` | Reactive foreground/background app phase |
 | `useCrashReporter` | `() => UseCrashReporterResult` | Crash record across restarts + breadcrumbs |
 

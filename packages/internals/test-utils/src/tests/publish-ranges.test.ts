@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { publishedRange, type DepField } from '../../../../../scripts/publish-ranges'
 import type { PreState } from '../../../../../scripts/release-channel'
-import { isReleaseInFlightInstallFailure } from '../../../../../scripts/scaffold-smoke'
+import { publishedManifest } from '../../../../../scripts/emulate-published-install'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..')
 const RC: PreState = { mode: 'pre', tag: 'rc' }
@@ -133,10 +133,35 @@ describe('publishedRange', () => {
   })
 })
 
-describe('scaffold-smoke recognises an in-flight release on an exact lockstep edge', () => {
-  it('matches the exact-version form bun prints for a transitive pin', () => {
-    const line = 'error: No version matching "1.0.0" found for specifier "@pyreon/core" (but package exists)'
-    expect(isReleaseInFlightInstallFailure(line, '1.0.0')).toBe(true)
-    expect(isReleaseInFlightInstallFailure(line, '0.9.0')).toBe(false)
+describe('the publish emulation resolves ranges with the function publish.ts uses', () => {
+  // Scaffold Smoke packs workspace packages "as published" (emulate-published-install).
+  // It once re-implemented the range rewrite, which would have kept carets in a
+  // release candidate while the real publish pinned exact.
+  const manifest = {
+    name: '@pyreon/a',
+    dependencies: { '@pyreon/b': 'workspace:^', '@pyreon/outside': 'workspace:^' },
+    devDependencies: { '@pyreon/b': 'workspace:^' },
+  }
+  const fixedGroup = new Set(['@pyreon/a', '@pyreon/b'])
+  const deps = (version: string, pre: PreState | null) => {
+    const versions = new Map([
+      ['@pyreon/b', version],
+      ['@pyreon/outside', version],
+    ])
+    return publishedManifest(manifest, versions, { fixedGroup, pre }) as {
+      dependencies: Record<string, string>
+      devDependencies: Record<string, string>
+    }
+  }
+
+  it('pins a lockstep edge exact in a release candidate, and only that edge', () => {
+    const out = deps('1.0.0-rc.2', { mode: 'pre', tag: 'rc' })
+    expect(out.dependencies['@pyreon/b']).toBe('1.0.0-rc.2')
+    expect(out.dependencies['@pyreon/outside']).toBe('^1.0.0-rc.2')
+    expect(out.devDependencies['@pyreon/b']).toBe('^1.0.0-rc.2')
+  })
+
+  it('keeps the caret for a stable version', () => {
+    expect(deps('1.0.0', null).dependencies['@pyreon/b']).toBe('^1.0.0')
   })
 })

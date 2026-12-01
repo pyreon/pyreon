@@ -439,8 +439,7 @@ final class PyreonTasksUITests: XCTestCase {
         // first BECAUSE that fails the min-length validator and must NOT
         // navigate -- copying only that half is why the first run of this
         // helper reported "Toolkit button missing": login had never succeeded.
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
 
         let submit = app.buttons["login-submit"].firstMatch
@@ -477,8 +476,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -522,8 +520,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -531,6 +528,49 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["hooks-page"].firstMatch.waitToExist(timeout: 15), "Hooks page did not render")
         let dark = app.staticTexts["hooks-dark"].firstMatch
         XCTAssertTrue(waitForLabel(dark, "dark", timeout: 10), "useMediaQuery('(prefers-color-scheme: dark)') must be true in dark appearance: '\(dark.label)'")
+    }
+
+    /// @pyreon/feature's CRUD hooks against the loopback server's /groceries, and useQuery's refetch(). The reset is
+    /// a plain endpoint mutation, which invalidates nothing, so Refresh (list.refetch() + milk.refetch()) is what
+    /// reloads the seeded rows. A feature mutation refreshes the feature's live queries itself, as on the web: after
+    /// each write the count / done flag change with NO Refresh tap.
+    func test_featureCrudAndRefetch() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+        let username = app.textFields["login-username"].firstMatch
+        XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
+        dismissKeyboard(app)
+        app.buttons["login-submit"].firstMatch.tap()
+        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
+        tapAfterScrolling(app.buttons["tasks-crud"].firstMatch, in: app)
+        XCTAssertTrue(app.otherElements["crud-page"].firstMatch.waitToExist(timeout: 15), "CRUD page did not render")
+
+        let count = app.staticTexts["crud-count"].firstMatch
+        let milkDone = app.staticTexts["crud-milk-done"].firstMatch
+        let writes = app.staticTexts["crud-writes"].firstMatch
+        let refresh = app.buttons["crud-refresh"].firstMatch
+
+        tapAfterScrolling(app.buttons["crud-reset"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabelContaining(writes, "success/", timeout: 15), "reset did not succeed: '\(writes.label)'")
+        tapAfterScrolling(refresh, in: app)
+        XCTAssertTrue(waitForLabel(count, "2", timeout: 15), "useList did not load the two seeded rows: '\(count.label)'")
+        XCTAssertTrue(waitForLabel(milkDone, "false", timeout: 15), "useById('1') did not load Milk: '\(milkDone.label)'")
+
+        tapAfterScrolling(app.buttons["crud-add"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabelContaining(writes, "success/success/", timeout: 15), "useCreate did not succeed: '\(writes.label)'")
+        XCTAssertTrue(waitForLabel(count, "3", timeout: 15), "useCreate did not refresh useList by itself: '\(count.label)'")
+
+        tapAfterScrolling(app.buttons["crud-done"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabelContaining(writes, "success/success/success/", timeout: 15), "useUpdate did not succeed: '\(writes.label)'")
+        XCTAssertTrue(waitForLabel(milkDone, "true", timeout: 15), "useUpdate did not refresh useById by itself: '\(milkDone.label)'")
+
+        tapAfterScrolling(app.buttons["crud-delete"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabel(writes, "success/success/success/success", timeout: 15), "useDelete did not succeed: '\(writes.label)'")
+        XCTAssertTrue(waitForLabel(count, "2", timeout: 15), "useDelete did not refresh useList by itself: '\(count.label)'")
+
+        tapAfterScrolling(app.buttons["crud-back"].firstMatch, in: app)
+        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 15), "crud-back did not return to tasks")
     }
 
     /// useInfiniteQuery, useLatest, useMediaQuery and useKeyboard on the device.
@@ -546,8 +586,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -592,8 +631,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -676,8 +714,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -736,8 +773,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -751,8 +787,7 @@ final class PyreonTasksUITests: XCTestCase {
 
         let draft = app.textFields["req-draft"].firstMatch
         XCTAssertTrue(draft.waitToExist(timeout: 10), "draft field missing")
-        draft.tap()
-        draft.typeText("Grace Hopper")
+        draft.tapAndType("Grace Hopper", in: app, expecting: "Grace Hopper")
         dismissKeyboard(app)
         tapAfterScrolling(app.buttons["req-mutate"].firstMatch, in: app)
 
@@ -800,8 +835,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -841,8 +875,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -881,16 +914,14 @@ final class PyreonTasksUITests: XCTestCase {
         )
 
         // Control -> program, newline included.
-        notes.tap()
-        notes.typeText("\ndelta")
+        notes.tapAndType("\ndelta", in: app)
         let length = app.staticTexts["fields-notes-length"].firstMatch
         XCTAssertTrue(waitForLabel(length, "22", timeout: 10), "typed text did not reach the signal (length '\(length.label)', echo '\(echo.label)')")
         XCTAssertTrue(echo.label.contains("\ndelta"), "Return did not insert a newline: '\(echo.label)'")
 
         // A SINGLE-line field stays one line however long its text — the
         // contract the Android lowering had to state explicitly.
-        single.tap()
-        single.typeText(String(repeating: "word ", count: 30))
+        single.tapAndType(String(repeating: "word ", count: 30), in: app)
         XCTAssertEqual(single.frame.height, oneRow, "long text wrapped the single-line field")
     }
 
@@ -902,8 +933,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -911,8 +941,7 @@ final class PyreonTasksUITests: XCTestCase {
 
         let draft = app.textFields["req-draft"].firstMatch
         XCTAssertTrue(draft.waitToExist(timeout: 15), "draft field missing")
-        draft.tap()
-        draft.typeText("Ada L")
+        draft.tapAndType("Ada L", in: app, expecting: "Ada L")
         dismissKeyboard(app)
 
         tapAfterScrolling(app.buttons["req-upload"].firstMatch, in: app)
@@ -1060,8 +1089,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30))
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         let gallery = app.buttons["tasks-gallery"].firstMatch
@@ -1091,6 +1119,7 @@ final class PyreonTasksUITests: XCTestCase {
         let edits = app.staticTexts["gal-code-edits"].firstMatch
         let editsBefore = Int(edits.label) ?? 0
         codeView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.waitForKeyboard(timeout: 10), "tapping CodeMirror raised no keyboard, so typed keys would go nowhere")
         app.typeText("QQ")
         XCTAssertTrue(waitForLabelContaining(codeValue, "QQ", timeout: 15), "typing in CodeMirror never reached the native signal (value label: \(codeValue.label))")
         XCTAssertGreaterThan(Int(edits.label) ?? 0, editsBefore, "the edit counter did not move")
@@ -1125,8 +1154,7 @@ final class PyreonTasksUITests: XCTestCase {
         app.launchFresh()
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30))
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         let gallery = app.buttons["tasks-gallery"].firstMatch
@@ -1184,8 +1212,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing on login page")
         // `.roundedBorder` draws a ~34pt box; a bare field is only its ~22pt line.
         XCTAssertGreaterThanOrEqual(username.frame.height, 30, "login field has no box: \(username.frame)")
-        username.tap()
-        username.typeText("ada")
+        username.tapAndType("ada", in: app, expecting: "ada")
         dismissKeyboard(app)
         let submit = app.buttons["login-submit"].firstMatch
         XCTAssertGreaterThanOrEqual(submit.frame.height, 30, "Continue has no button chrome: \(submit.frame)")
@@ -1232,8 +1259,7 @@ final class PyreonTasksUITests: XCTestCase {
             username.waitToExist(timeout: 30),
             "Username field missing on login page"
         )
-        username.tap()
-        username.typeText("ab")
+        username.tapAndType("ab", in: app, expecting: "ab")
         dismissKeyboard(app)
 
         let submit = app.buttons["login-submit"].firstMatch
@@ -1257,8 +1283,7 @@ final class PyreonTasksUITests: XCTestCase {
 
         // Phase 1b: typing more characters fixes the field — setValue
         // re-validates after an error, so the message clears live.
-        username.tap()
-        username.typeText("cde")
+        username.tapAndType("cde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         submit.tap()
 
@@ -1281,8 +1306,7 @@ final class PyreonTasksUITests: XCTestCase {
         // the keyed list.
         let titleField = app.textFields["new-task-title"].firstMatch
         XCTAssertTrue(titleField.exists, "New-task field missing on tasks page")
-        titleField.tap()
-        titleField.typeText("Verify on the simulator")
+        titleField.tapAndType("Verify on the simulator", in: app, expecting: "Verify on the simulator")
         dismissKeyboard(app)
 
         let add = app.buttons["new-task-add"].firstMatch
@@ -2248,7 +2272,7 @@ final class PyreonTasksUITests: XCTestCase {
         let schemaName = app.textFields["toolkit-schema-name"].firstMatch
         XCTAssertTrue(schemaName.exists, "Schema form field missing on toolkit page")
         tapAfterScrolling(schemaName, in: app)
-        schemaName.typeText("ab")
+        schemaName.typeWhenFocused("ab", in: app, expecting: "ab")
         dismissKeyboard(app)
         tapAfterScrolling(app.buttons["toolkit-schema-submit"].firstMatch, in: app)
         XCTAssertEqual(
@@ -2317,6 +2341,15 @@ final class PyreonTasksUITests: XCTestCase {
             "done",
             "useUrlState write did not reach the router query"
         )
+        // The write is a query-only navigation: it must keep the SCREEN. The
+        // stack element used to carry the query, so SwiftUI saw a new
+        // destination, rebuilt the page and dropped the machine's state back
+        // to "off" (native twin of web #4814).
+        XCTAssertEqual(
+            app.staticTexts["toolkit-machine"].firstMatch.label,
+            "on",
+            "useUrlState write rebuilt the screen and dropped its state"
+        )
 
         let toolkitBack = app.buttons["toolkit-back"].firstMatch
         XCTAssertTrue(toolkitBack.exists, "Back button missing on toolkit page")
@@ -2344,8 +2377,7 @@ final class PyreonTasksUITests: XCTestCase {
     private func navigateToWebHost(_ app: XCUIApplication) {
         let username = app.textFields["login-username"].firstMatch
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
-        username.tap()
-        username.typeText("abcde")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
         app.buttons["login-submit"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
@@ -2412,8 +2444,7 @@ final class PyreonTasksUITests: XCTestCase {
         let field = alert.textFields.firstMatch
         XCTAssertTrue(field.exists, "prompt has a text field")
         XCTAssertEqual(field.value as? String, "guest", "prompt carries the page's default text")
-        field.tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "pyreon")
+        field.tapAndType(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "pyreon", in: app, expecting: "pyreon")
         alert.buttons["OK"].tap()
         XCTAssertTrue(waitForLabel(result, "prompt:pyreon", timeout: 10), "prompt() OK (label: \(result.label))")
 
@@ -2471,5 +2502,45 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertNotNil(shown, "tapping the file input presented no chooser: \(app.debugDescription.prefix(1500))")
         // Dismiss: tap outside the menu.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+    }
+
+    /// A download the hosted page starts (#4828): before, WKWebView had no
+    /// download handling and the page's "export" did nothing at all. The page
+    /// builds a CSV in a `blob:` URL behind `<a download="pyreon-tasks.csv">`;
+    /// the host must report it to `onDownload` (read in a NATIVE Text) and then
+    /// offer the finished file through the share sheet.
+    func test_webHostDownloadReachesOnDownloadAndTheShareSheet() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+        navigateToWebHost(app)
+
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.waitToExist(timeout: 20), "hosted WKWebView missing")
+        let button = web.buttons["Download CSV"].firstMatch
+        XCTAssertTrue(button.waitToExist(timeout: 15), "the page's download button is missing")
+        button.tap()
+
+        let readout = app.staticTexts["webhost-download"].firstMatch
+        XCTAssertTrue(
+            waitForLabelContaining(readout, "pyreon-tasks.csv|", timeout: 20),
+            "onDownload never reported the page's download (label: \(readout.label))"
+        )
+        print("[PyreonTasksUITests] onDownload reported: \(readout.label)")
+
+        // The share sheet: its activity list (the identifier and the Close
+        // button have been stable since iOS 13), or its "Save to Files" entry.
+        let deadline = Date().addingTimeInterval(20)
+        var sheet = false
+        while Date() < deadline && !sheet {
+            sheet = app.otherElements["ActivityListView"].exists
+                || app.navigationBars["UIActivityContentView"].exists
+                || app.buttons["Save to Files"].exists
+                || app.cells["Save to Files"].exists
+            if !sheet { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        }
+        XCTAssertTrue(sheet, "the finished download presented no share sheet: \(app.debugDescription.prefix(2000))")
+        let close = app.buttons["Close"].firstMatch
+        if close.exists { close.tap() } else { app.swipeDown() }
+        XCTAssertTrue(app.otherElements["webhost-page"].firstMatch.waitToExist(timeout: 15), "the hosted page did not survive the share sheet")
     }
 }

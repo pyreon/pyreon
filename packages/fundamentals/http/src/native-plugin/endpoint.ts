@@ -22,8 +22,10 @@ import {
   type ParseContext,
   type ResolvedRequest,
 } from '@pyreon/native-compiler/plugin-api'
-import { middlewareExpr, middlewareNames, scanClientMiddleware, type ClientMiddleware } from './middleware'
+import { middlewareExpr, middlewareNames, NO_MIDDLEWARE, scanClientMiddleware, type ClientMiddleware } from './middleware'
 import { scanCallRoles } from './call'
+import { endpointQueryHash } from './query-hash'
+import { decideTimeoutMs, readTimeout, type TimeoutSetting } from './timeout'
 import { encodeForm } from '../body'
 // The web's OWN path-segment encoder (`applyPathParams` calls it), imported
 // rather than re-spelled: the native literal path and the web must agree
@@ -32,7 +34,7 @@ import { encodeForm } from '../body'
 // on every platform. Encoding at COMPILE time is free for a literal, so the
 // emitted URL is a fully-encoded constant. Un-encoded substitution was not
 // cosmetic: `#` truncated the URL, `?` / `&` injected query structure.
-import { encodePathParam } from '../url'
+import { encodePathParam, joinPrefix, literalTemplateText, pathPartEnd, pathPartStart, pathTemplateTail } from '../url'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -56,8 +58,12 @@ export interface EndpointDef {
   declUnlowerable: string[]
   /** `'stream'` is what a streamed endpoint is declared with; honoured by `useStream`, WARNED on `useFetch` / `useQuery`. */
   responseType?: string
+  /** The declaration's `timeout` (see {@link TimeoutSetting}); absent when it declares none. */
+  timeout?: TimeoutSetting
   /** The `response` schema when it names a same-module schema binding — evidence for the decode type's number fields. */
   responseSchema?: { binding: string; array: boolean }
+  /** The declaration's `keyScope` (a string literal), or `null` when it is not one. Absent: the client's applies. */
+  keyScope?: string | null
 }
 
 export interface HttpFacts {
@@ -67,13 +73,23 @@ export interface HttpFacts {
   readonly endpoints: Map<string, EndpointDef>
   /** Client binding → its scanned `use: [...]` middleware (absent = none). */
   readonly middleware: Map<string, ClientMiddleware>
+  /** Client binding → its `keyScope` (a string literal), or `null` when it is not one. Absent: no scope. */
+  readonly keyScopes: Map<string, string | null>
+  /** Client binding → its `createHttp({ timeout })` (absent = none declared). */
+  readonly timeouts: Map<string, TimeoutSetting>
 }
 
 const FACTS_KEY = '@pyreon/http:facts'
 
 /** The facts this file's scan recorded. Other plugins read them through the request source, never this. */
 export function httpFacts(source: { fileState<T>(key: string, init: () => T): T }): HttpFacts {
-  return source.fileState<HttpFacts>(FACTS_KEY, () => ({ clients: new Map(), endpoints: new Map(), middleware: new Map() }))
+  return source.fileState<HttpFacts>(FACTS_KEY, () => ({
+    clients: new Map(),
+    endpoints: new Map(),
+    middleware: new Map(),
+    keyScopes: new Map(),
+    timeouts: new Map(),
+  }))
 }
 
 /**
@@ -93,11 +109,9 @@ function readResponseSchemaRef(node: AnyNode | undefined): { binding: string; ar
     const inner = unwrapTypeLayers((v.arguments as AnyNode[] | undefined)?.[0]) as AnyNode | undefined
     if (inner?.type === 'Identifier') return { binding: inner.name as string, array: true }
   }
+
   return undefined
 }
-
-
-
 
 
 
@@ -139,6 +153,7 @@ function buildQueryString(entries: readonly (readonly [string, string])[]): stri
   const search = new URLSearchParams()
   for (const [k, v] of entries) search.append(k, v)
   const out = search.toString()
+
   return out ? `?${out}` : ''
 }
 
@@ -203,9 +218,9 @@ function readQueryEntries(
     }
     out.push([key, { runtime: v }])
   }
+
   return out
 }
-
 
 /**
  * Read a literal `headers` object into string pairs, naming anything that
@@ -239,9 +254,9 @@ function readLiteralHeaders(
     }
     out[key] = value
   }
+
   return out
 }
-
 
 /** One per-call header: a literal value, an explicit omission (`null` / `undefined`), or a runtime expression. */
 type HeaderEntry = readonly [name: string, value: string | null | { readonly runtime: AnyNode }]
@@ -277,6 +292,7 @@ function readCallHeaders(obj: AnyNode, onUnlowerable: (what: string) => void): H
     if (scalar !== undefined) out.push([key, String(scalar)])
     else out.push([key, { runtime: v as AnyNode }])
   }
+
   return out
 }
 
@@ -333,6 +349,7 @@ function readForm(
     args.push({ kind: 'literal', value: k })
     args.push(ctx.expr(v))
   }
+
   return {
     expr: {
       kind: 'call',
@@ -387,6 +404,7 @@ function readMultipart(
       })
     }
   }
+
   return { kind: 'call', callee: { kind: 'identifier', name: MULTIPART_MARKER }, args }
 }
 
@@ -394,7 +412,7 @@ function readMultipart(
  * Endpoint CALL-SITE options that lower to native. Every other key on the call
  * object is reported — see {@link ENDPOINT_UNLOWERABLE_ARGS}.
  */
-const ENDPOINT_LOWERED_ARGS: ReadonlySet<string> = new Set(['params', 'query', 'json', 'headers', 'form', 'multipart', 'body'])
+const ENDPOINT_LOWERED_ARGS: ReadonlySet<string> = new Set(['params', 'query', 'json', 'headers', 'form', 'multipart', 'body', 'timeout'])
 
 /**
  * Endpoint call-site options with NO native lowering, and why.
@@ -408,7 +426,6 @@ const ENDPOINT_LOWERED_ARGS: ReadonlySet<string> = new Set(['params', 'query', '
  */
 const ENDPOINT_UNLOWERABLE_ARGS: ReadonlyMap<string, string> = new Map([
   ['signal', 'an AbortSignal has no analogue in the emitted fetch harness, which runs to completion'],
-  ['timeout', 'PyreonHttpRequest carries no timeout field'],
   ['meta', 'per-call metadata is read only by custom middleware functions, which do not lower — the built-in bearer/retry/logger read none'],
   ['cookies', 'the platform HTTP stacks own the Cookie header; a per-call cookie record is not sent'],
 ])
@@ -420,10 +437,7 @@ const ENDPOINT_UNLOWERABLE_ARGS: ReadonlyMap<string, string> = new Map([
  * struct the generic argument names (Swift `Decodable`, kotlinx), so a response
  * schema IS honoured structurally — a mismatched payload rejects on both sides.
  */
-const ENDPOINT_UNLOWERABLE_OPTIONS: ReadonlyMap<string, string> = new Map([
-  ['timeout', 'PyreonHttpRequest carries no timeout field'],
-])
-
+const ENDPOINT_UNLOWERABLE_OPTIONS: ReadonlyMap<string, string> = new Map()
 
 /**
  * Pre-pass: read every top-level `const <name> = createHttp({ baseUrl })` into
@@ -456,6 +470,7 @@ function collectHttpClients(body: AnyNode[], scan: ModuleScan, facts: HttpFacts)
         scan.lowered('*', sch.name)
       }
       facts.clients.set(name, baseUrl)
+      recordClientKeyScopeAndTimeout(name, cfg, facts)
       // Read once here: the array is file-scope metadata, like the client. Its bearer tokens are lowered per call site.
       const mw = scanClientMiddleware(cfg, scan)
       if (mw.entries.length > 0 || mw.unlowerable.length > 0) facts.middleware.set(name, mw)
@@ -463,6 +478,17 @@ function collectHttpClients(body: AnyNode[], scan: ModuleScan, facts: HttpFacts)
   }
 }
 
+/** A client's `keyScope` and `timeout`, as written. */
+function recordClientKeyScopeAndTimeout(name: string, cfg: AnyNode | undefined, facts: HttpFacts): void {
+  // The query keys' namespace — only the hash a 204's error names reads it (native keys are not the web's).
+  const scope = readObjectProp(cfg, 'keyScope') as AnyNode | undefined
+  if (scope !== undefined) {
+    const literal = literalScalar(scope)
+    facts.keyScopes.set(name, typeof literal === 'string' ? literal : null)
+  }
+  const timeout = readObjectProp(cfg, 'timeout') as AnyNode | undefined
+  if (timeout !== undefined) facts.timeouts.set(name, readTimeout(timeout))
+}
 
 /**
  * Pre-pass: read every top-level `const <name> = <client>.endpoint('<METHOD>
@@ -497,8 +523,11 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
       const pathTemplate = raw.slice(sp + 1).trim()
       const paramNames: string[] = []
       const re = pathParamPattern()
+      // Placeholders live in the PATH part only — the web's `pathPartStart` /
+      // `pathPartEnd` cut (never the authority, query or fragment).
+      const pathPart = pathTemplate.slice(pathPartStart(pathTemplate), pathPartEnd(pathTemplate))
       let m: RegExpExecArray | null
-      while ((m = re.exec(pathTemplate)) !== null) {
+      while ((m = re.exec(pathPart)) !== null) {
         if (m[1]) paramNames.push(m[1])
       }
       // The DECLARATION's second argument — `{ response, headers, timeout,
@@ -506,7 +535,9 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
       // once on the endpoint was dropped from every native request in silence.
       const declUnlowerable: string[] = []
       let responseType: string | undefined
+      let keyScope: string | null | undefined
       let responseSchema: { binding: string; array: boolean } | undefined
+      let endpointTimeout: TimeoutSetting | undefined
       const optsArg = init.arguments?.[1] as AnyNode | undefined
       const declHeaders = readLiteralHeaders(readObjectProp(optsArg, 'headers'), (what) =>
         declUnlowerable.push(what),
@@ -533,6 +564,17 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
           else declUnlowerable.push(key)
           continue
         }
+        if (key === 'keyScope') {
+          // It namespaces the web's cache key, which native keys do not follow; only the hash a 204's error names
+          // reads it.
+          const literal = literalScalar(prop.value as AnyNode | undefined)
+          keyScope = typeof literal === 'string' ? literal : null
+          continue
+        }
+        if (key === 'timeout') {
+          endpointTimeout = readTimeout(prop.value as AnyNode | undefined)
+          continue
+        }
         if (key === 'throwHttpErrors') {
           // The native harness ALWAYS rejects a non-2xx, so `true` matches it
           // exactly and only an opt-OUT is unhonourable.
@@ -551,11 +593,12 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
         declUnlowerable,
         ...(responseType !== undefined ? { responseType } : {}),
         ...(responseSchema !== undefined ? { responseSchema } : {}),
+        ...(keyScope !== undefined ? { keyScope } : {}),
+        ...(endpointTimeout !== undefined ? { timeout: endpointTimeout } : {}),
       })
     }
   }
 }
-
 
 /**
  * The endpoint-resolution core, shared by the direct call form
@@ -597,6 +640,7 @@ function resolveEndpointParts(
     ctx.report(
       `endpoint ${endpointName} is declared \`responseType: 'stream'\`, so its body is a byte stream — the native useFetch/useQuery harness decodes ONE JSON body and would fail on it. Consume it with \`useStream((ctx) => openEventStream((c) => ${endpointName}({ signal: c.signal, headers: c.headers }), { signal: ctx.signal, onStatus: ctx.onStatus }))\` (or \`openNdjsonStream\`), which lowers to the native stream runtime. This call stays web.`,
     )
+
     return null
   }
   const baseUrl = facts.clients.get(def.clientName)
@@ -604,6 +648,7 @@ function resolveEndpointParts(
     ctx.report(
       `endpoint ${endpointName}: native lowering needs a LITERAL baseUrl on client ${def.clientName} (\`createHttp({ baseUrl: '/api' })\`) — a computed baseUrl can't be baked into the URL at compile time, so this call stays web. A module-scope \`const\` holding the string works too.`,
     )
+
     return null
   }
   const warn = (message: string): void => {
@@ -619,12 +664,14 @@ function resolveEndpointParts(
     for (const why of mw.unlowerable) {
       warn(`client ${def.clientName}'s \`use\` middleware cannot lower to iOS/Android: ${why}. This call stays web.`)
     }
+
     return null
   }
   if (mw !== undefined && mw.entries.length > 0 && !allowMiddleware) {
     warn(
       `client ${def.clientName} applies middleware (${middlewareNames(mw)}) on the web, and this ${streaming ? '`useStream`' : 'caller'} does not apply client middleware natively — lowering it would send a request without them. Read the endpoint with \`useFetch\` or \`useQuery\`, which do. This call stays web.`,
     )
+
     return null
   }
 
@@ -651,6 +698,7 @@ function resolveEndpointParts(
     warn(
       `the \`params\` key \`${ctx.dynamicKeyText(dynamicParam)}\` is computed, so which path parameter it fills is only known at runtime — write the parameter name literally (\`params: { id }\`). This call stays web.`,
     )
+
     return null
   }
   const paramNodes = readEntryNodes(paramsObj)
@@ -664,8 +712,18 @@ function resolveEndpointParts(
   let bailed = false
   const PARAM_RE = pathParamPattern()
   let cursor = 0
-  for (let m = PARAM_RE.exec(def.pathTemplate); m; m = PARAM_RE.exec(def.pathTemplate)) {
-    const before = def.pathTemplate.slice(cursor, m.index)
+  // Placeholders are read in the PATH part only (the web's `pathPartStart` /
+  // `pathPartEnd`): a `:` in the authority (port, IPv6, `user:pw@`), a written
+  // query string or a fragment is sent as written, so the two targets never
+  // disagree about which parameters a template declares.
+  const pathStart = pathPartStart(def.pathTemplate)
+  const pathEnd = pathPartEnd(def.pathTemplate)
+  const authority = literalTemplateText(def.pathTemplate.slice(0, pathStart))
+  literalPath += authority
+  quasis[0] += authority
+  const pathPart = def.pathTemplate.slice(pathStart, pathEnd)
+  for (let m = PARAM_RE.exec(pathPart); m; m = PARAM_RE.exec(pathPart)) {
+    const before = pathPart.slice(cursor, m.index)
     cursor = m.index + m[0].length
     literalPath += before
     quasis[quasis.length - 1] += before
@@ -720,12 +778,21 @@ function resolveEndpointParts(
     quasis.push('')
   }
   if (bailed) return null
-  const tail = def.pathTemplate.slice(cursor)
+  // The `#fragment` is held back and appended AFTER the query below — the web's
+  // `buildUrl` order (path + query + fragment), so a `query` option never lands
+  // inside the fragment, where it would never be sent.
+  const hashAt = def.pathTemplate.indexOf('#')
+  const queryEnd = hashAt === -1 ? def.pathTemplate.length : hashAt
+  const fragment = pathTemplateTail(def.pathTemplate, queryEnd)
+  const tail = pathPart.slice(cursor) + pathTemplateTail(def.pathTemplate.slice(0, queryEnd), pathEnd)
   literalPath += tail
   quasis[quasis.length - 1] += tail
   const path = literalPath
-  let url = baseUrl + path
-  quasis[0] = baseUrl + (quasis[0] ?? '')
+  // The web's `joinUrl`, not a concatenation: exactly one `/` between base and
+  // path, and an absolute endpoint URL ignores the base.
+  const prefix = joinPrefix(baseUrl, def.pathTemplate)
+  let url = prefix + path
+  quasis[0] = prefix + (quasis[0] ?? '')
 
   // --- query -------------------------------------------------------------
   const queryEntries = readQueryEntries(readObjectProp(arg, 'query'), (key) => {
@@ -743,6 +810,7 @@ function resolveEndpointParts(
     warn(
       `query parameter \`${name}\` is a runtime value, and \`useFetch\` lowers to a ONE-SHOT native task — the query would be fixed at its first value. Use \`useQuery(() => ${endpointName}.query({ query: { ${name} } }))\` instead: its native harness is keyed on the URL, so it re-fetches when the value changes. This call stays web.`,
     )
+
     return null
   }
   if (runtimeQuery) {
@@ -776,6 +844,8 @@ function resolveEndpointParts(
     url += joined
     quasis[quasis.length - 1] += joined
   }
+  url += fragment
+  quasis[quasis.length - 1] += fragment
 
   // --- headers -----------------------------------------------------------
   // Mirrors the web's `mergeHeaders(declared, call)`: with no per-call headers
@@ -865,6 +935,7 @@ function resolveEndpointParts(
     warn(
       `the call passes ${bodyKeys.map((k) => `\`${k}\``).join(' and ')} — the web throws for more than one (each is a different encoding of the same body). Pass one. This call stays web.`,
     )
+
     return null
   }
   let upload: ExprIR | undefined
@@ -946,18 +1017,41 @@ function resolveEndpointParts(
     bodyExpr?: ExprIR
     upload?: ExprIR
     middleware?: ExprIR
+    timeoutMs?: number
   } = {}
   if (upload !== undefined) extras.upload = upload
   if (sawRuntimeParam || sawRuntimeQuery) extras.urlExpr = { kind: 'template', quasis, exprs }
-  const middleware = mw !== undefined ? middlewareExpr(mw, baseUrl, ctx) : undefined
-  if (middleware !== undefined) extras.middleware = middleware
+  // A caller that applies middleware gets the client's status check too (`throwHttpErrors`, prepended), so a non-2xx
+  // rejects with the web's `HttpError` even on a client without `use`.
+  if (allowMiddleware) extras.middleware = middlewareExpr(mw ?? NO_MIDDLEWARE, baseUrl, ctx)
+  // `.json()` (the default `responseType`) resolves a bodyless / empty answer as `undefined`.
+  const json = def.responseType === undefined || def.responseType === 'json'
+  const queryHash = json ? endpointQueryHash(def, facts.keyScopes.get(def.clientName), arg, ctx) : undefined
   if (Object.keys(headers).length > 0) extras.headers = headers
   if (Object.keys(headerExprs).length > 0) extras.headerExprs = headerExprs
   if (body !== undefined) extras.body = body
   if (bodyExpr !== undefined) extras.bodyExpr = bodyExpr
-  return { url, method: def.method, ...extras, ...(def.responseSchema !== undefined ? { response: def.responseSchema } : {}) }
-}
+  // The deadline, decided the way the web decides it: the call's `timeout`, else the declaration's, else the client's,
+  // else the web client's default. `false` at the deciding level means no deadline. A non-literal value is named and
+  // skipped, so the next level decides.
+  const callTimeout = readObjectProp(arg, 'timeout') as AnyNode | undefined
+  const levels: [string, TimeoutSetting | undefined][] = [
+    ['the call', callTimeout !== undefined ? readTimeout(callTimeout) : undefined],
+    [`endpoint ${endpointName}`, def.timeout],
+    [`client ${def.clientName}`, facts.timeouts.get(def.clientName)],
+  ]
+  const timeoutMs = decideTimeoutMs(levels, warn)
+  if (timeoutMs !== undefined) extras.timeoutMs = timeoutMs
 
+  return {
+    url,
+    method: def.method,
+    ...extras,
+    ...(def.responseSchema !== undefined ? { response: def.responseSchema } : {}),
+    ...(json ? { emptyAsUndefined: true } : {}),
+    ...(queryHash !== undefined ? { queryHash } : {}),
+  }
+}
 
 /**
  * True when EVERY declarator of a top-level node is an @pyreon/http client or
@@ -973,6 +1067,7 @@ function isHttpMetadataNode(node: AnyNode, facts: HttpFacts): boolean {
     return typeof n === 'string' && (facts.clients.has(n) || facts.endpoints.has(n))
   })
 }
+
 /** The `scanModule` pass: record clients first (endpoints gate on a known client), then endpoints, and make the core skip both declarations. */
 export function scanHttp(scan: ModuleScan): void {
   const facts = httpFacts(scan)

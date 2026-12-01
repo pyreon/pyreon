@@ -12,6 +12,7 @@
 import { resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { createServer, type Plugin, type ViteDevServer } from 'vite'
+import { testCacheDir } from '../../vite-test-cache'
 import { zeroPlugin } from '../../../vite-plugin'
 import { FIXTURE } from './build'
 
@@ -41,6 +42,7 @@ function hmrTouch(): Plugin {
 const port = Number(process.argv[2] ?? 5218)
 
 const server = await createServer({
+  cacheDir: testCacheDir(),
   root: FIXTURE,
   configFile: false,
   logLevel: 'error',

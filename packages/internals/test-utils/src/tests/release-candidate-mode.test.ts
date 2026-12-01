@@ -35,7 +35,6 @@ import { checkNoMajor, majorOffenders } from '../../../../../scripts/check-no-ma
 import { shouldCapMajors } from '../../../../../scripts/cap-changeset-bumps'
 import { cmpSemver, classifyLag, npmChannelVersion } from '../../../../../scripts/check-published-state'
 import { chainDefinedFor, githubReleaseArgs, parsePublishResult } from '../../../../../scripts/heal-release-chain'
-import { shouldSkipIsolatedCell } from '../../../../../scripts/scaffold-smoke'
 import { breakingBump, changesetProblems } from '../../../../../scripts/check-breaking-changeset-codemod'
 
 const RC: PreState = { mode: 'pre', tag: 'rc' }
@@ -201,44 +200,6 @@ describe('heal-release-chain — a release candidate is a cut, a snapshot is not
   it('marks an rc GitHub Release as a prerelease, never a stable one', () => {
     expect(githubReleaseArgs('v1.0.0-rc.0', '1.0.0-rc.0', 'n')).toContain('--prerelease')
     expect(githubReleaseArgs('v1.0.0', '1.0.0', 'n')).not.toContain('--prerelease')
-  })
-})
-
-describe('scaffold-smoke — the isolated cells keep running during an rc series', () => {
-  const env = { GITHUB_HEAD_REF: process.env['GITHUB_HEAD_REF'], OVERRIDE: process.env['PYREON_SKIP_ISOLATED_SCAFFOLD_SMOKE'] }
-  const run = (workspace: string, registry: Record<string, string>, pre: PreState | null) => {
-    delete process.env['GITHUB_HEAD_REF']
-    delete process.env['PYREON_SKIP_ISOLATED_SCAFFOLD_SMOKE']
-    try {
-      return shouldSkipIsolatedCell({
-        readWorkspaceVersion: () => workspace,
-        fetchNpmVersion: (_pkg, tag) => registry[tag] ?? null,
-        readPreState: () => pre,
-      })
-    } finally {
-      if (env.GITHUB_HEAD_REF !== undefined) process.env['GITHUB_HEAD_REF'] = env.GITHUB_HEAD_REF
-      if (env.OVERRIDE !== undefined) process.env['PYREON_SKIP_ISOLATED_SCAFFOLD_SMOKE'] = env.OVERRIDE
-    }
-  }
-
-  it('runs when the workspace rc is on the rc tag (latest is still 0.x)', () => {
-    expect(run('1.0.0-rc.1', { latest: '0.54.0', rc: '1.0.0-rc.1' }, RC).skip).toBe(false)
-  })
-
-  it('skips while that rc is not published yet', () => {
-    const r = run('1.0.0-rc.2', { latest: '0.54.0', rc: '1.0.0-rc.1' }, RC)
-    expect(r.skip).toBe(true)
-    expect(r.reason).toContain('npm rc is 1.0.0-rc.1')
-  })
-
-  it('skips before the first rc exists (falls back to latest)', () => {
-    const r = run('1.0.0-rc.0', { latest: '0.54.0' }, RC)
-    expect(r.skip).toBe(true)
-    expect(r.reason).toContain('npm latest is 0.54.0')
-  })
-
-  it('compares rc.10 above rc.9 (the old comparator sorted it below and ran a doomed install)', () => {
-    expect(run('1.0.0-rc.10', { latest: '0.54.0', rc: '1.0.0-rc.9' }, RC).skip).toBe(true)
   })
 })
 

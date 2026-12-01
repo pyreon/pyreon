@@ -27,13 +27,21 @@
  *   bun run scripts/scaffold-smoke.ts --fail-fast # stop after first real failure
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { packPublished } from './emulate-published-install'
 import { removeOnExit } from './remove-on-exit'
-import { compareSemver, distTagFor, readPreState, type PreState } from './release-channel'
 
 interface Cell {
   /** Stable slug used as the example dir name. */
@@ -55,10 +63,9 @@ interface Cell {
    * INSIDE the scaffolded project. Used by the `monorepo` template
    * because its own `workspaces` declaration would conflict with
    * Pyreon's outer workspace discovery if scaffolded into `examples/`.
-   * The trade-off: `@pyreon/*` deps resolve from npm (real published
-   * 0.25.x) rather than local source — so a monorepo cell catches
-   * "scaffolder produces wrong shape" but NOT "Pyreon ABI broke a
-   * scaffolded app" (the flat cells cover that path).
+   * Its `@pyreon/*` deps are overridden to tarballs packed from this
+   * checkout (`linkWorkspacePackages`), so it tests the PR's code like every
+   * other cell; the published state is the post-publish smoke's job.
    */
   isolated?: boolean
   /** Smoke assertion — receives absolute path to the scaffolded project dir. */
@@ -231,7 +238,7 @@ const MATRIX: Cell[] = [
       assertFileContains(join(dir, 'README.md'), 'RSS')
       assertFileContains(join(dir, 'README.md'), 'src/content/blog')
       // Markdown posts on @pyreon/zero-content/blog, with the feed emitted.
-      assertFileContains(join(dir, 'vite.config.ts'), "@pyreon/zero-content/plugin")
+      assertFileContains(join(dir, 'vite.config.ts'), '@pyreon/zero-content/plugin')
       assertFileExists(join(dir, 'dist', 'blog', 'rss.xml'))
       assertFileExists(join(dir, 'dist', 'blog', 'welcome', 'index.html'))
       assertFileExists(join(dir, 'dist', 'blog', 'tags', 'pyreon', 'index.html'))
@@ -379,13 +386,6 @@ const MATRIX: Cell[] = [
       // Root README explains the layout + workspace deps.
       assertFileContains(join(dir, 'README.md'), 'Bun workspaces monorepo')
     },
-    // NOTE: no previewSmoke here. The isolated monorepo cell installs
-    // `@pyreon/zero-cli` from npm (real published 0.25.x, not local
-    // source). The `zero preview` dist/client outDir detection fix
-    // landed AFTER 0.25.1 — until the next release ships, the published
-    // CLI returns 404 from `bun run preview`. The flat cells (which use
-    // local workspace source for @pyreon/*) exercise the fix end-to-end
-    // and catch the regression.
   },
 
   // app + vercel × {react,vue,solid,preact} — compat-mode build smokes, plus
@@ -400,21 +400,19 @@ const MATRIX: Cell[] = [
   // the in-repo unit shape; this gate covers the install-and-build flow
   // a real scaffolded user hits (a divergent ABI surface there shows up
   // here as a build error, not as a passing in-repo test).
-  ...(['react', 'vue', 'solid', 'preact'] as const).map(
-    (compat): Cell => ({
-      name: `cpa-smoke-app-${compat}-compat`,
-      template: 'app',
-      adapter: 'vercel',
-      compat,
-      smoke: (dir) => {
-        assertDirNonEmpty(join(dir, 'dist'))
-        assertJsonValid(join(dir, 'vercel.json'))
-        assertFileContains(join(dir, 'vite.config.ts'), `compat: '${compat}'`)
-        assertPackageDep(dir, `@pyreon/${compat}-compat`)
-      },
-      compatRuntime: true,
-    }),
-  ),
+  ...(['react', 'vue', 'solid', 'preact'] as const).map((compat): Cell => ({
+    name: `cpa-smoke-app-${compat}-compat`,
+    template: 'app',
+    adapter: 'vercel',
+    compat,
+    smoke: (dir) => {
+      assertDirNonEmpty(join(dir, 'dist'))
+      assertJsonValid(join(dir, 'vercel.json'))
+      assertFileContains(join(dir, 'vite.config.ts'), `compat: '${compat}'`)
+      assertPackageDep(dir, `@pyreon/${compat}-compat`)
+    },
+    compatRuntime: true,
+  })),
 ]
 
 // ─── Production-runtime helpers (A3) ────────────────────────────────────────
@@ -433,7 +431,10 @@ async function freePort(): Promise<number> {
 }
 
 /** Boots `node dist/index.js` (PORT honoured at runtime) and runs `fn` against it. */
-async function runServerSmoke(projectDir: string, fn: (origin: string) => Promise<void>): Promise<void> {
+async function runServerSmoke(
+  projectDir: string,
+  fn: (origin: string) => Promise<void>,
+): Promise<void> {
   const entry = join(projectDir, 'dist', 'index.js')
   assertFileExists(entry)
   const port = await freePort()
@@ -449,12 +450,16 @@ async function runServerSmoke(projectDir: string, fn: (origin: string) => Promis
   try {
     const deadline = Date.now() + 30_000
     for (;;) {
-      if (child.exitCode !== null) throw new Error(`built server exited early:\n${log.slice(-2000)}`)
+      if (child.exitCode !== null) {
+        throw new Error(`built server exited early:\n${log.slice(-2000)}`)
+      }
       try {
         await fetch(origin)
         break
       } catch {
-        if (Date.now() > deadline) throw new Error(`built server never became ready:\n${log.slice(-2000)}`)
+        if (Date.now() > deadline) {
+          throw new Error(`built server never became ready:\n${log.slice(-2000)}`)
+        }
         await new Promise((r) => setTimeout(r, 200))
       }
     }
@@ -601,41 +606,132 @@ function runScaffolder(cell: Cell, cwd: string): void {
 }
 
 /**
- * Classify an ISOLATED-cell install failure as the release-in-flight state.
+ * Point an isolated cell's `@pyreon/*` dependencies at THIS checkout.
  *
- * The pre-install canary (`shouldSkipIsolatedCell`) compares ONE package —
- * `@pyreon/create-zero` — against npm. But a release publishes ~75 packages
- * over several minutes in topological order, and create-zero lands EARLY: on
- * the 0.51.0 release-merge commit the canary said "npm has it" while
- * `@pyreon/mcp`/`query`/`validation`/`store` were still minutes away, so the
- * cell ran and failed on exactly the state the skip exists for. A single
- * canary structurally cannot represent an in-flight publish; the install
- * FAILURE ITSELF is the reliable evidence, so it is classified at the point
- * of failure instead (same design as publish.ts's 404-bootstrap classifier).
+ * An isolated cell installs from inside its own temp-dir workspace (its
+ * `workspaces` field would collide with Pyreon's if it lived in `examples/`),
+ * so a plain install resolves `@pyreon/*` from npm: the cell then tested the
+ * last publish, not the PR. When a dependency moved under a published version
+ * (vite 8.4 broke zero 0.54's server build, #4892) the cell went red on every
+ * PR and no PR could fix it, while the fix could not publish until a PR
+ * merged. The published state is the post-publish smoke's job.
  *
- * The signature is bun's resolution error for a version that is not on the
- * registry YET: `No version matching "^X.Y.Z" found for specifier (or the
- * exact `"X.Y.Z"` an internal lockstep edge is published with)
- * "@pyreon/<pkg>" (but package exists)` — "but package exists" discriminates
- * the in-flight/lag state from a typo'd package name, and the @pyreon scope +
- * the workspace version pin discriminate it from a scaffold declaring a
- * genuinely wrong external range. Pure — unit-tested.
+ * So: pack every workspace package the scaffold reaches (the `@pyreon/*` deps
+ * the scaffold declares, closed over the packages' own `@pyreon/*`
+ * dependencies, optional and peer included) AS PUBLISHED (`packPublished`:
+ * the manifest rewrite `scripts/publish.ts` applies, then `npm pack`), and
+ * add a root `overrides` entry
+ * mapping each name to its tarball. Overrides apply to transitive
+ * dependencies too, so no `@pyreon/*` comes from the registry. The tarballs
+ * hold the built `lib/`, so `lib/` must be current (CI's Install job builds
+ * it; locally, `bun install` or `bun scripts/bootstrap.ts`).
  */
-export function isReleaseInFlightInstallFailure(
-  output: string,
-  workspaceVersion: string | null,
-): boolean {
-  if (workspaceVersion === null) return false
-  // FULL regex-metachar escape, not just dots — an escape that handles some
-  // metacharacters invites the next one through (CodeQL js/incomplete-
-  // sanitization flagged the dot-only version for backslashes). The version
-  // is first-party file data, but the classifier must stay correct for ANY
-  // input rather than reason about its source.
-  const escaped = workspaceVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(
-    `No version matching "\\^?${escaped}" found for specifier "@pyreon/[^"]+" \\(but package exists\\)`,
-  )
-  return re.test(output)
+export function linkWorkspacePackages(projectDir: string, packDir: string): string[] {
+  const workspace = readWorkspacePackages()
+  const seeds = collectPyreonDeps(projectDir)
+  const closure = new Set<string>()
+  const pending = [...seeds]
+  while (pending.length > 0) {
+    const name = pending.pop()!
+    if (closure.has(name)) continue
+    const pkg = workspace.get(name)
+    if (!pkg) {
+      throw new Error(
+        `[scaffold-smoke] the scaffold depends on ${name}, which is not a workspace package`,
+      )
+    }
+    closure.add(name)
+    pending.push(...pyreonNamesOf(pkg.json))
+  }
+  mkdirSync(packDir, { recursive: true })
+  const versions = new Map([...workspace].map(([n, p]) => [n, String(p.json['version'])]))
+  const overrides: Record<string, string> = {}
+  for (const name of [...closure].sort()) {
+    const { dir } = workspace.get(name)!
+    const tarball = packPublished(dir, packDir, versions)
+    overrides[name] = `file:${tarball}`
+  }
+  const rootPath = join(projectDir, 'package.json')
+  const root = JSON.parse(readFileSync(rootPath, 'utf-8')) as { overrides?: Record<string, string> }
+  root.overrides = { ...root.overrides, ...overrides }
+  writeFileSync(rootPath, `${JSON.stringify(root, null, 2)}\n`)
+  console.log(`  linked ${closure.size} @pyreon/* package(s) to workspace tarballs`)
+
+  return [...closure]
+}
+
+interface WorkspacePackage {
+  dir: string
+  json: Record<string, unknown>
+}
+
+/** Every package under `packages/` by name (two levels plus the compiler's platform packages). */
+function readWorkspacePackages(): Map<string, WorkspacePackage> {
+  const out = new Map<string, WorkspacePackage>()
+  const dirs: string[] = []
+  const packagesRoot = join(REPO_ROOT, 'packages')
+  for (const category of readdirSync(packagesRoot)) {
+    const categoryDir = join(packagesRoot, category)
+    if (!statSync(categoryDir).isDirectory()) continue
+    for (const name of readdirSync(categoryDir)) dirs.push(join(categoryDir, name))
+  }
+  const platformRoot = join(packagesRoot, 'core', 'compiler', 'npm')
+  if (existsSync(platformRoot)) {
+    for (const name of readdirSync(platformRoot)) dirs.push(join(platformRoot, name))
+  }
+  for (const dir of dirs) {
+    const pkgPath = join(dir, 'package.json')
+    if (!existsSync(pkgPath)) continue
+    const json = JSON.parse(readFileSync(pkgPath, 'utf-8')) as Record<string, unknown>
+    if (typeof json['name'] === 'string') out.set(json['name'], { dir, json })
+  }
+
+  return out
+}
+
+const DEP_FIELDS = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+] as const
+
+/** `@pyreon/*` names a manifest depends on (dev dependencies only for the scaffold itself). */
+function pyreonNamesOf(
+  json: Record<string, unknown>,
+  fields: readonly string[] = DEP_FIELDS.filter((f) => f !== 'devDependencies'),
+): string[] {
+  const names: string[] = []
+  for (const field of fields) {
+    const deps = json[field]
+    if (deps && typeof deps === 'object') {
+      for (const name of Object.keys(deps)) if (name.startsWith('@pyreon/')) names.push(name)
+    }
+  }
+
+  return names
+}
+
+/** `@pyreon/*` deps declared by any `package.json` in the scaffold (outside `node_modules`). */
+function collectPyreonDeps(projectDir: string): Set<string> {
+  const names = new Set<string>()
+  const visit = (dir: string): void => {
+    // The entry kind comes from the directory read itself: no separate stat
+    // whose answer could be stale by the time the file is opened.
+    for (const dirent of readdirSync(dir, { withFileTypes: true })) {
+      const entry = dirent.name
+      if (entry === 'node_modules' || entry.startsWith('.')) continue
+      const path = join(dir, entry)
+      if (dirent.isDirectory()) visit(path)
+      else if (entry === 'package.json') {
+        const json = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+        for (const name of pyreonNamesOf(json, DEP_FIELDS)) names.add(name)
+      }
+    }
+  }
+  visit(projectDir)
+
+  return names
 }
 
 /**
@@ -661,32 +757,28 @@ const INSTALL_RETRY_DELAY_MS = 20_000
 function runBunInstall(projectDir: string, isolated: boolean): void {
   // Isolated cells (e.g. monorepo template) run install from inside the
   // scaffolded project root so Bun's workspace discovery picks up the
-  // INNER workspaces declaration, not Pyreon's outer one. Non-isolated
-  // cells install from REPO_ROOT so the scaffolded example is picked up
-  // as a workspace member of Pyreon's monorepo (resolving @pyreon/* to
-  // local source).
+  // INNER workspaces declaration, not Pyreon's outer one; their @pyreon/*
+  // deps are workspace tarballs (see `linkWorkspacePackages`). Non-isolated
+  // cells install from REPO_ROOT so the scaffolded example is picked up as a
+  // workspace member of Pyreon's monorepo (resolving @pyreon/* to local
+  // source).
   const cwd = isolated ? projectDir : REPO_ROOT
   if (!isolated) {
     const result = spawnSync('bun', ['install'], { cwd, stdio: 'inherit' })
     if (result.status !== 0) {
       throw new Error(`bun install exited with code ${result.status}`)
     }
+
     return
   }
-  // Isolated cells CAPTURE the output (and replay it to the log) so a
-  // failure can be classified — the release-in-flight signature lives in
-  // bun's stderr, and `stdio: 'inherit'` would throw it away.
+  // Third-party deps still come from the registry: CAPTURE the output so a
+  // registry-side failure can be told apart and retried once.
   for (let attempt = 1; ; attempt++) {
     const result = spawnSync('bun', ['install'], { cwd, encoding: 'utf-8' })
     if (result.stdout) process.stdout.write(result.stdout)
     if (result.stderr) process.stderr.write(result.stderr)
     if (result.status === 0) return
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-    if (isReleaseInFlightInstallFailure(output, readWorkspaceCreateZeroVersion())) {
-      throw new ReleaseInFlightError(
-        'bun install failed resolving @pyreon/* at the workspace version — a release publish is in flight (packages land over several minutes; the create-zero canary can be live while siblings lag)',
-      )
-    }
     if (attempt < INSTALL_ATTEMPTS && isTransientRegistryFailure(output)) {
       // The registry, not the scaffold: say so and try once more after the
       // replication window a fresh publish needs.
@@ -700,118 +792,11 @@ function runBunInstall(projectDir: string, isolated: boolean): void {
   }
 }
 
-/** Typed marker so the cell runner can turn this failure into a SKIP. */
-export class ReleaseInFlightError extends Error {}
-
-/**
- * True when a scaffolded BUILD failed because a package-export subpath that
- * exists in the LOCAL workspace source (e.g. `@pyreon/core/plain`) has not
- * reached npm yet — a release-lag class one step past
- * `isReleaseInFlightInstallFailure`.
- *
- * The install-time check compares a VERSION NUMBER (create-zero's own),
- * which only catches lag when the workspace has actually been bumped ahead
- * of npm by a merged "Version Packages" PR. Between a feature's merge and
- * that PR merging, the version string on `main` still equals npm's last
- * publish — `bun install` succeeds — but the CONTENT has moved (a new
- * `exports` subpath was added) and npm's tarball for that same version
- * number predates it. Rolldown/Vite's resolver then fails at BUILD time:
- * `"./plain" is not exported under the conditions [...] from package
- * /tmp/.../apps/web/node_modules/@pyreon/core` — note the resolver names
- * the package by the absolute path it resolved to (a real npm install has
- * no workspace symlink to shorten it), not the bare specifier. The 0.51.0
- * incident that motivated the install-time check is the same root cause;
- * this is its build-time manifestation.
- *
- * Discriminated from a genuine misconfiguration (a real missing/typo'd
- * export) by confirming the subpath IS declared in the local workspace's
- * own `package.json` for that package — if it isn't there either, this is
- * a real bug and must not be swallowed as release lag.
- */
-export interface UnpublishedSubpathDeps {
-  readLocalExports?: (pkgName: string) => Record<string, unknown> | null
-}
-
-export function isUnpublishedSubpathBuildFailure(
-  output: string,
-  deps: UnpublishedSubpathDeps = {},
-): boolean {
-  // Rolldown/Vite's resolver names the package by whatever it resolved TO,
-  // not the bare specifier — for a real (non-workspace-linked) npm install
-  // that's an ABSOLUTE PATH ending in `node_modules/@pyreon/<name>`:
-  //   from package /tmp/.../apps/web/node_modules/@pyreon/core (see …)
-  // A bare `@pyreon/core` is also accepted (belt-and-braces for whatever
-  // other resolver/phrasing might emit the short form) — either way, the
-  // package identity is the trailing `@pyreon/<name>` segment of whatever
-  // token follows "from package ".
-  const match =
-    /"([^"]+)" is not exported under the conditions \[[^\]]*\] from package (\S+)/.exec(output)
-  if (!match) return false
-  const subpath = match[1]
-  const rawPackageToken = match[2]
-  if (subpath === undefined || rawPackageToken === undefined) return false
-  const pkgMatch = /(@pyreon\/[\w.-]+)$/.exec(rawPackageToken)
-  if (!pkgMatch) return false
-  const pkgName = pkgMatch[1]
-  if (pkgName === undefined) return false
-  const readExports = deps.readLocalExports ?? readLocalPackageExports
-  // Never let a classifier crash replace the real build error with an
-  // opaque one — same discipline as isReleaseInFlightInstallFailure.
-  try {
-    const exportsMap = readExports(pkgName)
-    if (!exportsMap) return false
-    return Object.prototype.hasOwnProperty.call(exportsMap, subpath)
-  } catch {
-    return false
+function runBuild(cwd: string): void {
+  const result = spawnSync('bun', ['run', 'build'], { cwd, stdio: 'inherit' })
+  if (result.status !== 0) {
+    throw new Error(`bun run build exited with code ${result.status}`)
   }
-}
-
-/**
- * Find `pkgName`'s package.json under `packages/*​/<short-name>/` and return
- * its `exports` map, or `null` if the package or its exports can't be
- * read. Pure best-effort — any I/O failure means "can't confirm this is
- * release lag", which routes the caller back to treating it as a real
- * failure rather than spuriously skipping.
- */
-function readLocalPackageExports(pkgName: string): Record<string, unknown> | null {
-  const shortName = pkgName.replace(/^@pyreon\//, '')
-  try {
-    for (const category of readdirSync(resolve(REPO_ROOT, 'packages'))) {
-      const pkgJsonPath = resolve(REPO_ROOT, 'packages', category, shortName, 'package.json')
-      if (!existsSync(pkgJsonPath)) continue
-      const data = JSON.parse(readFileSync(pkgJsonPath, 'utf-8')) as {
-        exports?: Record<string, unknown>
-      }
-      return data.exports ?? null
-    }
-  } catch {
-    return null
-  }
-  return null
-}
-
-function runBuild(cwd: string, isolated: boolean): void {
-  if (!isolated) {
-    const result = spawnSync('bun', ['run', 'build'], { cwd, stdio: 'inherit' })
-    if (result.status !== 0) {
-      throw new Error(`bun run build exited with code ${result.status}`)
-    }
-    return
-  }
-  // Isolated cells CAPTURE the output (and replay it to the log) so a
-  // release-lag build failure can be classified — mirrors runBunInstall's
-  // treatment of the install-time symptom of the same root cause.
-  const result = spawnSync('bun', ['run', 'build'], { cwd, encoding: 'utf-8' })
-  if (result.stdout) process.stdout.write(result.stdout)
-  if (result.stderr) process.stderr.write(result.stderr)
-  if (result.status === 0) return
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-  if (isUnpublishedSubpathBuildFailure(output)) {
-    throw new ReleaseInFlightError(
-      'bun run build failed resolving a package export subpath that exists in workspace source but has not reached npm yet (the changesets "Version Packages" PR that would publish it has not merged) — the isolated cell resolves @pyreon/* from real npm, so this is structural release lag, not a scaffold bug',
-    )
-  }
-  throw new Error(`bun run build exited with code ${result.status}`)
 }
 
 /**
@@ -903,140 +888,8 @@ async function waitForUrl(read: () => string, timeoutMs: number): Promise<string
 interface CellResult {
   name: string
   ok: boolean
-  skipped?: boolean
-  /** If `skipped`, a short string explaining why (surfaces in the summary). */
-  skipReason?: string
   error?: string
   durationMs: number
-}
-
-/**
- * Detect when an isolated cell would fail STRUCTURALLY due to the
- * workspace being ahead of npm.
- *
- * Isolated cells (today: `cpa-smoke-monorepo-vercel`) run `bun install`
- * from the SCAFFOLDED project root, which resolves `@pyreon/*` deps via
- * the npm registry — not via Pyreon's outer workspace. The scaffolder
- * pins `@pyreon/*` to `^${PYREON_VERSION}` (see
- * `packages/zero/create-zero/src/generators/package-json.ts`), reading
- * its own `package.json` version. If the workspace `create-zero` is at
- * `0.<X+1>.0` but npm's latest is `0.<X>.<Y>`, the install fails with
- * "No version matching ^0.<X+1>.0 found … (but package exists)" for
- * every framework package.
- *
- * Two scenarios produce this state:
- *
- * 1. **changesets release PR branch** (`changeset-release/*`) — the
- *    bumped versions are about to be published by the same PR's merge.
- *    Branch-name detected (cheapest signal, no network).
- *
- * 2. **Inter-release dev branches** — between when a version-packages
- *    PR merges and when its release.yml run successfully publishes,
- *    the workspace carries the new versions but npm doesn't. Branch-
- *    name doesn't catch this case (any feature branch may have rebased
- *    on the merged version-bump). Network-detected by comparing the
- *    workspace `create-zero` version to npm's latest.
- *
- * Both are STRUCTURAL — the test asserts published-version installability
- * for versions that aren't on npm yet. Skip with a clear, logged reason.
- * Non-isolated cells keep running — they install from REPO_ROOT (workspace
- * path) and don't need npm.
- *
- * Override `PYREON_SKIP_ISOLATED_SCAFFOLD_SMOKE=1` exists for local
- * reproduction without faking the branch name.
- */
-/**
- * Test-injectable dependencies. Defaults read the real workspace +
- * real npm registry. Tests pass stubs.
- */
-export interface ShouldSkipIsolatedCellDeps {
-  readWorkspaceVersion?: () => string | null
-  /** The version npm serves for `pkg` on `distTag`, or null (absent tag/package, or npm unreachable). */
-  fetchNpmVersion?: (pkg: string, distTag: string) => string | null
-  readPreState?: () => PreState | null
-}
-
-export function shouldSkipIsolatedCell(deps: ShouldSkipIsolatedCellDeps = {}): {
-  skip: boolean
-  reason: string
-} {
-  if (process.env['PYREON_SKIP_ISOLATED_SCAFFOLD_SMOKE'] === '1') {
-    return {
-      skip: true,
-      reason: 'PYREON_SKIP_ISOLATED_SCAFFOLD_SMOKE=1 set (local override)',
-    }
-  }
-  // 1. Release-PR branch — cheapest signal, no network.
-  // GitHub Actions sets GITHUB_HEAD_REF to the PR's source branch on
-  // pull_request / pull_request_target events. On push events it's empty.
-  const headRef = process.env['GITHUB_HEAD_REF'] ?? ''
-  if (headRef.startsWith('changeset-release/')) {
-    return {
-      skip: true,
-      reason: `running on changesets release PR branch "${headRef}" — bumped @pyreon/* versions are not yet on npm`,
-    }
-  }
-  // 2. Workspace ahead of npm — ask npm for @pyreon/create-zero on the
-  // dist-tag the WORKSPACE version ships on and compare. Same package the
-  // scaffolder reads its own version from, so it's the right canary.
-  //
-  // The channel matters during a release-candidate series: the workspace is
-  // `1.0.0-rc.N` and `latest` stays `0.x`, so comparing with `latest` would
-  // skip the isolated cells for the WHOLE series — exactly when installing
-  // `^1.0.0-rc.N` from npm is worth testing. Compare with the `rc` tag; fall
-  // back to `latest` only while that tag does not exist yet (rc.0 not out).
-  const readVer = deps.readWorkspaceVersion ?? readWorkspaceCreateZeroVersion
-  const fetchVer = deps.fetchNpmVersion ?? fetchNpmVersionOnTag
-  const workspaceVersion = readVer()
-  if (workspaceVersion) {
-    let tag = 'latest'
-    try {
-      tag = distTagFor(workspaceVersion, (deps.readPreState ?? (() => readPreState(REPO_ROOT)))())
-    } catch {
-      // A prerelease no pre mode accounts for has no channel; `latest` is
-      // the conservative comparison (it skips, which is what such a
-      // workspace needs — its version is never on npm).
-    }
-    const onTag = fetchVer('@pyreon/create-zero', tag)
-    const npmVersion = onTag ?? (tag === 'latest' ? null : fetchVer('@pyreon/create-zero', 'latest'))
-    const shown = onTag !== null ? tag : 'latest'
-    if (npmVersion && compareSemver(workspaceVersion, npmVersion) > 0) {
-      return {
-        skip: true,
-        reason: `workspace @pyreon/create-zero is ${workspaceVersion} but npm ${shown} is ${npmVersion} — scaffolder would pin ^${workspaceVersion} which doesn't exist on npm yet`,
-      }
-    }
-  }
-  return { skip: false, reason: '' }
-}
-
-function readWorkspaceCreateZeroVersion(): string | null {
-  try {
-    const pkgPath = resolve(REPO_ROOT, 'packages', 'zero', 'create-zero', 'package.json')
-    const data = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { version?: string }
-    return data.version ?? null
-  } catch {
-    return null
-  }
-}
-
-function fetchNpmVersionOnTag(pkg: string, distTag: string): string | null {
-  // `npm view <pkg>@<tag> version` prints the version that tag points at.
-  // 404 (package or tag missing) → nonzero exit → return null.
-  // Network failure → same. Defensive: if we can't reach npm, fall through
-  // to the runtime install failure rather than spuriously skipping.
-  try {
-    const result = spawnSync('npm', ['view', `${pkg}@${distTag}`, 'version'], {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 10_000,
-    })
-    if (result.status !== 0) return null
-    const out = result.stdout?.trim() ?? ''
-    return out.length > 0 ? out : null
-  } catch {
-    return null
-  }
 }
 
 async function runCell(cell: Cell, opts: { keep: boolean }): Promise<CellResult> {
@@ -1044,23 +897,6 @@ async function runCell(cell: Cell, opts: { keep: boolean }): Promise<CellResult>
   // doesn't conflict with Pyreon's outer workspace discovery. Non-isolated
   // cells go under examples/ so @pyreon/* deps resolve to local source.
   const isolated = cell.isolated === true
-
-  // Auto-skip isolated cells when the workspace is ahead of npm — see
-  // `shouldSkipIsolatedCell` doc for the structural rationale.
-  if (isolated) {
-    const release = shouldSkipIsolatedCell()
-    if (release.skip) {
-      console.log(`\n──── ${cell.name} ─────────────────────────────────────────`)
-      console.log(`⊘ SKIPPED — ${release.reason}`)
-      return {
-        name: cell.name,
-        ok: true,
-        skipped: true,
-        skipReason: release.reason,
-        durationMs: 0,
-      }
-    }
-  }
 
   const parentDir = isolated
     ? mkdtempSync(join(tmpdir(), 'cpa-smoke-'))
@@ -1080,15 +916,16 @@ async function runCell(cell: Cell, opts: { keep: boolean }): Promise<CellResult>
   try {
     console.log(`\n──── ${cell.name} ─────────────────────────────────────────`)
     runScaffolder(cell, parentDir)
+    if (isolated) linkWorkspacePackages(projectDir, join(parentDir, 'packs'))
     runBunInstall(projectDir, isolated)
-    runBuild(projectDir, isolated)
+    runBuild(projectDir)
     cell.smoke(projectDir)
     // Every non-isolated scaffold must pass its OWN gates: it typechecks,
     // and `doctor:ci` (the script it ships for users' CI, run from an
     // isolated copy — see `runDoctorCiIsolated`) exits 0. A
     // scaffold that fails either tells users their fresh app is broken.
-    // Isolated (npm-resolved) cells run published packages, which a
-    // source change cannot fix, so they are exempt.
+    // Isolated cells are exempt: their scaffold root is a workspace
+    // dispatcher with no typecheck / doctor scripts of its own.
     if (!isolated) {
       runProjectScript(projectDir, 'typecheck')
       await runDoctorCiIsolated(projectDir)
@@ -1104,19 +941,13 @@ async function runCell(cell: Cell, opts: { keep: boolean }): Promise<CellResult>
 
     const durationMs = Date.now() - start
     console.log(`✓ ${cell.name} (${(durationMs / 1000).toFixed(1)}s)`)
+
     return { name: cell.name, ok: true, durationMs }
   } catch (err) {
     const durationMs = Date.now() - start
     const msg = err instanceof Error ? err.message : String(err)
-    // Release-in-flight is the same STRUCTURAL state the pre-install canary
-    // skips — it just materialized between the canary check and the install
-    // (packages land over minutes; the canary can be live while siblings
-    // lag). Same verdict: SKIP, loudly, not a failure.
-    if (err instanceof ReleaseInFlightError) {
-      console.log(`⊘ ${cell.name} SKIPPED (${(durationMs / 1000).toFixed(1)}s) — ${msg}`)
-      return { name: cell.name, ok: true, skipped: true, skipReason: msg, durationMs }
-    }
     console.log(`✗ ${cell.name} (${(durationMs / 1000).toFixed(1)}s): ${msg}`)
+
     return { name: cell.name, ok: false, error: msg, durationMs }
   } finally {
     removeCell?.()
@@ -1150,17 +981,13 @@ async function main(): Promise<void> {
   }
 
   const failures = results.filter((r) => !r.ok)
-  const skipped = results.filter((r) => r.skipped === true)
   const totalMs = results.reduce((sum, r) => sum + r.durationMs, 0)
 
   console.log('\n──── Summary ───────────────────────────────────────────────')
-  console.log(
-    `Total: ${(totalMs / 1000).toFixed(1)}s across ${results.length} cell(s) (${skipped.length} skipped)`,
-  )
+  console.log(`Total: ${(totalMs / 1000).toFixed(1)}s across ${results.length} cell(s)`)
   for (const r of results) {
-    // ⊘ = skipped (auto-bypass per scripted contract); ✓ = ran + passed; ✗ = failed.
-    const status = r.skipped ? '⊘' : r.ok ? '✓' : '✗'
-    const detail = r.skipped ? ` — SKIPPED (${r.skipReason})` : r.error ? ` — ${r.error}` : ''
+    const status = r.ok ? '✓' : '✗'
+    const detail = r.error ? ` — ${r.error}` : ''
     console.log(`  ${status} ${r.name}${detail}`)
   }
 
@@ -1170,12 +997,9 @@ async function main(): Promise<void> {
   }
 }
 
-// `shouldSkipIsolatedCell` is exported inline above (see its doc block
-// for the structural rationale). Tests import it from this module.
-
 // Only execute the matrix when invoked directly (`bun
 // scripts/scaffold-smoke.ts ...`), NOT when imported from a test
-// (`import { shouldSkipIsolatedCell } from '.../scripts/scaffold-smoke'`).
+// (`import { isTransientRegistryFailure } from '.../scripts/scaffold-smoke'`).
 // `import.meta.main` is Bun's idiomatic equivalent of Python's
 // `__name__ == '__main__'` — true only for the entry-point module.
 if (import.meta.main) {

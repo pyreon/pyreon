@@ -15,7 +15,7 @@ pyreon-native check     --lsp
 pyreon-native assets    --target=<ios|android|web> --source=<dir> --out=<dir>
 pyreon-native stage-web --target=<ios|android> --source=<dir> --out=<dir>
 pyreon-native dev       --target=<ios|android> [--app=<dir>] [--device=<name|id>] [--once]
-pyreon-native wire      [--app=<dir>] [--android-out=<file>] [--ios-out=<dir>] [--json]
+pyreon-native wire      [--app=<dir>] [--app-source=<dir>] [--android-out=<file>] [--ios-out=<dir>] [--json]
 pyreon-native symbolicate <report.json> [--symbols=<dir>] [--mapping=<file>] [--dsym=<path>] [--retrace=<path>]
 ```
 
@@ -117,6 +117,10 @@ console.log(`compiled ${result.filesCompiled} files`)
 ```
 
 `resolveNativeSources` / `findPackageDir` / `swiftModules` (also exported) are the resolver family `wire` is built on, for consumers that want the resolved source list without going through the CLI.
+
+## Use-gated Android capabilities
+
+A package can ship Kotlin that only some apps need under `pyreon.native.kotlinOptIn: [{ dir, whenUses, gradle, proguard }]`. `wire --android-out=<file>` adds such a dir to the srcDirs only when the app source (`--app-source`, default `<app>/src`) names one of `whenUses`, and writes its Maven artifacts to `pyreon-native.dependencies` and its R8 rules to `pyreon-native-rules.pro` beside the srcDirs file; a scaffolded `build.gradle.kts` reads both. When the app uses such a capability and its module reads neither file, `wire` exits 2 and names what to add. `@pyreon/hooks` uses it for `useBackgroundTasks` (WorkManager).
 
 ## Build / test locally
 

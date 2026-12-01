@@ -15,6 +15,8 @@
  * the RNG at the start of each framework via `resetRng()`.
  */
 
+import { captureDomShape, type DomShape } from '../dom-shape'
+
 export interface BenchResult {
   name: string
   /** Median in ms across `runs` timed samples (warmup excluded). */
@@ -61,6 +63,80 @@ export interface BenchSuite {
    * each one in place of a number.
    */
   gateFailures?: { name: string; error: string }[]
+  /**
+   * The DOM each op left behind, captured after its FIRST iteration when
+   * `configureScenarioRun` enabled capture. That state is the same for every
+   * arm only if the op's input data is: a scenario that draws rows from the
+   * shared generator must seed it per op (`seedOpData`, done by
+   * `gateThenTime`), because adaptive warmup runs earlier ops a different
+   * number of times per arm. `bench-scenarios.ts` compares these across arms and fails the
+   * run when two arms built different DOMs (`dom-shape.ts`).
+   */
+  domShapes?: { name: string; shape: DomShape }[]
+}
+
+/**
+ * Per-page run options, set once by `main.ts` before a scenario runs.
+ *  - `captureDomShapes`: record `suite.domShapes` (one walk per op, untimed).
+ *  - `gateOnly`: run every op exactly ONCE (reset → op → commit → verify, or
+ *    one batch cycle with its probes), capture its DOM shape, and report that
+ *    single untimed-quality sample. For `bench-scenarios.ts --gate-only`,
+ *    which checks correctness and DOM equality without timing anything.
+ */
+let captureShapes = false
+let gateOnly = false
+export function configureScenarioRun(opts: { captureDomShapes: boolean; gateOnly: boolean }): void {
+  captureShapes = opts.captureDomShapes || opts.gateOnly
+  gateOnly = opts.gateOnly
+}
+
+function recordShape(name: string, suite: BenchSuite): void {
+  if (!captureShapes) return
+  ;(suite.domShapes ??= []).push({ name, shape: captureDomShape(suite.container) })
+}
+
+/** `--gate-only`: run the op once (or one batch cycle), verify, record its DOM. */
+async function gateOnlyBench(
+  name: string,
+  suite: BenchSuite,
+  fn: () => void | Promise<void>,
+  options: BenchOptions,
+  K: number,
+): Promise<BenchResult> {
+  let elapsed: number
+  if (K > 1) {
+    // One cycle with the batch's own pre/post probes (K = 1).
+    elapsed = await batchSample(suite, fn, options, 1)
+  } else {
+    if (options.reset) await options.reset()
+    const gate = OP_GATES[name]
+    const gatePre = gate ? gate.pre(suite.container) : undefined
+    const t0 = performance.now()
+    await fn()
+    if (options.commit) await options.commit()
+    suite.container.getBoundingClientRect()
+    elapsed = performance.now() - t0
+    await runVerify(name, suite, options, gate, gatePre)
+  }
+  recordShape(name, suite)
+  const result = singleSampleResult(name, elapsed)
+  suite.results.push(result)
+  return result
+}
+
+function singleSampleResult(name: string, elapsed: number): BenchResult {
+  return {
+    name,
+    median: elapsed,
+    p90: elapsed,
+    min: elapsed,
+    max: elapsed,
+    runs: 1,
+    ci95: [elapsed, elapsed],
+    cv: 0,
+    warmupUsed: 0,
+    samples: [elapsed],
+  }
 }
 
 /**
@@ -403,6 +479,7 @@ async function benchBatched(
 ): Promise<BenchResult> {
   for (let w = 0; w < BATCH_WARMUP; w++) {
     await batchSample(suite, fn, options, K)
+    if (w === 0) recordShape(name, suite)
     forceGc()
     await tick()
   }
@@ -610,6 +687,7 @@ export async function bench(
   options: BenchOptions = {},
 ): Promise<BenchResult> {
   const K = options.batchK ?? 0
+  if (gateOnly) return gateOnlyBench(name, suite, fn, options, K)
   if (K > 1) return benchBatched(name, suite, fn, options, K)
   // Adaptive warmup. Track p90 of a rolling STABILIZE_WINDOW.
   // Stop early when two consecutive windows agree within tolerance.
@@ -633,6 +711,9 @@ export async function bench(
     warmupSamples.push(elapsed)
     warmupUsed++
     await runVerify(name, suite, options, gate, gatePre)
+    // After the FIRST iteration only: later iterations depend on the adaptive
+    // warmup count. (The op's input data must be per-op too — `seedOpData`.)
+    if (warmupUsed === 1) recordShape(name, suite)
     forceGc()
     await tick()
     // Check stabilisation only after we have enough samples.
@@ -814,6 +895,46 @@ function rng(): number {
 export function resetRng(): void {
   _rngState = RNG_SEED
   _nextId = 1
+}
+
+/**
+ * Ids reserved for each op's data stream (`seedOpData`). An op mints at most
+ * `(WARMUP_MAX + RUNS) × rows-per-iteration` ids (35,000 for a 1,000-row op
+ * that rebuilds every iteration), well inside the stride.
+ */
+export const OP_DATA_STRIDE = 100_000
+
+/**
+ * Put the row generator (id counter + RNG) into the state reserved for op
+ * number `opIndex` of a scenario, so the op's data does not depend on how many
+ * iterations the ops before it ran.
+ *
+ * `resetRng()` at arm start is not enough on its own: `bench()` warms up
+ * ADAPTIVELY (5–15 iterations, until the timings settle), so an op that builds
+ * rows in its `reset` advances the shared counter by an arm-dependent amount,
+ * and every later op of that arm renders different ids, labels and id-derived
+ * branches. The arms then do different work and the DOM-shape gate's text hash
+ * differs between them (2026-11-26, `maplist`: Vue 3 alone diverged on every op
+ * after `replace all`, while `--gate-only`, one iteration per op, passed).
+ *
+ * Op `k` gets ids from `(k + 1) × OP_DATA_STRIDE + 1` and its own RNG seed:
+ * identical for every arm and pass, never overlapping another op's ids (so a
+ * keyed list never sees a reused key across an op boundary), and disjoint
+ * from ids minted before the first op (`resetRng()` starts at 1). Call it
+ * between ops, outside every timed region; it throws when the previous stream
+ * ran into this one's ids rather than silently reusing keys.
+ */
+export function seedOpData(opIndex: number): void {
+  const base = (opIndex + 1) * OP_DATA_STRIDE
+  if (_nextId > base + 1) {
+    throw new Error(
+      `[bench] op ${opIndex}'s data stream starts at id ${base + 1}, but the generator is ` +
+        `already at ${_nextId}: an earlier op minted more than OP_DATA_STRIDE (${OP_DATA_STRIDE}) ` +
+        `ids. Raise OP_DATA_STRIDE.`,
+    )
+  }
+  _nextId = base + 1
+  _rngState = (RNG_SEED + Math.imul(opIndex + 1, 0x85ebca6b)) | 0
 }
 
 const ADJECTIVES = [

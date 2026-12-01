@@ -8,6 +8,36 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
+// ── The app's ONE version source: ../version.xcconfig ──
+// The iOS build reads the same file (ios/project.yml `configFiles`), so a release
+// bump is one edit: MARKETING_VERSION is versionName and CFBundleShortVersionString,
+// CURRENT_PROJECT_VERSION is versionCode and CFBundleVersion.
+val pyreonVersionFile = rootProject.file("../version.xcconfig")
+
+fun pyreonVersion(key: String): String {
+    if (!pyreonVersionFile.exists()) {
+        throw GradleException("[Pyreon] ${pyreonVersionFile.path} is missing. It is the app's one version source (MARKETING_VERSION, CURRENT_PROJECT_VERSION), shared with the iOS build.")
+    }
+    val value = pyreonVersionFile.readLines()
+        .map { it.substringBefore("//").trim() }
+        .firstOrNull { it.contains("=") && it.substringBefore("=").trim() == key }
+        ?.substringAfter("=")
+        ?.trim()
+    if (value.isNullOrEmpty()) {
+        throw GradleException("[Pyreon] ${pyreonVersionFile.path} sets no $key. Add the line: $key = <value>")
+    }
+    return value
+}
+
+fun pyreonVersionCode(): Int {
+    val raw = pyreonVersion("CURRENT_PROJECT_VERSION")
+    val code = raw.toIntOrNull()
+    if (code == null || code < 1 || code > 2100000000) {
+        throw GradleException("[Pyreon] CURRENT_PROJECT_VERSION in ${pyreonVersionFile.path} is \"$raw\". It is the Android versionCode as well, so it must be a whole number from 1 to 2100000000.")
+    }
+    return code
+}
+
 android {
     namespace = "com.pyreon"
     compileSdk = 37
@@ -16,8 +46,8 @@ android {
         applicationId = "com.pyreon.PyreonTasks"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = pyreonVersionCode()
+        versionName = pyreonVersion("MARKETING_VERSION")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Every instrumented test starts from a fresh-install app state: the
         // orchestrator (testOptions below) runs each test in its own process and
@@ -111,7 +141,10 @@ dependencies {
     // core set only (never -extended; PR-1.3's curated map is core-only).
     implementation("androidx.compose.material:material-icons-core")
     // Remote <Image src="http…"> → Coil's AsyncImage.
-    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    // Coil 3 has no network fetcher by default: without this an http(s)
+    // model renders nothing. Rides the okhttp artifact this file declares.
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")

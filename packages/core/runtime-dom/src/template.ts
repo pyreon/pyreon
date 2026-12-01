@@ -1,25 +1,28 @@
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { _childText, _isStructuralChild } from '@pyreon/core'
+import { _isStructuralChild } from '@pyreon/core/internal'
+import { getContextOwner } from '@pyreon/reactivity'
 import {
   _noopDispose,
   _rdCloseBindingFrame,
   _rdLabelBinding,
   _rdLabelDirect,
   _rdNodeId,
+  _rdNoteTarget,
   _rdOpenBindingFrame,
-  getContextOwner,
   _renderBind,
-} from '@pyreon/reactivity'
+} from '@pyreon/reactivity/internal'
 import { _tagTextBinding } from './binding-registry'
+import { textChanged, textValue, type TextValue } from './text-value'
 import { _takeParkedRange, hasParkedRange, isMidSlotText, peekParkedRange } from './slot-brands'
 import {
   _adoptParkedText,
   _beginParkBatch,
   _endParkBatch,
-  _parkText,
+  _park,
+  _parkCloser,
   _parkedPending,
   _slotHydrator,
-  _takeParkedText,
+  _takeParked,
 } from './parked-text'
 import {
   _adoptingCompiledBind,
@@ -27,6 +30,7 @@ import {
   _markServerText,
   rangeText,
   reportFirstText,
+  devAdoptedTextWrite,
   reportTextWrite,
 } from './hydration-debug'
 import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, ownByScope, type PolyTextCore } from './mount'
@@ -114,8 +118,8 @@ function _isMountableTextValue(v: unknown): boolean {
 }
 
 /**
- * Replace `node`'s children with ONE text node holding `text` — the
- * `textContent =` write, except that a NUMBER reaches the DOM unconverted.
+ * Replace `node`'s children with ONE text node holding `text` — a
+ * `textContent =` write, with a NUMBER handed to the DOM unconverted.
  *
  * Why a number is never `String()`-ed here: JS-side Number→String of more than
  * ~200 distinct integers makes V8 grow its Number→String cache
@@ -124,12 +128,14 @@ function _isMountableTextValue(v: unknown): boolean {
  * `ToString`, so the characters are identical) does not touch that cache. A
  * `<For>` of rows rendering `{row.id}` paid the 64 KB once per page.
  *
- * Why not `textContent = n`: happy-dom writes `''` for a falsy number (`0`,
- * `NaN`). `replaceChildren(n)` converts per the spec in every environment.
+ * Why `textContent` and not `replaceChildren(n)` / `append(n)` /
+ * `createTextNode(n)`: it is the cheapest of them in Chromium, ~21 µs less per
+ * 1,000 row-id cells than `replaceChildren(n)` on the row board's create path.
+ * happy-dom writes `''` for `textContent = 0` / `NaN`; that is fixed in the
+ * test setup (`vitest.setup.ts`), never bent around here.
  */
 function _replaceText(node: Element, text: string | number): void {
-  if (typeof text === 'number') node.replaceChildren(text as unknown as string)
-  else node.textContent = text
+  node.textContent = text as string
 }
 
 /**
@@ -162,9 +168,11 @@ export function _setChild(node: Element, value: unknown): void {
   // strength of a row whose cell held a string. Both kinds go to the
   // marker-less slot hydrator, which walks the value against the server's
   // child list and adopts it.
+  // A #4599 region is claimed there by identity (see `_park`, `regions.ts`),
+  // or mounted fresh where user code filled it.
   if (typeof value === 'function' || _isMountableTextValue(value)) {
     if (!_freshBind && _slotHydrator !== null) {
-      ownByScope(_slotHydrator(value as never, node, null))
+      ownByScope(_slotHydrator(value as never, node, null, 1))
       return
     }
     // The element leaves as a unit with its template, so the mount needs only
@@ -182,21 +190,16 @@ export function _setChild(node: Element, value: unknown): void {
     // skipped (`textContent =` would replace any children regardless).
     const fc = _freshBind ? null : node.firstChild
     // The shared child-text rule (`_childText`), never the DOM's own coercion:
-    // `textContent = ['a', 'b']` renders `a,b` where SSR renders `ab`, and the
-    // DOM's handling of a number is not even uniform across implementations
-    // (happy-dom writes `''` for `0`). A string, the dominant value, skips the
-    // call. A NUMBER is handed to the DOM unconverted (see `_replaceText`).
-    const text = typeof value === 'string' || typeof value === 'number' ? value : _childText(value)
+    // `textContent = ['a', 'b']` renders `a,b` where SSR renders `ab`. A
+    // string, the dominant value, skips the call. A NUMBER is handed to the DOM
+    // unconverted (see `_replaceText`).
+    const text = textValue(value)
     // Dev, adopting: the same write, reported if it changed the server's text
-    // (#4419). A separate block so production keeps exactly the write below.
+    // (#4419). A separate block so production keeps exactly the write below:
+    // neither consumes a #4599 region's mark, so `_settleRegions` treats the
+    // region the same in both builds.
     if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
-      const before = node.textContent ?? ''
-      if (fc !== null && fc.nodeType === 3 && fc.nextSibling === null) {
-        ;(fc as Text).data = text as string
-      } else {
-        _replaceText(node, text)
-      }
-      reportTextWrite(node, before, 'text')
+      devAdoptedTextWrite(node, fc, text, _replaceText)
 
       return
     }
@@ -251,7 +254,7 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // child list, so it is handed over as `_mountSlot` hands over its own.
   const open = isRangeOpen(placeholder)
   if (_slotHydrator !== null && (open || (!isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)))) {
-    ownByScope(_slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null))
+    ownByScope(_slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null, 1))
     return
   }
   // A function is an accessor (see `_setChild`) — mount it reactively.
@@ -264,7 +267,7 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
     // "null" (and "false", and `a,b` for an array) on the page where SSR
     // renders nothing / `ab`. A number reaches the DOM unconverted (see
     // `_replaceText`); `createTextNode` and `Text.data` convert it per the spec.
-    const text = (typeof value === 'string' || typeof value === 'number' ? value : _childText(value)) as string
+    const text = textValue(value) as string
     if (!isMidSlotText(placeholder)) {
       parent.replaceChild(document.createTextNode(text), placeholder)
     } else if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
@@ -406,16 +409,17 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
     // functions (a VNode, an accessor) keep the general path below.
     const v = d.value as unknown
     if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {
-      // A number on a FRESH clone goes to the DOM unconverted (see
-      // `_replaceText`); an adopted node keeps the string read-back below.
-      if (typeof v === 'number' && _freshBind) {
-        node.data = v as unknown as string
+      // A number goes to the DOM unconverted (see `text-value.ts`). A FRESH
+      // clone is written outright; an adopted node only when its server text
+      // differs.
+      const next = textValue(v)
+      if (_freshBind) {
+        node.data = next as string
         return _noopDispose
       }
-      const next = v == null || typeof v === 'boolean' ? '' : String(v as string | number)
       if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
         reportFirstText(node, v, next, 'reactive')
-      if (node.data !== next) node.data = next
+      if (textChanged(next, node.data)) node.data = next as string
 
       return _noopDispose
     }
@@ -435,27 +439,22 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
  */
 function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType<typeof getContextOwner>): () => void {
   let core: PolyTextCore | null = null
-  // Last string written — same read-back saving as the fast path above.
-  let written: string | null | undefined = null
+  // Last value written, raw — same read-back saving as the fast path above.
+  let written: TextValue | null | undefined = null
   const disposeEffect = _renderBind(() => {
     const v = fn()
     if (core !== null) {
       core.apply(v as VNodeChild)
       return
     }
-    const next =
-      v == null || typeof v === 'boolean'
-        ? ''
-        : typeof v === 'object'
-          ? _childText(v)
-          : String(v as string | number)
+    const next = textValue(v)
     if (written === null) {
       written = _freshBind ? undefined : node.data
       // Dev: the first write into ADOPTED server text (#4419).
       if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
         reportFirstText(node, v, next, 'reactive')
     }
-    if (next !== written) {
+    if (textChanged(next, written)) {
       if (typeof v === 'object' && v !== null && _isMountableTextValue(v)) {
         const parent = node.parentNode
         if (parent !== null) {
@@ -465,7 +464,8 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
         }
       }
       if (process.env.NODE_ENV !== 'production') _warnTextCoercion(v, node)
-      node.data = next
+      // A number goes to the DOM unconverted (see `text-value.ts`).
+      node.data = next as string
       written = next
     }
   })
@@ -503,29 +503,27 @@ export function _bindText(
     // an upgrade, the combined cleanup after one. The returned disposer reads it
     // late so ONE stable function survives the subscriber swap.
     let disposer: (() => void) | null = null
-    // The string this binding last wrote. Comparing against it instead of
-    // reading `node.data` back saves a DOM read (and the string it returns) on
-    // every update. `null` until the first call, which reads the node once so a
-    // hydration-adopted node whose server text already matches is not rewritten.
+    // The value this binding last wrote, RAW (a number stays a number, see
+    // `text-value.ts`). Comparing against it instead of reading `node.data`
+    // back saves a DOM read (and the string it returns) on every update.
+    // `null` until the first call, which reads the node once so a
+    // hydration-adopted node whose server text already matches is not
+    // rewritten (`textChanged` compares a number with that text by the DOM's
+    // own conversion).
     // `undefined` = the first call ran on a FRESH clone, where the current text
     // is the template placeholder and nothing needs preserving: write
     // unconditionally instead of reading the node back.
-    let written: string | null | undefined = null
+    let written: TextValue | null | undefined = null
     const textUpdate = () => {
       const v = source._v
-      const next =
-      v == null || typeof v === 'boolean'
-        ? ''
-        : typeof v === 'object'
-          ? _childText(v)
-          : String(v as string | number)
+      const next = textValue(v)
       if (written === null) {
         written = _freshBind ? undefined : node.data
         // Dev: the first write into ADOPTED server text (#4419).
         if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
           reportFirstText(node, v, next, 'reactive')
       }
-      if (next !== written) {
+      if (textChanged(next, written)) {
         // Value actually changed — the ONLY place the upgrade check runs, never
         // on the no-change hot path. Strings and numbers short-circuit on typeof.
         if (typeof v === 'object' && v !== null && _isMountableTextValue(v)) {
@@ -551,7 +549,7 @@ export function _bindText(
           // through to the historical String() coercion + dev warning.
         }
         if (process.env.NODE_ENV !== 'production') _warnTextCoercion(v, node)
-        node.data = next
+        node.data = next as string
         written = next
       }
     }
@@ -579,6 +577,22 @@ export function _bindText(
   // Fallback: bare callable. Use the compiler-provided receiver/caller when
   // present (it preserves `this` for member-expression sources).
   return bindTextTracked(resolveSlowCaller(source, caller, receiver), node, ownerAtSetup)
+}
+
+// ─── Compiled text sink ──────────────────────────────────────────────────────
+
+/**
+ * Compiled sink for a text node that a single-source updater writes with an
+ * already-formatted value: a signal method call (`{n().toFixed(2)}` →
+ * `_bindDirect(n, (v) => _setText(t, v.toFixed(2)))`) and a selector ternary
+ * (`{isSel(k) ? 'X' : 'Y'}` → `sel.subscribe(k, (m) => _setText(t, …))`).
+ * The write is the raw `.data` assignment those updaters always made; the
+ * helper exists so the write is reported to devtools (#4446), as every other
+ * compiled sink's is (`_setAttr`, `_setClass`, …).
+ */
+export function _setText(node: Text, value: unknown): void {
+  if (process.env.NODE_ENV !== 'production') _rdNoteTarget(node, 'text')
+  node.data = value as string
 }
 
 // ─── Direct signal binding (bypasses effect system) ──────────────────────────
@@ -618,11 +632,17 @@ export function _bindDirect(
     // binding, then the node `direct()` registered is labelled (`dom` when no
     // setter reported a write) and its disposer tagged. One body for both
     // builds: in production the dev calls fold away and `dispose` collapses
-    // into the return. No try/finally — Bun keeps an emptied `finally {}`; see
-    // `renderEffect` for why a frame left open by a throw is harmless.
-    if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
-    updater(source._v)
-    if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
+    // into the return. The frame closes in a `finally` (dev branch only — Bun
+    // keeps an emptied `finally {}`, see `renderEffect`), so a throwing
+    // updater cannot leave it open.
+    if (process.env.NODE_ENV !== 'production') {
+      _rdOpenBindingFrame()
+      try {
+        updater(source._v)
+      } finally {
+        _rdCloseBindingFrame()
+      }
+    } else updater(source._v)
     const dispose = source.direct(() => updater(source._v))
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(dispose, 1)
 
@@ -756,26 +776,13 @@ export function _setTplAdoptVerifier(v: TplAdoptVerifier): void {
   _tplAdoptVerifier = v
 }
 
-/**
- * DECLARED ROOT DECORATION (#4382). A component that adds `class` / `style` to
- * a compiled child element (kinetic's per-item hidden state) does it on the
- * client at mount, and on the server to the root tag of the child's raw HTML
- * (`withRootAttrs`). The server element's root then carries attributes the
- * template's static skeleton does not, and the static-skeleton gate refused
- * it: the item was re-created at hydration instead of adopted.
- *
- * The decorating component declares the decoration on the item it receives,
- * and for that item ONLY the gate leaves the ROOT's `class` and `style` out of
- * the comparison: the declaring component owns them and re-applies them at
- * mount. Every other attribute and every descendant is still compared. Carried
- * on the item (leak class C: never a registry), read once by its adoption.
- */
-const ROOT_DECORATED: unique symbol = Symbol('pyreon.rootDecorated')
+// DECLARED ROOT DECORATION (#4382): the brand `_declareRootDecoration`
+// (`./root-decoration`, exported from `@pyreon/runtime-dom/internal`) sets on
+// an item whose root `class` / `style` its decorating component owns. Read
+// here through the same registry symbol, not an import, so the internal entry
+// shares no chunk with the main one.
+const ROOT_DECORATED: unique symbol = Symbol.for('pyreon.rootDecorated') as never
 type DecoratedItem = NativeItem & { [ROOT_DECORATED]?: true }
-
-export function _declareRootDecoration(item: NativeItem): void {
-  ;(item as DecoratedItem)[ROOT_DECORATED] = true
-}
 
 // The adoption frame's flag (see `_tplAdoptTarget`): set by `__adoptAt`,
 // consumed one-shot by the `buildTpl` it arms.
@@ -1014,14 +1021,22 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  * The compiler decides the SVG root at build time from the tag (its table is
  * every SVG element name that is not also an HTML one), so the runtime carries
  * no tag list.
+ *
+ * `key` is the JSX `key` of a KEYED root (`<tr key={row.id}>`). The compiler
+ * passes it with `TPL_REMOUNTABLE` set, and the item carries it as `key`, the
+ * field a VNode's key is read from: the keyed list reconciler (`isKeyedArray`,
+ * `keyOfVNode`), hydration's keyed check and components reading their
+ * children's keys all see it unchanged. The item builds at its mount, so a
+ * keyed `.map()` that re-runs for every row and mounts only the new keys
+ * clones nothing for the rows it keeps.
  */
 export function _tpl(
   html: string,
   bind: (el: HTMLElement) => (() => void) | null,
   flags = 0,
+  key: string | number | null = null,
 ): NativeItem {
-  if ((flags & TPL_REMOUNTABLE) !== 0)
-    return new RemountableItem(html, bind, flags & TPL_SVG_ROOT) as unknown as RemountableNativeItem
+  if ((flags & TPL_REMOUNTABLE) !== 0) return new RemountableItem(html, bind, flags & TPL_SVG_ROOT, key)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl')
   let tpl = _tplCache.get(html)
   if (!tpl) {
@@ -1121,9 +1136,10 @@ export function _tpl(
  * revivals, which is what lets a boundary recognize "the same value" and skip an
  * unnecessary teardown.
  *
- * Cost is paid only by children emitted in a component-child position (one
- * object and two closures per mount); `<For>` rows and component roots stay on
- * the plain path.
+ * Cost is paid only by templates emitted in a component-child position and by
+ * keyed roots (one object per item, the disposer closure on first mount);
+ * `<For>` rows and unkeyed component roots stay on the plain path. The class is
+ * `RemountableItem`, below.
  */
 /**
  * A `_tpl` item built with the compiler's re-mountable flag. `__dead` is true once
@@ -1165,16 +1181,15 @@ class RemountableItem {
   private d = false
   /** The stable disposer handed out by `cleanup`, made on first read. */
   private x: (() => void) | null = null
-  /** `_tpl`'s arguments, kept to (re)build. */
-  private h: string
-  private b: (el: HTMLElement) => (() => void) | null
-  private f: number
 
-  constructor(html: string, bind: (el: HTMLElement) => (() => void) | null, flags: number) {
-    this.h = html
-    this.b = bind
-    this.f = flags
-  }
+  constructor(
+    /** `_tpl`'s arguments, kept to (re)build. */
+    private h: string,
+    private b: (el: HTMLElement) => (() => void) | null,
+    private f: number,
+    /** The element's JSX `key` (see `_tpl`), null when it has none. */
+    readonly key: string | number | null,
+  ) {}
 
   private built(): NativeItem {
     return (this.c ??= _tpl(this.h, this.b, this.f))
@@ -1211,7 +1226,7 @@ class RemountableItem {
   __adoptAt(domNode: Element): boolean {
     const inner = this.built()
     // A declaration made on this (outer) item belongs to the build it adopts.
-    if ((this as unknown as DecoratedItem)[ROOT_DECORATED] === true) _declareRootDecoration(inner)
+    if ((this as unknown as DecoratedItem)[ROOT_DECORATED] === true) (inner as DecoratedItem)[ROOT_DECORATED] = true
     return (inner as Partial<DeferredNativeItem>).__adoptAt?.(domNode) ?? false
   }
 }
@@ -1239,7 +1254,7 @@ function buildTpl(
     _tplAdoptAllowPlan = false
     _tplRootDecorated = false
     _tplPendingHoles = null
-    // Placeholders parked by this verify and this bind (#4385), swept after it.
+    // What this verify and this bind park (#4385, #4599), settled after it.
     const prevPark = _beginParkBatch()
     if (_tplAdoptVerifier !== null && _tplAdoptVerifier(tpl, html, target, allowPlan, rootDecorated)) {
       const holes = _tplPendingHoles
@@ -1257,7 +1272,8 @@ function buildTpl(
         _tplHoleCursors = holes
         const prevFresh = _freshBind
         _freshBind = false // an ADOPTED node holds server content — keep every read
-        let cleanup: (() => void) | null
+        // Stays `undefined` when the bind throws.
+        let cleanup: (() => void) | null | undefined
         try {
           // Dev: the binders report the server text they correct (#4419).
           cleanup =
@@ -1268,7 +1284,8 @@ function buildTpl(
         } finally {
           _tplHoleCursors = prevHoles
           _freshBind = prevFresh
-          sweepParkedTexts(prevPark)
+          // Settle what this build parked; `cleanup` is unset when the bind threw.
+          sweepParkedTexts(prevPark, cleanup !== undefined)
         }
         _tplAdoptConsumed = true
         if (process.env.NODE_ENV !== 'production')
@@ -1277,8 +1294,8 @@ function buildTpl(
         return { __isNative: true, el: target as HTMLElement, cleanup }
       }
     }
-    // Not adopted: close this build's park batch (nothing it parked is bound).
-    sweepParkedTexts(prevPark)
+    // Not adopted: release what a failed verify parked; nothing is bound.
+    sweepParkedTexts(prevPark, false)
   }
   // (adoption falls through to a normal clone on any verification bail)
   const root = (tpl as CachedTemplate)._root
@@ -1771,7 +1788,7 @@ export function _textSlot(parent: Node, placeholder: Node): Text {
     // is PARKED against the range, so a polymorphic binding adopts the server's
     // nodes through the slot hydrator (which puts a parked range back) instead
     // of re-mounting them; a binding that cannot is swept after the bind.
-    if (parked || (first !== null && !isRangeClose(first))) _parkText(fresh, placeholder as Comment)
+    if (parked || (first !== null && !isRangeClose(first))) _park(fresh, placeholder as Comment)
     // EMPTY range (the accessor rendered ''): nothing to adopt, clear it.
     else clearSlotRange(placeholder as Comment)
 
@@ -1808,16 +1825,19 @@ function clearSlotRange(open: Comment): void {
 }
 
 /**
- * Close a build's park batch and sweep the placeholders no binding adopted
- * (see `_beginParkBatch`): the server content each one stands for is removed,
- * and in dev the rewrite is reported against it.
+ * Close a build's park batch and settle it: regions through the hydration side
+ * (`_parkCloser`), then every #4385 text placeholder no binding adopted. After a
+ * completed bind (`done`) the placeholder's server content is removed and dev
+ * reports the rewrite; after a bind that threw, the mark is only released.
  */
-function sweepParkedTexts(prev: Text[] | null): void {
+function sweepParkedTexts(prev: Node[] | null, done: boolean): void {
   const mine = _endParkBatch(prev)
   if (mine === null) return
+  // Regions first: what is left marked after that is text placeholders.
+  _parkCloser?.(mine, done)
   for (const text of mine) {
-    const open = _takeParkedText(text)
-    if (open === undefined) continue
+    const open = _takeParked(text) as Comment | null | undefined
+    if (open === undefined || !done) continue
     let server = ''
     if (open === null) {
       // Sole slot: every other child of the element is server content.
@@ -1830,7 +1850,7 @@ function sweepParkedTexts(prev: Text[] | null): void {
       if (process.env.NODE_ENV !== 'production') server = _serverTextOfRange(open)
       clearSlotRange(open)
     }
-    if (process.env.NODE_ENV !== 'production') reportTextWrite(text, server, 'reactive')
+    if (process.env.NODE_ENV !== 'production') reportTextWrite(text as Text, server, 'reactive')
   }
 }
 

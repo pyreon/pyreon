@@ -27,6 +27,12 @@ export interface Effect {
 
 export interface EffectOptions {
   /**
+   * Debug name — shows up in devtools (the reactive graph and inspector).
+   * `@pyreon/vite-plugin` injects it for `const x = effect(…)`; dev-only, it is
+   * never read in a production build.
+   */
+  name?: string
+  /**
    * @internal Source location injected by `@pyreon/vite-plugin` at build time.
    * When present the runtime skips the `new Error().stack` capture in
    * `_rdRegister` — saves ~2.2us per effect creation when devtools is active.
@@ -358,6 +364,16 @@ export function effect(
       if (mine !== LAZY_INNER && mine !== null)
         innerEffects = innerEffects === null ? (mine as Effect[]) : innerEffects.concat(mine as Effect[])
       setInnerEffectCollector(outerCollector)
+      // Disposed while this run was on the stack (by its own body, or by the
+      // owning scope stopping): `dispose()` released what the effect held THEN,
+      // but the run went on registering — inner effects, cleanups, the returned
+      // cleanup, subscriptions from later reads. Nothing would dispose them
+      // again, so release them now. Every registration channel of a run is
+      // collected above, so this one check covers them all.
+      if (disposed) {
+        runCleanup()
+        cleanupLocalDeps(deps, run)
+      }
     }
     // Notify scope after each reactive re-run (not the initial synchronous run)
     // so onUpdate hooks fire after the DOM has settled.
@@ -376,7 +392,7 @@ export function effect(
       'effect',
       null,
       run,
-      undefined,
+      options?.name,
       options?.__sourceLocation ?? _captureCallerLocation(1),
     )
 
@@ -607,7 +623,7 @@ export function _bind(fn: () => void): () => void {
   // snapshot would just push the same frames again redundantly.
   // Dev: the first run is bracketed by the binding-label frame, so the DOM
   // setter it calls (`_setAttr(el, 'aria-busy', …)`) names the binding.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
+  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame(run)
   const collected = deps
   try {
     runCollect(run, collected, fn)
@@ -717,7 +733,13 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
       if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
       // Re-run: VERIFY the previous dep list positionally (zero Set ops in
       // the steady state) instead of the old cleanup-all + re-track pair.
-      runVerify(run, deps, trackedFn)
+      try {
+        runVerify(run, deps, trackedFn)
+      } finally {
+        // Disposed during this run (see `effect`): reads after the dispose
+        // re-subscribed it.
+        if (disposed) cleanupLocalDeps(deps, run)
+      }
     }
   }
 
@@ -726,15 +748,18 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // run, once its deps are known. Registering before the run (as this did)
   // left every dead binding in the graph as a never-fired node, and coverage
   // reported each as "created but never executed".
-  // One body for both builds: the dev calls fold away, leaving the bare
-  // `run()`. No try/finally: Bun's minifier keeps an emptied `finally {}`, so
-  // the production output would change. If the first run throws (the error
-  // propagates out of the mount anyway) the dev frame stays open; that is
-  // harmless — every later frame saves and restores around it, and only setter
-  // writes made outside any binding could land in it, which nothing reads.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
-  run()
-  if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
+  // The frame closes in a `finally`, so a first run that throws does not leave
+  // it open to collect later, unrelated writes. The try/finally sits in the
+  // dev branch only: Bun's minifier keeps an emptied `finally {}`, so a shared
+  // body would change the production output, which stays the bare `run()`.
+  if (process.env.NODE_ENV !== 'production') {
+    _rdOpenBindingFrame(run)
+    try {
+      run()
+    } finally {
+      _rdCloseBindingFrame()
+    }
+  } else run()
 
   // Dead binding (see `_noopDispose`): no dependency was
   // tracked on the first run, so no signal can ever schedule `run` again.

@@ -70,12 +70,9 @@ targets:
       - path: Sources
         type: group
       - path: generated
-      - path: ../../../packages/fundamentals/form/native/swift
       - path: ../../../packages/fundamentals/store/native/swift
       - path: ../../../packages/fundamentals/machine/native/swift
       - path: ../../../packages/fundamentals/i18n/native/swift
-      - path: ../../../packages/fundamentals/query/native/swift
-      - path: ../../../packages/fundamentals/http/native/swift
       - path: ../../../packages/core/sized-map/native/swift
       - path: ../../../packages/fundamentals/storage/native/swift
       - path: ../../../packages/fundamentals/hooks/native/swift
@@ -97,6 +94,12 @@ targets:
     # mode strips fields it doesn't know about (UIApplicationSceneManifest,
     # LSRequiresIPhoneOS, etc.). The list below recreates the original
     # Info.plist contents 1:1.
+    # The app's ONE version source (../version.xcconfig, shared with the Android
+    # build): MARKETING_VERSION / CURRENT_PROJECT_VERSION become the two
+    # Info.plist version keys below.
+    configFiles:
+      Debug: ../version.xcconfig
+      Release: ../version.xcconfig
     info:
       path: Info.plist
       properties:
@@ -106,8 +109,8 @@ targets:
         CFBundleInfoDictionaryVersion: '6.0'
         CFBundleName: $(PRODUCT_NAME)
         CFBundlePackageType: APPL
-        CFBundleShortVersionString: 0.0.1
-        CFBundleVersion: '1'
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         # Required for useGeolocation. Without it iOS refuses the authorization
         # request SILENTLY — no prompt, no error, the watch simply never

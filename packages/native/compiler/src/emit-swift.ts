@@ -20,7 +20,15 @@ import { isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames }
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
-import { lowerWebViewDomStorage } from './webview-options'
+import {
+  lowerWebViewBackNavigation,
+  lowerWebViewDomStorage,
+  lowerWebViewReloadKey,
+  lowerWebViewSaveDownloads,
+  WEBVIEW_DOWNLOAD_PARAM_TYPE,
+  webViewErrorParamType,
+  type WebViewOptionEmit,
+} from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
@@ -165,6 +173,7 @@ import {
   widenFloatLocals,
   rootedAtExtDecl,
   widenFloatSignals,
+  isValueAccessorForFunction,
 } from './infer-type'
 import {
   safeIdent,
@@ -203,6 +212,7 @@ import {
   styleUsesPressedState,
   swiftTextTypographyModifiers,
 } from './style-to-native'
+import { recordEmptyValue } from './record-dot-read'
 import {
   type FlatRouteEntry,
   flattenRouteTree,
@@ -212,7 +222,7 @@ import {
   resolveRouteTarget,
 } from './route-ir-helpers'
 import { literalColorMode } from './color-mode'
-import { unknownTransitionPresetWarning } from './transition-presets'
+import { readTransitionBounce, transitionBounce, unknownTransitionPresetWarning } from './transition-presets'
 import {
   binderName,
   narrowExpr,
@@ -1802,6 +1812,21 @@ function warnUnmappedMemberMethod(e: Extract<ExprIR, { kind: 'call' }>): void {
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
+/**
+ * A component's own binding or prop named `body` becomes a member of the emitted SwiftUI `View`, whose `body` is its
+ * required content property: `@State private var body` beside `var body: some View` is "invalid redeclaration", and
+ * nothing named it. Named here so the author renames it (Kotlin functions have no such member, so it compiles there).
+ */
+function warnSwiftViewMemberCollision(c: ComponentIR): void {
+  const names = [
+    ...c.decls.map((d) => ('name' in d && typeof d.name === 'string' ? d.name : undefined)),
+    ...c.props.map((p) => p.name),
+  ]
+  if (!names.includes('body')) return
+  const w = `Component ${c.name}: a binding or prop named \`body\` collides with SwiftUI's \`View.body\` and does not compile on iOS ("invalid redeclaration of 'body'"). Rename it (\`content\`, \`text\`, …).`
+  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
 function emitSwiftComponent(c: ComponentIR): string {
   // A fresh plugin scope per component; the outer one is restored at the end (and a file start installs a new module scope).
   const outerPluginScope = _pluginScope
@@ -1809,6 +1834,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
+  warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
   // concrete return type instead of degrading to Any.
@@ -2772,6 +2798,19 @@ function asyncStateSwift(d: DeclIR, indent: number): { pending: string; error: s
 /** The routers call a guard with the target path; a parameterless one is adapted, not passed bare. */
 function swiftGuardRef(zeroArg: readonly string[] | undefined, fn: string): string {
   return (zeroArg ?? []).includes(fn) ? `{ _ in ${swiftIdent(fn)}() }` : swiftIdent(fn)
+}
+
+/**
+ * A dot read of a STRING-KEYED record (`rec.fields.title` on `Record<string, string>`, `PyreonRecord.fields`). Natively
+ * the record is a dictionary / map, which has no `.title`: the read was emitted verbatim and failed both builds with no
+ * warning. It lowers to a subscript with the value type's empty value for an absent key, as `useParams` fields do.
+ * `null` when the receiver is not such a map, or its value type has no empty value (the caller then warns).
+ */
+const RECORD_MAP_MEMBERS: ReadonlySet<string> = new Set(['get', 'set', 'has', 'delete', 'clear', 'keys', 'values', 'entries', 'forEach', 'size'])
+
+function pushRecordDotWarning(property: string): void {
+  const w = `A dot read \`.${property}\` of a string-keyed record whose values are not strings, numbers or booleans has no native lowering (a dictionary / map has no \`.${property}\`). It does not compile on iOS or Android; read it with \`record['${property}']\` from a typed shape instead.`
+  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
 function emitSwiftDecl(
@@ -6392,6 +6431,15 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         if (k !== null) return k
       }
 
+      // `rec.fields.title` on a string-keyed record → a subscript (see `swiftRecordDotRead`).
+      if (e.optional !== true && !RECORD_MAP_MEMBERS.has(e.property)) {
+        const mapT = inferType(e.object, _activeInferCtx)
+        if (mapT.kind === 'map' && mapT.key.kind === 'string') {
+          const empty = recordEmptyValue(mapT.value, 'swift')
+          if (empty !== null) return `(${emitSwiftExpr(e.object, indent)}[${swiftStr(e.property)}] ?? ${empty})`
+          pushRecordDotWarning(e.property)
+        }
+      }
       // `m.size` (Map/Set property) → Swift `.count`, typed off the receiver.
       if (e.property === 'size') {
         const szT = inferType(e.object, _activeInferCtx)
@@ -8865,9 +8913,16 @@ function emitSwiftWalledTagAsChildren(
 /** CSS-easing → SwiftUI Animation factory. `duration` is SECONDS here
  * (converted from the ms prop). A duration with no easing takes
  * `.easeInOut` — the closest analog of CSS's default `ease`. */
-function swiftAnimationFor(durationMs: number | undefined, easing: string | undefined): string {
+function swiftAnimationFor(
+  durationMs: number | undefined,
+  easing: string | undefined,
+  bounce = 0,
+): string {
   if (durationMs === undefined && easing === undefined) return '.default'
   const secs = ((durationMs ?? 300) / 1000).toString()
+  // `spring`: SwiftUI's own definition is the cross-target one (the duration
+  // is the response, `bounce` the overshoot), so this is a direct spelling.
+  if (easing === 'spring') return `.spring(duration: ${secs}, bounce: ${transitionBounce(bounce)})`
   const fn =
     easing === 'linear'
       ? 'linear'
@@ -8985,7 +9040,8 @@ function emitSwiftTransition(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
     leaveDur !== undefined ||
     enterEase !== undefined ||
     leaveEase !== undefined
-  const anim = swiftAnimationFor(duration, easing)
+  const bounce = readTransitionBounce(e, readStaticAttr(e, 'bounce'), (m) => _emitWarnings.push(m))
+  const anim = swiftAnimationFor(duration, easing, bounce)
   const inner = ' '.repeat(indent + 6)
   const body = e.children.map((c) => inner + emitSwiftChild(c, indent + 6)).join('\n')
   const p = ' '.repeat(indent)
@@ -9003,8 +9059,8 @@ function emitSwiftTransition(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
     // `AnyTransition.opacity` unconditionally, so adding `enterDuration` to a
     // `name="slideUp"` transition silently turned it into a fade on iOS while
     // Android kept the slide.
-    const insertion = swiftAnimationFor(enterDur ?? duration, enterEase ?? easing)
-    const removal = swiftAnimationFor(leaveDur ?? duration, leaveEase ?? easing)
+    const insertion = swiftAnimationFor(enterDur ?? duration, enterEase ?? easing, bounce)
+    const removal = swiftAnimationFor(leaveDur ?? duration, leaveEase ?? easing, bounce)
     return (
       `ZStack {\n` +
       `${p}  if ${cond} {\n` +
@@ -9874,7 +9930,45 @@ function emitSwiftWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
   }
   const domStorage = lowerWebViewDomStorage(e, readStaticAttr, 'swift')
   if (domStorage.warning !== undefined) _emitWarnings.push(domStorage.warning)
-  const args = [content, dataArg, onMsgArg, domStorage.arg, swiftWebViewGrowArg(e)]
+  const growArg = swiftWebViewGrowArg(e)
+  // Downloads — `onDownload={(d) => …}` receives the runtime's
+  // `PyreonWebViewDownload`; `saveDownloads={false}` turns the built-in save off.
+  const onDl = e.attrs.find((a) => a.kind === 'event' && a.name === 'download')
+  const onDlArg =
+    onDl?.kind === 'event'
+      ? `onDownload: ${emitSwiftMessageHandler(onDl.handler, WEBVIEW_DOWNLOAD_PARAM_TYPE)}`
+      : undefined
+  const saveDownloads = lowerWebViewSaveDownloads(e, readStaticAttr, 'swift')
+  if (saveDownloads.warning !== undefined) _emitWarnings.push(saveDownloads.warning)
+  // Load outcome + retry + back navigation (#4827, #4829).
+  const onLoad = e.attrs.find((a) => a.kind === 'event' && a.name === 'load')
+  const onLoadArg = onLoad?.kind === 'event' ? `onLoad: ${emitSwiftAction(onLoad.handler, 0)}` : undefined
+  const onError = e.attrs.find((a) => a.kind === 'event' && a.name === 'error')
+  const onErrorArg =
+    onError?.kind === 'event'
+      ? `onError: ${emitSwiftMessageHandler(onError.handler, webViewErrorParamType(onError.handler.kind === 'arrow' ? onError.handler.paramTypes?.[0] : undefined))}`
+      : undefined
+  const options: WebViewOptionEmit = {
+    readStatic: readStaticAttr,
+    dynamicAttr: dynamicWebViewAttr,
+    emitExpr: (x) => emitSwiftExpr(x, 0),
+    quote: swiftStr,
+    target: 'swift',
+  }
+  // Swift labels are positional: this order is the runtime initializer's.
+  const args = [
+    content,
+    dataArg,
+    onMsgArg,
+    domStorage.arg,
+    growArg,
+    onDlArg,
+    saveDownloads.arg,
+    onLoadArg,
+    onErrorArg,
+    lowerWebViewReloadKey(e, options),
+    lowerWebViewBackNavigation(e, options, growArg !== undefined),
+  ]
     .filter((a) => a !== undefined)
     .join(', ')
   // The generic tail (`padding`/`margin`, `data-testid` →
@@ -9904,7 +9998,7 @@ function swiftWebViewGrowArg(e: Extract<ExprIR, { kind: 'jsx-element' }>): strin
  * param keeps it (`{ m in … }`); a zero-param arrow ignores it
  * (`{ _ in … }`); a bare function reference is called with the message.
  */
-function emitSwiftMessageHandler(handler: ExprIR): string {
+function emitSwiftMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { kind: 'string' }): string {
   // The page-posted payload is ALWAYS a string (the runtime bridge hands over `String(m)`), so
   // an unannotated parameter is a `String`. Without that the receiver of `m.slice(2)` /
   // `m.startsWith(…)` is unknown and the string lowerings never fire: Kotlin happened to
@@ -9913,7 +10007,10 @@ function emitSwiftMessageHandler(handler: ExprIR): string {
   // block-body path emits through the generic action emitter, which seeds handler-local consts
   // but not the closure's own parameter.
   const messageParam = handler.kind === 'arrow' ? handler.params[0] : undefined
-  const paramType: TypeIR = (handler.kind === 'arrow' ? handler.paramTypes?.[0] : undefined) ?? { kind: 'string' }
+  const paramType: TypeIR =
+    defaultParamType.kind === 'string'
+      ? ((handler.kind === 'arrow' ? handler.paramTypes?.[0] : undefined) ?? defaultParamType)
+      : defaultParamType
   return withSwiftLocals(messageParam !== undefined ? [[messageParam, paramType]] : [], () => {
     if (handler.kind === 'arrow') {
       // A BLOCK body (`(event) => { a.set(x); b.set(y) }`) parses to an empty
@@ -10849,7 +10946,7 @@ function emitSwiftPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
       ).replace(/^\{/, '{ _ in')})`
     : ''
 
-  // `onSwipeLeft` / `onSwipeRight` → a HIGH-PRIORITY DragGesture — NOT
+  // `onSwipeLeft` / `onSwipeRight` (and `onSwipeUp` / `onSwipeDown`) → a HIGH-PRIORITY DragGesture — NOT
   // `.simultaneousGesture` like long-press. Device-found: a SwiftUI
   // Button fires on touch-up-INSIDE regardless of drag distance, so a
   // simultaneous drag and the tap BOTH fired on a real swipe and the tap
@@ -10863,27 +10960,39 @@ function emitSwiftPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   // swipe; ±40pt end-translation threshold matches the Compose emit and
   // the web polyfill. Handlers are `() -> Void` closures from
   // `emitSwiftAction` — invoked in place via `(<closure>)()`.
-  const onSwipeLeft = e.attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'swipeleft',
-  )
-  const onSwipeRight = e.attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'swiperight',
-  )
-  let swipeGesture = ''
-  if (onSwipeLeft || onSwipeRight) {
-    const branches: string[] = []
-    if (onSwipeLeft) {
-      branches.push(
-        `if value.translation.width < -40 { (${emitSwiftAction(onSwipeLeft.handler, indent)})() }`,
+  const swipeAttr = (name: string) =>
+    e.attrs.find((a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === name)
+  // One axis's branches: the negative direction, then (`else`) the positive one.
+  const swipeAxis = (axis: 'width' | 'height', neg: string, pos: string): string[] => {
+    const onNeg = swipeAttr(neg)
+    const onPos = swipeAttr(pos)
+    const out: string[] = []
+    if (onNeg) out.push(`if value.translation.${axis} < -40 { (${emitSwiftAction(onNeg.handler, indent)})() }`)
+    if (onPos) {
+      out.push(
+        `${onNeg ? 'else ' : ''}if value.translation.${axis} > 40 { (${emitSwiftAction(onPos.handler, indent)})() }`,
       )
     }
-    if (onSwipeRight) {
-      branches.push(
-        `${onSwipeLeft ? 'else ' : ''}if value.translation.width > 40 { (${emitSwiftAction(onSwipeRight.handler, indent)})() }`,
-      )
-    }
-    swipeGesture = `.highPriorityGesture(DragGesture(minimumDistance: 20).onEnded { value in if abs(value.translation.width) > abs(value.translation.height) { ${branches.join(' ')} } })`
+    return out
   }
+  // `onSwipeUp` / `onSwipeDown` ride the SAME drag behind a vertical-dominance
+  // guard (SwiftUI's translation.height is positive downward, like the web's
+  // clientY), so one gesture is at most one swipe.
+  const horizontal = swipeAxis('width', 'swipeleft', 'swiperight')
+  const vertical = swipeAxis('height', 'swipeup', 'swipedown')
+  const guarded: string[] = []
+  if (horizontal.length > 0) {
+    guarded.push(`if abs(value.translation.width) > abs(value.translation.height) { ${horizontal.join(' ')} }`)
+  }
+  if (vertical.length > 0) {
+    guarded.push(
+      `${guarded.length > 0 ? 'else ' : ''}if abs(value.translation.height) > abs(value.translation.width) { ${vertical.join(' ')} }`,
+    )
+  }
+  const swipeGesture =
+    guarded.length > 0
+      ? `.highPriorityGesture(DragGesture(minimumDistance: 20).onEnded { value in ${guarded.join(' ')} })`
+      : ''
 
   const pad = ' '.repeat(indent + 2)
   const contentLines = e.children.map((c) => pad + emitSwiftChild(c, indent + 2)).join('\n')
@@ -12077,9 +12186,12 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       // Also `swiftIdent`-escape the attr label in case the kebab→camel
       // conversion lands on a reserved keyword (e.g. `for-class` →
       // `forClass` — both halves are reserved when used as identifiers).
+      // An accessor passed uncalled to a `() => T` prop is a VALUE natively (`data`, a signal): pass it as a closure.
+      const expected = isUserComponent ? _componentPropsMap.get(e.tag)?.find((p) => p.name === a.name)?.type : undefined
+      const value = emitSwiftExpr(a.value, indent)
       argEntries.push({
         name: a.name,
-        part: `${swiftArgLabel(safeIdent(a.name))}: ${emitSwiftExpr(a.value, indent)}`,
+        part: `${swiftArgLabel(safeIdent(a.name))}: ${isValueAccessorForFunction(a.value, expected, _activeInferCtx) ? `{ ${value} }` : value}`,
       })
     } else if (a.kind === 'event' && isUserComponent) {
       // User component prop named `on<Cap>` — the parser stripped the

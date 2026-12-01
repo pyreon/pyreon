@@ -3,7 +3,7 @@
  *
  * Companion to PR #898 (which auto-promoted the className/attr path).
  * Detects `<text>{() => sel(k) ? a : b}</text>` and emits
- * `sel.subscribe(k, m => textNode.data = m ? a : b)` — same effect-free
+ * `sel.subscribe(k, m => _setText(textNode, m ? a : b))` — same effect-free
  * per-key fast path as the className auto-promotion.
  *
  * The promoted shape skips the full `_bind` / renderEffect setup —
@@ -28,7 +28,7 @@ describe('Compiler: text-child selector.subscribe auto-promotion', () => {
       `
       const out = transform(src).code
       expect(out).toContain('isSelected.subscribe(row.id,')
-      expect(out).toMatch(/__t0\.data = \(m \? '✓' : ''\)/)
+      expect(out).toMatch(/_setText\(__t0, \(m \? '✓' : ''\)\)/)
     })
 
     it('emits dispose binding as `const __d0 = sel.subscribe(...)`', () => {
@@ -48,7 +48,7 @@ describe('Compiler: text-child selector.subscribe auto-promotion', () => {
         export const X = (k) => <span>{() => isSel(k) ? 'YES' : 'NO'}</span>
       `
       const out = transform(src).code
-      expect(out).toMatch(/isSel\.subscribe\(k,\s*\(m\)\s*=>\s*\{[^}]*__t0\.data = \(m \? 'YES' : 'NO'\)/)
+      expect(out).toMatch(/isSel\.subscribe\(k,\s*\(m\)\s*=>\s*_setText\(__t0, \(m \? 'YES' : 'NO'\)\)\)/)
     })
 
     it('preserves deep key expressions literally (row.deep.path.id)', () => {
@@ -125,7 +125,7 @@ describe('Compiler: text-child selector.subscribe auto-promotion', () => {
         export const X = (k) => <span>{() => sel(k) ? 'A' : 'B'}</span>
       `
       const out = transform(src).code
-      expect(out).toMatch(/__t0\.data = \(m \? 'A' : 'B'\)/)
+      expect(out).toMatch(/_setText\(__t0, \(m \? 'A' : 'B'\)\)/)
     })
   })
 })

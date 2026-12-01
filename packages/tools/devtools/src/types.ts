@@ -88,11 +88,19 @@ export interface ReactiveFire {
   cascade: number
 }
 
-/** The part of runtime-dom's `BoundReactiveNode` the hook reads (it never keeps the text node). */
+/** The part of runtime-dom's `BoundReactiveNode` the hook reads (it never keeps the DOM node). */
 export interface BoundReactiveNodeLike {
   id: number
   name: string
   kind: ReactiveNodeKind
+  /**
+   * What the binding that reads it writes (`text`, `attr`, `class`, `style`,
+   * `prop`, …). Optional: frameworks before attribute links (#4446) report
+   * text bindings only and do not name them.
+   */
+  binding?: string
+  /** The attribute or property an `attr` / `prop` binding writes. */
+  key?: string
 }
 
 // Structural subset of @pyreon/runtime-dom's `PyreonReactiveDevtools` that the
@@ -108,6 +116,12 @@ export interface ReactiveDevtools {
   getUpdateCause(nodeId: number): UpdateCause | null
   formatUpdateCause(cause: UpdateCause): string
   nodesForElement?(el: Element): BoundReactiveNodeLike[]
+  /**
+   * The signals, computeds and effects a component created in its setup and
+   * onMount hooks. Optional: frameworks before the owned-node bridge do not
+   * ship it; the inspector then lists none.
+   */
+  nodesForComponent?(id: string): BoundReactiveNodeLike[]
 }
 
 export interface PyreonDevtools {
@@ -176,6 +190,8 @@ export interface ComponentRead {
   id: number
   name: string
   kind: ReactiveNodeKind
+  /** How the component's DOM shows it: `text`, `class`, `style`, `attr title`, `prop disabled`, … */
+  via?: string
   loc?: SourceLocation
   value: string
   fires: number
@@ -187,9 +203,19 @@ export interface ComponentDetail {
   id: string
   /** The component's first DOM element still exists. */
   hasElement: boolean
-  /** Signals/computeds whose values are text inside the component's DOM. */
+  /**
+   * The framework's bounded props preview (`getComponentProps`): prop name →
+   * value preview. `null` when the framework does not expose props.
+   */
+  props: Record<string, string> | null
+  /** Signals/computeds that drive the text, attributes, classes or styles inside the component's DOM. */
   reads: ComponentRead[]
-  /** Cause of the most recent update among `reads`, or null when none fired. */
+  /** Signals, computeds and effects the component created (setup and onMount), in creation order. */
+  owned: ComponentRead[]
+  /**
+   * Cause of the most recent update among `reads` (or, when none of them
+   * fired, among `owned`); null when none fired.
+   */
   cause: UpdateCause | null
   /** The page's `performance.now()` when the detail was read. */
   now: number

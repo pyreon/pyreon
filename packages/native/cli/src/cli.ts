@@ -17,7 +17,7 @@ import { stageWebBundle, webBundleOutSubdir, type WebBundleTarget } from './web-
 import { startLspServer } from './lsp'
 import { parseReport, symbolicate } from './symbolicate'
 import { scanFontDir } from './fonts'
-import { renderAndroidSrcDirsFile, stageIosWiring, wireApp } from './wire'
+import { ANDROID_DEPENDENCIES_FILE, ANDROID_PROGUARD_FILE, gradleModuleProblem, renderAndroidDependenciesFile, renderAndroidProguardFile, renderAndroidSrcDirsFile, stageIosWiring, wireApp } from './wire'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createCompiler, type CompilerPlugin, type NativeCompiler, type TargetLanguage } from '@pyreon/native-compiler'
@@ -25,7 +25,7 @@ import { pathToFileURL } from 'node:url'
 import { discoverPlugins } from './discover-plugins'
 import { buildPluginWebHosts, materializeBuiltWebHosts, type WebHostTarget } from './web-hosts'
 import { nearestPackageDir } from './native-sources'
-import { createTerm, finding, plural } from '@pyreon/ansi'
+import { createTerm, exitAfterFlush, finding, plural } from '@pyreon/ansi'
 import { explainReport, pluginsReport } from './plugin-commands'
 import {
   buildAllVerdict,
@@ -639,7 +639,7 @@ if (meta.main === true) {
     // here would tear those down — the LSP would die before serving a
     // single request, and `--watch` would run one check then quit.
     if (!argv.includes('--lsp') && !argv.includes('--watch')) {
-      process.exit(code)
+      void exitAfterFlush(code)
     }
   })
 }
@@ -737,7 +737,11 @@ function runStageWeb(parsed: ParsedArgs): number {
  * fixed path dangles.
  *
  *   --app=<dir>            App dir to resolve from (default cwd).
- *   --android-out=<file>   Write the Gradle srcDirs list to this file.
+ *   --android-out=<file>   Write the Gradle srcDirs list to this file, and beside
+ *                          it pyreon-native.dependencies / pyreon-native-rules.pro:
+ *                          the artifacts and R8 rules of the use-gated capabilities
+ *                          (pyreon.native.kotlinOptIn) the app source uses.
+ *   --app-source=<dir>     The source scanned for those uses (default <app>/src).
  *   --ios-out=<dir>        The Xcode project dir. Stages co-located Swift into
  *                          <dir>/PyreonNative and links the SwiftPM runtimes
  *                          into <dir>/PyreonPackages, both of which the spec
@@ -755,13 +759,22 @@ function runWire(parsed: ParsedArgs): number {
   }
   const o = outFor()
   if (!parsed.json) emit(wireHeader(o, appDir))
-  const wiring = wireApp(appDir)
+  const wiring = wireApp(appDir, resolve(parsed.appSource ?? join(appDir, 'src')))
 
   let androidOut: string | undefined
   if (parsed.androidOut) {
     androidOut = resolve(appDir, parsed.androidOut)
     mkdirSync(dirname(androidOut), { recursive: true })
     writeFileSync(androidOut, renderAndroidSrcDirsFile(wiring))
+    // Beside the srcDirs list: what the USED opt-in capabilities need from Gradle (artifacts, R8 rules). Always
+    // written, so a capability the app stopped using leaves nothing behind.
+    writeFileSync(join(dirname(androidOut), ANDROID_DEPENDENCIES_FILE), renderAndroidDependenciesFile(wiring))
+    writeFileSync(join(dirname(androidOut), ANDROID_PROGUARD_FILE), renderAndroidProguardFile(wiring))
+    const gradleProblem = gradleModuleProblem(wiring, dirname(androidOut))
+    if (gradleProblem !== undefined) {
+      usageError(gradleProblem, 'add both blocks from a new create-multiplatform app, then build again')
+      return 2
+    }
   }
 
   let ios: { dir: string; staged: number; linked: number } | undefined

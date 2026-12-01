@@ -90,6 +90,8 @@ exports[`wire --json > prints the wiring JSON byte-identical 1`] = `
     "<root>/app/node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin",
     "<root>/app/node_modules/feat/native/kotlin"
   ],
+  "androidDependencies": [],
+  "androidProguardFiles": [],
   "iosSpmPackages": [
     {
       "module": "PyreonRuntime",

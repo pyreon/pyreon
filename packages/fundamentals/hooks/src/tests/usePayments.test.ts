@@ -9,8 +9,8 @@
 // whole point of the mirror.
 
 import { effect } from '@pyreon/reactivity'
-import { describe, expect, it } from 'vitest'
-import { usePayments, type PyreonProduct } from '../usePayments'
+import { describe, expect, it, vi } from 'vitest'
+import { usePayments, WEB_STORE_UNAVAILABLE, type PyreonProduct } from '../usePayments'
 
 const pro: PyreonProduct = { id: 'pro', displayName: 'Pro', price: '$4.99' }
 const team: PyreonProduct = { id: 'team', displayName: 'Team', price: '$9.99' }
@@ -111,6 +111,25 @@ describe('usePayments — the web half of PyreonPayments', () => {
     pay.purchase('pro')
     pay.restore()
     expect(calls).toEqual(['pro:pro', 'restore'])
+  })
+
+  it('connectStore on the web names the missing platform store and connects nothing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const pay = usePayments()
+      pay.connectStore(['pro'])
+      expect(pay.error).toBe(WEB_STORE_UNAVAILABLE)
+      expect(pay.products).toEqual([])
+      pay.purchase('pro')
+      expect(pay.purchasing, 'nothing is connected, so purchase stays a no-op').toBeNull()
+      // An app that wired its own provider keeps it: connectStore is a connect, and connects are idempotent.
+      const wired = usePayments()
+      wired.connect(() => ({ purchase() {}, restore() {} }))
+      wired.connectStore(['pro'])
+      expect(wired.error).toBeNull()
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('the members are LIVE reactive reads — the load-bearing liveness spec', () => {

@@ -20,7 +20,8 @@ const SEL = 'const sel = createSelector(cur)\n'
 describe('jsx.ts — signal METHOD-call promotion (`{count().toFixed(2)}`)', () => {
   it('promotes a pure-primitive method on a bare signal read', () => {
     const out = bothAgree(`${SIG}export const A = () => <div>{count().toFixed(2)}</div>`)
-    expect(out).toContain('_bindDirect(count, (v) => { __t0.data = v.toFixed(2) })')
+    // `_setText` is the raw `.data` write, reported to devtools (#4446).
+    expect(out).toContain('_bindDirect(count, (v) => _setText(__t0, v.toFixed(2)))')
     expect(out).not.toContain('bindPolymorphicText')
   })
 
@@ -100,7 +101,7 @@ describe('jsx.ts — direct-tier ATTRIBUTE bindings', () => {
 describe('jsx.ts — selector-ternary promotion (`sel(k) ? a : b`)', () => {
   it('promotes a text child to `sel.subscribe`', () => {
     const out = bothAgree(`${SEL}export const A = () => <div>{() => sel(k) ? "X" : "Y"}</div>`)
-    expect(out).toContain('sel.subscribe(k, (m) => { __t0.data = (m ? "X" : "Y") })')
+    expect(out).toContain('sel.subscribe(k, (m) => _setText(__t0, (m ? "X" : "Y")))')
   })
 
   it('promotes an ATTRIBUTE the same way', () => {
@@ -173,9 +174,15 @@ describe('jsx.ts — non-arrow function attribute values are invoked, not passed
 })
 
 describe('jsx.ts — template attribute emitter: reserved names and duplicates', () => {
-  it('`key` on a templatable element bails the whole template', () => {
+  it('`key` on a templatable root is not baked: it rides on the item', () => {
     const out = t('<div key="a" id="b">x</div>')
-    expect(out).not.toContain('_tpl(')
+    expect(out).toContain('_tpl("<div id=\\"b\\">x</div>", () => null, 1, "a")')
+    expect(out).not.toContain('key=')
+  })
+
+  it('a keyed root with a spread anywhere stays h() — the spread may carry its own key', () => {
+    expect(bothAgree('<div key="a" {...p}>x</div>')).not.toContain('_tpl(')
+    expect(bothAgree('<div {...p} key="a">x</div>')).not.toContain('_tpl(')
   })
 
   it('a plain attribute AFTER a spread bails to h() — JSX object semantics make it win', () => {

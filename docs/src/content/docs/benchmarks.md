@@ -11,25 +11,37 @@ For the same record as charts you can switch between, product by product, see
 [the benchmarks page](/benchmarks). This guide carries the full tables, the
 method and every command to reproduce them.
 
-**How to read this page.** The numbers come from two runs made on
-**2026-11-05** on an Apple M3 Max (darwin/arm64, bun 1.4.0, node 26.1.0,
-Chromium 156 via Playwright 1.64), against the competitor packages installed at
-npm latest:
+**How to read this page.** The numbers come from five runs on an Apple M3
+Max (darwin/arm64, bun 1.4.0, node 26.1.0), against the competitor packages
+installed at the time:
 
-- the **final pass** on `main` at `779a82f01` (load 1.7–3.8), which measured the
-  row-list board, the scenarios, charts, hydration, scaling, bundle size,
-  reactivity, router, validation, store, http, rx and table;
-- the **overnight run** on `main` at `d47fa5a2f` (load 1.2–3.9), whose figures
-  are kept for everything the final pass did not re-measure: server rendering,
-  TodoMVC, the form benchmark, head, styler, the compiler, the remaining
-  fundamentals packages and the charts and code bundles.
+- the **2026-11-26 fair-fixture re-measurement** on `main` at `28d24b6ed`, in
+  Chromium 159 via Playwright 1.65 (load below 4 throughout), the first run on
+  fixtures where every framework builds the same DOM (#4862). It re-measured
+  the row-list board and its heap, the core scenarios (deep tree and context,
+  effect list, memo wall), the keyed `.map()` list and the retained heap of one
+  deep tree. Its row board ran the small operations on a shifted baseline, so
+  the verdicts it alone flipped in Pyreon's favour are held back (below);
+- the **2026-11-25 re-measurement** on `main` at `dfbdecfc7`, same browser,
+  whose verdicts stand for those held-back rows;
+- the **2026-11-24 refresh** on `fcccee261` (`main` at `a48a7cba1` plus the
+  Solid 2.0 stable arms), same browser and rival versions, kept for the bundle
+  size;
+- the **2026-11-05 final pass** on `main` at `779a82f01` (Chromium 156, load
+  1.7–3.8), kept for dbmon, the library and chart scenarios, hydration,
+  scaling, reactivity, router, validation, store, http, rx and table;
+- the **2026-11-05 overnight run** on `main` at `d47fa5a2f` (load 1.2–3.9),
+  kept for everything neither re-measured: server rendering, TodoMVC, the form
+  benchmark, head, styler, the compiler, the remaining fundamentals packages
+  and the charts and code bundles.
 
 Each section names its run and how many times it was measured. Benches ran
 strictly one at a time, with `NODE_ENV=production`, production builds for every
 browser suite, and a cross-origin-isolated page so the browser clock resolves
 5µs instead of 100µs. Figures are medians with bootstrap 95% confidence
-intervals (for the row-list board, a cluster bootstrap over page loads; see
-[Harness caveats](#harness-caveats)). A result is a **win** only when the intervals do not overlap **in
+intervals (a cluster bootstrap over page loads for everything the refreshes
+and re-measurements measured; see [Harness caveats](#harness-caveats)). A per-op median below 10
+clock ticks (50µs) gets no verdict. A result is a **win** only when the intervals do not overlap **in
 both runs**; a cell measured once says "one run". `🤝` marks a statistical tie
 (*could not distinguish*, not *equal*). When two runs disagree, both are
 reported. Absolute times are machine-dependent — **the ratio is the portable
@@ -38,8 +50,9 @@ signal**. The authoritative, complete record is
 the repo root; where this page and that file disagree, the file wins.
 
 **Author-judge caveat, stated up front:** these benchmarks are written and
-judged by the Pyreon authors, and they are synthetic workloads that do not
-predict the performance of your app. The methodology is designed for
+judged by the Pyreon authors, run on one machine in one browser engine
+(Chromium), and they are synthetic workloads that do not predict the
+performance of your app. The methodology is designed for
 objectivity — per-cell process isolation, rotated execution order, correctness
 gates that read the result back before a number is trusted, and competitor code
 compiled through each framework's own compiler at its idiomatic best — but only
@@ -48,97 +61,153 @@ independent reproduction fully resolves author bias. A ready-to-submit
 [krausest/js-framework-benchmark](https://github.com/krausest/js-framework-benchmark)
 is staged in-repo at `contrib/krausest/pyreon-keyed/`.
 
-**Three harness defects limit some verdicts below** (details in
-[Harness caveats](#harness-caveats)): the harness confidence intervals are too
-narrow (the row-list board below is already recomputed with a corrected
-bootstrap; the scenario suites are not), the scenario harness can label a loss as a tie, and the table
-bench prints a stale `table-core` version.
+**Harness notes limit some 2026-11-05 verdicts below** (details in
+[Harness caveats](#harness-caveats)): the scenario rows kept from 2026-11-05
+were pooled before the page-load-aware bootstrap, the scenario harness can label
+a loss as a tie, and the table bench prints a stale `table-core` version.
 
 ## Summary
 
-- **Wins (both runs, or one run where marked):** clear rows on the row-list
-  board, select and partial update
-  vs Octane at every list size (one run), memoization, compiled SSR and
-  `renderToString`, an app-shaped hydration page (one run), TodoMVC vs React, a
-  12-field form vs six form libraries, `@pyreon/flow` vs React Flow,
-  `@pyreon/virtual` vs react-virtual and `@pyreon/charts` vs ECharts (one run
-  each), chart updates vs uPlot and Chart.js, the computed diamond, effect
-  propagation and batching vs Preact Signals, head, styler, and most
-  fundamentals packages.
-- **Statistical ties:** create 1,000, replace, partial update, swap and remove
-  on the row-list board against the Vue 3.6 Vapor release candidate, Octane 0.16 and
-  Vue 3; dbmon; the 1,000-row hydration walk vs Vue; router matching at 50/200
-  routes. **Split** (a win in one run, a tie in the other): create 10,000 and
-  append on the row-list board, context propagation, effect-list updates, and data-table mount and single-cell update
-  vs memoized react-table.
-- **Losses:** swap at 100/1,000 rows in the scaling run, deep component-tree mount (Solid
-  1.15–1.18×), effect-list dispose (Solid, by one clock tick), some line-chart
-  mounts, signal creation, deep computed chains and V8 wide fan-out vs Preact
-  Signals, bundle size, router at 10 routes, and a handful of package
-  micro-ops. All listed at the end.
+- **Wins (both runs, or one run where marked):** batch-timed select on the
+  row-list board, context propagation to 1,024 consumers, the memo wall's
+  passthrough update, clear 1,000 rows on the keyed list with conditional slots
+  (with `<For>` and with a plain `.map()`), select and partial update vs Octane
+  at every list size (one run), compiled SSR and `renderToString`, an
+  app-shaped hydration page (one run), TodoMVC vs React, a 12-field form vs six
+  form libraries, `@pyreon/flow` vs React Flow, `@pyreon/virtual` vs
+  react-virtual and `@pyreon/charts` vs ECharts (one run each), chart updates
+  vs uPlot and Chart.js, the computed diamond, effect propagation and batching
+  vs Preact Signals, head, styler, and most fundamentals packages.
+- **Statistical ties:** create 1,000, replace, partial update, remove and
+  append on the row-list board against the Vue 3.6 Vapor release candidate,
+  Octane 0.19 and Vue 3; the deep component-tree mount against Solid 1.9;
+  effect-list updates; dbmon; the 1,000-row hydration walk vs Vue; router
+  matching at 50/200 routes. **Split** (the two runs disagree, so not
+  claimed): clear rows, swap and create 10,000 on the row-list board, the memo
+  wall's blocked update, `.map()` remove on the keyed list, and data-table
+  mount and single-cell update vs memoized react-table. The row-list retained
+  heap is level with Preact's (0.01MB apart, no confidence interval).
+- **Held back:** the 2026-11-26 session measured two-run wins on the row-list
+  board's partial update (1.06–1.07×), clear rows (1.16–1.21×) and append
+  (1.02–1.03×), a two-run tie on swap, and a 1.05× win on the keyed list's
+  `<For>` swap. Every arm, hand-written Vanilla included, ran those small
+  operations much faster in that session than the day before, for a reason not
+  yet found, so they are published with the previous verdicts until a second
+  session agrees.
+- **Losses:** retained memory per component (a mounted 2,047-component tree
+  holds 1.72× Solid 1.9's heap), create and replace on the keyed list (with
+  `<For>` and with a plain `.map()`), swap at 100/1,000 rows in the scaling
+  run, some line-chart mounts, signal creation, deep computed chains and V8
+  wide fan-out vs Preact Signals, bundle size, router at 10 routes, and a
+  handful of package micro-ops. The row-list board's batch-timed clear cycle
+  lost 1.02× to Octane in the 2026-11-25 session and tied in the 2026-11-24
+  and 2026-11-26 sessions; it is listed with the losses, not claimed either
+  way. All listed at the end.
 
-**What changed since the overnight version of this page (same day).** The
-final pass withdraws five published losses and adds two. Withdrawn: "memoized
-react-table mounts 1.12× faster" (now a tie, then Pyreon 1.03×); "Preact Signals
-wins the computed diamond" (Pyreon now leads it, 1.30× on V8 and 1.07× on
-JavaScriptCore); "Zod wins invalid scalar strings 1.17×" (Pyreon now leads all
-12 cells, one run); "creating an http client is 1.46× slower than redaxios" and "a store patch with
-a subscriber is 1.3× slower than Zustand" (both now ties). New loss: swap at
-100/1,000 rows in the scaling run, which had been "no verdict"; effect-list
-dispose, a tie in
-one run before, is now Solid's in both. Earlier withdrawals stay
-withdrawn: Pyreon is not outright on create 1,000, replace all or create 10,000, Vapor is not
-outright on replace all, Pyreon does not have the lowest form-benchmark heap,
-and cssVariables theming is 1.13× *slower* than classic mode.
+**What changed in the 2026-11-25 and 2026-11-26 re-measurements.** The
+2026-11-26 run is the first in which every framework builds the same DOM: the
+deep tree and the context scenario used to mount with an empty value, for which
+Pyreon, Preact and Vanilla created 1,024 empty text nodes that React, Vue and
+both Solids did not, and three Svelte templates kept whitespace text nodes no
+other framework renders. On equal DOMs the deep-tree mount ties Solid 1.9 in
+both runs (it split on 2026-11-25), context propagation becomes a two-run win
+(1.03–1.07× over Solid 2.0), and the memo wall's passthrough lead grows to
+1.11×. Some results got worse and are published that way: the keyed list's
+`<For>` create and replace became two-run losses (they split), the `.map()`
+arm's clear lead shrank to 1.09–1.10×, `.map()` remove now splits, and the memo
+wall's blocked update splits instead of tying. Since 2026-11-24, clear rows on
+the row-list board went from a win to a split, the batch-timed select moved
+from 1.58× to 1.49–1.50× and then 1.78–1.85×, the deep tree retains 356KB
+instead of 532KB (below Solid 2.0, still 1.72× Solid 1.9), and the row-list
+heap is level with Preact instead of 0.07MB heavier. These are comparisons
+between sessions on different commits, not A/B runs, so the page does not
+attribute them to a change.
+
+**What changed in the 2026-11-24 refresh.** The deep-tree mount loss to Solid
+(1.15–1.18×) of 2026-11-05 was bisected to #4199 (static component props
+folded at compile time), merged after the 2026-11-05 record. Effect-list
+dispose stopped being a loss and has no verdict (below 10 clock ticks), the
+memo wall's blocked update ties the new Solid 2.0 arm, and the keyed `.map()`
+list and the deep tree's retained heap were published for the first time. The
+bundle grew from 17.2 to 18.5KB. The 2026-11-05 withdrawals stay withdrawn:
+Pyreon is not outright on create 1,000, replace all or create 10,000, Vapor is
+not outright on replace all, Pyreon does not have the lowest form-benchmark
+heap, and cssVariables theming is 1.13× *slower* than classic mode.
 
 ## Flagship: keyed row-list DOM benchmark
 
-*Final pass, two runs.* A krausest-style row-list suite in real Chromium, a
-production `vite build` per framework, 100 samples per cell (5 page loads of
-20, order reshuffled every pass). The Pyreon entry is the **idiomatic JSX users
-write**.
+*2026-11-26 fair-fixture re-measurement, two runs.* A krausest-style row-list
+suite in real Chromium, a production `vite build` per framework, 100 samples
+per cell (5 page loads of 20, order reshuffled every page load). The Pyreon
+entry is the **idiomatic JSX users write**.
 
-| Benchmark | Vanilla | Pyreon | Vue 3.6 Vapor (RC) | Octane | Vue 3 | Solid | Solid 2.0 (RC) | Svelte 5 | React 19 | Preact |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Create 1,000 | 6.78 | 7.26 | 🤝 7.35 | 7.47 | 🤝 7.33 | 7.88 | 8.28 | 8.07 | 9.04 | 9.87 |
-| Replace all | 6.69 | 7.13 | 🤝 7.11 | 🤝 7.29 | 7.38 | 7.83 | 8.24 | 8.02 | 8.89 | 9.80 |
-| Partial update | 710µs | 705µs | 🤝 710µs | 🤝 735µs | 1.04 | 1.27 | 1.22 | 810µs | 885µs | 920µs |
-| Select row | 5µs | 10µs | 25µs | 25µs | 380µs | 30µs | 60µs | 325µs | 260µs | 280µs |
-| Swap rows | 790µs | 805µs | 🤝 755µs | 🤝 765µs | 1.06 | 🤝 955µs | 925µs | 1.50 | 6.06 | 995µs |
-| Remove row | 5.73 | 5.70 | 🤝 5.76 | 🤝 5.74 | 5.89 | 🤝 5.76 | 5.83 | 6.35 | 🤝 5.78 | 🤝 5.90 |
-| Clear rows | 90µs | **130µs** | 145µs | 150µs | 255µs | 460µs | 640µs | 335µs | 920µs | 260µs |
-| Create 10,000 | 67.56 | 72.64 | 74.83 | 74.31 | 🤝 73.99 | 78.75 | 82.99 | 87.51 | 192.01 | 278.03 |
-| Append 1k→10k | 12.00 | 13.06 | 62.20 | 🤝 13.25 | 62.83 | 13.71 | 14.54 | 19.25 | 15.22 | 16.35 |
+**Read the small operations as ratios.** In this session every framework,
+hand-written Vanilla included, ran partial update, swap and clear much faster
+than on 2026-11-25 (Vanilla 685 → 525µs, 800 → 455µs, 90 → 65µs), while
+create 1,000 got slightly slower (6.66 → 6.84ms). Nothing the board runs
+changed between the two commits, and the cause is not found. Comparisons inside
+the session are valid, but the verdicts it flipped in Pyreon's favour are held
+back until a second session agrees; the last column says what is published.
 
-(ms unless noted; first of two runs shown; `🤝` = confidence interval overlaps
-Pyreon's in that run; **bold** = Pyreon outright in both runs.)
+| Benchmark | Vanilla | Pyreon | Vue 3.6 Vapor (RC) | Octane 0.19 | Vue 3 | Solid 1.9 | Solid 2.0 | Svelte 5 | React 19 | Preact | Published verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Create 1,000 | 6.84 | 7.40 | 7.50 | 7.46 | 7.42 | 8.09 | 8.07 | 8.23 | 9.44 | 10.70 | 🤝 tie |
+| Replace all | 6.84 | 7.28 | 7.40 | 7.31 | 7.44 | 8.09 | 7.95 | 8.16 | 9.26 | 10.53 | 🤝 tie |
+| Partial update | 525µs | 505µs | 535µs | 540µs | 840µs | 1.08 | 1.05 | 625µs | 750µs | 820µs | 🤝 tie (held back) |
+| Select row | 5µs | 5µs | 15µs | 15µs | 280µs | 15µs | 35µs | 255µs | 185µs | 200µs | no verdict |
+| Swap rows | 455µs | 480µs | 490µs | 500µs | 730µs | 625µs | 510µs | 1.18 | 5.89 | 695µs | split (held back) |
+| Remove row | 5.75 | 5.78 | 5.78 | 5.76 | 6.01 | 5.84 | 5.81 | 6.50 | 6.08 | 6.03 | 🤝 tie |
+| Clear rows | 65µs | 95µs | 115µs | 115µs | 190µs | 440µs | 255µs | 300µs | 610µs | 240µs | split (held back) |
+| Create 10,000 | 68.75 | 74.33 | 76.31 | 76.41 | 75.94 | 80.45 | 82.08 | 89.92 | 198.63 | 288.14 | split |
+| Append 1k→10k | 12.26 | 13.11 | 63.19 | 13.47 | 64.14 | 14.10 | 14.09 | 19.47 | 15.51 | 16.67 | 🤝 tie (held back) |
 
-**Verdicts, run 1 / run 2.** These use a cluster bootstrap that resamples whole
-page loads, recomputed from the samples each run saved, because the harness's
-own intervals are too narrow (see [Harness caveats](#harness-caveats)):
+(ms unless noted; first of two runs shown. No per-op row is a published Pyreon
+win.) A batch-timed select row (five arms) resolves what the per-op row cannot:
+Pyreon 0.87µs per cycle against Octane 1.61, Solid 2.0 4.45 and Solid 1.9 16µs.
+A batch-timed clear cycle on the same five arms: Octane 7.43ms, Pyreon 7.53,
+Solid 1.9 7.75, Solid 2.0 8.03 (Vanilla 7.08).
 
-- **Pyreon wins clear rows** in both runs (130 / 135µs vs Vapor 145 / 150µs,
-  1.11–1.12×). It is the only outright win on this board.
-- **Split** on create 10,000 and append: a tie in run 1, a 1.02× win in run 2.
-  Not claimed as wins.
-- **Statistical tie for first** on create 1,000, replace all, partial update,
-  swap rows and remove row, against the Vue 3.6 Vapor release candidate, Octane
-  0.16 and, on some ops, Vue 3, Solid and React.
-- **No verdict** on select row, which sits below 10 clock ticks (the batch
-  instrument below resolves it).
+**Verdicts, run 1 / run 2.** Intervals come from a cluster bootstrap that
+resamples whole page loads:
 
-On the harness's own (too narrow) intervals, swap read as a 1.07× loss to Vapor
-in run 1, and create 10,000 and append as wins in both runs. Neither reading
-survives the page-load correction, so neither is published.
+- **Pyreon wins the batch-timed select** in both runs (0.87 / 0.89 vs Octane
+  1.61 / 1.57µs, 1.78–1.85×; it was 1.49–1.50× on 2026-11-25). It is the only
+  published outright row-board win.
+- **Statistical tie for first** on create 1,000, replace all and remove row,
+  against the Vue 3.6 Vapor release candidate, Octane 0.19 and Vue 3.
+- **Split**, so not claimed: create 10,000 (a win in run 1, a tie in run 2;
+  Pyreon's median 1.02× ahead in both).
+- **Held back** (this session alone flipped them; the 2026-11-25 verdict is
+  published): partial update stays a tie (this session 505 / 500 vs Vapor
+  535 / 535µs, a 1.06–1.07× win in both runs); clear rows stays a split (this
+  session 95 / 95 vs Octane 115 / 110µs, 1.16–1.21× in both runs); append stays
+  a tie (13.11 / 13.22 vs Octane 13.47 / 13.51ms, 1.02–1.03× in both runs);
+  swap stays a split (on 2026-11-25 Vapor was 1.07× ahead in one run; this
+  session tied in both).
+- **Sessions disagree**, not claimed either way: the batch-timed clear cycle
+  tied Octane in this session (7.53 / 7.58 vs 7.43 / 7.41ms, Octane's median
+  1.01–1.02× ahead), lost 1.02× in both runs on 2026-11-25 and tied on
+  2026-11-24.
+- **No verdict** on the per-op select row, which sits below 10 clock ticks.
 
-**Against hand-written Vanilla**, Pyreon costs 0.99–1.09× on every op except
-clear and select row, which is below the clock resolution (create 1.07×, replace 1.07×, partial update 0.99×, swap 1.02×, remove
-0.99×, create 10k 1.08×, append 1.09×), and 1.44× on clear.
+**Against Solid 1.9 and Solid 2.0**, Pyreon is faster in both runs on create
+1,000 (1.09×), replace (1.09–1.11×), partial update (2.08–2.13×), clear
+(2.5–4.7×), create 10,000 (1.08–1.10×), append (1.06–1.08×) and the batch-timed
+select (5.0–18×); remove row ties both; swap splits with Solid 2.0, and its
+1.30–1.34× lead over Solid 1.9 in this session is held back (it split in the
+two earlier sessions).
 
-**Retained heap after the suite** (post-GC, MB, the same in both runs): Vanilla
-2.95 · **Pyreon 3.08** · Preact 3.09 · Solid 3.16 · Svelte 3.27 · Vue 3.30 ·
-Solid 2.0 (RC) 3.44 · React 3.50 · Vapor (RC) 4.09 · Octane 4.50. Pyreon and
-Preact are tied as the lightest framework.
+**Against hand-written Vanilla**, Pyreon costs 0.96–1.08× on every op except
+clear and select row, which is below the clock resolution (create 1.08×,
+replace 1.06×, partial update 0.96×, swap 1.05×, remove 1.01×, create 10k
+1.08×, append 1.07×), and 1.46× on clear.
+
+**Retained heap after the suite** (post-GC, MB, every pass of both runs):
+Vanilla 3.01 · **Preact 3.15** · **Pyreon 3.16** · Solid 1.9 3.23–3.24 ·
+Svelte 3.33–3.34 · Vue 3.37 · Solid 2.0 3.53 · React 3.56 · Vapor (RC) 4.16 ·
+Octane 4.51. Pyreon and Preact are level: 0.01MB apart, the printout's
+resolution, with no confidence interval, so neither is called the lightest.
+(On 2026-11-24 Preact read 3.14 and Pyreon 3.21MB.)
 
 Caveats that travel with these numbers:
 
@@ -149,14 +218,14 @@ Caveats that travel with these numbers:
   operation.
 - `create N rows` is a replace for 19 of 20 samples; only the first sample
   mounts into an empty list.
-- Pyreon and Solid allocate a per-row signal that the plain-object frameworks
-  (Vue, Vapor, Octane) do not.
+- Pyreon and both Solid arms allocate a per-row signal that the plain-object
+  frameworks (Vue, Vapor, Octane) do not.
 
 ### Scaling — select, partial update, swap at 100 → 20,000 rows
 
-*Final pass, one run.* A batch instrument (K operations per timing window)
-resolves per-op cost below the clock tick. It has Pyreon, Octane and Solid arms
-(no Vapor arm).
+*2026-11-05 final pass, one run (Octane 0.16, Solid 1.9.17).* A batch
+instrument (K operations per timing window) resolves per-op cost below the
+clock tick. It has Pyreon, Octane and Solid arms (no Vapor arm).
 
 - **Select** is O(1) for Pyreon and Octane — flat at about 0.43µs vs 0.83µs,
   Pyreon **1.86–2.04×** faster at every size — and O(n) for Solid, which
@@ -176,27 +245,74 @@ window check).
 
 ## Scenarios beyond the row list
 
-*Final pass, two runs, real Chromium, 100 samples per cell.*
+*2026-11-26 fair-fixture re-measurement, two runs, real Chromium, 100 samples
+per cell (memo 60). Every framework passed the cross-framework DOM-shape gate:
+the same elements, text nodes and text.*
 
 | Scenario | Pyreon (run 1 / run 2) | Fastest rival (run 1 / run 2) | Verdict |
 | --- | --- | --- | --- |
-| dbmon tick (100×6 cells, all change) | 1.71 / 1.70ms | Octane 1.74 / 1.68ms | 🤝 tie (Svelte tied too) |
-| mount deep tree (2,047 components) | 3.59 / 3.58ms | Solid 3.06 / 3.10ms | **Solid 1.15–1.18×**; React 🤝 Pyreon |
-| context → 1,024 consumers | 1.87 / 1.89ms | Solid 1.96 / 1.92ms | Pyreon 1.05× in run 1, 🤝 in run 2 |
-| effect list: update 500 | 835 / 797µs | Solid 870 / 880µs | 🤝 in run 1, Pyreon 1.10× in run 2 |
-| effect list: dispose 500 | 50 / 45µs | Solid 45 / 40µs | **Solid 1.11–1.13×** (one clock tick) |
-| memo wall: blocked (300 consumers) | 11 / 11µs | Vue 16 / 16µs | **Pyreon 1.4×** |
-| memo wall: passthrough | 450 / 451µs | Svelte 487 / 487µs | **Pyreon 1.08×** |
+| mount deep tree (2,047 components) | 3.51 / 3.50ms | Solid 1.9 3.48 / 3.53ms | 🤝 tie; Solid 2.0 (1.10–1.11×) and React (1.13–1.14×) slower |
+| context → 1,024 consumers | 1.54 / 1.52ms | Solid 2.0 1.59 / 1.62ms | **Pyreon 1.03–1.07×**; Solid 1.9 1.07–1.08× slower |
+| effect list: update 500 | 790 / 780µs | Solid 2.0 810 / 822.5µs | 🤝 tie; Solid 1.9 1.11–1.15× slower |
+| effect list: dispose 500 | 40 / 40µs | Solid 2.0 35 / 35µs | no verdict (below 10 clock ticks) |
+| memo wall: blocked (300 consumers) | 12.5 / 12.5µs | Solid 2.0 12.7 / 12.9µs | split: 🤝, then Pyreon 1.03× — not claimed; Vue 1.26–1.27× slower |
+| memo wall: passthrough | 403 / 402µs | Svelte 449 / 448µs | **Pyreon 1.11×** |
+| dbmon tick (100×6 cells, all change) | 1.71 / 1.70ms | Octane 1.74 / 1.68ms | 🤝 tie, Svelte tied too (2026-11-05) |
 
-- **dbmon** changes every value every tick, which removes a signal graph's
-  skip-unchanged advantage by construction; the field converges on the
+- **Deep-tree mount ties Solid 1.9 on equal DOMs.** The medians are within 1%
+  and lead in opposite directions in the two runs. Every arm but Svelte is
+  0.43–0.59ms slower than on 2026-11-25 because every arm now renders the leaf
+  text; the 2026-11-25 split (Solid 1.9 1.05× ahead in one run) was measured
+  while Pyreon created 1,024 empty text nodes that Solid did not. The
+  1.15–1.18× loss of 2026-11-05 was bisected on 2026-11-24 to #4199, which
+  folds static component props at compile time and forwards pass-through
+  getters: the commit before it still lost 1.16–1.17×, #4199 tied.
+- **Context propagation** is a two-run win for the first time (1.03× in run 1,
+  1.07× in run 2). Until #4862 the context value was empty, and only Pyreon
+  among the leaders created a text node for it.
+- **Memory is where the deep tree still loses.** One mounted 2,047-component
+  tree retains 355.7KB in Pyreon, 409.8KB in Solid 2.0 and 207.2 / 206.8KB in
+  Solid 1.9 (two runs, median of 7 samples each, no confidence interval): 1.72×
+  Solid 1.9, and below Solid 2.0 (0.87×). The fixture change does not move it.
+  On 2026-11-24 Pyreon read 531.7KB.
+- **Memo wall passthrough:** Svelte lost two whitespace text nodes in the
+  fixture change and read slower (436–439 → 448–449µs), so the lead grew from
+  1.07–1.08× to 1.11×; Solid 2.0 is now level with Svelte.
+- **Dispose 500** reads 35–45µs for Pyreon and both Solids, under 10 clock
+  ticks, so it gets no verdict; the 2026-11-05 "Solid by one tick" loss stays
+  withdrawn as a verdict.
+- **dbmon** (not re-run) changes every value every tick, which removes a signal
+  graph's skip-unchanged advantage by construction; the field converges on the
   DOM-write floor, and it is never quoted as a win for anyone.
-- **Deep-tree mount is Pyreon's clearest loss** — 1.15–1.18× behind Solid;
-  React and Pyreon are a statistical tie.
-- **Dispose 500** sits at two or three clock ticks, and Solid is ahead by one
-  tick in both runs. An earlier on-CPU profile put Pyreon's teardown below
-  Solid's, so the wall-clock gap is not reproduced as JavaScript cost; it is
-  still a loss on this board.
+
+**Keyed list with conditional slots (`maplist`)** — 1,000 rows, a keyed list
+whose rows carry a conditional status cell and an empty-state slot (2026-11-26
+fair-fixture re-measurement, two runs). Pyreon is measured with `<For>` and
+with a plain keyed `.map()` of JSX rows:
+
+| op | Pyreon `<For>` | Pyreon `.map()` | Fastest rival | Verdict, `<For>` · `.map()` |
+| --- | ---: | ---: | --- | --- |
+| create 1,000 | 9.92ms | 10.33ms | Solid 1.9 9.62ms | **loss 1.03–1.04×** · **loss 1.07–1.08×** |
+| replace all | 10.99ms | 11.07ms | Solid 2.0 10.74ms | **loss 1.02–1.03×** · **loss 1.03×** |
+| update one cell | 430µs | 428µs | Solid 1.9 435µs | 🤝 · 🤝 |
+| toggle one conditional | 440µs | 440µs | Solid 1.9 450µs | 🤝 · 🤝 |
+| swap rows 2 ↔ 999 | 610µs | 650µs | Solid 2.0 640µs | 🤝 (held back) · 🤝 |
+| remove one row | 7.93ms | 8.00ms | Solid 2.0 7.88ms | 🤝 · split (loss 1.02×, then 🤝) |
+| clear 1,000 | 240µs | 260µs | Vue 3 283µs | **win 1.18–1.19×** · **win 1.09–1.10×** |
+
+(first run shown; ratios span both runs.) The single-row ops also tie on their
+batch-timed twins. `<For>` swap was ahead of Solid 2.0 in both runs (1.05×),
+but it tied in both earlier sessions and the rivals' swap times moved down in
+this session the way the row board's did, so it is held back. In the timed
+passes the DOM-shape gate failed on the rows' text and tag hashes only: row ids
+come from a counter that never repeats, so each framework's ids (and the
+id-dependent "done" cell) depend on how many rows its warm-up built. Element and
+text-node counts never differed, and those passes were counted; a harness fix
+is pending. On 2026-11-24 `<For>` clear was a 1.46–1.58× loss and the `.map()`
+arm lost create, replace, swap, remove and clear; that is a comparison across
+sessions, not attributed to a change.
+
+*The library scenarios below are from the 2026-11-05 final pass.*
 
 **Flow diagrams — `@pyreon/flow` vs React Flow 12** (500 nodes, 499 edges, one
 run): Pyreon wins every op — mount 1.17× (17.19 vs 20.12ms), drag ×60 7.25×,
@@ -216,7 +332,7 @@ rows, real Chromium, one run): Pyreon wins mount (1.15×), 60 scroll steps
 (1.04×), jump-to-row (1.10×) and unmount (3.25×).
 
 Reproduce: `cd examples/benchmark && bun bench-scenarios.ts --scenario <name>`
-(`dbmon`, `tree`, `effects`, `memo`, `flow`, `table`, `virtual`).
+(`dbmon`, `tree`, `effects`, `memo`, `maplist`, `flow`, `table`, `virtual`).
 
 ## Charts
 
@@ -448,12 +564,11 @@ Reproduce: `cd packages/fundamentals/<pkg> && NODE_ENV=production bun bench/<fil
 
 ## Bundle sizes
 
-*Final pass.* The same keyed-table app built per framework, gzip -9: Vanilla
-3.6KB · **Solid 7.5KB** · Preact 10.1 · Svelte 16.1 · **Pyreon 17.2** (2.30×
-Solid) · Vue 27.4 · Octane 43.1 · React 69.6. Every entry carries the same
-shared runner module. Pyreon was 16.6KB on 2026-10-20 and 17.1KB in the
-overnight run; the bundle-budget history points the first 0.5KB at
-runtime-dom changes for hydration and compiled-accessor correctness.
+*2026-11-24 refresh.* The same keyed-table app built per framework, gzip -9:
+Vanilla 3.6KB · **Solid 7.7KB** · Preact 10.1 · Svelte 16.1 · **Pyreon 18.5**
+(2.41× Solid) · Vue 27.7 · Octane 33.9 · React 69.6. Every entry carries the
+same shared runner module. Pyreon was 16.6KB on 2026-10-20 and 17.2KB on
+2026-11-05; the growth since is not attributed to specific changes.
 
 Every published package's main-entry size and canonical minimal-import size are
 also gated in CI (ceilings in `scripts/size-budgets/`): a pull request that
@@ -490,38 +605,55 @@ isolation, correctness gates). Figures are from the overnight run:
 
 ## Harness caveats
 
-Three defects in the benchmark harnesses were found while publishing the
-2026-11-05 final pass. They are disclosed here rather than fixed silently:
-
-- **The harness confidence intervals are too narrow.** `bench-fair` bootstraps
-  its 100 samples as if they were independent, but they come from 5 page loads
-  of 20, and page-to-page medians differ (on swap, 620–860µs for every
-  framework). A fix that resamples whole page loads is in review (#4129). The
-  row-list verdicts on this page are already recomputed that way from the saved
-  samples. The scenario suites pool their passes the same way and their logs do
-  not keep per-pass samples, so the close scenario verdicts (context,
-  effect-list update and dispose, table mount and single-cell update, the 10k
-  line-chart mounts) stay provisional until they are re-run.
-- **The scenario harness can label a loss as a tie.** It ranks every arm against
-  the leader; when the leader is another Pyreon arm with a wide interval (the
-  columnar chart arm at 1,000,000 points), a loss to a rival is printed as
-  `🤝`. The chart verdicts above are taken against the rival directly.
+- **Page-load-aware intervals.** Since #4129 the harnesses resample whole page
+  loads instead of treating 100 samples from 5 page loads as independent (on
+  swap, per-page medians range from 620 to 860µs for every framework). Every
+  figure the 2026-11-24, 2026-11-25 and 2026-11-26 runs measured uses it. The scenario rows kept from
+  2026-11-05 (dbmon, table, charts, flow, virtual) were pooled before it, so
+  their close verdicts (table mount and single-cell update, the 10k line-chart
+  mounts) stay provisional until they are re-run.
+- **A shifted baseline on 2026-11-26.** Every framework, hand-written Vanilla
+  included, ran the row board's partial update, swap and clear much faster than
+  on 2026-11-25, with no change to the board's code; the cause is not found.
+  Verdicts that flipped in Pyreon's favour only in that session are held back.
+- **The DOM-shape gate misfires on timed `maplist` passes.** It compares the
+  DOM after each operation's first iteration, but `maplist` row ids come from a
+  counter that never repeats, so the text depends on each framework's warm-up
+  count. Passes whose only differences were the text and tag hashes were
+  counted (element and text-node counts never differed); a fix is pending. The
+  untimed `--gate-only` check is unaffected and passed for every scenario.
+- **No verdict floor in the scenario harness.** It prints a verdict for
+  effect-list dispose at 35–55µs; this page applies the row board's 10-tick
+  floor by hand.
+- **The scenario harness could label a loss as a tie** when the leader was
+  another Pyreon arm with a wide interval (the columnar chart arm at 1,000,000
+  points). The 2026-11-05 chart verdicts above are taken against the rival
+  directly; since #4129 the harness itself judges against the best rival.
 - **A stale version label.** The table bench prints `table-core@9.0.0`; 9.3.1
   is installed and is what runs. Only the label is wrong.
 
 ## What we don't win (the standing list)
 
-Kept current against the 2026-11-05 final pass:
+Kept current against the 2026-11-26 fair-fixture re-measurement (items 1–3,
+with the 2026-11-25 verdicts that stand for held-back rows), the 2026-11-24
+refresh (item 8) and the 2026-11-05 runs (the rest):
 
-1. **Deep component-tree mount** — 1.15–1.18× behind Solid (3.59 vs 3.06ms);
-   React ties Pyreon.
+1. **Memory per component** — a mounted 2,047-component tree retains 355.7KB
+   in Pyreon against Solid 1.9's 207.2 / 206.8KB (1.72×); it is below Solid
+   2.0's 409.8KB. On the row-list board Pyreon and Preact are level (3.16 vs
+   3.15MB, no confidence interval), so neither is the lightest.
 2. **Keyed row-list board** — tied for first, not outright, on create 1,000,
-   replace, partial update, swap and remove (Vue 3.6 Vapor release candidate,
-   Octane 0.16, Vue 3); create 10,000 and append win only one of two runs.
-   Clear rows is the only outright win.
-3. **Swap at 100 and 1,000 rows** — Octane 1.12× and 1.10× at the default batch
+   replace, partial update, remove and append (Vue 3.6 Vapor release candidate,
+   Octane 0.19, Vue 3); clear rows, swap and create 10,000 split between runs
+   (swap with a 1.07× loss to Vapor in one run on 2026-11-25); the batch-timed
+   clear cycle lost 1.02× to Octane in both runs on 2026-11-25 and tied on
+   2026-11-24 and 2026-11-26. The batch-timed select is the only published
+   outright row-board win.
+3. **Keyed list with conditional slots** — create and replace lose in both runs,
+   with `<For>` (1.03–1.04× and 1.02–1.03×) and with a plain `.map()` of JSX
+   rows (1.07–1.08× and 1.03×); `.map()` remove splits.
+4. **Swap at 100 and 1,000 rows** — Octane 1.12× and 1.10× at the default batch
    window, one run; the result moves with the window size.
-4. **Effect-list dispose** — Solid ahead in both runs, by one clock tick.
 5. **Line-chart mounts** — with row-object input, 10k points is 1.17–1.20×
    behind uPlot and 1M points 1.16–1.20× behind Chart.js; with columnar input
    these are ties except one 1.18× loss to uPlot at 10k.
@@ -530,7 +662,7 @@ Kept current against the 2026-11-05 final pass:
 7. **Signal creation** — about 5× slower than Preact on both engines; deep
    computed chains 1.15–1.21× (JSC) to 1.42–1.43× (V8); on V8 also wide fan-out
    by 3–4%.
-8. **Bundle size** — 17.2KB vs Solid 7.5KB, Preact 10.1KB and Svelte 16.1KB for
+8. **Bundle size** — 18.5KB vs Solid 7.7KB, Preact 10.1KB and Svelte 16.1KB for
    the same app.
 9. **Router at 10 routes** (Hono), and individual static/dynamic/splat matches
    against radix3 and find-my-way.
@@ -539,9 +671,11 @@ Kept current against the 2026-11-05 final pass:
     form-benchmark heap (Solid modular-forms is lighter), and table and virtual
     mount under happy-dom, plus table single-cell update and sort against
     memoized rows at some sizes under happy-dom.
-11. **Not wins, despite a good run** — create 10,000 and append on the row-list
-    board, context propagation, effect-list updates, and data-table mount and single-cell update each won one run and tied the
-    other.
+11. **Not wins, despite a good run** — on the row-list board, partial update,
+    clear rows and append won both runs of the 2026-11-26 session and `<For>`
+    swap on the keyed list did too, but that session's baseline shifted, so
+    they wait for a second session; create 10,000, and data-table mount and
+    single-cell update, each won one run and tied the other.
 12. **Unbundled Node** — any process importing `lib/` without a bundler pays
     about 145ns per dev-gate read.
 

@@ -22,6 +22,7 @@ import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { zeroPlugin, type ZeroUserConfig } from '../../vite-plugin'
 
@@ -40,6 +41,7 @@ async function buildFixture(zeroConfig: ZeroUserConfig): Promise<void> {
     cwd.mockRestore()
   }
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',

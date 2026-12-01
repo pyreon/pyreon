@@ -51,10 +51,6 @@
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import {
-  _resumeSoleSubscriber,
-  _resumeSubscriber,
-  _suspendSoleSubscriber,
-  _suspendSubscriber,
   batch,
   type Computed,
   effectScope,
@@ -63,6 +59,13 @@ import {
   signal as createSignal,
   type Signal,
 } from '@pyreon/reactivity'
+import {
+  _resumeSoleSubscriber,
+  _resumeSubscriber,
+  _suspendSoleSubscriber,
+  _suspendSubscriber,
+} from '@pyreon/reactivity/internal'
+import { isPlainObject } from './plain-object'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/store
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
@@ -88,13 +91,9 @@ import {
 } from '@pyreon/validation'
 
 export { setRegistryProvider as setStoreRegistryProvider } from './registry'
-export {
-  __clearStoreHydrationForTesting,
-  dehydrateStores,
-  hydrateStores,
-} from './hydration'
+export { dehydrateStores, hydrateStores } from './hydration'
 
-import { _notifyChange } from './devtools'
+import { _notifyChange } from './devtools-bus'
 import { getRegistry } from './registry'
 import { consumeHydration, markStoreSsrExcluded } from './hydration'
 
@@ -431,18 +430,6 @@ const RESERVED_STORE_KEYS = new Set([
 // isPyreonAdapter, isStandardSchema, formatIssues) live in
 // `@pyreon/validation` — same shape, shared by both `@pyreon/store`
 // and `@pyreon/state-tree` schema modes. Imported above.
-
-/**
- * Detect a plain object (literal `{}` or `Object.create(null)`) — used by
- * `deepMerge` to decide whether to recurse or replace. Arrays, class
- * instances, Maps, Sets, Dates, Promises etc. are NOT plain objects and
- * REPLACE rather than merge.
- */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value == null || typeof value !== 'object') return false
-  const proto = Object.getPrototypeOf(value)
-  return proto === null || proto === Object.prototype
-}
 
 /**
  * Recursively merge `source` into `target` for plain-object branches.

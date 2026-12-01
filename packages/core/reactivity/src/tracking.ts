@@ -1,4 +1,5 @@
 import { enqueuePendingNotification, isBatching } from './batch'
+import { _rdSetTrackFrame } from './binding-targets'
 
 /**
  * The tracking frame — every hot piece of module state the tracked-read path
@@ -64,6 +65,10 @@ export const _t: TrackingFrame = {
   i: -1,
   n: null,
 }
+
+// Dev only: the reactive devtools split a combined `_bind`'s first-run reads by
+// the DOM node each setter writes, reading the frame through this handle.
+if (process.env.NODE_ENV !== 'production') _rdSetTrackFrame(_t)
 
 // ─── Verify-mode dep reuse ───────────────────────────────────────────────────
 //
@@ -227,7 +232,10 @@ export function trackSubscriber(host: SubscriberHost) {
  */
 function divergeVerify(host: SubscriberHost, owner: () => void): void {
   const deps = _t.d as SubscriberHost[]
-  const confirmed = _t.i
+  // The owner can empty `deps` while its own run is on the stack (it was
+  // disposed mid-run), which leaves the frame's position past the end. Never
+  // grow the list back to that position: the holes would be "repaired" below.
+  const confirmed = _t.i < deps.length ? _t.i : deps.length
   // 1. Unsubscribe the unconfirmed tail — those positions are stale-dep
   //    candidates; any that get re-read later in this run re-subscribe via
   //    the collect path below.

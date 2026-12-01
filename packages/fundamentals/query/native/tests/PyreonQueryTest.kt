@@ -191,6 +191,29 @@ fun testInvalidateRefetchesLiveQueriesUnderTheRootOnly() {
     check(calls == 5) { "no live query under `user`" }
 }
 
+fun testInvalidateExactAndAll() {
+    PyreonQueryCache.clearAll()
+    var calls = 0
+    val list = PyreonQuery<Int>("todo", staleMillis = 60_000)
+    val one = PyreonQuery<Int>("todo:7", staleMillis = 60_000)
+    val other = PyreonQuery<Int>("user", staleMillis = 60_000)
+    list.runNow { calls++; 1 }
+    one.runNow { calls++; 2 }
+    other.runNow { calls++; 3 }
+    PyreonQueryCache.invalidateQueries("todo", exact = true)
+    check(calls == 4) { "exact: only the key `todo` itself, not `todo:7`" }
+    PyreonQueryCache.invalidateQueries("todo", exact = false)
+    check(calls == 6) { "not exact: the root and everything under it" }
+    PyreonQueryCache.invalidateAllQueries()
+    check(calls == 9) { "no filter: every live query" }
+}
+
+fun testDataUndefinedIsTanStacksError() {
+    val e = PyreonQueryDataUndefined("[\"todo\",5]")
+    check(e.message == "[\"todo\",5] data is undefined") { "the web message: ${e.message}" }
+    check(e.toString() == "Error: [\"todo\",5] data is undefined") { "String(error): $e" }
+}
+
 fun testInvalidatedEntryIsServedButStale() {
     PyreonQueryCache.clearAll()
     PyreonQueryCache.write("todo:list", 1)
@@ -246,6 +269,21 @@ fun testSettleMutationInvalidatesOnSuccessOnly() {
     check(calls == 2 && list.data.value == 2) { "a successful mutation refetches the live `todo` query" }
 }
 
+fun testUrlRootCoversPathsBelowAndQueryStrings() {
+    PyreonQueryCache.clearAll()
+    val root = "GET:https://h/books"
+    check(PyreonQueryCache.under(root, root)) { "a root covers itself" }
+    check(PyreonQueryCache.under(root, "$root/1")) { "a URL root covers a path below it" }
+    check(PyreonQueryCache.under(root, "$root?q=a")) { "a URL root covers its query strings" }
+    check(!PyreonQueryCache.under(root, "GET:https://h/bookshelf")) { "segment-safe" }
+    check(PyreonQueryCache.under("todo", "todo:8") && !PyreonQueryCache.under("todo", "todos")) { "`:` scoping unchanged" }
+    var calls = 0
+    val detail = PyreonQuery<Int>("$root/7", staleMillis = 60_000)
+    detail.runNow { calls++; calls }
+    start { PyreonQueryCache.settleMutation(root) { 1 } }
+    check(calls == 2) { "a mutation invalidating the list root refetches a live detail query" }
+}
+
 fun testSettleMutationCancelledRollsBackAndInvalidates() {
     PyreonQueryCache.clearAll()
     PyreonQueryCache.write("todo:1", 10)
@@ -294,6 +332,7 @@ fun testSetQueryDataIsOptimisticAndRollsBack() {
 }
 
 fun main() {
+    testUrlRootCoversPathsBelowAndQueryStrings()
     testQueryFetchesOnMissThenServesFromCache()
     testQueryStaleServesCachedThenRefetches()
     testQueryBackgroundRefreshDoesNotBlankUI()
@@ -306,6 +345,8 @@ fun main() {
     testQueryKeyChangeDropsTheOldKeysResponse()
     testInvalidateRefetchesLiveQueriesUnderTheRootOnly()
     testInvalidatedEntryIsServedButStale()
+    testInvalidateExactAndAll()
+    testDataUndefinedIsTanStacksError()
     testForgottenQueryLeavesTheRegistry()
     testSettleMutationInvalidatesOnSuccessOnly()
     testSettleMutationCancelledRollsBackAndInvalidates()

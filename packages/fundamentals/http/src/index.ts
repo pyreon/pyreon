@@ -80,6 +80,7 @@ export {
   type EndpointCallOptions,
   type EndpointError,
   type EndpointInput,
+  type EndpointQueryOptions,
   type EndpointKey,
   type EndpointOptions,
   type EndpointSpec,
@@ -114,7 +115,16 @@ export {
 } from './request-context'
 export { createFetchTransport, fetchTransport, toHttpResponse } from './transport'
 export { type HttpResponsePromise } from './response'
-export { applyPathParams, buildQuery, buildUrl, encodePathParam, isAbsoluteUrl, joinUrl } from './url'
+export {
+  applyPathParams,
+  buildQuery,
+  buildUrl,
+  encodePathParam,
+  isAbsoluteUrl,
+  joinUrl,
+  pathPartEnd,
+  pathPartStart,
+} from './url'
 
 export type {
   ErrorSchemas,

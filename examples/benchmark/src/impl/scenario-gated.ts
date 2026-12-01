@@ -8,9 +8,14 @@
  * timed for this arm; `bench-scenarios.ts` prints it in place of a number.
  * Phase 2 times every op that passed, through `bench()`, which re-verifies
  * every iteration; a failure there aborts the arm, the suite's usual rule.
+ *
+ * Phase 2 seeds the shared row generator per op (`seedOpData`, outside every
+ * timed region): op `i` builds the same rows on every arm and pass even though
+ * `bench()`'s adaptive warmup runs each arm's earlier ops a different number
+ * of times.
  */
 import type { BenchOptions, BenchSuite } from '../runner'
-import { bench } from '../runner'
+import { bench, seedOpData } from '../runner'
 
 export type BatchOptions = Required<Pick<BenchOptions, 'batchK' | 'batchProbe' | 'batchPreExpect' | 'batchExpect'>>
 
@@ -60,8 +65,12 @@ export async function gateThenTime(suite: BenchSuite, ops: readonly GatedOp[], t
       ;(suite.gateFailures ??= []).push({ name: op.name, error: err instanceof Error ? err.message : String(err) })
     }
   }
-  for (const op of ops) {
+  for (const [i, op] of ops.entries()) {
     if (failed.has(op.name)) continue
+    // Each timed op starts from its own fixed data stream, so its data (and the
+    // DOM the shape gate records after its first iteration) is the same for
+    // every arm, whatever the adaptive warmup did in the ops before it.
+    seedOpData(i)
     await op.prepare?.()
     const finish = op.audit?.()
     const options: BenchOptions = { verify: op.after, ...op.batch?.() }

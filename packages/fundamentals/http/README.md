@@ -100,6 +100,18 @@ useMutation(createUser.mutation({ invalidates: [listUsers] }))
 `:placeholders`**, and its keys come from the path literal — so
 `{ params: { userId } }` against `/users/:id` is a compile error.
 
+Placeholders are read in the **path** only — after `scheme://authority` and
+before the first `?` or `#`. A port, an IPv6 literal (`http://[::1]:8080`) or
+`user:password@` is never a placeholder either. A colon in a query string or fragment you write out yourself
+(`/search?tag=a:b`, `/search?at=10:30`, `/doc#x:y`) is sent as written and
+declares no parameter, on the web and in the native lowering alike; structured
+query values belong in the `query` option. Inside the path, `\\:` writes a
+literal colon (`/v1/:name\\:cancel`). In development, a `:name` after the `?`
+whose name you ALSO passed in `params` logs a warning, since that value goes nowhere.
+A `query` option is merged into the written query and placed before any
+`#fragment`: `api.get('/doc?v=2#x', { query: { a: 1 } })` requests
+`/doc?v=2&a=1#x`.
+
 ## Request bodies
 
 One option per encoding; they are mutually exclusive, and passing two throws.
@@ -299,6 +311,8 @@ expect(handle.calls).toHaveLength(1)
 ## Native (iOS / Android)
 
 The compile-time half of the endpoint DSL ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`: a same-file `createHttp({ baseUrl })` + `client.endpoint('GET /users/:id')` is scanned as metadata that emits nothing, and a call of an endpoint resolves to a concrete request (URL templated and percent-encoded, query serialised, literal headers and json body baked, a runtime `:param` rendered as native string interpolation). `useFetch` (`@pyreon/hooks`) and `useQuery` / `useStream` (`@pyreon/query`) read it through the compiler's request-source seam. `--no-plugins` builds treat the package like any unclaimed library.
+
+Every lowered request (`useFetch`, `useQuery`, `useMutation`, an awaited or fired endpoint call) runs through the client's `throwHttpErrors` check as its outermost middleware layer, so a non-2xx rejects with this package's `HttpError` message — `[Pyreon] <METHOD> <url> — HTTP <status>`, the URL redacted — named `ClientError` / `ServerError`. An answer without JSON (204 / 205 / 304 / empty) is `undefined`, as `.json()` makes it: `useFetch` settles with no data, a mutation succeeds with none, and a `useQuery` fails with TanStack's `<queryHash> data is undefined`.
 
 ## License
 

@@ -60,16 +60,23 @@ export function queryLifecycleSwift(decl: ExtDecl, ctx: EmitContext): readonly s
     lines.push(`    return ${ctx.expr(d.valueExpr, 0)}`)
   } else {
     const swiftUrl = d.urlExpr !== undefined ? ctx.expr(d.urlExpr, 0) : ctx.stringLiteral(d.url as string)
-    if (d.method || d.headers || d.headerExprs || d.body !== undefined || d.bodyExpr !== undefined || d.upload !== undefined || d.middleware !== undefined) {
+    if (d.method || d.headers || d.headerExprs || d.body !== undefined || d.bodyExpr !== undefined || d.upload !== undefined || d.middleware !== undefined || d.timeoutMs !== undefined) {
       // A request with a VERB, headers, or a body routes through PyreonHttp — exactly like useFetch's
       // method/headers path.
       const args = swiftHttpRequestArgs(
-        { method: d.method, url: swiftUrl, headers: d.headers, headerExprs: d.headerExprs, body: d.body, bodyExpr: d.bodyExpr, upload: d.upload },
+        { method: d.method, url: swiftUrl, headers: d.headers, headerExprs: d.headerExprs, body: d.body, bodyExpr: d.bodyExpr, upload: d.upload, timeoutMs: d.timeoutMs },
         ctx,
         `Declaration ${decl.name}: useQuery queryFn fetch`,
       )
       // The client's `use: [...]`, when present, is applied around the request with the web's onion semantics.
       for (const line of swiftSendLines(args, d.middleware !== undefined ? ctx.expr(d.middleware, 0) : undefined)) lines.push(`    ${line}`)
+      if (d.undefinedData !== undefined) {
+        // The web's fetcher resolves `undefined` for this answer, and TanStack FAILS the query with this error.
+        const test = d.undefinedData.when === 'empty' ? '__response.isNoContent' : '__response.status == 204'
+        lines.push(`    if ${test} {`)
+        lines.push(`      throw PyreonQueryDataUndefined(queryHash: ${ctx.expr(d.undefinedData.queryHash, 0)})`)
+        lines.push(`    }`)
+      }
       lines.push(`    return try __response.decode(${ctx.typeText(d.type)}.self)`)
     } else {
       lines.push(`    let (bytes, _) = try await URLSession.shared.data(from: URL(string: ${swiftUrl})!)`)

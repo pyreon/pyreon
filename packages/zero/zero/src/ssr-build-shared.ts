@@ -23,11 +23,14 @@
  * for unit-test access, never re-exported from `@pyreon/zero/server`.
  */
 
+import { randomBytes } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
-import type { BuildOptions, Plugin } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
 import { innerPyreonOptions } from './inner-pyreon-options'
+import { isRoutePath } from './route-path'
 
 /**
  * zero's optional native peers — every `peerDependenciesMeta[*].optional`
@@ -107,6 +110,7 @@ export function renderSsrEntrySource(options: RenderSsrEntryOptions): string {
         '[Pyreon] SSG entry renderer not registered. Import ssg-plugin before calling renderSsrEntrySource({ kind: "ssg" }).',
       )
     }
+
     return _ssgEntryRenderer(options.locales)
   }
   // SSR / ISR: canonical createServer body. Same module shape as
@@ -125,7 +129,7 @@ export default createServer({ routes, routeMiddleware, apiRoutes })
  * locale-aware renderer here at module load (so SSG-shaped imports
  * don't transitively pull the SSR plugin and vice-versa). Mirrors
  * the `_setDefaultChromeLayout` pattern in `@pyreon/router`'s
- * `match.ts` and `_setLocaleStoreReader` in `i18n-routing.ts`.
+ * `match.ts` and `_setLocaleStoreReader` in `i18n-routing-state.ts`.
  */
 type SsgEntryRenderer = (locales: readonly string[]) => string
 let _ssgEntryRenderer: SsgEntryRenderer | null = null
@@ -138,6 +142,14 @@ let _ssgEntryRenderer: SsgEntryRenderer | null = null
  */
 export function _registerSsgEntryRenderer(renderer: SsgEntryRenderer): void {
   _ssgEntryRenderer = renderer
+}
+
+/** The outer build's plugin lists — see `BuildSsrBundleOptions.outerPlugins`. */
+export interface OuterPlugins {
+  /** `resolved.plugins` from `configResolved`: the whole chain. */
+  resolved: readonly Plugin[]
+  /** `userViteConfig.plugins` from a `config` hook: the raw user option. */
+  declared: PluginOption | undefined
 }
 
 export interface BuildSsrBundleOptions {
@@ -192,11 +204,24 @@ export interface BuildSsrBundleOptions {
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
   /**
-   * USER plugins from the outer Vite config — propagated into the inner
-   * SSR sub-build so non-zero plugins (`@pyreon/zero-content`'s
-   * `content()`, custom Vite plugins, etc.) can still resolve their
-   * virtual modules + transform their file types inside the SSG path
-   * enumeration + per-page render passes.
+   * The OUTER build's resolved `build.cssTarget` and `build.cssMinify`, and
+   * the user's raw `css` option. A stylesheet imported with `?url` is emitted
+   * by BOTH builds and its URL is baked into the server-rendered HTML, so the
+   * two builds must produce byte-identical CSS or the hashes differ and the
+   * page links a file that was never written (the docs site's every page lost
+   * its stylesheet). The inner build's `target: 'esnext'` would otherwise
+   * become its `cssTarget` (no lowering of nesting, `oklch()`, …), and
+   * `configFile: false` drops the user's `css` block.
+   */
+  cssTarget?: BuildOptions['cssTarget']
+  cssMinify?: BuildOptions['cssMinify']
+  css?: UserConfig['css']
+  /**
+   * The OUTER build's plugins, from which the USER plugins are forwarded into
+   * the inner SSR sub-build so non-zero plugins (`@pyreon/zero-content`'s
+   * `content()`, custom Vite plugins, etc.) can still resolve their virtual
+   * modules + transform their file types inside the SSG path enumeration +
+   * per-page render passes.
    *
    * Pre-fix the inner build's plugin chain was hardcoded to
    * `[pyreon(), zeroPlugin()]`. The SSG plugin's `getStaticPaths`
@@ -208,13 +233,17 @@ export interface BuildSsrBundleOptions {
    * build failed with `Cannot assign to this expression` for `.md`
    * files or `Failed to resolve import` for virtual ids.
    *
-   * Excluded from the forwarded set: any plugin whose name starts
-   * with `pyreon-zero` or `pyreon-vite-plugin` — those are added back
-   * by the inner build's own `[pyreon(), zeroPlugin()]` array. Adding
+   * Both lists are needed: `resolved` (the `configResolved` chain) is the
+   * WHOLE chain, Vite's internal plugins included; `declared` (the raw
+   * `plugins` option a `config` hook sees) says which of those objects the
+   * user supplied. See `pickUserPlugins`.
+   *
+   * Excluded from the forwarded set: the zero + pyreon plugins, which the
+   * inner build's own `[pyreon(), zeroPlugin()]` array adds back. Adding
    * them twice would double-register hooks and crash with duplicate-
    * virtual-module errors.
    */
-  userPlugins?: readonly Plugin[]
+  outerPlugins?: OuterPlugins
   /**
    * Build for an EDGE runtime (Vercel Edge, Netlify Edge / Deno) instead of
    * Node: `ssr.target: 'webworker'` with every dependency bundled, and every
@@ -235,8 +264,8 @@ export interface BuildSsrBundleOptions {
  * config can be asserted without spawning a real Vite build. `target: 'esnext'`
  * and the `format: 'es'` / `external: [/^node:/]` rollup output are
  * deliberately SSR-runtime-fixed (NOT inherited from the user), whereas the
- * asset-emission settings (`assetsInlineLimit`, `assetsDir`) ARE inherited so
- * the rendered HTML's asset URLs match the client.
+ * asset-emission settings (`assetsInlineLimit`, `assetsDir`, `cssTarget`,
+ * `cssMinify`) ARE inherited so the rendered HTML's asset URLs match the client.
  *
  * `external: [/^node:/]` keeps Node builtins unbundled. The SSR handler depends
  * on them (`node:async_hooks` for `runWithRequestContext`, `node:fs` for the
@@ -271,7 +300,50 @@ export function buildInnerBuildOptions(options: BuildSsrBundleOptions): BuildOpt
   }
   if (options.assetsInlineLimit !== undefined) build.assetsInlineLimit = options.assetsInlineLimit
   if (options.assetsDir !== undefined) build.assetsDir = options.assetsDir
+  if (options.cssTarget !== undefined) build.cssTarget = options.cssTarget
+  if (options.cssMinify !== undefined) build.cssMinify = options.cssMinify
+
   return build
+}
+
+/**
+ * Flatten a Vite `plugins` option the way Vite does (nested arrays, promises,
+ * falsy entries dropped) into the set of plugin OBJECTS the user supplied.
+ * Called from a `config` hook, where `userViteConfig.plugins` is still the
+ * raw option — the same objects Vite later puts in `resolved.plugins`.
+ */
+export async function collectUserPluginObjects(plugins: PluginOption | undefined): Promise<Set<object>> {
+  const out = new Set<object>()
+  const visit = async (option: PluginOption | undefined): Promise<void> => {
+    const value = await option
+    if (!value) return
+    if (Array.isArray(value)) {
+      for (const item of value) await visit(item)
+      return
+    }
+    out.add(value)
+  }
+  await visit(plugins)
+  return out
+}
+
+/**
+ * The plugins the inner SSR sub-build may forward: the entries of the outer
+ * RESOLVED chain that the user supplied, in resolved order.
+ *
+ * `resolved.plugins` alone is NOT that list — it is the whole chain, Vite's
+ * own internal plugins included (`vite:css`, `builtin:vite-resolve`,
+ * `native:manifest-compatible`, …). Forwarding it ran every internal plugin
+ * TWICE in the inner build (once from the inner `build()`'s own chain, once
+ * forwarded). Under vite 8.4 the manifest pair always runs: the first
+ * `native:manifest-compatible` deletes the manifest asset (`build.manifest`
+ * is off in the sub-build) and the second reads `bundle[outPath].type` on
+ * `undefined` — every `zero build` in ssr/isr/ssg mode crashed (#4892).
+ * Intersecting with the user's own plugin objects drops the internals by
+ * identity, and also drops a user plugin Vite filtered out (`apply: 'serve'`).
+ */
+export function pickUserPlugins(resolvedPlugins: readonly Plugin[], userPluginObjects: ReadonlySet<object>): Plugin[] {
+  return resolvedPlugins.filter((p) => userPluginObjects.has(p))
 }
 
 const EDGE_BUILTIN_PREFIX = '\0pyreon-edge-builtin:'
@@ -311,6 +383,7 @@ export function edgeNodeBuiltinsPlugin(): Plugin {
       }
       const bare = id.startsWith('node:') ? id.slice(5) : id
       if (!id.startsWith('node:') && !builtins.has(bare)) return null
+
       return EDGE_BUILTIN_PREFIX + bare
     },
     async load(id) {
@@ -340,6 +413,7 @@ export default { AsyncLocalStorage }
       // carry any request-derived value into executable source.
       const stub =
         '() => { throw new Error("[Pyreon] A Node builtin is not available on the edge runtime. Remove `export const runtime = \'edge\'` from the route that reaches it (it will run on Node), or use a web API instead.") }'
+
       return [
         ...names.map((n) => `export const ${n} = ${stub}`),
         `export default new Proxy({}, { get: (_t, k) => typeof k === "string" ? (${stub}) : undefined })`,
@@ -439,7 +513,10 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       'pyreon-zero-ai',
       'pyreon-zero-i18n-routing',
     ])
-    const userPlugins = (options.userPlugins ?? []).filter((p) => {
+    const forwardable = options.outerPlugins
+      ? pickUserPlugins(options.outerPlugins.resolved, await collectUserPluginObjects(options.outerPlugins.declared))
+      : []
+    const userPlugins = forwardable.filter((p) => {
       const name = typeof p === 'object' && p !== null ? (p as { name?: string }).name : ''
       if (!name) return true
       return !RE_ADDED_PLUGIN_NAMES.has(name)
@@ -451,8 +528,12 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
     // we must inject the base via `zeroPlugin(userConfig)` not via the
     // top-level build call. Defaulting back to `userConfig` when no
     // base was forwarded (e.g. older callers).
+    //
+    // Only a PATH base is a route base too (see `routeBaseOf`). A `./` or CDN
+    // asset base goes to Vite alone (top-level `base` below); giving it to
+    // zero would make the inner router's base `/.` or `/https://…`.
     const innerZeroConfig: ZeroConfig =
-      options.base !== undefined && options.base !== '/'
+      options.base !== undefined && options.base !== '/' && isRoutePath(options.base)
         ? { ...options.userConfig, base: options.base }
         : options.userConfig
 
@@ -474,7 +555,8 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // as a total Record.
       plugins: [
         ...(options.edge ? [edgeNodeBuiltinsPlugin()] : []),
-        pyreon(innerPyreonOptions(options.userPlugins)),
+        syntheticEntryResolvePlugin(options.entryPath, options.root),
+        pyreon(innerPyreonOptions(forwardable)),
         zeroPlugin(innerZeroConfig),
         ...userPlugins,
       ] as Plugin[],
@@ -488,6 +570,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // `base` / `assetsInlineLimit` / `assetsDir` are threaded above, each
       // with the bug that motivated it.
       resolve: { conditions: ['bun'] },
+      ...(options.css !== undefined ? { css: options.css } : {}),
       // Vite leaves `process.env.NODE_ENV` as a RUNTIME read in SSR builds,
       // and the scaffolded Dockerfiles / wrangler config never set it — so
       // the deployed server ran in development mode: dev-only diagnostics
@@ -503,6 +586,48 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
 }
 
 /**
+ * The path a synthetic entry is written to: `<dir>/<name>` with a per-build
+ * suffix (`__pyreon-zero-ssg-entry-<pid>-<random>.js`). `dir` is Vite's
+ * resolved `cacheDir`, never the app root.
+ *
+ * - Per build: a fixed name made two builds of the SAME root collide — the
+ *   first to finish removed the file under the other (`Cannot resolve entry
+ *   module`). Ordinary for a tool that ships its own app (two `atlas build`
+ *   runs in one CI job, test files building in parallel).
+ * - In the cache dir: the root can be read-only (an app shipped inside an
+ *   installed package under Yarn PnP or a Nix store) and is the user's
+ *   working tree; a cache dir is writable scratch by definition. The entry's
+ *   bare imports still resolve from the root (`syntheticEntryResolvePlugin`).
+ *
+ * The stem is unchanged, so `__pyreon-zero-ss{g,r}-entry*.js` gitignores an
+ * entry an older zero left in the root.
+ */
+export function syntheticEntryPath(dir: string, filename: string): string {
+  const unique = `${process.pid}-${randomBytes(4).toString('hex')}`
+  return join(dir, filename.replace(/\.js$/, `-${unique}.js`))
+}
+
+/**
+ * Resolve the synthetic entry's bare imports (`@pyreon/zero/server`,
+ * `@pyreon/head/ssr`, …) as if it sat in the app root, where it used to be
+ * written. It now lives in the cache dir (see `syntheticEntryPath`), and a
+ * node_modules walk from there can reach a different copy — or none.
+ * Relative, absolute, virtual and `\0` ids pass through untouched.
+ */
+export function syntheticEntryResolvePlugin(entryPath: string, root: string): Plugin {
+  const stand_in = join(root, '__pyreon-zero-entry.js')
+  return {
+    name: 'pyreon-zero:synthetic-entry-resolve',
+    enforce: 'pre',
+    resolveId(id, importer, opts) {
+      if (importer !== entryPath) return null
+      if (id.startsWith('.') || id.startsWith('/') || id.startsWith('\0') || id.startsWith('virtual:')) return null
+      return this.resolve(id, stand_in, { ...opts, skipSelf: true })
+    },
+  }
+}
+
+/**
  * Write the synthetic entry to disk inside the project root. The path
  * must sit at `root` (not under `node_modules/`) so its imports resolve
  * relative to the user's source tree — the inner build's plugin chain
@@ -512,6 +637,8 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
  * block at the call site). The helper just writes the file.
  */
 export async function materializeEntry(entryPath: string, source: string): Promise<void> {
+  // The cache dir may not exist yet (a cold project, a custom `cacheDir`).
+  await mkdir(dirname(entryPath), { recursive: true })
   await writeFile(entryPath, source, 'utf-8')
 }
 
@@ -536,6 +663,7 @@ export async function materializeEntry(entryPath: string, source: string): Promi
  * @internal
  */
 let _atomicSeq = 0
+
 export async function writeFileAtomic(target: string, content: string | Uint8Array): Promise<void> {
   const tmp = `${target}.tmp.${process.pid}.${++_atomicSeq}`
   try {
@@ -599,6 +727,7 @@ export function injectIntoTemplate(
         const i = s.indexOf(c)
         if (i !== -1 && (best === -1 || i < best)) best = i
       }
+
       return best
     }
     const openIdx = findOpenAppDiv(html)
@@ -622,6 +751,7 @@ export function injectIntoTemplate(
   } else if (result.loaderScript) {
     html = html.replace('</body>', () => `${result.loaderScript}</body>`)
   }
+
   return html
 }
 
@@ -642,6 +772,7 @@ export function injectIntoTemplate(
  * @internal
  */
 const _mkdirCache = new Map<string, Promise<void>>()
+
 export async function mkdirOnce(dir: string): Promise<void> {
   let p = _mkdirCache.get(dir)
   if (!p) {
@@ -650,9 +781,11 @@ export async function mkdirOnce(dir: string): Promise<void> {
   }
   await p
 }
+
 export function _resetMkdirCache(): void {
   _mkdirCache.clear()
 }
+
 export function _peekMkdirCacheSize(): number {
   return _mkdirCache.size
 }

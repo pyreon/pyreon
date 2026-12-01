@@ -6,6 +6,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import pyreon from "@pyreon/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
+import { testCacheDir } from "../vite-test-cache";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { actionId } from "../../actions-transform";
 import { zeroPlugin } from "../../vite-plugin";
@@ -21,6 +22,7 @@ const counts = () =>
 
 beforeAll(async () => {
 	server = await createServer({
+		cacheDir: testCacheDir(),
 		root: FIXTURE_DIR,
 		configFile: false,
 		plugins: [pyreon(), zeroPlugin({ mode: "ssr" })],

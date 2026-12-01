@@ -127,10 +127,6 @@ jobs:
           bun-version-file: .bun-version
       - name: Detect native-path changes
         id: detect
-        env:
-          # Through env, never `${{ }}` inside the script: a context value
-          # interpolated into `run:` is spliced into the shell source.
-          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
           all_lanes() {
@@ -148,13 +144,13 @@ jobs:
           # An edit to THIS file selects a platform only when that platform's own
           # job block (or the top-level env/permissions/defaults) changed, so a
           # Linux-only or Android-only edit leaves the iOS lane alone.
-          git fetch origin "$BASE_REF" || true
-          if FILES=$(git diff --name-only "origin/${BASE_REF}...HEAD"); then
-            printf '%s\n' "$FILES" | bun scripts/native-surface-touched.ts --self=.github/workflows/native-device.yml --apps --ios-jobs=ios-build --android-jobs=android-build
-          else
-            all_lanes
-            echo "diff failed → every lane (fail-closed)"
-          fi
+          # The changed set and its base come from scripts/diff-base.ts (the
+          # merge commit's first parent), the same as every other workflow. A
+          # base this checkout cannot supply fails the step with a [Pyreon]
+          # message; a failed `changes` job runs every lane downstream.
+          FILES=$(bun scripts/diff-base.ts --files)
+          BASE=$(bun scripts/diff-base.ts)
+          printf '%s\n' "$FILES" | bun scripts/native-surface-touched.ts --base="$BASE" --self=.github/workflows/native-device.yml --apps --ios-jobs=ios-build --android-jobs=android-build
           # The `native-device` label is the manual "run everything" switch.
           # Appended LAST: a later GITHUB_OUTPUT line for the same key wins.
           if [ "${{ contains(github.event.pull_request.labels.*.name, 'native-device') }}" = "true" ]; then
@@ -201,7 +197,7 @@ jobs:
       android-apps: ${{ steps.compare.outputs.android-apps }}
     steps:
       # The PR merge commit and its first parent, the base tip it was merged
-      # onto — the same pair `changes` diffs.
+      # onto — the same pair `changes` diffs (scripts/diff-base.ts).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -228,7 +224,9 @@ jobs:
         run: |
           set -euo pipefail
           BASE="$RUNNER_TEMP/base"
-          git worktree add --detach "$BASE" HEAD^1
+          # The base is scripts/diff-base.ts's: the merge commit's first parent.
+          BASE_SHA=$(bun scripts/diff-base.ts)
+          git worktree add --detach "$BASE" "$BASE_SHA"
           (cd "$BASE" && PYREON_BOOTSTRAP_SKIP=1 bun install --frozen-lockfile)
           # Seed the base with the head's built lib/ and its content-hash
           # manifest: bootstrap.ts rebuilds exactly the packages whose source
@@ -346,14 +344,18 @@ jobs:
     #   counter / finance / router-demo / tasks UITest      13.2 / 4.7 / 10.5 / 29.7
     #   device-SDK archive                                  5.0
     #     => 82m if every step is at its worst at once; observed totals 64-81m.
+    #   + todomvc RELEASE UITest (2026-11-17, REL-2)         ~6  (ESTIMATED from a
+    #     local run: a cold Release build of the app and both runtimes, then the
+    #     3-test suite; replace with the slowest green CI value once measured)
+    #     => 88m.
     #
-    # 95 is that sum +15%. It holds only because a retry no longer re-runs a
+    # 100 is that sum +14%; before the release lane it was 95, 82m +15%. It holds only because a retry no longer re-runs a
     # whole suite (scripts/native-ios-uitest.ts re-runs the failed tests alone): under
     # the old xcodebuild retry flags one flaky tasks test added two more
     # 23-30 minute passes, which no timeout near this one can absorb. Each
     # step also carries its own `timeout-minutes` (1.5-2x its slowest green
     # run), so a hang fails in that step, by name, instead of at minute 95.
-    timeout-minutes: 95
+    timeout-minutes: 100
     permissions:
       contents: read
     # Which apps this run tests (see the `changes` job). EMPTY → `all`,
@@ -857,7 +859,9 @@ jobs:
       # stream-server.ts). Its /sse drops the socket mid-event so the app
       # must reconnect with Last-Event-ID. 8791: 8787 is the fixture server,
       # 8790 the router-demo ws echo. Same file-redirect + readiness-poll
-      # discipline as the fixture server above.
+      # discipline as the fixture server above. The same process also starts
+      # the connectPyreonSync relay (scripts/sync-relay.ts) on 8792, before
+      # 8791 listens, so the readiness poll covers it.
       - name: Start stream server (port 8791)
         if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' tasks ')
         run: |
@@ -888,6 +892,37 @@ jobs:
             -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=${PYREON_SIM_UDID}" \
             -configuration Debug
+
+      # ── Release & distribution: the iOS RELEASE-configuration UI lane ──
+      # Every other iOS UI suite runs the Debug configuration. This one runs
+      # the TodoMVC suite against the Release build on the Simulator — the
+      # twin of the Android release lane (the same suite against the R8-minified
+      # release APK). Release is where Swift's whole-module optimizer (`-O`)
+      # runs and where Xcode stops splitting the app into a `.debug.dylib`, so
+      # an optimizer-only or packaging-only break shows up here and nowhere
+      # else. After the debug suites so a release-only failure never hides
+      # their results, and before the iPad lane, which shuts this simulator
+      # down. `assert-ios-release-lane.sh` refuses a vacuous pass: a
+      # missing Release product, a Debug-shaped one (the debug dylib), an
+      # .xctestrun that points anywhere but Release-iphonesimulator, or a run
+      # with no passing test.
+      - name: Run UITest in the RELEASE configuration — native-todomvc/ios
+        id: uitest-todomvc-release
+        timeout-minutes: 15
+        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        working-directory: examples/native-todomvc/ios
+        run: |
+          set -o pipefail
+          bun "$GITHUB_WORKSPACE/scripts/native-ios-uitest.ts" --results "$GITHUB_WORKSPACE/.ci-ios-results/native-todomvc-release" -- \
+            xcodebuild test \
+            -parallel-testing-enabled NO \
+            -workspace "$PYREON_IOS_WS" \
+            -derivedDataPath "$PYREON_IOS_DD" \
+            -scheme PyreonTodoMVC \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=${PYREON_SIM_UDID}" \
+            -configuration Release
+          bash ../scripts/assert-ios-release-lane.sh "$PYREON_IOS_DD" "$GITHUB_WORKSPACE/.ci-ios-results/native-todomvc-release"
 
       # ── Adaptive layout: the iPad lane ──
       # Every step above runs on ONE iPhone, which can only ever report the
@@ -961,6 +996,7 @@ jobs:
         if: >-
           ${{ !cancelled() && (
             steps.uitest-todomvc.outcome == 'success' || steps.uitest-todomvc.outcome == 'failure' ||
+            steps.uitest-todomvc-release.outcome == 'success' || steps.uitest-todomvc-release.outcome == 'failure' ||
             steps.uitest-counter.outcome == 'success' || steps.uitest-counter.outcome == 'failure' ||
             steps.uitest-finance.outcome == 'success' || steps.uitest-finance.outcome == 'failure' ||
             steps.uitest-router.outcome == 'success' || steps.uitest-router.outcome == 'failure' ||
@@ -992,6 +1028,19 @@ jobs:
         timeout-minutes: 12
         working-directory: examples/native-todomvc/ios
         run: bash ../scripts/archive.sh
+
+      # ── Crash reporting: a RELEASE-build crash, captured and symbolicated (CRA-5) ──
+      # Builds the app in the Release configuration for the Simulator (with its
+      # dSYM), crashes it on purpose once useCrashReporter() is installed, reads
+      # the persisted report from the app's data container, and requires
+      # `pyreon-native symbolicate` to resolve the throwing frame to
+      # ReleaseCrashLane.swift:<line> — a source location only the dSYM holds.
+      # The Android twin runs in the todomvc emulator step below.
+      - name: Release crash → symbolicate — native-todomvc/ios
+        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        timeout-minutes: 15
+        working-directory: examples/native-todomvc/ios
+        run: bash ../scripts/release-crash-ios.sh
 
   android-build:
     # Same gate as ios-build — see the comment there.
@@ -1028,7 +1077,7 @@ jobs:
       ANDROID_APPS: ${{ needs.fingerprint.outputs.android-apps || needs.changes.outputs.android-apps || 'all' }}
       # The pinned Gradle distribution (see "Install Gradle"). Job-level so the
       # distribution cache can key on it.
-      GRADLE_VERSION: '9.8.2'
+      GRADLE_VERSION: '9.9.1'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1042,7 +1091,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '25'
 
       - name: Setup Android SDK
         # First-party action for the SDK command-line tools. Keep `packages`
@@ -1084,7 +1133,7 @@ jobs:
         # Bump GRADLE_SHA256 when bumping GRADLE_VERSION — the official `.sha256`
         # is at services.gradle.org/distributions/gradle-<V>-bin.zip.sha256.
         env:
-          GRADLE_SHA256: '21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607'
+          GRADLE_SHA256: 'd8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228'
         run: |
           set -euo pipefail
           ZIP="$HOME/.cache/pyreon-dl/gradle/gradle-${GRADLE_VERSION}-bin.zip"
@@ -1211,8 +1260,10 @@ jobs:
         #
         # `reactivecircus/android-emulator-runner` is the standard GH
         # Actions emulator-runner. API 33 + google_apis target + x86_64
-        # is the canonical fast-boot combination (default-image,
-        # Google-suggested, no Play services overhead). `disable-animations`
+        # is the canonical fast-boot combination. google_apis DOES ship Google
+        # Play services (no Play Store), which restarts itself once per boot
+        # mid-lane: scripts/native-android-emulator-prep.sh keeps the apps
+        # from depending on it. `disable-animations`
         # cuts test-flake from transitional animations interfering with
         # the assertion timing.
         #
@@ -1266,20 +1317,8 @@ jobs:
           # output pipe until the job timeout — observed on main and on
           # PRs, with every test already passed. Only reached on success.
           script: |
-            # Suppress the emulator's ANR / crash dialogs BEFORE anything runs.
-            #
-            # Not a convenience: a `Pixel Launcher isn't responding` ANR dialog
-            # owns the screen under CI load and is NOT back-dismissable, so the
-            # release smoke's BACK + `am start` recovery cannot clear it and
-            # every one of its 20 polls reads a foreign window. The smoke then
-            # correctly reports a HARNESS failure — but the job is red either
-            # way, on a condition that says nothing about the app.
-            #
-            # `hide_error_dialogs` is Android's own switch for automated runs.
-            # It does not weaken the gate: a real app crash is detected from
-            # logcat FATAL and from the app's window never appearing, neither of
-            # which depends on a dialog being drawn.
-            adb shell settings put global hide_error_dialogs 1 || true
+            # No error dialogs; WebView without the Play services font provider (see the script).
+            bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
             # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/todomvc.txt' < /dev/null > /dev/null 2>&1 &
@@ -1293,6 +1332,9 @@ jobs:
             gradle -PpyreonReleaseTests connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/todomvc-release-media || true; exit 1; }
             gradle assembleRelease --stacktrace
             bash ../scripts/release-smoke.sh
+            # CRA-5: crash the untouched release APK, pull the persisted report, and symbolicate it with the mapping
+            # assembleRelease retained. Before aab-smoke.sh, whose bundleRelease retains its own mapping.
+            bash ../scripts/release-crash-android.sh
             # The store format: bundleRelease → bundletool --local-testing → split install → the same render check.
             bash ../scripts/aab-smoke.sh
             adb -s emulator-5554 emu kill || true; sleep 5; pkill -9 -f '[q]emu-system' || true
@@ -1348,6 +1390,8 @@ jobs:
           # output pipe until the job timeout — observed on main and on
           # PRs, with every test already passed. Only reached on success.
           script: |
+            # No error dialogs; WebView without the Play services font provider (see the script).
+            bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
             # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/finance.txt' < /dev/null > /dev/null 2>&1 &
@@ -1402,6 +1446,8 @@ jobs:
           # output pipe until the job timeout — observed on main and on
           # PRs, with every test already passed. Only reached on success.
           script: |
+            # No error dialogs; WebView without the Play services font provider (see the script).
+            bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
             # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/counter.txt' < /dev/null > /dev/null 2>&1 &
@@ -1457,20 +1503,8 @@ jobs:
           # output pipe until the job timeout — observed on main and on
           # PRs, with every test already passed. Only reached on success.
           script: |
-            # Suppress the emulator's ANR / crash dialogs BEFORE anything runs.
-            #
-            # Not a convenience: a `Pixel Launcher isn't responding` ANR dialog
-            # owns the screen under CI load and is NOT back-dismissable, so the
-            # release smoke's BACK + `am start` recovery cannot clear it and
-            # every one of its 20 polls reads a foreign window. The smoke then
-            # correctly reports a HARNESS failure — but the job is red either
-            # way, on a condition that says nothing about the app.
-            #
-            # `hide_error_dialogs` is Android's own switch for automated runs.
-            # It does not weaken the gate: a real app crash is detected from
-            # logcat FATAL and from the app's window never appearing, neither of
-            # which depends on a dialog being drawn.
-            adb shell settings put global hide_error_dialogs 1 || true
+            # No error dialogs; WebView without the Play services font provider (see the script).
+            bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
             nohup bun ../scripts/ws-echo-server.ts > /tmp/ws-echo.log 2>&1 &
             adb reverse tcp:8790 tcp:8790
             # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
@@ -1547,20 +1581,8 @@ jobs:
           # output pipe until the job timeout — observed on main and on
           # PRs, with every test already passed. Only reached on success.
           script: |
-            # Suppress the emulator's ANR / crash dialogs BEFORE anything runs.
-            #
-            # Not a convenience: a `Pixel Launcher isn't responding` ANR dialog
-            # owns the screen under CI load and is NOT back-dismissable, so the
-            # release smoke's BACK + `am start` recovery cannot clear it and
-            # every one of its 20 polls reads a foreign window. The smoke then
-            # correctly reports a HARNESS failure — but the job is red either
-            # way, on a condition that says nothing about the app.
-            #
-            # `hide_error_dialogs` is Android's own switch for automated runs.
-            # It does not weaken the gate: a real app crash is detected from
-            # logcat FATAL and from the app's window never appearing, neither of
-            # which depends on a dialog being drawn.
-            adb shell settings put global hide_error_dialogs 1 || true
+            # No error dialogs; WebView without the Play services font provider (see the script).
+            bash "$GITHUB_WORKSPACE/scripts/native-android-emulator-prep.sh"
             python3 -u -m http.server 8787 --bind 127.0.0.1 --directory "$GITHUB_WORKSPACE/examples/native-tasks/fixtures" > /tmp/fixture-server.log 2>&1 &
             # Readiness poll, NOT a fixed `sleep 1`: the python server can take
             # >1s to bind under CI load; a fixed sleep raced the bind → curl exit
@@ -1573,12 +1595,17 @@ jobs:
             nohup bun "$GITHUB_WORKSPACE/examples/native-tasks/scripts/stream-server.ts" > /tmp/stream-server.log 2>&1 &
             i=0; while ! curl -fsS http://127.0.0.1:8791/health >/dev/null 2>&1; do i=$((i+1)); [ "$i" -ge 30 ] && { echo "stream server FAILED to start within 30s"; cat /tmp/stream-server.log 2>/dev/null || true; exit 1; }; sleep 1; done; echo "stream server OK (ready after ${i}s)"
             adb reverse tcp:8791 tcp:8791
+            # The connectPyreonSync relay (scripts/sync-relay.ts), started by stream-server.ts on 8792 (OFF-1).
+            adb reverse tcp:8792 tcp:8792
             # /webhost geolocation proof: give the emulator a fix (the test also accepts an answered-but-unavailable position).
             adb emu geo fix -122.0090 37.3349 || true
             # Logcat (capped at 64 MB) and, on failure, the orchestrator's per-test output: both go into android-connected-reports.
             mkdir -p /tmp/android-logcat
             nohup sh -c 'adb logcat -v threadtime -b main,system,crash,events | head -c 67108864 > /tmp/android-logcat/tasks.txt' < /dev/null > /dev/null 2>&1 &
             gradle connectedCheck --stacktrace || { adb pull /sdcard/Android/media /tmp/android-logcat/tasks-media || true; exit 1; }
+            # CRA-3: an uncaught JVM exception captured and reported on the next launch. Two `am instrument` runs against one
+            # install (the crash ends the run that causes it); connectedCheck above skips both phases.
+            bash ../scripts/crash-device-test.sh
             adb -s emulator-5554 emu kill || true; sleep 5; pkill -9 -f '[q]emu-system' || true
 
       # Saved only when the EXACT key missed. The key used to end in
@@ -1615,7 +1642,10 @@ jobs:
       # process logged them (PyreonWebViewRendererGoneTest, which ends the
       # renderer on purpose, other packages and the orchestrator's own
       # force-stops are excluded): one ::warning:: and a job-summary row per
-      # app, signal and test. Diagnostic only (always exits 0).
+      # app, signal and test. A kill caused by ANOTHER package's process dying
+      # (Play services restarting while the app held its font provider) is
+      # reported as `infra`, not as an app failure, and the summary lists the
+      # Play services restarts of each step. Diagnostic only (always exits 0).
       - name: Count process-death signals in the Android logcat
         id: logcat-signals
         if: always()

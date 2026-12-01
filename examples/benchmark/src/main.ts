@@ -8,7 +8,7 @@ import { runSolid } from './impl/solid'
 import { runSvelte } from './impl/svelte'
 import { runVanilla } from './impl/vanilla'
 import { runVue } from './impl/vue'
-import type { BenchSuite } from './runner'
+import { configureScenarioRun, type BenchSuite } from './runner'
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
 
@@ -140,7 +140,7 @@ const ALL_FRAMEWORKS = [
   { name: 'Vue 3', run: runVue },
   { name: 'Vue 3.6 Vapor (RC)', run: runVueVapor },
   { name: 'SolidJS', run: runSolid },
-  { name: 'SolidJS 2.0 (RC)', run: runSolid2 },
+  { name: 'SolidJS 2.0', run: runSolid2 },
   { name: 'Svelte 5', run: runSvelte },
   { name: 'Octane', run: runOctane },
   { name: 'Pyreon', run: runPyreon },
@@ -322,6 +322,10 @@ if (__profileClear !== null) {
       return
     }
     setStatus(`Running ${scenarioId}: ${__frameworkParam}…`)
+    configureScenarioRun({
+      captureDomShapes: __url.searchParams.get('domShapes') === '1',
+      gateOnly: __url.searchParams.get('gateOnly') === '1',
+    })
     const container = makeContainer()
     try {
       const suite = await scenario.run(__frameworkParam, container)

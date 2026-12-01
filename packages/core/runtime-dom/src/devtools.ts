@@ -28,13 +28,12 @@ import {
   isClient,
   type EffectScope,
   type OwnedReactiveNode,
-  _rdPreview,
-  _rdScopeNodes,
   runUntracked,
   type ReactiveFire,
   type ReactiveGraph,
   type UpdateCause,
 } from '@pyreon/reactivity'
+import { _rdPreview, _rdScopeNodes } from '@pyreon/reactivity/internal'
 // The same named import `index.ts` makes for `registerSingleton`: the build
 // inlines the one field (`var version = "0.53.0"`), so no JSON module reaches
 // the client and the hook adds no bytes the package did not already ship.
@@ -349,9 +348,10 @@ function disableOverlay(): void {
 //   • Activity — recent fires plus a "why did X update?" causal chain
 //                (`getUpdateCause`), the inverse of React DevTools'
 //                "why did this render?".
-//   • Inspect  — DOM->signal correlation: pick an element, see the signals whose
-//                values its text displays, via `nodesForElement` (the exact
-//                `_bindText` text-node->source tag, not a heuristic).
+//   • Inspect  — DOM->signal correlation: pick an element, see the signals
+//                behind its text, attributes, classes and styles, via
+//                `nodesForElement` (links recorded at bind time, not a
+//                heuristic).
 // Distinct from the component-inspect overlay above and from the Chrome
 // extension: this is zero-install, mounted by the always-on dev devtools and
 // toggled with Ctrl+Shift+R. Reading the graph auto-activates tracking.
@@ -423,7 +423,7 @@ function reactiveActivityBody(): string {
 
 function reactiveInspectBody(): string {
   if (!_pickedEl || !_pickedEl.isConnected) {
-    return 'No element selected.\n\nClick “🎯 Pick”, then click any element to see the signals whose values its text displays — and why each last updated.'
+    return 'No element selected.\n\nClick “🎯 Pick”, then click any element to see the signals behind its text, attributes, classes and styles — and why each last updated.'
   }
   const tag = `<${_pickedEl.tagName.toLowerCase()}>`
   let bound: BoundReactiveNode[]
@@ -433,7 +433,7 @@ function reactiveInspectBody(): string {
     return `${tag} — reactive correlation unavailable.`
   }
   if (bound.length === 0) {
-    return `${tag} displays no tracked reactive text.\n\nText driven by a single signal/computed (e.g. {count()}) is correlated; static text, attributes, and multi-signal expressions are not.`
+    return `${tag} shows no reactive value.\n\nIts text, attributes, classes and styles are static, or written outside a binding (a ref, an event handler).`
   }
   const parts = bound.map((b) => {
     const cause = getUpdateCause(b.id)
@@ -444,9 +444,9 @@ function reactiveInspectBody(): string {
           .map((l) => `  ${l}`)
           .join('\n')
       : ''
-    return `• ${b.name} (${b.kind})${causeText}`
+    return `• ${b.name} (${b.kind}) → ${b.key !== undefined ? `${b.binding} ${b.key}` : b.binding}${causeText}`
   })
-  return `${tag} displays ${bound.length} reactive value${bound.length === 1 ? '' : 's'}:\n\n${parts.join('\n\n')}`
+  return `${tag} shows ${bound.length} reactive value${bound.length === 1 ? '' : 's'}:\n\n${parts.join('\n\n')}`
 }
 
 function reactivePanelBody(): string {

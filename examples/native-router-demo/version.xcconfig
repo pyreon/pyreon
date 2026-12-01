@@ -1,0 +1,8 @@
+// The app's ONE version source, read by both native builds:
+//   iOS     ios/project.yml sets this file as the app target's base configuration, and
+//           Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
+//   Android android/app/build.gradle.kts reads the same two keys for versionName / versionCode.
+// A store rejects a build number it has seen: raise CURRENT_PROJECT_VERSION for every upload.
+// CURRENT_PROJECT_VERSION is a whole number (it is the Android versionCode too).
+MARKETING_VERSION = 0.0.1
+CURRENT_PROJECT_VERSION = 1

@@ -70,6 +70,7 @@ describe('TodoMVC compile baseline', () => {
 
       struct TodoApp: View {
         @PyreonAppStorage("pyreon-todomvc:todos") private var todos: [Todo] = []
+        @State private var crash = PyreonCrashReporter()
         @State private var filter: Filter = .all
         @State private var draft: String = ""
         private var visible: [Todo] {
@@ -104,26 +105,29 @@ describe('TodoMVC compile baseline', () => {
         }
         private func isDone(_ id: Int) -> Bool { todos.contains(where: { t in t.id == id && t.done }) }
         var body: some View {
-          VStack(alignment: .leading, spacing: 8) {
-            TextField("What needs to be done?", text: $draft)
-              .textFieldStyle(.roundedBorder)
-              .onSubmit { addTodo() }.accessibilityIdentifier("new-todo")
-            VStack(alignment: .leading) {
-              ForEach(visible, id: \\.id) { t in
-                TodoRow(todo: t, done: isDone(t.id), onToggle: { toggle(t.id) }, onRemove: { remove(t.id) })
+          ZStack {
+            VStack(alignment: .leading, spacing: 8) {
+              TextField("What needs to be done?", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { addTodo() }.accessibilityIdentifier("new-todo")
+              VStack(alignment: .leading) {
+                ForEach(visible, id: \\.id) { t in
+                  TodoRow(todo: t, done: isDone(t.id), onToggle: { toggle(t.id) }, onRemove: { remove(t.id) })
+                }
               }
-            }
-            .animation(.default, value: visible.count)
-            HStack(alignment: .center, spacing: 8) {
-              Text(verbatim: "\\(remaining) remaining")
-              Button("All") { filter = .all }.buttonStyle(.borderedProminent)
-              Button("Active") { filter = .active }.buttonStyle(.borderedProminent)
-              Button("Completed") { filter = .completed }.buttonStyle(.borderedProminent)
-              if hasCompleted {
-                Button("Clear completed") { clearCompleted() }.buttonStyle(.borderedProminent)
+              .animation(.default, value: visible.count)
+              HStack(alignment: .center, spacing: 8) {
+                Text(verbatim: "\\(remaining) remaining")
+                Button("All") { filter = .all }.buttonStyle(.borderedProminent)
+                Button("Active") { filter = .active }.buttonStyle(.borderedProminent)
+                Button("Completed") { filter = .completed }.buttonStyle(.borderedProminent)
+                if hasCompleted {
+                  Button("Clear completed") { clearCompleted() }.buttonStyle(.borderedProminent)
+                }
               }
-            }
-          }.accessibilityElement(children: .contain).accessibilityIdentifier("todo-app")
+            }.accessibilityElement(children: .contain).accessibilityIdentifier("todo-app")
+          }
+            .onAppear { crash.start() }
         }
       }
 

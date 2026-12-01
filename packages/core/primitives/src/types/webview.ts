@@ -3,11 +3,52 @@
 // `<iframe>` on web. The canonical way to render web-only-rich viz
 // (`@pyreon/charts` / `@pyreon/flow` / heavy tables) inside a native shell.
 
+/**
+ * What `<WebView onError>` receives. Branch on `kind`, the cross-platform part:
+ *
+ * - `'load'`: the page could not be loaded (offline, DNS failure, connection
+ *   refused, TLS). `code` is the platform's error code (an `NSURLError` code on
+ *   iOS, a `WebViewClient.ERROR_*` code on Android).
+ * - `'http'`: the server answered with a status of 400 or more; `code` is the
+ *   status.
+ * - `'crash'`: the web content process kept dying and the native host stopped
+ *   reloading the page (it reloads by itself after the first losses); `code` is
+ *   0. A new `reloadKey` tries again.
+ *
+ * `description` is the platform's message (for logs, not for users), `url` the
+ * address that failed.
+ */
+export interface WebViewError {
+  kind: 'load' | 'http' | 'crash'
+  code: number
+  description: string
+  url: string
+}
+
+/**
+ * A download the hosted page started (see `WebViewProps.onDownload`). The
+ * same three fields on every native target: Swift `PyreonWebViewDownload`,
+ * Kotlin `PyreonWebViewDownload`.
+ */
+export interface WebViewDownload {
+  /** The URL being downloaded: `http(s)`, or a `blob:` / `data:` URL the page created. */
+  readonly url: string
+  /**
+   * The file name: the link's `download` attribute, the
+   * `Content-Disposition` name, or the URL's last path segment, with path
+   * separators and control characters removed; `download` when none is usable.
+   */
+  readonly filename: string
+  /** The MIME type, or `''` when it is not known. */
+  readonly mimeType: string
+}
+
 export interface WebViewProps {
   /**
    * Inline HTML to render (e.g. an ECharts page). Takes precedence over
-   * `src` if both are set. On native this becomes `loadHTMLString` /
-   * `loadDataWithBaseURL`; on web an `<iframe srcdoc>`.
+   * `src` if both are set. On native this is a document at the app bundle's
+   * `file://` URL (iOS `loadSimulatedRequest`, Android `loadDataWithBaseURL`);
+   * on web an `<iframe srcdoc>`.
    */
   html?: string
   /**
@@ -101,6 +142,86 @@ export interface WebViewProps {
    * compile time); a dynamic value warns and is ignored there.
    */
   grow?: boolean
+  /**
+   * Called each time the MAIN frame finishes loading a document: the first page
+   * and every page the user follows inside the view. Not called for a load that
+   * failed (`onError` is). Native: `didFinish` (iOS) / `onPageFinished`
+   * (Android). Web: the `<iframe>`'s `load` event.
+   */
+  onLoad?: () => void
+  /**
+   * Called when the MAIN frame's load fails (see {@link WebViewError}), so the
+   * app can put its own "can't be reached" screen over the view and retry with
+   * `reloadKey`. A failed image or XHR inside the page is the page's business
+   * and is not reported, and neither is a cancelled navigation (a newer load,
+   * or a link handed to the system browser). On Android the system error page
+   * stays visible under the app's own screen; on iOS the view is blank.
+   *
+   * Web: never called. A browser does not tell the parent document that an
+   * `<iframe>` failed to load (a cross-origin frame fires `load` on the error
+   * page too).
+   */
+  onError?: (error: WebViewError) => void
+  /**
+   * Load `html` / `src` again whenever this value CHANGES (any string or
+   * number: a retry counter is typical). Setting the same `src` again is not a
+   * change, so this is how a failed page is retried:
+   * `reloadKey={attempt()}` with a "Try again" button that bumps `attempt`.
+   * Every target, the web included (the `<iframe>` navigates again).
+   */
+  reloadKey?: string | number
+  /**
+   * Native: let the user go back (and forward) in the PAGE's history. Android
+   * system Back goes back while the page has history (at the first page Back
+   * leaves the screen as before: the route pops or the activity finishes); iOS
+   * turns on the edge swipe (`allowsBackForwardNavigationGestures`).
+   *
+   * Defaults to `true` for a `grow` view (a full-screen hosted flow the user
+   * navigates inside) and `false` otherwise, so a small embedded chart never
+   * swallows Back. A literal or a reactive boolean. Web: ignored (the browser's
+   * own Back already walks an `<iframe>`'s history).
+   */
+  backNavigation?: boolean
+  /**
+   * Called when the hosted page starts a DOWNLOAD (native): an
+   * `<a download>` link (including `blob:` and `data:` URLs the page built
+   * itself, e.g. a CSV export), a response sent with
+   * `Content-Disposition: attachment`, or a response whose MIME type the
+   * engine cannot display. It receives the URL, a safe file name (one path
+   * component, at most 255 UTF-8 bytes, no bidi controls) and the MIME type
+   * (`''` when unknown).
+   *
+   * WHICH downloads (native, the same rule on iOS and Android): only one
+   * the MAIN frame starts while it shows the page the app loaded, after a tap
+   * or key press in that frame (each gesture allows ONE download), and one at
+   * a time. A download from an iframe (an ad), without a gesture, or while
+   * another is in flight is refused with a `[Pyreon] <WebView>` log and
+   * `onDownload` is not called.
+   *
+   * With `saveDownloads={false}` it is called as the download starts and the
+   * app handles it. Otherwise the host saves the file where the user can find
+   * it, and calls `onDownload` once the file is ready to hand over (a download
+   * that cannot be fetched or read is not reported):
+   *
+   * | target  | `http(s)`                                   | `blob:` / `data:`                          |
+   * | ------- | ------------------------------------------- | ------------------------------------------ |
+   * | iOS     | fetched by WebKit, then the share sheet (Save to Files, AirDrop, …) | same                |
+   * | Android | `DownloadManager` → Downloads, with the system notification | streamed from the page, then the system "save as" picker |
+   *
+   * WEB: the browser handles downloads in the `<iframe>` itself (its own
+   * download UI); `onDownload` and `saveDownloads` are native-only and are
+   * ignored there.
+   */
+  onDownload?: (download: WebViewDownload) => void
+  /**
+   * Whether the native host saves a download for the user (default `true`;
+   * see `onDownload`). `false` leaves every download to `onDownload` — the
+   * app intercepts it (opens an `http(s)` URL itself, ignores it, or asks
+   * the page for the content over `onMessage`). Native-only and read ONCE at
+   * creation: must be a literal `true`/`false` (a dynamic value warns and
+   * keeps the default).
+   */
+  saveDownloads?: boolean
   /** Pass-through `data-*` / `aria-*` / `id` / `class` attrs (web). */
   [key: `data-${string}`]: unknown
   [key: `aria-${string}`]: unknown

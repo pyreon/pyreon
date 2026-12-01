@@ -29,6 +29,8 @@ export type {
   Justify,
   Radius,
   Space,
+  StyleObject,
+  StyleValue,
   TransformProps,
   ValueOrSignal,
 } from './types/shared'
@@ -139,12 +141,18 @@ export { WebView } from './web/WebView'
 
 // ===== Canvas shapes — children of <Canvas>, each with its own emitter =====
 export { CanvasRect, CanvasCircle, CanvasLine, CanvasPath, CanvasText } from './web/Canvas'
-export type { WebViewProps } from './types/webview'
+export type { WebViewDownload, WebViewError, WebViewProps } from './types/webview'
 // Guest-side glue for the WebView bridge — the reusable other half of the
 // WebView-host pattern. A web-only-rich component built as a self-contained
 // bundle runs `connectWebHost()` INSIDE the hosted page to read host-pushed
 // props (`data()`/`onData`) and send events back (`emit`) on every platform.
-export { connectWebHost, webHostDocument, parseWebHostGroupMessage, WEB_HOST_GROUP_MARKER, WEB_HOST_GROUP_RELAY_FN } from './web-host-bridge'
+export {
+  connectWebHost,
+  webHostDocument,
+  parseWebHostGroupMessage,
+  WEB_HOST_GROUP_MARKER,
+  WEB_HOST_GROUP_RELAY_FN,
+} from './web-host-bridge'
 export type { WebHostConnection, WebHostDocumentOptions, WebHostGroupMessage } from './web-host-bridge'
 // User-defined native modules (Layer 4) — the FFI escape hatch. The
 // canonical primitives + built-in service hooks are a fixed set; this is
@@ -156,6 +164,5 @@ export {
   defineNativeModule,
   useNativeModule,
   hasNativeModule,
-  _resetNativeModules,
 } from './native-module'
 export type { NativeModuleShape } from './native-module'

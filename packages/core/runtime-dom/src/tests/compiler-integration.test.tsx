@@ -21,6 +21,8 @@ import {
   _setStyleOnce,
   _setValue,
   _setHtml,
+  _setProp,
+  _setText,
   bindPolymorphicText,
   mount,
   mountChild, _bindProp,} from '../index'
@@ -54,6 +56,8 @@ const RUNTIME_DEPS = {
   _setAttr,
   _setValue,
   _setHtml,
+  _setProp,
+  _setText,
   _rp,
   _rpd,
   _fuse,
@@ -977,10 +981,11 @@ describe('compiled <input value> establishes the reset default', () => {
     expect(ta.defaultValue).toBe('body')
   })
 
-  it('a compiled non-input `value` keeps the plain property assignment', () => {
+  it('a compiled non-input `value` keeps the plain property assignment (`_setProp`)', () => {
     const pct = signal(0.25)
     const { code, container } = compileAndMount('<div><progress value={pct()} max={1} /></div>', { pct })
     expect(code).not.toContain('_setValue')
+    expect(code).toContain('_setProp(__e0, "value", v)')
     expect(container.querySelector('progress')!.value).toBe(0.25)
   })
 })

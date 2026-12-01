@@ -18,8 +18,6 @@ import { For, h } from '@pyreon/core'
 import * as jsxRuntime from '@pyreon/core/jsx-runtime'
 import * as reactivity from '@pyreon/reactivity'
 import {
-  __resetReactiveDevtoolsForTesting,
-  _rdRegistrySize,
   activateReactiveDevtools,
   describeReactiveGraph,
   getReactiveGraph,
@@ -27,6 +25,7 @@ import {
   type ReactiveNode,
   signal,
 } from '@pyreon/reactivity'
+import { __resetReactiveDevtoolsForTesting, _rdNodeId, _rdRegistrySize } from '@pyreon/reactivity/internal'
 import {
   computeReactiveCoverage,
   startReactiveCoverage,
@@ -315,7 +314,7 @@ export function Row() { return <li>{locale()}</li> }
     // 512-entry buffer holds, so the signal's own entry is evicted.
     m.locale.set('fr')
     expect(el.textContent!.startsWith('frfr')).toBe(true)
-    const effCause = getUpdateCause(reactivity._rdNodeId(e)!)
+    const effCause = getUpdateCause(_rdNodeId(e)!)
     expect(effCause?.chain.map((l) => l.name)).toEqual(['locale'])
     expect(effCause?.rootReached).toBe(true)
     const rows = getReactiveGraph().nodes.filter((n) => n.binding === 'text')
@@ -327,7 +326,7 @@ export function Row() { return <li>{locale()}</li> }
     }
   })
 
-  it('compiled updaters that write the DOM without a setter are still DOM bindings', () => {
+  it('compiled DOM-property and formatted-text updaters are labelled by their sink', () => {
     activateReactiveDevtools()
     const m = compile<{ B: () => unknown; busy: ReturnType<typeof signal<boolean>>; n: ReturnType<typeof signal<number>> }>(
       `
@@ -350,7 +349,13 @@ export function B() {
     expect(desc.nodes.find((n) => n.name === 'busy')!.behavior).toBe('changing it updates 16 DOM bindings')
     const report = computeReactiveCoverage(getReactiveGraph().nodes)
     expect(report.bindings).toEqual({ total: 24, covered: 0 })
-    expect(new Set(report.entries.filter((x) => x.kind === 'effect').map((x) => x.binding))).toEqual(new Set(['dom']))
+    // These updaters used to assign the DOM directly (`el.disabled = v`,
+    // `t.data = v.toFixed(2)`) and read as unlabelled `dom` bindings. They now
+    // write through the `_setProp` / `_setText` sinks, which report the write
+    // (#4446), so every one carries what it writes.
+    const kinds = report.entries.filter((x) => x.kind === 'effect').map((x) => x.binding)
+    expect(kinds.filter((k) => k === 'prop')).toHaveLength(16)
+    expect(kinds.filter((k) => k === 'text')).toHaveLength(8)
     m.n.set(2)
     expect(el.querySelector('b')!.textContent).toBe('2.00')
     expect(computeReactiveCoverage(getReactiveGraph().nodes).bindings).toEqual({ total: 24, covered: 8 })

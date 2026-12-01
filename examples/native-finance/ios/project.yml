@@ -97,6 +97,12 @@ targets:
     # mode strips fields it doesn't know about (UIApplicationSceneManifest,
     # LSRequiresIPhoneOS, etc.). The list below recreates the original
     # Info.plist contents 1:1.
+    # The app's ONE version source (../version.xcconfig, shared with the Android
+    # build): MARKETING_VERSION / CURRENT_PROJECT_VERSION become the two
+    # Info.plist version keys below.
+    configFiles:
+      Debug: ../version.xcconfig
+      Release: ../version.xcconfig
     info:
       path: Info.plist
       properties:
@@ -106,8 +112,8 @@ targets:
         CFBundleInfoDictionaryVersion: '6.0'
         CFBundleName: $(PRODUCT_NAME)
         CFBundlePackageType: APPL
-        CFBundleShortVersionString: 0.0.1
-        CFBundleVersion: '1'
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         # iOS 13+ SceneDelegate manifest. SwiftUI-only apps still need
         # this (the @main App protocol uses the Scene API internally).

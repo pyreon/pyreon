@@ -458,6 +458,8 @@ public struct Animation {
   public static func easeIn(duration: Double) -> Animation { Animation() }
   public static func easeOut(duration: Double) -> Animation { Animation() }
   public static func easeInOut(duration: Double) -> Animation { Animation() }
+  // <Transition easing="spring">: SwiftUI's duration/bounce spring (iOS 17+).
+  public static func spring(duration: Double = 0.5, bounce: Double = 0.0, blendDuration: Double = 0) -> Animation { Animation() }
 }
 // Mirrors SwiftUI's AnyTransition surface the emit uses. \`asymmetric\` and the
 // per-side \`animation(_:)\` were MISSING, so the asymmetric enter/leave emit
@@ -798,6 +800,11 @@ public final class PyreonMapState {
   public func removeMarker(id: String) {}
   public func selectMarker(_ id: String?) {}
 }
+// <MapView map={map}> (@pyreon/hooks) — the SwiftUI Map bound to a PyreonMapState.
+public struct PyreonMapView: View {
+  public init(state: PyreonMapState) {}
+  public var body: some View { EmptyView() }
+}
 public struct PyreonProduct: Sendable, Equatable {
   public let id: String
   public let displayName: String
@@ -815,6 +822,28 @@ public final class PyreonPayments {
   public func owns(_ productId: String) -> Bool { false }
   public func purchase(_ productId: String) {}
   public func restore() {}
+  public func connectStore(_ productIds: [String]) {}
+}
+public protocol PyreonTaskRunner {
+  func runSoon(_ work: @escaping () -> Void) -> () -> Void
+  func every(_ seconds: Double, _ work: @escaping () -> Void) -> () -> Void
+}
+public struct PyreonMainQueueTaskRunner: PyreonTaskRunner {
+  public init() {}
+  public func runSoon(_ work: @escaping () -> Void) -> () -> Void { {} }
+  public func every(_ seconds: Double, _ work: @escaping () -> Void) -> () -> Void { {} }
+}
+public final class PyreonBackgroundTasks {
+  public static let minimumPeriodicMinutes = 15
+  public private(set) var runs: Int = 0
+  public private(set) var lastRun: String = ""
+  public private(set) var scheduled: Set<String> = []
+  public init(runner: PyreonTaskRunner = PyreonMainQueueTaskRunner()) {}
+  public func isScheduled(_ name: String) -> Bool { false }
+  public func schedule(_ name: String, _ run: @escaping () -> Void) {}
+  public func schedulePeriodic(_ name: String, _ everyMinutes: Int, _ run: @escaping () -> Void) {}
+  public func cancel(_ name: String) {}
+  public func stop() {}
 }
 public struct PyreonPushNotification: Sendable, Equatable {
   public let title: String?
@@ -1186,10 +1215,24 @@ public func pyreonSchemaValue<T: Encodable>(_ value: T) -> Any { value }
 // Swift labels are positional, so a stub that reorders them accepts a call
 // the real runtime rejects.
 public enum PyreonWebViewGrow { case vertical, horizontal, both }
+public struct PyreonWebViewDownload: Sendable, Equatable {
+  public let url: String
+  public let filename: String
+  public let mimeType: String
+  public init(url: String, filename: String, mimeType: String) { self.url = url; self.filename = filename; self.mimeType = mimeType }
+}
 public struct PyreonWebView: View {
-  public init(html: String? = nil, src: String? = nil, data: String? = nil, onMessage: ((String) -> Void)? = nil, domStorage: Bool = true, grow: PyreonWebViewGrow? = nil) {}
+  public init(html: String? = nil, src: String? = nil, data: String? = nil, onMessage: ((String) -> Void)? = nil, domStorage: Bool = true, grow: PyreonWebViewGrow? = nil, onDownload: ((PyreonWebViewDownload) -> Void)? = nil, saveDownloads: Bool = true, onLoad: (() -> Void)? = nil, onError: ((PyreonWebViewError) -> Void)? = nil, reloadKey: String? = nil, backNavigation: Bool = false) {}
   public typealias Body = Never
 }
+public struct PyreonWebViewError: Equatable, Sendable {
+  public let kind: String
+  public let code: Int
+  public let description: String
+  public let url: String
+  public init(kind: String, code: Int, description: String, url: String) { self.kind = kind; self.code = code; self.description = description; self.url = url }
+}
+public typealias WebViewError = PyreonWebViewError
 
 // ---- PyreonRouter (the router-swift module surface the emit imports) ----
 // router-hooks emit: @Environment(\\.pyreonRouter) var pyreonRouter: PyreonRouter?
@@ -1592,9 +1635,11 @@ public final class PyreonFetch<T> {
   public init() {}
   public func begin() {}
   public func resolve(_ value: T) {}
+  public func resolveEmpty() {}
   public func reject(_ failure: Error) {}
   public func load(_ fetcher: @escaping () throws -> T) {}
   @MainActor public func run(_ fetcher: @escaping () async throws -> T) async {}
+  @MainActor public func runAllowingEmpty(_ fetcher: @escaping () async throws -> T?) async {}
   @discardableResult public func refetch() -> _Concurrency.Task<Void, Never>? { nil }
 }
 // PyreonHttp — what a \`useFetch(url, { method, headers, body })\` decl emits.
@@ -1615,7 +1660,8 @@ public struct PyreonHttpRequest: Sendable {
     url: String,
     headers: [String: String] = [:],
     body: Data? = nil,
-    upload: PyreonHttpUpload? = nil
+    upload: PyreonHttpUpload? = nil,
+    timeoutMs: Double? = nil
   ) {}
 }
 public enum PyreonHttpUpload: Sendable {
@@ -1634,6 +1680,7 @@ public struct PyreonHttpResponse: Sendable {
   public let status: Int = 0
   public var isOK: Bool { true }
   public var text: String { "" }
+  public var isNoContent: Bool { false }
   public func decode<T: Decodable>(_ type: T.Type) throws -> T {
     throw PyreonHttpError.invalidURL("stub")
   }
@@ -1656,7 +1703,12 @@ public enum PyreonHttp {
   public static func call(_ request: PyreonHttpRequest) async throws -> PyreonHttpResponse {
     PyreonHttpResponse()
   }
+  @discardableResult
+  public static func call(_ request: PyreonHttpRequest, middleware: [PyreonHttpMiddleware]) async throws -> PyreonHttpResponse {
+    PyreonHttpResponse()
+  }
   public static func fire(_ request: PyreonHttpRequest) {}
+  public static func fire(_ request: PyreonHttpRequest, middleware: [PyreonHttpMiddleware]) {}
 }
 // The lowered \`createHttp({ use: [...] })\` middleware. Mirrors the REAL
 // PyreonHttp.swift surface: \`maxDelay\` is a Double, every policy field is
@@ -1676,18 +1728,22 @@ public enum PyreonHttpMiddleware {
   case retry(PyreonRetryPolicy)
   case logger(production: Bool)
   case reject((PyreonHttpResponse) -> Error)
+  case throwHttpErrors
 }
 // The error \`@pyreon/feature\`'s lowered CRUD hooks reject with (\`.reject { $0.messageError(…) }\`).
 public struct PyreonHttpMessageError: LocalizedError, CustomStringConvertible, Equatable {
   public let message: String
   public let status: Int
   public let errors: String?
-  public init(message: String, status: Int, errors: String? = nil) { self.message = message; self.status = status; self.errors = errors }
+  public let name: String
+  public init(message: String, status: Int, errors: String? = nil, name: String = "Error") { self.message = message; self.status = status; self.errors = errors; self.name = name }
   public var errorDescription: String? { message }
   public var description: String { message }
 }
 extension PyreonHttpResponse {
   public func messageError(method: String, url: String) -> PyreonHttpMessageError { PyreonHttpMessageError(message: "", status: status) }
+  public func httpError(method: String, url: String) -> PyreonHttpMessageError { PyreonHttpMessageError(message: "", status: status) }
+  public func fetchError(url: String) -> PyreonHttpMessageError { PyreonHttpMessageError(message: "", status: status) }
 }
 // PyreonURL — the runtime path-param encoder a templated endpoint URL calls.
 // Mirrors the REAL PyreonURL surface: three overloads (String / Int / Double),

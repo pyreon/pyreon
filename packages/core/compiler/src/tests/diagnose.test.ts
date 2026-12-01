@@ -73,6 +73,24 @@ describe('diagnoseError (browser-safe error catalog)', () => {
     }
     expect(diagnoseError('useLoaderData() is undefined while the first loader is pending')).toBeNull()
   })
+
+  it('teaches the useLoaderData() accessor contract (#4814)', () => {
+    for (const message of [
+      'useLoaderData() returns a function instead of my data',
+      "TypeError: useLoaderData<Post[]>(...).map is not a function",
+      "useLoaderData result: Property 'title' does not exist on type '() => Post'.",
+      'useLoaderData value never updates after router.revalidate()',
+      'loader data does not update on revalidate while the page stays mounted',
+    ]) {
+      const result = diagnoseError(message)
+      expect(result, message).not.toBeNull()
+      expect(result!.cause, message).toContain('reactive accessor')
+      expect(result!.fix, message).toContain('{data().title}')
+    }
+    // An unrelated loader complaint is not this entry.
+    expect(diagnoseError('useLoaderData() is undefined while the first loader is pending')).toBeNull()
+    expect(diagnoseError('TypeError: items.map is not a function')?.cause ?? '').not.toContain('reactive accessor')
+  })
   it('teaches the cross-scope prop-alias leak (#3815) ahead of the generic `X is not defined` entry', () => {
     const result = diagnoseError('ReferenceError: props is not defined')
     expect(result?.cause).toContain('#3815')
@@ -731,5 +749,26 @@ describe('diagnoseError — router tabs', () => {
 
   it('does not fire on unrelated router text', () => {
     expect(diagnoseError('[Pyreon Router] navigation to /x was cancelled by a guard')).toBeNull()
+  })
+})
+
+describe('diagnoseError — compiled sink version skew (_setProp / _setText)', () => {
+  it('names the version skew for a missing `_setText` export, in every phrasing', () => {
+    for (const msg of [
+      "SyntaxError: The requested module '/node_modules/@pyreon/runtime-dom/lib/index.js' does not provide an export named '_setText'",
+      'ReferenceError: _setText is not defined',
+      'TypeError: _setText is not a function',
+    ]) {
+      const d = diagnoseError(msg)
+      expect(d, msg).not.toBeNull()
+      expect(d!.cause).toContain('_setText')
+      expect(d!.fix).toContain('pyreon upgrade')
+    }
+  })
+
+  it('still names `_setProp`, and leaves an unrelated `_setTextContent` alone', () => {
+    expect(diagnoseError('ReferenceError: _setProp is not defined')?.cause).toContain('_setProp')
+    // Answered by the generic undeclared-name entry, not as a version skew.
+    expect(diagnoseError('ReferenceError: _setTextContent is not defined')?.cause ?? '').not.toContain('version skew')
   })
 })

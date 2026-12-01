@@ -6,6 +6,7 @@
 // behaviour-preservation lock for them (the golden gate covers the corpus; this
 // pins every hook × target explicitly, plus an identifier that needs escaping).
 
+import { BACKGROUND_TASKS_IOS_WARNING } from '../../../../fundamentals/hooks/src/native-plugin'
 import { describe, expect, it } from 'vitest'
 import { parsePyreon as parsePyreonIn, nativeLoweredHooks as nativeLoweredHooksIn } from '../parse'
 import { moduleTag } from '../expr-utils'
@@ -154,6 +155,11 @@ const EXPECTED: readonly Expected[] = [
     kotlin: 'val x = rememberPyreonPushNotifications()',
   },
   { hook: 'usePayments', swift: 'PyreonPayments()', kotlin: 'val x = remember { PyreonPayments() }' },
+  {
+    hook: 'useBackgroundTasks',
+    swift: 'PyreonBackgroundTasks()',
+    kotlin: 'val x = rememberPyreonBackgroundTasks()',
+  },
 ]
 
 const src = (hook: string, name: string): string =>
@@ -204,9 +210,12 @@ describe('service descriptors — the generic declaration', () => {
   })
 
   it('a service never carries an unlowered-hook warning', () => {
+    // A service may carry a NAMED platform limitation (useBackgroundTasks on iOS: no BGTaskScheduler) — that is the
+    // lowering stating its scope, not the hook going unlowered, so it is the one warning excused here.
+    const namedLimitations = new Set([BACKGROUND_TASKS_IOS_WARNING])
     for (const s of SERVICES) {
       const out = transform(src(s.hook, 'x'), { target: 'swift' })
-      expect(out.warnings.filter((w) => w.includes(s.hook))).toEqual([])
+      expect(out.warnings.filter((w) => w.includes(s.hook) && !namedLimitations.has(w))).toEqual([])
     }
   })
 
@@ -373,6 +382,7 @@ describe('service descriptors — kotlinState (Compose MutableState members)', (
     ['useGeolocation', ['latitude', 'longitude', 'accuracy', 'isAuthorized', 'error'], ['isTracking']],
     ['usePush', ['token', 'lastNotification', 'notifications', 'isAuthorized', 'error'], []],
     ['usePayments', ['products', 'ownedProductIds', 'purchasing', 'error'], ['isReady']],
+    ['useBackgroundTasks', ['runs', 'lastRun'], []],
   ]
   for (const [hook, state, plain] of STATE) {
     it(`${hook}: state members read .value on Kotlin and bare on Swift`, () => {
