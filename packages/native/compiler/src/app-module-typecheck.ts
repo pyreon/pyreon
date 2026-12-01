@@ -68,6 +68,35 @@ export function swiftSourcesIn(dirs: readonly string[]): string[] {
   return [...out].sort()
 }
 
+/** What one compiler run returned (the shape of `spawnSync`'s result this module reads). */
+export interface SwiftRunResult {
+  readonly status: number | null
+  readonly stdout?: string | null | undefined
+  readonly stderr?: string | null | undefined
+  readonly error?: Error | undefined
+}
+
+/** The environment a module typecheck runs in: injectable, so the fallbacks are tested without that environment. */
+export interface AppModuleTypecheckEnv {
+  /** Whether Swift (with SwiftUI) can run here at all. */
+  readonly available?: (() => boolean) | undefined
+  /** The iOS simulator SDK's path, or `undefined` when it is not installed. */
+  readonly iosSimulatorSdk?: (() => string | undefined) | undefined
+  /** Run the compiler (`swiftc`, or `xcrun … swiftc`) with a timeout. */
+  readonly run?: ((command: 'swiftc' | 'xcrun', args: readonly string[], timeoutMs: number) => SwiftRunResult) | undefined
+}
+
+function iosSimulatorSdkPath(): string | undefined {
+  try {
+    return execSwiftToolSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
+const runSwiftc = (command: 'swiftc' | 'xcrun', args: readonly string[], timeoutMs: number): SwiftRunResult =>
+  spawnSwiftToolSync(command, [...args], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 })
+
 /**
  * Typecheck `files` with `runtimeSources` as one module. Inside one module the runtime's `import PyreonRuntime` /
  * `import PyreonRouter` name nothing, so they are dropped (an app compiles those as separate modules; the public
@@ -76,16 +105,12 @@ export function swiftSourcesIn(dirs: readonly string[]): string[] {
 export function typecheckSwiftAppModule(
   files: readonly AppModuleFile[],
   runtimeSources: readonly string[],
+  env: AppModuleTypecheckEnv = {},
 ): AppModuleTypecheck {
-  if (!isSwiftUIAvailable()) return { ok: true, skipped: 'the iOS SDK is not available here (macOS with Xcode only)', errors: new Map() }
+  if (!(env.available ?? isSwiftUIAvailable)()) return { ok: true, skipped: 'the iOS SDK is not available here (macOS with Xcode only)', errors: new Map() }
   // The iOS simulator SDK is what an app builds against. Without it (Command Line Tools only) the module is checked
   // against the macOS SDK, as the per-file check always was — never skipped — and the result says which.
-  let sdkPath: string | undefined
-  try {
-    sdkPath = execSwiftToolSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-  } catch {
-    sdkPath = undefined
-  }
+  const sdkPath = (env.iosSimulatorSdk ?? iosSimulatorSdkPath)()
   const sdk = sdkPath === undefined ? 'macosx' : 'iphonesimulator'
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-app-module-'))
   try {
@@ -118,11 +143,7 @@ export function typecheckSwiftAppModule(
         : ['--sdk', 'iphonesimulator', 'swiftc', '-typecheck', '-target', TARGET, '-sdk', sdkPath, ...paths]
     // `spawnSync` enforces the timeout itself, so no timer outlives any path; a timeout or a compiler that could not
     // start is a named result, never a throw.
-    const r = spawnSwiftToolSync(sdkPath === undefined ? 'swiftc' : 'xcrun', args, {
-      encoding: 'utf8',
-      timeout: COMPILE_TIMEOUT_MS,
-      maxBuffer: 64 * 1024 * 1024,
-    })
+    const r = (env.run ?? runSwiftc)(sdkPath === undefined ? 'swiftc' : 'xcrun', args, COMPILE_TIMEOUT_MS)
     if (r.error !== undefined) {
       const timedOut = (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT'
       return {

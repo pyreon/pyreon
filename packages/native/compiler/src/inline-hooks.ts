@@ -39,12 +39,11 @@
  * this, such a call was emitted unchanged with no warning, and the native build failed on a function that does not
  * exist natively — so an imported hook that cannot be inlined is now always NAMED.
  */
-import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
-import { importedItemNames } from './module-index'
-import { isRelative, resolveModule } from './module-resolve'
+import { createModuleIndex, importedItemNames, pathKey, type ImportResolution, type ModuleIndex } from './module-index'
+import { isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -64,53 +63,58 @@ export interface InlineHooksResult {
 }
 
 /**
- * What this build compiles — the one fact that decides who DECLARES a type copied in from a sibling (#4949). A type
- * whose home file is compiled by this build is declared by that file's output, so the importer only uses it. A type
- * from a file the build does NOT compile (a `.ts` module, or a `.tsx` outside `--source`) is declared by ONE importer:
- * the first compiled file, in sorted path order, that imports from the same module. Without an input set (a single
- * file compiled on its own, a programmatic `transform`) every copy is declared, as before.
+ * Who DECLARES a type this file copies in from a sibling (#4949) — decided per TYPE, from the build's input set (the
+ * module index's `compiledModules`):
+ *
+ *   - its home file is compiled by this build: that file's output declares it, so the importer only uses it;
+ *   - its home is a module the build does NOT compile (a `.ts` module, a `.tsx` outside `--source`): exactly ONE
+ *     compiled file declares it — the first, in `compareBuildPaths` order (case-insensitive POSIX path, so the same on
+ *     every platform and every run), whose own compile copies that very type in. Which files copy it is read by
+ *     running this pass over each of them in record mode (`outsideTypeCopies`), once per build (`ModuleIndex.memo`);
+ *   - without an input set (a lone `transform`, a per-file check) every copy is declared here, as before.
+ *
+ * Every build therefore declares each outside type at least once (the owner is a file that copies it, or this file),
+ * and a project where no type is copied by two compiled files emits exactly what it did before.
  */
 export interface CompiledSet {
-  /** Whether the build compiles `path` itself. */
+  /** Whether the build compiles `path` itself (never without an input set). */
   readonly compiles: (path: string) => boolean
-  /** Whether a type whose home is `typeHome`, reached through an import of `importTarget`, is declared elsewhere. */
-  readonly declaredElsewhere: (typeHome: string, importTarget: string) => boolean
+  /** Whether this file's output declares the type `name` copied from the module at `home`. */
+  readonly declaresHere: (name: string, home: string) => boolean
 }
 
-export function compiledSet(
-  filename: string,
-  compiledModules: readonly string[] | undefined,
-  readModule: (p: string) => string | undefined,
-): CompiledSet {
-  if (compiledModules === undefined) return { compiles: () => false, declaredElsewhere: () => false }
-  const set = new Set(compiledModules.map((p) => resolve(p)))
-  const sorted = [...set].sort()
-  const caller = isAbsolute(filename) ? filename : resolve(filename)
-  const owners = new Map<string, string | undefined>()
-  const ownerOf = (target: string): string | undefined => {
-    if (!owners.has(target)) owners.set(target, sorted.find((file) => importsFrom(file, target, readModule)))
-    return owners.get(target)
+/** A copied type's identity across the build: its name and its home module. */
+const typeKeyOf = (name: string, home: string): string => `${name}\0${pathKey(home)}`
+
+function compiledSet(filename: string, index: ModuleIndex, options: InlineHooksOptions, outsideTypeCopies: (file: string) => ReadonlySet<string>): CompiledSet {
+  const files = index.compiledModules
+  const compiles = (path: string): boolean => files !== undefined && index.compiles(path)
+  const record = options.recordOutsideType
+  if (record !== undefined) {
+    return {
+      compiles,
+      declaresHere: (name, home) => {
+        if (!compiles(home)) record(typeKeyOf(name, home))
+        return true
+      },
+    }
   }
+  if (files === undefined) return { compiles, declaresHere: () => true }
+  const caller = pathKey(isAbsolute(filename) ? filename : resolve(filename))
 
   return {
-    compiles: (path) => set.has(path),
-    declaredElsewhere: (typeHome, importTarget) => {
-      if (set.has(typeHome)) return true
-      const owner = ownerOf(importTarget)
-      return owner !== undefined && owner !== caller
+    compiles,
+    declaresHere: (name, home) => {
+      if (compiles(home)) return false
+      const key = typeKeyOf(name, home)
+      for (const file of files) {
+        if (pathKey(file) === caller) return true
+        if (outsideTypeCopies(file).has(key)) return false
+      }
+
+      return true
     },
   }
-}
-
-/** Whether the source file at `file` imports anything from the module at `target`. */
-function importsFrom(file: string, target: string, readModule: (p: string) => string | undefined): boolean {
-  const source = readModule(file)
-  if (source === undefined) return false
-  const parsed = parseSync(file, source, { sourceType: 'module', lang: 'tsx' })
-
-  return ((parsed.program as Node).body as Node[]).some(
-    (imp) => imp.type === 'ImportDeclaration' && isRelative(imp.source.value) && resolveModule(file, imp.source.value, readModule)?.path === target,
-  )
 }
 
 interface HookDef {
@@ -140,27 +144,60 @@ const MAX_PASSES = 8
 export interface InlineHooksOptions {
   /**
    * Read a module the calling file imports a hook from, by absolute path; `undefined` when it does not exist. Defaults
-   * to the filesystem, and only runs when `filename` is absolute — an in-memory transform has no directory to resolve
-   * from, so an imported hook there is reported rather than read.
+   * to the module index's reader (the filesystem), and only runs when `filename` is absolute — an in-memory transform
+   * has no directory to resolve from, so an imported hook there is reported rather than read.
    */
-  readonly readModule?: ((absolutePath: string) => string | undefined) | undefined
+  readonly readModule?: ReadModule | undefined
   /**
-   * Read a module a TYPE is copied from (an imported type, a render callback's parameter types). Defaults to
-   * `readModule`. The Swift compile passes one that applies the reserved-name rename, so a copied `Box` is the `Box_`
-   * this file's own rename already spells.
+   * Read a module a TYPE is copied from (an imported type, a render callback's parameter types). Defaults to the
+   * resolution's view of the index (the Swift compile reads siblings with the reserved-name rename, so a copied `Box`
+   * is the `Box_` this file's own rename already spells), else `readModule`.
    */
-  readonly readTypeModule?: ((absolutePath: string) => string | undefined) | undefined
-  /** Every file this build compiles (absolute paths): see `compiledSet`. */
+  readonly readTypeModule?: ReadModule | undefined
+  /** Every file this build compiles (absolute paths), when no `resolution` (whose index carries it) is given. */
   readonly compiledModules?: readonly string[] | undefined
+  /** The build's module index and how this target reads it (`module-index.ts`); one is made per call without it. */
+  readonly resolution?: ImportResolution | undefined
+  /**
+   * The source-to-source passes that run before this one in a compile (Plain Mode, component forms, props
+   * destructuring), so the record-mode run over a sibling (`outsideTypeCopies`) sees what that sibling's compile sees.
+   */
+  readonly prepare?: ((source: string, filename: string) => string) | undefined
+  /** Record mode: every type copied from a module outside the input set is reported here (by `typeKeyOf`). */
+  readonly recordOutsideType?: ((key: string) => void) | undefined
 }
 
-const readFromDisk = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
-
 export function inlineCustomHooks(source: string, filename: string, options: InlineHooksOptions = {}): InlineHooksResult | null {
-  if (!/\buse[A-Z0-9]\w*\s*(?:=|\(|<)/.test(source) && !/\bfrom\s+['"]\.{1,2}\//.test(source)) return null
-  const readModule = options.readModule ?? readFromDisk
-  const readTypeModule = options.readTypeModule ?? readModule
-  const compiled = compiledSet(filename, options.compiledModules, readModule)
+  if (!/\buse[A-Z0-9]\w*\s*(?:=|\(|<)/.test(source) && !/\bimport\b/.test(source)) return null
+  const index =
+    options.resolution?.index ??
+    createModuleIndex({
+      ...(options.readModule === undefined ? {} : { readModule: options.readModule }),
+      ...(options.compiledModules === undefined ? {} : { compiledModules: options.compiledModules }),
+    })
+  const readModule = options.readModule ?? index.readModule
+  const view = options.resolution?.view
+  const readTypeModule = options.readTypeModule ?? (view === undefined ? readModule : (p: string) => index.source(p, view))
+  const outsideTypeCopies = (file: string): ReadonlySet<string> =>
+    index.memo(`outside-types\0${view?.key ?? ''}\0${pathKey(file)}`, () => {
+      const keys = new Set<string>()
+      const text = view === undefined ? index.readModule(file) : index.source(file, view)
+      if (text === undefined) return keys
+      try {
+        inlineCustomHooks(options.prepare?.(text, file) ?? text, file, {
+          ...options,
+          readModule,
+          readTypeModule,
+          ...(index.compiledModules === undefined ? {} : { compiledModules: index.compiledModules }),
+          recordOutsideType: (key) => keys.add(key),
+        })
+      } catch {
+        // A sibling that does not parse is reported when the build compiles it; it copies nothing here.
+      }
+
+      return keys
+    })
+  const compiled = compiledSet(filename, index, options, outsideTypeCopies)
   let code = source
   const warnings: string[] = []
   const seenWarnings = new Set<string>()
@@ -180,110 +217,111 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
     code = step.code
     changed = true
   }
-  for (const w of remainingImportedHookCalls(code, filename, warnings, readModule, options.compiledModules)) warnings.push(w)
+  if (options.recordOutsideType === undefined) {
+    for (const w of remainingImportedHookCalls(code, filename, warnings, index, options.resolution)) warnings.push(w)
+  }
   if (!changed && warnings.length === 0) return null
 
   return externalTypes.size > 0 ? { code, warnings, externalTypes: [...externalTypes] } : { code, warnings }
 }
 
 /**
- * A call of a hook or store imported from another source file that inlining left in place — inside a closure handed to
- * a runtime helper (`createHttp({ use: [bearer(() => useAuth().store.token())] })`), a handler, a nested expression
- * or module scope — and that NO compiled file's output declares (#4953). A plain function the sibling exports
- * (`export function useLabel(n) { … }`) is emitted by that sibling as a module-level `func` / `fun`, so a call of it
- * builds and is not named. What is named: an export that is not a function (a `defineStore(…)` store, any other
- * value), a home file the build does not compile (a `.ts` module, or a file outside the build's input set), and an
- * import PMTC cannot resolve to a file (a path alias such as `@/stores/auth`, whose `tsconfig` paths it does not
- * read). Named once per hook, unless a statement-level warning already names it. Namespace imports
- * (`auth.useAuth()`) count too.
+ * A call of a hook imported from another app file that inlining left in place — inside a closure handed to a runtime
+ * helper (`createHttp({ use: [bearer(() => useX().token())] })`), a handler, a nested expression or module scope —
+ * named when NO compiled file's output declares it (#4953). The rule is exactly that, read from the module index:
+ * the import is resolved (relative or a `tsconfig` path alias, through re-exports, barrels, `export { f }` and default
+ * exports) to the declaration it binds, and it builds when the build compiles that declaration's file and that file's
+ * own parse emits it as a module-level function (`ParseResult.helperFns`). Not named: a store or other shared module
+ * item a sibling declares (it lowers here, `importedItemNames`), an import under another name (module-index.ts names
+ * it), and a namespace import (named there too). Named once per hook, unless a statement-level warning already names it.
  */
 function remainingImportedHookCalls(
   code: string,
   filename: string,
   warnings: readonly string[],
-  readModule: (p: string) => string | undefined,
-  compiledModules: readonly string[] | undefined,
+  index: ModuleIndex,
+  resolution: ImportResolution | undefined,
 ): string[] {
   const parsed = parseSync(filename, code, { sourceType: 'module', lang: 'tsx' })
   if (parsed.errors.length > 0) return []
   const program = parsed.program as Node
-  // local name (or `ns.useX`) → { spec, exported name }
+  const caller = isAbsolute(filename) ? filename : resolve(filename)
+  // local name → { spec, exported name }
   const imported = new Map<string, { spec: string; name: string }>()
-  const namespaces = new Map<string, string>()
   for (const imp of program.body as Node[]) {
-    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isAppModuleSpec(imp.source.value)) continue
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !index.isAppImport(caller, imp.source.value)) continue
     for (const sp of imp.specifiers as Node[]) {
-      if (sp.type === 'ImportNamespaceSpecifier') namespaces.set(sp.local.name, imp.source.value)
-      else if (sp.importKind !== 'type' && HOOK_NAME.test(sp.local.name)) {
-        imported.set(sp.local.name, { spec: imp.source.value, name: sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string) })
-      }
+      if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type' || !HOOK_NAME.test(sp.local.name)) continue
+      imported.set(sp.local.name, { spec: imp.source.value, name: sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string) })
     }
   }
-  if (imported.size === 0 && namespaces.size === 0) return []
-  const called = new Map<string, { spec: string; name: string }>()
+  if (imported.size === 0) return []
+  const called = new Set<string>()
   const visit = (n: Node): void => {
     if (!n || typeof n !== 'object') return
     if (Array.isArray(n)) {
       for (const c of n) visit(c)
       return
     }
-    const callee = n.type === 'CallExpression' ? n.callee : undefined
-    if (callee?.type === 'Identifier' && imported.has(callee.name)) called.set(callee.name, imported.get(callee.name)!)
-    if (callee?.type === 'MemberExpression' && callee.object?.type === 'Identifier' && namespaces.has(callee.object.name) && HOOK_NAME.test(callee.property?.name ?? '')) {
-      called.set(`${callee.object.name}.${callee.property.name}`, { spec: namespaces.get(callee.object.name)!, name: callee.property.name })
-    }
+    if (n.type === 'CallExpression' && n.callee?.type === 'Identifier' && imported.has(n.callee.name)) called.add(n.callee.name)
     for (const [k, v] of Object.entries(n)) if (k !== 'parent') visit(v)
   }
   visit(program.body)
-  const caller = isAbsolute(filename) ? filename : resolve(filename)
-  const compiled = compiledModules === undefined ? undefined : new Set(compiledModules.map((p) => resolve(p)))
-
-  return [...called]
-    .filter(([local]) => !warnings.some((w) => w.startsWith(`${local}() `)))
-    .filter(([, { spec, name }]) => !emittedBySibling(caller, spec, name, readModule, compiled))
-    .map(
-      ([local, { spec }]) =>
-        `${local}() is imported from '${spec}' and called where native code cannot lower it: only a whole \`const x = ${local}(…)\` statement in a component body inlines a hook from another file, a store lowers only in the file that defines it, and no compiled file declares \`${local}\` as a function — inside a closure (a \`createHttp({ use: [bearer(() => …)] })\` token, a handler) or at module scope the emit names it, and it does not exist natively, so the build fails. Define it in this file, or read it in the component and pass the value in.`,
+  const shared = importedItemNames()
+  const out: string[] = []
+  for (const local of called) {
+    if (shared.has(local) || warnings.some((w) => w.startsWith(`${local}() `))) continue
+    const { spec, name } = imported.get(local)!
+    const verdict = importedFunctionVerdict(caller, spec, name, local, index, resolution)
+    if (verdict === 'declared') continue
+    out.push(
+      verdict === 'unresolved-alias'
+        ? `${local}() is imported from '${spec}', a path alias PMTC could not resolve to a file through the app's tsconfig.json / jsconfig.json \`paths\` and \`baseUrl\`, and is called where it is not inlined (only a whole \`const x = ${local}(…)\` statement in a component body inlines a hook from another file), so the native emit calls \`${local}\` by name. If no compiled \`.tsx\` file declares a function \`${local}\`, the native build fails there; check the alias, or import it relatively.`
+        : `${local}() is imported from '${spec}' and called where native code cannot lower it: only a whole \`const x = ${local}(…)\` statement in a component body inlines a hook from another file, and no compiled file declares \`${local}\` as a function (${verdict}) — inside a closure (a \`createHttp({ use: [bearer(() => …)] })\` token, a handler) or at module scope the emit names it, and it does not exist natively, so the build fails. Define it in this file, or read it in the component and pass the value in.`,
     )
+  }
+
+  return out
 }
 
-/** An import of an app file: relative, or through a path alias (`@/`, `~/`, `#`) — the set the Swift rename treats as app files. */
-function isAppModuleSpec(spec: string): boolean {
-  return isRelative(spec) || /^(?:@\/|~\/?|#)/.test(spec)
-}
-
-/**
- * Whether a compiled file's output declares `name` as a module-level function: the home file is resolvable, the build
- * compiles it (in the input set; without one, a `.tsx` source), and it exports `name` as a function declaration or a
- * `const` arrow / function expression.
- */
-function emittedBySibling(
+/** Whether a compiled file's output declares the function an import binds; otherwise why not. */
+function importedFunctionVerdict(
   caller: string,
   spec: string,
-  name: string,
-  readModule: (p: string) => string | undefined,
-  compiled: ReadonlySet<string> | undefined,
-): boolean {
-  if (!isRelative(spec) || readModule(caller) === undefined) return false
-  const mod = resolveModule(caller, spec, readModule)
-  if (mod === undefined) return false
-  const isCompiled = compiled === undefined ? mod.path.endsWith('.tsx') && !mod.path.endsWith('.test.tsx') : compiled.has(mod.path)
-  if (!isCompiled) return false
-  const parsed = parseSync(mod.path, mod.source, { sourceType: 'module', lang: 'tsx' })
-  if (parsed.errors.length > 0) return false
+  exportName: string,
+  local: string,
+  index: ModuleIndex,
+  resolution: ImportResolution | undefined,
+): 'declared' | 'unresolved-alias' | string {
+  if (index.readModule(caller) === undefined) return 'this file is not on disk, so its imports cannot be read'
+  const mod = index.resolve(caller, spec)
+  if (mod === undefined) return isRelative(spec) ? `'${spec}' was not found` : 'unresolved-alias'
+  const view = resolution?.view ?? { key: '', rewrite: (t: string) => t }
+  const found = index.resolveExport(mod.path, exportName, view)
+  if ('reason' in found) return `'${spec}' ${found.reason}`
+  // Imported under another name: module-index.ts names it (a declaration has one name natively).
+  if (found.name !== local) return 'declared'
+  if (!index.compiles(found.path)) return `its home '${found.path}' is not compiled by this build`
+  if (resolution === undefined) return exportsFunctionAst(index.source(found.path, view), found.name) ? 'declared' : `'${found.path}' does not declare it as a function`
+  const home = index.program(found.path, resolution.view, (text) => resolution.parse(text, found.path))
+  if (home === undefined) return `'${found.path}' does not parse`
 
-  return ((parsed.program as Node).body as Node[]).some((stmt) => exportsFunction(stmt, name))
+  return home.helperFns.some((h) => h.name === found.name) ? 'declared' : `'${found.path}' declares it as something other than a plain function`
 }
 
-function exportsFunction(stmt: Node, name: string): boolean {
-  if (stmt.type !== 'ExportNamedDeclaration' || !stmt.declaration) return false
-  const d = stmt.declaration
-  if (d.type === 'FunctionDeclaration') return d.id?.name === name && d.async !== true && d.generator !== true
-  if (d.type !== 'VariableDeclaration') return false
+/** Without a parser to hand (a direct `inlineCustomHooks` call): a top-level non-async function of that name. */
+function exportsFunctionAst(source: string | undefined, name: string): boolean {
+  if (source === undefined) return false
+  const parsed = parseSync('home.tsx', source, { sourceType: 'module', lang: 'tsx' })
+  if (parsed.errors.length > 0) return false
 
-  return (d.declarations as Node[]).some(
-    (v) => v.id?.name === name && (v.init?.type === 'ArrowFunctionExpression' || v.init?.type === 'FunctionExpression'),
-  )
+  return ((parsed.program as Node).body as Node[]).some((stmt) => {
+    const d = (stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration') && stmt.declaration ? stmt.declaration : stmt
+    if (d.type === 'FunctionDeclaration') return d.id?.name === name && d.async !== true && d.generator !== true
+    if (d.type !== 'VariableDeclaration') return false
+
+    return (d.declarations as Node[]).some((v) => v.id?.name === name && (v.init?.type === 'ArrowFunctionExpression' || v.init?.type === 'FunctionExpression'))
+  })
 }
 
 function inlineOnce(
@@ -372,7 +410,7 @@ function inlineOnce(
     // An inlined hook's import specifier is spent once nothing calls it.
     const spent = new Set([...[...hooks.values()].filter((h) => h.origin).map((h) => h.origin!.local), ...importedTypes])
     for (const imp of (after.program as Node).body as Node[]) {
-      if (imp.type !== 'ImportDeclaration' || !isRelative(imp.source.value)) continue
+      if (imp.type !== 'ImportDeclaration' || !isAppImport(filename, imp.source.value, readModule)) continue
       const keep = (imp.specifiers as Node[]).filter((sp) => !(spent.has(sp.local.name) && (refs.get(sp.local.name) ?? 0) === 0))
       if (keep.length === imp.specifiers.length) continue
       removals.push({ start: imp.start, end: lineEnd(code, imp.end), text: keep.length === 0 ? '' : `${importText(keep, imp.source.value, code)}\n` })
@@ -667,7 +705,7 @@ function collectImportedHooks(
 ): Map<string, HookDef> {
   const out = new Map<string, HookDef>()
   for (const imp of program.body as Node[]) {
-    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isRelative(imp.source.value)) continue
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isAppImport(filename, imp.source.value, readModule)) continue
     // `import { useMe }`, `import { useMe as useProfile }`, and a default-imported hook (`import useMe from …`).
     const named = (imp.specifiers as Node[]).filter(
       (sp) =>
@@ -847,7 +885,7 @@ function collectImportedTypes(program: Node, filename: string, copy: TypeCopy): 
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
   let callerExists: boolean | undefined
   for (const imp of program.body as Node[]) {
-    if (imp.type !== 'ImportDeclaration' || !isRelative(imp.source.value)) continue
+    if (imp.type !== 'ImportDeclaration' || !isAppImport(callerPath, imp.source.value, readModule)) continue
     const candidates = (imp.specifiers as Node[]).filter(
       (sp) => sp.type === 'ImportSpecifier' && !HOOK_NAME.test((sp.imported.name ?? sp.imported.value) as string),
     )
@@ -867,7 +905,7 @@ function collectImportedTypes(program: Node, filename: string, copy: TypeCopy): 
         )
         continue
       }
-      const conflict = copyTypes(typeClosure(name, home, readModule, modules), copy, mod.path)
+      const conflict = copyTypes(typeClosure(name, home, readModule, modules), copy)
       if (conflict) {
         warnings.push(`The type \`${name}\` imported from '${imp.source.value}' cannot be copied in for native: ${conflict}.`)
         continue
@@ -895,7 +933,7 @@ function typeClosure(
     const { name: t, home: at } = pending.pop()!
     if (texts.has(t)) continue
     const tb = at.top.get(t)
-    if (tb?.kind === 'import' && isRelative(tb.spec) && tb.imported === t) {
+    if (tb?.kind === 'import' && isAppImport(at.path, tb.spec, readModule) && tb.imported === t) {
       const next = resolveModule(at.path, tb.spec, readModule)
       const found = next ? findExportedType(next.path, t, readModule, modules) : undefined
       if (found) pending.push({ name: t, home: found })
@@ -918,7 +956,6 @@ function typeClosure(
 function copyTypes(
   texts: ReadonlyMap<string, { text: string; path: string }>,
   copy: TypeCopy,
-  importTarget: string,
 ): string | undefined {
   const { callerTop, additions, externalTypes, compiled } = copy
   for (const [t, { text }] of texts) {
@@ -933,7 +970,7 @@ function copyTypes(
   for (const [t, { text, path }] of texts) {
     if (callerTop.get(t)?.kind === 'type') continue
     additions.set(typeKey(t), text)
-    if (compiled.declaredElsewhere(path, importTarget)) externalTypes.add(t)
+    if (!compiled.declaresHere(t, path)) externalTypes.add(t)
   }
 
   return undefined
@@ -954,7 +991,7 @@ function annotateImportedRenderProps(program: Node, source: string, filename: st
   const signatures = new Map<string, { slots: Map<string, (string | undefined)[]>; home: ModuleTypes }>()
   let callerExists: boolean | undefined
   for (const imp of program.body as Node[]) {
-    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isRelative(imp.source.value)) continue
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isAppImport(callerPath, imp.source.value, readModule)) continue
     for (const sp of imp.specifiers as Node[]) {
       if (sp.type !== 'ImportSpecifier' || sp.importKind === 'type' || !/^[A-Z]/.test(sp.local.name)) continue
       callerExists ??= readModule(callerPath) !== undefined
@@ -980,7 +1017,7 @@ function annotateImportedRenderProps(program: Node, source: string, filename: st
       const sig = signatures.get(tag)!
       for (const ref of collectTypeRefs(parseSync('t.ts', `type __T = ${type}`, { sourceType: 'module', lang: 'ts' }).program)) {
         if (ref === '__T' || callerTop.get(ref)?.kind === 'type') continue
-        const conflict = copyTypes(typeClosure(ref, sig.home, readModule, modules), copy, sig.home.path)
+        const conflict = copyTypes(typeClosure(ref, sig.home, readModule, modules), copy)
         if (conflict) {
           warnings.push(`The parameter \`${param.name}\` of a render callback passed to <${tag}> cannot be typed from its declaration for native: ${conflict}. Annotate it.`)
           return
@@ -1140,7 +1177,7 @@ function findExportedType(
   const own = mod.top.get(name)
   if (own?.kind === 'type') return mod
   const follow = (spec: string): ModuleTypes | undefined => {
-    if (!isRelative(spec)) return undefined
+    if (!isAppImport(path, spec, readModule)) return undefined
     const next = resolveModule(path, spec, readModule)
     return next ? findExportedType(next.path, name, readModule, modules, seen) : undefined
   }
@@ -1273,7 +1310,7 @@ function mergeRequirements(
       return `it names the type \`${name}\`, and this file already declares a different \`${name}\``
     }
     lines.set(typeKey(name), copied)
-    if (into.compiled.compiles(origin.modulePath)) external.push(name)
+    if (!into.compiled.declaresHere(name, origin.modulePath)) external.push(name)
   }
   for (const [k, v] of lines) additions.set(k, v)
   for (const t of external) into.externalTypes.add(t)

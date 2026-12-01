@@ -418,6 +418,11 @@ let _optionalSlotsAsRequired: Set<string> = new Set()
  * reference can be handed to a render prop.
  */
 let _moduleViewHelpersSwift: Map<string, ViewHelper> = new Map()
+/**
+ * File-scope consts (this file's, or a sibling's it imports) holding a CLOSURE (`const stamp = (): string => …`): a
+ * call of one is a call (`stamp()`), never the bare value a zero-argument signal read lowers to.
+ */
+let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
 
@@ -660,7 +665,7 @@ let _helperFnNames: Set<string> = new Set()
 
 /** The names a call at module scope resolves as a function call (not a signal read). */
 function moduleFunctionNamesSwift(): Set<string> {
-  return new Set([..._helperFnNames, ..._moduleViewHelpersSwift.keys()])
+  return new Set([..._helperFnNames, ..._moduleViewHelpersSwift.keys(), ..._moduleClosureNames])
 }
 
 /** File-scope helper name → return type, assigned onto each component's infer
@@ -1265,6 +1270,11 @@ export function emitSwift(
   _componentSlotsMap = new Map([...importedComponents, ...components].map((c) => [c.name, slotPropsOf(c)]))
   // A view helper a sibling exports is called here exactly like a same-file one (it is declared there).
   _moduleViewHelpersSwift = moduleViewHelpers([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
+  _moduleClosureNames = new Set(
+    [...moduleDecls, ...(crossFile?.moduleDecls ?? [])]
+      .filter((md) => md.reactive === undefined && !_moduleViewHelpersSwift.has(md.name) && isClosureInit(md.initial))
+      .map((md) => md.name),
+  )
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
@@ -1468,6 +1478,7 @@ export function emitSwift(
   _activeSlots = new Map()
   _optionalSlotsAsRequired = new Set()
   _moduleViewHelpersSwift = new Map()
+  _moduleClosureNames = new Set()
   _viewHelpersSwift = new Map()
   _aliasImports = new Map()
   _componentParamsInfo = new Map()

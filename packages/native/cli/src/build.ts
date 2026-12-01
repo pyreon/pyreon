@@ -649,8 +649,9 @@ export function build(options: BuildOptions): BuildResult {
   const outputs: BuildResult['outputs'] = []
   const skippedWebEntries: string[] = []
 
-  // ONE module index for the whole build: what each file's imports bind in its siblings, each sibling read once.
-  const moduleIndex = createModuleIndex()
+  // ONE module index for the whole build, with its real input set: what each file's imports bind in its siblings (each
+  // sibling read once), which files declare what, and which exports another compiled file imports.
+  const moduleIndex = createModuleIndex({ compiledModules })
   const compiler = options.compiler ?? { transform }
   for (const input of inputs) {
     const code = readFileSync(input, 'utf8')

@@ -70,7 +70,8 @@ import {
 import { canonicalizeHookBindings } from './hook-binding'
 import { importedItems } from './module-index'
 import { desugarTsEnums } from './ts-enum-desugar'
-import { inlineCustomHooks } from './inline-hooks'
+import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
+import type { ImportResolution } from './module-index'
 import { normalizeComponentForms } from './component-forms'
 import { rewritePropsDestructuring } from './props-destructure'
 import type {
@@ -255,13 +256,11 @@ export interface ParseOptions {
    */
   readonly registries?: CompilerRegistries | undefined
   /**
-   * Read a sibling module the file copies a type from (`inline-hooks.ts`), by absolute path. The compiler
-   * passes one that applies the same Swift reserved-name rename this file got, so a copied type and the file's use of
-   * it agree (`Box` → `Box_` in both). Defaults to the filesystem as written.
+   * How this file reads its siblings: the build's module index (import resolution with path aliases, the input set,
+   * per-declaration ownership) and this target's view of it (`module-index.ts`). The compiler passes it; without it
+   * the file is parsed alone, as before.
    */
-  readonly readTypeModule?: ((absolutePath: string) => string | undefined) | undefined
-  /** Every file the build compiles (`EmitOptions.compiledModules`): who declares a type copied from a sibling. */
-  readonly compiledModules?: readonly string[] | undefined
+  readonly resolution?: ImportResolution | undefined
 }
 
 export function parsePyreon(
@@ -275,22 +274,28 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'readTypeModule' | 'compiledModules'>
+type ModuleReader = Pick<ParseOptions, 'resolution'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
 }
 
 /**
- * Inline same-file custom hooks (`inline-hooks.ts`) into the components that call them, then parse. Runs AFTER the
- * Plain-Mode pre-pass so a Plain-Mode hook is inlined in its classic form. Warnings from the inlining are prepended.
+ * The source-to-source passes that run before hook inlining, as one function: the Plain-Mode pre-pass, component
+ * declarations (every spelling → a `function` declaration), then props destructuring (→ `props.x`). Each is a property
+ * of how a component is WRITTEN. `inline-hooks.ts` runs it over a sibling to see that sibling as its compile does.
  */
+function prepareForInlining(source: string, filename: string): string {
+  const plained = detectPlain(source) ? (transformPlain(source, filename)?.code ?? source) : source
+  const forms = normalizeComponentForms(plained, filename)
+  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename)
+
+  return destructured?.code ?? forms?.code ?? plained
+}
+
 /** The parse options `inline-hooks.ts` reads, without an `undefined` key (`exactOptionalPropertyTypes`). */
-function inlineOptionsOf(o: ModuleReader): { readTypeModule?: ModuleReader['readTypeModule']; compiledModules?: readonly string[] } {
-  return {
-    ...(o.readTypeModule === undefined ? {} : { readTypeModule: o.readTypeModule }),
-    ...(o.compiledModules === undefined ? {} : { compiledModules: o.compiledModules }),
-  }
+function inlineOptionsOf(o: ModuleReader): InlineHooksOptions {
+  return o.resolution === undefined ? {} : { resolution: o.resolution, prepare: prepareForInlining }
 }
 
 function parseWithInlinedHooks(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {

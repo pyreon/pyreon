@@ -1,8 +1,9 @@
 // Two app files that declare the same top-level VALUE name do not build when either declaration is visible to the
 // whole app: every emitted file compiles into ONE Swift module and ONE Kotlin package, and a module-visible `let` /
 // `func` / component clashes with a same-named declaration in any other file ("invalid redeclaration" /
-// "Conflicting declarations" — even with a file-private one there). An exported binding is module-visible natively
-// (so the file that imports it can reach it, #4968), and so are helper functions and components. TypeScript modules
+// "Conflicting declarations" — even with a file-private one there). An exported binding another compiled file imports
+// is module-visible natively (so that file can reach it, #4968; an export nobody imports stays file-private), and so
+// are helper functions and components. TypeScript modules
 // never clash, so the source is fine and only the native build fails; each file compiles alone, so only the build or
 // check of the whole tree can see it. This names it there.
 import type { TargetLanguage } from '@pyreon/native-compiler'
@@ -40,7 +41,7 @@ export function duplicateBindingWarnings(
     const visibleIn = decls.filter((d) => d.visible).map((d) => d.file)
     out.push({
       file: files[1]!,
-      warning: `\`${name}\` is declared at the top level of ${files.length} files (${files.join(', ')}) and is visible to the whole app in ${visibleIn.join(', ')} (an exported binding, a helper function or a component is); an app's files compile into one ${target === 'swift' ? 'Swift module' : 'Kotlin package'}, so the native build fails with a redeclaration even though the TypeScript modules do not clash. Rename one of them.`,
+      warning: `\`${name}\` is declared at the top level of ${files.length} files (${files.join(', ')}) and is visible to the whole app in ${visibleIn.join(', ')} (an exported binding another file imports, a helper function or a component is); an app's files compile into one ${target === 'swift' ? 'Swift module' : 'Kotlin package'}, so the native build fails with a redeclaration even though the TypeScript modules do not clash. Rename one of them.`,
     })
   }
 

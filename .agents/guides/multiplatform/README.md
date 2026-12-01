@@ -154,14 +154,23 @@ SwiftUI's own defaults differ from the web and Compose in ways that make the sam
 
 ## Cross-file declarations (the module index)
 
-PMTC compiles one `.tsx` file at a time; an app's files compile into ONE Swift module and ONE Kotlin package. `module-index.ts` is the one place that answers what an import of a relative module binds: `resolveExport` follows named, default and aliased exports, re-exports, an import a module re-exports and `export *` (barrels) to the declaring module, and `program` parses that sibling with the same compiler and target rename (Swift's reserved-name rename applies to every file, import specifiers included). `importedDeclarations` folds the result into `ParseResult.crossFile` and the module items:
+PMTC compiles one `.tsx` file at a time; an app's files compile into ONE Swift module and ONE Kotlin package. Every pass that reads another file goes through ONE per-build `ModuleIndex` (`module-index.ts`; `build` and `check` make one per target per run with the run's input set, a lone `transform` makes one for the call). It answers three questions, and nothing else may answer them separately:
+
+1. **What an import points to** (`index.resolve` / `isAppImport`, `module-resolve.ts`): relative specifiers and the app's `tsconfig.json` / `jsconfig.json` `paths` + `baseUrl` (nearest config, `extends` followed, JSONC allowed). Only files under the governing config's directory count, so a workspace package a monorepo maps through `paths` stays a package import. `@/`, `~/` and `#` specifiers are app imports even with no config (an unresolved one is named as such, never as "the build fails"). `resolveExport` follows named, default and aliased exports, re-exports and `export *` (barrels) to the declaring module; `program` parses that sibling with the same compiler and target rename (Swift's reserved-name rename applies to every file, alias specifiers included).
+2. **What the build compiles** (`compiledModules` / `compiles`): the input set, compared by case-insensitive POSIX path. Without a set, a lone transform behaves exactly as before the index.
+3. **Who declares each declaration**:
+   - an export is module-visible (Swift no `private`, Kotlin `internal`) only when another compiled file imports it (`importedNames`); every other export stays file-private;
+   - a type copied in from a sibling (`inline-hooks.ts`) is `external` when its home is compiled; from a module outside the set it is declared by the first compiled file, in `compareBuildPaths` order, whose own compile copies that very type (`compiledSet`, which runs the pass over each file once per build in record mode with the same pre-passes as its compile). Ownership is per TYPE, never per module;
+   - an imported call left after hook inlining is named exactly when no compiled file's parse emits that function (`remainingImportedHookCalls`); a store a sibling declares lowers (`importedItemNames`).
+
+`importedDeclarations` folds the answers into `ParseResult.crossFile` and the module items:
 
 - a component: its call sites lower like a same-file one's (`on*` callbacks, spreads, render props, children, Swift memberwise order, the names of its inline prop structs); never declared here;
-- an exported `const` / `let` / helper / view helper: typed and called like a same-file one; the declaring file emits every exported binding module-visible (Swift no `private`, Kotlin `internal`);
+- an exported `const` / `let` / helper / view helper: typed and called like a same-file one (a zero-argument call of a closure const keeps its call);
 - a module item whose owner sets `ModuleItemEmitter.shared` (a store): appended `external` (typing and receivers, not emitted); `ModuleScan.importedItems` lets the owner's scanner bind it as it does its own (a store's alias factory);
 - the structs and enums those name: appended `external`.
 
-Named, not guessed: an import under another name than the declaration's (a declaration has one native name), a value from a `.ts` module (not compiled natively), a module or export not found. `build` and `check` share ONE index per target and name a module-visible name two files declare (`cli/src/duplicate-bindings.ts`), a redeclaration natively although TypeScript modules never clash. Module `signal()` state stays file-local (`imported-module-state.ts`). Locked by `native-cross-file-declarations.test.ts` (multi-file, both toolchains) and `cli/src/tests/cross-file-bindings.test.ts`.
+Named, not guessed: an import under another name than the declaration's (a declaration has one native name), a namespace import read as `UI.Panel`, a value from a `.ts` module or a `.tsx` outside the input set, a module or export not found. `build` and `check` name a module-visible name two files declare (`cli/src/duplicate-bindings.ts`) and a type two files declare (`cli/src/duplicate-types.ts`, saying whether each declares its own or imports a different one). Module `signal()` state stays file-local (`imported-module-state.ts`). Locked by `native-cross-file-compat.test.ts` (projects that compiled before the index still compile, both toolchains), `native-cross-file-declarations.test.ts`, `native-cross-file-types.test.ts`, `native-cross-file-hook-closure.test.ts` and `cli/src/tests/cross-file-bindings.test.ts`.
 
 ## Hooks are matched by import binding
 

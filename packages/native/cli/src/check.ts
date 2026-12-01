@@ -311,7 +311,7 @@ export function check(options: CheckOptions): CheckResult {
   const compiler: Pick<NativeCompiler, 'transform'> = {
     transform(code, opts) {
       let moduleIndex = indexes.get(opts.target)
-      if (moduleIndex === undefined) indexes.set(opts.target, (moduleIndex = createModuleIndex()))
+      if (moduleIndex === undefined) indexes.set(opts.target, (moduleIndex = createModuleIndex(compiledModules === undefined ? {} : { compiledModules })))
       const result = base.transform(code, { ...opts, moduleIndex })
       const list = outputs.get(opts.target) ?? []
       list.push({ file: opts.filename ?? '', code: result.code })

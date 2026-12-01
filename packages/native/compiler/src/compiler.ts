@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
 import {
   verbatimPlatformWarnings,
   verbatimPyreonCallWarnings,
@@ -10,7 +10,7 @@ import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { moduleTag, withSynthStructSuffix } from './expr-utils'
 import { parseSync } from 'oxc-parser'
-import { parsePyreon, type ParseOptions } from './parse'
+import { parsePyreon } from './parse'
 import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
 import {
   renameSwiftReservedNames,
@@ -106,40 +106,53 @@ interface SwiftNames {
 
 /**
  * Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target, so it is
- * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source.
+ * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source. An import of
+ * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves.
  */
-function swiftNames(source: string, target: string, filename: string | undefined, runtimeSource: boolean | undefined): SwiftNames {
+function swiftNames(
+  source: string,
+  target: string,
+  filename: string | undefined,
+  runtimeSource: boolean | undefined,
+  index: ModuleIndex | undefined,
+): SwiftNames {
   const enabled = target === 'swift' && runtimeSource !== true
-  const reserved = enabled ? renameSwiftReservedNames(source, filename) : undefined
+  const isAppImport = index === undefined || filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
+  const reserved = enabled ? renameSwiftReservedNames(source, filename, isAppImport) : undefined
 
   return { enabled, source: reserved?.code ?? source, reserved }
 }
 
-/** How a compile reads its siblings: the build's index (or its own), through the target's name rename. */
+/**
+ * How a compile reads its siblings: through the build's ONE module index (or its own, for a lone `transform`), as
+ * this target spells them. A sibling is parsed exactly as this file is (the same resolution), with no imported items
+ * of this file's leaking into it.
+ */
 function siblingResolution(
-  read: { target: string; runtimeSource: boolean | undefined; moduleIndex: ModuleIndex | undefined },
+  read: { target: string; runtimeSource: boolean | undefined; index: ModuleIndex },
   registries: CompilerRegistries,
 ): ImportResolution {
-  const { target, runtimeSource } = read
-
-  return {
-    index: read.moduleIndex ?? createModuleIndex(),
+  const { target, runtimeSource, index } = read
+  const resolution: ImportResolution = {
+    index,
     view: {
       key: `${target}${runtimeSource === true ? ':runtime' : ''}`,
-      rewrite: (source, path) => swiftNames(source, target, path, runtimeSource).source,
+      rewrite: (source, path) => swiftNames(source, target, path, runtimeSource, index).source,
     },
-    parse: (source, path) => parsePyreon(source, path),
+    parse: (source, path) => withImportedItems([], () => parsePyreon(source, path, { resolution })),
     isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
   }
+
+  return resolution
 }
 
 /**
- * Parse `source` with what its relative imports bind in its compiled siblings (module-index.ts): resolved BEFORE the
- * parse, which must not mistake a sibling's store for an unknown import, then recorded on the module for the emitters.
+ * Parse `source` with what its imports bind in its compiled siblings (module-index.ts): resolved BEFORE the parse,
+ * which must not mistake a sibling's store for an unknown import, then recorded on the module for the emitters.
  */
 function parseWithSiblings(source: string, filename: string | undefined, resolution: ImportResolution): CompilerModule {
   const imported = importedDeclarations(source, filename, resolution)
-  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename))
+  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution }))
   module.moduleItems.push(...imported.moduleItems)
   module.warnings.push(...imported.warnings)
   // A sibling's type this file already has (copied in with an imported type) is not added twice.
@@ -147,7 +160,7 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
   module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
   module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
   module.crossFile = {
-    exported: [...exportedNamesOf(source, filename)],
+    exported: [...moduleVisibleNames(source, filename, resolution)],
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,
@@ -156,22 +169,20 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
   return module
 }
 
-/** The value names `source` exports (none for an in-memory snippet that does not parse as a module). */
-function exportedNamesOf(source: string, filename: string | undefined): Set<string> {
-  if (!/\bexport\b/.test(source)) return new Set()
-  const parsed = parseSync(filename ?? 'input.tsx', source, { sourceType: 'module', lang: 'tsx' })
-  return parsed.errors.length > 0 ? new Set() : exportedValueNames(parsed.program)
-}
-
 /**
- * A sibling module as the Swift emit of THAT file sees it: with its reserved names renamed. A type copied in from it
- * (`inline-hooks.ts`) is then spelled as this file spells it after its own rename (`import type { Box_ }` finds `Box_`).
+ * The exported values of `source` that must be module-visible natively: those another file of THIS build imports
+ * (`ModuleIndex.importedNames`). Every other export stays file-private exactly as before, so two files exporting a
+ * common name (`styles`, `config`, `TITLE`) that no one imports never clash in the one Swift module / Kotlin package;
+ * a lone `transform` (no input set) makes nothing visible.
  */
-function readRenamedSibling(path: string): string | undefined {
-  if (!existsSync(path)) return undefined
-  const source = readFileSync(path, 'utf8')
+function moduleVisibleNames(source: string, filename: string | undefined, resolution: ImportResolution): Set<string> {
+  if (filename === undefined || !/\bexport\b/.test(source)) return new Set()
+  const imported = resolution.index.importedNames(isAbsolute(filename) ? filename : resolve(filename), resolution.view)
+  if (imported.size === 0) return new Set()
+  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  if (parsed.errors.length > 0) return new Set()
 
-  return renameSwiftReservedNames(source, path)?.code ?? source
+  return new Set([...exportedValueNames(parsed.program)].filter((name) => imported.has(name)))
 }
 
 /** The transform options read once (class / prototype getters included) and frozen. */
@@ -184,14 +195,6 @@ function resolveOptions<T extends string>(options: CompilerOptions<T>) {
     ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
     ...(compiledModules !== undefined ? { compiledModules: Object.freeze([...compiledModules]) } : {}),
   })
-}
-
-/** How the parse reads sibling files: renamed for Swift, and which of them this build compiles. */
-function siblingOptions(swiftEnabled: boolean, compiledModules: readonly string[] | undefined): ParseOptions {
-  return {
-    ...(swiftEnabled ? { readTypeModule: readRenamedSibling } : {}),
-    ...(compiledModules === undefined ? {} : { compiledModules }),
-  }
 }
 
 /** The type names a module declares. */
@@ -387,19 +390,18 @@ export function createCompiler<Target extends string = never>(
     // Capture declared values once, including class/prototype getters.
     const { runtimeSource, moduleIndex } = options
     const resolvedOptions = resolveOptions(options)
+    // The build's index carries its input set; a lone transform makes one for the call (from `compiledModules`).
+    const index =
+      moduleIndex ??
+      createModuleIndex(resolvedOptions.compiledModules === undefined ? {} : { compiledModules: resolvedOptions.compiledModules })
     const backend = backends.get(resolvedOptions.target)
     if (!backend) {
       throw new Error(
         `[Pyreon] Unknown native compiler target "${resolvedOptions.target}". Available targets: ${targets.join(', ')}. Register a backend plugin or choose an available target.`,
       )
     }
-    const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource)
-    let module = parseWithSiblings(
-      swift.source,
-      resolvedOptions.filename,
-      siblingResolution({ target: resolvedOptions.target, runtimeSource, moduleIndex }, registries),
-      siblingOptions(swift.enabled, resolvedOptions.compiledModules),
-    )
+    const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource, index)
+    let module = parseWithSiblings(swift.source, resolvedOptions.filename, siblingResolution({ target: resolvedOptions.target, runtimeSource, index }, registries))
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({

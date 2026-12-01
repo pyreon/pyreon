@@ -424,12 +424,6 @@ Kotlin seeded no array-callback params, so `names.map((n) => n.length)` left `St
 
 ---
 
-### PMTC: a warning wired to ONE call position of a construct.
-
-A hook imported from another file was named only when called as a component's top-level `const x = useX()` statement (the one position the inliner handles); the same call inside a closure handed to a runtime helper (`bearer(() => useAuth().store.token())`) emitted the unresolvable `useAuth` with no warning (#4953). Name the construct by what SURVIVES the lowering — any call left after inlining — not by the positions a recognizer visits. Lock: `native-cross-file-hook-closure.test.ts`.
-
----
-
 ### PMTC: a "callable names" set seeded only where components start
 
 Zero-argument calls emit BARE (a signal read) unless the name is known callable, and the set was seeded per component — so module scope (one helper calling another, `String(k())`) emitted `k` on both targets with no warning. Seed every scope that emits calls, including module scope (`moduleFunctionNames*`). Lock: `native-review-0-54-emit-fixes.test.ts`.

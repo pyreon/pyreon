@@ -407,6 +407,11 @@ function isAppComponentKotlin(tag: string): boolean {
 let _componentPropClassesKotlin: Map<string, KotlinCtx['synthesizedDataClasses']> = new Map()
 let _activeSlotsKotlin: Map<string, SlotProp> = new Map()
 let _moduleViewHelpersKotlin: Map<string, ViewHelper> = new Map()
+/**
+ * File-scope consts (this file's, or a sibling's it imports) holding a CLOSURE (`const stamp = (): string => …`): a
+ * call of one is a call (`stamp()`), never the bare value a zero-argument signal read lowers to.
+ */
+let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
 
@@ -725,7 +730,7 @@ let _helperFnNames: Set<string> = new Set()
 
 /** The names a call at module scope resolves as a function call (not a signal read). */
 function moduleFunctionNamesKotlin(): Set<string> {
-  return new Set([..._helperFnNames, ..._moduleViewHelpersKotlin.keys()])
+  return new Set([..._helperFnNames, ..._moduleViewHelpersKotlin.keys(), ..._moduleClosureNames])
 }
 
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
@@ -1020,6 +1025,11 @@ export function emitKotlin(
   _componentSlotsMapKotlin = new Map([...importedComponents, ...components].map((c) => [c.name, slotPropsOf(c)]))
   // A view helper a sibling exports is called here exactly like a same-file one (it is declared there).
   _moduleViewHelpersKotlin = moduleViewHelpers([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
+  _moduleClosureNames = new Set(
+    [...moduleDecls, ...(crossFile?.moduleDecls ?? [])]
+      .filter((md) => md.reactive === undefined && !_moduleViewHelpersKotlin.has(md.name) && isClosureInit(md.initial))
+      .map((md) => md.name),
+  )
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
@@ -1191,6 +1201,7 @@ export function emitKotlin(
   _componentSlotsMapKotlin = new Map()
   _activeSlotsKotlin = new Map()
   _moduleViewHelpersKotlin = new Map()
+  _moduleClosureNames = new Set()
   _viewHelpersKotlin = new Map()
   _jsxFnNames = new Set()
   _aliasImports = new Map()

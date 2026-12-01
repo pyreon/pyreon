@@ -13,14 +13,23 @@
  * sibling parsed by the same compiler, so its components' props, its consts' types and its module items are exactly
  * what the sibling's own emit declares). `importedDeclarations` folds both into the facts the emitters register.
  *
+ * It is also the ONE place the build's other cross-file facts live, so every pass reads the same answers:
+ *
+ *   - import resolution (`resolve` / `isAppImport`): relative specifiers AND the app's `tsconfig` / `jsconfig` path
+ *     aliases (`module-resolve.ts`), for every pass;
+ *   - the build's real input set (`compiledModules` / `compiles`): which files THIS invocation compiles, so a file can
+ *     tell a sibling the build declares from one it does not (a `.ts` module, a `.tsx` outside `--source`);
+ *   - per-declaration ownership: which compiled file declares each type (`inline-hooks.ts`, through `memo`), and which
+ *     exported values another compiled file actually imports (`importedNames`) — only those become module-visible.
+ *
  * Lifetime: the index caches parsed modules, so it lives exactly as long as its creator wants — `pyreon-native build`
  * and `check` make one per run, and a lone `transform` call without one gets a fresh index that dies with the call. It
  * is never a module-level cache.
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
+import { platform } from 'node:os'
+import { isAbsolute, resolve, sep } from 'node:path'
 import { parseSync } from 'oxc-parser'
-import { isRelative, resolveModule } from './module-resolve'
+import { freshDiskReader, isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
 import type { ComponentIR, DeclIR, EnumIR, ExtModuleItem, ModuleDeclIR, ParseResult, StructIR } from './types'
 
 // oxc's ESTree output, read structurally.
@@ -47,7 +56,20 @@ export interface SourceView {
 
 export interface ModuleIndex {
   /** Read a module by absolute path; `undefined` when it does not exist. */
-  readonly readModule: (absolutePath: string) => string | undefined
+  readonly readModule: ReadModule
+  /**
+   * The files this build compiles (absolute), or `undefined` when the caller did not say (a lone `transform`): then
+   * every `.tsx` source but a test counts as compiled, and no export is made module-visible (`importedNames`).
+   */
+  readonly compiledModules: readonly string[] | undefined
+  /** Whether this build compiles `path` itself, so the declarations its output makes exist natively. */
+  compiles(path: string): boolean
+  /** The app module `spec` names from `fromFile`: relative or a `tsconfig` path alias. `undefined` for a package. */
+  resolve(fromFile: string, spec: string): { path: string; source: string } | undefined
+  /** Whether `spec` names an app module (relative, or claimed by a path alias), whether or not it is found. */
+  isAppImport(fromFile: string, spec: string): boolean
+  /** `path` as `view` reads it (Swift's reserved-name rename applied), once per view. */
+  source(path: string, view: SourceView): string | undefined
   /**
    * The declaration `exportName` (`default` for a default export) of the module at `path` binds, following
    * re-exports; or why it cannot be found.
@@ -55,17 +77,54 @@ export interface ModuleIndex {
   resolveExport(path: string, exportName: string, view: SourceView): ResolvedExport | { readonly reason: string }
   /** `path` as `view` reads it, parsed by `parse` — once per view. */
   program(path: string, view: SourceView, parse: (source: string) => ParseResult): ParseResult | undefined
+  /**
+   * The names declared in `path` (as `view` spells them) that ANOTHER compiled file imports, resolved through
+   * re-exports, barrels, default exports and aliases. Natively only these must be module-visible; every other export
+   * stays file-private, as before (#4968). Empty without an input set.
+   */
+  importedNames(path: string, view: SourceView): ReadonlySet<string>
+  /** A per-build fact computed once (`key` names it, view included): the cache lives and dies with the index. */
+  memo<T>(key: string, compute: () => T): T
 }
 
 export interface ModuleIndexOptions {
-  readonly readModule?: ((absolutePath: string) => string | undefined) | undefined
+  readonly readModule?: ReadModule | undefined
+  /** The files this build compiles: see `ModuleIndex.compiledModules`. */
+  readonly compiledModules?: readonly string[] | undefined
 }
 
-const readFromDisk = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
+/** Case-insensitive filesystems (macOS, Windows) name one file several ways; a path is compared by this key. */
+const CASE_INSENSITIVE = platform() === 'darwin' || platform() === 'win32'
+
+/** `path` as one key per file: absolute, POSIX separators, case-folded where the filesystem folds case. */
+export function pathKey(path: string): string {
+  const posix = resolve(path).split(sep).join('/')
+
+  return CASE_INSENSITIVE ? posix.toLowerCase() : posix
+}
+
+/**
+ * The order a build ranks its files in when one of them must be chosen (the declaring file of a type several import):
+ * case-insensitive POSIX path first, so the choice is the same on every platform and every run, then the exact path.
+ */
+export function compareBuildPaths(a: string, b: string): number {
+  const ka = resolve(a).split(sep).join('/')
+  const kb = resolve(b).split(sep).join('/')
+  const la = ka.toLowerCase()
+  const lb = kb.toLowerCase()
+  if (la !== lb) return la < lb ? -1 : 1
+
+  return ka < kb ? -1 : ka > kb ? 1 : 0
+}
 
 /** A new, empty index. Its caches live as long as the returned object. */
 export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex {
-  const readModule = options.readModule ?? readFromDisk
+  // A reader of its own (not a shared module-level one): the alias table `module-resolve.ts` caches per reader then
+  // lives exactly as long as this index.
+  const readModule: ReadModule = options.readModule ?? freshDiskReader()
+  const compiledModules = options.compiledModules === undefined ? undefined : Object.freeze([...options.compiledModules].map((p) => resolve(p)).sort(compareBuildPaths))
+  const compiledKeys = compiledModules === undefined ? undefined : new Set(compiledModules.map(pathKey))
+  const memos = new Map<string, unknown>()
   const sources = new Map<string, string | null>()
   const asts = new Map<string, Node[] | null>()
   const programs = new Map<string, ParseResult | null>()
@@ -74,7 +133,8 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
     const cached = sources.get(cacheKey)
     if (cached !== undefined) return cached ?? undefined
     const raw = readModule(path)
-    const out = raw === undefined ? null : view.rewrite(raw, path)
+    // Only a script is renamed: a config (`tsconfig.json`) read through a view is data, read as written.
+    const out = raw === undefined ? null : /\.[cm]?[jt]sx?$/.test(path) ? view.rewrite(raw, path) : raw
     sources.set(cacheKey, out)
 
     return out ?? undefined
@@ -92,6 +152,11 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
   }
   const index: ModuleIndex = {
     readModule,
+    compiledModules,
+    compiles: (path) => (compiledKeys === undefined ? isCompiledModule(path) : compiledKeys.has(pathKey(path))),
+    resolve: (fromFile, spec) => resolveModule(fromFile, spec, readModule),
+    isAppImport: (fromFile, spec) => isAppImport(fromFile, spec, readModule),
+    source: read,
     resolveExport: (path, exportName, view) => findExport(path, exportName, readModule, bodyIn(view), new Set()),
     program(path, view, parse) {
       const cacheKey = `${view.key}\0${path}`
@@ -99,6 +164,8 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
       if (cached !== undefined) return cached ?? undefined
       const source = read(path, view)
       let out: ParseResult | null = null
+      // In progress: a sibling's parse that reaches back here (an import cycle) sees it as not known, and ends.
+      programs.set(cacheKey, null)
       if (source !== undefined) {
         try {
           out = parse(source)
@@ -111,9 +178,49 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
 
       return out ?? undefined
     },
+    importedNames(path, view) {
+      const graph = index.memo(`imports\0${view.key}`, () => importGraph(index, view, bodyIn(view)))
+
+      return graph.get(pathKey(path)) ?? EMPTY_NAMES
+    },
+    memo<T>(key: string, compute: () => T): T {
+      if (memos.has(key)) return memos.get(key) as T
+      const value = compute()
+      memos.set(key, value)
+
+      return value
+    },
   }
 
   return index
+}
+
+const EMPTY_NAMES: ReadonlySet<string> = new Set()
+
+/**
+ * Declaring file (by `pathKey`) → the names of it other compiled files import as VALUES (a type import declares
+ * nothing natively). Each compiled file's imports are resolved to the declaration they bind.
+ */
+function importGraph(index: ModuleIndex, view: SourceView, body: (p: string) => Node[] | undefined): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const file of index.compiledModules ?? []) {
+    for (const imp of body(file) ?? []) {
+      if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type') continue
+      const mod = index.resolve(file, imp.source.value as string)
+      if (mod === undefined) continue
+      for (const sp of imp.specifiers as Node[]) {
+        if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type') continue
+        const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
+        const found = index.resolveExport(mod.path, exportName, view)
+        if ('reason' in found || pathKey(found.path) === pathKey(file)) continue
+        const names = out.get(pathKey(found.path)) ?? new Set<string>()
+        names.add(found.name)
+        out.set(pathKey(found.path), names)
+      }
+    }
+  }
+
+  return out
 }
 
 type Found = ResolvedExport | { readonly reason: string }
@@ -142,9 +249,12 @@ function findExport(
     path,
     stmts,
     follow: (spec, name) => {
-      if (!isRelative(spec)) return { reason: `re-exports \`${name}\` from the package '${spec}'` }
       const next = resolveModule(path, spec, readModule)
-      if (!next) return { reason: `re-exports \`${name}\` from '${spec}', which was not found` }
+      if (!next) {
+        return isAppImport(path, spec, readModule)
+          ? { reason: `re-exports \`${name}\` from '${spec}', which was not found` }
+          : { reason: `re-exports \`${name}\` from the package '${spec}'` }
+      }
 
       return findExport(next.path, name, readModule, body, seen)
     },
@@ -156,7 +266,7 @@ function findExport(
   // `export * from './x'` never re-exports a default.
   if (exportName !== 'default') {
     for (const stmt of stmts) {
-      if (stmt.type !== 'ExportAllDeclaration' || stmt.exported || !isRelative(stmt.source.value)) continue
+      if (stmt.type !== 'ExportAllDeclaration' || stmt.exported || !isAppImport(path, stmt.source.value, readModule)) continue
       const found = scope.follow(stmt.source.value, exportName)
       if (!('reason' in found)) return found
     }
@@ -319,9 +429,10 @@ const EMPTY: ImportedDeclarations = Object.freeze({
  * and a binding of a module the native build does not compile (a `.ts` file declares nothing natively).
  */
 export function importedDeclarations(source: string, filename: string | undefined, resolution: ImportResolution): ImportedDeclarations {
-  if (filename === undefined || !/\bfrom\s+['"]\.{1,2}\//.test(source)) return EMPTY
+  if (filename === undefined || !/\bimport\b/.test(source)) return EMPTY
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
-  if (resolution.index.readModule(callerPath) === undefined) return EMPTY
+  const { index } = resolution
+  if (index.readModule(callerPath) === undefined) return EMPTY
   const parsed = parseSync(callerPath, source, { sourceType: 'module', lang: 'tsx' })
   if (parsed.errors.length > 0) return EMPTY
   const out: Collected = {
@@ -335,19 +446,81 @@ export function importedDeclarations(source: string, filename: string | undefine
     warnings: [],
   }
   const used = referencedNames(parsed.program as Node)
+  const members = namespaceMembers(parsed.program as Node)
   for (const imp of (parsed.program as Node).body as Node[]) {
-    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isRelative(imp.source.value)) continue
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type') continue
     const spec = imp.source.value as string
-    const mod = resolveModule(callerPath, spec, resolution.index.readModule)
+    if (!index.isAppImport(callerPath, spec)) continue
+    const mod = index.resolve(callerPath, spec)
     for (const sp of imp.specifiers as Node[]) {
-      if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type' || !used.has(sp.local.name)) continue
+      if (sp.importKind === 'type' || !used.has(sp.local.name)) continue
+      if (sp.type === 'ImportNamespaceSpecifier') {
+        const warning = namespaceWarning(sp.local.name as string, spec, members.get(sp.local.name) ?? [])
+        if (warning !== undefined) out.warnings.push(warning)
+        continue
+      }
       const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
-      const warning = collectImport({ local: sp.local.name as string, exportName, spec, path: mod?.path }, resolution, out)
+      const warning = collectImport({ local: sp.local.name as string, exportName, spec, path: mod?.path, alias: !isRelative(spec) }, resolution, out)
       if (warning !== undefined) out.warnings.push(warning)
     }
   }
 
   return out
+}
+
+/**
+ * A namespace import of an app module read as `UI.Panel` / `<UI.Panel>` / `UI.helper()`: an app's files compile into
+ * ONE Swift module / Kotlin package, where there are no module namespaces, so `UI` names nothing natively (the emit
+ * spelled `UI_Panel(…)`, which does not compile). Named with the members it uses; a namespace used only in types
+ * declares nothing and is not named.
+ */
+function namespaceWarning(local: string, spec: string, used: readonly string[]): string | undefined {
+  if (used.length === 0) return undefined
+  const names = [...new Set(used)].sort()
+
+  return `\`${local}\` is a namespace import of the app module '${spec}' (\`import * as ${local}\`), read here as ${names.map((n) => `\`${local}.${n}\``).join(', ')}; an app's files compile into one Swift module / Kotlin package, which has no module namespaces, so the native emit cannot reach \`${local}.${names[0]}\` and the build fails. Import the names instead: \`import { ${names.join(', ')} } from '${spec}'\`.`
+}
+
+/** Namespace binding → the members read off it in VALUE positions (`ns.x`, `ns.x()`, `<ns.X>`); types are skipped. */
+function namespaceMembers(program: Node): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const add = (ns: string, member: string): void => {
+    const list = out.get(ns) ?? []
+    list.push(member)
+    out.set(ns, list)
+  }
+  const visit = (n: Node): void => {
+    if (!n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    if (isTypeOrImportNode(n)) return
+    const read = namespaceRead(n)
+    if (read !== undefined) add(read[0], read[1])
+    for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k])
+  }
+  visit(program.body)
+
+  return out
+}
+
+/** A node whose subtree reads no value: an import, or a type (a cast's expression is still a value). */
+function isTypeOrImportNode(n: Node): boolean {
+  if (n.type === 'ImportDeclaration') return true
+  if (typeof n.type !== 'string' || !n.type.startsWith('TS')) return false
+
+  return n.type !== 'TSAsExpression' && n.type !== 'TSNonNullExpression' && n.type !== 'TSSatisfiesExpression'
+}
+
+/** `[namespace, member]` for a `ns.member` / `<ns.Member>` read, else `undefined`. */
+function namespaceRead(n: Node): readonly [string, string] | undefined {
+  if (n.type === 'MemberExpression' && n.object?.type === 'Identifier' && n.property?.type === 'Identifier' && n.computed !== true) {
+    return [n.object.name as string, n.property.name as string]
+  }
+  if (n.type === 'JSXMemberExpression' && n.object?.type === 'JSXIdentifier') return [n.object.name as string, n.property.name as string]
+
+  return undefined
 }
 
 type Collected = { -readonly [K in keyof ImportedDeclarations]: K extends 'names' ? Set<string> : ImportedDeclarations[K] }
@@ -358,6 +531,8 @@ interface ImportSite {
   readonly exportName: string
   readonly spec: string
   readonly path: string | undefined
+  /** `spec` is a path alias, not a relative specifier. */
+  readonly alias: boolean
 }
 
 /** Resolve one import into `out`; returns the warning that names it when native code cannot reach it. */
@@ -367,13 +542,27 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
   const quiet = HOOK_NAME.test(local)
   const unresolved = (why: string): string | undefined =>
     quiet ? undefined : `\`${local}\` is imported from '${spec}', which ${why}, so nothing declares it natively and every use of it here fails to build.`
-  if (site.path === undefined) return unresolved('was not found next to this file')
+  if (site.path === undefined) {
+    // An alias the config claims but no file answers: PMTC cannot see what it binds, which is not the same as knowing
+    // nothing declares it — so say what is known, and what follows if no compiled file declares it.
+    if (site.alias) {
+      return quiet
+        ? undefined
+        : `\`${local}\` is imported from '${spec}', a path alias PMTC could not resolve to a file through the app's tsconfig.json / jsconfig.json \`paths\` and \`baseUrl\`, so the native emit does not know what it declares and lowers each use of it as an unknown name. If no compiled \`.tsx\` file declares \`${local}\` under that name, the native build fails there; check the alias, or import it relatively.`
+    }
+
+    return unresolved('was not found next to this file')
+  }
   const found = resolution.index.resolveExport(site.path, site.exportName, resolution.view)
   if ('reason' in found) return unresolved(found.reason)
   const what = declarationIn(found, resolution)
   if (what === undefined) return undefined
-  if (!isCompiledModule(found.path)) {
-    return `\`${local}\` is imported from '${spec}', which the native build does not compile (only \`.tsx\` sources are emitted), so no native file declares the ${what.kind} \`${found.name}\` and every use of it here fails to build. Move it into a \`.tsx\` module.`
+  if (!resolution.index.compiles(found.path)) {
+    const why = isCompiledModule(found.path)
+      ? `which this build does not compile (it is outside the build's source directory)`
+      : `which the native build does not compile (only \`.tsx\` sources are emitted)`
+
+    return `\`${local}\` is imported from '${spec}', ${why}, so no native file declares the ${what.kind} \`${found.name}\` and every use of it here fails to build. Move it into a \`.tsx\` module the build compiles.`
   }
   if (local !== found.name) {
     return `\`${local}\` is imported from '${spec}' under another name than the ${what.kind} \`${found.name}\` it binds; an app's files compile into one Swift module / Kotlin package, where a declaration has ONE name, so the native emit cannot reach it as \`${local}\`. Import it under its declared name \`${found.name}\` (through any \`export { … as … }\` or default export on the way, too).`

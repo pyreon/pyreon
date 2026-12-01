@@ -49,8 +49,18 @@ export function isSwiftReservedName(name: string | undefined): boolean {
 /** The Swift spelling of a reserved user name: one more trailing underscore. */
 export const swiftRenamed = (name: string): string => `${name}_`
 
-/** A module the app itself owns: relative, or a path alias (`@/`, `~/`, `#…`). Package imports are never renamed. */
-const isAppModule = (spec: string): boolean => /^(?:\.{1,2}(?:\/|$)|@\/|~\/?|#)/.test(spec)
+/**
+ * A module the app itself owns, by its spelling alone: relative, or a conventional path alias (`@/`, `~/`, `#…`).
+ * Package imports are never renamed.
+ */
+const looksLikeAppModule = (spec: string): boolean => /^(?:\.{1,2}(?:\/|$)|@\/|~\/?|#)/.test(spec)
+
+/**
+ * Whether an import names an app module, for the rename in progress: its spelling, or what the app's `tsconfig` path
+ * aliases resolve (`renameSwiftReservedNames`'s `isAppImport`, from the module index), so an alias such as `@app/x`
+ * is renamed exactly like the relative import of the same file.
+ */
+let isAppModule: (spec: string) => boolean = looksLikeAppModule
 
 export interface SwiftReservedRename {
   /** The source with every reserved user name renamed. */
@@ -325,8 +335,22 @@ function applyEdits(source: string, edits: ReadonlyMap<number, { end: number; te
  * Rename every reserved name `source` binds at top level (a declaration, or an import from one of the app's own
  * modules). `undefined` when there is nothing to rename or the source does not parse (the parser reports that).
  */
-export function renameSwiftReservedNames(source: string, filename = 'input.tsx'): SwiftReservedRename | undefined {
+export function renameSwiftReservedNames(
+  source: string,
+  filename = 'input.tsx',
+  isAppImport?: ((spec: string) => boolean) | undefined,
+): SwiftReservedRename | undefined {
   if (!mentionsReserved(source)) return undefined
+  const saved = isAppModule
+  isAppModule = isAppImport === undefined ? looksLikeAppModule : (spec) => looksLikeAppModule(spec) || isAppImport(spec)
+  try {
+    return renameReserved(source, filename)
+  } finally {
+    isAppModule = saved
+  }
+}
+
+function renameReserved(source: string, filename: string): SwiftReservedRename | undefined {
   const ast = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
   if (ast.errors.some((e: Node) => e.severity !== 'Warning')) return undefined
   const body = (ast.program as Node).body as Node[]

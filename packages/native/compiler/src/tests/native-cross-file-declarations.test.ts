@@ -40,8 +40,9 @@ function build(files: Record<string, string>): Built {
   }
   const code: Built['code'] = {}
   const warnings: Built['warnings'] = {}
+  const compiled = Object.keys(files).filter((n) => n.endsWith('.tsx')).map((n) => join(dir, n))
   for (const target of ['swift', 'kotlin'] as const) {
-    const moduleIndex = createModuleIndex()
+    const moduleIndex = createModuleIndex({ compiledModules: compiled })
     for (const name of Object.keys(files).filter((n) => n.endsWith('.tsx'))) {
       const r = transform(files[name]!, { target, filename: join(dir, name), moduleIndex })
       code[name] ??= { swift: '', kotlin: '' }
@@ -62,7 +63,7 @@ function expectModuleCompiles(built: Built): void {
   expect(kotlin.ok, kotlin.error).toBe(true)
   if (!isSwiftUIAvailable()) return
   const diagnostics = typecheckAgainstRealRuntime(
-    Object.entries(built.code).map(([name, c]) => ({ name: name.replace(/\.tsx$/, '.swift'), code: c.swift })),
+    Object.entries(built.code).map(([name, c]) => ({ name: name.replace(/\//g, '_').replace(/\.tsx$/, '.swift'), code: c.swift })),
     { sources: runtimeSwiftSources(), isolatedModuleCache: true },
   )
   if (diagnostics !== null) expect.fail(`real-SDK typecheck failed:\n${swiftErrorLines(diagnostics) || diagnostics.slice(0, 2000)}`)
@@ -167,6 +168,104 @@ export function App() {
   })
 })
 
+// Path aliases: nothing in PMTC read `tsconfig` `paths` / `baseUrl`, so through `@/components/Panel` the original
+// #4969 was unchanged (`onDone` dropped, no warning). Resolution now lives in ONE place (module-resolve.ts) that every
+// cross-file pass shares: an alias that resolves to an app file behaves exactly like the relative import.
+describe('path aliases and namespace imports of app modules', () => {
+  const TSCONFIG = `{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "baseUrl": "." }
+}
+`
+  const BASE = '{ "compilerOptions": { "paths": { "@/*": ["./src/*"], "@app/*": ["./src/*"] } } }'
+
+  it('#4969 through `@/components/Panel` (paths from an `extends`d config): callbacks kept, compiled as one module', () => {
+    const built = build({
+      'tsconfig.json': TSCONFIG,
+      'tsconfig.base.json': BASE,
+      'src/components/Panel.tsx': PANEL,
+      'src/App.tsx': `import { signal } from '@pyreon/reactivity'
+import { Stack, Text } from '@pyreon/primitives'
+import { Panel } from '@/components/Panel'
+
+export function App() {
+  const picked = signal('none')
+  return (
+    <Stack>
+      <Text>{picked()}</Text>
+      <Panel onDone={() => picked.set('a')} label="through an alias" />
+    </Stack>
+  )
+}
+`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) expect(built.warnings['src/App.tsx']![target]).toEqual([])
+    expect(built.code['src/App.tsx']!.swift).toContain('Panel(label: "through an alias", onDone: { picked = "a" })')
+    expect(built.code['src/App.tsx']!.kotlin).toContain('Panel(onDone = { picked = "a" }, label = "through an alias")')
+    expectModuleCompiles(built)
+  }, TOOLCHAIN_TIMEOUT)
+
+  it('a Swift-reserved type name through a custom alias (`@app/models`) is renamed like the relative import', () => {
+    const built = build({
+      'tsconfig.json': TSCONFIG,
+      'tsconfig.base.json': BASE,
+      'src/models.tsx': `import { Text } from '@pyreon/primitives'
+export interface Task {
+  title: string
+}
+export function TaskRow(props: { task: Task }) {
+  return <Text>{props.task.title}</Text>
+}
+`,
+      'src/App.tsx': `import { Stack } from '@pyreon/primitives'
+import type { Task } from '@app/models'
+import { TaskRow } from '@app/models'
+
+const first: Task = { title: 'one' }
+
+export function App() {
+  return <Stack><TaskRow task={first} /></Stack>
+}
+`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) expect(built.warnings['src/App.tsx']![target]).toEqual([])
+    expect(built.code['src/App.tsx']!.swift).toContain('Task_')
+    expectModuleCompiles(built)
+  }, TOOLCHAIN_TIMEOUT)
+
+  it('names a namespace import read as `<UI.Panel>` instead of emitting `UI_Panel(…)`', () => {
+    const built = build({
+      'Panel.tsx': PANEL,
+      'App.tsx': `import { Stack } from '@pyreon/primitives'
+import * as UI from './Panel'
+export function App() {
+  return <Stack><UI.Panel label="x" onDone={() => {}} /></Stack>
+}
+`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) {
+      const named = built.warnings['App.tsx']![target].filter((w) => w.startsWith('`UI` is a namespace import'))
+      expect(named, target).toHaveLength(1)
+      expect(named[0]).toContain("import { Panel } from './Panel'")
+    }
+  })
+
+  it('names an alias no config resolves without claiming more than it knows', () => {
+    const built = build({
+      'App.tsx': `import { Stack } from '@pyreon/primitives'
+import { GATE } from '@/config'
+export function App() {
+  return <Stack>{GATE}</Stack>
+}
+`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) {
+      const named = built.warnings['App.tsx']![target].filter((w) => w.startsWith("`GATE` is imported from '@/config', a path alias PMTC could not resolve"))
+      expect(named, target).toHaveLength(1)
+    }
+  })
+})
+
 describe('#4968: an exported module binding is visible to the file that imports it', () => {
   it('declares exported consts, lets and helpers module-visible and types them in the importer', () => {
     const built = build({
@@ -258,6 +357,44 @@ export function Hello() {
   return <Text>{useAuth().store.token()}</Text>
 }
 `
+
+// A zero-argument call of a sibling's function or closure const keeps its call: `label()` was emitted as the bare
+// closure `label` (`stamp() + label` — a String plus a closure, which compiles on neither target), as it was for a
+// same-file closure const too. A call of a module closure is a call on both targets.
+describe('zero-argument calls of an imported (or same-file) function and closure const', () => {
+  it('lower with their call, and the project compiles as one module', () => {
+    const built = build({
+      'Util.tsx': `export function useNow(): number {
+  return Date.now()
+}
+export function stamp(): string {
+  return 'at'
+}
+export const label = (): string => 'L'
+`,
+      'App.tsx': `import { Button, Stack, Text } from '@pyreon/primitives'
+import { label, stamp, useNow } from './Util'
+
+const local = (): string => 'here'
+
+export function App() {
+  return (
+    <Stack>
+      <Text>{String(useNow())}</Text>
+      <Text>{stamp() + label() + local()}</Text>
+      <Button onPress={() => console.log(useNow(), label())}>go</Button>
+    </Stack>
+  )
+}
+`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(built.warnings['App.tsx']![target]).toEqual([])
+      expect(built.code['App.tsx']![target]).toContain('stamp() + label() + local()')
+    }
+    expectModuleCompiles(built)
+  }, TOOLCHAIN_TIMEOUT)
+})
 
 describe('#4953: a store defined in another file', () => {
   it('lowers to the declaring file’s singleton in a component and inside a bearer token closure', () => {

@@ -15,9 +15,12 @@ export type TargetLanguage = 'swift' | 'kotlin'
 export interface EmitOptions {
   target: TargetLanguage
   /**
-   * Every source file this build compiles (absolute paths; `--source` minus web-only entries). It decides who declares
-   * a type one file imports from another: the home file when it is in the set, else one deterministic importer
-   * (`inline-hooks.ts` `compiledSet`). Omitted (one file compiled alone), every importer declares its own copy.
+   * Every source file this build compiles (absolute paths; `--source` minus web-only entries), used when no
+   * `moduleIndex` is passed (an index carries its own). It decides who declares what: a type one file imports from
+   * another is declared by its home file when that is in the set, else by the first compiled file (case-insensitive
+   * path order) that copies that very type in (`inline-hooks.ts` `compiledSet`); an export is module-visible only when
+   * another file of the set imports it. Omitted (one file compiled alone), every importer declares its own copy and
+   * every export stays file-private, as before.
    */
   compiledModules?: readonly string[] | undefined
   /**
@@ -53,9 +56,10 @@ export interface EmitOptions {
    */
   runtimeSource?: boolean | undefined
   /**
-   * The app's module index (`module-index.ts`): what this file's relative imports bind in the sibling files the same
-   * build compiles. A build passes ONE index to every file, so each sibling is read and parsed once; without one, the
-   * transform makes its own for the call. Only a file compiled from a real `filename` consults it.
+   * The build's module index (`module-index.ts`, `createModuleIndex({ compiledModules })`): what this file's imports
+   * bind (relative or through `tsconfig` path aliases), what the build compiles, and who declares each declaration. A
+   * build passes ONE index to every file, so each sibling is read and parsed once; without one, the transform makes its
+   * own for the call from `compiledModules`. Only a file compiled from a real `filename` consults it.
    */
   moduleIndex?: ModuleIndex | undefined
 }

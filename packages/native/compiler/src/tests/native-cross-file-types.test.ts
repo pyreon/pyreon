@@ -16,7 +16,6 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 let seq = 0
 
-/** Write a project and compile every `.tsx` file of it for `target`, each from its own path. */
 /**
  * Write a project and compile its `.tsx` files for `target`, each from its own path. `build` is the set of files this
  * build compiles (`EmitOptions.compiledModules`, default: every `.tsx`); only those are compiled and returned.
@@ -238,6 +237,56 @@ export function ${name}() { return <Text>{first${name}([])}</Text> }
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
     for (const target of ['swift', 'kotlin'] as const) {
       expect(declares(transform(files['App.tsx'], { target, filename: join(dir, 'App.tsx') }).code, 'Item'), target).toBe(true)
+    }
+  })
+})
+
+// Review of the consolidation: #4967 chose ONE owner per imported MODULE, so when `A` imported the type `Tag` and `Z`
+// the type `Item` of one shared `models.ts`, `A` (the module's owner) declared only `Tag` and nothing declared `Item`
+// (`cannot find type 'Item'`, no warning; main compiled it). Ownership is per TYPE now: the first compiled file, in
+// case-insensitive POSIX path order, whose own compile copies that very type in.
+describe('an outside type is owned per TYPE, deterministically (#4949, consolidation)', () => {
+  const MODELS = 'export type Tag = { label: string }\nexport type Item = { id: string; name: string }\n'
+  const uses = (type: 'Tag' | 'Item', name: string, spec = './models'): string => `import { Text } from '@pyreon/primitives'
+import type { ${type} } from '${spec}'
+const pick${name} = (xs: ${type}[]): number => xs.length
+export function ${name}() { return <Text>{String(pick${name}([]))}</Text> }
+`
+  const owners = (out: { file: string; code: string }[], type: string): string[] => out.filter((o) => declares(o.code, type)).map((o) => o.file)
+
+  it('two files importing DIFFERENT types of one module each declare their own; the pair compiles as one module', async () => {
+    const files = { 'models.ts': MODELS, 'A.tsx': uses('Tag', 'A'), 'Z.tsx': uses('Item', 'Z') }
+    for (const target of ['swift', 'kotlin'] as const) {
+      const out = compile(files, target)
+      expect(owners(out, 'Tag'), target).toEqual(['A.tsx'])
+      expect(owners(out, 'Item'), target).toEqual(['Z.tsx'])
+    }
+    await compilesTogether(files)
+  })
+
+  it('the owner is the first file that copies the type, not the first that imports the module', async () => {
+    const files = { 'models.ts': MODELS, 'A.tsx': uses('Tag', 'A'), 'M.tsx': uses('Item', 'M'), 'Z.tsx': uses('Item', 'Z') }
+    for (const target of ['swift', 'kotlin'] as const) {
+      const out = compile(files, target)
+      expect(owners(out, 'Tag'), target).toEqual(['A.tsx'])
+      expect(owners(out, 'Item'), target).toEqual(['M.tsx'])
+    }
+    await compilesTogether(files)
+  })
+
+  it('the ranking is case-insensitive, so it is the same on every filesystem', () => {
+    // A byte-order sort puts `B.tsx` before `a.tsx`; the build ranks `a.tsx` first everywhere.
+    const files = { 'models.ts': MODELS, 'B.tsx': uses('Item', 'B'), 'a.tsx': uses('Item', 'Ay') }
+    for (const target of ['swift', 'kotlin'] as const) expect(owners(compile(files, target), 'Item'), target).toEqual(['a.tsx'])
+  })
+
+  it('separate one-file builds (each its own input set) never leave a type undeclared', () => {
+    const files = { 'models.ts': MODELS, 'A.tsx': uses('Tag', 'A'), 'Z.tsx': uses('Item', 'Z') }
+    for (const target of ['swift', 'kotlin'] as const) {
+      const a = compile(files, target, ['A.tsx'])
+      const z = compile(files, target, ['Z.tsx'])
+      expect(owners(a, 'Tag'), target).toEqual(['A.tsx'])
+      expect(owners(z, 'Item'), target).toEqual(['Z.tsx'])
     }
   })
 })

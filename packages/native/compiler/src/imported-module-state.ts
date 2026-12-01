@@ -14,7 +14,7 @@
  */
 import { isAbsolute, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
-import { isRelative, resolveModule } from './module-resolve'
+import { isAppImport, resolveModule } from './module-resolve'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -46,7 +46,7 @@ export function importedModuleState(
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
   let readable: boolean | undefined
   for (const imp of program.body as Node[]) {
-    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isRelative(imp.source.value)) continue
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !isAppImport(callerPath, imp.source.value, readModule)) continue
     readable ??= readModule(callerPath) !== undefined
     if (!readable) return out
     const spec = imp.source.value as string
@@ -134,7 +134,7 @@ function exportedState(
     body,
     stateCalls: stateCallNames(body),
     follow: (spec, name) => {
-      if (!isRelative(spec)) return undefined
+      if (!isAppImport(path, spec, readModule)) return undefined
       const next = resolveModule(path, spec, readModule)
       return next ? exportedState(next.path, next.source, name, readModule, seen) : undefined
     },

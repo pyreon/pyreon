@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { build } from '../build'
 import { check } from '../check'
 import { duplicateBindingWarnings } from '../duplicate-bindings'
+import { duplicateTypeWarnings } from '../duplicate-types'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-native-cross-file-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -66,6 +67,42 @@ export function Other() {
     expect(named.map((f) => f.target).sort()).toEqual(['kotlin', 'swift'])
   })
 
+  // Review of #4984: every export used to become module-visible, so two files exporting a common name (`TITLE`,
+  // `styles`, `config`) that compiled before failed with `invalid redeclaration` / `Conflicting declarations` and no
+  // warning. Only an export another COMPILED file imports is module-visible now (`ModuleIndex.importedNames`).
+  it('two files exporting a name nobody imports keep it file-private: no warning, and it builds as before', () => {
+    const tsx = (name: string, value: string): string =>
+      `import { Text } from '@pyreon/primitives'\nexport const TITLE = '${value}'\nexport function ${name}() {\n  return <Text>{TITLE}</Text>\n}\n`
+    const src = project({ 'A.tsx': tsx('A', 'a'), 'B.tsx': tsx('B', 'b') })
+    for (const [target, ext, decl] of [
+      ['swift', '.swift', /^private let TITLE/m],
+      ['kotlin', '.kt', /^private val TITLE/m],
+    ] as const) {
+      const out = join(root, `out-${seq++}`)
+      const result = build({ source: src, out, target })
+      expect(result.warnings).toEqual([])
+      for (const f of ['A', 'B']) expect(readFileSync(join(out, `${f}${ext}`), 'utf8')).toMatch(decl)
+    }
+    expect(check({ source: src, targets: ['swift', 'kotlin'] }).findings).toEqual([])
+  })
+
+  it('two files exporting one name that are BOTH imported clash natively, and build and check name it', () => {
+    const src = project({
+      'a.tsx': `export const TITLE = 'a'\n`,
+      'b.tsx': `export const TITLE = 'b'\n`,
+      'UseA.tsx': `import { Text } from '@pyreon/primitives'\nimport { TITLE } from './a'\nexport function UseA() {\n  return <Text>{TITLE}</Text>\n}\n`,
+      'UseB.tsx': `import { Text } from '@pyreon/primitives'\nimport { TITLE } from './b'\nexport function UseB() {\n  return <Text>{TITLE}</Text>\n}\n`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) {
+      const built = build({ source: src, out: join(root, `out-${seq++}`), target })
+      const named = built.warnings.filter((w) => w.warning.startsWith('`TITLE` is declared at the top level of 2 files'))
+      expect(named, target).toHaveLength(1)
+      expect(named[0]!.warning).toContain('Rename one of them')
+    }
+    const checked = check({ source: src, targets: ['swift', 'kotlin'] })
+    expect(checked.findings.filter((f) => f.message.startsWith('`TITLE` is declared')).map((f) => f.target).sort()).toEqual(['kotlin', 'swift'])
+  })
+
   it('reads visibility from the emitted declarations: two file-private names never clash, a visible one always does', () => {
     const swift = duplicateBindingWarnings('swift', [
       { file: 'a', code: 'private let X = 1\nfunc helper() -> Int { 1 }\nstruct Card: View {\n}' },
@@ -77,5 +114,26 @@ export function Other() {
       { file: 'b', code: 'private val <T> List<T>.length: Long get() = size.toLong()\nprivate val X = 2L\n@Composable\nfun Other() {\n}' },
     ])
     expect(kotlin.map((w) => w.warning.slice(0, 5))).toEqual(['`X` i'])
+  })
+
+  it('a duplicate type names which file declares its own and which imports a different type of that name', () => {
+    const sources: Record<string, string> = {
+      'A.tsx': 'export interface Item { a: string }\n',
+      'B.tsx': "import type { Item } from './models'\n",
+      'C.tsx': 'type Row = { c: string }\n',
+      'D.tsx': 'interface Row { d: string }\n',
+    }
+    const read = (f: string): string | undefined => sources[f]
+    const [mixed] = duplicateTypeWarnings('swift', [
+      { file: 'A.tsx', code: 'struct Item {\n}' },
+      { file: 'B.tsx', code: 'struct Item {\n}' },
+    ], read)
+    expect(mixed!.warning).toContain('A.tsx declares a type `Item` of its own, and B.tsx imports a DIFFERENT type `Item` from another module')
+    expect(mixed!.warning).not.toContain('declare it once in one')
+    const [own] = duplicateTypeWarnings('kotlin', [
+      { file: 'C.tsx', code: 'data class Row(val c: String)' },
+      { file: 'D.tsx', code: 'data class Row(val d: String)' },
+    ], read)
+    expect(own!.warning).toContain('Each of these files declares its own type of that name')
   })
 })
