@@ -169,7 +169,7 @@ export function emitInfinite(f: SourceFile, op: IrOperation, disabledFn: string,
   const data = `Awaited<ReturnType<typeof ${ref}>>`
   const input = `Parameters<typeof ${ref}>[0]`
   const pp = pageParamType(p, op)
-  const err = errorTypeOf(op)
+  const err = errorTypeOf(op, ref)
   const opts = `UseInfiniteQueryOptions<${data}, ${err}, readonly unknown[], ${pp}>`
   const name = infiniteOptionsName(op)
   const hook = `${hookOf(op) as string}Infinite`

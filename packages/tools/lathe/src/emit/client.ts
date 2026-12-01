@@ -1307,7 +1307,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       const input = `Parameters<typeof ${id}>[0]`;
       // What `error()` holds: the endpoint's typed rejection when the spec
       // declares error bodies, `Error` otherwise.
-      const err = errorTypeOf(op);
+      const err = errorTypeOf(op, id);
       f.line();
       if (isMutation(op)) {
         const targets = invalidationTargets(op, queryOps);

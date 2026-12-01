@@ -21,13 +21,24 @@ const SPEC = JSON.stringify({
   paths: {
     // Parameterless read: its hook emits the dev-gated hint in the same module.
     '/process': {
-      get: { operationId: 'process', tags: ['jobs'], responses: { 200: ok({ $ref: '#/components/schemas/Job' }) } },
+      // It declares a typed error body, so its hook's error type names the endpoint.
+      get: {
+        operationId: 'process',
+        tags: ['jobs'],
+        responses: {
+          200: ok({ $ref: '#/components/schemas/Job' }),
+          404: { description: 'gone', content: { 'application/json': { schema: { $ref: '#/components/schemas/Problem' } } } },
+        },
+      },
       // A mutation whose invalidation target is `process`.
       post: { operationId: 'runProcess', tags: ['jobs'], responses: { 200: ok({ $ref: '#/components/schemas/Job' }) } },
     },
   },
   components: {
-    schemas: { Job: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
+    schemas: {
+      Job: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+      Problem: { type: 'object', required: ['detail'], properties: { detail: { type: 'string' } } },
+    },
   },
 })
 
@@ -62,6 +73,25 @@ describe('an operation named process', () => {
     expect(queries).toContain("if (process.env.NODE_ENV !== 'production' && a !== undefined) lathe$queryOptionsInArgs('useProcess', a)")
     expect(queries).toContain('invalidates: [process$ep.key.prefix]')
     expect(queries).toContain('...process$ep.query(a, { key })')
+  })
+
+  it('names the endpoint, never the local declaration, in the error type', () => {
+    const queries = file('queries/jobs.ts')
+    expect(queries).toContain('EndpointError<typeof process$ep>')
+    expect(queries).not.toMatch(/typeof process\b(?!\$ep)/)
+  })
+
+  // The class, not the one site: in this module the bare word `process` may
+  // only be the local declaration, the folded `process.env` read, or the
+  // import being aliased. Any other bare use would bind to the local.
+  it('has no other bare reference to process in the queries module', () => {
+    const stray = file('queries/jobs.ts')
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*') && !line.trimStart().startsWith('/*'))
+      .filter((line) => !line.startsWith('declare const process'))
+      .map((line) => line.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, '').replace(/process as process\$ep/g, ''))
+      .filter((line) => /\bprocess\b(?!\.env|\$ep)/.test(line))
+    expect(stray, stray.join('\n')).toEqual([])
   })
 
   it('keeps the MCP tool name and the mock key', () => {
