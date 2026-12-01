@@ -217,7 +217,7 @@ export function usedIdentifiers(file: string, text: string, names: ReadonlySet<s
   const found = new Set<string>()
   let program: unknown
   try {
-    const parsed = parseSync(file, text, { sourceType: 'module', lang: /\.tsx$/.test(file) ? 'tsx' : 'ts' })
+    const parsed = parseSync(file, text, { sourceType: 'module', lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
     if (parsed.errors.length > 0) throw new Error('[Pyreon] parse')
     program = parsed.program
   } catch {
