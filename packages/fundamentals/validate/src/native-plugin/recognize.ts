@@ -9,6 +9,7 @@ import {
   SCHEMA_ITEM_TYPE,
   schemaItemSpec,
   schemaOf,
+  synthesizedSchemaName,
   tryNamespacedSchemaDefnFromTopLevel,
   type ZodSchemaDefnIR,
 } from '@pyreon/validation/native-plugin'
@@ -110,7 +111,7 @@ function recognizeInline(
 
   let schemaName = facts.inlineByShape.get(shapeKey)
   if (schemaName === undefined) {
-    schemaName = `Inline${facts.inlineCounter++}`
+    schemaName = synthesizedSchemaName(`Inline${facts.inlineCounter++}`, ctx)
     // Reuse the top-level walker on a SYNTHETIC `const <name> = s.object({ … })` declaration (schemaFn=null, the
     // wrapper-less shape) — the exact same code path the named `const X = s.object(…)` form takes.
     const synthDecl: AnyNode = {

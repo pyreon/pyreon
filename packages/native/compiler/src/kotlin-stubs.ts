@@ -440,6 +440,11 @@ fun Switch(
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>> = KSerializer::class)
 
+// The JSON key of a property whose Kotlin name had to be rewritten (the empty key, an unquotable one).
+@Target(AnnotationTarget.PROPERTY)
+@Retention(AnnotationRetention.RUNTIME)
+annotation class SerialName(val value: String)
+
 // kotlinx's serializer interface, as far as an annotation names it.
 interface KSerializer<T>
 

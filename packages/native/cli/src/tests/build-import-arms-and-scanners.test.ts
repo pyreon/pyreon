@@ -35,6 +35,7 @@ describe('conditionalKotlinImports — one arm per sub-package symbol', () => {
     ['focusable', 'Modifier.focusable()', 'androidx.compose.foundation.focusable'],
     ['coroutine launch', 'pyreonAsyncScope.launch { go() }', 'kotlinx.coroutines.launch'],
     ['encodeToString extension', 'Json.encodeToString(payload)', 'kotlinx.serialization.encodeToString'],
+    ['SerialName (a rewritten property keeps its JSON key)', '@Serializable\ndata class T(@SerialName("") var _empty: String)', 'kotlinx.serialization.SerialName'],
     ['border modifier', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.border'],
     ['BorderStroke', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.BorderStroke'],
     ['semantics role', 'Modifier.semantics { role = Role.Button }', 'androidx.compose.ui.semantics.Role'],

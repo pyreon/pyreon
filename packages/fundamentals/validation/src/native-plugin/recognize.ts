@@ -77,8 +77,42 @@ function noteUnreadableBound(modName: string, label: string, ctx: ModuleParseCon
 
 function warnDynamicKey(prop: AnyNode, where: string, ctx: ModuleParseContext): void {
   ctx.report(
-    `${where}: the computed key \`${dynamicKeyText(prop, ctx)}\` is only known at runtime, so this entry cannot be read at compile time and does not lower to native. Write the key literally (\`{ input: … }\`, not \`{ [kind]: … }\`).`,
+    `${where}: the computed key \`${dynamicKeyText(prop, ctx)}\` is only known at runtime, so this entry cannot be read at compile time and is dropped from the native struct (on iOS/Android it is neither parsed nor validated). Write the key literally (\`{ input: … }\`, not \`{ [kind]: … }\`).`,
   )
+}
+
+/** The source text of a node, whitespace collapsed and shortened, for a diagnostic that has to name it. */
+function nodeText(node: AnyNode | undefined, ctx: ModuleParseContext): string {
+  if (!node || typeof node.start !== 'number' || typeof node.end !== 'number') return '…'
+  const text = ctx.source.slice(node.start as number, node.end as number).replace(/\s+/g, ' ')
+
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text
+}
+
+/**
+ * An entry of a schema shape the walker cannot read as one literal key: a spread (`...base.shape`), or a key with no
+ * static string value. It is DROPPED, and said so by name — the fields a spread adds are validated on the web and
+ * not on iOS/Android, so a silent skip made a device accept what the web rejects (and a spread-only shape lowered
+ * to an empty struct with no warning at all). Returns how the entry is named in the schema's dropped-field list.
+ */
+function dropUnreadableEntry(prop: AnyNode, where: string, ctx: ModuleParseContext): string {
+  if (prop?.type === 'SpreadElement' || prop?.type === 'SpreadProperty' || prop?.type === 'RestElement') {
+    const named = `...${nodeText(prop.argument as AnyNode | undefined, ctx)}`
+    ctx.report(
+      `${where}: the spread \`${named}\` cannot be read at compile time, so every field it adds is dropped from the ` +
+        `native struct — on iOS/Android those fields are neither parsed nor validated, while the web validates them. ` +
+        `Write the fields inline in the shape.`,
+    )
+
+    return named
+  }
+  const named = prop?.type === 'Property' || prop?.type === 'ObjectProperty' ? nodeText(prop.key as AnyNode, ctx) : nodeText(prop, ctx)
+  ctx.report(
+    `${where}: the entry \`${named}\` has no key that can be read at compile time, so it is dropped from the native ` +
+      `struct — on iOS/Android it is neither parsed nor validated. Write the key as a plain name or string literal.`,
+  )
+
+  return named
 }
 
 /**
@@ -424,7 +458,7 @@ function parseDiscriminatedUnion(
       return null
     }
     const caseName = variantCaseName(literal, caseNames)
-    const variantSchemaName = uniqueTypeName(`${bindingName}_${caseName}`, taken)
+    const variantSchemaName = uniqueTypeName(`${bindingName}_${caseName}`, taken, ctx)
     const variantSchema = parseNestedObjectShape(variantNode, variantSchemaName, ctx, walk)
     if (!variantSchema) {
       ctx.report(
@@ -597,15 +631,20 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
   const fields: ZodSchemaDefnIR['fields'] = []
   /** Every literal key of the shape, lowered or not — what a schema whose fields were ALL dropped names. */
   const keys: string[] = []
+  const shapeWhere = `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.object() shape`
   for (const prop of (shapeArg.properties as AnyNode[] | undefined) ?? []) {
-    if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
+    // Every entry is either a field or REPORTED: a skip here is a field the device does not validate.
     if (hasDynamicKey(prop)) {
-      warnDynamicKey(prop, `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.object() shape`, ctx)
+      warnDynamicKey(prop, shapeWhere, ctx)
       keys.push(dynamicKeyText(prop, ctx))
       continue
     }
+    // `''` is a real key (the web validates `{ "": … }`); the struct spells it `_empty` and reads it by its key.
     const fieldName = staticPropKey(prop)
-    if (!fieldName) continue
+    if (fieldName === undefined) {
+      keys.push(dropUnreadableEntry(prop, shapeWhere, ctx))
+      continue
+    }
     keys.push(fieldName)
 
     // Walk the chain twice: once to find the BASE <prefix>.X() call,
@@ -730,7 +769,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
       // schema named `<binding>_<field>` and reference it from the
       // field's type. The aux schema is added to `auxSchemas` so the
       // emitter renders it as its own struct/data class.
-      const nested = parseNestedObjectShape(value, auxTypeName(bindingName, fieldName, '', taken), ctx, walk)
+      const nested = parseNestedObjectShape(value, auxTypeName(bindingName, fieldName, '', taken, ctx), ctx, walk)
       if (!nested) {
         ctx.report(
           `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` is a nested ${prefix}.object() but its shape isn't a literal — dropping field.`,
@@ -754,7 +793,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         | undefined
       // First check: is the inner element itself a z.object literal?
       const innerObjectSchema = innerArg
-        ? tryParseInnerObjectElement(innerArg, () => auxTypeName(bindingName, fieldName, '_Item', taken), ctx, walk)
+        ? tryParseInnerObjectElement(innerArg, () => auxTypeName(bindingName, fieldName, '_Item', taken, ctx), ctx, walk)
         : null
       if (innerObjectSchema) {
         auxSchemas.push(innerObjectSchema)
@@ -806,7 +845,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
     } else if (method === 'record') {
       const recordType = parseRecordField(value, fieldLabel, prefix, ctx, {
         objectValue: (arg) =>
-          tryParseInnerObjectElement(arg, () => auxTypeName(bindingName, fieldName, '_Value', taken), ctx, walk),
+          tryParseInnerObjectElement(arg, () => auxTypeName(bindingName, fieldName, '_Value', taken, ctx), ctx, walk),
         primitiveValue: (arg, label) => extractTypeAndConstraints(arg, prefix, ctx, schemaFn === null, label),
         auxSchemas,
       })
@@ -947,15 +986,19 @@ export function tryArktypeSchemaDefnFromTopLevel(
 
   const fields: ZodSchemaDefnIR['fields'] = []
   const keys: string[] = []
+  const shapeWhere = `arktypeSchema declaration \`${bindingName}\`: type() shape`
   for (const prop of (shapeArg.properties as AnyNode[] | undefined) ?? []) {
-    if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
+    // Every entry is either a field or REPORTED (see the zod / valibot walker).
     if (hasDynamicKey(prop)) {
-      warnDynamicKey(prop, `arktypeSchema declaration \`${bindingName}\`: type() shape`, ctx)
+      warnDynamicKey(prop, shapeWhere, ctx)
       keys.push(dynamicKeyText(prop, ctx))
       continue
     }
     const fieldName = staticPropKey(prop)
-    if (!fieldName) continue
+    if (fieldName === undefined) {
+      keys.push(dropUnreadableEntry(prop, shapeWhere, ctx))
+      continue
+    }
     keys.push(fieldName)
     const value = unwrapTypeLayers(prop.value as AnyNode | undefined)
     if (value?.type !== 'Literal' || typeof value.value !== 'string') {
