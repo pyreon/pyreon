@@ -35,6 +35,8 @@ public final class PyreonForm {
   public func setError(_ name: String, _ message: String?) {}
   public func setTouched(_ name: String, _ isTouched: Bool = true) {}
   public var isValid: Bool { true }
+  public var isDirty: Bool { false }
+  public func resetField(_ name: String, keepError: Bool = false, keepTouched: Bool = false) {}
   public func beginSubmit() {}
   public func endSubmit() {}
   public func reset() {}
@@ -56,6 +58,7 @@ public final class PyreonFieldArray {
   public func insert(_ index: Int, _ value: String) {}
   public func remove(_ index: Int) {}
   public func update(_ index: Int, _ value: String) {}
+  public func setValue(key: Int, _ value: String) {}
   public func move(from: Int, to: Int) {}
   public func swap(_ indexA: Int, _ indexB: Int) {}
   public func replace(_ values: [String]) {}
@@ -113,6 +116,10 @@ class PyreonForm(
   fun handleSubmit() = submit()
   fun beginSubmit() { isSubmitting.value = true }
   fun endSubmit() { isSubmitting.value = false }
+  val isDirty: Boolean get() = false
+  fun resetField(name: String, keepError: Boolean = false, keepTouched: Boolean = false) {}
+  // reset() exists on the real runtime; the stub lacked it, so a \`form.reset()\` the runtime accepts failed this gate.
+  fun reset() {}
 }
 
 // PyreonFieldArray — dynamic form lists, mirrored exactly (items/length are
@@ -126,6 +133,7 @@ class PyreonFieldArray(initial: List<String> = emptyList()) {
   fun insert(index: Long, value: String) {}
   fun remove(index: Long) {}
   fun update(index: Long, value: String) {}
+  fun setValue(key: Long, value: String) {}
   fun move(from: Long, to: Long) {}
   fun swap(indexA: Long, indexB: Long) {}
   fun replace(values: List<String>) {}

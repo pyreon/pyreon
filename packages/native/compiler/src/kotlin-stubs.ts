@@ -590,6 +590,14 @@ class PointerInputScope {
     onDragCancel: () -> Unit = {},
     onHorizontalDrag: (PointerInputChange, Float) -> Unit,
   ) {}
+  // <Press onSwipeUp/onSwipeDown>: the vertical twin, same real signature.
+  @Suppress("UNUSED_PARAMETER", "RedundantSuspendModifier")
+  suspend fun detectVerticalDragGestures(
+    onDragStart: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
+    onVerticalDrag: (PointerInputChange, Float) -> Unit,
+  ) {}
 }
 
 // Modifier — Compose's chainable layout/decorator API. Real Modifier
@@ -1304,9 +1312,11 @@ class PyreonFetch<T> {
   val isPending: MutableState<Boolean> = mutableStateOf(false)
   fun begin() {}
   fun resolve(value: T) {}
+  fun resolveEmpty() {}
   fun reject(e: Throwable) {}
   fun load(fetcher: () -> T) {}
   suspend fun run(launch: (suspend () -> Unit) -> Unit, fetcher: suspend () -> T) {}
+  suspend fun runAllowingEmpty(launch: (suspend () -> Unit) -> Unit, fetcher: suspend () -> T?) {}
   fun refetch() {}
 }
 
@@ -1325,6 +1335,7 @@ data class PyreonHttpRequest(
   val headers: Map<String, String> = emptyMap(),
   val body: String? = null,
   val upload: PyreonHttpUpload? = null,
+  val timeoutMs: Long? = null,
 )
 sealed class PyreonHttpUpload {
   class File(val file: PyreonUploadFile) : PyreonHttpUpload()
@@ -1343,6 +1354,7 @@ data class PyreonHttpResponse(
   val body: String = "",
 ) {
   val isOk: Boolean get() = status in 200..299
+  val isNoContent: Boolean get() = false
 }
 sealed class PyreonHttpError(message: String) : Exception(message) {
   class InvalidUrl(val url: String) : PyreonHttpError("invalid url: " + url)
@@ -1362,7 +1374,11 @@ object PyreonHttp {
     fallback: PyreonHttpExecutor? = null,
     middleware: List<PyreonHttpMiddleware> = emptyList(),
   ): PyreonHttpResponse = PyreonHttpResponse(200)
-  fun call(request: PyreonHttpRequest, fallback: PyreonHttpExecutor? = null): PyreonHttpResponse = PyreonHttpResponse(200)
+  fun call(
+    request: PyreonHttpRequest,
+    fallback: PyreonHttpExecutor? = null,
+    middleware: List<PyreonHttpMiddleware> = emptyList(),
+  ): PyreonHttpResponse = PyreonHttpResponse(200)
 }
 // The lowered \`createHttp({ use: [...] })\` middleware. Mirrors the REAL
 // PyreonHttp.kt surface: \`maxDelay\` is a Double, every policy field is
@@ -1380,10 +1396,13 @@ sealed class PyreonHttpMiddleware {
   class Retry(val policy: PyreonRetryPolicy = PyreonRetryPolicy()) : PyreonHttpMiddleware()
   class Logger(val production: Boolean = false) : PyreonHttpMiddleware()
   class Reject(val error: (PyreonHttpResponse) -> Throwable) : PyreonHttpMiddleware()
+  object ThrowHttpErrors : PyreonHttpMiddleware()
 }
 // The error \`@pyreon/feature\`'s lowered CRUD hooks reject with (\`Reject { it.messageError(…) }\`).
-class PyreonHttpMessageError(message: String, val status: Int, val errors: String? = null) : Exception(message)
+class PyreonHttpMessageError(message: String, val status: Int, val errors: String? = null, val name: String = "Error") : Exception(message)
 fun PyreonHttpResponse.messageError(method: String, url: String): PyreonHttpMessageError = PyreonHttpMessageError(method + url, status)
+fun PyreonHttpResponse.httpError(method: String, url: String): PyreonHttpMessageError = PyreonHttpMessageError(method + url, status)
+fun PyreonHttpResponse.fetchError(url: String): PyreonHttpMessageError = PyreonHttpMessageError(url, status)
 // PyreonURL — the runtime path-param encoder a templated endpoint URL calls.
 // Mirrors the REAL PyreonURL surface: four overloads (String / Int / Long /
 // Double), one per type a \`PathParams\` value can take once the compiler has
@@ -1558,22 +1577,29 @@ val LinearEasing: Easing = Easing()
 val FastOutSlowInEasing: Easing = Easing()
 val FastOutLinearInEasing: Easing = Easing()
 val LinearOutSlowInEasing: Easing = Easing()
-class TweenSpec
+// The real tween/spring both return a FiniteAnimationSpec, which is what every
+// enter/exit transition takes — so a spring spec has to be accepted wherever a
+// tween is (<Transition easing="spring">).
+open class FiniteAnimationSpec
+class TweenSpec : FiniteAnimationSpec()
+class SpringSpec : FiniteAnimationSpec()
 fun tween(durationMillis: Int, easing: Easing): TweenSpec = TweenSpec()
+@Suppress("UNUSED_PARAMETER")
+fun spring(dampingRatio: Float = 1f, stiffness: Float = 1500f): SpringSpec = SpringSpec()
 class EnterTransition
 class ExitTransition
-fun fadeIn(animationSpec: TweenSpec): EnterTransition = EnterTransition()
-fun fadeOut(animationSpec: TweenSpec): ExitTransition = ExitTransition()
+fun fadeIn(animationSpec: FiniteAnimationSpec): EnterTransition = EnterTransition()
+fun fadeOut(animationSpec: FiniteAnimationSpec): ExitTransition = ExitTransition()
 // A <Transition name> maps to a real enter/exit pair rather than always
 // fading, so the stub mirrors the Compose functions that emit can now
 // produce. ` +
   ` composes transitions in Compose, hence the operator stubs.
-fun scaleIn(animationSpec: TweenSpec): EnterTransition = EnterTransition()
-fun scaleOut(animationSpec: TweenSpec): ExitTransition = ExitTransition()
-fun slideInVertically(animationSpec: TweenSpec, initialOffsetY: (Int) -> Int = { it }): EnterTransition = EnterTransition()
-fun slideOutVertically(animationSpec: TweenSpec, targetOffsetY: (Int) -> Int = { it }): ExitTransition = ExitTransition()
-fun slideInHorizontally(animationSpec: TweenSpec, initialOffsetX: (Int) -> Int = { it }): EnterTransition = EnterTransition()
-fun slideOutHorizontally(animationSpec: TweenSpec, targetOffsetX: (Int) -> Int = { it }): ExitTransition = ExitTransition()
+fun scaleIn(animationSpec: FiniteAnimationSpec): EnterTransition = EnterTransition()
+fun scaleOut(animationSpec: FiniteAnimationSpec): ExitTransition = ExitTransition()
+fun slideInVertically(animationSpec: FiniteAnimationSpec, initialOffsetY: (Int) -> Int = { it }): EnterTransition = EnterTransition()
+fun slideOutVertically(animationSpec: FiniteAnimationSpec, targetOffsetY: (Int) -> Int = { it }): ExitTransition = ExitTransition()
+fun slideInHorizontally(animationSpec: FiniteAnimationSpec, initialOffsetX: (Int) -> Int = { it }): EnterTransition = EnterTransition()
+fun slideOutHorizontally(animationSpec: FiniteAnimationSpec, targetOffsetX: (Int) -> Int = { it }): ExitTransition = ExitTransition()
 operator fun EnterTransition.plus(other: EnterTransition): EnterTransition = this
 operator fun ExitTransition.plus(other: ExitTransition): ExitTransition = this
 @Composable

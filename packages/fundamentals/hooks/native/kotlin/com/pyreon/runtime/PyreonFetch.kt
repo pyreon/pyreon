@@ -94,7 +94,7 @@ public class PyreonFetch<T> {
 
     /** The request the emitted `LaunchedEffect` registered through [run]; [refetch] re-runs it. Without it a
      *  compiled `refetch()` was a silent no-op: the harness fetched inline and nothing kept the request. */
-    private var asyncFetcher: (suspend () -> T)? = null
+    private var asyncFetcher: (suspend () -> T?)? = null
 
     /** Starts a coroutine on the composable's scope (registered with the request). */
     private var launcher: ((suspend () -> Unit) -> Unit)? = null
@@ -122,6 +122,15 @@ public class PyreonFetch<T> {
      * the request later.
      */
     public suspend fun run(launch: (suspend () -> Unit) -> Unit, fetcher: suspend () -> T) {
+        runAllowingEmpty(launch, fetcher)
+    }
+
+    /**
+     * [run] for a request whose answer may carry no data: the fetcher returns `null` for it (`useFetch(endpoint(…))`
+     * on a 204 / 205 / 304 or an empty body), which settles through [resolveEmpty] — the web's `undefined`, not an
+     * error. The Swift `runAllowingEmpty`.
+     */
+    public suspend fun runAllowingEmpty(launch: (suspend () -> Unit) -> Unit, fetcher: suspend () -> T?) {
         asyncFetcher = fetcher
         launcher = launch
         fetch(fetcher)
@@ -141,7 +150,7 @@ public class PyreonFetch<T> {
         reload()
     }
 
-    private suspend fun fetch(request: suspend () -> T) {
+    private suspend fun fetch(request: suspend () -> T?) {
         generation += 1
         val mine = generation
         begin()
@@ -156,7 +165,9 @@ public class PyreonFetch<T> {
             return
         }
         // Superseded: a newer fetch owns the state.
-        if (mine == generation) resolve(value)
+        if (mine == generation) {
+            if (value == null) resolveEmpty() else resolve(value)
+        }
     }
 
     // Async-harness transitions — the compiler-emitted `LaunchedEffect`
@@ -179,6 +190,17 @@ public class PyreonFetch<T> {
     /** Complete with a value: set `data`, clear `error`, end pending. */
     public fun resolve(value: T) {
         data.value = value
+        error.value = null
+        isPending.value = false
+    }
+
+    /**
+     * Complete with NO data: what `useFetch(endpoint(…))` settles when
+     * `@pyreon/http` resolves an answer without JSON as `undefined`. The
+     * Swift `resolveEmpty()`.
+     */
+    public fun resolveEmpty() {
+        data.value = null
         error.value = null
         isPending.value = false
     }

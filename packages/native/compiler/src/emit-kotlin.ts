@@ -193,6 +193,7 @@ import {
   styleToNativeModifiers,
   styleUsesPressedState,
 } from './style-to-native'
+import { recordEmptyValue } from './record-dot-read'
 import {
   type FlatRouteEntry,
   flattenRouteTree,
@@ -202,7 +203,7 @@ import {
   resolveRouteTarget,
 } from './route-ir-helpers'
 import { literalColorMode } from './color-mode'
-import { unknownTransitionPresetWarning } from './transition-presets'
+import { readTransitionBounce, transitionBounce, unknownTransitionPresetWarning } from './transition-presets'
 import {
   binderName,
   narrowExpr,
@@ -5175,6 +5176,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const k = lowerMathConstant(e.property)
         if (k !== null) return k
       }
+      // `rec.fields.title` on a string-keyed record → a subscript (see record-dot-read.ts).
+      if (e.optional !== true && !KOTLIN_RECORD_MAP_MEMBERS.has(e.property)) {
+        const mapT = inferType(e.object, _kotlinExprInferCtx)
+        if (mapT.kind === 'map' && mapT.key.kind === 'string') {
+          const empty = recordEmptyValue(mapT.value, 'kotlin')
+          if (empty !== null) return `(${emitKotlinExpr(e.object, indent)}[${kotlinStr(e.property)}] ?: ${empty})`
+          const w = `A dot read \`.${e.property}\` of a string-keyed record whose values are not strings, numbers or booleans has no native lowering (a dictionary / map has no \`.${e.property}\`). It does not compile on iOS or Android; read it with \`record['${e.property}']\` from a typed shape instead.`
+          if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+        }
+      }
       // v2 (form-binding arc) — per-field dict access on a form
       // container: `form.values.email` → `form.values.value["email"
       // ?: ""` (the MutableState map needs `.value` + the subscript;
@@ -7309,6 +7320,28 @@ function emitKotlinWalledTagAsChildren(
  * (decelerate) → LinearOutSlowInEasing, ease-in-out → FastOutSlowInEasing
  * (also the no-easing default when a duration is set — CSS's `ease`
  * analog), linear → LinearEasing. */
+/**
+ * The Compose animation spec for one side of a `<Transition>`: a `tween` with
+ * the mapped easing, or for `spring` the same physical spring SwiftUI's
+ * `.spring(duration:bounce:)` runs — damping ratio `1 - bounce`, stiffness
+ * `(2π / response)²` with the response in seconds.
+ */
+function kotlinTransitionSpec(durationMs: number | undefined, easing: string | undefined, bounce: number): string {
+  if (easing === 'spring') {
+    const secs = (durationMs ?? 300) / 1000
+    const stiffness = ((2 * Math.PI) / secs) ** 2
+    return `spring(dampingRatio = ${kotlinFloatLiteral(1 - transitionBounce(bounce))}, stiffness = ${kotlinFloatLiteral(Math.round(stiffness * 1000) / 1000)})`
+  }
+
+  return `tween(durationMillis = ${durationMs ?? 300}, easing = ${kotlinEasingFor(easing)})`
+}
+
+function kotlinFloatLiteral(n: number): string {
+  const s = String(Math.round(n * 1e6) / 1e6)
+
+  return `${s.includes('.') ? s : `${s}.0`}f`
+}
+
 function kotlinEasingFor(easing: string | undefined): string {
   return easing === 'linear'
     ? 'LinearEasing'
@@ -7461,15 +7494,16 @@ function emitKotlinTransition(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
       `${body}\n${' '.repeat(indent)}}`
     )
   }
+  const bounce = readTransitionBounce(e, readStaticAttrKotlin(e, 'bounce'), (m) => _emitWarnings.push(m))
   if (asymmetric) {
-    const enterSpec = `tween(durationMillis = ${enterDur ?? duration ?? 300}, easing = ${kotlinEasingFor(enterEase ?? easing)})`
-    const exitSpec = `tween(durationMillis = ${leaveDur ?? duration ?? 300}, easing = ${kotlinEasingFor(leaveEase ?? easing)})`
+    const enterSpec = kotlinTransitionSpec(enterDur ?? duration, enterEase ?? easing, bounce)
+    const exitSpec = kotlinTransitionSpec(leaveDur ?? duration, leaveEase ?? easing, bounce)
     return (
       `AnimatedVisibility(visible = ${cond}, enter = ${kotlinTransitionForName(transitionName, enterSpec).enter}, exit = ${kotlinTransitionForName(transitionName, exitSpec).exit}) {\n` +
       `${body}\n${' '.repeat(indent)}}`
     )
   }
-  const spec = `tween(durationMillis = ${duration ?? 300}, easing = ${kotlinEasingFor(easing)})`
+  const spec = kotlinTransitionSpec(duration, easing, bounce)
 
   return (
     `AnimatedVisibility(visible = ${cond}, enter = ${kotlinTransitionForName(transitionName, spec).enter}, exit = ${kotlinTransitionForName(transitionName, spec).exit}) {\n` +
@@ -9261,7 +9295,8 @@ function emitKotlinPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
     ? `.combinedClickable(${enabledPrefix}onClick = ${action}, onLongClick = ${emitKotlinAction(onLongPress.handler, indent)})`
     : `.clickable(${enabledPrefix}onClick = ${action})`
 
-  // `onSwipeLeft` / `onSwipeRight` → `pointerInput { detectHorizontalDragGestures }`.
+  // `onSwipeLeft` / `onSwipeRight` → `pointerInput { detectHorizontalDragGestures }`
+  // (`onSwipeUp` / `onSwipeDown` → `detectVerticalDragGestures`).
   // The detector is direction-locked (only claims horizontally-dominant
   // drags), so taps still reach `.clickable` and vertical scrolls pass
   // through. Deltas ACCUMULATE across the gesture (`onHorizontalDrag`
@@ -9273,25 +9308,30 @@ function emitKotlinPress(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
   // composable's lifetime, so `onDragStart` must reset the accumulator
   // per gesture. Handlers are `() -> Unit` lambdas from
   // `emitKotlinAction` — invoked via the stdlib non-extension `run(block)`.
-  const onSwipeLeft = e.attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'swipeleft',
-  )
-  const onSwipeRight = e.attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'swiperight',
-  )
-  let swipeInput = ''
-  if (onSwipeLeft || onSwipeRight) {
+  const swipeAttr = (name: string) =>
+    e.attrs.find((a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === name)
+  // One direction-locked detector per axis, each its own `pointerInput` with
+  // its own accumulator: a horizontal and a vertical detector on one node
+  // compete for the touch slop, and the one whose axis the drag crosses first
+  // consumes it, so one gesture is at most one swipe.
+  const swipeAxis = (detector: string, onDrag: string, neg: string, pos: string): string => {
+    const onNeg = swipeAttr(neg)
+    const onPos = swipeAttr(pos)
+    if (!onNeg && !onPos) return ''
     const branches: string[] = []
-    if (onSwipeLeft) {
-      branches.push(`if (dragTotal < -swipeThreshold) run(${emitKotlinAction(onSwipeLeft.handler, indent)})`)
-    }
-    if (onSwipeRight) {
+    if (onNeg) branches.push(`if (dragTotal < -swipeThreshold) run(${emitKotlinAction(onNeg.handler, indent)})`)
+    if (onPos) {
       branches.push(
-        `${onSwipeLeft ? 'else ' : ''}if (dragTotal > swipeThreshold) run(${emitKotlinAction(onSwipeRight.handler, indent)})`,
+        `${onNeg ? 'else ' : ''}if (dragTotal > swipeThreshold) run(${emitKotlinAction(onPos.handler, indent)})`,
       )
     }
-    swipeInput = `.pointerInput(Unit) { val swipeThreshold = 40.dp.toPx(); var dragTotal = 0f; detectHorizontalDragGestures(onDragStart = { dragTotal = 0f }, onDragEnd = { ${branches.join(' ')} }, onHorizontalDrag = { _, amount -> dragTotal += amount }) }`
+
+    return `.pointerInput(Unit) { val swipeThreshold = 40.dp.toPx(); var dragTotal = 0f; ${detector}(onDragStart = { dragTotal = 0f }, onDragEnd = { ${branches.join(' ')} }, ${onDrag} = { _, amount -> dragTotal += amount }) }`
   }
+  // `onSwipeUp` / `onSwipeDown`: drag deltas are positive DOWNWARD, as on the web.
+  const swipeInput =
+    swipeAxis('detectHorizontalDragGestures', 'onHorizontalDrag', 'swipeleft', 'swiperight') +
+    swipeAxis('detectVerticalDragGestures', 'onVerticalDrag', 'swipeup', 'swipedown')
   const gestures = `${clickable}${swipeInput}`
   const modifier = layoutModifier !== '' ? `${layoutModifier}${gestures}` : `Modifier${gestures}`
 
@@ -9876,6 +9916,8 @@ function subtreeHasRouterView(node: unknown): boolean {
 
   return Object.values(node).some(subtreeHasRouterView)
 }
+
+const KOTLIN_RECORD_MAP_MEMBERS: ReadonlySet<string> = new Set(['get', 'set', 'has', 'delete', 'clear', 'keys', 'values', 'entries', 'forEach', 'size'])
 
 /**
  * R1.2 — emit a Compose `when`-dispatch block for the given routes.

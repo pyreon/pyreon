@@ -60,9 +60,11 @@ public struct RouterProvider<Content: View>: View {
     }
 
     public var body: some View {
-        // NavigationStack(path:) binds the router's path stack directly.
-        // SwiftUI handles back-swipe gestures, animation, and stack-state
-        // preservation automatically — Pyreon doesn't reimplement any of it.
+        // NavigationStack(path:) binds the router's path stack through
+        // `stackBinding()`, so a system pop (back button, swipe) re-resolves
+        // params and query like `back()`. SwiftUI handles the gestures,
+        // animation, and stack-state preservation — Pyreon doesn't
+        // reimplement any of it.
         //
         // The environment is applied to the NavigationStack ITSELF — not
         // to `content()`. Pushed `navigationDestination` views are

@@ -530,6 +530,49 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(dark, "dark", timeout: 10), "useMediaQuery('(prefers-color-scheme: dark)') must be true in dark appearance: '\(dark.label)'")
     }
 
+    /// @pyreon/feature's CRUD hooks against the loopback server's /groceries, and useQuery's refetch(). The reset is
+    /// a plain endpoint mutation, which invalidates nothing, so Refresh (list.refetch() + milk.refetch()) is what
+    /// reloads the seeded rows. A feature mutation refreshes the feature's live queries itself, as on the web: after
+    /// each write the count / done flag change with NO Refresh tap.
+    func test_featureCrudAndRefetch() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+        let username = app.textFields["login-username"].firstMatch
+        XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
+        username.tapAndType("abcde", in: app, expecting: "abcde")
+        dismissKeyboard(app)
+        app.buttons["login-submit"].firstMatch.tap()
+        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
+        tapAfterScrolling(app.buttons["tasks-crud"].firstMatch, in: app)
+        XCTAssertTrue(app.otherElements["crud-page"].firstMatch.waitToExist(timeout: 15), "CRUD page did not render")
+
+        let count = app.staticTexts["crud-count"].firstMatch
+        let milkDone = app.staticTexts["crud-milk-done"].firstMatch
+        let writes = app.staticTexts["crud-writes"].firstMatch
+        let refresh = app.buttons["crud-refresh"].firstMatch
+
+        tapAfterScrolling(app.buttons["crud-reset"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabelContaining(writes, "success/", timeout: 15), "reset did not succeed: '\(writes.label)'")
+        tapAfterScrolling(refresh, in: app)
+        XCTAssertTrue(waitForLabel(count, "2", timeout: 15), "useList did not load the two seeded rows: '\(count.label)'")
+        XCTAssertTrue(waitForLabel(milkDone, "false", timeout: 15), "useById('1') did not load Milk: '\(milkDone.label)'")
+
+        tapAfterScrolling(app.buttons["crud-add"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabelContaining(writes, "success/success/", timeout: 15), "useCreate did not succeed: '\(writes.label)'")
+        XCTAssertTrue(waitForLabel(count, "3", timeout: 15), "useCreate did not refresh useList by itself: '\(count.label)'")
+
+        tapAfterScrolling(app.buttons["crud-done"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabelContaining(writes, "success/success/success/", timeout: 15), "useUpdate did not succeed: '\(writes.label)'")
+        XCTAssertTrue(waitForLabel(milkDone, "true", timeout: 15), "useUpdate did not refresh useById by itself: '\(milkDone.label)'")
+
+        tapAfterScrolling(app.buttons["crud-delete"].firstMatch, in: app)
+        XCTAssertTrue(waitForLabel(writes, "success/success/success/success", timeout: 15), "useDelete did not succeed: '\(writes.label)'")
+        XCTAssertTrue(waitForLabel(count, "2", timeout: 15), "useDelete did not refresh useList by itself: '\(count.label)'")
+
+        tapAfterScrolling(app.buttons["crud-back"].firstMatch, in: app)
+        XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 15), "crud-back did not return to tasks")
+    }
+
     /// useInfiniteQuery, useLatest, useMediaQuery and useKeyboard on the device.
     ///
     /// Infinite query: three pages from the loopback server's /pages. The count must climb 1 -> 2 -> 3 and
