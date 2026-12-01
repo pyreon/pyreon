@@ -20,7 +20,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin } from './first-party-plugins'
-import { isSwiftcAvailable, isKotlincAvailable, validateSwift } from '../validate'
+import { isSwiftcAvailable, isKotlincAvailable, validateSwift, validateSwiftWithStubs } from '../validate'
 
 const wrap = (body: string) =>
   `import { Stack, Text } from '@pyreon/primitives'\ninterface Member { id: string; name: string }\nfunction App() {\n${body}\n}`
@@ -170,6 +170,53 @@ describe('Phase 5 — native data/services hook emit', () => {
     expect(r.code).toContain('vault.read(key: "auth")')
     expect(r.code).toContain('vault.remove(key: "auth")')
   })
+
+  // #4981: the Keychain class. The default lowering (above) stays the 0-arg / Context-only constructor, whose runtime
+  // default is afterFirstUnlockThisDeviceOnly; an explicit `accessibility` literal is written into the constructor on
+  // both targets and compiles against the runtime surface (the stubs mirror it).
+  const ACCESSIBLE = (opts: string) =>
+    wrap(`  const vault = useSecureStorage(${opts})
+  const save = () => { vault.write('auth', 'tok') }
+  return (<Stack><Text>{vault.read('auth') ?? ''}</Text></Stack>)`)
+
+  it('useSecureStorage({ accessibility }) lowers the class on Swift and type-checks', () => {
+    const r = transform(ACCESSIBLE(`{ accessibility: 'whenUnlockedThisDeviceOnly' }`), { target: 'swift' })
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('@State private var vault = PyreonSecureStorage(accessibility: .whenUnlockedThisDeviceOnly)')
+    const v = validateSwiftWithStubs(r.code)
+    expect(v.ok, v.error).toBe(true)
+  })
+
+  it('useSecureStorage({ accessibility }) lowers the class on Kotlin and compiles', () => {
+    const r = transform(ACCESSIBLE(`{ accessibility: 'afterFirstUnlock' }`), { target: 'kotlin' })
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('val vault = remember { PyreonSecureStorage(vaultCtx, PyreonSecureAccessibility.afterFirstUnlock) }')
+    const v = validateKotlin(r.code)
+    expect(v.ok, v.error).toBe(true)
+  })
+
+  it('the default lowering compiles on both targets', () => {
+    const swift = validateSwiftWithStubs(transform(ACCESSIBLE(''), { target: 'swift' }).code)
+    expect(swift.ok, swift.error).toBe(true)
+    const kotlin = validateKotlin(transform(ACCESSIBLE(''), { target: 'kotlin' }).code)
+    expect(kotlin.ok, kotlin.error).toBe(true)
+  })
+
+  for (const [label, opts] of [
+    ['a class that does not exist', `{ accessibility: 'always' }`],
+    ['a class the compiler cannot read', `{ accessibility: cls }`],
+    ['an options object it cannot read', `opts`],
+    ['an option that does not exist', `{ synchronizable: true }`],
+  ] as const) {
+    it(`useSecureStorage options: ${label} is named, and the secure default is kept`, () => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const r = transform(ACCESSIBLE(opts), { target })
+        expect(r.warnings.some((w) => w.includes('useSecureStorage options'))).toBe(true)
+        expect(r.code).not.toContain('PyreonSecureAccessibility')
+        expect(r.code).not.toContain('accessibility:')
+      }
+    })
+  }
 
   // ── Archetype proof: a realistic finance + realtime/maps component emits
   //    typecheck-clean Swift + Kotlin from ONE source. The "can we build the

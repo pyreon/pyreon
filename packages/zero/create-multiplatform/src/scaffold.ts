@@ -222,6 +222,37 @@ export function toIdentifierLeaf(name: string): string {
  * Build the full file tree for a new multiplatform project. Returns the
  * files in a stable order; the CLT writes each one under the target dir.
  */
+/**
+ * Android backup rules for the file `useSecureStorage` (and `@pyreon/auth`) keep their encrypted secrets in:
+ * `pyreon_secure.xml`, the app-private preferences `KeystoreSecureBackend` writes. Its key is in the Android
+ * Keystore, which is never in a backup or a device-to-device transfer, so a copied file could not be decrypted
+ * anywhere else; excluding it keeps the ciphertext off backup servers and new devices too. An exclude with no
+ * include keeps everything else in the backup, as `allowBackup="true"` alone did. Exported for the example-host
+ * test, which holds the example apps to the same rules.
+ */
+export const ANDROID_BACKUP_RULES = `<?xml version="1.0" encoding="utf-8"?>
+<!-- android:fullBackupContent (Android 11 and below). Everything is backed up
+     except useSecureStorage's encrypted file: its Keystore key never leaves the
+     device, so a copy is undecryptable anywhere else. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="pyreon_secure.xml" />
+</full-backup-content>
+`
+
+export const ANDROID_DATA_EXTRACTION_RULES = `<?xml version="1.0" encoding="utf-8"?>
+<!-- android:dataExtractionRules (Android 12 and above). Everything is backed up
+     and transferred except useSecureStorage's encrypted file: its Keystore key
+     never leaves the device, so a copy is undecryptable anywhere else. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="pyreon_secure.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="pyreon_secure.xml" />
+    </device-transfer>
+</data-extraction-rules>
+`
+
 export function buildScaffold(opts: ScaffoldOptions): FileSpec[] {
   const name = opts.name.trim()
   if (name.length === 0) throw new Error('[create-multiplatform] project name is required')
@@ -1115,9 +1146,17 @@ kotlin {
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     -->
+    <!-- Backups keep the app's data, except useSecureStorage's encrypted file
+         (pyreon_secure.xml): its key lives in the Android Keystore, which is
+         never backed up or transferred, so a copy is undecryptable on any
+         other device. fullBackupContent covers Android 11 and below,
+         dataExtractionRules Android 12 and above (cloud backup and
+         device-to-device transfer). -->
     <application
         android:label="${pascal}"
-        android:allowBackup="true">
+        android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <!-- <WebView>: a file input with "capture" opens the camera, which writes the
              photo or video through this provider (the runtime looks it up by this
              exact authority). No permission is involved. Without it, such an input
@@ -1159,6 +1198,8 @@ kotlin {
 </manifest>
 `,
   )
+  add('android/app/src/main/res/xml/backup_rules.xml', ANDROID_BACKUP_RULES)
+  add('android/app/src/main/res/xml/data_extraction_rules.xml', ANDROID_DATA_EXTRACTION_RULES)
   add(
     'android/app/src/main/res/xml/pyreon_webview_files.xml',
     `<?xml version="1.0" encoding="utf-8"?>

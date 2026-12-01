@@ -4,7 +4,7 @@
 //
 //   useWebSocket('wss://…')  → PyreonWebSocket     (the url is baked into `connect()`; a mount-time connect is synthesized)
 //   useDatabase()            → PyreonDatabase      (`insert('c', { id, fields })` → PyreonRecord; labelled Swift `get`/`delete`/`find`)
-//   useSecureStorage()       → PyreonSecureStorage (labelled Swift calls; `read` is optional)
+//   useSecureStorage()       → PyreonSecureStorage (labelled Swift calls; `read` is optional; `{ accessibility }` → the class)
 //   useMap()                 → PyreonMapState      (labelled Swift `moveTo` / `removeMarker`; `selectedMarkerId` is optional)
 //   useAuth<User>()          → PyreonAuth<User>    (a typed generic; `error` is optional)
 //
@@ -89,7 +89,39 @@ export const recognizeWebSocket: CallRecognizer = (_call, ctx) => {
 }
 
 export const recognizeDatabase: CallRecognizer = () => ({ type: DATABASE_TYPE })
-export const recognizeSecureStorage: CallRecognizer = () => ({ type: SECURE_STORAGE_TYPE })
+/** The `accessibility` values of `useSecureStorage` — the Swift `PyreonSecureAccessibility` cases and the Kotlin enum entries. */
+export const SECURE_ACCESSIBILITY: ReadonlySet<string> = new Set([
+  'afterFirstUnlock',
+  'afterFirstUnlockThisDeviceOnly',
+  'whenUnlocked',
+  'whenUnlockedThisDeviceOnly',
+  'whenPasscodeSetThisDeviceOnly',
+])
+
+/**
+ * `useSecureStorage({ accessibility? })`: the class must be one of the string literals, so it can be written into the
+ * native constructor. Anything the compiler cannot read is named and the runtime default
+ * (`afterFirstUnlockThisDeviceOnly`) is kept — never a class that lets the secret leave the device.
+ */
+export const recognizeSecureStorage: CallRecognizer = (_call, ctx) => {
+  const opts = ctx.unwrap(ctx.args[0]) as { type?: string; properties?: unknown[] } | undefined
+  if (opts === undefined) return { type: SECURE_STORAGE_TYPE }
+  const props = opts.type === 'ObjectExpression' ? ((opts.properties ?? []) as { type?: string; value?: unknown }[]) : undefined
+  const named = props?.map((p) => ((p.type === 'Property' || p.type === 'ObjectProperty') ? ctx.propKey(p as never) : undefined))
+  const prop = props?.find((_p, i) => named?.[i] === 'accessibility')
+  const value = prop === undefined ? undefined : (ctx.unwrap(prop.value as never) as { type?: string; value?: unknown } | undefined)
+  const accessibility = value?.type === 'Literal' && typeof value.value === 'string' ? value.value : undefined
+  const unknown = named?.filter((n) => n !== 'accessibility') ?? []
+  if (props === undefined || unknown.length > 0 || (prop !== undefined && (accessibility === undefined || !SECURE_ACCESSIBILITY.has(accessibility)))) {
+    ctx.warn(
+      `useSecureStorage options: write \`{ accessibility: '<class>' }\` with a string literal, one of ${[...SECURE_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')}, ` +
+        "for the native store to use it; this one is not, so secrets are stored with the default 'afterFirstUnlockThisDeviceOnly'.",
+    )
+  }
+  if (accessibility === undefined || !SECURE_ACCESSIBILITY.has(accessibility)) return { type: SECURE_STORAGE_TYPE }
+
+  return { type: SECURE_STORAGE_TYPE, payload: { accessibility } }
+}
 export const recognizeMap: CallRecognizer = () => ({ type: MAP_TYPE })
 
 /** `useAuth<User>()`: generic over the app's user type. The no-generic form falls back to a placeholder type the emit handles. */
@@ -133,13 +165,24 @@ export const databaseDecl: DeclEmitter = {
   },
 }
 
+const accessibilityOf = (d: ExtDecl): string | undefined => (d.payload as { accessibility?: string } | undefined)?.accessibility
+
 export const secureStorageDecl: DeclEmitter = {
   legacyKind: 'secureStorage',
   // Keychain-backed default (`KeychainSecureBackend`) — persists across relaunches on its own; no Context equivalent on iOS.
-  swift: (d, ctx) => `@State private var ${ctx.ident(d.name)} = PyreonSecureStorage()`,
+  // An explicit class is the `PyreonSecureAccessibility` case of the same name.
+  swift: (d, ctx) => {
+    const accessibility = accessibilityOf(d)
+    return `@State private var ${ctx.ident(d.name)} = PyreonSecureStorage(${accessibility === undefined ? '' : `accessibility: .${accessibility}`})`
+  },
   // `PyreonSecureStorage(context)` — the KeystoreSecureBackend factory (AndroidKeyStore AES-GCM over app-private storage). A bare
   // constructor deliberately does not exist: a secret store must never silently fall back to memory.
-  kotlin: (d, ctx) => kotlinCtxDecl(d, ctx, 'PyreonSecureStorage'),
+  kotlin: (d, ctx) => {
+    const accessibility = accessibilityOf(d)
+    if (accessibility === undefined) return kotlinCtxDecl(d, ctx, 'PyreonSecureStorage')
+    const id = ctx.ident(d.name)
+    return [`val ${id}Ctx = LocalContext.current`, `val ${id} = remember { PyreonSecureStorage(${id}Ctx, PyreonSecureAccessibility.${accessibility}) }`]
+  },
   // `PyreonSecureStorage.read` is `String?` on both targets: typed so `if (token) { … }` classifies for the optional-condition lowering.
   typing: { methodReturn: (_d, method) => (method === 'read' ? nullable({ kind: 'string' }) : undefined) },
 }
