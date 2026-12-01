@@ -4,11 +4,13 @@ import {
   verbatimPyreonTypeWarnings,
 } from './verbatim-call-warning'
 import { inferType, buildInferenceCtx, buildModuleConstTypes } from './infer-type'
-import { createRegistries, withRegistries } from './active-registries'
+import { createRegistries, withRegistries, type CompilerRegistries } from './active-registries'
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { moduleTag, withSynthStructSuffix } from './expr-utils'
+import { parseSync } from 'oxc-parser'
 import { parsePyreon } from './parse'
+import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
 import {
   renameSwiftReservedNames,
   sourceSpelling,
@@ -110,6 +112,54 @@ function swiftNames(source: string, target: string, filename: string | undefined
   const reserved = enabled ? renameSwiftReservedNames(source, filename) : undefined
 
   return { enabled, source: reserved?.code ?? source, reserved }
+}
+
+/** How a compile reads its siblings: the build's index (or its own), through the target's name rename. */
+function siblingResolution(
+  read: { target: string; runtimeSource: boolean | undefined; moduleIndex: ModuleIndex | undefined },
+  registries: CompilerRegistries,
+): ImportResolution {
+  const { target, runtimeSource } = read
+
+  return {
+    index: read.moduleIndex ?? createModuleIndex(),
+    view: {
+      key: `${target}${runtimeSource === true ? ':runtime' : ''}`,
+      rewrite: (source, path) => swiftNames(source, target, path, runtimeSource).source,
+    },
+    parse: (source, path) => parsePyreon(source, path),
+    isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
+  }
+}
+
+/**
+ * Parse `source` with what its relative imports bind in its compiled siblings (module-index.ts): resolved BEFORE the
+ * parse, which must not mistake a sibling's store for an unknown import, then recorded on the module for the emitters.
+ */
+function parseWithSiblings(source: string, filename: string | undefined, resolution: ImportResolution): CompilerModule {
+  const imported = importedDeclarations(source, filename, resolution)
+  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename))
+  module.moduleItems.push(...imported.moduleItems)
+  module.warnings.push(...imported.warnings)
+  // A sibling's type this file already has (copied in with an imported type) is not added twice.
+  const ownTypes = new Set([...module.structs.map((st) => st.name), ...module.enums.map((e) => e.name)])
+  module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
+  module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
+  module.crossFile = {
+    exported: [...exportedNamesOf(source, filename)],
+    components: imported.components,
+    moduleDecls: imported.moduleDecls,
+    helperFns: imported.helperFns,
+  }
+
+  return module
+}
+
+/** The value names `source` exports (none for an in-memory snippet that does not parse as a module). */
+function exportedNamesOf(source: string, filename: string | undefined): Set<string> {
+  if (!/\bexport\b/.test(source)) return new Set()
+  const parsed = parseSync(filename ?? 'input.tsx', source, { sourceType: 'module', lang: 'tsx' })
+  return parsed.errors.length > 0 ? new Set() : exportedValueNames(parsed.program)
 }
 
 /** The type names a module declares. */
@@ -303,7 +353,7 @@ export function createCompiler<Target extends string = never>(
 
   function run(original: string, options: CompilerOptions<TargetLanguage | Target>): TransformResult {
     // Capture declared values once, including class/prototype getters.
-    const { target, filename, fonts, runtimeSource } = options
+    const { target, filename, fonts, runtimeSource, moduleIndex } = options
     const resolvedOptions = Object.freeze({
       target,
       ...(filename !== undefined ? { filename } : {}),
@@ -316,7 +366,7 @@ export function createCompiler<Target extends string = never>(
       )
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource)
-    let module = parsePyreon(swift.source, resolvedOptions.filename)
+    let module = parseWithSiblings(swift.source, resolvedOptions.filename, siblingResolution({ target, runtimeSource, moduleIndex }, registries))
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({

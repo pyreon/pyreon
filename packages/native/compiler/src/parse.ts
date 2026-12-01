@@ -68,6 +68,7 @@ import {
   type InferenceCtx,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
+import { importedItems } from './module-index'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks } from './inline-hooks'
 import { normalizeComponentForms } from './component-forms'
@@ -4416,6 +4417,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
     report: (message) => {
       ctx.warnings.push(message)
     },
+    importedItems: importedItems(),
   }
   for (const { owner, scan: run } of scanners) {
     try {

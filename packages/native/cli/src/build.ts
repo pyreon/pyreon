@@ -19,7 +19,8 @@
 import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { NativeCompiler, TargetLanguage } from '@pyreon/native-compiler'
-import { transform } from '@pyreon/native-compiler'
+import { createModuleIndex, transform } from '@pyreon/native-compiler'
+import { duplicateBindingWarnings } from './duplicate-bindings'
 
 export interface BuildOptions {
   /** Configured compiler shared with check/editor diagnostics. */
@@ -645,6 +646,9 @@ export function build(options: BuildOptions): BuildResult {
   const outputs: BuildResult['outputs'] = []
   const skippedWebEntries: string[] = []
 
+  // ONE module index for the whole build: what each file's imports bind in its siblings, each sibling read once.
+  const moduleIndex = createModuleIndex()
+  const compiler = options.compiler ?? { transform }
   for (const input of inputs) {
     const code = readFileSync(input, 'utf8')
     // Web entry points (mount/hydrateRoot against the DOM) have no native
@@ -654,11 +658,12 @@ export function build(options: BuildOptions): BuildResult {
       skippedWebEntries.push(input)
       continue
     }
-    const result = (options.compiler ?? { transform }).transform(code, {
+    const result = compiler.transform(code, {
       target: options.target,
       // The real path, so a parse error names the file the user has open
       // rather than the compiler's in-memory default.
       filename: input,
+      moduleIndex,
       ...(options.fonts ? { fonts: options.fonts } : {}),
     })
     for (const w of result.warnings) warnings.push({ file: input, warning: w })
@@ -691,6 +696,9 @@ export function build(options: BuildOptions): BuildResult {
     writeFileSync(outPath, finalCode, 'utf8')
     outputs.push({ source: input, output: outPath, code: finalCode })
   }
+
+  // Each file compiled alone; a module-visible name two outputs declare is only visible across them (#4968).
+  warnings.push(...duplicateBindingWarnings(options.target, outputs.map((o) => ({ file: o.source, code: o.code }))))
 
   return { filesCompiled: outputs.length, warnings, outputs, skippedWebEntries }
 }

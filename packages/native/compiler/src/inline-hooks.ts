@@ -43,6 +43,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
+import { importedItemNames } from './module-index'
 import { isRelative, resolveModule } from './module-resolve'
 
 // oxc's ESTree output, read structurally.
@@ -501,6 +502,9 @@ function collectImportedHooks(
       continue
     }
     for (const sp of named) {
+      // A store (or other shared module item) the sibling declares is not a hook to inline: it lowers here through
+      // its owner's own reads, exactly as in the declaring file (module-index.ts).
+      if (importedItemNames().has(sp.local.name)) continue
       const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
       // Follows the module's own export, an aliased export, a named re-export and `export *` — a barrel `index.ts`.
       const found = findExportedHook(mod.path, mod.source, exportName, readModule, new Set())

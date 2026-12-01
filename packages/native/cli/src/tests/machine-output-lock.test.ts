@@ -18,7 +18,8 @@ import { diagnosticsForDocument, findingsToDiagnostics } from '../lsp'
 
 const CLEAN = 'export function C() { return <Text>hello</Text> }'
 const WARNS =
-  'function first<T>(xs: T[]): T { return xs[0] }\nexport function C() { return <Text>hi</Text> }'
+  // Its own component name: two files declaring `C` is a native redeclaration `check` names (duplicate-bindings.ts).
+  'function first<T>(xs: T[]): T { return xs[0] }\nexport function W() { return <Text>hi</Text> }'
 const BROKEN = 'export function C() { return <Text>oops< }'
 const WEB_ENTRY = "import { mount } from '@pyreon/runtime-dom'\nmount(null, document.body)"
 

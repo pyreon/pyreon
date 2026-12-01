@@ -507,6 +507,7 @@ export function assertPluginExtensions(name: string, plugin: object): void {
         receivers?: unknown
         typing?: unknown
         element?: unknown
+        shared?: unknown
       } | null
       if (
         !entry ||
@@ -540,6 +541,9 @@ export function assertPluginExtensions(name: string, plugin: object): void {
         throw new Error(
           `[Pyreon] Plugin "${name}" ${field}.${type} legacyList must be "models", "stores", "fieldMetas", "zodSchemas", "features", "styledComponents", "rocketstyleComponents" or "attrsComponents".`,
         )
+      }
+      if (field === 'items' && entry.shared !== undefined && typeof entry.shared !== 'boolean') {
+        throw new Error(`[Pyreon] Plugin "${name}" items.${type}.shared must be a boolean.`)
       }
       if (field === 'items' && entry.element !== undefined && typeof entry.element !== 'function') {
         throw new Error(

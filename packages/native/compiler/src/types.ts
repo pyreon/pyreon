@@ -8,6 +8,8 @@
 // IR shape is intentionally minimal for Phase 0 — only what the seven
 // starter fixtures need. Grows as more constructs land.
 
+import type { ModuleIndex } from './module-index'
+
 export type TargetLanguage = 'swift' | 'kotlin'
 
 export interface EmitOptions {
@@ -44,6 +46,12 @@ export interface EmitOptions {
    * never set it.
    */
   runtimeSource?: boolean | undefined
+  /**
+   * The app's module index (`module-index.ts`): what this file's relative imports bind in the sibling files the same
+   * build compiles. A build passes ONE index to every file, so each sibling is read and parsed once; without one, the
+   * transform makes its own for the call. Only a file compiled from a real `filename` consults it.
+   */
+  moduleIndex?: ModuleIndex | undefined
 }
 
 export interface ComponentIR {
@@ -120,6 +128,12 @@ export interface ExtModuleItem {
   /** The binding the item declares. */
   name: string
   payload: { [key: string]: ExtValue }
+  /**
+   * Declared by ANOTHER file of the app (a store imported from a sibling, `module-index.ts`): the item types and
+   * lowers this file's reads exactly as a same-file one, and is not declared again here — the sibling's output
+   * declares it, in the same Swift module / Kotlin package.
+   */
+  external?: true | undefined
 }
 
 export type DeclIR =
@@ -904,6 +918,8 @@ export interface EnumIR {
   name: string
   /** Allowed values from the union branches (`'all'` → `'all'`). */
   cases: string[]
+  /** Declared by another compiled file of the app (a type imported from a sibling `.tsx`): used, never DECLARED here. */
+  external?: boolean
 }
 
 /**
@@ -986,6 +1002,18 @@ export interface ModuleDeclIR {
   reactive?: { kind: 'signal' | 'computed' } | undefined
 }
 
+/** See `ParseResult.crossFile`. */
+export interface CrossFileFacts {
+  /** Value names this file exports, by their declared name. */
+  exported: string[]
+  /** Components a sibling declares that this file renders. */
+  components: ComponentIR[]
+  /** Plain module bindings a sibling exports that this file reads. */
+  moduleDecls: ModuleDeclIR[]
+  /** Helper functions a sibling exports that this file calls. */
+  helperFns: Extract<DeclIR, { kind: 'function' }>[]
+}
+
 export interface ParseResult {
   /** Decoded static import specifiers, collected from the parser's AST. */
   imports: string[]
@@ -1029,6 +1057,13 @@ export interface ParseResult {
    * (see `verbatimPyreonTypeWarnings`); a type the plugin runtimes provide never reaches that check.
    */
   typeImports?: Map<string, { source: string; imported: string }>
+  /**
+   * What this file shares with the other files of the app (`module-index.ts`), filled in by the compiler after
+   * parsing: the value names it EXPORTS (declared module-visible natively, so an importing file can reach them), and
+   * the declarations its imports bind in compiled siblings (typed here exactly like same-file ones, never declared
+   * here). A store or other shared module item a sibling declares arrives in `moduleItems`, marked `external`.
+   */
+  crossFile?: CrossFileFacts | undefined
   /** Diagnostic messages produced during IR construction. */
   warnings: string[]
 }
