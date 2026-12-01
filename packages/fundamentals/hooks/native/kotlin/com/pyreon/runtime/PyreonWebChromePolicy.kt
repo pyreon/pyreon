@@ -304,7 +304,9 @@ internal fun pyreonWebViewReloadStillDue(history: PyreonRendererLossHistory, gen
  * TLS), `"http"` (the server answered with a status of 400 or more; [code] is
  * the status) or `"crash"` (the renderer kept dying and the host stopped
  * reloading). [code] is otherwise the platform's own (`WebViewClient.ERROR_*`
- * here, an `NSURLError` code on iOS).
+ * here, an `NSURLError` code on iOS). `"download"`: a download the host allowed
+ * could not be saved ([description] says why, [url] is the download's URL,
+ * [code] is 0); the page itself stays as it was.
  */
 data class PyreonWebViewError(val kind: String, val code: Int, val description: String, val url: String)
 
@@ -314,6 +316,14 @@ typealias WebViewError = PyreonWebViewError
 internal const val PYREON_WEBVIEW_ERROR_LOAD = "load"
 internal const val PYREON_WEBVIEW_ERROR_HTTP = "http"
 internal const val PYREON_WEBVIEW_ERROR_CRASH = "crash"
+internal const val PYREON_WEBVIEW_ERROR_DOWNLOAD = "download"
+
+/**
+ * The `description` of a `"download"` error (and its log line): which file and
+ * why it was not saved. Same text as the Swift `pyreonWebViewDownloadFailure`.
+ */
+fun pyreonWebViewDownloadFailure(filename: String, reason: String): String =
+    "the download \"$filename\" was not saved: ${reason.trimEnd('.', ' ')}."
 
 /**
  * Whether a resource error is the app's business: the MAIN frame only (a failed
@@ -453,8 +463,10 @@ data class PyreonWebViewDownload(
 enum class PyreonDownloadRoute {
     /** `http(s)`: the system `DownloadManager` fetches it. */
     SYSTEM,
-    /** `blob:` / `data:`: only the page can read it, so the page streams it over in chunks. */
+    /** `blob:`: only the page can read it, so the page streams it over in chunks. */
     PAGE,
+    /** `data:`: the bytes are in the URL itself, decoded by the host ([pyreonDecodeDataUrl]). */
+    INLINE,
     /** Anything else (`file:`, `javascript:`, a custom scheme): not downloaded. */
     UNSUPPORTED,
 }
@@ -462,9 +474,72 @@ enum class PyreonDownloadRoute {
 fun pyreonWebViewDownloadRoute(url: String?): PyreonDownloadRoute =
     when (url?.substringBefore(':', "")?.lowercase()) {
         "http", "https" -> PyreonDownloadRoute.SYSTEM
-        "blob", "data" -> PyreonDownloadRoute.PAGE
+        "blob" -> PyreonDownloadRoute.PAGE
+        "data" -> PyreonDownloadRoute.INLINE
         else -> PyreonDownloadRoute.UNSUPPORTED
     }
+
+/** A decoded `data:` URL: its bytes and MIME type, or why it cannot be saved. */
+class PyreonDataUrl(
+    /** The declared type without parameters, lower case (`text/plain` when none is declared). */
+    val mimeType: String,
+    val bytes: ByteArray?,
+    /** Set when [bytes] is null. */
+    val failure: String?,
+)
+
+/**
+ * Decode a `data:` URL the way the Fetch standard's data: URL processor does
+ * (`data:[<type>][;base64],<data>`; the data is percent-decoded, then base64
+ * decoded with ASCII whitespace ignored when `;base64` is declared). Done by the
+ * host, not by the page: a page `fetch` of a `data:` URL is subject to the
+ * page's Content-Security-Policy (`connect-src`), the URL is not. More than
+ * [maxBytes] decoded bytes is a failure.
+ */
+fun pyreonDecodeDataUrl(url: String, maxBytes: Long = PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES): PyreonDataUrl {
+    if (!url.regionMatches(0, "data:", 0, 5, ignoreCase = true)) return PyreonDataUrl("", null, "not a data: URL")
+    val comma = url.indexOf(',', 5)
+    if (comma < 0) return PyreonDataUrl("", null, "a data: URL without a comma")
+    var meta = url.substring(5, comma).trim()
+    val body = url.substring(comma + 1)
+    val base64 = Regex("""(?i);\s*base64\s*$""").find(meta)
+    if (base64 != null) meta = meta.substring(0, base64.range.first)
+    val type = meta.substringBefore(';').trim().lowercase().ifEmpty { "text/plain" }
+    // The URL is already in memory, and decoding never makes it longer.
+    val raw = pyreonPercentDecodeBytes(body)
+    val bytes = if (base64 == null) {
+        raw
+    } else {
+        val text = String(raw, Charsets.ISO_8859_1).filter { it != ' ' && it != '\t' && it != '\n' && it != '\u000C' && it != '\r' }
+        try {
+            java.util.Base64.getDecoder().decode(text)
+        } catch (e: IllegalArgumentException) {
+            return PyreonDataUrl(type, null, "the data: URL is not valid base64")
+        }
+    }
+    if (bytes.size > maxBytes) return PyreonDataUrl(type, null, "larger than $maxBytes bytes")
+    return PyreonDataUrl(type, bytes, null)
+}
+
+/** `%XX` decoding to bytes; a `%` not followed by two hex digits stays as it is (Fetch's percent-decode). */
+private fun pyreonPercentDecodeBytes(s: String): ByteArray {
+    val out = java.io.ByteArrayOutputStream(s.length)
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        if (c == '%' && i + 2 < s.length && pyreonIsHex(s[i + 1]) && pyreonIsHex(s[i + 2])) {
+            out.write(s.substring(i + 1, i + 3).toInt(16))
+            i += 3
+        } else {
+            val n = Character.charCount(s.codePointAt(i))
+            out.write(s.substring(i, i + n).toByteArray(Charsets.UTF_8))
+            i += n
+        }
+    }
+    return out.toByteArray()
+}
+
+private fun pyreonIsHex(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 
 /**
  * The largest `blob:` / `data:` download the page streams over. It crosses in
@@ -720,51 +795,103 @@ fun pyreonJsString(s: String): String {
     return sb.append('"').toString()
 }
 
-/**
- * The main-frame download shim, evaluated with the bridge shim (closing over
- * the same per-view token). For every link the USER activates — a trusted
- * click on it, or `a.click()` while the page has transient user activation
- * (`navigator.userActivation.isActive`; covers a link the page never attached)
- * — it reports `downloadIntent(token, href, downloadName)`. For a `blob:` link
- * with a `download` attribute it also starts reading the blob AT ONCE, in the
- * same task as the click: the common export snippet revokes the URL right after
- * `a.click()`, long before the host's listener runs. The read is kept (at most
- * 4, for 60 s) for [pyreonWebViewDownloadFetchScript].
- */
-fun pyreonWebViewDownloadShim(token: String): String =
-    "(function(){if(window.__pyreonDownloadShim)return;" +
-        "Object.defineProperty(window,'__pyreonDownloadShim',{value:1});" +
-        "var n=window.__pyreonNative,t=${pyreonJsString(token)},B=new Map();" +
-        "Object.defineProperty(window,'__pyreonDownloadBlobs',{value:B});" +
-        "function act(e){var u=navigator.userActivation;return !!((e&&e.isTrusted)||(u&&u.isActive));}" +
-        "function r(a,e){try{if(!a||!a.href||!act(e))return;var h=String(a.href)," +
-        "d=a.hasAttribute('download')?a.getAttribute('download'):null;" +
-        "if(d!==null&&h.slice(0,5)==='blob:'&&!B.has(h)){var p=fetch(h).then(function(x){return x.blob();});" +
-        "p.catch(function(){});B.set(h,p);setTimeout(function(){B.delete(h);},60000);" +
-        "if(B.size>4)B.delete(B.keys().next().value);}" +
-        "n.downloadIntent(t,h,d);}catch(x){}}" +
-        "document.addEventListener('click',function(e){var a=e.target;while(a&&a.nodeName!=='A')a=a.parentNode;if(a)r(a,e);},true);" +
-        "var c=HTMLAnchorElement.prototype.click;" +
-        "HTMLAnchorElement.prototype.click=function(){r(this,null);return c.apply(this,arguments);};})();"
+
+// ---- The page side of a `blob:` download (#4828, #4945) ------------------------
+//
+// A `blob:` URL can only be read inside the page that minted it. Reading it with
+// `fetch(blobUrl)` is a network request as far as the page's
+// Content-Security-Policy is concerned: `connect-src 'self'` (a common policy)
+// does not match the `blob:` scheme, so the read fails with "Failed to fetch"
+// and the download was dropped (#4945). The shim therefore keeps the Blob
+// itself: it wraps `URL.createObjectURL` and remembers the Blob behind each URL
+// this document mints until the page revokes it (the platform keeps it exactly
+// that long too, so nothing lives longer than it would without the host). A
+// Blob is read with `Blob.slice` + `FileReader`, which no CSP directive governs.
+// `fetch` remains only for a blob URL the shim did not see minted (one made
+// before the shim was evaluated, or in another frame or a worker); when that is
+// refused the reason says it was the page's CSP (a `securitypolicyviolation` for
+// `blob`), and the host reports the failure to `onError` (kind "download").
+//
+// The scripts themselves are evaluated by the host (`evaluateJavascript`), which
+// no CSP `script-src` (inline or eval) or Trusted Types policy applies to, and
+// they use none of the sinks those govern.
+//
+// Both scripts are function expressions: the host appends the call with every
+// value it interpolates as a JS string literal. Kept as raw strings with no `$`
+// so `hooks/src/__tests__/webview-download-shim.browser.test.ts` can lift them out
+// of this file and run them in real Chromium under `connect-src 'self'`.
 
 /**
- * Script that streams a `blob:` / `data:` download from the page: the read the
- * shim started at click time (or a new one), then
- * `downloadChunk(token, id, base64)` per [PYREON_WEBVIEW_PAGE_DOWNLOAD_CHUNK_BYTES]
- * (false stops it) and `downloadDone(token, id, type, error)`. A read that
- * fails — a blob revoked before even the shim saw it, a larger file than
- * [PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES] — ends with an error, and the
- * download is not reported.
+ * The main-frame download shim, evaluated with the bridge shim, as
+ * `(n = window.__pyreonNative, t = the per-view token)`:
+ *
+ * - wraps `URL.createObjectURL` / `URL.revokeObjectURL` to keep the Blob behind
+ *   each live `blob:` URL of this document;
+ * - for every link the USER activates — a trusted click on it, or `a.click()`
+ *   while the page has transient user activation (`navigator.userActivation`;
+ *   covers a link the page never attached) — reports
+ *   `downloadIntent(token, href, downloadName)`;
+ * - for a `blob:` link, keeps its Blob AT ONCE, in the same task as the click
+ *   (the common export snippet revokes the URL right after `a.click()`), at
+ *   most 4 for 60 s, for [pyreonWebViewDownloadFetchScript]. A blob it did not
+ *   see minted is read with `fetch` then, for a link with a `download`
+ *   attribute only;
+ * - exposes the reader as `window.__pyreonDownloadRead(url)` (a promise of the
+ *   Blob, or a rejection whose message says why).
  */
+internal const val PYREON_WEBVIEW_DOWNLOAD_SHIM_JS = """(function(n,t){
+if(window.__pyreonDownloadShim)return;
+Object.defineProperty(window,'__pyreonDownloadShim',{value:1});
+var R=new Map(),B=new Map(),V=-1,U=window.URL,co=U.createObjectURL,rv=U.revokeObjectURL;
+U.createObjectURL=function(o){var u=co.apply(U,arguments);try{if(o instanceof Blob)R.set(String(u),o);}catch(x){}return u;};
+U.revokeObjectURL=function(u){try{R.delete(String(u));}catch(x){}return rv.apply(U,arguments);};
+document.addEventListener('securitypolicyviolation',function(e){var b=String(e.blockedURI||'');if(b==='blob'||b.slice(0,5)==='blob:')V=Date.now();},true);
+function read(h){
+var b=R.get(h);if(b)return Promise.resolve(b);
+if(String(h).slice(0,5)!=='blob:')return Promise.reject(new Error('not a blob: URL'));
+var s=Date.now();
+return fetch(h).then(function(x){return x.blob();},function(e){return new Promise(function(_,j){setTimeout(function(){
+j(new Error(V>=s?"blocked by the page's Content-Security-Policy: its connect-src does not allow blob:, and the Blob was not created with URL.createObjectURL in this page after the host started it (create it later, for example in the click handler, or allow blob: in connect-src)":'the blob: URL could not be read ('+String(e&&e.message||e)+'); it was revoked, or created where the host could not see it'));
+},0);});});}
+Object.defineProperty(window,'__pyreonDownloadBlobs',{value:B});
+Object.defineProperty(window,'__pyreonDownloadRead',{value:read});
+function act(e){var u=navigator.userActivation;return !!((e&&e.isTrusted)||(u&&u.isActive));}
+function r(a,e){try{if(!a||!a.href||!act(e))return;var h=String(a.href),d=a.hasAttribute('download')?a.getAttribute('download'):null;
+if(h.slice(0,5)==='blob:'&&!B.has(h)&&(R.has(h)||d!==null)){var p=read(h);p.catch(function(){});B.set(h,p);setTimeout(function(){if(B.get(h)===p)B.delete(h);},60000);if(B.size>4)B.delete(B.keys().next().value);}
+n.downloadIntent(t,h,d);}catch(x){}}
+document.addEventListener('click',function(e){var a=e.target;while(a&&a.nodeName!=='A')a=a.parentNode;if(a)r(a,e);},true);
+var c=HTMLAnchorElement.prototype.click;
+HTMLAnchorElement.prototype.click=function(){r(this,null);return c.apply(this,arguments);};
+})"""
+
+/** The main-frame download shim for the view whose bridge token is [token] (see [PYREON_WEBVIEW_DOWNLOAD_SHIM_JS]). */
+fun pyreonWebViewDownloadShim(token: String): String =
+    PYREON_WEBVIEW_DOWNLOAD_SHIM_JS + "(window.__pyreonNative," + pyreonJsString(token) + ");"
+
+/**
+ * Streams one `blob:` download from the page, as
+ * `(n, t = token, i = download id, u = URL, C = chunk bytes, M = max bytes)`:
+ * the Blob the shim kept at click time (or `__pyreonDownloadRead`, or a plain
+ * `fetch` when the shim is missing), then `downloadChunk(token, id, base64)` per
+ * [PYREON_WEBVIEW_PAGE_DOWNLOAD_CHUNK_BYTES] (false stops it) and
+ * `downloadDone(token, id, type, error)`. A read that fails — a blob the host
+ * cannot read (see the section comment), one larger than
+ * [PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES] — ends with an error, which the host
+ * reports to `onError` (kind "download").
+ */
+internal const val PYREON_WEBVIEW_DOWNLOAD_FETCH_JS = """(function(n,t,i,u,C,M){
+function f(e){n.downloadDone(t,i,'',String(e&&e.message||e));}
+try{var B=window.__pyreonDownloadBlobs,p=B&&B.get(u),rd=window.__pyreonDownloadRead;if(p)B.delete(u);
+(p||(rd?rd(u):fetch(u).then(function(r){return r.blob();}))).then(function(b){
+if(b.size>M){f('larger than '+M+' bytes');return;}var o=0;
+function next(){if(o>=b.size){n.downloadDone(t,i,b.type||'',null);return;}
+var fr=new FileReader();fr.onload=function(){var s=String(fr.result);
+if(!n.downloadChunk(t,i,s.slice(s.indexOf(',')+1))){f('the host stopped the transfer');return;}o+=C;next();};
+fr.onerror=function(){f('the Blob could not be read');};fr.readAsDataURL(b.slice(o,o+C));}
+next();}).catch(f);}catch(e){f(e);}
+})"""
+
+/** The script that streams the download [id] of [url] (see [PYREON_WEBVIEW_DOWNLOAD_FETCH_JS]). */
 fun pyreonWebViewDownloadFetchScript(url: String, token: String, id: String): String =
-    "(function(){var n=window.__pyreonNative,t=${pyreonJsString(token)},i=${pyreonJsString(id)}," +
-        "u=${pyreonJsString(url)},C=$PYREON_WEBVIEW_PAGE_DOWNLOAD_CHUNK_BYTES,M=$PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES;" +
-        "function f(e){n.downloadDone(t,i,'',String(e&&e.message||e));}" +
-        "try{var B=window.__pyreonDownloadBlobs,p=B&&B.get(u);if(p)B.delete(u);" +
-        "(p||fetch(u).then(function(r){return r.blob();})).then(function(b){" +
-        "if(b.size>M){f('larger than '+M+' bytes');return;}var o=0;" +
-        "function next(){if(o>=b.size){n.downloadDone(t,i,b.type||'',null);return;}" +
-        "var rd=new FileReader();rd.onload=function(){var s=String(rd.result);" +
-        "if(!n.downloadChunk(t,i,s.slice(s.indexOf(',')+1))){f('the host stopped the transfer');return;}o+=C;next();};" +
-        "rd.onerror=function(){f('unreadable');};rd.readAsDataURL(b.slice(o,o+C));}" +
-        "next();}).catch(f);}catch(e){f(e);}})();"
+    PYREON_WEBVIEW_DOWNLOAD_FETCH_JS + "(window.__pyreonNative," + pyreonJsString(token) + "," + pyreonJsString(id) + "," +
+        pyreonJsString(url) + "," + PYREON_WEBVIEW_PAGE_DOWNLOAD_CHUNK_BYTES + "," + PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES + ");"

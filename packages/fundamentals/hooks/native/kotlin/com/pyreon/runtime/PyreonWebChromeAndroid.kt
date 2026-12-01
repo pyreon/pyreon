@@ -110,7 +110,7 @@ internal class PyreonWebChrome(private val context: Context) {
     var saveLauncher: ActivityResultLauncher<Intent>? = null
 
     /** The download the "save as" picker is open for: its cache file and what to run when it is settled. */
-    private var pendingSave: Triple<PyreonWebViewDownload, File, () -> Unit>? = null
+    private var pendingSave: Triple<PyreonWebViewDownload, File, (String?) -> Unit>? = null
 
     private val files = PyreonOnceSlot<Array<Uri>>()
     /** The camera's output, while a capture is in flight (deleted if cancelled). */
@@ -475,13 +475,13 @@ internal class PyreonWebChrome(private val context: Context) {
 
     /**
      * An http(s) download: the system DownloadManager fetches it, with a
-     * notification. [done] runs on the main thread with whether it was queued.
+     * notification. [done] runs on the main thread with null once it is
+     * queued, or why it could not be (the caller reports that).
      */
-    fun systemDownload(download: PyreonWebViewDownload, userAgent: String?, allowedOrigin: String?, done: (Boolean) -> Unit) {
+    fun systemDownload(download: PyreonWebViewDownload, userAgent: String?, allowedOrigin: String?, done: (String?) -> Unit) {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
         if (manager == null) {
-            Log.w(TAG, "[Pyreon] <WebView>: no DownloadManager on this device; \"${download.filename}\" was not downloaded.")
-            done(false)
+            done("this device has no DownloadManager")
             return
         }
         val mime = download.mimeType.ifEmpty {
@@ -509,39 +509,37 @@ internal class PyreonWebChrome(private val context: Context) {
                     setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, download.filename)
                 }
             }
-            val queued = try {
+            val failure: String? = try {
                 manager.enqueue(request(publicDir))
-                true
+                null
             } catch (e: RuntimeException) {
                 // SecurityException / IllegalStateException: the public folder was refused.
                 if (publicDir) {
                     try {
                         manager.enqueue(request(false))
-                        true
+                        null
                     } catch (e2: RuntimeException) {
-                        Log.w(TAG, "[Pyreon] <WebView>: \"${download.filename}\" could not be downloaded: ${e2.message}")
-                        false
+                        "DownloadManager refused it: ${e2.message}"
                     }
                 } else {
-                    Log.w(TAG, "[Pyreon] <WebView>: \"${download.filename}\" could not be downloaded: ${e.message}")
-                    false
+                    "DownloadManager refused it: ${e.message}"
                 }
             }
-            pyreonWebViewMainHandler.post { done(queued) }
+            pyreonWebViewMainHandler.post { done(failure) }
         }.start()
     }
 
     /**
      * A page download's cache [file]: the user picks where it goes
-     * (`ACTION_CREATE_DOCUMENT`). [done] runs once it is settled — saved,
-     * cancelled or failed — and the cache file is deleted then.
+     * (`ACTION_CREATE_DOCUMENT`). [done] runs once it is settled, with null
+     * when it was saved or the user cancelled the picker, or why it could not
+     * be saved; the cache file is deleted then.
      */
-    fun saveDownloadFile(download: PyreonWebViewDownload, file: File, done: () -> Unit) {
+    fun saveDownloadFile(download: PyreonWebViewDownload, file: File, done: (String?) -> Unit) {
         val launcher = saveLauncher
         if (launcher == null) {
-            Log.w(TAG, "[Pyreon] <WebView>: saving \"${download.filename}\" needs a ComponentActivity host; the download was dropped.")
             file.delete()
-            done()
+            done("saving it needs a ComponentActivity host for the \"save as\" picker")
             return
         }
         // The download rule allows one at a time, so this is defensive.
@@ -555,42 +553,44 @@ internal class PyreonWebChrome(private val context: Context) {
         try {
             launcher.launch(intent)
         } catch (e: ActivityNotFoundException) {
-            Log.w(TAG, "[Pyreon] <WebView>: no app can save \"${download.filename}\" (no document provider).")
-            settleSave()
+            settleSave("no app can save it (no document provider)")
         }
     }
 
-    /** Drop the pending save, if any: delete its cache file and run its `done`. */
-    private fun settleSave() {
+    /** Drop the pending save, if any: delete its cache file and run its `done` with [failure]. */
+    private fun settleSave(failure: String? = null) {
         val (_, file, done) = pendingSave ?: return
         pendingSave = null
         file.delete()
-        done()
+        done(failure)
     }
 
     fun onSaveResult(resultCode: Int, data: Intent?) {
-        val (download, file, done) = pendingSave ?: return
+        val (_, file, done) = pendingSave ?: return
         pendingSave = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
+            // The user cancelled the picker: their choice, not a failure.
             file.delete()
-            done()
+            done(null)
             return
         }
         // Copied off the main thread: it can be hundreds of megabytes.
         Thread {
+            var failure: String? = null
             try {
                 val out = context.contentResolver.openOutputStream(uri, "w")
                 if (out == null) {
-                    Log.w(TAG, "[Pyreon] <WebView>: the chosen location for \"${download.filename}\" cannot be written.")
+                    failure = "the chosen location cannot be written"
                 } else {
                     out.use { o -> file.inputStream().use { it.copyTo(o) } }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "[Pyreon] <WebView>: saving \"${download.filename}\" failed: ${e.message}")
+                failure = "writing to the chosen location failed: ${e.message}"
             } finally {
                 file.delete()
-                pyreonWebViewMainHandler.post { done() }
+                val settled = failure
+                pyreonWebViewMainHandler.post { done(settled) }
             }
         }.start()
     }

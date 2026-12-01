@@ -14,12 +14,18 @@
  * - `'crash'`: the web content process kept dying and the native host stopped
  *   reloading the page (it reloads by itself after the first losses); `code` is
  *   0. A new `reloadKey` tries again.
+ * - `'download'`: a download the host allowed (see `WebViewProps.onDownload`)
+ *   could not be saved: the page's blob could not be read, it was larger than
+ *   the cap, the system refused it, the chosen location could not be written.
+ *   `code` is 0, `url` is the download's URL, and the page itself is fine (do
+ *   not show a "can't be reached" screen for it). The user dismissing the save
+ *   sheet or picker is not an error.
  *
  * `description` is the platform's message (for logs, not for users), `url` the
  * address that failed.
  */
 export interface WebViewError {
-  kind: 'load' | 'http' | 'crash'
+  kind: 'load' | 'http' | 'crash' | 'download'
   code: number
   description: string
   url: string
@@ -152,7 +158,7 @@ export interface WebViewProps {
   /**
    * Called when the MAIN frame's load fails (see {@link WebViewError}), so the
    * app can put its own "can't be reached" screen over the view and retry with
-   * `reloadKey`. A failed image or XHR inside the page is the page's business
+   * `reloadKey`, and (kind `'download'`) when a download could not be saved. A failed image or XHR inside the page is the page's business
    * and is not reported, and neither is a cancelled navigation (a newer load,
    * or a link handed to the system browser). On Android the system error page
    * stays visible under the app's own screen; on iOS the view is blank.
@@ -200,13 +206,22 @@ export interface WebViewProps {
    *
    * With `saveDownloads={false}` it is called as the download starts and the
    * app handles it. Otherwise the host saves the file where the user can find
-   * it, and calls `onDownload` once the file is ready to hand over (a download
-   * that cannot be fetched or read is not reported):
+   * it, and calls `onDownload` once the file is ready to hand over. A download
+   * that cannot be fetched, read or saved is never silent: it reaches
+   * `onError` with kind `'download'` and a description that says why.
    *
    * | target  | `http(s)`                                   | `blob:` / `data:`                          |
    * | ------- | ------------------------------------------- | ------------------------------------------ |
    * | iOS     | fetched by WebKit, then the share sheet (Save to Files, AirDrop, …) | same                |
-   * | Android | `DownloadManager` → Downloads, with the system notification | streamed from the page, then the system "save as" picker |
+   * | Android | `DownloadManager` → Downloads, with the system notification | `blob:` streamed from the page, `data:` decoded by the host, then the system "save as" picker |
+   *
+   * A page Content-Security-Policy does not stop a `blob:` download: Android
+   * keeps the Blob the page passed to `URL.createObjectURL` and reads it with
+   * `FileReader`, which `connect-src` does not govern. The one exception is a
+   * blob URL minted before the host's script reached the page (during the
+   * page's first scripts) or in another frame or a worker: Android reads that
+   * one with `fetch`, so under `connect-src` without `blob:` it fails, and
+   * `onError` says the page's CSP blocked it.
    *
    * WEB: the browser handles downloads in the `<iframe>` itself (its own
    * download UI); `onDownload` and `saveDownloads` are native-only and are
