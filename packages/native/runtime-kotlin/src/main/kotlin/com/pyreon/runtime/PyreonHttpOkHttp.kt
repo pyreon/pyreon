@@ -18,8 +18,8 @@
 // source besides the websocket transport that imports okhttp3, so the
 // dependency stays attributable to exactly one file per capability, and the
 // per-service kotlinc verify compiles it against an okhttp3 stub set that
-// mirrors the real 4.x surface EXACTLY (a superset stub masks — the
-// 4x-documented stub-design rule).
+// mirrors the real surface of the OkHttp the apps pin (5.x) EXACTLY (a
+// superset stub masks — the 4x-documented stub-design rule).
 //
 // ## Threading
 //
@@ -130,10 +130,12 @@ public object PyreonHttpOkHttp : PyreonHttpExecutor {
             return PyreonHttpResponse(
                 status = response.code,
                 headers = headers,
-                // `body?.string()` consumes the stream exactly once — reading
+                // `body.string()` consumes the stream exactly once — reading
                 // it twice returns empty, which is why it is captured here
-                // rather than handed out lazily.
-                body = response.body?.string() ?: "",
+                // rather than handed out lazily. OkHttp 5 (the version apps
+                // pin) gives every response a non-null body, empty when the
+                // server sent none.
+                body = response.body.string(),
             )
         }
     }

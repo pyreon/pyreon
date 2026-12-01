@@ -64,10 +64,27 @@ const NO_LINK: LinkedSignal = Object.freeze({
   onAbort: NO_WATCH,
 })
 
-/** Compose a caller signal and a timeout into one signal. */
+/** What `AbortSignal.timeout()` aborts with. */
+function defaultTimeoutReason(): unknown {
+  return typeof DOMException === 'function'
+    ? new DOMException('The operation timed out.', 'TimeoutError')
+    : Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' })
+}
+
+/**
+ * Compose a caller signal and a timeout into one signal.
+ *
+ * A caller abort forwards the caller's reason unchanged. The timeout aborts
+ * with `timeoutReason()` (the client passes the request's own `TimeoutError`),
+ * so everything watching the signal — a middleware's `signal.reason`, `fetch`'s
+ * rejection, a body stream wired to it — sees a timeout AS a timeout, the way
+ * `AbortSignal.timeout()` aborts with a `TimeoutError`. Without a factory it
+ * aborts with a `DOMException` named `TimeoutError`, never with no reason.
+ */
 export function linkSignals(
   userSignal: AbortSignal | undefined,
   timeoutMs: number | false | undefined,
+  timeoutReason?: () => unknown,
 ): LinkedSignal {
   const hasTimeout = typeof timeoutMs === 'number' && timeoutMs > 0
   if (!userSignal && !hasTimeout) return NO_LINK
@@ -100,8 +117,9 @@ export function linkSignals(
 
   if (hasTimeout && !controller.signal.aborted) {
     timer = setTimeout(() => {
+      timer = undefined
       timedOut = true
-      controller.abort()
+      controller.abort(timeoutReason ? timeoutReason() : defaultTimeoutReason())
       fireHooks()
     }, timeoutMs)
   }

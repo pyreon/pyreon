@@ -81,9 +81,11 @@ export function useGetBook<TData = Awaited<ReturnType<typeof getBook>>>(
  * ```
  */
 
+declare const process: { env: { NODE_ENV?: string } }
 const lathe$QUERY_ONLY = ['enabled', 'staleTime', 'gcTime', 'select', 'refetchInterval', 'refetchOnWindowFocus', 'refetchOnMount', 'refetchOnReconnect', 'retry', 'retryDelay', 'placeholderData', 'initialData', 'queryKey', 'queryFn', 'key']
 const lathe$warned = new Set<string>()
 function lathe$queryOptionsInArgs(hook: string, args: object): void {
+  if (process.env.NODE_ENV === 'production') return
   if (lathe$warned.has(hook)) return
   const misplaced = lathe$QUERY_ONLY.filter((k) => k in args)
   if (misplaced.length === 0) return
@@ -100,7 +102,7 @@ export function useListBooks<TData = Awaited<ReturnType<typeof listBooks>>>(
 ) {
   return useQuery<Awaited<ReturnType<typeof listBooks>>, Error, TData>(() => {
     const a = args ? args() : {}
-    if (a !== undefined) lathe$queryOptionsInArgs('useListBooks', a)
+    if (process.env.NODE_ENV !== 'production' && a !== undefined) lathe$queryOptionsInArgs('useListBooks', a)
     const { key, ...extra } = options?.() ?? {}
     if (a === undefined) {
       return { queryKey: [...listBooks.key.prefix, { held: true }], queryFn: () => Promise.reject(new Error('[Pyreon] lathe: query is disabled — its arguments are not ready')), ...extra, enabled: false }

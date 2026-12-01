@@ -120,10 +120,11 @@ describe('parse.ts — arktypeSchema recognizer', () => {
     expect(r.code.match(/var \w+: /g)).toEqual(['var m: '])
   })
 
-  it('bails with a "no recognized fields" warning when EVERY field dropped', () => {
+  it('names every dropped field when EVERY field dropped, and lowers an empty struct (never the call verbatim)', () => {
     const r = swift(AK + `const a = arktypeSchema(type({ n: 'bigint' }))`)
-    expect(r.warnings.join('\n')).toContain('arktypeSchema declaration `a`: no recognized fields')
-    expect(schemaNames(r.code)).toEqual([])
+    expect(r.warnings.join('\n')).toContain('arktypeSchema declaration `a`: every field was dropped (`n`)')
+    expect(r.warnings.join('\n')).not.toMatch(/VERBATIM|not an inline literal/)
+    expect(schemaNames(r.code)).toEqual(['PyreonZodSchema_a'])
   })
 
   it('a non-identifier field name is camelCased in the declaration and keeps its JSON key via CodingKeys', () => {
@@ -191,10 +192,10 @@ describe('parse.ts — namespaced (zod/valibot) walker: declaration shape', () =
     )
   })
 
-  it('bails with "no recognized fields" on an empty shape', () => {
+  it('an empty shape is an empty struct, as `z.object({})` accepts any object on the web', () => {
     const r = swift(Z + `const a = zodSchema(z.object({}))`)
-    expect(r.warnings.join('\n')).toContain('zodSchema declaration `a`: no recognized fields')
-    expect(schemaNames(r.code)).toEqual([])
+    expect(r.warnings).toEqual([])
+    expect(schemaNames(r.code)).toEqual(['PyreonZodSchema_a'])
   })
 })
 
@@ -541,10 +542,11 @@ describe('parse.ts — z.discriminatedUnion()', () => {
     expect(r.code).toContain('case a(PyreonZodSchema_a_A)')
   })
 
-  it.fails('KNOWN BUG: an EMPTY discriminator literal emits a nameless enum case — reject an empty `capitalizeFirst` result in parseDiscriminatedUnion (parse.ts:4402)', () => {
+  it('an EMPTY discriminator literal is the case `variant`, never a nameless case', () => {
     const r = swift(DU(`'kind', [z.object({ kind: z.literal(''), x: z.string() })]`))
-    // Today: `case (PyreonZodSchema_a_)` — not a legal Swift enum case.
+    // Was `case (PyreonZodSchema_a_)` — not a legal Swift enum case.
     expect(r.code).not.toMatch(/case \(/)
+    expect(r.code).toContain('case variant(PyreonZodSchema_a_Variant)')
   })
 })
 

@@ -84,6 +84,10 @@ const SWIFT_KEYWORDS = new Set([
   // `unsafe` (Swift 6.2) is the same effect-keyword shape, and `willSet`/`didSet`
   // break a closure parameter inside a result-builder body (`ForEach { didSet in … }`).
   'precedencegroup', 'await', 'async', 'unsafe', 'willSet', 'didSet',
+  // Not keywords, but a TYPE MEMBER may not take them unescaped: "type member must not be named 'Type', since it would
+  // conflict with the 'foo.Type' expression" (and `Protocol` likewise). An OpenAPI property / schema key can be
+  // either. Backticked, they are legal in every position (member, local, label, type name), verified with swiftc 6.
+  'Type', 'Protocol',
 ])
 
 // Kotlin reserved (hard) keywords — same backtick-escape mechanism:
@@ -111,7 +115,25 @@ const KOTLIN_KEYWORDS = new Set([
  * never this.
  */
 export function localBase(name: string): string {
-  return PLAIN_IDENT.test(name) ? name : safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+  return PLAIN_IDENT.test(name) ? name : rewrittenIdent(name)
+}
+
+/**
+ * A name that is not an identifier, made into one: hyphens camelCased, every other non-identifier character `_`, and
+ * a leading digit prefixed with `_`. A JSON / OpenAPI key such as `2fa` is a legal object key but `var 2fa` is
+ * "'f' is not a valid digit in integer literal" in Swift and an illegal Kotlin local.
+ *
+ * A key with no identifier character at all (the empty key `''`, `é`, `-`) would come out empty or all underscores:
+ * `_` is "keyword '_' cannot be used as an identifier" in Swift and reserved in Kotlin (as is every all-underscore
+ * name), and an empty name is no name. Those get `_empty` appended (`''` → `_empty`, `é` → `__empty`), which keeps
+ * distinct all-underscore spellings distinct. The original key stays the JSON key (Swift `CodingKeys`, Kotlin
+ * `@SerialName`), as for every other rewritten name.
+ */
+function rewrittenIdent(name: string): string {
+  const ident = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+  if (/^_*$/.test(ident)) return `${ident}_empty`
+
+  return /^[0-9]/.test(ident) ? `_${ident}` : ident
 }
 
 /**
@@ -154,7 +176,7 @@ function swiftIdentIn(name: string, observable: ReadonlySet<string> | null): str
   // and stripped of the rest; Swift has no way to quote those. Every reader
   // of the same name (declaration, memberwise init label, member access)
   // goes through this one function, so they agree.
-  if (!PLAIN_IDENT.test(name)) name = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+  if (!PLAIN_IDENT.test(name)) name = rewrittenIdent(name)
   if (!SWIFT_KEYWORDS.has(name)) return name
   return observable?.has(name) === true ? name + '_' : '`' + name + '`'
 }
@@ -217,15 +239,60 @@ export function kotlinIdent(name: string): string {
  * quoted object keys both produce these). Kotlin backtick-quotes any such
  * name and the serialized name stays the ORIGINAL string, so a `top-left`
  * enum entry or a `my-key` field round-trips through kotlinx JSON with no
- * `@SerialName`. A name Kotlin cannot quote even in backticks falls back to
- * the camelCase `safeIdent` form (the JSON key then diverges — rare, and
- * a compile beats a silent nothing).
+ * `@SerialName`. A name Kotlin cannot quote even in backticks (or the
+ * empty name) falls back to the camelCase `safeIdent` form; a `@Serializable`
+ * struct then keeps the JSON key with `@SerialName` (`kotlinSerialName`).
  */
 export function kotlinMember(name: string): string {
   if (PLAIN_IDENT.test(name)) return KOTLIN_KEYWORDS.has(name) ? '`' + name + '`' : name
-  if (!KOTLIN_UNQUOTABLE.test(name)) return '`' + name + '`'
-  const fallback = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+  // An empty name is no name, even backticked (`` var ``: String `` is "Parameter name expected"): it rewrites.
+  if (name !== '' && !KOTLIN_UNQUOTABLE.test(name)) return '`' + name + '`'
+  const fallback = rewrittenIdent(name)
   return KOTLIN_KEYWORDS.has(fallback) ? '`' + fallback + '`' : fallback
+}
+
+/**
+ * The JSON key a Kotlin `@Serializable` property must declare with `@SerialName`, or `undefined` when its spelling
+ * (`kotlinMember`) already IS the key — a plain name, a keyword or a quotable name in backticks. Only a REWRITTEN
+ * name (the empty key, a name Kotlin cannot quote) needs it; without it kotlinx reads and writes the rewritten
+ * spelling instead of the key the web sends.
+ */
+export function kotlinSerialName(name: string): string | undefined {
+  const member = kotlinMember(name)
+
+  return (member.startsWith('`') ? member.slice(1, -1) : member) === name ? undefined : name
+}
+
+/**
+ * The groups of `names` that one target spells as ONE member (`spell` gives the target's member key): `'x-m'` and
+ * `xM` are both the Swift property `xM`; `a` and `A` are both the JVM getter `getA` in Kotlin. A struct declaring
+ * both does not compile ("invalid redeclaration" / "platform declaration clash"). Each group is in field order.
+ */
+export function memberCollisions(names: readonly string[], spell: (name: string) => string): string[][] {
+  const groups = new Map<string, string[]>()
+  for (const n of names) {
+    const key = spell(n)
+    const group = groups.get(key)
+    if (group) group.push(n)
+    else groups.set(key, [n])
+  }
+
+  return [...groups.values()].filter((g) => g.length > 1)
+}
+
+/** The bare Swift member a field name becomes (`swiftIdent` without its backticks). */
+export function swiftMemberKey(name: string): string {
+  const ident = swiftIdent(name)
+
+  return ident.startsWith('`') ? ident.slice(1, -1) : ident
+}
+
+/** The JVM getter a Kotlin property named `name` compiles to, the identity two properties must not share. */
+export function kotlinGetterKey(name: string): string {
+  const member = kotlinMember(name)
+  const bare = member.startsWith('`') ? member.slice(1, -1) : member
+
+  return `get${bare.charAt(0).toUpperCase()}${bare.slice(1)}`
 }
 
 /**
@@ -248,6 +315,9 @@ export function kotlinEnumEntry(value: string): string {
  */
 export function swiftEnumCase(value: string): string {
   let ident = safeIdent(value).replace(/[^A-Za-z0-9_]/g, '_')
-  if (ident === '' || /^[0-9]/.test(ident)) ident = `_${ident}`
+  // `case _` is no case: an empty / all-underscore member takes `rewrittenIdent`'s `_empty` spelling.
+  if (/^_*$/.test(ident)) ident = `${ident}_empty`
+  else if (/^[0-9]/.test(ident)) ident = `_${ident}`
+
   return swiftIdent(ident)
 }

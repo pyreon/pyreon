@@ -531,6 +531,12 @@ An iOS app compiles every dependency's `native/swift/*.swift` into the app targe
 
 ---
 
+### A host script that reads a page's `blob:` URL must not use `fetch`.
+
+A `blob:` download in an Android WebView can only be read inside the page, and `fetch(blobUrl)` is a network request to the page's Content-Security-Policy: a common `connect-src 'self'` does not match the `blob:` scheme, so the read fails with "Failed to fetch" (#4945). Keep the Blob instead: wrap `URL.createObjectURL` / `URL.revokeObjectURL` in the injected shim to map each live URL to its Blob (dropped on revoke, the platform's own lifetime) and read it with `Blob.slice` + `FileReader`, which no CSP directive governs; decode a `data:` URL in the host, not with a page `fetch`. Scripts the host evaluates (`evaluateJavascript`) are not subject to `script-src` or Trusted Types, but whatever they do inside the page is subject to the page's other directives. And a download the host allowed that then fails must reach the app (`onError` kind `download`), never only a log. Lock: `hooks/src/__tests__/webview-download-shim.browser.test.ts` (real Chromium, `connect-src 'self'`), device test `webHostDownloadReachesOnDownloadAndTheSavePicker` (the hosted page sends the policy).
+
+---
+
 ### Every Android WebView must survive its renderer's death.
 
 All WebViews of an app share one renderer process; when it dies (reclaimed, or crashed by a page) each gets `onRenderProcessGone`, and ANY one answering false (the `WebViewClient` default) kills the whole app. So a WebView is built only by `pyreonNewWebView` with a `PyreonWebViewClientBase` (final `onRenderProcessGone` → true), including throwaway ones such as the `window.open` sink (one per host, destroyed with it; post from a main-thread `Handler`: `View.post` on a never-attached view never runs). The handler must remove and destroy the view and never touch it again; the host recomposes a new one (`key(generation)`). Reload with a backoff and cap crashes in a row (`pyreonWebViewRendererGone`), because the shared renderer makes every sibling report a crash; a newer loss must cancel a reload an earlier one scheduled, and a new `html`/`src` starts a fresh count; iOS mirrors it in `webViewWebContentProcessDidTerminate`. Lock: `hooks/src/tests/webview-renderer-gone.test.ts`, `PyreonWebChromePolicyTest.kt`, device `PyreonWebViewRendererGoneTest`.

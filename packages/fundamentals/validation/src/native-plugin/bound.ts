@@ -26,6 +26,7 @@ import {
   tryZodSchemaDefnFromTopLevel,
 } from './recognize'
 import { SCHEMA_ITEM_TYPE, schemaItemSpec, schemaOf } from './schema'
+import { synthesizedSchemaName } from './synth-names'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -237,7 +238,7 @@ export const recognizeValidationMethodCall: MethodCallRecognizer = (site, ctx) =
     const shapeKey = typeof start === 'number' && typeof end === 'number' ? ctx.source.slice(start, end) : `__inline_${facts.inlineCounter}`
     let schemaName = facts.inlineByShape.get(shapeKey)
     if (schemaName === undefined) {
-      schemaName = `VInline${facts.inlineCounter++}`
+      schemaName = synthesizedSchemaName(`VInline${facts.inlineCounter++}`, ctx)
       const synth = singleDeclaration({
         type: 'VariableDeclarator',
         id: { type: 'Identifier', name: schemaName },

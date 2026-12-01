@@ -76,12 +76,13 @@ sourceSets {
                 ?.readLines()
                 ?.filter { it.isNotEmpty() && !it.startsWith("#") }
                 ?: emptyList()
+            // `directories`: AGP 9 deprecates `srcDir(...)`.
             if (resolved.isNotEmpty()) {
-                resolved.forEach { srcDir(it) }
+                directories.addAll(resolved)
             } else {
                 // Fallback — flat layout, or `wire` hasn't run yet.
-                srcDir("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")
-                srcDir("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")
+                directories.add("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")
+                directories.add("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")
             }
         }
     }

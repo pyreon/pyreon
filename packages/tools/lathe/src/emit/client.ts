@@ -73,6 +73,7 @@ import {
   streamEventHelper,
   streamName,
 } from "./stream";
+import { isNullableStruct, isStructType, nativeModelType, nativeView, type NativeHoist } from "./native-types";
 import { dialectOf, type ValidatorName } from "./validator";
 import { q, relativeSpecifier, SourceFile } from "./writer";
 
@@ -1155,28 +1156,15 @@ export function typedResponse(op: IrOperation): IrType | undefined {
 }
 
 /**
- * A TypeScript type for the native layout, with every NON-OBJECT model
- * expanded in place (audit G5). PMTC turns an object alias into a struct and
- * an array/scalar alias into nothing, so `PyreonQuery<Pets>` named a type that
- * did not exist on either target.
+ * A TypeScript type for the native layout: the native view of `type` (see
+ * `native-types.ts`), so every model that is not a struct is expanded in place
+ * (audit G5, #4923) -- PMTC turns an object alias into a struct and every other
+ * alias into nothing, so `PyreonQuery<Pets>` named a type that did not exist on
+ * either target.
  */
-function nativeTs(
-  type: IrType,
-  models: ReadonlyMap<string, IrType>,
-  depth = 0,
-): string {
-  if (type.kind === "ref") {
-    const target = models.get(type.name);
-    if (target && target.kind !== "object" && depth < 8)
-      return nativeTs(target, models, depth + 1);
-    return type.name;
-  }
-  if (type.kind === "array") {
-    const inner = nativeTs(type.items, models, depth + 1);
-    return /[|&]/.test(inner) ? `(${inner})[]` : `${inner}[]`;
-  }
+function nativeTs(type: IrType, models: ReadonlyMap<string, IrType>): string {
   // PMTC has no bigint: an int64 is the platform integer on native. `native` spells a number `Int` / `Double`.
-  return tsType(bigintAsNumber(type), 0, true, true);
+  return tsType(bigintAsNumber(nativeView(type, models)), 0, true, true);
 }
 
 /**
@@ -1251,7 +1239,14 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         if (groupOf.get(target.id) === tag) local.add(target.id);
       }
     }
-    f.import(relativeSpecifier(path, epPath), ...local);
+    // The query-options hint gates on the bare global `process` (see
+    // QUERY_OPTIONS_IN_ARGS), so in a module that emits it an operation named
+    // `process` is imported under an alias. Only here: its public names (the
+    // endpoint, `useProcess`, the MCP tool, the mock key) stay as they are.
+    const gated = ops.some((o) => !isMutation(o) && !isStreamOnly(o) && !hasInput(o));
+    const ref = (id: string): string => (gated && id === DEV_GATE_GLOBAL ? `${id}$ep` : id);
+    const importName = (id: string): string => (ref(id) === id ? id : `${id} as ${ref(id)}`);
+    f.import(relativeSpecifier(path, epPath), ...[...local].map(importName));
     // A stream-only operation gets `use<Op>Stream` INSTEAD of a query or a
     // mutation: a raw body in a query cache is a one-shot stream re-read on
     // every refetch.
@@ -1284,7 +1279,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         if (group !== tag)
           f.import(
             relativeSpecifier(path, `endpoints/${tagFile(group)}.ts`),
-            target.id,
+            importName(target.id),
           );
       }
     }
@@ -1295,11 +1290,12 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       const hook = hookOf(op) as string;
       // Every type below is DERIVED from the endpoint declaration, never
       // re-rendered from the spec — the declaration is the one source.
-      const data = `Awaited<ReturnType<typeof ${op.id}>>`;
-      const input = `Parameters<typeof ${op.id}>[0]`;
+      const id = ref(op.id);
+      const data = `Awaited<ReturnType<typeof ${id}>>`;
+      const input = `Parameters<typeof ${id}>[0]`;
       // What `error()` holds: the endpoint's typed rejection when the spec
       // declares error bodies, `Error` otherwise.
-      const err = errorTypeOf(op);
+      const err = errorTypeOf(op, id);
       f.line();
       if (isMutation(op)) {
         const targets = invalidationTargets(op, queryOps);
@@ -1326,12 +1322,12 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         f.line("  return useMutation({");
         f.line(
           hasInput(op)
-            ? `    mutationFn: (vars: ${input}) => ${op.id}(vars),`
-            : `    mutationFn: () => ${op.id}(),`,
+            ? `    mutationFn: (vars: ${input}) => ${id}(vars),`
+            : `    mutationFn: () => ${id}(),`,
         );
         if (targets.length > 0) {
           f.line(
-            `    invalidates: [${targets.map((t) => `${t.id}.key.prefix`).join(", ")}],`,
+            `    invalidates: [${targets.map((t) => `${ref(t.id)}.key.prefix`).join(", ")}],`,
           );
         }
         f.line("    ...options,");
@@ -1382,7 +1378,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       // the object is not a literal — and the option silently does nothing.
       if (!args) {
         f.line(
-          `    if (a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
+          `    if (process.env.NODE_ENV !== 'production' && a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
         );
       }
       f.line("    const { key, ...extra } = options?.() ?? {}");
@@ -1392,13 +1388,13 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       // fire a request whose path parameter is missing.
       f.line("    if (a === undefined) {");
       f.line(
-        `      return { queryKey: [...${op.id}.key.prefix, ${HELD_KEY}], queryFn: ${DISABLED_FN}, ...extra, enabled: false }`,
+        `      return { queryKey: [...${id}.key.prefix, ${HELD_KEY}], queryFn: ${DISABLED_FN}, ...extra, enabled: false }`,
       );
       f.line("    }");
-      f.line(`    return { ...${op.id}.query(a, { key }), ...extra, enabled: extra.enabled !== false }`);
+      f.line(`    return { ...${id}.query(a, { key }), ...extra, enabled: extra.enabled !== false }`);
       f.line("  })");
       f.line("}");
-      emitInfinite(f, op, DISABLED_FN);
+      emitInfinite(f, op, DISABLED_FN, id);
     }
     files.push(f);
   }
@@ -1502,7 +1498,7 @@ export function emitNativeModules(
     // `@pyreon/validation` import by name, which read as this module failing
     // for a reason that had nothing to do with it.
     const emitsModelBinding = [...reachableModels(doc, directRefs)].some(
-      (m) => doc.models.find((x) => x.name === m)?.type.kind === "object",
+      (m) => isStructType(doc.models.find((x) => x.name === m)?.type),
     );
     const namesSchema =
       ops.some((op) => !hasNativeStreamComponent(op) && typedResponse(op) !== undefined) ||
@@ -1566,6 +1562,9 @@ export function emitNativeModules(
     }
     const needed = reachableModels(doc, direct);
     const byName = new Map(doc.models.map((m) => [m.name, m]));
+    // Inline objects PMTC cannot name (an array item, a map value) become
+    // declarations of their own, once per module (see `native-types.ts`).
+    const hoist: NativeHoist = { taken: new Set(doc.models.map((m) => m.name)), decls: [] };
     for (const name of modelOrder) {
       const model = byName.get(name);
       if (!model || !needed.has(name)) continue;
@@ -1580,7 +1579,12 @@ export function emitNativeModules(
       // Kotlin do not, and PMTC resolves the pair itself — the TYPE keeps the
       // name (it is what a fetch decodes into), the value becomes `PetValue`
       // in the emitted file. (Before PMTC did that, this was `pet_schema`.)
-      if (model.type.kind === "object") {
+      //
+      // A STRUCT model only (an object with fields): a map's `record(…)` or an
+      // empty `object({})` at the top of `zodSchema(…)` synthesizes no struct,
+      // and the call was reproduced verbatim into Swift and Kotlin (#4924).
+      // Every reference to such a model inlines its schema instead.
+      if (isStructType(model.type)) {
         f.line(
           `export const ${model.name} = ${nativeSchema.get(model.name) ?? `${dialect.binding}.object({})`}`,
         );
@@ -1589,9 +1593,21 @@ export function emitNativeModules(
       // `import type` — erased by TypeScript, but PMTC's warn pass reads the
       // import statement itself and reports the module as un-lowerable. The
       // rendered type is identical; only the derivation differs.
-      f.line(
-        `export type ${model.name} = ${tsType(model.type, 0, true, true)}`,
-      );
+      //
+      // The NATIVE view of it: a nullable struct model is declared as its
+      // object (every reference says `| null`), and every non-struct model a
+      // field names is expanded in place, because PMTC lowers only object
+      // aliases and drops the rest without a word (#4923). Such an alias is
+      // still declared (nothing native names it any more), unhoisted.
+      const structural = isStructType(model.type) || isNullableStruct(model.type);
+      const before = hoist.decls.length;
+      const declared = structural
+        ? nativeModelType(model.name, model.type, modelTypes, hoist)
+        : nativeView(model.type, modelTypes, model.name);
+      for (const h of hoist.decls.slice(before)) {
+        f.line(`export type ${h.name} = ${tsType(h.type, 0, true, true)}`);
+      }
+      f.line(`export type ${model.name} = ${tsType(declared, 0, true, true)}`);
     }
 
     for (const op of ops) {
@@ -1867,15 +1883,26 @@ export function emitNativeModules(
  * path ever reaches it.
  */
 /**
- * Name a QUERY option passed where the request options go, once per hook. Not
- * dev-gated: generated code cannot assume `process` (or Vite's `import.meta.env`)
- * is typed in the consumer, and the check is a few `in` tests on misuse-only
- * input. `$` in the names, so no operation or model can collide with them.
+ * Name a QUERY option passed where the request options go, once per hook.
+ *
+ * A developer-misuse hint, so it is dev-only (#4925): gated on the bare
+ * `process.env.NODE_ENV` check every bundler replaces (the shape
+ * `pyreon/dev-guard-warnings` accepts), at the call site too, so a production
+ * build drops the helper entirely. The consumer may not have Node's types, so
+ * the module declares the one field it reads; the declaration is erased and
+ * shadows a global `process` without conflicting with `@types/node`. A module
+ * that emits it imports an operation named `process` as `process$ep`
+ * (`emitWebQueries`), so the operation keeps its public names everywhere.
+ * `$` in the helper names, so no operation or model can collide with them.
  */
+const DEV_GATE_GLOBAL = "process";
+
 const QUERY_OPTIONS_IN_ARGS = [
+  "declare const process: { env: { NODE_ENV?: string } }",
   "const lathe$QUERY_ONLY = ['enabled', 'staleTime', 'gcTime', 'select', 'refetchInterval', 'refetchOnWindowFocus', 'refetchOnMount', 'refetchOnReconnect', 'retry', 'retryDelay', 'placeholderData', 'initialData', 'queryKey', 'queryFn', 'key']",
   "const lathe$warned = new Set<string>()",
   "function lathe$queryOptionsInArgs(hook: string, args: object): void {",
+  "  if (process.env.NODE_ENV === 'production') return",
   "  if (lathe$warned.has(hook)) return",
   "  const misplaced = lathe$QUERY_ONLY.filter((k) => k in args)",
   "  if (misplaced.length === 0) return",

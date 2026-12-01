@@ -12,7 +12,7 @@ You don't install this directly. `@pyreon/create-multiplatform` (`pyreon new --n
 sourceSets {
     getByName("main") {
         kotlin {
-            file("pyreon-native.srcdirs").readLines().forEach { srcDir(it) }
+            directories.addAll(file("pyreon-native.srcdirs").readLines().filter { it.isNotBlank() })
         }
     }
 }

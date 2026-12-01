@@ -176,10 +176,12 @@ import {
   isValueAccessorForFunction,
 } from './infer-type'
 import {
+  memberCollisions,
   safeIdent,
   swiftArgLabel,
   swiftIdent,
   swiftEnumCase,
+  swiftMemberKey,
   swiftObservableIdent,
   withObservableMembers,
 } from './identifier-safety'
@@ -1687,6 +1689,23 @@ function emitSwiftStruct(s: StructIR): string {
   // except JSON decode — which a type carrying functions can't do in ANY
   // language. Function-free structs keep Codable byte-identically.
   const codable = s.fields.some((f) => typeContainsFunction(f.type)) ? '' : ': Codable'
+  // Two keys one Swift property spells (`'x-m'` and `xM`) cannot both be declared, and a struct is a public shape —
+  // renaming one would change what code reads. Say which keys, rather than leave swiftc's "invalid redeclaration".
+  for (const group of memberCollisions(s.fields.map((f) => f.name), swiftMemberKey)) {
+    const w =
+      `struct \`${s.name}\`: the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Swift property ` +
+      `\`${swiftMemberKey(group[0] as string)}\`, so the generated Swift does NOT compile (invalid redeclaration). ` +
+      `Rename one of the keys in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+  // `_` is the wildcard in every position that reads a member (`x._`, a memberwise label), so it cannot be renamed
+  // here alone: name it instead of leaving "property declaration does not bind any variables".
+  for (const f of s.fields.filter((field) => /^_+$/.test(field.name))) {
+    const w =
+      `struct \`${s.name}\`: the key ${JSON.stringify(f.name)} is no Swift property name (\`var ${f.name}\` binds nothing), so ` +
+      `the generated Swift does NOT compile. Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   lines.push(`struct ${swiftIdent(s.name)}${codable} {`)
   for (const f of s.fields) {
     // Optional field (`label?: string` → union-with-undefined) gets an

@@ -12,6 +12,7 @@
 package com.pyreon.runtime
 
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -19,6 +20,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -27,7 +29,16 @@ object PyreonDateSerializer : KSerializer<Double> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("com.pyreon.runtime.PyreonDate", PrimitiveKind.STRING)
 
     override fun serialize(encoder: Encoder, value: Double) {
-        if (value.isFinite()) encoder.encodeString(pyreonDateISO(value)) else encoder.encodeNull()
+        when {
+            value.isFinite() -> encoder.encodeString(pyreonDateISO(value))
+            // An invalid date is JSON `null`, as `JSON.stringify` writes it, through
+            // the JSON encoder's stable element API. `Encoder.encodeNull` is
+            // experimental and warned in every app that compiles this file (#4946).
+            encoder is JsonEncoder -> encoder.encodeJsonElement(JsonNull)
+            else -> throw SerializationException(
+                "[Pyreon] an invalid Date has no encoding outside JSON (it is null in JSON); encode Date fields with PyreonJson or kotlinx Json.",
+            )
+        }
     }
 
     override fun deserialize(decoder: Decoder): Double {

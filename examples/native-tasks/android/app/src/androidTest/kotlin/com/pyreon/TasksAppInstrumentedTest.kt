@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performMouseInput
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import androidx.test.uiautomator.By
 import androidx.core.view.ViewCompat
@@ -2338,6 +2339,12 @@ class TasksAppInstrumentedTest {
      * pass the `download` attribute; the host's shim remembers it), the host
      * must report it to `onDownload`, then read the blob from the page and open
      * the system "save as" picker with it.
+     *
+     * The page sends `Content-Security-Policy: connect-src 'self'` (#4945),
+     * which refuses `fetch(blob:)`: the host used to read the blob that way and
+     * dropped the download with only a log line. It must keep the Blob from
+     * `URL.createObjectURL` and read it without the network stack, and a
+     * failure would have reached `onError` (`webhost-error`) instead of nothing.
      */
     @Test
     fun webHostDownloadReachesOnDownloadAndTheSavePicker() {
@@ -2356,10 +2363,11 @@ class TasksAppInstrumentedTest {
         // system picker opens and covers the app: the app's Compose tree is not
         // reachable until the picker closes, so the callback is checked after.
         val picker = java.util.regex.Pattern.compile(".*documentsui.*")
-        assertTrue(
-            "the page's blob download opened no save picker; visible: ${webTexts(device)}",
-            device.wait(Until.hasObject(By.pkg(picker)), 20_000),
-        )
+        if (!device.wait(Until.hasObject(By.pkg(picker)), 20_000)) {
+            throw AssertionError(
+                "the page's blob download (under connect-src 'self') opened no save picker; onError: '${textOf("webhost-error")}'; visible: ${webTexts(device)}",
+            )
+        }
         // The picker offers the page's file name.
         assertTrue(
             "the save picker does not offer pyreon-tasks.csv; visible: ${webTexts(device)}",
@@ -2383,5 +2391,7 @@ class TasksAppInstrumentedTest {
             throw AssertionError("onDownload never reported the download — webhost-download is '${textOf("webhost-download")}'", e)
         }
         android.util.Log.i("PyreonWebHostTest", "onDownload reported: ${textOf("webhost-download")}")
+        // Cancelling the picker is the user's choice, not a failed download.
+        assertEquals("no download error may be reported", "none", textOf("webhost-error"))
     }
 }

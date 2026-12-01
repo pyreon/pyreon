@@ -469,7 +469,7 @@ describe('parse.ts — @pyreon/validate `s` schemas (wrapper-less, schemaFn = nu
     expect(w).toContain('field `c` uses unsupported s.frob()')
     expect(w).toContain('field `f` has unsupported shape (expected s.string/s.number/s.boolean)')
     expect(w).toContain('field `g` has unsupported shape')
-    expect(w).toContain('s declaration `G`: no recognized fields')
+    expect(w).toContain('s declaration `G`: every field was dropped (`a`, `b`, `c`, `f`, `g`)')
   })
 
   it('a non-literal top-level s.object() shape warns', () => {

@@ -26,7 +26,7 @@ public data class PyreonAuthFlow(
 public open class PyreonAuthError(public val code: String, message: String) : Exception("[Pyreon] auth: $message") {
     public companion object {
         /** Refresh failures that keep the session for a retry: the provider could not be reached or was unavailable. */
-        public val TRANSIENT_REFRESH_CODES: Set<String> = setOf("network_error", "provider_unavailable", "discovery_failed", "jwks_failed")
+        public val TRANSIENT_REFRESH_CODES: Set<String> = setOf("network_error", "timeout", "provider_unavailable", "discovery_failed", "jwks_failed")
     }
 
     public object InsecureUrl : PyreonAuthError("insecure_url", "endpoint must be https")

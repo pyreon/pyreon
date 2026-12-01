@@ -11,6 +11,7 @@ import { deferredTargets, modelDependencies, modelIndex, stronglyConnected, topo
 import type { IrBigIntType, IrDocument, IrField, IrLiteral, IrNumberType, IrStringType, IrType } from '../core/ir'
 import { isWindowsDeviceName, propKey, typeIdent } from '../core/naming'
 import { collectRefNames, usesBigInt } from '../core/walk'
+import { isStructType } from './native-types'
 import { dialectOf, type ValidatorName } from './validator'
 import { fieldDoc, modelDoc } from './jsdoc'
 import { q, regexLiteral, relativeSpecifier, safeBlockComment, SourceFile } from './writer'
@@ -240,10 +241,12 @@ export function schemaExpr(type: IrType, opts: SchemaExprOptions, depth = 0): st
       // A NON-OBJECT model (an array, a scalar, a union) is always inlined on
       // the native path (audit G5): PMTC synthesizes structs from object
       // literals only, so a declared `const Pets = s.array(Pet)` was
-      // reproduced verbatim and the native build failed on `s`.
+      // reproduced verbatim and the native build failed on `s`. A MAP model
+      // (and an empty object) is not a struct either: the native module
+      // declares no binding for it (#4924), so it is inlined too.
       const target = opts.native ? opts.models?.get(type.name) : undefined
       const inline =
-        target !== undefined && (dialect.inlineRefsOnNative || target.kind !== 'object')
+        target !== undefined && (dialect.inlineRefsOnNative || !isStructType(target))
       if (inline && opts.expanding?.has(type.name) !== true) {
         if (target) {
           const expanding = new Set(opts.expanding ?? [])
@@ -294,7 +297,11 @@ export function schemaExpr(type: IrType, opts: SchemaExprOptions, depth = 0): st
     }
     case 'object': {
       if (type.fields.length === 0) {
-        return type.additional && !opts.native
+        // A map is a `record` on BOTH paths: the native recognisers lower
+        // `record(string(), V)` to `[String: V]` / `Map<String, V>`. Spelling it
+        // `object({})` there made the field a nested object with no fields,
+        // which PMTC dropped -- and with it every model holding only maps (#4924).
+        return type.additional
           ? `${c('record')}(${c('string')}(), ${schemaExpr(type.additional, opts, depth + 1)})`
           : `${c('object')}({})`
       }

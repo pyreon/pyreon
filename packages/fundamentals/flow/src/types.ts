@@ -331,7 +331,7 @@ export interface ViewportOptions {
  * This exists so a NON-SVG renderer (a `Canvas` executor) can draw the exact
  * same edge without parsing the `path` string — `move`→`moveTo`, `line`→
  * `lineTo`, `cubic`→`addCurve`/`cubicTo`, `quad`→`addQuadCurve`/
- * `quadraticBezierTo`. The web SVG renderer is unaffected: `path` (the `d`
+ * `quadraticTo`. The web SVG renderer is unaffected: `path` (the `d`
  * attribute string) stays the source of truth there, unchanged in every
  * builder. `segments` is an ADDITIVE, parallel representation of the same
  * geometry — the two must always agree (locked by a differential test per

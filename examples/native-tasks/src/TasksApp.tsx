@@ -2278,11 +2278,14 @@ function SelectScreen() {
 // (no <Scroll>) and the WebView carries `grow`, so it takes the screen height
 // left over by the header and footer on every target — the sizing case.
 // `onDownload` reports the page's "Download CSV" export (#4828); the host then
-// saves it (the share sheet on iOS, the "save as" picker on Android).
+// saves it (the share sheet on iOS, the "save as" picker on Android). The page's
+// CSP refuses fetch(blob:) (#4945); a download the host could not save would
+// reach `onError` (kind "download"), shown in `webhost-error`.
 function WebHostScreen() {
   const navigate = useNavigate()
   let webResult = state('ready')
   let webDownload = state('none')
+  let webError = state('none')
   return (
     <Stack gap={2} padding={4} data-testid="webhost-page">
       <Text data-testid="webhost-title">Hosted web flow</Text>
@@ -2291,10 +2294,12 @@ function WebHostScreen() {
         grow
         onMessage={(m) => { webResult = m }}
         onDownload={(d) => { webDownload = `${d.filename}|${d.mimeType}` }}
+        onError={(e) => { webError = `${e.kind}|${e.description}` }}
         data-testid="webhost-view"
       />
       <Text data-testid="webhost-result">{webResult}</Text>
       <Text data-testid="webhost-download">{webDownload}</Text>
+      <Text data-testid="webhost-error">{webError}</Text>
       <Button onPress={() => navigate('/tasks')} data-testid="webhost-back">
         Back to tasks
         </Button>
