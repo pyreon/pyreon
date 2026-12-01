@@ -99,10 +99,15 @@ export function kotlinToolchain(): { classpath: string; plugin: string; stdlib: 
 
     return undefined
   }
-  // The version the example Android apps build against.
-  const core = jar('kotlinx-serialization-core-jvm', '1.9.0')
-  const json = jar('kotlinx-serialization-json-jvm', '1.9.0')
-  if (core === undefined || json === undefined) return undefined
+  // The version the example Android apps build against; otherwise the newest one the Gradle cache holds (core and
+  // json of the same version), so a machine whose builds resolved a later release still runs these specs.
+  const versions = ['1.9.0', ...(existsSync(join(cache, 'kotlinx-serialization-json-jvm')) ? readdirSync(join(cache, 'kotlinx-serialization-json-jvm')) : [])
+    .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))]
+  const version = versions.find((v) => jar('kotlinx-serialization-core-jvm', v) !== undefined && jar('kotlinx-serialization-json-jvm', v) !== undefined)
+  if (version === undefined) return undefined
+  const core = jar('kotlinx-serialization-core-jvm', version)!
+  const json = jar('kotlinx-serialization-json-jvm', version)!
 
   return { classpath: `${core}:${json}`, plugin, stdlib }
 }
@@ -171,7 +176,7 @@ export function runKotlin(src: string): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-kotlin-'))
   try {
     // Each result on its own line, escaped, so a newline inside a result cannot shift the others.
-    const main = `package com.pyreon.runtime\nimport kotlinx.serialization.Serializable\n${code}\nfun main() {\n${names
+    const main = `package com.pyreon.runtime\nimport kotlinx.serialization.Serializable\nimport kotlinx.serialization.SerialName\n${code}\nfun main() {\n${names
       .map(
         (n) =>
           `  try { println(${n}().toString().replace("\\\\", "\\\\\\\\").replace("\\n", "\\\\n")) } catch (e: Throwable) { println("<THROW " + e.javaClass.simpleName + ">") }`,
@@ -211,7 +216,10 @@ export function runKotlinLite(src: string): string[] {
   const java = jvmPath()
   if (java === undefined) throw new Error('no JVM to run the Kotlin corpus (install a JDK or set JAVA_HOME)')
   const names = caseNames(src)
-  const code = emitCorpus(src, 'kotlin').code.replace(/^@Serializable\n/gm, '').replace(/^import kotlinx\..*$/gm, '')
+  const code = emitCorpus(src, 'kotlin')
+    .code.replace(/^@Serializable\n/gm, '')
+    .replace(/@SerialName\("(?:[^"\\]|\\.)*"\) /g, '')
+    .replace(/^import kotlinx\..*$/gm, '')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-kotlin-lite-'))
   try {
     const main = `package com.pyreon.runtime\n${code}\nfun main() {\n${names

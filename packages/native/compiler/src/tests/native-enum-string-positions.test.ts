@@ -159,16 +159,16 @@ describe('components: every enum value renders its raw value, and the file compi
     expect(swift.warnings).toEqual([])
   })
 
-  it('Kotlin reads `.name` where a String is required; its interpolation already prints the name', () => {
+  it('Kotlin reads `.rawValue` where a String is required; its interpolation prints it too (`toString()`)', () => {
     for (const line of [
-      'val m = Mode.`list-view`',
+      'val m = Mode.listView',
       'val cast = Mode.grid',
-      '"mode: " + m.name',
-      'send(s.name)',
-      'm.name.uppercase()',
-      'Tag(label = s.name)',
-      'Tag(label = c.name)',
-      'last = s.name',
+      '"mode: " + m.rawValue',
+      'send(s.rawValue)',
+      'm.rawValue.uppercase()',
+      'Tag(label = s.rawValue)',
+      'Tag(label = c.rawValue)',
+      'last = s.rawValue',
       's = cast',
       'Badge(mode = m)',
       'Badge(mode = Mode.grid)',

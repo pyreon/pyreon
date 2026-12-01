@@ -16,16 +16,38 @@ import { inferType, namedEnum, spellsEnumCase, unwrapOptionalType } from './infe
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR, TypeIR } from './types'
 
-/** The raw value of an enum value that the target spells `emitted`: Swift `.rawValue`, Kotlin `.name`. */
-export function enumRawValue(emitted: string, optional: boolean, target: 'swift' | 'kotlin'): string {
+/**
+ * The raw value of an enum value that the target spells `emitted`: `.rawValue` on both (Swift's `RawRepresentable`;
+ * the property Kotlin's `enum class X(val rawValue: String)` declares, never `.name`, which is the entry's mangled
+ * name).
+ */
+export function enumRawValue(emitted: string, optional: boolean): string {
   const receiver = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$`][\w$`-]*)*$/.test(emitted) ? emitted : `(${emitted})`
 
-  return `${receiver}${optional ? '?.' : '.'}${target === 'swift' ? 'rawValue' : 'name'}`
+  return `${receiver}${optional ? '?.' : '.'}rawValue`
 }
 
 /** `e` as the String TypeScript reads it: `String(e)`, which each target lowers to the raw value of an enum. */
 export function asStringExpr(e: ExprIR): ExprIR {
   return { kind: 'call', callee: { kind: 'identifier', name: 'String' }, args: [e] }
+}
+
+/**
+ * A conditional read as a String whose branches mix an enum and a String (`s === '' ? 'none' : s`): each enum branch
+ * as `String(branch)`, its raw value, so both branches are Strings natively as they are on the web. Undefined when no
+ * branch (through parens and nested conditionals) is an enum.
+ */
+export function enumBranchesAsString(e: ExprIR, enumOf: (x: ExprIR) => string | undefined): ExprIR | undefined {
+  const branch = (b: ExprIR): ExprIR | undefined => (enumOf(b) !== undefined ? asStringExpr(b) : enumBranchesAsString(b, enumOf))
+  if (e.kind === 'paren') {
+    const inner = enumBranchesAsString(e.inner, enumOf)
+    return inner === undefined ? undefined : { ...e, inner }
+  }
+  if (e.kind !== 'ternary') return undefined
+  const then = branch(e.then)
+  const otherwise = branch(e.otherwise)
+
+  return then === undefined && otherwise === undefined ? undefined : { ...e, then: then ?? e.then, otherwise: otherwise ?? e.otherwise }
 }
 
 /**

@@ -588,6 +588,7 @@ export function importHeader(target: TargetLanguage): string {
     'import androidx.compose.ui.unit.*',
     'import androidx.compose.ui.text.input.ImeAction',
     'import kotlinx.serialization.Serializable',
+    'import kotlinx.serialization.SerialName',
     'import com.pyreon.runtime.*',
     'import com.pyreon.router.*',
     '',

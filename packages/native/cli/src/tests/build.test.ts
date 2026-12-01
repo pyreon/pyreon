@@ -235,6 +235,8 @@ describe('@pyreon/native-cli build', () => {
       expect(output.code).toContain('import androidx.compose.runtime.*')
       expect(output.code).toContain('import androidx.compose.material.*')
       expect(output.code).toContain('import kotlinx.serialization.Serializable')
+      // An enum entry whose name differs from its union value carries `@SerialName` (emitKotlinEnum).
+      expect(output.code).toContain('import kotlinx.serialization.SerialName')
       expect(output.code).toContain('import com.pyreon.runtime.*')
       expect(output.code).toContain('import com.pyreon.router.*')
       // Package declaration still comes FIRST, then source-map header,

@@ -169,8 +169,8 @@ import {
   enumTyping,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
-import { enumRawValue, isSignalRef, isStringKeyedIndex, runtimeStringIntoEnumWarning, stringMemberOfEnum } from './enum-string'
-import { kotlinEnumEntry, kotlinIdent, kotlinMember, safeIdent } from './identifier-safety'
+import { enumBranchesAsString, enumRawValue, isSignalRef, isStringKeyedIndex, runtimeStringIntoEnumWarning, stringMemberOfEnum } from './enum-string'
+import { enumCaseNames, kotlinIdent, kotlinMember, safeIdent } from './identifier-safety'
 import { KOTLIN_INT } from './spelling'
 import { lowerMathCall, lowerMathConstant } from './math-lowering'
 import {
@@ -685,11 +685,14 @@ function warnRuntimeStringIntoEnumKotlin(expected: TypeIR | undefined, value: Ex
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
-/** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.name` (enum-string.ts). */
+/** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.rawValue` (enum-string.ts). */
 function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
-  if (enumTypeOfExpr(sub) === undefined) return undefined
+  if (enumTypeOfExpr(sub) === undefined) {
+    const branches = enumBranchesAsString(sub, enumTypeOfExpr)
+    return branches === undefined ? undefined : emitKotlinExpr(branches, 0)
+  }
 
-  return enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)), 'kotlin')
+  return enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
 }
 
 /** Mirror of emit-swift's `swiftAtStringPosition`. */
@@ -1254,12 +1257,33 @@ let _serviceBindingsKotlin: Map<string, ServiceDescriptor> = new Map()
 /** Mirror of the Swift flag — set while emitting a model view/action body. */
 let _activeMemberReceiverKotlin: string | undefined
 
-/** Emit a Kotlin `enum class X { a, b, c }`. */
+/**
+ * Emit a Kotlin `enum class X(val rawValue: String) { a("a"), textPlain("text/plain"); … }` (#4972 review).
+ *
+ * A Kotlin entry has no raw value of its own, so the original string is declared as one, the twin of Swift's
+ * `enum X: String`. Everything that reads the value as a string reads `rawValue` (enum-string.ts), and `toString()`
+ * returns it, so string interpolation prints the original string too. The entry NAME is only a name
+ * (`enumCaseNames`: a plain identifier, unique within the union): before, a value that is not an identifier was the
+ * backticked string itself, which Kotlin cannot spell for `. / : ; < > [ ] \` (they were mangled to `_`, and `.name`
+ * then read `text_plain`), not at all for `''`, and alike for `'a.b' | 'a_b'`. Where a name differs from its value
+ * the entry carries `@SerialName(value)` (and the class `@Serializable`, which kotlinx requires for it), so JSON and
+ * storage still carry the original string.
+ */
 function emitKotlinEnum(e: EnumIR): string {
-  // Each entry is a valid Kotlin name: a kebab-case / keyword union member
-  // (`'top-left' | 'class'`) is backtick-quoted, which keeps the serialized
-  // name byte-identical to the JS string (no `@SerialName` needed).
-  return `enum class ${e.name} { ${e.cases.map(kotlinEnumEntry).join(', ')} }`
+  const names = enumCaseNames(e.cases, 'kotlin')
+  const renamed = (v: string): boolean => names.get(v)!.replace(/`/g, '') !== v
+  const entries = e.cases
+    .map((v) => `${renamed(v) ? `@SerialName(${kotlinStr(v)}) ` : ''}${names.get(v)!}(${kotlinStr(v)})`)
+    .join(', ')
+  const head = e.cases.some(renamed) ? '@Serializable\n' : ''
+
+  return `${head}enum class ${e.name}(val rawValue: String) { ${entries}; override fun toString(): String = this.rawValue }`
+}
+
+/** The entry name of `value` in the union `enumName` (`enumCaseNames`: unique within the union); the value alone otherwise. */
+function kotlinEntryName(enumName: string | undefined, value: string): string {
+  const cases = enumName === undefined ? undefined : _enumCasesKotlin.get(enumName)
+  return enumCaseNames(cases?.has(value) === true ? [...cases] : [value], 'kotlin').get(value)!
 }
 
 /**
@@ -3882,7 +3906,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // known enum-typed context. Kotlin requires the enum-name
         // qualifier (vs Swift's `.case` type-inferred shorthand).
         if (_activeEnumType !== undefined) {
-          return `${_activeEnumType}.${kotlinEnumEntry(e.value)}`
+          return `${_activeEnumType}.${kotlinEntryName(_activeEnumType, e.value)}`
         }
 
         return kotlinStr(e.value)
@@ -3919,7 +3943,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       const constant = lowerPluginIdentifier(e.name, 'kotlin', () => kotlinEmitContext(0))
       if (constant !== undefined) return constant
       const asCase = constEnumCaseKotlin(e.name)
-      if (asCase !== undefined) return `${_activeEnumType}.${kotlinEnumEntry(asCase)}`
+      if (asCase !== undefined) return `${_activeEnumType}.${kotlinEntryName(_activeEnumType, asCase)}`
       const numberGlobal = _kotlinExprInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'kotlin')
       if (numberGlobal !== undefined) return numberGlobal
       if (isModuleStateReadKt(e.name)) return `${moduleStateClassName()}.${kotlinIdent(e.name)}`
@@ -4080,7 +4104,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const sArgT = inferType(e.args[0]!, _kotlinExprInferCtx)
         // An OPTIONAL arg prints the web's `undefined`, not Kotlin's `null` (optional-text.ts).
         const sSpelling = interpolandAbsentSpelling(e.args[0]!, (x) => inferType(x, _kotlinExprInferCtx))
-        // An enum is its raw value, `.name` (enum-string.ts).
+        // An enum is its raw value, `.rawValue` (enum-string.ts).
         const sRaw = kotlinEnumRaw(e.args[0]!, emitKotlinExpr(e.args[0]!, indent))
         if (sRaw !== undefined) return sSpelling !== null ? optionalTextCall(sRaw, sSpelling) : sRaw
         if (sSpelling !== null) return optionalTextCall(emitKotlinExpr(e.args[0]!, indent), sSpelling)
@@ -9030,7 +9054,7 @@ function emitKotlinTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   // A selection typed by a string-literal union is a native enum class here,
   // so the tab values must be its entries (the runtime is generic over it).
   const enumType = enumTypeOfExpr(unwrapAccessorArrow(valueAttr.value))
-  const tabValue = (v: string): string => (enumType === undefined ? kotlinStr(v) : `${enumType}.${kotlinEnumEntry(v)}`)
+  const tabValue = (v: string): string => (enumType === undefined ? kotlinStr(v) : `${enumType}.${kotlinEntryName(enumType, v)}`)
   const p = ' '.repeat(indent)
   const a1 = ' '.repeat(indent + 2)
   const a2 = ' '.repeat(indent + 4)

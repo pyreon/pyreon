@@ -74,7 +74,7 @@ const REGISTRY: Record<string, string[]> = {
   'androidx.compose.material.icons': ['Icons'],
   'androidx.activity.result.contract': ['ActivityResultContracts'],
   'android.content.res': ['Configuration'],
-  'kotlinx.serialization': ['Serializable'],
+  'kotlinx.serialization': ['Serializable', 'SerialName'],
   'kotlinx.serialization.json': ['Json'],
   'kotlinx.coroutines': ['Dispatchers'],
   'coil3.compose': ['AsyncImage'],

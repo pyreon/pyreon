@@ -179,12 +179,12 @@ import {
   enumTyping,
 } from './infer-type'
 import type { EnumTyping } from './infer-type'
-import { enumRawValue, isSignalRef, isStringKeyedIndex, runtimeStringIntoEnumWarning, stringMemberOfEnum } from './enum-string'
+import { enumBranchesAsString, enumRawValue, isSignalRef, isStringKeyedIndex, runtimeStringIntoEnumWarning, stringMemberOfEnum } from './enum-string'
 import {
   safeIdent,
   swiftArgLabel,
   swiftIdent,
-  swiftEnumCase,
+  enumCaseNames,
   swiftObservableIdent,
   withObservableMembers,
 } from './identifier-safety'
@@ -506,6 +506,12 @@ let _signalEnumTypes: Map<string, string> = new Map()
 /** Set when emitting a signal initial value that's an enum-typed signal. */
 let _activeEnumType: string | undefined
 
+/** The case name of `value` in the union `enumName` (`enumCaseNames`: unique within the union); the value alone otherwise. */
+function swiftCaseName(enumName: string | undefined, value: string): string {
+  const cases = enumName === undefined ? undefined : _enumCases.get(enumName)
+  return enumCaseNames(cases?.has(value) === true ? [...cases] : [value], 'swift').get(value)!
+}
+
 /**
  * A struct field whose NATIVE type is a float — `Double` / `Float`, a float
  * `number`, or an OPTIONAL of one (`value?: Double` is `Double?` natively) — so
@@ -639,9 +645,12 @@ function warnRuntimeStringIntoEnum(expected: TypeIR | undefined, value: ExprIR, 
  * Undefined when `sub` is not an enum.
  */
 function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
-  if (enumTypeOfExpr(sub) === undefined) return undefined
+  if (enumTypeOfExpr(sub) === undefined) {
+    const branches = enumBranchesAsString(sub, enumTypeOfExpr)
+    return branches === undefined ? undefined : emitSwiftExpr(branches, 0)
+  }
 
-  return enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)), 'swift')
+  return enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)))
 }
 
 /** `emitted` for a position typed `expected`: the raw value when that type is a String and the value an enum. */
@@ -1747,9 +1756,10 @@ function emitSwiftEnum(e: EnumIR): string {
   // differ, so the `: String` round-trip this enum exists for is unchanged.
   // Pre-fix the raw union strings were joined verbatim — a kebab-case union
   // (the documented recommended shape) was a compile error.
+  const names = enumCaseNames(e.cases, 'swift')
   const cases = e.cases
     .map((v) => {
-      const ident = swiftEnumCase(v)
+      const ident = names.get(v)!
       return ident === v ? ident : `${ident} = ${swiftStr(v)}`
     })
     .join(', ')
@@ -4912,7 +4922,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         // the raw string so non-enum String literals (`placeholder:
         // "..."`) emit unchanged.
         if (_activeEnumType !== undefined) {
-          return `.${swiftEnumCase(e.value)}`
+          return `.${swiftCaseName(_activeEnumType, e.value)}`
         }
 
         return swiftStr(e.value)
@@ -4938,7 +4948,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       const constant = lowerPluginIdentifier(e.name, 'swift', () => swiftEmitContext(0))
       if (constant !== undefined) return constant
       const asCase = constEnumCase(e.name)
-      if (asCase !== undefined) return `.${swiftEnumCase(asCase)}`
+      if (asCase !== undefined) return `.${swiftCaseName(_activeEnumType, asCase)}`
       const numberGlobal = _activeInferCtx.locals.has(e.name) ? undefined : lowerNumberGlobal(e.name, 'swift')
       if (numberGlobal !== undefined) return numberGlobal
       if (isModuleStateRead(e.name)) return `${moduleStateClassName()}.shared.${swiftIdent(e.name)}`
@@ -10720,7 +10730,7 @@ function emitSwiftTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // is a native ENUM here, so the tab values must be its cases — the runtime
   // is generic over the selection type for exactly this reason.
   const enumType = enumTypeOfExpr(unwrapAccessorArrow(valueAttr.value))
-  const tabValue = (v: string): string => (enumType === undefined ? swiftStr(v) : `${enumType}.${swiftEnumCase(v)}`)
+  const tabValue = (v: string): string => (enumType === undefined ? swiftStr(v) : `${enumType}.${swiftCaseName(enumType, v)}`)
   const p = ' '.repeat(indent)
   const itemPad = ' '.repeat(indent + 2)
   const items = tabs

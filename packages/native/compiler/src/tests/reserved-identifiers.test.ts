@@ -118,6 +118,9 @@ describe('reserved identifiers — helper policy', () => {
     expect(kotlinEnumEntry('constructor')).toBe('`constructor`')
     expect(kotlinEnumEntry('where')).toBe('where')
     expect(kotlinEnumEntry('class')).toBe('`class`')
+    // A modifier word opens a declaration once the entry takes its raw value (`open("open")`).
+    expect(kotlinEnumEntry('open')).toBe('`open`')
+    expect(kotlinEnumEntry('value')).toBe('`value`')
   })
 
   it('localBase is an identifier base that is never keyword-escaped', () => {
@@ -390,7 +393,7 @@ describe('reserved identifiers — spelling', () => {
   it('a string-union value `init` is a backticked Kotlin enum entry (init/constructor open a member declaration)', () => {
     const src = `type K = 'init' | 'constructor' | 'where'\nexport function App() {\n  const k = signal<K>('init')\n  return <Text>{k()}</Text>\n}\n`
     const kotlin = transform(src, { target: 'kotlin', filename: 'U.tsx' }).code
-    expect(kotlin).toContain('enum class K { `init`, `constructor`, where }')
+    expect(kotlin).toContain('enum class K(val rawValue: String) { `init`("init"), `constructor`("constructor"), where("where");')
   })
 })
 

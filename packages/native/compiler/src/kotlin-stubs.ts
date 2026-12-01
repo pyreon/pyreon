@@ -440,6 +440,11 @@ fun Switch(
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>> = KSerializer::class)
 
+// An enum entry whose name is not its union value carries its wire name (emitKotlinEnum).
+@Target(AnnotationTarget.CLASS, AnnotationTarget.PROPERTY, AnnotationTarget.FIELD)
+@Retention(AnnotationRetention.RUNTIME)
+annotation class SerialName(val value: String)
+
 // kotlinx's serializer interface, as far as an annotation names it.
 interface KSerializer<T>
 

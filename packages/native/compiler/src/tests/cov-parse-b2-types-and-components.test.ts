@@ -48,10 +48,10 @@ describe('parse.ts — tryEnumFromTypeAlias', () => {
     expect(userTypes(r.code)).toEqual([])
   })
 
-  it('warns + declines an EMPTY-string branch (an invalid native case name)', () => {
+  it('an EMPTY-string branch is a case like any other: a derived name, the empty string as its raw value (#4972)', () => {
     const r = swift(`export type Mode = '' | 'dark'` + APP)
-    expect(r.warnings).toContain('Enum Mode: skipped empty-string union branch.')
-    expect(userTypes(r.code)).toEqual([])
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('case empty = "", dark')
   })
 })
 
