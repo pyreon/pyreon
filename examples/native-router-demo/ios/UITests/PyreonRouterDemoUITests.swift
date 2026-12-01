@@ -833,6 +833,88 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
     }
 
+    // Media — Image `fit` GEOMETRY. The square red fixture goes into two
+    // frames twice as wide as they are tall. `contain` keeps the whole
+    // square, so the left eighth of the frame is empty; `cover` fills the
+    // frame, so the same strip is red. `cover` must also stay INSIDE its
+    // frame: `.scaledToFill()` draws a 96x96 image over a 96x48 frame, and
+    // without `.clipped()` the extra 24 points paint over whatever is above
+    // and below. The last assertion samples the screen just above the frame.
+    func test_imageFitGeometryFollowsTheProp() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+
+        XCTAssertTrue(
+            app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
+            "Home page did not render"
+        )
+        app.buttons["View media"].tap()
+        XCTAssertTrue(
+            app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
+            "Media page did not render"
+        )
+        let contain = app.descendants(matching: .any)["fit-contain"].firstMatch
+        let cover = app.descendants(matching: .any)["fit-cover"].firstMatch
+        XCTAssertTrue(contain.waitToExist(timeout: 15), "fit-contain element missing")
+        XCTAssertTrue(cover.waitToExist(timeout: 15), "fit-cover element missing")
+
+        func isRed(_ px: (r: Int, g: Int, b: Int)?) -> Bool {
+            guard let px else { return false }
+            return px.r > 200 && px.g < 80 && px.b < 80
+        }
+        // The middle fifth of each frame: red once the image has loaded.
+        let middle = CGRect(x: 0.4, y: 0.3, width: 0.2, height: 0.4)
+        var loaded = false
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            if isRed(Self.averageColor(of: contain.screenshot().image, in: middle)),
+               isRed(Self.averageColor(of: cover.screenshot().image, in: middle)) {
+                loaded = true
+                break
+            }
+            usleep(500_000)
+        }
+        XCTAssertTrue(loaded, "the fit images never rendered red — fetch/decode/draw failed")
+
+        let leftStrip = CGRect(x: 0.02, y: 0.3, width: 0.1, height: 0.4)
+        XCTAssertTrue(
+            isRed(Self.averageColor(of: cover.screenshot().image, in: leftStrip)),
+            "fit=cover left the edge of its frame empty — the image was not scaled to fill"
+        )
+        XCTAssertFalse(
+            isRed(Self.averageColor(of: contain.screenshot().image, in: leftStrip)),
+            "fit=contain painted the edge of its frame — the image was cropped or stretched"
+        )
+
+        // Overflow: a strip 6 to 12 points ABOVE the cover frame, in screen
+        // coordinates. An unclipped cover image is 24 points taller than its
+        // frame on each side, so this strip would be red.
+        let screen = XCUIScreen.main.screenshot().image
+        let window = app.windows.firstMatch.frame
+        let frame = cover.frame
+        let above = CGRect(
+            x: (frame.midX - 8) / window.width,
+            y: (frame.minY - 12) / window.height,
+            width: 16 / window.width,
+            height: 6 / window.height
+        )
+        XCTAssertFalse(
+            isRed(Self.averageColor(of: screen, in: above)),
+            "fit=cover drew outside its frame — the scaled image is not clipped"
+        )
+    }
+
+    /// Average colour of a region of a UIImage. `unit` is the region in unit
+    /// coordinates (0...1 on both axes, origin top-left).
+    private static func averageColor(of image: UIImage, in unit: CGRect) -> (r: Int, g: Int, b: Int)? {
+        guard let cg = image.cgImage else { return nil }
+        let w = CGFloat(cg.width)
+        let h = CGFloat(cg.height)
+        let rect = CGRect(x: unit.minX * w, y: unit.minY * h, width: unit.width * w, height: unit.height * h).integral
+        guard let cropped = cg.cropping(to: rect) else { return nil }
+        return averageColor(of: UIImage(cgImage: cropped))
+    }
+
     /// Average colour of a UIImage: draw the whole image into a 1x1 RGBA
     /// context — for the solid-red fixture the average IS the fixture
     /// colour, and averaging is immune to off-by-center sampling.

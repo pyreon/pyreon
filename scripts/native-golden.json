@@ -2792,8 +2792,8 @@
       "warnings": 0
     },
     "golden-fixture:flow-46.tsx|swift": {
-      "sha": "6d48d40b72632a0398add5701a0c196ed326506fde4894eefa4d96206f4cce09",
-      "bytes": 162493,
+      "sha": "8fb95fea471c0460f2a0a387d73c8d4187100b8269218f7b90f173192a06bb8c",
+      "bytes": 162503,
       "warnings": 3
     },
     "golden-fixture:flow-46.tsx|kotlin": {
@@ -3252,8 +3252,8 @@
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|swift": {
-      "sha": "021211e9dc53153346a681d9d1aca585541044cb2747015baab0edb117e8037b",
-      "bytes": 13602,
+      "sha": "5f5863b293af5d2f6fa893fd0d8976af803d9a775be0dec129f4bf4301cc7ae5",
+      "bytes": 13612,
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|kotlin": {
@@ -7612,13 +7612,13 @@
       "warnings": 0
     },
     "example:native-router-demo/RouterApp.tsx|swift": {
-      "sha": "966eac1d39f6f77feb75240271ab31c6a9b4024d915b1a84299e2adc4d9984e5",
-      "bytes": 44538,
+      "sha": "6a1fce9ac87875ddf5d118331adeb62a3ac9776a1365975ac1db57a4b7122a25",
+      "bytes": 45205,
       "warnings": 1
     },
     "example:native-router-demo/RouterApp.tsx|kotlin": {
-      "sha": "fdd61ced44cee0b493f9fbf06eaa4f0e961b3c202bbc5a2fb1d534db50d75bd3",
-      "bytes": 37336,
+      "sha": "6f051edb2a2ec5927732e981e1c3a1fa23229e33df56774d6322778b6ee29164",
+      "bytes": 37808,
       "warnings": 1
     },
     "example:native-router-demo/SpringPage.tsx|swift": {
@@ -7672,8 +7672,8 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "06a7ff8cc2d317323499d1fc83731a4e3cff8137c706f47c7e886b412b73f922",
-      "bytes": 192609,
+      "sha": "3b116a208c307b31792695deb1ee6e36dcf641bac00f66e22a36ff5d0ae61758",
+      "bytes": 192619,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
