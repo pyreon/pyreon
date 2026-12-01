@@ -22,6 +22,7 @@ const Page = () => {
   useHead({ htmlAttrs: { lang: 'cs' }, bodyAttrs: { class: 'home' } })
   return h('h1', null, 'Domů')
 }
+
 const routes: RouteRecord[] = [{ path: '/', component: Page }]
 
 describe('ISR', () => {

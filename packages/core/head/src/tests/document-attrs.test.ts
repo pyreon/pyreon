@@ -103,6 +103,7 @@ describe('client: class on <html> / <body> is merged, not replaced', () => {
             ? { htmlAttrs: { lang: 'en', class: 'theme-en' } }
             : {},
       )
+
       return h('div', null)
     }
     mount(h(HeadProvider, { context: createHeadContext(), children: h(Page, null) }), container)

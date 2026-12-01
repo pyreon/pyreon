@@ -37,6 +37,7 @@ export function serializeHead(
     if (i > 0) out += '\n  '
     out += serializeTag(tags[i] as HeadTag, titleTemplate, nonce)
   }
+
   return out
 }
 
@@ -91,6 +92,7 @@ function serializeTag(
   // comment-opener sequences without changing what the body means (`\/` and
   // `\!` are identity escapes inside JS strings and CSS).
   const body = content.replace(/<\/(script|style|noscript)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
+
   return `${open}>${body}</${tag.tag}>`
 }
 
@@ -104,6 +106,7 @@ function isJsonScriptType(type: string | undefined): boolean {
   if (!type) return false
   const semi = type.indexOf(';')
   const t = (semi === -1 ? type : type.slice(0, semi)).trim().toLowerCase()
+
   return t === 'importmap' || t === 'speculationrules' || t.endsWith('/json') || t.endsWith('+json')
 }
 
@@ -148,6 +151,7 @@ function esc(s: string): string {
     result += rep
     start = i + 1
   }
+
   return start < s.length ? result + s.slice(start) : result
 }
 
@@ -158,10 +162,72 @@ interface SourceAttr {
   value: string
 }
 
+const SPACE = /\s/
+
+/** Skip whitespace from `i`. */
+function skipSpace(html: string, i: number): number {
+  let j = i
+  while (j < html.length && SPACE.test(html.charAt(j))) j++
+  return j
+}
+
+/**
+ * Read an attribute value starting at `i` (just after `=` and whitespace):
+ * quoted or unquoted. Returns the value and the index after it, or `null`
+ * for an unterminated quote.
+ */
+function readValue(html: string, i: number): { value: string; next: number } | null {
+  const quote = html.charAt(i)
+  if (quote === '"' || quote === "'") {
+    const close = html.indexOf(quote, i + 1)
+    return close < 0 ? null : { value: html.slice(i + 1, close), next: close + 1 }
+  }
+  let j = i
+  while (j < html.length && !/[\s>]/.test(html.charAt(j))) j++
+
+  return { value: html.slice(i, j), next: j }
+}
+
+/**
+ * Read one attribute (`name`, `name=value`, `name="value"`) starting at `i`.
+ * Returns it with the index after it, or `null` for an unterminated quote.
+ */
+function readAttr(html: string, i: number): { attr: SourceAttr; next: number } | null {
+  let j = i
+  while (j < html.length && !/[\s=>/]/.test(html.charAt(j))) j++
+  const name = html.slice(i, j)
+  const eq = skipSpace(html, j)
+  if (html.charAt(eq) !== '=') return { attr: { name, raw: name, value: '' }, next: j }
+  const read = readValue(html, skipSpace(html, eq + 1))
+  if (read === null) return null
+
+  return { attr: { name, raw: html.slice(i, read.next), value: read.value }, next: read.next }
+}
+
+/**
+ * Parse the attribute list of a start tag from `i` (just after the tag name)
+ * to its closing `>`. Quote-aware, so a `>` inside a quoted value does not end
+ * the tag. `null` when the tag never closes.
+ */
+function readAttrs(html: string, i: number): { attrs: SourceAttr[]; end: number } | null {
+  const attrs: SourceAttr[] = []
+  let at = i
+  while (at < html.length) {
+    while (at < html.length && /[\s/]/.test(html.charAt(at))) at++
+    if (at >= html.length) return null
+    if (html.charAt(at) === '>') return { attrs, end: at + 1 }
+    const read = readAttr(html, at)
+    if (read === null) return null
+    attrs.push(read.attr)
+    at = read.next
+  }
+
+  return null
+}
+
 /**
  * Locate the first `<tagName …>` start tag in `html` and split its attribute
- * list. Quote-aware, so a `>` inside a quoted value does not end the tag.
- * `<!doctype html>` and `<htmlx>` are not matches. Returns `null` when the
+ * list. `<!doctype html>` and `<htmlx>` are not matches. `null` when the
  * fragment has no such tag.
  */
 function findStartTag(
@@ -170,46 +236,18 @@ function findStartTag(
 ): { start: number; end: number; attrs: SourceAttr[] } | null {
   const lower = html.toLowerCase()
   const needle = `<${tagName}`
-  let from = 0
-  for (;;) {
-    const start = lower.indexOf(needle, from)
-    if (start < 0) return null
+  let start = lower.indexOf(needle)
+  while (start >= 0) {
     const after = html.charAt(start + needle.length)
-    if (after === '>' || after === '/' || /\s/.test(after)) {
-      const attrs: SourceAttr[] = []
-      let i = start + needle.length
-      while (i < html.length) {
-        while (i < html.length && /[\s/]/.test(html.charAt(i))) i++
-        if (i >= html.length) return null
-        if (html.charAt(i) === '>') return { start, end: i + 1, attrs }
-        const nameStart = i
-        while (i < html.length && !/[\s=>/]/.test(html.charAt(i))) i++
-        const name = html.slice(nameStart, i)
-        let value = ''
-        let j = i
-        while (j < html.length && /\s/.test(html.charAt(j))) j++
-        if (html.charAt(j) === '=') {
-          j++
-          while (j < html.length && /\s/.test(html.charAt(j))) j++
-          const quote = html.charAt(j)
-          if (quote === '"' || quote === "'") {
-            const close = html.indexOf(quote, j + 1)
-            if (close < 0) return null
-            value = html.slice(j + 1, close)
-            i = close + 1
-          } else {
-            const valueStart = j
-            while (j < html.length && !/[\s>]/.test(html.charAt(j))) j++
-            value = html.slice(valueStart, j)
-            i = j
-          }
-        }
-        attrs.push({ name, raw: html.slice(nameStart, i), value })
-      }
-      return null
+    if (after === '>' || after === '/' || SPACE.test(after)) {
+      const parsed = readAttrs(html, start + needle.length)
+
+      return parsed === null ? null : { start, end: parsed.end, attrs: parsed.attrs }
     }
-    from = start + needle.length
+    start = lower.indexOf(needle, start + needle.length)
   }
+
+  return null
 }
 
 /** Merge `attrs` into the first `<tagName>` start tag of `html`. */
@@ -253,6 +291,7 @@ function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, 
     }
   }
   const open = `<${html.slice(tag.start + 1, tag.start + 1 + tagName.length)}`
+
   return html.slice(0, tag.start) + open + parts.map((p) => ` ${p}`).join('') + '>' + html.slice(tag.end)
 }
 
@@ -285,5 +324,6 @@ export function applyDocumentAttrs(
   let out = html
   if (htmlAttrs) out = mergeIntoStartTag(out, 'html', htmlAttrs)
   if (bodyAttrs) out = mergeIntoStartTag(out, 'body', bodyAttrs)
+
   return out
 }

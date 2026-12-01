@@ -1,3 +1,4 @@
+import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -96,7 +97,6 @@ import { serializeServerConfig } from "./server-config";
 import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
-import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
 
 const VIRTUAL_ROUTES_ID = "virtual:zero/routes";

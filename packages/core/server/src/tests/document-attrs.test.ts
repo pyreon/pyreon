@@ -24,7 +24,9 @@ const Czech: ComponentFn = () => {
   useHead({ title: 'Domů', htmlAttrs: { lang: 'cs', class: 'theme-cs' }, bodyAttrs: { class: 'home' } })
   return h('h1', null, 'Domů')
 }
+
 const Plain: ComponentFn = () => h('p', null, 'no head attrs')
+
 const NotFound: ComponentFn = () => {
   useHead({ htmlAttrs: { lang: 'de' } })
   return h('p', { 'data-testid': 'not-found' }, 'Nicht gefunden')

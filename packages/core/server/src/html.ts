@@ -58,6 +58,7 @@ export function compileTemplate(template: string): CompiledTemplate {
   const [beforeHead, afterHead] = splitOnce(template, '<!--pyreon-head-->')
   const [betweenHeadApp, afterApp] = splitOnce(afterHead, '<!--pyreon-app-->')
   const [betweenAppScripts, afterScripts] = splitOnce(afterApp, '<!--pyreon-scripts-->')
+
   return { parts: [beforeHead, betweenHeadApp, betweenAppScripts, afterScripts] }
 }
 
@@ -82,6 +83,7 @@ export function processTemplate(template: string, data: TemplateData): string {
     = hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs)
       ? applyDocumentAttrs(template, data.htmlAttrs, data.bodyAttrs)
       : template
+
   return doc
     .replace('<!--pyreon-head-->', () => data.head)
     .replace('<!--pyreon-app-->', () => data.app)
@@ -98,6 +100,7 @@ export function processCompiledTemplate(compiled: CompiledTemplate, data: Templa
     p0 = applyDocumentAttrs(p0, data.htmlAttrs, data.bodyAttrs)
     p1 = applyDocumentAttrs(p1, data.htmlAttrs, data.bodyAttrs)
   }
+
   return p0 + data.head + p1 + data.app + p2 + data.scripts + p3
 }
 
@@ -145,7 +148,9 @@ export function buildScriptsFast(
     // strict `script-src 'nonce-…'` policy blocked loader data on streamed pages.
     const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
     const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
+
     return `<script${nonceAttr}>window.__PYREON_LOADER_DATA__=${json}</script>\n  ${clientEntryTag}`
   }
+
   return clientEntryTag
 }
