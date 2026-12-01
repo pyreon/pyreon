@@ -40,6 +40,7 @@ export function safeIdent(name: string): string {
   if (!name.includes('-')) return name
   const segments = name.split('-').filter((s) => s.length > 0)
   if (segments.length === 0) return name
+
   return segments
     .map((seg, i) =>
       i === 0 ? seg : seg.charAt(0).toUpperCase() + seg.slice(1),
@@ -225,6 +226,7 @@ export function kotlinMember(name: string): string {
   if (PLAIN_IDENT.test(name)) return KOTLIN_KEYWORDS.has(name) ? '`' + name + '`' : name
   if (!KOTLIN_UNQUOTABLE.test(name)) return '`' + name + '`'
   const fallback = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+
   return KOTLIN_KEYWORDS.has(fallback) ? '`' + fallback + '`' : fallback
 }
 
@@ -260,6 +262,7 @@ function enumIdentBase(value: string): string {
   let ident = safeIdent(value).replace(/[^A-Za-z0-9_]/g, '_')
   if (/^_*$/.test(ident)) ident = `${ident}empty`
   if (/^[0-9]/.test(ident)) ident = `_${ident}`
+
   return ident
 }
 
