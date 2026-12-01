@@ -71,7 +71,9 @@ describe('@pyreon/native-cli build', () => {
       // font="Brand"> and this generic build passes no fonts map, so
       // the Swift emit warns + falls back to the canonical name (the
       // real build.sh passes --fonts and gets the PostScript map).
-      (w) => !w.file.includes('/tier2-') && !w.warning.includes('no bundled font'),
+      // The fixture dir is a corpus of independent snippets, not one app, so two of them declaring the same model
+      // (`Book`) is expected here; in an app it is a redeclaration, which the build names (duplicate-types.ts).
+      (w) => !w.file.includes('/tier2-') && !w.warning.includes('no bundled font') && !/ is declared by \d+ files /.test(w.warning),
     )
     expect(nonTier2Warnings).toEqual([])
 
@@ -109,7 +111,9 @@ describe('@pyreon/native-cli build', () => {
       // font="Brand"> and this generic build passes no fonts map, so
       // the Swift emit warns + falls back to the canonical name (the
       // real build.sh passes --fonts and gets the PostScript map).
-      (w) => !w.file.includes('/tier2-') && !w.warning.includes('no bundled font'),
+      // The fixture dir is a corpus of independent snippets, not one app, so two of them declaring the same model
+      // (`Book`) is expected here; in an app it is a redeclaration, which the build names (duplicate-types.ts).
+      (w) => !w.file.includes('/tier2-') && !w.warning.includes('no bundled font') && !/ is declared by \d+ files /.test(w.warning),
     )
     expect(nonTier2Warnings).toEqual([])
 

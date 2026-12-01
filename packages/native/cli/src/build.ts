@@ -16,6 +16,7 @@
 //   - Per-component output splitting beyond 1-file-in-1-file-out
 //   - Cross-file symbol resolution
 
+import { duplicateTypeWarnings } from './duplicate-types'
 import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { NativeCompiler, TargetLanguage } from '@pyreon/native-compiler'
@@ -691,6 +692,14 @@ export function build(options: BuildOptions): BuildResult {
     writeFileSync(outPath, finalCode, 'utf8')
     outputs.push({ source: input, output: outPath, code: finalCode })
   }
+
+  // Each file compiled alone; a type two outputs declare is only visible across them (#4949).
+  warnings.push(
+    ...duplicateTypeWarnings(
+      options.target,
+      outputs.map((o) => ({ file: o.source, code: o.code })),
+    ),
+  )
 
   return { filesCompiled: outputs.length, warnings, outputs, skippedWebEntries }
 }

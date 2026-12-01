@@ -83,6 +83,8 @@ export type { ServiceDescriptor } from './services'
 export type * from './plugin'
 export type { ParseRefinement, ParseRefinementTarget } from './parse-extensions'
 export type * from './types'
+export { swiftSourcesIn, typecheckSwiftAppModule } from './app-module-typecheck'
+export type { AppModuleFile, AppModuleTypecheck } from './app-module-typecheck'
 export {
   validateSwift,
   validateSwiftTypecheck,

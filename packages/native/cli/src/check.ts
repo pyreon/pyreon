@@ -24,8 +24,12 @@ import {
   isSwiftUIAvailable,
   type TargetLanguage,
   type NativeCompiler,
+  swiftSourcesIn,
+  typecheckSwiftAppModule,
 } from '@pyreon/native-compiler'
 import { findTsxFiles, isWebOnlyEntry } from './build'
+import { duplicateTypeWarnings } from './duplicate-types'
+import { nearestPackageDir, resolveNativeSources } from './native-sources'
 
 export interface CheckOptions {
   compiler?: Pick<NativeCompiler, 'transform'> | undefined
@@ -91,6 +95,7 @@ export function extractPosition(
   }
   const colon = message.match(/:(\d+):(\d+):/)
   if (colon) return { line: Number(colon[1]), column: Number(colon[2]) }
+
   return undefined
 }
 
@@ -118,8 +123,10 @@ export function resolveCheckInputs(source: string): string[] {
     if (!abs.endsWith('.tsx')) {
       throw new Error(`[Pyreon] check: ${source} is not a .tsx file`)
     }
+
     return [abs]
   }
+
   return findTsxFiles(abs)
 }
 
@@ -145,6 +152,10 @@ export interface CheckSourceOptions {
 }
 
 export interface CheckSourceResult {
+  /** The Swift the source compiled to (when Swift was a target and the transform succeeded). */
+  swift?: string | undefined
+  /** The Kotlin the source compiled to (when Kotlin was a target and the transform succeeded). */
+  kotlin?: string | undefined
   /**
    * True when the source is a web-only entry (imports the DOM / SSR
    * runtime) — the caller should skip it, exactly as `check()` does
@@ -174,11 +185,15 @@ export function checkSource(
   const typecheckRequestedButUnavailable =
     options.typecheck === true && !isSwiftUIAvailable()
 
+  let swift: string | undefined
+  let kotlin: string | undefined
   for (const target of options.targets) {
     let emitted: string | undefined
     try {
       const result = (options.compiler ?? { transform }).transform(code, { target, filename: fileName })
       emitted = result.code
+      if (target === 'swift') swift = emitted
+      else kotlin = emitted
       for (const w of result.warnings) {
         findings.push({ file: fileName, target, kind: 'warning', message: w })
       }
@@ -217,7 +232,51 @@ export function checkSource(
       }
     }
   }
-  return { webEntry: false, findings }
+
+  return { webEntry: false, findings, swift, kotlin }
+}
+
+/**
+ * The Swift sources the app's iOS target compiles besides its own emit — the base runtime and router and every
+ * installed package's co-located Swift — resolved with the walk `pyreon-native wire` uses. `undefined` when the base
+ * runtime is not installed beside the app (`@pyreon/native-runtime-swift`), so there is no app module to model.
+ */
+function appRuntimeSwift(source: string): string[] | undefined {
+  const appDir = nearestPackageDir(resolve(source))
+  if (appDir === null) return undefined
+  const res = resolveNativeSources(appDir)
+  if (!res.swift.some((s) => s.package === '@pyreon/native-runtime-swift')) return undefined
+
+  return swiftSourcesIn(res.swift.map((s) => s.dir))
+}
+
+/**
+ * `--typecheck` over a whole source tree: every file's Swift and the app's runtime sources in ONE compile, as the
+ * iOS build compiles them (#4944: a co-located capability such as `PyreonFetch` was not found; #4949: a type declared
+ * by a sibling file's output was not found). Each error is reported on the file it is in.
+ */
+function typecheckAppModule(emitted: readonly { file: string; swift: string }[], runtime: readonly string[], source: string): CheckFinding[] {
+  const verdict = typecheckSwiftAppModule(
+    emitted.map((e) => ({ name: e.file, code: e.swift })),
+    runtime,
+  )
+  if (verdict.skipped !== undefined) {
+    return emitted.map((e) => ({ file: e.file, target: 'swift' as const, kind: 'typecheck-skipped' as const, message: verdict.skipped! }))
+  }
+  const findings: CheckFinding[] = []
+  for (const [file, message] of verdict.errors) {
+    findings.push(withPosition({ file, target: 'swift', kind: 'typecheck-error', message }))
+  }
+  if (verdict.environment !== undefined) {
+    findings.push({
+      file: resolve(source),
+      target: 'swift',
+      kind: 'typecheck-error',
+      message: `[Pyreon] the app's Swift module does not typecheck in the runtime or a package's co-located Swift (an app type may shadow a runtime name, or the installed @pyreon packages are of different versions):\n${verdict.environment}`,
+    })
+  }
+
+  return findings
 }
 
 export function check(options: CheckOptions): CheckResult {
@@ -227,12 +286,17 @@ export function check(options: CheckOptions): CheckResult {
   const skippedWebEntries: string[] = []
   let filesChecked = 0
 
+  // With the app's runtime installed, the Swift typecheck runs once over the whole app module; without it, file by
+  // file against the base helpers (the previous behaviour).
+  const runtime = options.typecheck === true && targets.includes('swift') ? appRuntimeSwift(options.source) : undefined
+  const emitted: { file: string; swift: string }[] = []
+  const kotlinOut: { file: string; code: string }[] = []
   for (const file of inputs) {
     const code = readFileSync(file, 'utf8')
     const result = checkSource(code, file, {
       targets,
       compiler: options.compiler,
-      ...(options.typecheck ? { typecheck: true } : {}),
+      ...(options.typecheck === true && runtime === undefined ? { typecheck: true } : {}),
     })
     if (result.webEntry) {
       skippedWebEntries.push(file)
@@ -240,12 +304,22 @@ export function check(options: CheckOptions): CheckResult {
     }
     filesChecked++
     findings.push(...result.findings)
+    if (result.swift !== undefined) emitted.push({ file, swift: result.swift })
+    if (result.kotlin !== undefined) kotlinOut.push({ file, code: result.kotlin })
   }
+  for (const [target, outputs] of [
+    ['swift', emitted.map((e) => ({ file: e.file, code: e.swift }))],
+    ['kotlin', kotlinOut],
+  ] as const) {
+    for (const d of duplicateTypeWarnings(target, outputs)) findings.push({ file: d.file, target, kind: 'warning', message: d.warning })
+  }
+  if (runtime !== undefined && emitted.length > 0) findings.push(...typecheckAppModule(emitted, runtime, options.source))
 
   const errorCount = findings.filter(
     (f) => f.kind === 'error' || f.kind === 'typecheck-error',
   ).length
   const warningCount = findings.filter((f) => f.kind === 'warning').length
+
   return { filesChecked, skippedWebEntries, findings, errorCount, warningCount }
 }
 
@@ -265,6 +339,7 @@ export function collectMtimes(files: string[]): Record<string, number> {
       // file vanished between resolve + stat — treat as absent.
     }
   }
+
   return out
 }
 
@@ -279,6 +354,7 @@ export function mtimesChanged(
   for (const k of curKeys) {
     if (prev[k] !== cur[k]) return true
   }
+
   return false
 }
 

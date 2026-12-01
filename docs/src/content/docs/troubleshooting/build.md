@@ -271,6 +271,12 @@ The HTML parser case-adjusts SVG element names (`linearGradient`, `clipPath`, `f
 
 ---
 
+### PMTC: a cross-file type COPIED into every importer.
+
+PMTC compiles one file at a time, so `inline-hooks.ts` copies a type a file imports from a sibling into it, to type the file. Copied and DECLARED, it was declared by the sibling and by every importer — in one Swift module / one Kotlin package, an invalid redeclaration (#4949). A copy from a compiled sibling (`.tsx`) is now `external` (types the file, never declared); its reserved names are read renamed (`readTypeModule`) so the copy and the file agree on `Box_`. The per-file `check --typecheck` relied on the duplicate to find the type, and never saw co-located package Swift either (`PyreonFetch`, #4944): a check must compile what the build compiles, so it now typechecks the app module (`app-module-typecheck.ts`, runtime list from the same walk as `wire`). Lock: `native-cross-file-types.test.ts`, cli `check-app-module.test.ts`.
+
+---
+
 ### A per-file gate cannot see cross-file collisions; add a cheap separate check.
 
 `@pyreon/native-runtime-kotlin` verifies each file alone against stubs (`verify-kotlin.ts --service=X`), but examples compile `runtime-kotlin` and `router-kotlin` as one Gradle module, where duplicate top-level names fail with `Redeclaration:`. `packages/native/runtime-kotlin/scripts/check-duplicate-declarations.ts` scans every top-level `package::name` across both source roots. It runs unconditionally (outside the `kotlinc` guard and the CI-skip branch), keys functions on name + parameter list so overloads pass, and fails on an empty scan or missing root. A whole-source-set compile is not used because the per-module stubs deliberately disagree. Lock: `packages/internals/test-utils/src/tests/check-duplicate-declarations.test.ts`. Second instance, in the EMITTER: PMTC wrote `PyreonSchemaError` / `PyreonParseResult` into every schema-bearing file, so two such files passed every per-file gate and failed together in one target. Shared emitted types belong in the runtime, declared once (`private` is no escape — the emitted public `parse`/`safeParse` signatures name them). `validateSwiftFilesWithStubs` / `validateKotlinFiles` compile several emitted files as one module; lock: `packages/native/compiler/src/tests/multi-module-compile.test.ts`.

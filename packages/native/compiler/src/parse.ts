@@ -253,6 +253,12 @@ export interface ParseOptions {
    * transform in progress — else the built-in defaults.
    */
   readonly registries?: CompilerRegistries | undefined
+  /**
+   * Read a sibling module the file copies a type from (`inline-hooks.ts`), by absolute path. The compiler
+   * passes one that applies the same Swift reserved-name rename this file got, so a copied type and the file's use of
+   * it agree (`Box` → `Box_` in both). Defaults to the filesystem as written.
+   */
+  readonly readTypeModule?: ((absolutePath: string) => string | undefined) | undefined
 }
 
 export function parsePyreon(
@@ -260,36 +266,38 @@ export function parsePyreon(
   filename = 'input.tsx',
   options: ParseOptions = {},
 ): ParseResult {
-  const { registries } = options
+  const { registries, readTypeModule: readModule } = options
   return registries === undefined
-    ? parsePyreonWithPlain(source, filename)
-    : withRegistries(registries, () => parsePyreonWithPlain(source, filename))
+    ? parsePyreonWithPlain(source, filename, readModule)
+    : withRegistries(registries, () => parsePyreonWithPlain(source, filename, readModule))
 }
 
-function parsePyreonWithPlain(source: string, filename: string): ParseResult {
-  return parsePyreonPlainStage(source, filename)
+type ModuleReader = ParseOptions['readTypeModule']
+
+function parsePyreonWithPlain(source: string, filename: string, readModule?: ModuleReader): ParseResult {
+  return parsePyreonPlainStage(source, filename, readModule)
 }
 
 /**
  * Inline same-file custom hooks (`inline-hooks.ts`) into the components that call them, then parse. Runs AFTER the
  * Plain-Mode pre-pass so a Plain-Mode hook is inlined in its classic form. Warnings from the inlining are prepended.
  */
-function parseWithInlinedHooks(source: string, filename: string): ParseResult {
+function parseWithInlinedHooks(source: string, filename: string, readModule?: ModuleReader): ParseResult {
   // Component declarations first (every spelling → a `function` declaration), then props destructuring (→ `props.x`),
   // then hook inlining. Each is a property of how a component is WRITTEN, so each normalises the source into the one
   // form the parser lowers.
   const forms = normalizeComponentForms(source, filename)
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
-  const inlined = inlineCustomHooks(code, filename)
-  const result = parsePyreonClassic(inlined?.code ?? code, filename)
+  const inlined = inlineCustomHooks(code, filename, readModule === undefined ? {} : { readTypeModule: readModule })
+  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []))
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
 
   return result
 }
 
-function parsePyreonPlainStage(source: string, filename: string): ParseResult {
+function parsePyreonPlainStage(source: string, filename: string, readModule?: ModuleReader): ParseResult {
   // Plain-Mode shared source: run the SAME source-to-source pre-pass the web
   // compiler runs (`@pyreon/compiler/plain` — a light subpath: magic-string +
   // oxc-parser only), so PMTC parses the classic shapes it already
@@ -302,14 +310,14 @@ function parsePyreonPlainStage(source: string, filename: string): ParseResult {
       const plainWarnings = plained.warnings.map(
         (w) => `${w.message} (${filename}:${w.line}:${w.column})`,
       )
-      const result = parseWithInlinedHooks(plained.code, filename)
+      const result = parseWithInlinedHooks(plained.code, filename, readModule)
       if (plainWarnings.length > 0) result.warnings.unshift(...plainWarnings)
 
       return result
     }
   }
 
-  return parseWithInlinedHooks(source, filename)
+  return parseWithInlinedHooks(source, filename, readModule)
 }
 
 /**
@@ -334,7 +342,19 @@ function formatParseError(
   return `${filename}:${line}:${column}: ${err.message}`
 }
 
-function parsePyreonClassic(source: string, filename = 'input.tsx'): ParseResult {
+/** The name a top-level `type X = …` / `interface X { … }` declares (exported or not). */
+function topLevelTypeName(node: AnyNode): string | undefined {
+  const decl = node.type === 'ExportNamedDeclaration' && node.declaration ? node.declaration : node
+  if (decl.type !== 'TSTypeAliasDeclaration' && decl.type !== 'TSInterfaceDeclaration') return undefined
+
+  return decl.id?.name as string | undefined
+}
+
+function parsePyreonClassic(
+  source: string,
+  filename = 'input.tsx',
+  externalTypes: ReadonlySet<string> = new Set(),
+): ParseResult {
   const ctx: ParseCtx = {
     warnings: [],
     source,
@@ -510,22 +530,28 @@ function parsePyreonClassic(source: string, filename = 'input.tsx'): ParseResult
     warnUnsupportedTopLevelDecl(node, ctx)
     const comp = tryComponentFromTopLevel(node, ctx)
     if (comp) components.push(comp)
+    // A type copied in from a compiled sibling module (`inline-hooks.ts`) types this file but is declared by the
+    // sibling's own output — every enum / struct it produces (the lifted nested ones too) is external (#4949).
+    const typeName = topLevelTypeName(node)
+    const declaredElsewhere = typeName !== undefined && externalTypes.has(typeName)
+    const markExternal = <T extends EnumIR | StructIR>(xs: T[]): T[] =>
+      declaredElsewhere ? xs.map((x) => ({ ...x, external: true })) : xs
     const en = tryEnumFromTypeAlias(node, ctx)
-    if (en) enums.push(en)
+    if (en) enums.push(...markExternal([en]))
     // G5 follow-up: try struct extraction for object-shape type aliases.
     // Falls through silently when the alias is a union (already caught by
     // tryEnumFromTypeAlias above) OR a non-object alias (`type Foo = string`).
     const st = tryStructFromTypeAlias(node, ctx)
-    if (st) structs.push(...liftInlineObjects(st, declaredTypeNames, ctx))
+    if (st) structs.push(...markExternal(liftInlineObjects(st, declaredTypeNames, ctx)))
     // A discriminated union of object shapes synthesizes a FAT struct —
     // the representation that lets a heterogeneous command list share one
     // array on Swift/Kotlin. See tryStructFromObjectUnion.
     const stUnion = tryStructFromObjectUnion(node, ctx)
-    if (stUnion) structs.push(stUnion)
+    if (stUnion) structs.push(...markExternal([stUnion]))
     // Same struct synthesis for a top-level `interface X { … }` (bails + warns
     // itself on generics/extends/empty — see tryStructFromInterface).
     const stIface = tryStructFromInterface(node, ctx)
-    if (stIface) structs.push(...liftInlineObjects(stIface, declaredTypeNames, ctx))
+    if (stIface) structs.push(...markExternal(liftInlineObjects(stIface, declaredTypeNames, ctx)))
     const claimedItem = tryPluginTopLevel(node, ctx)
     if (claimedItem) {
       moduleItems.push(claimedItem)

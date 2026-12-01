@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs'
 import {
   verbatimPlatformWarnings,
   verbatimPyreonCallWarnings,
@@ -110,6 +111,17 @@ function swiftNames(source: string, target: string, filename: string | undefined
   const reserved = enabled ? renameSwiftReservedNames(source, filename) : undefined
 
   return { enabled, source: reserved?.code ?? source, reserved }
+}
+
+/**
+ * A sibling module as the Swift emit of THAT file sees it: with its reserved names renamed. A type copied in from it
+ * (`inline-hooks.ts`) is then spelled as this file spells it after its own rename (`import type { Box_ }` finds `Box_`).
+ */
+function readRenamedSibling(path: string): string | undefined {
+  if (!existsSync(path)) return undefined
+  const source = readFileSync(path, 'utf8')
+
+  return renameSwiftReservedNames(source, path)?.code ?? source
 }
 
 /** The type names a module declares. */
@@ -316,7 +328,7 @@ export function createCompiler<Target extends string = never>(
       )
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource)
-    let module = parsePyreon(swift.source, resolvedOptions.filename)
+    let module = parsePyreon(swift.source, resolvedOptions.filename, swift.enabled ? { readTypeModule: readRenamedSibling } : {})
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({

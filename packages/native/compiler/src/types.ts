@@ -904,6 +904,8 @@ export interface EnumIR {
   name: string
   /** Allowed values from the union branches (`'all'` → `'all'`). */
   cases: string[]
+  /** Declared by another compiled file of the app (a type imported from a sibling `.tsx`): used, never DECLARED here. */
+  external?: boolean
 }
 
 /**
