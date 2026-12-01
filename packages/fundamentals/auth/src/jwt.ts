@@ -1,5 +1,5 @@
-import { AuthError, assertHttps, send, timingSafeEqual } from './oidc'
-import type { FetchLike, OidcMetadata } from './oidc'
+import { AuthError, assertHttps, request, resolveTimeoutMs, timingSafeEqual } from './oidc'
+import type { FetchLike, OidcMetadata, RequestOptions } from './oidc'
 import { decodeBase64url } from './pkce'
 
 /** A JSON Web Key as published in a provider's JWKS. */
@@ -65,18 +65,23 @@ function importVerifyKey(jwk: Jwk, alg: (typeof ALGS)[keyof typeof ALGS]['import
   return p
 }
 
-export async function fetchJwks(meta: OidcMetadata, fetchImpl: FetchLike = (i, o) => fetch(i, o)): Promise<Jwk[]> {
+export async function fetchJwks(
+  meta: OidcMetadata,
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+  opts: RequestOptions = {},
+): Promise<Jwk[]> {
   if (!meta.jwks_uri) throw new AuthError('no_jwks', 'provider metadata has no jwks_uri')
   // Same rule as discovery: https, or loopback http for a local dev provider.
   assertHttps(meta.jwks_uri, 'jwks_uri')
-  const res = await send(fetchImpl, meta.jwks_uri, { redirect: 'error' })
-  if (!res.ok) throw new AuthError('jwks_failed', `jwks returned ${res.status}`)
-  let body: unknown
-  try {
-    body = await res.json()
-  } catch {
-    throw new AuthError('jwks_failed', 'jwks document is not JSON')
+  const read = async (res: Response): Promise<unknown> => {
+    if (!res.ok) throw new AuthError('jwks_failed', `jwks returned ${res.status}`)
+    try {
+      return await res.json()
+    } catch {
+      throw new AuthError('jwks_failed', 'jwks document is not JSON')
+    }
   }
+  const body = await request(fetchImpl, meta.jwks_uri, { init: { redirect: 'error' }, read }, opts)
   const keys = (body as { keys?: unknown } | null)?.keys
   if (!Array.isArray(keys)) throw new AuthError('jwks_failed', 'jwks document has no keys array')
 
@@ -95,6 +100,13 @@ export interface JwksCacheOptions {
   minRefreshMs?: number
   /** Clock, for tests. */
   now?: () => number
+  /**
+   * How long one key-set fetch may take before it fails with `AuthError` `timeout`. Default
+   * 30 000 ms; `0`, `Infinity` or a value above 2 147 483 647 (the largest timer delay) disables
+   * it; a negative number or `NaN` throws `AuthError` `invalid_timeout` when the cache is created.
+   * `createAuth` passes its own `timeoutMs`.
+   */
+  timeoutMs?: number | undefined
 }
 
 export interface JwksCache {
@@ -117,6 +129,8 @@ export function createJwksCache(
   fetchImpl: FetchLike = (i, o) => fetch(i, o),
   opts: JwksCacheOptions = {},
 ): JwksCache {
+  // A bad deadline is a configuration error now, not a failed key fetch on the first sign-in.
+  resolveTimeoutMs(opts.timeoutMs)
   const maxAge = opts.maxAgeMs ?? 3_600_000
   const minRefresh = opts.minRefreshMs ?? 60_000
   const now = opts.now ?? Date.now
@@ -126,7 +140,7 @@ export function createJwksCache(
 
   const load = (): Promise<Jwk[]> => {
     if (inflight) return inflight
-    const p = fetchJwks(meta, fetchImpl).then(
+    const p = fetchJwks(meta, fetchImpl, { timeoutMs: opts.timeoutMs }).then(
       (k) => {
         cached = k
         fetchedAt = now()

@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createAuth, memoryFlowStore } from '../index'
 import { base64url } from '../pkce'
-import type { FetchLike, Jwk } from '../index'
+import type { FetchLike, Jwk, OidcMetadata } from '../index'
 import { _resetRedirectClaims } from '../redirects'
 
 // Redirect-URI claims are process-wide (see redirects.ts); each test starts with none.
@@ -89,6 +89,9 @@ async function runWith(kp: { priv: CryptoKey; jwk: Jwk }, s: Scenario) {
     token_endpoint: `${issuer}/token`,
   }
   if (s.jwks !== false) meta.jwks_uri = `${issuer}/jwks`
+  // Discovery refuses a document without jwks_uri, so a provider without keys is EXPLICIT metadata
+  // (oauth2(…), github, facebook).
+  const explicit = s.jwks === false
   let nonce = ''
   const f: FetchLike = async (u) => {
     if (u.endsWith('openid-configuration')) return json(meta)
@@ -98,7 +101,7 @@ async function runWith(kp: { priv: CryptoKey; jwk: Jwk }, s: Scenario) {
   }
   const redirects: string[] = []
   const auth = createAuth({
-    issuer,
+    ...(explicit ? { metadata: meta as unknown as OidcMetadata } : { issuer }),
     client: { clientId: 'app', redirectUri: 'https://app.example/cb' },
     flows: memoryFlowStore(),
     binding: 'b1',
