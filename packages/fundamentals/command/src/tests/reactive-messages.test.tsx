@@ -4,16 +4,23 @@
  * signal-backed locale updates an open palette in place (no remount, the query and page kept) and a closed one.
  *
  * The DOM half mounts `<CommandPalette>` and its parts through the real `h()` and `mount()` (the path the published
- * `lib/` takes: it is built with the JSX runtime, not the template compiler).
+ * `lib/` takes: it is built with the JSX runtime, not the template compiler). It passes some fields as GETTERS: `h()`
+ * renders a function-valued attribute or child reactively, so an accessor alone rendered right even before the fix,
+ * while a getter was read once by the old `{ ...DEFAULT_MESSAGES, ...messages }` copy. A custom layout in an app is
+ * compiled by the template compiler instead, so the last block compiles one through the real `transformJSX`.
  */
-import type { VNodeChild } from '@pyreon/core'
+import { transformJSX } from '@pyreon/compiler'
+import { h } from '@pyreon/core'
+import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { _resetHotkeys } from '@pyreon/hotkeys/internal'
 import { createI18n } from '@pyreon/i18n'
+import * as reactivity from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
+import * as runtimeDom from '@pyreon/runtime-dom'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createCommands } from '../commands'
-import { CommandEmpty, CommandInput, CommandList, CommandLoading, CommandPalette } from '../components'
+import { CommandEmpty, CommandInput, CommandList, CommandLoading, CommandPalette, usePalette } from '../components'
 import { createPalette } from '../palette'
 import type { Palette, PaletteMessagesInput, PaletteOptions } from '../palette-types'
 import type { Command, Commands } from '../types'
@@ -55,6 +62,28 @@ function localized(lang: () => Lang): Partial<PaletteMessagesInput> {
     recent: () => words[lang()].recent,
     back: () => words[lang()].back,
     close: () => words[lang()].close,
+    results: (n) => `${n} ${words[lang()].results}`,
+  }
+}
+
+/** The same words, half as getters (read once by a copy) and half as accessors (called at each read). */
+function mixed(lang: () => Lang): Partial<PaletteMessagesInput> {
+  return {
+    label: () => words[lang()].label,
+    placeholder: () => words[lang()].placeholder,
+    get noResults() {
+      return words[lang()].noResults
+    },
+    loading: () => words[lang()].loading,
+    get recent() {
+      return words[lang()].recent
+    },
+    get back() {
+      return words[lang()].back
+    },
+    get close() {
+      return words[lang()].close
+    },
     results: (n) => `${n} ${words[lang()].results}`,
   }
 }
@@ -129,6 +158,7 @@ describe('createPalette: messages follow a signal-backed locale', () => {
     expect(p.query()).toBe('s')
   })
 
+  // A compatibility check, not a regression test: it passes before the fix too, and guards the fix against breaking strings.
   it('plain strings work as before, and a field left out stays English', () => {
     const p = make({ messages: { noResults: 'Nic', back: 'Zpět' } })
     expect([p.messages.noResults, p.messages.back, p.messages.close, p.messages.results(2)]).toEqual(['Nic', 'Zpět', 'Close', '2 results'])
@@ -139,7 +169,7 @@ describe('<CommandPalette>: the rendered words follow the locale without a remou
   it('back and close names, the empty state and the live region update in place', async () => {
     registry.register([cmd('theme', { title: 'Theme', children: [runnable('dark', 'Dark')] })])
     const lang = signal<Lang>('en')
-    const p = make({ messages: localized(lang) })
+    const p = make({ messages: mixed(lang) })
     render(<CommandPalette palette={p} />)
     p.open('theme')
     await tick()
@@ -166,7 +196,7 @@ describe('<CommandPalette>: the rendered words follow the locale without a remou
 
   it('a switch while closed shows the new words at the next open', async () => {
     const lang = signal<Lang>('en')
-    const p = make({ messages: localized(lang) })
+    const p = make({ messages: mixed(lang) })
     render(<CommandPalette palette={p} />)
     lang.set('cs')
     p.open()
@@ -188,7 +218,7 @@ describe('<CommandPalette>: the rendered words follow the locale without a remou
     ])
     await registry.run('recent-one')
     const lang = signal<Lang>('en')
-    const p = make({ messages: localized(lang) })
+    const p = make({ messages: mixed(lang) })
     render(
       <CommandPalette palette={p}>
         <CommandInput />
@@ -215,5 +245,44 @@ describe('<CommandPalette>: the rendered words follow the locale without a remou
     expect(document.querySelector('.pcmd-loading')).toBe(loading)
     answer([])
     await tick()
+  })
+})
+
+/** Compile `source` (defining `Layout`) with the real compiler for the client, and return `Layout`. */
+function compileLayout(source: string): ComponentFn {
+  const { code } = transformJSX(source, 'layout.tsx', { ssr: false })
+  const body = code.replace(/^import[^\n]*\n/gm, '').replace(/^export\s+/gm, '')
+  const scope: Record<string, unknown> = { ...runtimeDom, ...reactivity, h, usePalette }
+  const names = Object.keys(scope).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k))
+
+  return new Function(...names, `${body}\nreturn Layout`)(...names.map((k) => scope[k])) as ComponentFn
+}
+
+describe('a custom layout compiled by the real compiler', () => {
+  // `back` and `noResults` are getters here: the runtime renders a function-valued attribute or text reactively on this path
+  // too, so with accessors alone this passed before the fix.
+  it('reads palette.messages in accessors, as documented: the attribute and the text follow the locale in place', async () => {
+    const Layout = compileLayout(`import { usePalette } from '@pyreon/command/components'
+export function Layout() {
+  const palette = usePalette()
+  return (
+    <div class="lay">
+      <button type="button" class="my-back" aria-label={() => palette.messages.back}>←</button>
+      <p class="my-empty">{() => palette.messages.noResults}</p>
+    </div>
+  )
+}`)
+    const lang = signal<Lang>('en')
+    const p = make({ messages: mixed(lang) })
+    render(h(CommandPalette, { palette: p }, h(Layout, null)))
+    p.open()
+    await tick()
+    const back = document.querySelector('.my-back') as HTMLButtonElement
+    const empty = document.querySelector('.my-empty') as HTMLElement
+    expect([back.getAttribute('aria-label'), empty.textContent]).toEqual(['Back', 'No results'])
+    lang.set('cs')
+    await tick()
+    expect([back.getAttribute('aria-label'), empty.textContent]).toEqual(['Zpět', 'Nic nenalezeno'])
+    expect(document.querySelector('.my-back')).toBe(back)
   })
 })
