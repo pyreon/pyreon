@@ -88,11 +88,11 @@ function DefaultLayout(props: CommandPaletteProps): VNodeChild {
   return (
     <>
       <div class="pcmd-header">
-        <button type="button" class="pcmd-btn pcmd-back" hidden={() => palette.page().length === 0} aria-label={palette.messages.back} onClick={() => palette.back()}>
+        <button type="button" class="pcmd-btn pcmd-back" hidden={() => palette.page().length === 0} aria-label={() => palette.messages.back} onClick={() => palette.back()}>
           <span aria-hidden="true">‹</span>
         </button>
         <CommandInput />
-        <button type="button" class="pcmd-btn pcmd-close" aria-label={palette.messages.close} onClick={() => palette.close()}>
+        <button type="button" class="pcmd-btn pcmd-close" aria-label={() => palette.messages.close} onClick={() => palette.close()}>
           <span aria-hidden="true">×</span>
         </button>
       </div>

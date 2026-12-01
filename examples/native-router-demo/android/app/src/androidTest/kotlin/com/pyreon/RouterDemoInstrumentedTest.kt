@@ -1091,6 +1091,42 @@ class RouterDemoInstrumentedTest {
         }
     }
 
+    // Media — Image `fit` GEOMETRY. The square red fixture goes into two
+    // frames twice as wide as they are tall. `contain` (ContentScale.Fit)
+    // keeps the whole square, so the left tenth of the frame is empty;
+    // `cover` (ContentScale.Crop) fills the frame, so the same spot is red.
+    // A `fit` that mapped to the wrong scale, or to none, swaps or equalises
+    // the two readings.
+    @Test
+    fun imageFitGeometryFollowsTheProp() {
+        composeRule.onNodeWithTag("home-page").assertIsDisplayed()
+        composeRule.onNodeWithText("View media").performClick()
+        composeRule.onNodeWithTag("media-page").assertIsDisplayed()
+
+        fun isRedAt(tag: String, xFraction: Float): Boolean = try {
+            val bmp = composeRule.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+            val p = bmp.getPixel((bmp.width * xFraction).toInt(), bmp.height / 2)
+            android.graphics.Color.red(p) > 200 &&
+                android.graphics.Color.green(p) < 80 &&
+                android.graphics.Color.blue(p) < 80
+        } catch (_: Throwable) {
+            false
+        }
+
+        // Both images have loaded once their centres are red.
+        composeRule.waitUntil(timeoutMillis = 20_000) {
+            isRedAt("fit-contain", 0.5f) && isRedAt("fit-cover", 0.5f)
+        }
+        org.junit.Assert.assertTrue(
+            "fit=cover left the edge of its frame empty — the image was not scaled to fill",
+            isRedAt("fit-cover", 0.1f),
+        )
+        org.junit.Assert.assertFalse(
+            "fit=contain painted the edge of its frame — the image was cropped or stretched",
+            isRedAt("fit-contain", 0.1f),
+        )
+    }
+
     // Media — VIDEO playback state through the REAL ExoPlayer pipeline. The
     // media page's <Video> lowers to PyreonVideoPlayer (Media3 ExoPlayer in
     // an AndroidView); autoPlay+muted+loop against the fixture's 1s clip
@@ -1110,6 +1146,25 @@ class RouterDemoInstrumentedTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("video-status").assertTextEquals("Video: playing")
+    }
+
+    // Media — AUDIO playback state through the real Media3 pipeline. The media
+    // page's <Audio> has no view on Android; autoPlay+loop against the
+    // fixture's clip (adb-reversed localhost:8790) and its onStatusChange
+    // drives the status text. "Audio: playing" can only render if the clip
+    // was fetched and playback started; a dead server, a dropped emit or a
+    // player that never starts leaves the text at "Audio: waiting".
+    @Test
+    fun audioPlaybackStateReachesUI() {
+        composeRule.onNodeWithTag("home-page").assertIsDisplayed()
+        composeRule.onNodeWithText("View media").performClick()
+        composeRule.onNodeWithTag("media-page").assertIsDisplayed()
+
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("Audio: playing")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("audio-status").assertTextEquals("Audio: playing")
     }
 
     // A global beforeEach guard written INLINE (`(to) => to.path !== GUARDED_PATH`) blocks navigation in the real

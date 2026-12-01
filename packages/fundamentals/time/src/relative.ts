@@ -62,6 +62,17 @@ export interface RelativeDistance {
   unit: RelativeUnit
 }
 
+/**
+ * Whole seconds of `diffMs`, truncated toward zero, keeping the direction when that is zero: under a second in the past is `-0`,
+ * which `Intl.RelativeTimeFormat` says in the past tense ("0 seconds ago"), under a second in the future `+0` ("in 0 seconds").
+ * Exactly no difference (also `-0 - 0`) is `+0`, Intl's own reading of zero. The same rule as `formatRelativeTo` in `@pyreon/format`.
+ */
+function signedSeconds(diffMs: number): number {
+  const n = Math.trunc(diffMs / 1000)
+
+  return n !== 0 ? n : diffMs < 0 ? -0 : 0
+}
+
 const MINUTE = 60_000
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -88,7 +99,7 @@ export function relativeDistance(target: Instant | PlainDate | PlainDateTime, ba
   // A date-only target (a PlainDate) names a day, not a moment: it is compared as a calendar day and never reads as hours.
   const calendarOnly = typeof target === 'string' && isPlainDate(target)
 
-  if (!calendarOnly && abs < MINUTE) return { value: Math.trunc(diffMs / 1000) + 0, unit: 'second' }
+  if (!calendarOnly && abs < MINUTE) return { value: signedSeconds(diffMs), unit: 'second' }
   if (!calendarOnly && abs < HOUR) return { value: Math.trunc(diffMs / MINUTE), unit: 'minute' }
   if (!calendarOnly && abs < DAY) return { value: Math.trunc(diffMs / HOUR), unit: 'hour' }
   const td = dateParts(toPlainDate(t, zone))
@@ -97,7 +108,8 @@ export function relativeDistance(target: Instant | PlainDate | PlainDateTime, ba
   const months = td.year * 12 + td.month - (bd.year * 12 + bd.month)
   const absDays = Math.abs(days)
 
-  if (absDays < 7) return { value: days, unit: 'day' }
+  // A zero here is the same calendar day, which has no direction: +0.
+  if (absDays < 7) return { value: days + 0, unit: 'day' }
   if (Math.abs(months) < 1 || absDays < 30) return { value: Math.trunc(days / 7), unit: 'week' }
 
   return Math.abs(months) < 12 ? { value: months, unit: 'month' } : { value: td.year - bd.year, unit: 'year' }
