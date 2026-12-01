@@ -111,6 +111,7 @@ describe('processCompiledTemplate with htmlAttrs / bodyAttrs', () => {
       for (let i = 0; i < 200; i++) processCompiledTemplate(c, data)
       const t0 = performance.now()
       for (let i = 0; i < 2000; i++) processCompiledTemplate(c, data)
+
       return performance.now() - t0
     }
     const ratio = time(big) / Math.max(time(small), 0.01)

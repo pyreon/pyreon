@@ -270,23 +270,14 @@ function findDocumentTags(html: string): { html: SourceTag | null; body: SourceT
   const lower = html.toLowerCase()
   let templateDepth = 0
   let i = 0
-  while (i < html.length && (found.html === null || found.body === null)) {
+  while (i >= 0 && i < html.length && (found.html === null || found.body === null)) {
     const lt = html.indexOf('<', i)
     if (lt < 0) break
     const next = html.charAt(lt + 1)
-    if (html.startsWith('<!--', lt)) {
-      // `<!-->` and `<!--->` are complete (empty) comments, so search from `<!` + 2.
-      const close = html.indexOf('-->', lt + 2)
-      if (close < 0) break
-      i = close + 3
-      continue
-    }
-    if (next === '!' || next === '?' || next === '/') {
-      // Declaration, processing instruction or end tag: skip to its `>`.
-      const close = html.indexOf('>', lt + 2)
-      if (close < 0) break
-      if (next === '/' && templateDepth > 0 && isNamedAt(html, lower, lt + 2, 'template')) templateDepth--
-      i = close + 1
+    if (next === '/' && templateDepth > 0 && isNamedAt(html, lower, lt + 2, 'template')) templateDepth--
+    const skipped = skipNonElement(html, lt)
+    if (skipped !== null) {
+      i = skipped
       continue
     }
     if (!TAG_NAME_START.test(next)) {
@@ -298,21 +289,37 @@ function findDocumentTags(html: string): { html: SourceTag | null; body: SourceT
     const name = lower.slice(lt + 1, j)
     const parsed = readAttrs(html, j)
     if (parsed === null) break
-    if (name === 'template') {
-      templateDepth++
-    } else if (templateDepth === 0 && (name === 'html' || name === 'body') && found[name] === null) {
+    if (name === 'template') templateDepth++
+    else if (templateDepth === 0 && (name === 'html' || name === 'body') && found[name] === null) {
       found[name] = { start: lt, end: parsed.end, attrs: parsed.attrs, open: html.slice(lt, j) }
     }
-    if (RAW_TEXT.has(name)) {
-      const close = name === 'plaintext' ? -1 : findEndTag(html, lower, name, parsed.end)
-      if (close < 0) break
-      i = close
-      continue
-    }
-    i = parsed.end
+    i = RAW_TEXT.has(name) ? skipRawText(html, lower, name, parsed.end) : parsed.end
   }
 
   return found
+}
+
+/**
+ * For a `<` at `lt` that opens a comment, declaration, processing instruction
+ * or end tag: the index after it (-1 when it never closes, which ends the
+ * scan). `null` for anything else.
+ */
+function skipNonElement(html: string, lt: number): number | null {
+  if (html.startsWith('<!--', lt)) {
+    // `<!-->` and `<!--->` are complete (empty) comments, so search from `<!` + 2.
+    const close = html.indexOf('-->', lt + 2)
+    return close < 0 ? -1 : close + 3
+  }
+  const next = html.charAt(lt + 1)
+  if (next !== '!' && next !== '?' && next !== '/') return null
+  const close = html.indexOf('>', lt + 2)
+
+  return close < 0 ? -1 : close + 1
+}
+
+/** Index of a raw-text element's end tag (its text is not markup), or -1 when it never closes. */
+function skipRawText(html: string, lower: string, name: string, from: number): number {
+  return name === 'plaintext' ? -1 : findEndTag(html, lower, name, from)
 }
 
 /** Is the tag name at `i` exactly `name` (name-bounded, case-insensitive)? */
