@@ -2,6 +2,10 @@
 // compiles with ../swift/PyreonI18n.swift (-parse-as-library) and runs.
 // Byte-aligned with PyreonI18nTest.kt + the web createI18n / t() tests.
 //
+// The `<locale-match-cases>` / `<locale-normalize-cases>` blocks are SHARED
+// with PyreonI18nTest.kt too, and `locale-match.test.ts` runs them through the
+// web `matchLocale`.
+//
 // The `<plural-cases>` block is SHARED with PyreonI18nTest.kt: the i18n
 // package's vitest suite (`native-plural-cases.test.ts`) asserts the two
 // copies are identical AND that every expected category equals what
@@ -14,6 +18,59 @@ struct PyreonI18nTests {
     static func eq(_ a: String, _ b: String, _ m: String = "") {
         if a != b { fatalError("PyreonI18nTests: \(m) — \(a) != \(b)") }
     }
+
+    // <locale-match-cases>
+    // (requested, supported, default, expected): comma-separated lists.
+    static let localeMatchCases: [(String, String, String, String)] = [
+        ("zh-Hant-TW", "en,zh-Hans,zh-Hant", "en", "zh-Hant"),
+        ("zh-Hant-TW", "en,zh", "en", "zh"),
+        ("zh-Hant-TW", "en,zh-TW", "en", "zh-TW"),
+        ("zh-TW", "zh-Hans,zh-Hant", "en", "zh-Hant"),
+        ("zh-HK", "zh,zh-Hant", "en", "zh-Hant"),
+        ("zh-CN", "zh-Hant,zh", "en", "zh"),
+        ("zh", "zh-Hant,zh-Hans", "en", "zh-Hans"),
+        ("zh-Hans-HK", "zh-Hant,zh-Hans", "en", "zh-Hans"),
+        ("zh-Hant-TW,en", "en,zh-Hans", "en", "en"),
+        ("zh-Hant-TW", "en,zh-Hans", "en", "zh-Hans"),
+        ("pt-BR", "en,pt-PT", "en", "pt-PT"),
+        ("pt-BR", "pt-PT,pt-BR", "en", "pt-BR"),
+        ("pt-PT", "pt-BR,pt", "en", "pt"),
+        ("pt", "pt-PT,pt-BR", "en", "pt-PT"),
+        ("sr-Latn-RS", "sr,sr-Latn", "en", "sr-Latn"),
+        ("sr-Latn-RS,en", "sr,en", "en", "en"),
+        ("sr-Latn-RS", "sr,en", "en", "sr"),
+        ("sr-ME", "sr-Cyrl,sr-Latn", "en", "sr-Latn"),
+        ("sr-RS", "sr-Latn,sr", "en", "sr"),
+        ("sr", "sr-Latn", "en", "sr-Latn"),
+        ("az-IR", "az-Latn,az-Arab", "en", "az-Arab"),
+        ("en-GB", "en-US,en", "fr", "en"),
+        ("en-GB", "en-US,de", "de", "en-US"),
+        ("en", "de,en-US,en-GB", "de", "en-US"),
+        ("en-Latn-US", "en", "fr", "en"),
+        ("de-AT", "en,cs", "en", "en"),
+        ("cs-CZ,en-US", "en,cs", "en", "cs"),
+        ("", "en,cs", "cs", "cs"),
+        ("fr", "", "en", "en"),
+        ("en-us", "EN-US,cs", "cs", "EN-US"),
+        ("en_US", "en-US", "cs", "en-US"),
+        ("en-US-u-mu-celsius", "en-US", "cs", "en-US"),
+        ("iw-IL", "he,en", "en", "he"),
+        ("es-419", "es-MX,es", "en", "es"),
+        ("es-419", "es-MX,en", "en", "es-MX"),
+        ("x-private,*,fr-CA", "fr,en", "en", "fr"),
+        ("ca-ES-valencia", "ca,es", "es", "ca"),
+        ("de", "not a tag,de", "en", "de"),
+    ]
+    // </locale-match-cases>
+
+    // <locale-normalize-cases>
+    // (raw platform list separated by |, expected normalized list): comma-separated.
+    static let localeNormalizeCases: [(String, String)] = [
+        ("en_US|EN-us|zh-hant-tw|en-US-u-mu-celsius|x-private|*||sr-latn-rs|iw-IL|es-419", "en-US,zh-Hant-TW,sr-Latn-RS,he-IL,es-419"),
+        ("cs", "cs"),
+        ("", ""),
+    ]
+    // </locale-normalize-cases>
 
     // <plural-cases>
     static let pluralCases: [(String, Double, String)] = [
@@ -235,6 +292,20 @@ struct PyreonI18nTests {
             eq(PyreonPluralRules.select(locale: locale, count: count), expected, "\(locale) \(count)")
         }
         eq(PyreonPluralRules.select(locale: "cs", count: .nan), "other", "NaN → other")
+
+        // matchLocale / preferredLocales — the shared case table (the JS side checks
+        // it against the web matchLocale, so the three platforms pick alike)
+        let list: (String) -> [String] = { $0.isEmpty ? [] : $0.components(separatedBy: ",") }
+        for (requested, supported, fallback, expected) in localeMatchCases {
+            eq(PyreonLocales.match(list(requested), list(supported), fallback), expected, "match [\(requested)] in [\(supported)]")
+        }
+        for (raw, expected) in localeNormalizeCases {
+            eq(PyreonLocales.normalize(raw.components(separatedBy: "|")).joined(separator: ","), expected, "normalize \(raw)")
+        }
+        // The real device list (Locale.preferredLanguages) comes back normalized:
+        // normalizing it again changes nothing.
+        let device = PyreonLocales.preferred()
+        eq(PyreonLocales.normalize(device).joined(separator: ","), device.joined(separator: ","), "preferred() is normalized")
 
         print("[PyreonI18nTests] all assertions passed")
     }

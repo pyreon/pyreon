@@ -7688,6 +7688,30 @@ resolvePluralCategory('ar', 0)   // "zero" (Arabic)`,
 - Assuming the same categories across locales — \`resolvePluralCategory("en", 0)\` is \`"other"\` while \`resolvePluralCategory("ar", 0)\` is \`"zero"\`. Design your message keys around the categories the TARGET locale actually produces.`,
   },
 
+  'i18n/preferredLocales': {
+    signature: '() => string[]',
+    example: `const i18n = createI18n({
+  locale: matchLocale(preferredLocales(), ['en', 'cs'], 'en'),
+  messages,
+})`,
+    notes: `The user's preferred locales, most preferred first, as BCP 47 tags with conventional casing (\`['cs-CZ', 'en-US']\`): web \`navigator.languages\`, iOS \`Locale.preferredLanguages\` (a per-app language set in Settings comes first), Android \`LocaleList.getDefault()\` (a per-app locale comes first). \`_\` reads as \`-\`, Unicode extensions (\`-u-mu-celsius\`) are dropped, unparseable entries and repeats removed. Synchronous, so the starting locale is chosen before the first render. A SNAPSHOT, not a signal: read it once at start and let the app own \`i18n.locale\`. On the server it returns \`[]\` and warns once in development. Lowers natively (PMTC) to \`PyreonLocales.preferred()\`. Available from both \`@pyreon/i18n\` and \`@pyreon/i18n/core\`. See also: matchLocale, createI18n. Added in v0.56.0.`,
+    mistakes: `- Passing \`preferredLocales()[0]\` straight to \`createI18n({ locale })\` — the first preference is often a locale the app does not ship (\`de-AT\`), and \`t()\` then falls back key by key. Pass the list through \`matchLocale(preferredLocales(), supported, defaultLocale)\`.
+- Using it to choose the locale of a server render — the server has no device and returns \`[]\`, so the server renders the default while the hydrating client may pick another (a hydration mismatch). For SSR / SSG, carry the locale in the URL with \`@pyreon/zero\` \`i18nRouting\` and read \`useLocale()\`.
+- Expecting it to update when the system language changes — it is a snapshot. iOS relaunches the app and Android recreates the activity on a language change, so the next start reads the new list; an in-app choice made through \`i18n.locale.set()\` is the app's to keep.
+- Reaching for \`navigator.language\` or \`Intl.DateTimeFormat().resolvedOptions().locale\` in shared code — neither lowers to iOS / Android; \`preferredLocales()\` does.`,
+  },
+
+  'i18n/matchLocale': {
+    signature: '<T extends string>(requested: readonly string[], supported: readonly T[], defaultLocale: T) => T',
+    example: `matchLocale(['zh-Hant-TW', 'en'], ['en', 'zh-Hans', 'zh-Hant'], 'en') // => 'zh-Hant'
+matchLocale(['pt-BR'], ['en', 'pt-PT'], 'en')                         // => 'pt-PT'
+matchLocale(['de-AT'], ['en', 'cs'], 'en')                            // => 'en'`,
+    notes: `Pick the best of the app's \`supported\` locales for the user's \`requested\` list (most preferred first), or \`defaultLocale\`. Each preference, in order, is tried in its own script first: the exact tag, its parents (\`zh-Hant-TW\` → \`zh-Hant\` → \`zh\`), then a sibling with the same language and script (same region first, then \`supported\` order: \`pt-PT\` for a \`pt-BR\` user). Scripts are compared after adding the likely script (\`zh-TW\` Traditional, \`sr\` Cyrillic, \`sr-ME\` Latin). Only when no preference matches in its own script is another script of the same language accepted. Case-insensitive, \`_\` reads as \`-\`, extensions ignored, never throws. Returns the \`supported\` entry exactly as written, typed as their union. Same argument order as \`Intl.LocaleMatcher\` / \`@formatjs/intl-localematcher\` \`match()\`. Lowers natively (PMTC) to \`PyreonLocales.match(…)\`, a line-for-line port held to this one by a shared case table. See also: preferredLocales, createI18n. Added in v0.56.0.`,
+    mistakes: `- Listing a bare language and expecting every script of it — \`zh\` is Simplified (its likely script), so a \`zh-TW\` user is matched to \`zh-Hant\` first when you ship it; ship \`zh-Hant\` for Traditional readers.
+- Relying on \`supported\` order for exact matches — order only breaks ties between equally good siblings (\`pt\` → the first \`pt-*\` you list); an exact or parent match always wins.
+- Passing a non-literal \`locale\` other than a \`matchLocale(…)\` call to a natively-compiled \`createI18n\` — PMTC accepts a string literal or \`matchLocale(…)\` there and names anything else in a warning.`,
+  },
+
   'i18n/parseRichText': {
     signature: '(text: string) => (string | { tag: string; children: string })[]',
     example: `parseRichText("Hello <bold>world</bold>, <link>here</link>")

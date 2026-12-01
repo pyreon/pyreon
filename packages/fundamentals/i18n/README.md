@@ -16,8 +16,8 @@ bun add @pyreon/i18n @pyreon/core @pyreon/reactivity
 
 | Entry              | Use when                                             | Includes                                                                |
 | ------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------- |
-| `@pyreon/i18n`     | Pyreon UI app — you want the JSX components          | `createI18n`, `Trans`, `I18nProvider`, `useI18n`, `parseRichText`, types |
-| `@pyreon/i18n/core` | Backend / edge / non-JSX runtime                     | `createI18n`, `interpolate`, `resolvePluralCategory`, types only         |
+| `@pyreon/i18n`     | Pyreon UI app — you want the JSX components          | `createI18n`, `Trans`, `I18nProvider`, `useI18n`, `parseRichText`, `preferredLocales`, `matchLocale`, types |
+| `@pyreon/i18n/core` | Backend / edge / non-JSX runtime                     | `createI18n`, `interpolate`, `resolvePluralCategory`, `preferredLocales`, `matchLocale`, types only |
 
 The `/core` entry transitively depends ONLY on `@pyreon/reactivity` — zero JSX, zero `@pyreon/core`. Use it for backend translation pipelines, edge workers, non-Pyreon frontends, or any context where you don't need the `<Trans>` JSX component. Both entries return identical `I18nInstance` objects, so switching later is non-breaking.
 
@@ -85,6 +85,26 @@ Returns `I18nInstance`:
 | `exists(key)`                         | `(string) => boolean`                             | Check key existence                  |
 | `addMessages(locale, messages, ns?)`  | `Function`                                        | Add messages at runtime (deep-merge) |
 | `availableLocales`                    | `Computed<string[]>`                              | Locales with any registered messages |
+
+## Pick the starting locale
+
+`preferredLocales()` returns the user's preferred locales, most preferred first, as BCP 47 tags (`['cs-CZ', 'en-US']`). `matchLocale(requested, supported, defaultLocale)` picks the best of the app's locales for that list. Both are synchronous, so the locale is chosen before the first render, with no flash of the default:
+
+```ts
+// @check
+import { createI18n, matchLocale, preferredLocales } from '@pyreon/i18n'
+
+const i18n = createI18n({
+  locale: matchLocale(preferredLocales(), ['en', 'cs', 'pt-BR', 'zh-Hant'], 'en'),
+  messages: { en: { hello: 'Hello' }, cs: { hello: 'Ahoj' } },
+  fallbackLocale: 'en',
+})
+```
+
+- **Sources**: web `navigator.languages`; iOS `Locale.preferredLanguages` (a per-app language chosen in Settings comes first); Android `LocaleList.getDefault()` (a per-app locale, API 33 or AppCompat, comes first). Tags come back with conventional casing, `_` read as `-`, Unicode extensions such as Android 14's `-u-mu-celsius` dropped, repeats removed.
+- **Matching**: each preference in order, in its own script first: the exact tag, then its parents (`zh-Hant-TW` → `zh-Hant` → `zh`), then a sibling with the same language and script (same region first, then the first in your list: a `pt-BR` user gets `pt-PT` when that is all you have). The script compared is the likely one (`zh-TW` is Traditional, `sr` is Cyrillic, `sr-ME` is Latin). Only when no preference matches in its own script is another script of the same language used. Otherwise `defaultLocale`. The result is your `supported` entry exactly as written, typed as their union.
+- **A snapshot, not a signal**: read it once at start and let the app own `i18n.locale` (a user's in-app choice must not be overwritten). A system language change relaunches the app on iOS and recreates the activity on Android, so the next start reads the new list.
+- **SSR**: on the server there is no device: it returns `[]` (and warns once in development), so a locale chosen from it renders the default and can differ from the hydrating client. For SSR, carry the locale in the URL with `@pyreon/zero`'s `i18nRouting`, which negotiates `Accept-Language` on the server.
 
 ## Namespaces + lazy loading
 
@@ -261,6 +281,7 @@ Over a messages object typed as `TranslationDictionary` (index signature) the he
 
 - **Plurals** resolve the full CLDR cardinal category set (`zero` / `one` / `two` / `few` / `many` / `other`) for the ACTIVE locale, in the web's order: `key_zero` (count 0 only), `key_<category>`, then the bare `key` and `key_other` — the bare key is the singular form, so it comes first for `one` and last for every other category. Fractional counts follow CLDR (`cs` `1.5` → `many`). Neither platform offers a public "category for a number" API usable from an app message table, so both runtimes carry the CLDR 48 rules as one shared data table, checked against `Intl.PluralRules` in this package's tests. Covered: en, de, nl, sv, fi, et, it, ca, es, fr, pt, pt-PT, tr, hu, el, nb, no, bg, da, hi, cs, sk, pl, ru, uk, hr, sr, bs, sl, lt, lv, ro, he, ar, ja, zh, ko, th, vi, id, ms. A regional tag steps down (`cs-CZ` → `cs`); any other language uses the English-shaped one/other rule.
 - **Locale switching**: `i18n.locale.set('pl')` lowers to a write of the runtime's observable `locale`, so every `t()` read re-renders; `i18n.locale()` reads it.
+- **Starting locale**: `preferredLocales()` and `matchLocale(…)` lower to the co-located `PyreonLocales` runtime (`native/{swift,kotlin}`), a line-for-line port of the web matcher held to it by one shared case table. `createI18n({ locale: matchLocale(preferredLocales(), [...], 'en') })` seeds `PyreonI18n` with the device's best match; any other non-literal `locale` is still declined with a named warning. The emit is typechecked against stubs and (Swift) the real iOS SDK; it is not yet asserted on a device.
 
 ## Documentation
 

@@ -3,11 +3,68 @@
 // Dependency-free `check(...)` harness; runs via `verify-kotlin.ts --service=PyreonI18n`.
 // Mirror of the Swift suite (PyreonI18nTests.swift).
 //
+// The `<locale-match-cases>` / `<locale-normalize-cases>` blocks are SHARED
+// with the Swift suite too, and `locale-match.test.ts` runs them through the
+// web `matchLocale`.
+//
 // The `<plural-cases>` block is SHARED with the Swift suite: the i18n
 // package's vitest suite (`native-plural-cases.test.ts`) asserts the two
 // copies are identical AND match `Intl.PluralRules`.
 
 package com.pyreon.runtime
+
+// <locale-match-cases>
+// (requested, supported, default, expected): comma-separated lists.
+val localeMatchCases: List<LocaleCase> = listOf(
+    LocaleCase("zh-Hant-TW", "en,zh-Hans,zh-Hant", "en", "zh-Hant"),
+    LocaleCase("zh-Hant-TW", "en,zh", "en", "zh"),
+    LocaleCase("zh-Hant-TW", "en,zh-TW", "en", "zh-TW"),
+    LocaleCase("zh-TW", "zh-Hans,zh-Hant", "en", "zh-Hant"),
+    LocaleCase("zh-HK", "zh,zh-Hant", "en", "zh-Hant"),
+    LocaleCase("zh-CN", "zh-Hant,zh", "en", "zh"),
+    LocaleCase("zh", "zh-Hant,zh-Hans", "en", "zh-Hans"),
+    LocaleCase("zh-Hans-HK", "zh-Hant,zh-Hans", "en", "zh-Hans"),
+    LocaleCase("zh-Hant-TW,en", "en,zh-Hans", "en", "en"),
+    LocaleCase("zh-Hant-TW", "en,zh-Hans", "en", "zh-Hans"),
+    LocaleCase("pt-BR", "en,pt-PT", "en", "pt-PT"),
+    LocaleCase("pt-BR", "pt-PT,pt-BR", "en", "pt-BR"),
+    LocaleCase("pt-PT", "pt-BR,pt", "en", "pt"),
+    LocaleCase("pt", "pt-PT,pt-BR", "en", "pt-PT"),
+    LocaleCase("sr-Latn-RS", "sr,sr-Latn", "en", "sr-Latn"),
+    LocaleCase("sr-Latn-RS,en", "sr,en", "en", "en"),
+    LocaleCase("sr-Latn-RS", "sr,en", "en", "sr"),
+    LocaleCase("sr-ME", "sr-Cyrl,sr-Latn", "en", "sr-Latn"),
+    LocaleCase("sr-RS", "sr-Latn,sr", "en", "sr"),
+    LocaleCase("sr", "sr-Latn", "en", "sr-Latn"),
+    LocaleCase("az-IR", "az-Latn,az-Arab", "en", "az-Arab"),
+    LocaleCase("en-GB", "en-US,en", "fr", "en"),
+    LocaleCase("en-GB", "en-US,de", "de", "en-US"),
+    LocaleCase("en", "de,en-US,en-GB", "de", "en-US"),
+    LocaleCase("en-Latn-US", "en", "fr", "en"),
+    LocaleCase("de-AT", "en,cs", "en", "en"),
+    LocaleCase("cs-CZ,en-US", "en,cs", "en", "cs"),
+    LocaleCase("", "en,cs", "cs", "cs"),
+    LocaleCase("fr", "", "en", "en"),
+    LocaleCase("en-us", "EN-US,cs", "cs", "EN-US"),
+    LocaleCase("en_US", "en-US", "cs", "en-US"),
+    LocaleCase("en-US-u-mu-celsius", "en-US", "cs", "en-US"),
+    LocaleCase("iw-IL", "he,en", "en", "he"),
+    LocaleCase("es-419", "es-MX,es", "en", "es"),
+    LocaleCase("es-419", "es-MX,en", "en", "es-MX"),
+    LocaleCase("x-private,*,fr-CA", "fr,en", "en", "fr"),
+    LocaleCase("ca-ES-valencia", "ca,es", "es", "ca"),
+    LocaleCase("de", "not a tag,de", "en", "de"),
+)
+// </locale-match-cases>
+
+// <locale-normalize-cases>
+// (raw platform list separated by |, expected normalized list): comma-separated.
+val localeNormalizeCases: List<Pair<String, String>> = listOf(
+    Pair("en_US|EN-us|zh-hant-tw|en-US-u-mu-celsius|x-private|*||sr-latn-rs|iw-IL|es-419", "en-US,zh-Hant-TW,sr-Latn-RS,he-IL,es-419"),
+    Pair("cs", "cs"),
+    Pair("", ""),
+)
+// </locale-normalize-cases>
 
 // <plural-cases>
 val pluralCases: List<Triple<String, Double, String>> = listOf(
@@ -243,6 +300,36 @@ fun testPluralCaseTable() {
     check(PyreonPluralRules.select("cs", Double.NaN) == "other") { "NaN -> other" }
 }
 
+class LocaleCase(val requested: String, val supported: String, val defaultLocale: String, val expected: String)
+
+fun commaList(s: String): List<String> = if (s.isEmpty()) emptyList() else s.split(",")
+
+fun testLocaleMatchCaseTable() {
+    for (c in localeMatchCases) {
+        val got = PyreonLocales.match(commaList(c.requested), commaList(c.supported), c.defaultLocale)
+        check(got == c.expected) { "match [${c.requested}] in [${c.supported}]: expected ${c.expected}, got $got" }
+    }
+    for ((raw, expected) in localeNormalizeCases) {
+        val got = PyreonLocales.normalize(raw.split("|")).joinToString(",")
+        check(got == expected) { "normalize $raw: expected $expected, got $got" }
+    }
+}
+
+fun testPreferredLocalesReadsTheSource() {
+    val saved = PyreonLocales.source
+    try {
+        // What LocaleList.getDefault().toLanguageTags() gives on Android 14 with
+        // regional preferences: the -u- keywords are formatting, not language.
+        PyreonLocales.source = { listOf("cs-CZ", "en-US-u-fw-mon", "cs-cz", "zh-hant-tw") }
+        check(PyreonLocales.preferred() == listOf("cs-CZ", "en-US", "zh-Hant-TW")) { "preferred() normalizes the platform list" }
+        check(PyreonLocales.match(PyreonLocales.preferred(), listOf("en", "cs"), "en") == "cs") { "the recipe picks cs" }
+        PyreonLocales.source = { emptyList() }
+        check(PyreonLocales.match(PyreonLocales.preferred(), listOf("en", "cs"), "en") == "en") { "no preference → default" }
+    } finally {
+        PyreonLocales.source = saved
+    }
+}
+
 fun main() {
     testI18nLookup()
     testI18nInterpolation()
@@ -250,5 +337,7 @@ fun main() {
     testI18nCldrAndLocaleSwitch()
     testI18nBareKeyIsSingular()
     testPluralCaseTable()
+    testLocaleMatchCaseTable()
+    testPreferredLocalesReadsTheSource()
     println("PyreonI18nTest: all checks passed")
 }
