@@ -31,25 +31,27 @@ describe('pkce', () => {
 })
 
 describe('discover', () => {
+  // A discovery document is OpenID Connect: it must publish jwks_uri (OIDC Discovery §3).
+  const doc: OidcMetadata = { ...meta, jwks_uri: 'https://idp.example/jwks' }
   it('accepts a matching issuer', async () => {
-    expect((await discover('https://idp.example/', () => json(meta))).token_endpoint).toBe(meta.token_endpoint)
+    expect((await discover('https://idp.example/', () => json(doc))).token_endpoint).toBe(meta.token_endpoint)
   })
   it('rejects issuer mismatch', async () => {
-    await expect(discover('https://idp.example', () => json({ ...meta, issuer: 'https://evil.example' }))).rejects.toMatchObject({
+    await expect(discover('https://idp.example', () => json({ ...doc, issuer: 'https://evil.example' }))).rejects.toMatchObject({
       code: 'issuer_mismatch',
     })
   })
   it('rejects non-https issuer and non-https endpoints', async () => {
-    await expect(discover('http://idp.example', () => json(meta))).rejects.toMatchObject({ code: 'insecure_url' })
+    await expect(discover('http://idp.example', () => json(doc))).rejects.toMatchObject({ code: 'insecure_url' })
     await expect(
-      discover('https://idp.example', () => json({ ...meta, token_endpoint: 'http://idp.example/t' })),
+      discover('https://idp.example', () => json({ ...doc, token_endpoint: 'http://idp.example/t' })),
     ).rejects.toMatchObject({ code: 'insecure_url' })
   })
   it('allows loopback http for dev, rejects bad URLs and non-200', async () => {
     await expect(
-      discover('http://localhost:8080', () => json({ ...meta, issuer: 'http://localhost:8080' })),
+      discover('http://localhost:8080', () => json({ ...doc, issuer: 'http://localhost:8080' })),
     ).resolves.toBeTruthy()
-    await expect(discover('nope', () => json(meta))).rejects.toMatchObject({ code: 'invalid_url' })
+    await expect(discover('nope', () => json(doc))).rejects.toMatchObject({ code: 'invalid_url' })
     await expect(discover('https://idp.example', () => json({}, 500))).rejects.toMatchObject({ code: 'discovery_failed' })
   })
   it('rejects a non-https jwks_uri, userinfo_endpoint or end_session_endpoint', async () => {
@@ -57,7 +59,7 @@ describe('discover', () => {
     // network attacker substitute keys. Every advertised endpoint must be https.
     for (const k of ['jwks_uri', 'userinfo_endpoint', 'end_session_endpoint']) {
       await expect(
-        discover('https://idp.example', () => json({ ...meta, [k]: 'http://idp.example/x' })),
+        discover('https://idp.example', () => json({ ...doc, [k]: 'http://idp.example/x' })),
         k,
       ).rejects.toMatchObject({ code: 'insecure_url' })
     }
