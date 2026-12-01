@@ -20,6 +20,7 @@ type HostWindow = typeof window & {
   __pyreonData?: unknown
   pyreonPostMessage?: (message: string) => void
 }
+
 const w = window as HostWindow
 
 afterEach(() => {
@@ -218,22 +219,105 @@ describe('readiness contract — pyreonready and the emit queue', () => {
     expect(cb).not.toHaveBeenCalled()
   })
 
-  it('the queue is bounded: the oldest are dropped, with one dev warning', () => {
+  it('the queue is bounded: the oldest are dropped, and the host gets one dev warning saying how many', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const host = connectWebHost()
     for (let i = 0; i < WEB_HOST_PENDING_MAX + 2; i++) host.emit(String(i))
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]?.[0])).toContain('[Pyreon] connectWebHost')
+    // No host yet: nothing to report.
+    expect(warn).not.toHaveBeenCalled()
     const received: string[] = []
     define(received)
     expect(received).toHaveLength(WEB_HOST_PENDING_MAX)
     expect(received[0]).toBe('2')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]?.[0])).toContain('[Pyreon] connectWebHost: 2 message(s)')
+    warn.mockRestore()
+  })
+})
+
+// A page built with this helper often runs in a host from BEFORE pyreonready
+// (an app binary or web host not yet updated, while the page deploys on its own):
+// the bridge appears, unannounced, in onPageStarted / onPageFinished or on the
+// iframe's load. Nothing queued may be lost there, and order must hold.
+describe('readiness contract — a host that predates pyreonready', () => {
+  const defineSilently = (received: string[]): void => {
+    w.pyreonPostMessage = (m) => received.push(m)
+  }
+
+  it('the next emit after the bridge appeared sends the queue first, in order, and fires onReady', () => {
+    const host = connectWebHost()
+    const ready = vi.fn()
+    host.onReady(ready)
+    host.emit('a')
+    host.emit('b')
+    const received: string[] = []
+    defineSilently(received)
+    host.emit('c')
+    expect(received).toEqual(['a', 'b', 'c'])
+    expect(ready).toHaveBeenCalledTimes(1)
+  })
+
+  it('DOMContentLoaded or load picks the bridge up without another emit', () => {
+    const host = connectWebHost()
+    const ready = vi.fn()
+    host.onReady(ready)
+    host.emit('early')
+    const received: string[] = []
+    defineSilently(received)
+    w.dispatchEvent(new Event('DOMContentLoaded'))
+    expect(received).toEqual(['early'])
+    expect(ready).toHaveBeenCalledTimes(1)
+  })
+
+  it("a web host that defines it in the parent's iframe load handler (after this window's load) is caught a task later", async () => {
+    const host = connectWebHost()
+    const ready = vi.fn()
+    host.onReady(ready)
+    host.emit('early')
+    w.dispatchEvent(new Event('load'))
+    expect(ready).not.toHaveBeenCalled()
+    const received: string[] = []
+    defineSilently(received) // what the parent's onLoad does next
+    await new Promise((r) => setTimeout(r, 0))
+    expect(received).toEqual(['early'])
+    expect(ready).toHaveBeenCalledTimes(1)
+  })
+
+  it('onReady called after the bridge appeared unannounced still sends the queue before it runs', () => {
+    const host = connectWebHost()
+    host.emit('queued')
+    const received: string[] = []
+    defineSilently(received)
+    const order: string[] = []
+    host.onReady(() => order.push(`ready after ${received.length}`))
+    expect(received).toEqual(['queued'])
+    expect(order).toEqual(['ready after 1'])
+  })
+})
+
+describe('readiness contract — no host at all (a plain browser tab)', () => {
+  it('stays quiet and bounded, and never calls onReady', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = connectWebHost()
+    const ready = vi.fn()
+    host.onReady(ready)
+    for (let i = 0; i < WEB_HOST_PENDING_MAX * 2; i++) host.emit(String(i))
+    w.dispatchEvent(new Event('DOMContentLoaded'))
+    w.dispatchEvent(new Event('load'))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(ready).not.toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+    // Bounded: a host that shows up after all gets the last WEB_HOST_PENDING_MAX only.
+    const received: string[] = []
+    w.pyreonPostMessage = (m) => received.push(m)
+    w.dispatchEvent(new Event(WEB_HOST_READY_EVENT))
+    expect(received).toHaveLength(WEB_HOST_PENDING_MAX)
     warn.mockRestore()
   })
 })
 
 describe('webViewSrcdoc — the web host defines the bridge at document start', () => {
-  it('puts the prelude after the doctype (never before it: quirks mode)', () => {
+  it('puts the prelude after the doctype (a doctype after a script is ignored)', () => {
     const doc = webViewSrcdoc('<!DOCTYPE html><p>x</p>')
     expect(doc.startsWith('<!DOCTYPE html><script>')).toBe(true)
     expect(doc.endsWith('</script><p>x</p>')).toBe(true)

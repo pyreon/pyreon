@@ -57,6 +57,10 @@ android {
         // same guarantee as `launchFresh()` in the iOS suite (#4745), where a
         // crash report left by a failed first attempt broke the retry.
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
+        // CI (GitHub Actions sets CI=true) tells the device tests they run on the
+        // gate's emulator image, where tolerated gaps become failures:
+        // PyreonWebViewDocumentStartTest requires DOCUMENT_START_SCRIPT there.
+        if (System.getenv("CI") == "true") testInstrumentationRunnerArguments["pyreonCi"] = "true"
     }
 
     testOptions {
@@ -91,6 +95,8 @@ android {
                 srcDir("../../../../packages/fundamentals/query/native/kotlin")
                 srcDir("../../../../packages/fundamentals/http/native/kotlin")
                 srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
+                // <WebView> document start (use-gated: this app renders WebViews; needs androidx.webkit below).
+                srcDir("../../../../packages/fundamentals/hooks/native/kotlin-webview")
                 // Flow-native device proof (FlowScreen): PyreonFlowState + the edge geometry/canvas.
                 srcDir("../../../../packages/fundamentals/flow/native/kotlin")
                 // Added with the ToolkitScreen. The stub gate knows these types
@@ -148,8 +154,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")
-    // <WebView> — PyreonWebView.kt (hooks srcDir above) defines the page bridge at
-    // document start through androidx.webkit (WebViewCompat.addDocumentStartJavaScript).
+    // <WebView> document start — the use-gated hooks/native/kotlin-webview srcDir
+    // above (PyreonWebViewDocumentStartWebkit.kt) calls androidx.webkit. No R8 rule
+    // needed here: this app's builds are not minified.
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.material:material")

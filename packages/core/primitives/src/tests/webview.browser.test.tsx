@@ -3,6 +3,7 @@ import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
+import { hydrateRoot } from '@pyreon/runtime-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { WebView } from '../web/WebView'
 import { webViewSrcdoc } from '../web-host-bridge'
@@ -109,6 +110,35 @@ describe('<WebView> bridges', () => {
     // Installed at document start, so the load handler does not install (or
     // announce) it a second time.
     expect(onMessage.mock.calls.map(([m]) => m)).toEqual(['seen at startup'])
+  })
+
+  it('HYDRATION: an SSR srcdoc that loaded before hydration loses nothing', async () => {
+    // The server renders the prelude into `srcdoc`, so the browser can load the
+    // page before the client's `ref` has put the bridge on the iframe: the
+    // prelude then finds nothing and the page sees no bridge. Hydration writes
+    // `srcdoc` again, which loads the page a second time with the bridge in
+    // place, so the startup report arrives once, from that load.
+    const onMessage = vi.fn()
+    const html = `<!doctype html><script>
+      parent.__ssrLoads = (parent.__ssrLoads || 0) + 1;
+      if (typeof window.pyreonPostMessage === 'function') window.pyreonPostMessage('startup:' + parent.__ssrLoads);
+    </script>`
+    const container = document.createElement('div')
+    const ssr = document.createElement('iframe')
+    ssr.setAttribute('style', 'border: 0; display: block; width: 100%')
+    ssr.setAttribute('srcdoc', webViewSrcdoc(html))
+    container.appendChild(ssr)
+    document.body.appendChild(container)
+    try {
+      await new Promise<void>((r) => ssr.addEventListener('load', () => r(), { once: true }))
+      expect((window as { __ssrLoads?: number }).__ssrLoads).toBe(1)
+      hydrateRoot(container, h(WebView as never, { html, onMessage } as never))
+      await waitFor(() => onMessage.mock.calls.length > 0)
+      expect(container.querySelector('iframe')).toBe(ssr)
+      expect(onMessage.mock.calls.map(([m]) => m)).toEqual(['startup:2'])
+    } finally {
+      container.remove()
+    }
   })
 
   it('READY: a src page, which gets the bridge only on load, is told with pyreonready', async () => {

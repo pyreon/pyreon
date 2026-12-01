@@ -90,11 +90,14 @@ export interface WebViewProps {
    * data in the page and parse it here.
    *
    * WHEN IT EXISTS. Before the page's first script wherever the platform
-   * allows: iOS always, Android when the system WebView supports androidx.webkit's
-   * document-start scripts, web for `html`. Otherwise (a web `src` page, an
-   * older Android WebView, the first page after a cross-origin redirect) it
-   * appears after the page started, and the host dispatches a `pyreonready`
-   * window event when it does. In the page:
+   * allows: iOS always; Android when the app has androidx.webkit (`pyreon-native
+   * wire` adds it to an app that uses `<WebView>`) and the system WebView
+   * supports its document-start scripts; web for `html`, through a script
+   * prepended to the iframe's `srcdoc` (so `srcdoc` is not byte-equal to
+   * `html`), unless the app's CSP blocks inline scripts. Otherwise (a web `src`
+   * page, an Android app or WebView without it, the first page after a
+   * cross-origin redirect) it appears after the page started, and the host
+   * dispatches a `pyreonready` window event when it does. In the page:
    *
    * ```js
    * function whenHosted(cb) {

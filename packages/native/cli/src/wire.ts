@@ -228,8 +228,16 @@ export function gradleModuleProblem(wiring: { androidDependencies: string[]; and
     missing.push(`the R8 rules in ${ANDROID_PROGUARD_FILE}`)
   }
   if (missing.length === 0) return undefined
+  // The exact lines, so an app module that predates these files can be fixed by hand in one edit.
+  const lines: string[] = []
+  if (wiring.androidDependencies.length > 0 && !gradle.includes(ANDROID_DEPENDENCIES_FILE)) {
+    lines.push(`in dependencies { }: ${wiring.androidDependencies.map((d) => `implementation("${d}")`).join(' ')}`)
+  }
+  if (wiring.androidProguardFiles.length > 0 && !gradle.includes(ANDROID_PROGUARD_FILE)) {
+    lines.push(`in the release build type: proguardFile("${ANDROID_PROGUARD_FILE}")`)
+  }
 
-  return `[Pyreon] ${gradleFile} does not read ${missing.join(' or ')}, which a Pyreon capability this app uses needs (useBackgroundTasks needs WorkManager and a Room keep rule). Add the two blocks a new app gets from create-multiplatform: in dependencies { }, read ${ANDROID_DEPENDENCIES_FILE} and call implementation(...) for each line; in the release build type, proguardFile("${ANDROID_PROGUARD_FILE}") when it exists.`
+  return `[Pyreon] ${gradleFile} does not read ${missing.join(' or ')}, which a Pyreon capability this app uses needs (useBackgroundTasks needs WorkManager and a Room keep rule; <WebView> needs androidx.webkit and a keep rule). Add these lines: ${lines.join('; ')}. Or add the two blocks a new app gets from create-multiplatform, which follow the app's capabilities from then on: in dependencies { }, read ${ANDROID_DEPENDENCIES_FILE} and call implementation(...) for each line; in the release build type, proguardFile("${ANDROID_PROGUARD_FILE}") when it exists.`
 }
 
 /**

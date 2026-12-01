@@ -35,6 +35,20 @@ describe('use-gated native capabilities stay out of the always-wired Kotlin dir'
     expect(readFileSync(join(pkgDir, bg!.proguard!), 'utf8')).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
   })
 
+  it('declares the androidx.webkit edge as an opt-in on WebView and every component lowering to it (#4958)', () => {
+    const web = native.kotlinOptIn.find((o) => o.whenUses.includes('WebView'))
+    expect(web?.gradle).toEqual(['androidx.webkit:webkit:1.18.0'])
+    expect(web?.whenUses).toEqual(['WebView', 'FlowWebView', 'CodeWebView', 'RichTextWebView'])
+    const impl = join(pkgDir, web!.dir, 'com/pyreon/runtime/PyreonWebViewDocumentStartWebkit.kt')
+    expect(readFileSync(impl, 'utf8')).toMatch(/^import androidx\.webkit\.WebViewCompat$/m)
+    // The always-compiled seam finds the class by this name; R8 must keep exactly it, or a release falls back silently.
+    const seam = readFileSync(join(pkgDir, native.kotlin, 'com/pyreon/runtime/PyreonWebViewDocumentStart.kt'), 'utf8')
+    const name = /PYREON_WEBVIEW_DOCUMENT_START_IMPL = "([^"]+)"/.exec(seam)?.[1]
+    expect(name).toBe('com.pyreon.runtime.PyreonWebViewDocumentStartWebkit')
+    expect(readFileSync(join(pkgDir, web!.proguard!), 'utf8')).toContain(`-keep class ${name} { <init>(); }`)
+    expect(readFileSync(impl, 'utf8')).toContain('class PyreonWebViewDocumentStartWebkit : PyreonWebViewDocumentStartScripts')
+  })
+
   it.each(native.kotlinOptIn.map((o) => [o.dir, o] as const))('%s is published and its artifacts are imported only there', (_dir, optIn) => {
     expect(files, `${optIn.dir} must be in package.json "files" or the published app cannot wire it`).toContain(optIn.dir)
     const always = ktUnder(join(pkgDir, native.kotlin))

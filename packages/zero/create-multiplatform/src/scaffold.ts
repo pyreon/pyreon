@@ -978,9 +978,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics — PyreonBiometricsAndroid.kt (BiometricManager + BiometricPrompt).
     implementation("androidx.biometric:biometric:1.1.0")
-    // <WebView> — PyreonWebView.kt (@pyreon/hooks runtime sources) defines the page bridge at
-    // document start through androidx.webkit (WebViewCompat.addDocumentStartJavaScript).
-    implementation("androidx.webkit:webkit:1.18.0")
     // Artifacts the Pyreon capabilities this app USES need beyond the set above
     // (useBackgroundTasks → WorkManager, …), written by pyreon-native wire beside
     // pyreon-native.srcdirs. An app that uses none adds nothing.

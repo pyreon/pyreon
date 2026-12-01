@@ -299,18 +299,23 @@ fun pyreonWebViewExpectedOrigin(html: String?, src: String?): String? = when {
 enum class PyreonWebViewMessageRoute { DELIVER, HOLD, DROP }
 
 /**
- * A document-start bridge can post before `onPageStarted` has pinned the origin
- * of the host's own load. Such a message (from THIS load, [fromCurrentLoad]) is
- * held and re-decided once the page has started, instead of being dropped; a
- * message from the page being replaced is dropped, as before. Otherwise a
- * message is delivered only while the main frame shows the allowed origin.
+ * The fate of a message from the page. Every bridge carries the id of the host
+ * load it was defined for, and a document the page navigates to itself (same
+ * origin) gets the same id, so a message with another id comes from a page the
+ * host has replaced (its `pagehide` / `unload` handler, a timer that outlived
+ * it) and is dropped, before and after the new page started. A message from the
+ * current load posted before `onPageStarted` pinned the origin (a
+ * document-start bridge can) is held and re-decided once the page started.
+ * Otherwise a message is delivered only while the main frame shows the allowed
+ * origin.
  */
 fun pyreonWebViewMessageRoute(
     initialLoadPending: Boolean,
     fromCurrentLoad: Boolean,
     mainFrameAllowed: Boolean,
 ): PyreonWebViewMessageRoute = when {
-    initialLoadPending -> if (fromCurrentLoad) PyreonWebViewMessageRoute.HOLD else PyreonWebViewMessageRoute.DROP
+    !fromCurrentLoad -> PyreonWebViewMessageRoute.DROP
+    initialLoadPending -> PyreonWebViewMessageRoute.HOLD
     mainFrameAllowed -> PyreonWebViewMessageRoute.DELIVER
     else -> PyreonWebViewMessageRoute.DROP
 }

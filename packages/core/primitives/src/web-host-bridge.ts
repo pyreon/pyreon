@@ -48,13 +48,15 @@ export interface WebHostConnection<T> {
    * Send a string message back to the host's `onMessage` handler (JSON-stringify
    * structured payloads). Before the host has defined its bridge, the message is
    * kept (at most {@link WEB_HOST_PENDING_MAX}, oldest dropped first) and sent,
-   * in order, on `pyreonready`.
+   * in order, once it exists: on `pyreonready`, or for a host from before that
+   * event, on the page's DOMContentLoaded / load or the next `emit`. In a page
+   * no host ever loads (a plain browser tab) they are simply never sent.
    */
   emit(message: string): void
   /**
    * Run `callback` once the host's bridge exists: synchronously when it already
-   * does, otherwise on the `pyreonready` event, after the queued messages went
-   * out. Returns an unsubscribe. Never runs outside a host (a plain browser tab).
+   * does, otherwise when the queued messages go out (see `emit`), right after
+   * them. Returns an unsubscribe. Never runs outside a host (a plain browser tab).
    */
   onReady(callback: () => void): () => void
   /**
@@ -109,8 +111,19 @@ const SRCDOC_PRELUDE =
 
 /**
  * The `srcdoc` the web host gives an `html` page: the page with the bridge
- * prelude as its first script, after the doctype (a script before the doctype
- * would put the page in quirks mode).
+ * prelude as its first script, AFTER the page's doctype. A doctype that follows
+ * a script is a parse error and is ignored, so the prelude must not come first
+ * or the page's own doctype would stop counting (a `srcdoc` document without
+ * one is in no-quirks mode, but a page that declares a legacy doctype would
+ * silently lose it).
+ *
+ * CSP: a `srcdoc` document inherits the app's Content-Security-Policy. Under a
+ * `script-src` without `'unsafe-inline'` (or a nonce) the prelude is blocked,
+ * like every other inline script of the page: the bridge then arrives on the
+ * iframe's load and announces itself with `pyreonready`, so nothing is lost,
+ * but there is no document-start bridge and the browser reports one violation
+ * per load. The web host has no nonce to give it (the per-request nonce lives
+ * on the server); a strict-CSP app hosts its page with `src` instead.
  */
 export function webViewSrcdoc(html: string): string {
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
@@ -185,46 +198,71 @@ export function connectWebHost<T = unknown>(): WebHostConnection<T> {
   const win = window as HostWindow
   let group: string | null = null
   // Messages emitted before the host defined its bridge, and the callbacks
-  // waiting for it. ONE listener per connection serves both, so the queue
+  // waiting for it. ONE ready path per connection serves both, so the queue
   // always goes out before a ready callback can send anything newer.
+  //
+  // The ready path runs on the first of: the host's `pyreonready` event; the
+  // page's DOMContentLoaded and load (and one task after load), which is when a
+  // host from BEFORE the event existed defines the bridge (Android in
+  // onPageStarted / onPageFinished, the web host on the iframe's load); and any
+  // later `emit` that finds the bridge. The queue is bounded
+  // (WEB_HOST_PENDING_MAX, oldest dropped) and lives as long as the connection;
+  // in a page with no host (a plain browser tab) it simply stays bounded and
+  // nothing is reported.
   const pending: string[] = []
   const readyCallbacks = new Set<() => void>()
   let listening = false
-  let overflowWarned = false
-  const bridge = (): ((message: string) => void) | undefined =>
-    typeof win.pyreonPostMessage === 'function' ? win.pyreonPostMessage : undefined
+  let dropped = 0
+  const hasBridge = (): boolean => typeof win.pyreonPostMessage === 'function'
   const onHostReady = (): void => {
-    const post = bridge()
-    if (post === undefined) return
-    listening = false
-    // pyreon-lint-ignore pyreon/no-raw-addeventlistener
-    win.removeEventListener(WEB_HOST_READY_EVENT, onHostReady)
-    for (const message of pending.splice(0)) post(message)
+    if (!hasBridge()) return
+    if (listening) {
+      listening = false
+      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+      win.removeEventListener(WEB_HOST_READY_EVENT, onHostReady)
+      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+      win.removeEventListener('DOMContentLoaded', onHostReady)
+      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+      win.removeEventListener('load', onLoad)
+    }
+    if (dropped > 0 && process.env.NODE_ENV !== 'production') {
+      console.warn(
+        `[Pyreon] connectWebHost: ${dropped} message(s) emitted before the host's bridge existed were dropped (only the last ${WEB_HOST_PENDING_MAX} are kept). Emit less during startup, or wait with onReady().`,
+      )
+    }
+    dropped = 0
+    for (const message of pending.splice(0)) win.pyreonPostMessage!(message)
     const callbacks = [...readyCallbacks]
     readyCallbacks.clear()
     for (const callback of callbacks) callback()
   }
+  // An older web host defines the bridge in the PARENT's iframe load handler,
+  // which runs after this window's own load event: check once more a task later.
+  const onLoad = (): void => {
+    onHostReady()
+    if (listening) setTimeout(onHostReady, 0)
+  }
   const waitForHost = (): void => {
     if (listening) return
     listening = true
-    // Raw listener: see `onData` below — this helper is the wrapper layer.
+    // Raw listeners: see `onData` below — this helper is the wrapper layer.
     // pyreon-lint-ignore pyreon/no-raw-addeventlistener
     win.addEventListener(WEB_HOST_READY_EVENT, onHostReady)
+    // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+    win.addEventListener('DOMContentLoaded', onHostReady)
+    // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+    win.addEventListener('load', onLoad)
   }
   const send = (message: string): void => {
-    const post = bridge()
-    if (post !== undefined) {
-      post(message)
+    if (hasBridge()) {
+      // The bridge appeared without the event (an older host): what waited goes first.
+      if (pending.length > 0 || readyCallbacks.size > 0) onHostReady()
+      win.pyreonPostMessage!(message)
       return
     }
     if (pending.length >= WEB_HOST_PENDING_MAX) {
       pending.shift()
-      if (process.env.NODE_ENV !== 'production' && !overflowWarned) {
-        overflowWarned = true
-        console.warn(
-          `[Pyreon] connectWebHost: more than ${WEB_HOST_PENDING_MAX} messages were emitted before the host's bridge existed (no pyreonready yet); the oldest were dropped. Emit less during startup, or wait with onReady().`,
-        )
-      }
+      dropped++
     }
     pending.push(message)
     waitForHost()
@@ -272,7 +310,9 @@ export function connectWebHost<T = unknown>(): WebHostConnection<T> {
     },
     emit: send,
     onReady: (callback) => {
-      if (bridge() !== undefined) {
+      if (hasBridge()) {
+        // Anything queued while the bridge appeared unannounced goes out first.
+        onHostReady()
         callback()
         return () => {}
       }

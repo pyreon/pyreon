@@ -336,13 +336,15 @@ implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 
 The network artifact is required: without it, Coil 3 has no HTTP fetcher and an http(s) image renders nothing.
 
-### Android `<WebView>` needs androidx.webkit
+### Android `<WebView>` and androidx.webkit
 
-The Android `<WebView>` host now defines `window.pyreonPostMessage` at document start through androidx.webkit, so the runtime sources import it. An existing scaffolded app adds one line to `android/app/build.gradle.kts`, or its build fails with `Unresolved reference 'webkit'`:
+The Android `<WebView>` host defines `window.pyreonPostMessage` at document start through androidx.webkit. Nothing changes for an app that does not use `<WebView>`. For one that does, `pyreon-native wire` adds the artifact and an R8 keep rule through `pyreon-native.dependencies` and `pyreon-native-rules.pro`. An app module created before `wire` wrote those files makes `wire` stop with the exact lines to add; by hand, in `android/app/build.gradle.kts`:
 
 ```kotlin
 // in dependencies { }
 implementation("androidx.webkit:webkit:1.18.0")
+// in the release build type
+proguardFile("pyreon-native-rules.pro")
 ```
 
 A hosted page that waited for the bridge by polling can wait for the `pyreonready` window event instead (see the WebView section of the multiplatform guide).

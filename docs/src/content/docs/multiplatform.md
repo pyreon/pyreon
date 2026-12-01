@@ -1704,8 +1704,14 @@ function whenHosted(cb) {
 whenHosted(() => window.pyreonPostMessage('ready'))
 ```
 
-Android apps need `implementation("androidx.webkit:webkit:1.18.0")` in
-`android/app/build.gradle.kts` (new apps from `create-multiplatform` have it).
+On Android the document-start bridge needs androidx.webkit, which
+`pyreon-native wire` adds (with an R8 keep rule) only to an app whose source
+uses `<WebView>`; an app without it builds and uses the late bridge plus
+`pyreonready`. An app module created before `wire` wrote
+`pyreon-native.dependencies` is told by `wire` the exact Gradle line to add.
+On the web a `srcdoc` page inherits the app's Content-Security-Policy: under a
+`script-src` without `'unsafe-inline'` the bridge arrives on load (announced by
+`pyreonready`) instead of at document start.
 
 Together these make a webview-hosted chart a first-class interactive
 member of the native app: live native data flows in, user events flow

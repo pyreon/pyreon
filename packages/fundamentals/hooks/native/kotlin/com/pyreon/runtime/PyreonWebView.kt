@@ -42,19 +42,26 @@
 // `WKUserScript` at document start): a page that checks for it while it starts
 // must find it (#4958). `evaluateJavascript` from a page-lifecycle callback gives
 // no ordering against the new document's scripts, so before every load it
-// starts the host registers the page-side scripts with
+// starts the host registers the bridge with
 // `WebViewCompat.addDocumentStartJavaScript` (androidx.webkit), when
 // `WebViewFeature.DOCUMENT_START_SCRIPT` is supported, for the origin the load
 // is expected to land on (`pyreonWebViewExpectedOrigin`); a server redirect to
-// another origin registers them again for that origin's later documents. All of
-// them run through `pyreonWebViewDocumentStartScript`, which keeps them to the
-// main frame of that origin (see "Origin scope").
+// another origin registers it again for that origin's later documents. It runs
+// through `pyreonWebViewDocumentStartScript`, which keeps it to the main frame of
+// that origin (see "Origin scope").
 //
-// The same scripts are still evaluated from `onPageStarted` / `onPageFinished`
-// (a no-op where document start already defined them). That is the whole
-// mechanism on a WebView without the feature, and for the first document after
-// a cross-origin redirect: there the bridge appears after the page started, and
-// it dispatches a `pyreonready` window event when it does. The readiness
+// This file never imports androidx.webkit: it is compiled into every app that
+// depends on @pyreon/hooks, `<WebView>` or not. The calls live in the use-gated
+// dir `native/kotlin-webview`, which `pyreon-native wire` adds (with the
+// artifact and an R8 keep rule) only to an app that uses `WebView`; the host
+// finds it by class name (PyreonWebViewDocumentStart.kt).
+//
+// The bridge (and the download shim, which does not run at document start yet)
+// is still evaluated from `onPageStarted` / `onPageFinished` (a no-op for the
+// bridge where document start already defined it). That is the whole mechanism
+// without androidx.webkit, on a WebView without the feature, and for the first
+// document after a cross-origin redirect: there the bridge appears after the
+// page started, and it dispatches a `pyreonready` window event when it does. The readiness
 // contract, identical on every target: use `window.pyreonPostMessage` if it is a
 // function, otherwise wait for `pyreonready` (`connectWebHost` does this and
 // queues what is emitted meanwhile).
@@ -139,9 +146,9 @@
 //   must carry; a cross-origin sub-frame cannot read it. Each message is also
 //   dropped unless the main frame still shows the allowed origin. A
 //   document-start script is injected into every frame its origin rules match
-//   (`*` for `file://`, which no rule can name), so the scripts carry their own
+//   (`*` for `file://`, which no rule can name), so the bridge carries its own
 //   guard (`pyreonWebViewDocumentStartScript`: top frame, expected origin) and
-//   reach exactly the frames the evaluated shim reached.
+//   reaches exactly the frames the evaluated shim reached.
 // - `data` is pushed, and a host-group relay evaluated, only while the main
 //   frame shows the allowed origin.
 // - No file access beyond `file:///android_asset/` (`allowFileAccess`,
@@ -220,9 +227,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import java.lang.ref.WeakReference
 import org.json.JSONObject
 
@@ -726,7 +730,7 @@ private class PyreonWebViewState {
     }
 
     /** The registered document-start scripts and the origin they are for (main thread). */
-    var docStart: ScriptHandler? = null
+    var docStart: PyreonWebViewScriptHandle? = null
     var docStartOrigin: String? = null
 
     /** Messages this load's bridge posted before its page started (main thread; bounded). */
@@ -771,14 +775,15 @@ private class PyreonWebViewState {
 }
 
 /**
- * Register the page-side scripts to run at the start of every main-frame
- * document of [origin] (see "When the bridge exists"), replacing any registered
- * for another origin. Nothing happens where androidx.webkit's
- * `DOCUMENT_START_SCRIPT` is unsupported (the `onPageStarted` evaluation is then
- * the mechanism) or when [origin] is null. Main thread only.
+ * Register the bridge to run at the start of every main-frame document of
+ * [origin] (see "When the bridge exists"), replacing any registered before.
+ * Nothing happens when the app was built without `native/kotlin-webview` or the
+ * system WebView lacks `DOCUMENT_START_SCRIPT` (the `onPageStarted` evaluation is
+ * then the mechanism), or when [origin] is null. Main thread only.
  */
 private fun pyreonWebViewArmDocumentStart(view: WebView, state: PyreonWebViewState, origin: String?) {
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+    val documentStart = pyreonWebViewDocumentStart ?: return
+    if (!documentStart.isSupported()) return
     // Re-registered per load too: the bridge carries the load's id.
     state.docStart?.remove()
     state.docStart = null
@@ -786,7 +791,7 @@ private fun pyreonWebViewArmDocumentStart(view: WebView, state: PyreonWebViewSta
     if (origin == null) return
     val script = pyreonWebViewDocumentStartScript(origin, listOf(state.bridgeShim()))
     state.docStart = try {
-        WebViewCompat.addDocumentStartJavaScript(view, script, pyreonWebViewDocumentStartRules(origin))
+        documentStart.add(view, script, pyreonWebViewDocumentStartRules(origin))
     } catch (e: IllegalArgumentException) {
         android.util.Log.w(
             "PyreonWebView",

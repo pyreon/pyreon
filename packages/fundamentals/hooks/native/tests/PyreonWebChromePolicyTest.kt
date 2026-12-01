@@ -374,9 +374,11 @@ private fun documentStart() {
         pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = true, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DELIVER,
         "on the allowed origin: delivered",
     )
+    // The replaced page's pagehide / unload handler posts after the new page
+    // started, on the same origin (every inline html load is file://): not the new page's.
     expect(
-        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = false, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DELIVER,
-        "a later same-origin document of the load: delivered",
+        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = false, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DROP,
+        "a message from a replaced load is dropped after the new page started too",
     )
     expect(
         pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = true, mainFrameAllowed = false) == PyreonWebViewMessageRoute.DROP,

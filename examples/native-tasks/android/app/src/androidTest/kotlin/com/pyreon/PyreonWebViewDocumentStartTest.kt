@@ -66,6 +66,26 @@ class PyreonWebViewDocumentStartTest {
 
     private val documentStart: Boolean get() = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
 
+    /** Set by build.gradle.kts when CI=true: the gate's emulator image. */
+    private val onCi: Boolean get() = InstrumentationRegistry.getArguments().getString("pyreonCi") == "true"
+
+    /**
+     * Without DOCUMENT_START_SCRIPT this test only proves the fallback (every load
+     * still reports, via pyreonready), and the regression lock is gone. Locally a
+     * device without it is tolerated; on CI it fails, so a change of emulator
+     * image cannot quietly turn the lock off.
+     */
+    @Before
+    fun documentStartOnTheGateImage() {
+        if (onCi && !documentStart) {
+            fail(
+                "[Pyreon] the CI emulator's system WebView does not support androidx.webkit DOCUMENT_START_SCRIPT, " +
+                    "so PyreonWebViewDocumentStartTest cannot prove the bridge exists at document start (#4958). " +
+                    "Use an emulator image whose WebView supports it, or update the WebView on the image.",
+            )
+        }
+    }
+
     private fun collect(v: View, out: MutableList<WebView>) {
         if (v is WebView) out.add(v)
         if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i), out)

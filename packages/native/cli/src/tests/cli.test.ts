@@ -212,6 +212,59 @@ describe('@pyreon/native-cli main()', () => {
     rmSync(app, { recursive: true, force: true })
   })
 
+  // #4958: <WebView>'s androidx.webkit edge is use-gated. With the REAL @pyreon/hooks declaration, an app module from
+  // before `wire` wrote pyreon-native.dependencies is told the exact line to add, but only when the app uses WebView.
+  describe('wire — the <WebView> document-start opt-in with an app module that predates the dependencies file', () => {
+    const HOOKS = resolve(HERE, '..', '..', '..', '..', 'fundamentals', 'hooks')
+    const hooksNative = JSON.parse(readFileSync(join(HOOKS, 'package.json'), 'utf8')).pyreon.native as {
+      swift: string
+      kotlin: string
+      kotlinOptIn: { dir: string; proguard?: string }[]
+    }
+    const appWith = (source: string): { app: string; outFile: string } => {
+      const app = mkdtempSync(join(tmpdir(), 'pyreon-cli-wire-webview-'))
+      writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@pyreon/hooks': 'latest' } }))
+      mkdirSync(join(app, 'src'))
+      writeFileSync(join(app, 'src', 'App.tsx'), source)
+      const nm = join(app, 'node_modules', '@pyreon', 'hooks')
+      mkdirSync(join(nm, hooksNative.kotlin), { recursive: true })
+      mkdirSync(join(nm, hooksNative.swift), { recursive: true })
+      for (const o of hooksNative.kotlinOptIn) {
+        mkdirSync(join(nm, o.dir), { recursive: true })
+        if (o.proguard) writeFileSync(join(nm, o.proguard), readFileSync(join(HOOKS, o.proguard), 'utf8'))
+      }
+      writeFileSync(join(nm, 'package.json'), JSON.stringify({ name: '@pyreon/hooks', pyreon: { native: hooksNative } }))
+      // An app module written before #4904: it reads the srcDirs file only.
+      mkdirSync(join(app, 'android', 'app'), { recursive: true })
+      writeFileSync(join(app, 'android', 'app', 'build.gradle.kts'), 'dependencies { implementation("androidx.core:core-ktx:1.19.1") }\n')
+
+      return { app, outFile: join(app, 'android', 'app', 'pyreon-native.srcdirs') }
+    }
+
+    it('an app that uses <WebView> exits 2 and is given the exact lines', () => {
+      const { app, outFile } = appWith("import { WebView } from '@pyreon/primitives'\nexport const App = () => <WebView html=\"x\" />\n")
+      const errors: string[] = []
+      const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.join(' ')))
+      try {
+        expect(main(['wire', `--app=${app}`, `--android-out=${outFile}`])).toBe(2)
+      } finally {
+        spy.mockRestore()
+      }
+      const text = errors.join('\n').replace(/\s+/g, ' ')
+      expect(text).toContain('implementation("androidx.webkit:webkit:1.18.0")')
+      expect(text).toContain('proguardFile("pyreon-native-rules.pro")')
+      expect(readFileSync(join(app, 'android', 'app', 'pyreon-native.dependencies'), 'utf8')).toContain('androidx.webkit:webkit:1.18.0')
+      rmSync(app, { recursive: true, force: true })
+    })
+
+    it('an app that never uses <WebView> wires nothing extra and passes with the same old module', () => {
+      const { app, outFile } = appWith("import { useOnline } from '@pyreon/hooks'\nexport const App = () => useOnline()\n")
+      expect(main(['wire', `--app=${app}`, `--android-out=${outFile}`])).toBe(0)
+      expect(readFileSync(outFile, 'utf8')).not.toContain('kotlin-webview')
+      rmSync(app, { recursive: true, force: true })
+    })
+  })
+
   it('wire returns 2 when a package declares a native dir that is missing', () => {
     const app = mkdtempSync(join(tmpdir(), 'pyreon-cli-wire-broken-'))
     writeFileSync(

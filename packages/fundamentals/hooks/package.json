@@ -36,7 +36,8 @@
     "src",
     "native/swift",
     "native/kotlin",
-    "native/kotlin-background"
+    "native/kotlin-background",
+    "native/kotlin-webview"
   ],
   "scripts": {
     "prepublish": "bun run build",
@@ -94,6 +95,19 @@
             "androidx.work:work-runtime:2.10.1"
           ],
           "proguard": "native/kotlin-background/proguard.pro"
+        },
+        {
+          "dir": "native/kotlin-webview",
+          "whenUses": [
+            "WebView",
+            "FlowWebView",
+            "CodeWebView",
+            "RichTextWebView"
+          ],
+          "gradle": [
+            "androidx.webkit:webkit:1.18.0"
+          ],
+          "proguard": "native/kotlin-webview/proguard.pro"
         }
       ],
       "plugin": "./lib/native-plugin.js",
@@ -224,6 +238,13 @@
         ],
         "PyreonWebChromePolicy": [
           "PyreonWebChromePolicy.kt"
+        ],
+        "PyreonWebViewDocumentStart": [
+          "PyreonWebViewDocumentStart.kt"
+        ],
+        "PyreonWebViewDocumentStartWebkit": [
+          "native/kotlin-webview/com/pyreon/runtime/PyreonWebViewDocumentStartWebkit.kt",
+          "PyreonWebViewDocumentStart.kt"
         ]
       },
       "kotlinSdkOnly": [
@@ -231,7 +252,8 @@
         "PyreonWebChromeAndroid.kt",
         "PyreonSafeAreaAndroid.kt",
         "PyreonDeviceProbesAndroid.kt",
-        "PyreonBiometricsAndroid.kt"
+        "PyreonBiometricsAndroid.kt",
+        "native/kotlin-background/com/pyreon/runtime/PyreonBackgroundTasksAndroid.kt"
       ]
     }
   },
