@@ -1148,6 +1148,25 @@ class RouterDemoInstrumentedTest {
         composeRule.onNodeWithTag("video-status").assertTextEquals("Video: playing")
     }
 
+    // Media — AUDIO playback state through the real Media3 pipeline. The media
+    // page's <Audio> has no view on Android; autoPlay+loop against the
+    // fixture's clip (adb-reversed localhost:8790) and its onStatusChange
+    // drives the status text. "Audio: playing" can only render if the clip
+    // was fetched and playback started; a dead server, a dropped emit or a
+    // player that never starts leaves the text at "Audio: waiting".
+    @Test
+    fun audioPlaybackStateReachesUI() {
+        composeRule.onNodeWithTag("home-page").assertIsDisplayed()
+        composeRule.onNodeWithText("View media").performClick()
+        composeRule.onNodeWithTag("media-page").assertIsDisplayed()
+
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("Audio: playing")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("audio-status").assertTextEquals("Audio: playing")
+    }
+
     // A global beforeEach guard written INLINE (`(to) => to.path !== GUARDED_PATH`) blocks navigation in the real
     // native router — including a deep link, which goes through the same guard chain. Before, an inline guard was
     // dropped with a warning, so the route was reachable on Android. An allowed deep link afterwards proves the guard
