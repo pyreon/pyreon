@@ -49,6 +49,7 @@ function swiftFieldType(t: ZodFieldType, integer = true): string {
     // Gap 4 v3.2 — nested object reference. Emit the synthesized struct name.
     return `PyreonZodSchema_${t.schemaName}`
   }
+  if (t.kind === 'record') return `[String: ${swiftRecordValueType(t)}]`
   // v2.2 array — element may now be a nested object (v3.2).
   let elem: string
   if (typeof t.element === 'string') {
@@ -75,6 +76,14 @@ function swiftRead(expr: string, t: string): string {
   return `${expr} as? ${t}`
 }
 
+/** A record's value type: a `number()` value is a `Double` unless `.int()`, exactly as for a scalar field. */
+function swiftRecordValueType(t: Extract<ZodFieldType, { kind: 'record' }>): string {
+  if (typeof t.value !== 'string') return `PyreonZodSchema_${t.value.schemaName}`
+  if (t.value === 'number') return t.valueInteger === true ? 'Int' : 'Double'
+
+  return t.value === 'string' ? 'String' : 'Bool'
+}
+
 function swiftFieldInitial(t: ZodFieldType): string {
   if (typeof t === 'string') {
     return t === 'string' ? '""' : t === 'boolean' ? 'false' : '0'
@@ -83,6 +92,7 @@ function swiftFieldInitial(t: ZodFieldType): string {
     // Initialize nested object with its own default constructor
     return `PyreonZodSchema_${t.schemaName}()`
   }
+  if (t.kind === 'record') return '[:]'
 
   return '[]'
 }
@@ -298,6 +308,44 @@ function camelCase(s: string): string {
   return s[0]!.toLowerCase() + s.slice(1)
 }
 
+/**
+ * `parse()` for a `record` field: the input must be a `[String: Any]`, and EVERY value is read as the value type
+ * (a nested object through its own `parse()`), with the value constraints applied per value. A missing optional
+ * field stays nil; a present one of the wrong shape throws, as for every other field.
+ */
+function emitSwiftRecordParse(
+  lines: string[],
+  name: string,
+  t: Extract<ZodFieldType, { kind: 'record' }>,
+  optional: boolean,
+): void {
+  const b = localBase(name)
+  const mapType = swiftFieldType(t)
+  const valueType = swiftRecordValueType(t)
+  const ind = optional ? '            ' : '        '
+  if (optional) lines.push(`        if let raw = input[${swiftStr(name)}] {`)
+  lines.push(`${ind}guard let ${b}Raw = ${optional ? 'raw' : `input[${swiftStr(name)}]`} as? [String: Any] else {`)
+  lines.push(`${ind}    throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(mapType)})`)
+  lines.push(`${ind}}`)
+  lines.push(`${ind}var ${b}Val: ${mapType} = [:]`)
+  lines.push(`${ind}for (${b}Key, ${b}Entry) in ${b}Raw {`)
+  if (typeof t.value !== 'string') {
+    lines.push(`${ind}    guard let ${b}Item = ${b}Entry as? [String: Any] else {`)
+    lines.push(`${ind}        throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(valueType)})`)
+    lines.push(`${ind}    }`)
+    lines.push(`${ind}    ${b}Val[${b}Key] = try ${valueType}.parse(${b}Item)`)
+  } else {
+    lines.push(`${ind}    guard let ${b}Item = ${swiftRead(`${b}Entry`, valueType)} else {`)
+    lines.push(`${ind}        throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(valueType)})`)
+    lines.push(`${ind}    }`)
+    emitSwiftScalarConstraints(lines, `${b}Item`, t.value, t.valueConstraints, name, ind.length + 4, ' (value)')
+    lines.push(`${ind}    ${b}Val[${b}Key] = ${b}Item`)
+  }
+  lines.push(`${ind}}`)
+  lines.push(`${ind}result.${swiftIdent(name)} = ${b}Val`)
+  if (optional) lines.push(`        }`)
+}
+
 export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: emit as a Swift enum with
   // associated values. Each variant case wraps the variant's struct
@@ -352,6 +400,10 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
           `        result.${swiftIdent(f.name)} = try ${nestedType}.parse(${localBase(f.name)}Raw)`,
         )
       }
+      continue
+    }
+    if (typeof f.type !== 'string' && f.type.kind === 'record') {
+      emitSwiftRecordParse(lines, f.name, f.type, f.optional === true)
       continue
     }
     // Gap 4 v3.2 — array of objects field: route via per-element parse().

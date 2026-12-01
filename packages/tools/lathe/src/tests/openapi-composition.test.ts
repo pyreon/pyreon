@@ -164,11 +164,13 @@ describe('the native dialect narrows what it cannot lower', () => {
     expect(schemaExpr({ kind: 'unknown', reason: 'x' }, { native: false })).toContain('unknown')
   })
 
-  it('does not emit a record on the native path', () => {
-    // A dynamic-key map has no lowered form; an object is the honest
-    // narrowing.
+  it('emits a record on BOTH paths', () => {
+    // A dynamic-key map lowers natively as `record(string(), V)` → `[String: V]`
+    // / `Map<String, V>`. The `object({})` this used to emit read as a nested
+    // object with no fields, which PMTC dropped — and with it every model
+    // whose only field was a map (#4924).
     const type = { kind: 'object', fields: [], additional: { kind: 'string' } } as IrType
-    expect(schemaExpr(type, { native: true })).not.toContain('record')
+    expect(schemaExpr(type, { native: true })).toBe('s.record(s.string(), s.string())')
     expect(schemaExpr(type, { native: false })).toContain('record')
   })
 

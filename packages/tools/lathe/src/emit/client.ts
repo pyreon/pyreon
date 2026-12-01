@@ -73,6 +73,7 @@ import {
   streamEventHelper,
   streamName,
 } from "./stream";
+import { isNullableStruct, isStructType, nativeModelType, nativeView, type NativeHoist } from "./native-types";
 import { dialectOf, type ValidatorName } from "./validator";
 import { q, relativeSpecifier, SourceFile } from "./writer";
 
@@ -1155,28 +1156,15 @@ export function typedResponse(op: IrOperation): IrType | undefined {
 }
 
 /**
- * A TypeScript type for the native layout, with every NON-OBJECT model
- * expanded in place (audit G5). PMTC turns an object alias into a struct and
- * an array/scalar alias into nothing, so `PyreonQuery<Pets>` named a type that
- * did not exist on either target.
+ * A TypeScript type for the native layout: the native view of `type` (see
+ * `native-types.ts`), so every model that is not a struct is expanded in place
+ * (audit G5, #4923) -- PMTC turns an object alias into a struct and every other
+ * alias into nothing, so `PyreonQuery<Pets>` named a type that did not exist on
+ * either target.
  */
-function nativeTs(
-  type: IrType,
-  models: ReadonlyMap<string, IrType>,
-  depth = 0,
-): string {
-  if (type.kind === "ref") {
-    const target = models.get(type.name);
-    if (target && target.kind !== "object" && depth < 8)
-      return nativeTs(target, models, depth + 1);
-    return type.name;
-  }
-  if (type.kind === "array") {
-    const inner = nativeTs(type.items, models, depth + 1);
-    return /[|&]/.test(inner) ? `(${inner})[]` : `${inner}[]`;
-  }
+function nativeTs(type: IrType, models: ReadonlyMap<string, IrType>): string {
   // PMTC has no bigint: an int64 is the platform integer on native. `native` spells a number `Int` / `Double`.
-  return tsType(bigintAsNumber(type), 0, true, true);
+  return tsType(bigintAsNumber(nativeView(type, models)), 0, true, true);
 }
 
 /**
@@ -1502,7 +1490,7 @@ export function emitNativeModules(
     // `@pyreon/validation` import by name, which read as this module failing
     // for a reason that had nothing to do with it.
     const emitsModelBinding = [...reachableModels(doc, directRefs)].some(
-      (m) => doc.models.find((x) => x.name === m)?.type.kind === "object",
+      (m) => isStructType(doc.models.find((x) => x.name === m)?.type),
     );
     const namesSchema =
       ops.some((op) => !hasNativeStreamComponent(op) && typedResponse(op) !== undefined) ||
@@ -1566,6 +1554,9 @@ export function emitNativeModules(
     }
     const needed = reachableModels(doc, direct);
     const byName = new Map(doc.models.map((m) => [m.name, m]));
+    // Inline objects PMTC cannot name (an array item, a map value) become
+    // declarations of their own, once per module (see `native-types.ts`).
+    const hoist: NativeHoist = { taken: new Set(doc.models.map((m) => m.name)), decls: [] };
     for (const name of modelOrder) {
       const model = byName.get(name);
       if (!model || !needed.has(name)) continue;
@@ -1580,7 +1571,12 @@ export function emitNativeModules(
       // Kotlin do not, and PMTC resolves the pair itself — the TYPE keeps the
       // name (it is what a fetch decodes into), the value becomes `PetValue`
       // in the emitted file. (Before PMTC did that, this was `pet_schema`.)
-      if (model.type.kind === "object") {
+      //
+      // A STRUCT model only (an object with fields): a map's `record(…)` or an
+      // empty `object({})` at the top of `zodSchema(…)` synthesizes no struct,
+      // and the call was reproduced verbatim into Swift and Kotlin (#4924).
+      // Every reference to such a model inlines its schema instead.
+      if (isStructType(model.type)) {
         f.line(
           `export const ${model.name} = ${nativeSchema.get(model.name) ?? `${dialect.binding}.object({})`}`,
         );
@@ -1589,9 +1585,21 @@ export function emitNativeModules(
       // `import type` — erased by TypeScript, but PMTC's warn pass reads the
       // import statement itself and reports the module as un-lowerable. The
       // rendered type is identical; only the derivation differs.
-      f.line(
-        `export type ${model.name} = ${tsType(model.type, 0, true, true)}`,
-      );
+      //
+      // The NATIVE view of it: a nullable struct model is declared as its
+      // object (every reference says `| null`), and every non-struct model a
+      // field names is expanded in place, because PMTC lowers only object
+      // aliases and drops the rest without a word (#4923). Such an alias is
+      // still declared (nothing native names it any more), unhoisted.
+      const structural = isStructType(model.type) || isNullableStruct(model.type);
+      const before = hoist.decls.length;
+      const declared = structural
+        ? nativeModelType(model.name, model.type, modelTypes, hoist)
+        : nativeView(model.type, modelTypes, model.name);
+      for (const h of hoist.decls.slice(before)) {
+        f.line(`export type ${h.name} = ${tsType(h.type, 0, true, true)}`);
+      }
+      f.line(`export type ${model.name} = ${tsType(declared, 0, true, true)}`);
     }
 
     for (const op of ops) {

@@ -119,6 +119,21 @@ export type ZodFieldType =
        */
       elementInteger?: boolean
     }
+  /**
+   * A string-keyed map: `z.record(z.string(), V)` (and `@pyreon/validate`'s `s.record(V)` /
+   * `s.record(s.string(), V)`), what an OpenAPI `additionalProperties` schema becomes. A JSON object's keys are
+   * always strings, so only a bare `string()` key schema is recognised. The value is a primitive (with the same
+   * per-value constraints an array element carries) or a nested object (an aux schema). Lowered to `[String: V]`
+   * in Swift and `Map<String, V>` in Kotlin, and `parse()` checks every value.
+   */
+  | {
+      kind: 'record'
+      value: 'string' | 'number' | 'boolean' | { kind: 'object'; schemaName: string }
+      /** Applies to a PRIMITIVE value only; an object value validates through its own schema. */
+      valueConstraints?: ZodFieldConstraints
+      /** The value is `number().int()`; absent means a plain `number()` (a `Double`, as for a scalar field). */
+      valueInteger?: boolean
+    }
 
 export interface ZodSchemaDefnIR {
   /** Top-level binding name (e.g. `userSchema`). */

@@ -246,9 +246,9 @@ function extractTypeAndConstraints(
       } else if (modName === 'int') {
         integer = true
       } else if (modName === 'optional' || modName === 'nullable') {
-        // Applies at the field level only — an optional/nullable array ELEMENT is not part of the lowered contract.
+        // Applies at the field level only — an optional/nullable array ELEMENT or map VALUE is not part of the lowered contract.
         ctx.report(
-          `${label}: \`.${modName}()\` on an array element is NOT lowered to native — every element is required and non-null on iOS/Android. Make the array field itself optional, or enforce element nullability in a web-only helper.`,
+          `${label}: \`.${modName}()\` on an array element or map value is NOT lowered to native — every element and value is required and non-null on iOS/Android. Make the field itself optional, or enforce element nullability in a web-only helper.`,
         )
       } else {
         noteDroppedModifier(modName, label, ctx)
@@ -364,6 +364,73 @@ function tryParseInnerObjectElement(
   if ((callee.property.name as string) !== 'object') return null
 
   return parseNestedObjectShape(innerArg, name, ctx, prefix, schemaFn)
+}
+
+/** `<prefix>.string()` with nothing chained: the only key schema a JSON object's keys can be lowered against. */
+function isBareStringSchema(node: AnyNode | undefined, prefix: string): boolean {
+  const callee = node?.type === 'CallExpression' ? (node.callee as AnyNode | undefined) : undefined
+
+  return (
+    callee?.type === 'MemberExpression' &&
+    callee.object?.type === 'Identifier' &&
+    (callee.object.name as string) === prefix &&
+    callee.property?.type === 'Identifier' &&
+    (callee.property.name as string) === 'string'
+  )
+}
+
+/**
+ * A `record` field: `<prefix>.record(<prefix>.string(), V)`, or the one-argument `<prefix>.record(V)` of
+ * `@pyreon/validate` (and zod 3). V is a primitive or a literal `<prefix>.object({…})`, which becomes an aux schema
+ * named `name`. Anything else is reported BY FIELD and the field is dropped — never lowered as something narrower.
+ */
+function parseRecordField(
+  call: AnyNode,
+  name: string,
+  fieldLabel: string,
+  ctx: ModuleParseContext,
+  prefix: string,
+  schemaFn: string | null,
+  auxSchemas: ZodSchemaDefnIR[],
+): Extract<ZodFieldType, { kind: 'record' }> | null {
+  const args = (call.arguments as AnyNode[] | undefined) ?? []
+  const keyArg = args.length >= 2 ? args[0] : undefined
+  const valueArg = args.length >= 2 ? args[1] : args[0]
+  if (keyArg !== undefined && !isBareStringSchema(keyArg, prefix)) {
+    ctx.report(
+      `${fieldLabel} is a ${prefix}.record() whose key schema is not a bare ${prefix}.string() — a constrained or non-string key has no native lowering (JSON object keys are strings). Dropping field.`,
+    )
+
+    return null
+  }
+  const objectValue = valueArg ? tryParseInnerObjectElement(valueArg, name, ctx, prefix, schemaFn) : null
+  if (objectValue) {
+    auxSchemas.push(objectValue)
+
+    return { kind: 'record', value: { kind: 'object', schemaName: objectValue.bindingName } }
+  }
+  const inner = valueArg
+    ? extractTypeAndConstraints(valueArg, prefix, ctx, schemaFn === null, `${fieldLabel} (map value)`)
+    : null
+  const method = inner?.method
+  if (!inner || (method !== 'string' && method !== 'number' && method !== 'boolean')) {
+    ctx.report(
+      `${fieldLabel} is a ${prefix}.record() with an unsupported value type${method ? ` (${prefix}.${method}())` : ''} — supported: ${prefix}.record(${prefix}.string(), ${prefix}.string/${prefix}.number/${prefix}.boolean/${prefix}.object(...)). Dropping field.`,
+    )
+
+    return null
+  }
+  const recordType: Extract<ZodFieldType, { kind: 'record' }> = { kind: 'record', value: method }
+  if (Object.keys(inner.constraints).length > 0) {
+    if (method === 'boolean') {
+      ctx.report(`${fieldLabel}: constraints on a ${prefix}.boolean() map value are NOT enforced on iOS/Android.`)
+    } else {
+      recordType.valueConstraints = inner.constraints
+    }
+  }
+  if (inner.integer && method === 'number') recordType.valueInteger = true
+
+  return recordType
 }
 
 /**
@@ -819,9 +886,15 @@ export function tryNamespacedSchemaDefnFromTopLevel(
       }
       if (optional) entry.optional = true
       fields.push(entry)
+    } else if (method === 'record') {
+      const recordType = parseRecordField(value, `${bindingName}_${capitalizeFirst(fieldName)}_Value`, fieldLabel, ctx, prefix, schemaFn, auxSchemas)
+      if (!recordType) continue
+      const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: recordType }
+      if (optional) entry.optional = true
+      fields.push(entry)
     } else {
       ctx.report(
-        `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` uses unsupported ${prefix}.${method}() — supported: ${prefix}.string / ${prefix}.number / ${prefix}.boolean / ${prefix}.array / ${prefix}.object. Dropping field.`,
+        `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` uses unsupported ${prefix}.${method}() — supported: ${prefix}.string / ${prefix}.number / ${prefix}.boolean / ${prefix}.array / ${prefix}.record / ${prefix}.object. Dropping field.`,
       )
     }
     void libraryDisplay

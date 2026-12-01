@@ -41,7 +41,10 @@ import { emitWebhooks } from '../emit/webhooks'
 import { banner, jsonLiteral, type GeneratedFile } from "../emit/writer";
 import type { ResolvedConfig } from "./config";
 import type { IrDocument, IrNote, IrOperation, IrType, Reach } from "./ir";
-import { usesBigInt, visitTypes } from "./walk";
+import { collectRefNames, usesBigInt, visitTypes } from "./walk";
+import { reachableModels } from "./graph";
+import { byCodeUnit } from "./order";
+import { isNullableStruct, isStructType, nativeModelType } from "../emit/native-types";
 import {
   loadOpenApi,
   parsePagination,
@@ -143,7 +146,10 @@ function* pipeline(
   applyPagination(doc, config);
   applyStreams(doc, config);
   assertInt64Validation(doc);
-  if (config.target === "multiplatform") noteInt64Native(doc);
+  if (config.target === "multiplatform") {
+    noteInt64Native(doc);
+    noteNativeFreeForm(doc);
+  }
   // Frozen from here on, with or without plugins: every emitter reads, none
   // writes, and a plugin is held to the same rule.
   doc = yield* runTransforms(doc, plugins, config);
@@ -418,6 +424,65 @@ function noteInt64Native(doc: IrDocument): void {
       "`int64: 'bigint'` is web-only: PMTC has no bigint type, so the native modules decode `format: int64` as the platform integer PMTC lowers `number().int()` to — " +
       "Swift `Int` (64-bit, exact) and Kotlin `Int` (32-bit: a value past 2147483647 fails to decode on Android). The web client holds a `bigint` for the same field.",
   });
+}
+
+/**
+ * A free-form JSON value has no native type. The web holds it as `unknown`;
+ * PMTC lowers `unknown` to Swift `Any` (not `Codable`) and Kotlin `Any?` (no
+ * kotlinx.serialization serializer), so a model a native module declares with
+ * one does not build — and without `swiftc` / `kotlinc` on the machine nothing
+ * said which field it was. Reported per model, naming every such field, for
+ * the models the native modules actually carry.
+ */
+function noteNativeFreeForm(doc: IrDocument): void {
+  const models = new Map(doc.models.map((m) => [m.name, m.type]));
+  const source = new Map(doc.models.map((m) => [m.name, m.source?.at]));
+  const roots = new Set<string>();
+  for (const op of doc.operations) {
+    collectRefNames(op.response, roots);
+    collectRefNames(op.body?.type, roots);
+    collectRefNames(op.stream?.event, roots);
+  }
+  for (const name of [...reachableModels(doc, roots)].sort(byCodeUnit)) {
+    const type = models.get(name);
+    if (!isStructType(type) && !isNullableStruct(type)) continue;
+    const paths: string[] = [];
+    freeFormPaths(nativeModelType(name, type as IrType, models), name, paths);
+    if (paths.length === 0) continue;
+    (doc.notes as IrNote[]).push({
+      code: "native-free-form-json",
+      at: source.get(name) ?? "#/components/schemas",
+      message:
+        `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
+        "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
+        `so the native \`${name}\` does not build. Give the value a schema, or keep the operations that return it web-only.`,
+    });
+  }
+}
+
+/** Where a native model view holds `unknown`: `Model.field`, `[]` for an array item, `{}` for a map value. */
+function freeFormPaths(type: IrType, at: string, into: string[]): void {
+  switch (type.kind) {
+    case "unknown":
+      into.push(at);
+      return;
+    case "nullable":
+      freeFormPaths(type.inner, at, into);
+      return;
+    case "array":
+      freeFormPaths(type.items, `${at}[]`, into);
+      return;
+    case "union":
+      for (const o of type.options) freeFormPaths(o, at, into);
+      return;
+    case "object":
+      for (const f of type.fields) freeFormPaths(f.type, `${at}.${f.name}`, into);
+      if (type.additional) freeFormPaths(type.additional, `${at}{}`, into);
+      return;
+    default:
+      // A `ref` names another struct model, which is checked on its own.
+      return;
+  }
 }
 
 /**

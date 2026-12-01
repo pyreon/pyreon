@@ -16,7 +16,8 @@
 
 import { fileURLToPath } from 'node:url'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { compileKotlinViaDaemon } from './kotlin-daemon'
@@ -467,23 +468,75 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
  * hand-written mirror of a generic collection is exactly the kind of stub that drifts from the API it stands for.
  */
 function swiftCollectionsRuntime(): string {
-  const text = readIfPresent(join(NATIVE_PACKAGES_DIR, 'runtime-swift/Sources/PyreonRuntime', 'PyreonCollections.swift'))
+  const dir = _swiftRuntimeSourcesDir()
+  const text = dir === undefined ? undefined : readIfPresent(join(dir, 'PyreonCollections.swift'))
   return text === undefined ? '' : `\n${text.replace(/^import Foundation\n/m, '')}\n`
 }
 
+/** Does `source` name a runtime helper (`PyreonMap<…>`, `pyreonSlice(…)`, `@PyreonISODate var …`) without declaring it? */
+function namesRuntimeHelper(source: string, name: string): boolean {
+  // A runtime TYPE is named in an annotation (`PyreonMap<String, Int>`) as often as it is constructed.
+  const named = source.includes(`${name}(`) || source.includes(`${name}<`) || source.includes(`@${name} `)
+  return named && !source.includes(`func ${name}`)
+}
+
 function swiftRuntimeHelpers(source: string): string {
+  const dir = _swiftRuntimeSourcesDir()
   let out = ''
   const linked = new Set<string>()
   for (const { name, file } of SWIFT_RUNTIME_HELPERS) {
-    // A runtime TYPE is named in an annotation (`PyreonMap<String, Int>`) as often as it is constructed.
-    const named = source.includes(`${name}(`) || source.includes(`${name}<`) || source.includes(`@${name} `)
-    if (!named || source.includes(`func ${name}`) || linked.has(file)) continue
+    if (!namesRuntimeHelper(source, name) || linked.has(file)) continue
     linked.add(file)
-    const text = readIfPresent(join(NATIVE_PACKAGES_DIR, 'runtime-swift/Sources/PyreonRuntime', file))
+    const text = dir === undefined ? undefined : readIfPresent(join(dir, file))
     if (text !== undefined) out += `${text.replace(/^import Foundation\n/m, '')}\n`
   }
 
   return out
+}
+
+/**
+ * Where `@pyreon/native-runtime-swift`'s Swift sources are, so a typecheck links the REAL runtime helpers the emit
+ * names. In this monorepo the package lives at `packages/native/runtime-swift`, beside the compiler; INSTALLED, it is
+ * `node_modules/@pyreon/native-runtime-swift` — a different directory name. Looking only for the first meant every
+ * installed consumer's typecheck ran without the runtime, and an emit naming `PyreonMap` failed with
+ * `cannot find type 'PyreonMap' in scope` although the app's own build links it (#4924). The installed package is
+ * found beside the compiler (a hoisted install), else resolved from the project (`cwd`).
+ */
+export function _swiftRuntimeSourcesDir(packagesDir = NATIVE_PACKAGES_DIR, cwd = process.cwd()): string | undefined {
+  const sources = (root: string): string => join(root, 'Sources', 'PyreonRuntime')
+  const candidates = [join(packagesDir, 'runtime-swift'), join(packagesDir, 'native-runtime-swift')]
+  try {
+    candidates.push(dirname(createRequire(join(cwd, 'package.json')).resolve('@pyreon/native-runtime-swift/package.json')))
+  } catch {
+    // Not installed in the project: the candidates above are all there is.
+  }
+  for (const root of candidates) if (existsSync(join(sources(root), 'PyreonCollections.swift'))) return sources(root)
+
+  return undefined
+}
+
+/**
+ * A stub typecheck that would fail for want of the RUNTIME rather than because of the emit: the source names one of
+ * the ordered collections (the one runtime file the stub lane links rather than mirrors, `swiftCollectionsRuntime`)
+ * and `@pyreon/native-runtime-swift` cannot be found. Said so by name, instead of the bare
+ * `cannot find type 'PyreonMap' in scope` swiftc would report against code that is correct.
+ */
+export function _missingSwiftRuntime(
+  source: string,
+  runtimeDir: string | undefined,
+): ValidationResult | undefined {
+  const named = SWIFT_RUNTIME_HELPERS.filter(
+    ({ name, file }) => file === 'PyreonCollections.swift' && namesRuntimeHelper(source, name),
+  ).map(({ name }) => name)
+  if (named.length === 0 || runtimeDir !== undefined) return undefined
+
+  return {
+    ok: false,
+    error:
+      `[Pyreon] the emitted Swift uses ${[...new Set(named)].join(', ')} from @pyreon/native-runtime-swift, which was not found ` +
+      '(neither beside @pyreon/native-compiler nor resolvable from this project), so it cannot be type-checked. ' +
+      'Install @pyreon/native-runtime-swift (the iOS app links it anyway) and validate again.',
+  }
 }
 
 /**
@@ -768,6 +821,8 @@ export function validateSwiftWithStubs(
   // build — the local module type wins for bare references. Our single-module
   // concat would instead see it as an "invalid redeclaration". Drop the stub's
   // copy of any type the emit declares so the concat behaves like real shadowing.
+  const runtimeMissing = _missingSwiftRuntime(stripped, _swiftRuntimeSourcesDir())
+  if (runtimeMissing !== undefined) return runtimeMissing
   const stub =
     shadowStubDeclarations(SWIFT_UI_STUBS + swiftCollectionsRuntime(), stripped) +
     swiftAugmentation(options, stripped)
@@ -862,6 +917,8 @@ export function validateSwiftFilesWithStubs(
     }
   }
   const all = stripped.join('\n')
+  const runtimeMissing = _missingSwiftRuntime(all, _swiftRuntimeSourcesDir())
+  if (runtimeMissing !== undefined) return runtimeMissing
   const stub =
     shadowStubDeclarations(SWIFT_UI_STUBS + swiftCollectionsRuntime(), all) + swiftAugmentation(options, all)
   const inputs = stripped.map((s) => {

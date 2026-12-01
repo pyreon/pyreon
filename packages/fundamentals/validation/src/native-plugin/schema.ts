@@ -141,9 +141,15 @@ export function createSchemaStructRefinement(owner: string): StructRefinement {
       if (t.kind === 'union') return { ...t, branches: t.branches.map(floatElement) }
       return t
     }
+    const floatValue = (t: TypeIR): TypeIR => {
+      if (t.kind === 'map') return { ...t, value: floatNumber(t.value) }
+      if (t.kind === 'union') return { ...t, branches: t.branches.map(floatValue) }
+      return t
+    }
     const structOf = (t: TypeIR): StructIR | undefined => {
       if (t.kind === 'typeRef') return structByName.get(t.name)
       if (t.kind === 'array') return structOf(t.element)
+      if (t.kind === 'map') return structOf(t.value)
       if (t.kind === 'union') {
         for (const b of t.branches) {
           const found = structOf(b)
@@ -168,6 +174,14 @@ export function createSchemaStructRefinement(owner: string): StructRefinement {
           } else if (typeof t.element === 'object') {
             const nested = structOf(field.type)
             const nestedSchema = schemaByName.get(t.element.schemaName)
+            if (nested && nestedSchema) refine(nested, nestedSchema)
+          }
+        } else if (typeof t === 'object' && t.kind === 'record') {
+          if (t.value === 'number') {
+            if (t.valueInteger !== true) field.type = floatValue(field.type)
+          } else if (typeof t.value === 'object') {
+            const nested = structOf(field.type)
+            const nestedSchema = schemaByName.get(t.value.schemaName)
             if (nested && nestedSchema) refine(nested, nestedSchema)
           }
         } else if (typeof t === 'object' && t.kind === 'object') {
