@@ -1,6 +1,7 @@
 /**
- * Build-time precompression for the self-hosted runners (node, bun) — and the
- * runtime snippet those runners use to serve the result.
+ * Build-time precompression for the self-hosted runners (node, bun), opt-in
+ * with `precompress: true` — and the runtime snippet those runners use to
+ * serve the result.
  *
  * ## Why this exists (#4992)
  *
@@ -17,14 +18,17 @@
 
 import type { Dirent } from 'node:fs'
 
-/** Extensions worth compressing (text formats + wasm). Images, fonts and media are already compressed. */
+/**
+ * Extensions worth compressing (text formats + wasm). Images, fonts and media
+ * are already compressed; source maps are left out (only devtools fetch them,
+ * and they are the biggest text files of a build).
+ */
 export const PRECOMPRESS_EXTENSIONS: readonly string[] = Object.freeze([
   '.html',
   '.js',
   '.mjs',
   '.css',
   '.json',
-  '.map',
   '.webmanifest',
   '.txt',
   '.xml',
@@ -119,8 +123,8 @@ export async function precompressStaticFiles(dir: string): Promise<number> {
  * the client's `Accept-Encoding`), or `null` when the file type is never
  * precompressed (no `Vary` needed). Same negotiation rules as
  * `negotiateEncoding` in `compression-engine.ts` (q-values, `*`, `x-gzip`,
- * case-insensitive, malformed q = 0); `precompress-runtime.test.ts` runs both
- * over one corpus.
+ * case-insensitive, malformed q = 0); `tests/adapter-precompress.test.ts`
+ * runs both over one corpus.
  */
 export const STATIC_CODINGS_RUNTIME = `
 const __PYREON_PRECOMPRESSED = new Set(${JSON.stringify(PRECOMPRESS_EXTENSIONS)})

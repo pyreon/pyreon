@@ -13,6 +13,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { bunAdapter } from '../adapters/bun'
@@ -150,7 +151,7 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       await fixture()
       const outDir = join(TMP, `${name}-out`)
       const port = await freePort()
-      await adapter().build({
+      await adapter({ precompress: true }).build({
         kind: 'ssr',
         serverEntry: join(SERVER, 'entry-server.js'),
         clientOutDir: CLIENT,
@@ -197,10 +198,10 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
     30000,
   )
 
-  it('precompress: false writes no siblings', async () => {
+  it('precompression is opt-in: the default writes no siblings', async () => {
     await fixture()
     const outDir = join(TMP, `${name}-off`)
-    await adapter({ precompress: false }).build({
+    await adapter().build({
       kind: 'ssr',
       serverEntry: join(SERVER, 'entry-server.js'),
       clientOutDir: CLIENT,
@@ -223,7 +224,9 @@ describe('precompressStaticFiles', () => {
     await writeFile(join(dir, 'noise.json.br'), 'stale')
     await writeFile(join(dir, '.vite', 'manifest.json'), '{}'.padEnd(4000, ' '))
     await writeFile(join(dir, 'page.html'), '<p>hello</p>'.repeat(300))
+    await writeFile(join(dir, 'app.js.map'), JSON.stringify({ mappings: 'AAAA;'.repeat(2000) }))
     expect(await precompressStaticFiles(dir)).toBe(1)
+    expect(existsSync(join(dir, 'app.js.map.br'))).toBe(false)
     expect(existsSync(join(dir, 'noise.json.br'))).toBe(false)
     expect(existsSync(join(dir, '.vite', 'manifest.json.br'))).toBe(false)
     expect(gunzipSync(await readFile(join(dir, 'page.html.gz'))).toString()).toBe('<p>hello</p>'.repeat(300))
@@ -260,4 +263,91 @@ describe('STATIC_CODINGS_RUNTIME negotiates like negotiateEncoding', () => {
     const best = negotiateEncoding(accept ?? null, ['br', 'gzip']).encoding
     expect(runner[0]?.[0] ?? null).toBe(best)
   })
+})
+
+// Review of #4992: the compression hook returned the ORIGINAL response after
+// locking its body, and the node runner called getReader() outside its try in
+// an async http callback: one broken body was an unhandled rejection that
+// exited the process. The runner must survive any body, and must cancel the
+// body when the client goes away.
+describe('node runner survives broken bodies and cancels on disconnect', () => {
+  const node = which('node')
+
+  it.skipIf(node === null)(
+    'errors before / after the threshold, mid-stream, a locked body; disconnect cancels an endless stream',
+    async () => {
+      await fixture()
+      // Through the REAL pipeline (the built lib's createServer +
+      // compressionMiddleware, what a deployed app runs), plus a raw locked body.
+      const lib = pathToFileURL(join(import.meta.dirname, '..', '..', 'lib')).href
+      await writeFile(
+        join(SERVER, 'entry-server.js'),
+        `import { createServer } from '${lib}/server.js'
+import { compressionMiddleware } from '${lib}/compression.js'
+const enc = new TextEncoder()
+const big = 'compress me '.repeat(500)
+const erroring = (prefix, delay = 0) => { let i = 0; return new ReadableStream({ async pull(c) {
+  if (i < prefix.length) { if (delay && i > 0) await new Promise((r) => setTimeout(r, delay)); c.enqueue(enc.encode(prefix[i++])); return }
+  c.error(new Error('source broke')) } }) }
+globalThis.__pulls = 0
+const text = (body) => new Response(body, { headers: { 'content-type': 'text/plain' } })
+const api = (pattern, GET) => ({ pattern, module: { GET } })
+const app = createServer({ routes: [], middleware: [compressionMiddleware()], apiRoutes: [
+  api('/err-before', () => text(erroring([]))),
+  api('/err-small', () => text(erroring(['tiny']))),
+  api('/err-after', () => text(erroring([big]))),
+  api('/err-mid', () => text(erroring([big, big], 30))),
+  api('/endless', () => new Response(new ReadableStream({ async pull(c) {
+    globalThis.__pulls++; await new Promise((r) => setTimeout(r, 10)); c.enqueue(enc.encode('data: ' + 'x'.repeat(200) + '\\n\\n')) } }),
+    { headers: { 'content-type': 'text/event-stream' } })),
+  api('/pulls', () => text(String(globalThis.__pulls))),
+  api('/ok', () => text('alive')),
+] })
+export default async (req) => {
+  if (new URL(req.url).pathname === '/locked') { const r = text('x'.repeat(5000)); r.body.getReader(); return r }
+  return app(req)
+}
+`,
+      )
+      const outDir = join(TMP, 'node-broken')
+      const port = await freePort()
+      await nodeAdapter().build({
+        kind: 'ssr',
+        serverEntry: join(SERVER, 'entry-server.js'),
+        clientOutDir: CLIENT,
+        outDir,
+        config: { port },
+      })
+      const stop = await start(node as string, [join(outDir, 'index.js')], port)
+      try {
+        for (const path of ['/err-before', '/err-small', '/err-after', '/err-mid', '/locked']) {
+          await raw(port, path, 'gzip').catch(() => undefined)
+          const ok = await raw(port, '/ok', 'gzip')
+          expect(ok.body.toString(), `server still serving after ${path}`).toBe('alive')
+        }
+        const locked = await raw(port, '/locked')
+        expect(locked.body.toString()).toBe('Internal Server Error')
+
+        // Client disconnect: the endless stream must stop being pulled.
+        await new Promise<void>((resolve) => {
+          const r = httpRequest({ host: '127.0.0.1', port, path: '/endless', headers: { 'Accept-Encoding': 'gzip' } }, (res) => {
+            res.once('data', () => {
+              r.destroy()
+              resolve()
+            })
+          })
+          r.on('error', () => resolve())
+          r.end()
+        })
+        await new Promise((r) => setTimeout(r, 150))
+        const first = Number((await raw(port, '/pulls')).body.toString())
+        await new Promise((r) => setTimeout(r, 300))
+        const second = Number((await raw(port, '/pulls')).body.toString())
+        expect(second).toBe(first)
+      } finally {
+        await stop()
+      }
+    },
+    30000,
+  )
 })

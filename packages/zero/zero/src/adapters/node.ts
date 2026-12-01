@@ -25,13 +25,18 @@ export interface NodeAdapterOptions {
    */
   scheduler?: boolean
   /**
-   * Write `.br` / `.gz` siblings of every compressible client file (JS, CSS,
-   * HTML, SVG, JSON, …) at build time, and serve the best one the client
-   * accepts (`Content-Encoding` + `Vary: Accept-Encoding`). Default `true`:
-   * nothing in front of a self-hosted Node server compresses the static
-   * files, and they are the largest responses of a page load. Turn it off
-   * when a reverse proxy in front already compresses (it will not
-   * double-encode either way: a proxy leaves an encoded response alone).
+   * Opt-in: write `.br` / `.gz` siblings of every compressible client file
+   * (JS, CSS, HTML, SVG, JSON, …; not source maps) at build time, and serve
+   * the best one the client accepts (`Content-Encoding` + `Vary:
+   * Accept-Encoding`; never `.br` to a client that only takes gzip).
+   * Nothing in front of a self-hosted Node server compresses the static
+   * files otherwise, and they are the largest responses of a page load.
+   *
+   * Cost: the client output on disk grows (each sibling is up to the
+   * original's size; typically +50% to +100% in total), the build takes
+   * longer (brotli at maximum quality), and static responses gain
+   * `Vary: Accept-Encoding`. Leave it off when a reverse proxy or CDN in
+   * front already compresses. Default: `false`.
    */
   precompress?: boolean
 }
@@ -64,7 +69,7 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
         serverDest: join(outDir, NODE_ADAPTER_OUTPUT.serverDir),
         preserve: [NODE_ADAPTER_OUTPUT.runnerEntry, 'package.json'],
       })
-      if (adapterOptions.precompress !== false) {
+      if (adapterOptions.precompress === true) {
         await precompressStaticFiles(join(outDir, NODE_ADAPTER_OUTPUT.clientDir))
       }
 
@@ -265,6 +270,20 @@ const server = createServer(async (req, res) => {
     return
   }
 
+  // Take the body reader BEFORE the head goes out, inside a try: a body that
+  // cannot be read (locked by code that already consumed it) gets a 500, and
+  // nothing here may throw out of this async callback (an unhandled rejection
+  // exits Node).
+  let reader = null
+  try {
+    reader = response.body ? response.body.getReader() : null
+  } catch (err) {
+    console.error("[Pyreon] Response body unreadable:", req.method, url.pathname, err)
+    res.writeHead(500, { "content-type": "text/plain" })
+    res.end("Internal Server Error")
+    return
+  }
+
   const responseHeaders = {}
   response.headers.forEach((v, k) => { responseHeaders[k] = v })
 
@@ -277,17 +296,38 @@ const server = createServer(async (req, res) => {
   // once at the end — silently defeating streaming. For mode: 'string'
   // the body is a single chunk and this loop runs once with identical
   // observable behaviour.
-  if (response.body) {
-    const reader = response.body.getReader()
+  if (reader) {
+    // Client gone (closed tab, aborted fetch): cancel the body, so an endless
+    // stream (server-sent events), a render and any compressor behind it stop
+    // instead of producing for nobody.
+    let closed = false
+    const onClose = () => {
+      closed = true
+      reader.cancel().catch(() => {})
+    }
+    res.once("close", onClose)
     try {
-      while (true) {
+      while (!closed) {
         const { value, done } = await reader.read()
         if (done) break
-        res.write(value)
+        // Honour the socket's backpressure (a slow client must not make the
+        // body buffer in memory).
+        if (!res.write(value)) {
+          await new Promise((resolve) => {
+            const go = () => {
+              res.off("drain", go)
+              res.off("close", go)
+              resolve()
+            }
+            res.once("drain", go)
+            res.once("close", go)
+          })
+        }
       }
     } catch (err) {
-      console.error("[Pyreon] Response stream failed:", url.pathname, err)
+      if (!closed) console.error("[Pyreon] Response stream failed:", url.pathname, err)
     } finally {
+      res.off("close", onClose)
       res.end()
     }
   } else {
@@ -320,6 +360,7 @@ ${schedulerBlock}`.trimStart()
           '[Pyreon] nodeAdapter.revalidate() is a no-op — self-hosted Node has no platform-driven ISR. Use mode: "isr" for runtime LRU caching, or vercelAdapter / cloudflareAdapter / netlifyAdapter for platform-driven build-time ISR.',
         )
       }
+
       return { regenerated: false }
     },
   }

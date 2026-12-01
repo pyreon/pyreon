@@ -2,6 +2,7 @@ import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import {
   ALL_ENCODINGS,
   availableEncodings,
+  canFlush,
   compressStream,
   negotiateEncoding,
   toBytes,
@@ -31,9 +32,10 @@ export interface CompressionConfig {
    */
   encodings?: CompressionEncoding[]
   /**
-   * Return `false` to send a response uncompressed (for example a response
-   * that reflects a secret next to user input, the BREACH shape). Runs after
-   * the built-in skips.
+   * Return `false` to send a response uncompressed. Use it for routes that
+   * reflect a secret (CSRF token, session-bound value) next to
+   * attacker-controlled input: compressed sizes then leak the secret (BREACH).
+   * Runs after the built-in skips.
    */
   filter?: (request: Request, response: Response) => boolean
 }
@@ -64,8 +66,10 @@ const PLATFORM_COMPRESSES = Symbol.for('pyreon.zero.platformCompression')
  * response it could have compressed, drops `Content-Length` and weakens a
  * strong `ETag` when it does compress.
  *
- * Static files are not middleware's business: the node and bun runners serve
- * the `.br` / `.gz` siblings their adapters write at build time.
+ * Server-sent events are compressed and flushed per event; exclude them with
+ * `filter` if a proxy in front buffers compressed bodies. Static files are not
+ * middleware's business: with `precompress: true` the node and bun runners
+ * serve `.br` / `.gz` siblings written at build time.
  *
  * @example
  * import { compressionMiddleware } from "@pyreon/zero/compression"
@@ -176,6 +180,12 @@ async function readIfReady<T>(
   }
 }
 
+/**
+ * Encode an eligible response. Contract (see `response-hooks.ts`): this
+ * never throws once it has touched the body. A source error while
+ * measuring becomes an error of the returned body, after the bytes already
+ * read, so the transport sees what the uncompressed path would have seen.
+ */
 async function encodeEligible(
   response: Response,
   encoding: CompressionEncoding | null,
@@ -186,6 +196,10 @@ async function encodeEligible(
   if (encoding === null || (length !== null && Number(length) < threshold)) {
     return withHeaders(response, headers)
   }
+  // A body of unknown length may be a stream (a streamed render, server-sent
+  // events). Only a flushing compressor may touch it; `CompressionStream`
+  // would hold every byte back until the end.
+  if (length === null && !(await canFlush())) return withHeaders(response, headers)
 
   const reader = (response.body as ReadableStream<Uint8Array | string>).getReader()
   // Measure a body of unknown size, but only from chunks that are already
@@ -195,21 +209,26 @@ async function encodeEligible(
   let size = 0
   let pending: Promise<ReadableStreamReadResult<Uint8Array | string>> | null = null
   let ended = false
+  let failure: { error: unknown } | null = null
   if (length === null) {
-    while (size < threshold) {
-      const read = reader.read()
-      const result = await readIfReady(read)
-      if (result === PENDING) {
-        pending = read
-        break
+    try {
+      while (size < threshold) {
+        const read = reader.read()
+        const result = await readIfReady(read)
+        if (result === PENDING) {
+          pending = read
+          break
+        }
+        if (result.done) {
+          ended = true
+          break
+        }
+        const bytes = toBytes(result.value)
+        head.push(bytes)
+        size += bytes.byteLength
       }
-      if (result.done) {
-        ended = true
-        break
-      }
-      const bytes = toBytes(result.value)
-      head.push(bytes)
-      size += bytes.byteLength
+    } catch (error) {
+      failure = { error }
     }
   }
 
@@ -217,6 +236,7 @@ async function encodeEligible(
     async pull(controller) {
       const next = head.shift()
       if (next) return controller.enqueue(next)
+      if (failure) return controller.error(failure.error)
       if (ended) return controller.close()
       const result = await (pending ?? reader.read())
       pending = null
@@ -228,9 +248,14 @@ async function encodeEligible(
     },
   })
 
-  if (ended && size < threshold) return withHeaders(response, headers, replay)
+  if (failure || (ended && size < threshold)) return withHeaders(response, headers, replay)
 
-  const compressed = await compressStream(replay, encoding)
+  let compressed: ReadableStream<Uint8Array> | null = null
+  try {
+    compressed = await compressStream(replay, encoding)
+  } catch {
+    compressed = null
+  }
   if (!compressed) return withHeaders(response, headers, replay)
 
   headers.set('Content-Encoding', encoding)

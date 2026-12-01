@@ -24,9 +24,10 @@ export interface BunAdapterOptions {
    */
   scheduler?: boolean
   /**
-   * Write `.br` / `.gz` siblings of every compressible client file at build
-   * time and serve the best one the client accepts. Default `true` (Bun does
-   * not compress responses). See `NodeAdapterOptions.precompress`.
+   * Opt-in: write `.br` / `.gz` siblings of compressible client files at
+   * build time and serve the best one the client accepts (Bun does not
+   * compress responses). Cost and header effects as
+   * `NodeAdapterOptions.precompress`. Default: `false`.
    */
   precompress?: boolean
 }
@@ -56,7 +57,7 @@ export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
         serverDest: join(outDir, BUN_ADAPTER_OUTPUT.serverDir),
         preserve: [BUN_ADAPTER_OUTPUT.runnerEntry],
       })
-      if (adapterOptions.precompress !== false) {
+      if (adapterOptions.precompress === true) {
         await precompressStaticFiles(join(outDir, BUN_ADAPTER_OUTPUT.clientDir))
       }
 
@@ -261,6 +262,7 @@ ${schedulerBlock}`.trimStart()
           '[Pyreon] bunAdapter.revalidate() is a no-op — self-hosted Bun has no platform-driven ISR. Use mode: "isr" for runtime LRU caching, or vercelAdapter / cloudflareAdapter / netlifyAdapter for platform-driven build-time ISR.',
         )
       }
+
       return { regenerated: false }
     },
   }

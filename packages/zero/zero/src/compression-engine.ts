@@ -5,12 +5,15 @@
 // of the public `compression.ts` so these helpers are not public API; their
 // unit tests reach them through `@pyreon/zero/internal-server`.
 //
-// `node:zlib` is imported lazily and feature-detected: it is the only API
-// that can FLUSH after every chunk (a streamed SSR response must reach the
-// browser boundary by boundary, and `CompressionStream` has no flush), and
-// the only one with brotli and zstd on Node 22+ / Bun 1.3+. Without it
-// (an edge bundle stubs node builtins) gzip/deflate fall back to
-// `CompressionStream` and br/zstd are not offered.
+// `node:zlib` is imported lazily and each coding is PROBED by constructing
+// a compressor once: it is the only API that can FLUSH (a streamed SSR
+// response must reach the browser boundary by boundary; `CompressionStream`
+// has no flush), and the only one with brotli and zstd (Node 22+, Bun 1.3+).
+// A `typeof === 'function'` check is not enough: zero's edge bundle resolves
+// `node:zlib` to a stub whose every export is a function that throws
+// (`edgeNodeBuiltinsPlugin`). Without a working zlib, gzip/deflate fall back
+// to `CompressionStream`, which cannot flush, so the caller only uses it for
+// bodies of known length; br/zstd are not offered.
 
 import type * as Zlib from 'node:zlib'
 
@@ -80,32 +83,70 @@ export function negotiateEncoding(
 
 type ZlibModule = typeof Zlib
 
-let zlibPromise: Promise<ZlibModule | null> | undefined
+interface Runtime {
+  /** A `node:zlib` that really compresses, or `null`. */
+  zlib: ZlibModule | null
+  /** The codings `zlib` produced when probed. */
+  codings: ReadonlySet<CompressionEncoding>
+}
 
-/** `node:zlib`, or `null` where it does not exist (one lookup per process). */
-function loadZlib(): Promise<ZlibModule | null> {
-  zlibPromise ??= import('node:zlib').then(
+let runtimePromise: Promise<Runtime> | undefined
+let zlibLoader: (() => Promise<unknown>) | undefined
+
+/**
+ * Test seam: load `node:zlib` through `loader` instead (an edge stub, a
+ * rejecting import), or restore the real import with no argument.
+ * @internal
+ */
+export function _setZlibLoaderForTests(loader?: () => Promise<unknown>): void {
+  zlibLoader = loader
+  runtimePromise = undefined
+}
+
+function probe(z: ZlibModule, encoding: CompressionEncoding): boolean {
+  try {
+    const { engine, flushKind } = createEngine(z, encoding)
+    engine.destroy()
+    return typeof flushKind === 'number'
+  } catch {
+    return false
+  }
+}
+
+/** What this process can compress with (probed once). */
+function loadRuntime(): Promise<Runtime> {
+  runtimePromise ??= (zlibLoader ?? (() => import('node:zlib')))().then(
     (mod) => {
       const z = ((mod as { default?: ZlibModule }).default ?? mod) as ZlibModule
-      return typeof z.createGzip === 'function' ? z : null
+      const codings = new Set(ALL_ENCODINGS.filter((enc) => probe(z, enc)))
+      return { zlib: codings.size > 0 ? z : null, codings }
     },
-    () => null,
+    () => ({ zlib: null, codings: new Set<CompressionEncoding>() }),
   )
 
-  return zlibPromise
+  return runtimePromise
 }
+
+const hasCompressionStream = (): boolean => typeof CompressionStream !== 'undefined'
 
 /** The subset of `wanted` this runtime can produce, order kept. */
 export async function availableEncodings(
   wanted: readonly CompressionEncoding[],
 ): Promise<CompressionEncoding[]> {
-  const z = await loadZlib()
-  const hasStream = typeof CompressionStream !== 'undefined'
-  return wanted.filter((enc) => {
-    if (enc === 'br') return typeof z?.createBrotliCompress === 'function'
-    if (enc === 'zstd') return typeof (z as { createZstdCompress?: unknown } | null)?.createZstdCompress === 'function'
-    return z !== null || hasStream
-  })
+  const rt = await loadRuntime()
+  if (rt.zlib) return wanted.filter((enc) => rt.codings.has(enc))
+
+  return wanted.filter((enc) => (enc === 'gzip' || enc === 'deflate') && hasCompressionStream())
+}
+
+/**
+ * Whether this runtime can compress a STREAM without holding it back (a
+ * flushing zlib). Without it, only bodies of known length are compressed:
+ * `CompressionStream` emits nothing but a header until its input ends, which
+ * would turn a streamed shell or server-sent events into one late chunk.
+ */
+export async function canFlush(): Promise<boolean> {
+  return (await loadRuntime()).zlib !== null
 }
 
 // ─── Streaming compressor ───────────────────────────────────────────────────
@@ -152,30 +193,40 @@ const schedule: (fn: () => void) => () => void =
   typeof setImmediate === 'function'
     ? (fn) => {
         const id = setImmediate(fn)
+
         return () => clearImmediate(id)
       }
     : (fn) => {
         const id = setTimeout(fn, 0)
+
         return () => clearTimeout(id)
       }
 
 /**
- * Compress a byte stream with `encoding`, without buffering it. Chunks that
- * are already available are compressed together; the compressor is FLUSHED
- * whenever the source has nothing more to give right now (a macrotask after
- * the last write), so a streamed SSR response reaches the client at each
- * boundary instead of when the compressor's window fills, and a render that
- * enqueues thousands of tiny strings does not pay a flush per string.
- * Cancelling the output cancels the input (a client disconnect still aborts
- * the render). `null` when this runtime cannot produce `encoding`.
+ * Compress a byte stream with `encoding`, without buffering it.
+ *
+ * - Flush: chunks that are already available are compressed together, and
+ *   the compressor is flushed whenever the source has nothing more right now
+ *   (a macrotask after the last write), so a streamed response reaches the
+ *   client at each boundary and thousands of tiny strings do not each pay a
+ *   flush.
+ * - Backpressure: the output is pull-based. While the consumer does not
+ *   read, the compressor is paused, its buffer fills, its writes stop
+ *   draining, and the source is not read any further.
+ * - Errors: a source error errors the output stream; it never throws here.
+ * - Cancel (client disconnect): destroys the compressor, clears the flush
+ *   timer and cancels the source, so the render stops too.
+ *
+ * Without a working zlib, gzip/deflate go through `CompressionStream` (no
+ * flush: see `canFlush`). `null` when this runtime cannot produce `encoding`.
  */
 export async function compressStream(
   source: ReadableStream<Uint8Array | string>,
   encoding: CompressionEncoding,
 ): Promise<ReadableStream<Uint8Array> | null> {
-  const z = await loadZlib()
-  if (!z) {
-    if ((encoding === 'gzip' || encoding === 'deflate') && typeof CompressionStream !== 'undefined') {
+  const rt = await loadRuntime()
+  if (!rt.zlib) {
+    if ((encoding === 'gzip' || encoding === 'deflate') && hasCompressionStream()) {
       return source
         .pipeThrough(
           new TransformStream<Uint8Array | string, Uint8Array>({
@@ -187,9 +238,9 @@ export async function compressStream(
 
     return null
   }
-  if ((await availableEncodings([encoding])).length === 0) return null
+  if (!rt.codings.has(encoding)) return null
 
-  const { engine, flushKind } = createEngine(z, encoding)
+  const { engine, flushKind } = createEngine(rt.zlib, encoding)
   const reader = source.getReader()
   let finished = false
   let cancelFlush: (() => void) | null = null
@@ -205,52 +256,74 @@ export async function compressStream(
       if (!finished) engine.flush(flushKind, () => {})
     })
   }
+  /** Resolves on `drain`, or when the engine is gone (never hangs past a cancel). */
+  const drained = (): Promise<void> =>
+    new Promise((resolve) => {
+      const done = (): void => {
+        engine.off('drain', done)
+        engine.off('close', done)
+        resolve()
+      }
+      engine.once('drain', done)
+      engine.once('close', done)
+    })
 
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      engine.on('data', (data: Uint8Array) => {
-        if (!finished) controller.enqueue(new Uint8Array(data))
-      })
-      engine.on('end', () => {
-        stopFlush()
-        if (finished) return
-        finished = true
-        controller.close()
-      })
-      engine.on('error', (err) => {
-        stopFlush()
-        if (finished) return
-        finished = true
-        controller.error(err)
-        void reader.cancel(err).catch(() => {})
-      })
-      void (async () => {
-        try {
-          for (;;) {
-            const { done, value } = await reader.read()
-            if (done) break
-            if (finished) return
-            const bytes = toBytes(value)
-            if (bytes.byteLength === 0) continue
-            if (!engine.write(bytes)) {
-              await new Promise<void>((resolve) => engine.once('drain', () => resolve()))
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        engine.pause()
+        engine.on('data', (data: Uint8Array) => {
+          if (finished) return
+          controller.enqueue(new Uint8Array(data))
+          if ((controller.desiredSize ?? 0) <= 0) engine.pause()
+        })
+        engine.on('end', () => {
+          stopFlush()
+          if (finished) return
+          finished = true
+          controller.close()
+        })
+        engine.on('error', (err) => {
+          stopFlush()
+          if (finished) return
+          finished = true
+          controller.error(err)
+          void reader.cancel(err).catch(() => {})
+        })
+        void (async () => {
+          try {
+            for (;;) {
+              const { done, value } = await reader.read()
+              if (finished) return
+              if (done) break
+              const bytes = toBytes(value)
+              if (bytes.byteLength === 0) continue
+              if (!engine.write(bytes)) await drained()
+              if (finished) return
+              scheduleFlush()
             }
-            scheduleFlush()
+            stopFlush()
+            engine.end()
+          } catch (err) {
+            stopFlush()
+            // The source failed: error the output with it (`destroy(err)`
+            // emits 'error'), so the transport sees a broken body, not a
+            // truncated one that looks complete.
+            engine.destroy(err instanceof Error ? err : new Error(String(err)))
           }
-          stopFlush()
-          engine.end()
-        } catch (err) {
-          stopFlush()
-          engine.destroy(err instanceof Error ? err : new Error(String(err)))
-        }
-      })()
-    },
-    cancel(reason) {
-      finished = true
-      stopFlush()
-      engine.destroy()
+        })()
+      },
+      pull() {
+        if (!finished) engine.resume()
+      },
+      cancel(reason) {
+        finished = true
+        stopFlush()
+        engine.destroy()
 
-      return reader.cancel(reason).catch(() => {})
+        return reader.cancel(reason).catch(() => {})
+      },
     },
-  })
+    { highWaterMark: 1 },
+  )
 }

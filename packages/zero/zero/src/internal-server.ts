@@ -25,7 +25,7 @@ export { generateAiPluginManifest, generateOpenApiSpec } from './ai-manifests'
 export { compareApiRoutePatterns } from './api-route-order'
 export { matchGlob } from './cache-glob'
 export { isCompressible } from './compression-filter'
-export { negotiateEncoding } from './compression-engine'
+export { _setZlibLoaderForTests, compressStream, negotiateEncoding } from './compression-engine'
 export { applyResponseHooks } from './response-hooks'
 export { createIcoFromPngs } from './favicon-ico'
 export {

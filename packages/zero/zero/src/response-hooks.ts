@@ -53,8 +53,16 @@ export function onResponse(ctx: MiddlewareContext, hook: ResponseHook): void {
 }
 
 /**
- * Run (and forget) the hooks registered for `req`. A throwing hook is logged
- * and skipped: the untransformed response is still a correct response.
+ * Run (and forget) the hooks registered for `req`.
+ *
+ * Contract for a hook: it may give up (throw) only BEFORE it touches the
+ * response body. Once it has read or locked the body, the original response
+ * is no longer sendable, so the hook must return a response built on a
+ * replay of what it read (carrying a source error as a STREAM error, as
+ * `compression.ts` does). Enforced here: a hook that throws is skipped only
+ * while the response it was given is still unread; if the body is locked or
+ * used, the request gets a 500 rather than a body no transport can read (the
+ * node runner used to crash on exactly that: "ReadableStream is locked").
  */
 export async function applyResponseHooks(req: Request, response: Response): Promise<Response> {
   const map = hookMap()
@@ -66,6 +74,15 @@ export async function applyResponseHooks(req: Request, response: Response): Prom
     try {
       out = await hook(out, req)
     } catch (err) {
+      if (out.bodyUsed || out.body?.locked === true) {
+        // oxlint-disable-next-line no-console
+        console.error('[Pyreon] A response hook failed after reading the body; answering 500:', err)
+
+        return new Response('Internal Server Error', {
+          status: 500,
+          headers: { 'Content-Type': 'text/plain' },
+        })
+      }
       // oxlint-disable-next-line no-console
       console.error('[Pyreon] A response hook failed; the response is sent untransformed:', err)
     }
