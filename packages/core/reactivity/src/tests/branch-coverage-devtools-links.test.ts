@@ -49,6 +49,7 @@ describe('binding-targets — per-write reads inside a combined `_bind`', () => 
       a()
       _rdNoteTarget(first, 'class')
       b()
+      a()
       _rdNoteTarget(first, 'class')
       a()
       _rdNoteTarget(second, 'attr', 'title')
