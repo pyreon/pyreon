@@ -44,7 +44,7 @@ import type { IrDocument, IrNote, IrOperation, IrType, Reach } from "./ir";
 import { collectRefNames, usesBigInt, visitTypes } from "./walk";
 import { reachableModels } from "./graph";
 import { byCodeUnit } from "./order";
-import { isNullableStruct, isStructType, nativeModelType } from "../emit/native-types";
+import { isNullableStruct, isStructType, nativeModelType, nativeView } from "../emit/native-types";
 import {
   loadOpenApi,
   parsePagination,
@@ -148,7 +148,7 @@ function* pipeline(
   assertInt64Validation(doc);
   if (config.target === "multiplatform") {
     noteInt64Native(doc);
-    noteNativeFreeForm(doc);
+    noteNativeFreeForm(doc, reachOf(doc, config));
   }
   // Frozen from here on, with or without plugins: every emitter reads, none
   // writes, and a plugin is held to the same rule.
@@ -434,7 +434,10 @@ function noteInt64Native(doc: IrDocument): void {
  * said which field it was. Reported per model, naming every such field, for
  * the models the native modules actually carry.
  */
-function noteNativeFreeForm(doc: IrDocument): void {
+function noteNativeFreeForm(
+  doc: IrDocument,
+  reach: ReadonlyMap<string, { reach: Reach; reason?: string }>,
+): void {
   const models = new Map(doc.models.map((m) => [m.name, m.type]));
   const source = new Map(doc.models.map((m) => [m.name, m.source?.at]));
   const roots = new Set<string>();
@@ -456,6 +459,28 @@ function noteNativeFreeForm(doc: IrDocument): void {
         `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
         "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
         `so the native \`${name}\` does not build. Give the value a schema, or keep the operations that return it web-only.`,
+    });
+  }
+  // The models are not the only roots: a native component also names the response, the request body and the stream
+  // event of its operation directly, and those may hold free-form JSON INLINE (a bare `{ type: object }` response)
+  // or through an alias the native view expands in place (`$ref Bags` → `{ meta: unknown }[]`). A `$ref` to a struct
+  // model stays a name in the view, so what the model walk above reports is not reported twice.
+  for (const op of doc.operations) {
+    if (reach.get(op.id)?.reach !== "web+native") continue;
+    const paths: string[] = [];
+    const where = `${op.method} ${op.path}`;
+    // A stream-only operation's native component decodes the EVENT; its `response` is the raw stream.
+    if (op.response && !isStreamOnly(op)) freeFormPaths(nativeView(op.response, models), `${where} response`, paths);
+    if (op.body?.type) freeFormPaths(nativeView(op.body.type, models), `${where} body`, paths);
+    if (op.stream?.event) freeFormPaths(nativeView(op.stream.event, models), `${where} event`, paths);
+    if (paths.length === 0) continue;
+    (doc.notes as IrNote[]).push({
+      code: "native-free-form-json",
+      at: op.source?.at ?? "#/paths",
+      message:
+        `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
+        "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
+        `so the native component for \`${where}\` does not build. Give the value a schema, or keep the operation web-only.`,
     });
   }
 }

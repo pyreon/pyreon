@@ -29,7 +29,7 @@ function kotlinFieldType(t: ZodFieldType, integer = true): string {
     // Gap 4 v3.2 — nested object reference. Emit the synthesized data class name.
     return `PyreonZodSchema_${t.schemaName}`
   }
-  if (t.kind === 'record') return `Map<String, ${kotlinRecordValueType(t)}>`
+  if (t.kind === 'record') return `Map<String, ${kotlinRecordValueType(t)}${t.valueNullable === true ? '?' : ''}>`
   // v2.2 array — element may now be a nested object (v3.2).
   let elem: string
   if (typeof t.element === 'string') {
@@ -213,7 +213,7 @@ function emitKotlinArrayElementConstraints(
   if (!t.elementConstraints) return
   if (Object.keys(t.elementConstraints).length === 0) return
   const ind = ' '.repeat(indent)
-  const elementVar = `${fieldName}Element`
+  const elementVar = `${localBase(fieldName)}Element`
   if (nullableTarget) {
     lines.push(`${ind}if (${targetName} != null) {`)
     lines.push(`${ind}    for (${elementVar} in ${targetName}) {`)
@@ -341,8 +341,18 @@ function emitKotlinRecordParse(
   lines.push(
     `                val ${b}Raw = (input[${kotlinStr(name)}] as? Map<*, *>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(mapType)})`,
   )
-  lines.push(`                val ${b}Acc = LinkedHashMap<String, ${valueType}>()`)
+  const nullable = t.valueNullable === true
+  lines.push(`                val ${b}Acc = LinkedHashMap<String, ${valueType}${nullable ? '?' : ''}>()`)
   lines.push(`                for ((${b}Key, ${b}Entry) in ${b}Raw) {`)
+  if (nullable) {
+    // A JSON `null` value is KEPT as null (twin of the Swift NSNull branch).
+    lines.push(`                    if (${b}Entry == null) {`)
+    lines.push(
+      `                        ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = null`,
+    )
+    lines.push(`                        continue`)
+    lines.push(`                    }`)
+  }
   if (typeof t.value !== 'string') {
     lines.push(
       `                    val ${b}Item = (${b}Entry as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(valueType)})`,
@@ -393,7 +403,9 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: sealed-class shape.
   if (zs.discriminator) return emitKotlinDiscriminatedUnion(zs)
   const lines: string[] = []
-  lines.push(`data class PyreonZodSchema_${zs.bindingName}(`)
+  // A `data class` needs at least one constructor parameter; a schema with no fields (`z.object({})`, or one whose
+  // every field was dropped) is a plain class with the same empty constructor.
+  lines.push(`${zs.fields.length === 0 ? 'class' : 'data class'} PyreonZodSchema_${zs.bindingName}(`)
   for (const f of zs.fields) {
     const t = kotlinFieldType(f.type, f.integer === true)
     if (f.optional) {

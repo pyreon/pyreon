@@ -679,8 +679,11 @@ against the real compiler:
 Under zod, refs are **inlined** on the native path — and an inlined ref is a
 nested object, which lowers. That is why `validator: 'zod'` is not merely an
 interoperability option. A map lowers as `record(string(), V)` to
-`[String: V]` / `Map<String, V>`; a map whose value is an array (or another
-map) is reported by field and dropped from the native schema.
+`[String: V]` / `Map<String, V>` (`V?` when the value is nullable: a `null`
+value is kept, as on the web); a map whose value is an array (or another map)
+is reported by field and dropped from the native schema. When every field of a
+model is dropped, its native schema struct is empty and the warning names the
+fields; the schema call is never reproduced verbatim.
 
 The native TYPES follow one rule whatever the validator: PMTC declares a struct
 only for a named object with fields, so every other component a field names — a
@@ -1710,7 +1713,7 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `unsupported-method` | loss | a `trace` operation — the Fetch standard forbids the method, so `fetch` throws before sending it; no call is generated |
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
-| `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model does not build for iOS / Android; the note names every such field |
+| `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
 | `extra-tags` | choice | grouped under the first tag only |
@@ -1770,8 +1773,9 @@ never touched. Commit the manifest with the rest of the output.
 - **`faker` does not reach native**, and neither do the preview components.
 - **Free-form JSON does not reach native.** A field with no schema, a bare
   `type: object` or `additionalProperties: true` is `unknown`, which PMTC lowers
-  to Swift `Any` / Kotlin `Any?` — neither decodes — so the model holding it does
-  not build; reported as `native-free-form-json`, naming each field.
+  to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
+  operation's component) holding it does not build; reported as
+  `native-free-form-json`, naming each field.
 - **`int64: 'bigint'` is web-only.** The native modules decode `format: int64`
   as the platform integer PMTC lowers `number().int()` to — Swift `Int`
   (64-bit), Kotlin `Int` (32-bit, so a value past 2147483647 fails to decode on

@@ -37,9 +37,36 @@ function isBareStringSchema(node: AnyNode | undefined, prefix: string): boolean 
 }
 
 /**
+ * `V.nullable()` → `V` and `true`. A nullable map value is `[String: V?]` / `Map<String, V?>`: the web accepts
+ * `{ "a": null }` for it, so lowering it as `V` (and rejecting the null on device) would be narrower than the web.
+ */
+function peelNullable(node: AnyNode | undefined): { node: AnyNode | undefined; nullable: boolean } {
+  const callee = node?.type === 'CallExpression' ? (node.callee as AnyNode | undefined) : undefined
+  if (
+    callee?.type === 'MemberExpression' &&
+    !callee.computed &&
+    callee.property?.type === 'Identifier' &&
+    (callee.property.name as string) === 'nullable' &&
+    ((node.arguments as AnyNode[] | undefined) ?? []).length === 0
+  ) {
+    return { node: callee.object as AnyNode, nullable: true }
+  }
+
+  return { node, nullable: false }
+}
+
+/** The source text of a value, shortened, for a diagnostic that has to name it. */
+function sourceText(node: AnyNode | undefined, source: string): string {
+  if (!node || typeof node.start !== 'number' || typeof node.end !== 'number') return 'this value'
+  const text = source.slice(node.start as number, node.end as number).replace(/\s+/g, ' ')
+
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text
+}
+
+/**
  * Read a `record` call. V is a primitive (its constraints kept, as for an array element) or a literal
- * `<prefix>.object({…})`, which becomes an aux schema. Anything else is reported BY FIELD and the field is dropped —
- * never lowered as something narrower.
+ * `<prefix>.object({…})`, which becomes an aux schema; either may be `.nullable()`. Anything else is reported BY
+ * FIELD, naming the value, and the field is dropped — never lowered as something narrower.
  */
 export function parseRecordField(
   call: AnyNode,
@@ -50,7 +77,7 @@ export function parseRecordField(
 ): RecordFieldType | null {
   const args = (call.arguments as AnyNode[] | undefined) ?? []
   const keyArg = args.length >= 2 ? args[0] : undefined
-  const valueArg = args.length >= 2 ? args[1] : args[0]
+  const { node: valueArg, nullable } = peelNullable(args.length >= 2 ? args[1] : args[0])
   if (keyArg !== undefined && !isBareStringSchema(keyArg, prefix)) {
     ctx.report(
       `${fieldLabel} is a ${prefix}.record() whose key schema is not a bare ${prefix}.string() — a constrained or non-string key has no native lowering (JSON object keys are strings). Dropping field.`,
@@ -61,20 +88,27 @@ export function parseRecordField(
   const objectValue = valueArg ? readers.objectValue(valueArg) : null
   if (objectValue) {
     readers.auxSchemas.push(objectValue)
+    const recordType: RecordFieldType = { kind: 'record', value: { kind: 'object', schemaName: objectValue.bindingName } }
+    if (nullable) recordType.valueNullable = true
 
-    return { kind: 'record', value: { kind: 'object', schemaName: objectValue.bindingName } }
+    return recordType
   }
   const inner = valueArg ? readers.primitiveValue(valueArg, `${fieldLabel} (map value)`) : null
   const method = inner?.method
   if (!inner || (method !== 'string' && method !== 'number' && method !== 'boolean')) {
+    const what = method
+      ? `an unsupported value type (${prefix}.${method}())`
+      : `a value that is not a ${prefix}.X() call (\`${sourceText(valueArg, ctx.source)}\`: a reference to another schema, or any other expression, cannot be read at compile time)`
     ctx.report(
-      `${fieldLabel} is a ${prefix}.record() with an unsupported value type${method ? ` (${prefix}.${method}())` : ''} — supported: ${prefix}.record(${prefix}.string(), ${prefix}.string/${prefix}.number/${prefix}.boolean/${prefix}.object(...)). Dropping field.`,
+      `${fieldLabel} is a ${prefix}.record() with ${what} — supported: ${prefix}.record(${prefix}.string(), V) where V is ${prefix}.string/${prefix}.number/${prefix}.boolean/${prefix}.object({…}) written inline, optionally .nullable(). Dropping field.`,
     )
 
     return null
   }
+  const recordType = primitiveRecord(method, inner, fieldLabel, prefix, ctx)
+  if (nullable) recordType.valueNullable = true
 
-  return primitiveRecord(method, inner, fieldLabel, prefix, ctx)
+  return recordType
 }
 
 function primitiveRecord(

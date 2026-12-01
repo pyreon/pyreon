@@ -111,7 +111,18 @@ const KOTLIN_KEYWORDS = new Set([
  * never this.
  */
 export function localBase(name: string): string {
-  return PLAIN_IDENT.test(name) ? name : safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+  return PLAIN_IDENT.test(name) ? name : rewrittenIdent(name)
+}
+
+/**
+ * A name that is not an identifier, made into one: hyphens camelCased, every other non-identifier character `_`, and
+ * a leading digit (or nothing at all) prefixed with `_`. A JSON / OpenAPI key such as `2fa` is a legal object key
+ * but `var 2fa` is "'f' is not a valid digit in integer literal" in Swift and an illegal Kotlin local.
+ */
+function rewrittenIdent(name: string): string {
+  const ident = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+
+  return ident === '' || /^[0-9]/.test(ident) ? `_${ident}` : ident
 }
 
 /**
@@ -154,7 +165,7 @@ function swiftIdentIn(name: string, observable: ReadonlySet<string> | null): str
   // and stripped of the rest; Swift has no way to quote those. Every reader
   // of the same name (declaration, memberwise init label, member access)
   // goes through this one function, so they agree.
-  if (!PLAIN_IDENT.test(name)) name = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+  if (!PLAIN_IDENT.test(name)) name = rewrittenIdent(name)
   if (!SWIFT_KEYWORDS.has(name)) return name
   return observable?.has(name) === true ? name + '_' : '`' + name + '`'
 }
@@ -224,7 +235,7 @@ export function kotlinIdent(name: string): string {
 export function kotlinMember(name: string): string {
   if (PLAIN_IDENT.test(name)) return KOTLIN_KEYWORDS.has(name) ? '`' + name + '`' : name
   if (!KOTLIN_UNQUOTABLE.test(name)) return '`' + name + '`'
-  const fallback = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+  const fallback = rewrittenIdent(name)
   return KOTLIN_KEYWORDS.has(fallback) ? '`' + fallback + '`' : fallback
 }
 

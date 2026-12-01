@@ -14,7 +14,6 @@
 // (instead of skip) when tools are absent — useful in CI environments
 // where the toolchain SHOULD be installed.
 
-import { fileURLToPath } from 'node:url'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -494,23 +493,52 @@ function swiftRuntimeHelpers(source: string): string {
   return out
 }
 
+/** Resolve `@pyreon/native-runtime-swift`'s root the way Node would from `from` (a file path or URL), or undefined. */
+function resolveRuntimeRoot(from: string): string | undefined {
+  try {
+    return dirname(createRequire(from).resolve('@pyreon/native-runtime-swift/package.json'))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Found runtime source dirs by `from` + `cwd`. Bounded: a process that validates from many project roots (a
+ * workspace sweep) keeps the last `RUNTIME_DIR_CACHE_MAX`, and the oldest entry is EVICTED on insert. Only a hit is
+ * cached, so installing the runtime during a long-running process (watch mode) is seen on the next lookup.
+ */
+const runtimeDirCache = new Map<string, string>()
+const RUNTIME_DIR_CACHE_MAX = 16
+
+/** The number of cached lookups — for the test that pins the bound. */
+export function _swiftRuntimeDirCacheSize(): number {
+  return runtimeDirCache.size
+}
+
 /**
  * Where `@pyreon/native-runtime-swift`'s Swift sources are, so a typecheck links the REAL runtime helpers the emit
- * names. In this monorepo the package lives at `packages/native/runtime-swift`, beside the compiler; INSTALLED, it is
- * `node_modules/@pyreon/native-runtime-swift` — a different directory name. Looking only for the first meant every
+ * names. Resolved BY PACKAGE NAME, never by a path relative to this file: the file is bundled into `lib/` (and may
+ * land in `lib/_chunks/`), installed under `node_modules/@pyreon/native-compiler`, and only in this monorepo is the
+ * runtime a sibling directory — named `runtime-swift`, not `native-runtime-swift`. Looking for a sibling meant every
  * installed consumer's typecheck ran without the runtime, and an emit naming `PyreonMap` failed with
- * `cannot find type 'PyreonMap' in scope` although the app's own build links it (#4924). The installed package is
- * found beside the compiler (a hoisted install), else resolved from the project (`cwd`).
+ * `cannot find type 'PyreonMap' in scope` although the app's own build links it (#4924).
+ *
+ * First from the compiler itself (`from`; `@pyreon/native-runtime-swift` is its optional peer, so a strict
+ * pnpm / isolated install links it there), then from the project (`cwd`).
  */
-export function _swiftRuntimeSourcesDir(packagesDir = NATIVE_PACKAGES_DIR, cwd = process.cwd()): string | undefined {
-  const sources = (root: string): string => join(root, 'Sources', 'PyreonRuntime')
-  const candidates = [join(packagesDir, 'runtime-swift'), join(packagesDir, 'native-runtime-swift')]
-  try {
-    candidates.push(dirname(createRequire(join(cwd, 'package.json')).resolve('@pyreon/native-runtime-swift/package.json')))
-  } catch {
-    // Not installed in the project: the candidates above are all there is.
+export function _swiftRuntimeSourcesDir(cwd = process.cwd(), from: string = import.meta.url): string | undefined {
+  const key = `${from}\0${cwd}`
+  const cached = runtimeDirCache.get(key)
+  if (cached !== undefined) return cached
+  for (const root of [resolveRuntimeRoot(from), resolveRuntimeRoot(join(cwd, 'package.json'))]) {
+    if (root === undefined) continue
+    const sources = join(root, 'Sources', 'PyreonRuntime')
+    if (!existsSync(join(sources, 'PyreonCollections.swift'))) continue
+    if (runtimeDirCache.size >= RUNTIME_DIR_CACHE_MAX) runtimeDirCache.delete(runtimeDirCache.keys().next().value as string)
+    runtimeDirCache.set(key, sources)
+
+    return sources
   }
-  for (const root of candidates) if (existsSync(join(sources(root), 'PyreonCollections.swift'))) return sources(root)
 
   return undefined
 }
@@ -743,7 +771,6 @@ export function _swiftInputPrelude(stripped: string, observation: string): strin
   return foundation + SWIFT_NETWORKING_SHIM + observation
 }
 
-const NATIVE_PACKAGES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function readIfPresent(p: string): string | undefined {
   try {

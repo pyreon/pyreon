@@ -25,7 +25,6 @@
  *    HOISTED into a named declaration when the caller collects them.
  */
 import type { IrField, IrType } from '../core/ir'
-import { pascal } from '../core/naming'
 
 /** A model PMTC declares as a struct: an object with at least one field. */
 export function isStructType(type: IrType | undefined): boolean {
@@ -99,22 +98,53 @@ function view(type: IrType, ctx: ViewCtx, hint: string, container: boolean): IrT
     case 'union':
       return { ...type, options: type.options.map((o, i) => view(o, ctx, `${hint}Option${i + 1}`, container)) }
     case 'object': {
-      const fields: IrField[] = type.fields.map((f) => ({ ...f, type: view(f.type, ctx, `${hint}${pascal(f.name)}`, false) }))
-      const additional = type.additional ? view(type.additional, ctx, `${hint}Value`, true) : undefined
+      const { hoist } = ctx
+      // A struct-shaped object in an array / map position has no native type unless it is NAMED. The name is
+      // claimed BEFORE the fields are viewed: it is the owner PMTC names this struct's own lifts after.
+      const owner = container && type.fields.length > 0 && hoist ? claim(hint, hoist) : undefined
+      const base = owner ?? hint
+      // PMTC lifts an inline object that is a DIRECT field to `<owner><Field>` itself. Reserve those names first, so
+      // a hoist elsewhere at this level (a map value of `a` is `<owner>AValue`) never takes the name PMTC is about to
+      // lift a sibling (`a_Value`) to; PMTC refuses a lift onto a declared name and the field stays anonymous.
+      if (hoist) for (const f of type.fields) if (liftsDirectly(f.type)) hoist.taken.add(`${base}${liftPascal(f.name)}`)
+      const fields: IrField[] = type.fields.map((f) => ({ ...f, type: view(f.type, ctx, `${base}${liftPascal(f.name)}`, false) }))
+      const additional = type.additional ? view(type.additional, ctx, `${base}Value`, true) : undefined
       const viewed: IrType = { kind: 'object', fields, additional }
-      // A struct-shaped object in an array / map position has no native type unless it is NAMED.
-      return container && fields.length > 0 && ctx.hoist ? hoisted(viewed, hint, ctx.hoist) : viewed
+      if (owner === undefined || !hoist) return viewed
+      hoist.decls.push({ name: owner, type: viewed })
+
+      return { kind: 'ref', name: owner }
     }
     default:
       return type
   }
 }
 
-function hoisted(type: IrType, hint: string, hoist: NativeHoist): IrType {
+/** The first of `hint`, `hint2`, `hint3`, … nothing in the module took. */
+function claim(hint: string, hoist: NativeHoist): string {
   let name = hint
   for (let i = 2; hoist.taken.has(name); i++) name = `${hint}${i}`
   hoist.taken.add(name)
-  hoist.decls.push({ name, type })
 
-  return { kind: 'ref', name }
+  return name
+}
+
+/** A field type PMTC lifts to `<owner><Field>`: an inline object with fields, alone or beside `null`. */
+function liftsDirectly(type: IrType): boolean {
+  if (type.kind === 'nullable') return liftsDirectly(type.inner)
+  if (type.kind === 'union') return type.options.filter((o) => o.kind === 'object').length === 1 && type.options.some(liftsDirectly)
+  return isStructType(type)
+}
+
+/**
+ * The field segment of a name PMTC's inline-object lift builds (`inline-object-structs.ts`): split on every
+ * non-alphanumeric run, each part's first letter upper-cased, the rest kept (`a_Value` → `AValue`, `URLPath` →
+ * `URLPath`). Lathe's `pascal` lower-cases camel humps, so it would name the same position differently.
+ */
+function liftPascal(field: string): string {
+  return field
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join('')
 }

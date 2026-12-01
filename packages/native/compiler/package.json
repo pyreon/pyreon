@@ -45,8 +45,17 @@
     "@pyreon/compiler": "workspace:*",
     "oxc-parser": "^0.159.0"
   },
+  "peerDependencies": {
+    "@pyreon/native-runtime-swift": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@pyreon/native-runtime-swift": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@pyreon/http": "workspace:^",
+    "@pyreon/native-runtime-swift": "workspace:^",
     "@pyreon/query": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/validate": "workspace:*",

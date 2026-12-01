@@ -49,7 +49,7 @@ function swiftFieldType(t: ZodFieldType, integer = true): string {
     // Gap 4 v3.2 — nested object reference. Emit the synthesized struct name.
     return `PyreonZodSchema_${t.schemaName}`
   }
-  if (t.kind === 'record') return `[String: ${swiftRecordValueType(t)}]`
+  if (t.kind === 'record') return `[String: ${swiftRecordValueType(t)}${t.valueNullable === true ? '?' : ''}]`
   // v2.2 array — element may now be a nested object (v3.2).
   let elem: string
   if (typeof t.element === 'string') {
@@ -237,7 +237,7 @@ function emitSwiftArrayElementConstraints(
   if (!t.elementConstraints) return
   if (Object.keys(t.elementConstraints).length === 0) return
   const ind = ' '.repeat(indent)
-  const elementVar = `${fieldName}Element`
+  const elementVar = `${localBase(fieldName)}Element`
   lines.push(`${ind}for ${elementVar} in ${targetName} {`)
   emitSwiftScalarConstraints(
     lines,
@@ -329,6 +329,14 @@ function emitSwiftRecordParse(
   lines.push(`${ind}}`)
   lines.push(`${ind}var ${b}Val: ${mapType} = [:]`)
   lines.push(`${ind}for (${b}Key, ${b}Entry) in ${b}Raw {`)
+  if (t.valueNullable === true) {
+    // A JSON `null` value (NSNull once decoded) is KEPT as nil. `updateValue`, because assigning nil through the
+    // subscript would remove the key instead.
+    lines.push(`${ind}    if ${b}Entry is NSNull {`)
+    lines.push(`${ind}        ${b}Val.updateValue(nil, forKey: ${b}Key)`)
+    lines.push(`${ind}        continue`)
+    lines.push(`${ind}    }`)
+  }
   if (typeof t.value !== 'string') {
     lines.push(`${ind}    guard let ${b}Item = ${b}Entry as? [String: Any] else {`)
     lines.push(`${ind}        throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(valueType)})`)
