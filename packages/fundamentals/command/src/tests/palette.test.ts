@@ -930,6 +930,84 @@ describe('a failed request drops the rows of older queries', () => {
     expect(p.status()).toBe('idle')
     expect(ids(p)).toEqual(['ab-row'])
   })
+
+  // Every way out of a request ends settled: never a throw out of `request`, never `loading` stuck, never the old rows left.
+  describe('no answer leaves the palette loading with the old rows', () => {
+    type Answer = () => unknown
+    const shapes: [string, Answer, string][] = [
+      ['undefined (a forgotten return)', () => undefined, 'must return an array'],
+      ['null', () => null, 'must return an array'],
+      ['a number', () => 42, 'must return an array'],
+      ['a synchronous throw', () => { throw new Error('sync boom') }, 'sync boom'],
+      // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
+      ['a thenable whose then throws', () => ({ then() { throw new Error('then boom') } }), 'then boom'],
+      // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
+      ['a thenable whose then getter throws', () => ({ get then() { throw new Error('getter boom') } }), 'getter boom'],
+      ['a rejected promise', () => Promise.reject(new Error('rejected')), 'rejected'],
+      ['a promise of undefined', () => Promise.resolve(undefined), 'must return an array'],
+      ['a promise of null', () => Promise.resolve(null), 'must return an array'],
+    ]
+
+    const source = (answer: Answer) => {
+      let failing = false
+      registry.register(cmd('s', { children: (() => (failing ? answer() : [cmd('old')])) as never }))
+
+      return { fail: () => { failing = true } }
+    }
+
+    const expectFailed = (p: Palette, message: string): void => {
+      expect(p.status()).toBe('error')
+      expect(ids(p)).toEqual([])
+      expect(p.activeId()).toBe(null)
+      expect((p.error() as Error).message).toContain(message)
+    }
+
+    for (const [name, answer, message] of shapes) {
+      it(`${name}: no debounce`, async () => {
+        const s = source(answer)
+        const p = make({ debounce: 0 })
+        p.open('s')
+        expect(ids(p)).toEqual(['old'])
+        s.fail()
+        expect(() => p.setQuery('x')).not.toThrow()
+        await settle()
+        expectFailed(p, message)
+      })
+
+      it(`${name}: debounced, nothing escapes the timer`, async () => {
+        vi.useFakeTimers()
+        try {
+          const s = source(answer)
+          const p = make({ debounce: 50 })
+          p.open('s')
+          await vi.advanceTimersByTimeAsync(50)
+          expect(ids(p)).toEqual(['old'])
+          s.fail()
+          p.setQuery('x')
+          expect(p.status()).toBe('loading')
+          // A throw inside the timer callback would surface here as an error of advanceTimersByTime.
+          await vi.advanceTimersByTimeAsync(50)
+          await settle()
+          expectFailed(p, message)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+    }
+
+    it('a thenable that answers and then throws keeps its answer: the first outcome wins', async () => {
+      // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
+      const s = source(() => ({ then(ok: (v: unknown) => void) { ok([cmd('new')]); throw new Error('after') } }))
+      const p = make({ debounce: 0 })
+      p.open('s')
+      s.fail()
+      p.setQuery('x')
+      await settle()
+      expect(p.status()).toBe('idle')
+      expect(p.error()).toBeUndefined()
+      expect(ids(p)).toEqual(['new'])
+    })
+  })
 })
 
 describe('title functions', () => {

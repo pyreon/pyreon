@@ -9712,7 +9712,7 @@ export const Busy = () => <CommandLoading />`,
     example: `import { CommandError } from '@pyreon/command/components'
 
 export const Failed = () => <CommandError />`,
-    notes: '[EXPERIMENTAL] Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. Added in v0.53.0.',
+    notes: '[EXPERIMENTAL] Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. Added in v0.55.1.',
   },
 
   'command/usePalette': {
