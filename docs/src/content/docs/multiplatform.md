@@ -437,6 +437,17 @@ targets agree on. `<Stack>` is a layout box, not a scroller, and the compiler
 does not warn here on purpose: the shape is ordinary and usually harmless, and
 a warning on every list would be noise.
 
+**A scroller inside an unbounded scroller is named.** On Android a scrollable
+measured with an unbounded size along its axis throws an `IllegalStateException`
+at measure time ("measured with an infinity maximum height"): a `<For>`
+(a `LazyColumn`) or a vertical `<Scroll>` inside a `<Scroll>` that keeps its
+`verticalScroll`, or inside a `<For>` row (a `LazyColumn` item). `check` names
+it wherever the inner scroller sits — a nested element, a render-prop callback
+(`<Data>{(list) => <For …/>}</Data>`), a conditional, a slot, a same-file
+component or view helper that renders one (#4970). A fixed-size element between
+them (`<Stack style={{ height: 240 }}>`) bounds the inner one and is not named.
+A component from ANOTHER file that renders a list is not yet seen.
+
 ### Content
 
 | Primitive | Web | iOS | Android |

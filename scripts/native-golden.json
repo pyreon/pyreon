@@ -3097,9 +3097,9 @@
       "warnings": 0
     },
     "golden-fixture:form-plugin-field-array.tsx|kotlin": {
-      "sha": "929ff3ea36e2357ec4c0ccb51267cd0c7d8b1d031769dd27d714ec3747b0fdc9",
+      "sha": "412dee7f097315c5266998890e884597c638a12742abdc572b1a5b3ba85e1d65",
       "bytes": 858,
-      "warnings": 0
+      "warnings": 1
     },
     "golden-fixture:form-plugin-partial-config.tsx|swift": {
       "sha": "eed4d80f0385637b894b13dac1a6d2c9277939839ce94f83a4acdbd2a4750df7",

@@ -706,6 +706,12 @@ The dedicated emitters look attributes up BY NAME (`attrs.find(a => a.name === '
 
 ---
 
+### PMTC: a runtime-crash check that walks one syntactic position.
+
+The Android "LazyColumn inside `verticalScroll`" crash was detected by walking a `<Scroll>`'s JSX children through `<Stack>`s and fragments, so the identical emit reached through a render-prop callback, a conditional or a helper component crashed on device with a clean `check` (#4970). A hazard of the EMITTED tree is checked where the emitter writes it (`nestedScrollHazard`, against a stack of the scrollers being emitted), not by a parallel walk of the source that must anticipate every position. Lock: `native-scroll-nested-scroller.test.ts`.
+
+---
+
 ### PMTC component constructors treated as plain values.
 
 A mutable package class stored as a body-local `value` was recreated on every native render; Swift's value-const substitution created another instance at every handler use, and map-shaped type inference changed class methods into dictionary operations. Package-owned `declConstructs` must claim such constructor sites and return an `ext` declaration with stable storage and member/method typing. `@pyreon/sized-map` uses `@State` / `remember`; its constructor remains an expression outside component setup. Match imported constructors through `ModuleScan.isImportedReference`, not a file-wide set of local spellings: parameters, local declarations, and nested scopes can shadow the import. Locked by `native-sized-map-bindings.test.ts` and `import-reference.test.ts`, plus `native-sized-map-state.test.ts` against the shipped classes and platform stubs, plus real SwiftUI when available.

@@ -1001,6 +1001,8 @@ export function emitKotlin(
   _componentPropsMapKotlin = new Map(components.map((c) => [c.name, c.props]))
   _componentSlotsMapKotlin = new Map(components.map((c) => [c.name, slotPropsOf(c)]))
   _moduleViewHelpersKotlin = moduleViewHelpers(moduleDecls)
+  _scrollFrames = []
+  _scrollRenderers = collectScrollRenderers(components, _moduleViewHelpersKotlin)
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
@@ -1159,6 +1161,8 @@ export function emitKotlin(
   _componentSlotsMapKotlin = new Map()
   _activeSlotsKotlin = new Map()
   _moduleViewHelpersKotlin = new Map()
+  _scrollRenderers = new Set()
+  _scrollFrames = []
   _viewHelpersKotlin = new Map()
   _jsxFnNames = new Set()
   _aliasImports = new Map()
@@ -6132,7 +6136,13 @@ function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): voi
 const _kotlinLayout = new LayoutScopeTracker()
 
 function emitKotlinJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  return _kotlinLayout.element(e.tag, () => emitKotlinJsxElement(e, indent))
+  if (_componentNames.has(e.tag) && _scrollRenderers.has(e.tag)) {
+    nestedScrollHazard('vertical', `<${e.tag}>, a component that renders a <For> or a <Scroll>,`)
+  }
+  const emit = (): string => _kotlinLayout.element(e.tag, () => emitKotlinJsxElement(e, indent))
+  if (_scrollFrames.length === 0) return emit()
+  // Inside a scroller, a fixed-size element bounds what it contains along that axis.
+  return fixedSizeAxes(e).reduce<() => string>((run, axis) => () => withScrollFrame(axis, 'bounded', false, run), emit)()
 }
 
 function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -6929,6 +6939,14 @@ function warnUnmappedMemberMethod(e: Extract<ExprIR, { kind: 'call' }>): void {
 }
 
 function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  // An EAGER <For> lays its rows out in the enclosing container: no LazyColumn, no hazard, no frame.
+  if (e.attrs.some((a) => a.kind === 'attr' && a.name === FOR_EAGER_ATTR)) return emitKotlinForBody(e, indent)
+  nestedScrollHazard('vertical', 'a <For> (a LazyColumn)')
+  // A row of a LazyColumn is measured with an unbounded height too: a vertical scroller inside one crashes the same way.
+  return withScrollFrame('vertical', 'for', false, () => emitKotlinForBody(e, indent))
+}
+
+function emitKotlinForBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   const each = e.attrs.find((a) => a.kind === 'attr' && a.name === 'each') as
     | Extract<AttrIR, { kind: 'attr' }>
     | undefined
@@ -8661,6 +8679,98 @@ function isKotlinLazyListChild(e: ExprIR): boolean {
 }
 
 /**
+ * The scrollers being emitted around the current position, innermost last: a kept `<Scroll>` (its children are
+ * unbounded along its axis) and a lazy `<For>` (each row is unbounded vertically). A scrollable of the same axis
+ * emitted inside one is measured with an infinite maximum and Compose throws at MEASURE time — the crash
+ * `containsLazyListDeep` names for the shapes a static walk of the `<Scroll>`'s children sees. Checking where the
+ * nested scroller is EMITTED sees every other position too: a render-prop callback (`<Data>{(list) => <For/>}</Data>`),
+ * a conditional, a slot argument, a same-file component or view helper that renders one (#4970). Per file; each
+ * frame is popped when its children are emitted.
+ */
+let _scrollFrames: { axis: 'vertical' | 'horizontal'; kind: 'scroll' | 'for' | 'bounded'; warned: boolean }[] = []
+/** Same-file components and view helpers whose view renders a scroller (a `<For>` or a `<Scroll>`), transitively. */
+let _scrollRenderers: ReadonlySet<string> = new Set()
+
+function withScrollFrame<T>(axis: 'vertical' | 'horizontal', kind: 'scroll' | 'for' | 'bounded', warned: boolean, run: () => T): T {
+  const frame = { axis, kind, warned }
+  _scrollFrames.push(frame)
+  try {
+    return run()
+  } finally {
+    // By identity (leak class A): a frame is removed as itself, whatever order an emit unwinds in.
+    _scrollFrames.splice(_scrollFrames.lastIndexOf(frame), 1)
+  }
+}
+
+/** Name `what` (a scroller of `axis`) when it is emitted inside an unbounded scroller of the same axis — once per frame. */
+function nestedScrollHazard(axis: 'vertical' | 'horizontal', what: string): void {
+  const frame = _scrollFrames.findLast((f) => f.axis === axis)
+  // A fixed size between the scrollers bounds the inner one (`<Stack style={{ height: 64 }}><Scroll/></Stack>`).
+  if (frame === undefined || frame.warned || frame.kind === 'bounded') return
+  frame.warned = true
+  const outer =
+    frame.kind === 'for'
+      ? 'a <For> row (a LazyColumn item, measured with an unbounded height)'
+      : axis === 'vertical'
+        ? 'a <Scroll> (Column(Modifier.verticalScroll()))'
+        : 'a horizontal <Scroll> (Row(Modifier.horizontalScroll()))'
+  const dimension = axis === 'vertical' ? 'height' : 'width'
+  _emitWarnings.push(
+    `${what} is rendered inside ${outer} — through a render-prop callback, a conditional, a nested element or a component — so on Android a scrollable is measured with an infinity maximum ${dimension} and throws an IllegalStateException at MEASURE time, the moment it renders. Give the inner list its own bounded space: render it as a sibling of the outer scroller (a <Scroll><For/></Scroll> of its own), or drop the outer <Scroll>.`,
+  )
+}
+
+/**
+ * The axes along which `e` has a static fixed size (`style={{ height: 64 }}`, `height={64}`): its children are measured
+ * bounded along them however unbounded its parent is.
+ */
+function fixedSizeAxes(e: Extract<ExprIR, { kind: 'jsx-element' }>): ('vertical' | 'horizontal')[] {
+  const fixed = (prop: 'height' | 'width'): boolean => {
+    const direct = e.attrs.find((a) => a.kind === 'attr' && a.name === prop)
+    const style = e.attrs.find((a) => a.kind === 'attr' && a.name === 'style')
+    const field =
+      style?.kind === 'attr' && style.value.kind === 'object' ? style.value.fields.find((f) => f.name === prop)?.value : undefined
+    const value = direct?.kind === 'attr' ? direct.value : field
+    return value?.kind === 'literal' && (typeof value.value === 'number' || (typeof value.value === 'string' && /^\d+(\.\d+)?(px)?$/.test(value.value)))
+  }
+  return [...(fixed('height') ? (['vertical'] as const) : []), ...(fixed('width') ? (['horizontal'] as const) : [])]
+}
+
+/** The same-file components and view helpers whose view renders a `<For>` or `<Scroll>` (transitively). */
+function collectScrollRenderers(components: readonly ComponentIR[], helpers: ReadonlyMap<string, unknown>): Set<string> {
+  const bodies = new Map<string, unknown>([...components.map((c): [string, unknown] => [c.name, c]), ...helpers])
+  // A component's own local view functions (`const rows = () => <For …/>`), called from its body.
+  for (const c of components) {
+    for (const d of c.decls) if (d.kind === 'function' && !bodies.has(d.name)) bodies.set(d.name, d)
+  }
+  const out = new Set<string>()
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const [name, body] of bodies) {
+      if (out.has(name) || !rendersScroller(body, out)) continue
+      out.add(name)
+      grew = true
+    }
+  }
+
+  return out
+}
+
+/** Whether `node` (IR) renders a `<For>` / `<Scroll>`, or a tag / call of one of `renderers`. */
+function rendersScroller(node: unknown, renderers: ReadonlySet<string>): boolean {
+  if (node === null || typeof node !== 'object') return false
+  if (Array.isArray(node)) return node.some((n) => rendersScroller(n, renderers))
+  const n = node as { kind?: unknown; tag?: unknown; callee?: { kind?: unknown; name?: unknown } }
+  if (n.kind === 'jsx-element' && typeof n.tag === 'string') {
+    if (n.tag === 'For' || n.tag === 'Scroll' || renderers.has(n.tag)) return true
+  }
+  if (n.kind === 'call' && n.callee?.kind === 'identifier' && typeof n.callee.name === 'string' && renderers.has(n.callee.name)) return true
+
+  return Object.values(node).some((v) => rendersScroller(v, renderers))
+}
+
+/**
  * Does a `<For>` live ANYWHERE under these children, through any number of
  * non-scrolling containers? The direct-child check above is right for the
  * unwrap fast path (a lone `<For>` IS the scroller), but the measure-time
@@ -8678,8 +8788,9 @@ function isKotlinLazyListChild(e: ExprIR): boolean {
  * into a bare LazyColumn with no wrapper of its own, so that LazyColumn lands
  * directly under the OUTER `verticalScroll` and crashes identically. Only a
  * nested Scroll with MIXED children keeps its `verticalScroll` and is a real
- * boundary — and its nested-lazy hazard is its own, reported by its own emit,
- * so the outer walk must not descend and double-report it.
+ * boundary for THIS walk — its nested-lazy hazard is its own, reported by its own emit, so the outer walk must not
+ * descend and double-report it. (The inner verticalScroll inside the outer one is itself the same crash; that, and
+ * every position this static walk cannot see, is named where the inner scroller is emitted — `nestedScrollHazard`.)
  */
 function containsLazyListDeep(children: readonly ChildIR[]): boolean {
   for (const c of children) {
@@ -8777,12 +8888,19 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // the same measure-time exception — depth is not a property Compose checks.
   // The direct-children `.some(...)` this replaced missed that shape, and the
   // gap was found the expensive way (a device crash, #3294) rather than here.
-  if (!horizontal && containsLazyListDeep(e.children)) {
+  const directHazard = !horizontal && containsLazyListDeep(e.children)
+  if (directHazard) {
     _emitWarnings.push(
       '<Scroll> with a <For> among OTHER children (at ANY depth — inside a <Stack>, an <Inline>, a fragment) nests a LazyColumn inside Column(Modifier.verticalScroll()) on Android — an IllegalStateException at MEASURE time ("measured with an infinity maximum height"). Move the <For> into its own <Scroll>, or render the header as a plain sibling above a <Scroll><For/></Scroll>.',
     )
   }
-  const contentLines = e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
+  // This scroller is itself unbounded along its axis when an enclosing one of the same axis already is.
+  nestedScrollHazard(horizontal ? 'horizontal' : 'vertical', horizontal ? 'another horizontal <Scroll>' : 'another vertical <Scroll>')
+  // Every position the walk above cannot see (a render-prop callback, a conditional, a helper component) is caught
+  // where its scroller is EMITTED, against this frame; one warning per scroller (#4970).
+  const contentLines = withScrollFrame(horizontal ? 'horizontal' : 'vertical', 'scroll', directHazard, () =>
+    e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n'),
+  )
 
   return `${composable}(modifier = ${modifier}) {\n${contentLines}\n${' '.repeat(indent)}}`
 }
@@ -10419,6 +10537,10 @@ function kotlinExprProducesView(e: ExprIR): boolean {
 
 function emitKotlinChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(text = ${kotlinStr(c.value)})`
+  const called = c.expr.kind === 'call' && c.expr.callee.kind === 'identifier' ? c.expr.callee.name : undefined
+  if (called !== undefined && _viewHelpersKotlin.has(called) && _scrollRenderers.has(called)) {
+    nestedScrollHazard('vertical', `${called}(…), a view helper that renders a <For> or a <Scroll>,`)
+  }
   const slotUse = emitKotlinSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
   if (!kotlinExprProducesView(c.expr)) {

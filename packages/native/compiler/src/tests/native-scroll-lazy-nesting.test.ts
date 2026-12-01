@@ -137,7 +137,10 @@ describe('<Scroll> wrapping a lazy list (Kotlin)', () => {
       ).replace('</For>\n      </Scroll>', '</For></Scroll></Stack>\n      </Scroll>')
       expect(INNER_MIXED).toContain('<Scroll><Text>H</Text>')
       const ws = (kotlin(INNER_MIXED).warnings ?? []).filter((w) => w.includes(WARN))
-      expect(ws).toHaveLength(1)
+      // Two hazards, each named once: the inner Scroll's own LazyColumn, and the inner verticalScroll itself inside
+      // the outer one — a same-axis scroller measured unbounded, the same crash (#4970; the counter example bounds its
+      // nested <Scroll> with a fixed height for exactly this reason).
+      expect(ws.map((w) => w.slice(0, 22)).sort()).toEqual(['<Scroll> with a <For> ', 'another vertical <Scro'])
     })
 
     it('CONTROL: a nested <Stack> with NO <For> anywhere stays silent', () => {
