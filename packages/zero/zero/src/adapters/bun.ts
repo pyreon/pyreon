@@ -109,7 +109,7 @@ ${bunStaticResponseRuntime(adapterOptions.precompress === true)}
 // code that resolves against the request origin (a relative fetch,
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(process.env.ORIGIN)
-Bun.serve({
+const httpServer = Bun.serve({
   port: PORT,
   // Bun defaults to \`development: true\` unless NODE_ENV says otherwise, and
   // its dev error page returns the error message and absolute server paths
@@ -232,7 +232,8 @@ Bun.serve({
   },
 })
 
-console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${PORT}\\n\`)
+// The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
+console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${httpServer.port}\\n\`)
 ${schedulerBlock}`.trimStart()
 
       await writeFile(join(outDir, BUN_ADAPTER_OUTPUT.runnerEntry), serverEntry)

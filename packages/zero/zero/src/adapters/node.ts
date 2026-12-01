@@ -277,10 +277,14 @@ const server = createServer(async (req, res) => {
     try {
       response = await handler(request)
     } catch (err) {
-      // A handler that gave up because the client left (its signal aborted) is
-      // not a failure; any other error is logged even if the client is gone.
-      const aborted = disconnect.signal.aborted && (err === disconnect.signal.reason || err?.name === "AbortError")
-      if (!aborted) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
+      // A handler that gave up because THIS client left is not a failure: the
+      // error is the disconnect's own reason (a \`fetch\` given the request's
+      // signal rejects with it), or wraps it as its \`cause\`. Any other error,
+      // another AbortError included (an upstream timeout), is logged even if
+      // the client is gone.
+      const reason = disconnect.signal.reason
+      const ownAbort = disconnect.signal.aborted && (err === reason || (err != null && err.cause === reason))
+      if (!ownAbort) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
       if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" })
       res.end("Internal Server Error")
@@ -360,8 +364,9 @@ const server = createServer(async (req, res) => {
 // falling back to the build-time configured port (default 3000). A set-but-
 // empty \`PORT\` falls back too; \`PORT=0\` binds an ephemeral port.
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
+// The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
 server.listen(PORT, () => {
-  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${PORT}\\n\`)
+  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${server.address().port}\\n\`)
 })
 ${schedulerBlock}`.trimStart()
 

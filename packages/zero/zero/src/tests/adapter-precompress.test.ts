@@ -18,7 +18,7 @@ import { bunAdapter } from '../adapters/bun'
 import { nodeAdapter } from '../adapters/node'
 import { STATIC_CODINGS_RUNTIME, precompressStaticFiles } from '../adapters/precompress'
 import { negotiateEncoding } from '../internal-server'
-import { freePort, raw, startRunner, which } from './runner-harness'
+import { raw, startRunner, which } from './runner-harness'
 
 const TMP = join(import.meta.dirname, '..', '..', '.test-adapter-precompress')
 const CLIENT = join(TMP, 'client-src')
@@ -63,13 +63,12 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
     async () => {
       await fixture()
       const outDir = join(TMP, `${name}-out`)
-      const port = await freePort()
       await adapter({ precompress: true }).build({
         kind: 'ssr',
         serverEntry: join(SERVER, 'entry-server.js'),
         clientOutDir: CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
       const assets = join(outDir, 'client', 'assets')
       expect(existsSync(join(assets, 'app-abc12345.js.br'))).toBe(true)
@@ -77,7 +76,7 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       expect(existsSync(join(assets, 'tiny-abc12345.js.br'))).toBe(false)
       expect(existsSync(join(assets, 'photo-abc12345.png.br'))).toBe(false)
 
-      const { stop } = await startRunner(bin as string, args(join(outDir, entry)), port)
+      const { stop, port } = await startRunner(bin as string, args(join(outDir, entry)))
       try {
         const br = await raw(port, '/assets/app-abc12345.js', 'gzip, deflate, br')
         expect(br.headers['content-encoding']).toBe('br')
@@ -122,13 +121,12 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       await fixture()
       await writeFile(join(CLIENT, 'robots.txt'), BUNDLE)
       const outDir = join(TMP, `${name}-off-serve`)
-      const port = await freePort()
       await adapter().build({
         kind: 'ssr',
         serverEntry: join(SERVER, 'entry-server.js'),
         clientOutDir: CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
       const runner = await readFile(join(outDir, entry), 'utf8')
       expect(runner).not.toContain('__pyreonStaticCodings')
@@ -143,7 +141,7 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       const expectedHeaders = name === 'node'
         ? ['cache-control', 'connection', 'content-type', 'keep-alive', 'transfer-encoding']
         : ['cache-control', 'content-length', 'content-type']
-      const { stop } = await startRunner(bin as string, args(join(outDir, entry)), port)
+      const { stop, port } = await startRunner(bin as string, args(join(outDir, entry)))
       try {
         for (const [path, body, cacheControl] of [
           ['/assets/app-abc12345.js', BUNDLE, 'public, max-age=31536000, immutable'],
@@ -277,15 +275,14 @@ export default async (req) => {
 `,
       )
       const outDir = join(TMP, 'node-broken')
-      const port = await freePort()
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(SERVER, 'entry-server.js'),
         clientOutDir: CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
-      const { stop } = await startRunner(node as string, [join(outDir, 'index.js')], port)
+      const { stop, port } = await startRunner(node as string, [join(outDir, 'index.js')])
       try {
         for (const path of ['/err-before', '/err-small', '/err-after', '/err-mid', '/locked']) {
           await raw(port, path, 'gzip').catch(() => undefined)

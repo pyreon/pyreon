@@ -5,7 +5,6 @@
  */
 import { execSync, spawn } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
-import { createServer as createNetServer } from 'node:net'
 
 export function which(bin: string): string | null {
   try {
@@ -15,48 +14,57 @@ export function which(bin: string): string | null {
   }
 }
 
-export async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createNetServer()
-    srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, () => {
-      const addr = srv.address()
-      const port = addr && typeof addr === 'object' ? addr.port : 0
-      srv.close(() => resolve(port))
-    })
-  })
-}
+/**
+ * The line every generated runner prints once it is listening, with the port
+ * it actually bound.
+ */
+const LISTENING = /running on http:\/\/localhost:(\d+)/
 
-/** Spawn a runner, wait until it answers, return a stopper (by PID, never pkill). */
+/**
+ * Spawn a runner on an OS-assigned port (`PORT=0` unless `env.PORT` says
+ * otherwise) and resolve with the port it printed once listening. No port is
+ * picked here and released for the child to take later, and readiness is that
+ * child's own line, never "something answers on this port": two test files
+ * spawning runners in parallel cannot take or answer for each other's port.
+ * Rejects (with the runner's output) if it exits first or prints nothing for
+ * 10 s. Stopped by PID, never pkill.
+ */
 export async function startRunner(
   bin: string,
   args: string[],
-  port: number,
-): Promise<{ stop: () => Promise<void>; log: () => string }> {
+  env: Record<string, string> = {},
+): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
   const proc = spawn(bin, args, {
-    env: { ...process.env, NODE_ENV: 'production', PORT: String(port) },
+    env: { ...process.env, NODE_ENV: 'production', PORT: '0', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let log = ''
-  proc.stdout?.on('data', (d) => (log += String(d)))
   proc.stderr?.on('data', (d) => (log += String(d)))
-  const deadline = Date.now() + 10000
-  for (;;) {
-    if (proc.exitCode !== null) throw new Error(`runner exited (${proc.exitCode}):\n${log}`)
-    try {
-      await fetch(`http://127.0.0.1:${port}/__ping__`, { signal: AbortSignal.timeout(200) })
-      break
-    } catch {
-      if (Date.now() > deadline) {
-        proc.kill('SIGKILL')
-        throw new Error(`runner did not start within 10s:\n${log}`)
-      }
-      await new Promise((r) => setTimeout(r, 50))
-    }
+  let startTimer: ReturnType<typeof setTimeout> | undefined
+  let onExit: (() => void) | undefined
+  let port: number
+  try {
+    port = await new Promise<number>((resolve, reject) => {
+      proc.stdout?.on('data', (d) => {
+        log += String(d)
+        const match = LISTENING.exec(log)
+        if (match) resolve(Number(match[1]))
+      })
+      onExit = () => reject(new Error(`runner exited (${proc.exitCode}) before listening:\n${log}`))
+      proc.once('exit', onExit)
+      proc.once('error', reject)
+      startTimer = setTimeout(() => reject(new Error(`runner did not start within 10s:\n${log}`)), 10000)
+    })
+  } catch (err) {
+    if (proc.exitCode === null) proc.kill('SIGKILL')
+    throw err
+  } finally {
+    clearTimeout(startTimer)
+    if (onExit) proc.off('exit', onExit)
   }
 
   const stop = async (): Promise<void> => {
+    if (proc.exitCode !== null) return
     proc.kill('SIGTERM')
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -72,7 +80,7 @@ export async function startRunner(
     }
   }
 
-  return { stop, log: () => log }
+  return { port, stop, log: () => log }
 }
 
 export interface RawResponse {

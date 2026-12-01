@@ -27,7 +27,7 @@ import { pathToFileURL } from 'node:url'
 import * as zlib from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { nodeAdapter } from '../adapters/node'
-import { freePort, observe, raw, startRunner, which } from './runner-harness'
+import { observe, raw, startRunner, which } from './runner-harness'
 
 const TMP = join(import.meta.dirname, '..', '..', '.test-node-runner-lifecycle')
 const node = which('node')
@@ -124,12 +124,23 @@ export default async (request) => {
   }
   if (kind === 'ok') return text(source(key, { count: 12, delay: 5 }))
   if (kind === 'throw') throw new Error('secret internal detail')
+  if (kind === 'abort-own' || kind === 'abort-cause' || kind === 'abort-other') {
+    // The handler waits on the request's signal (as an upstream fetch given
+    // that signal would), then fails the way such a fetch fails.
+    state.sources[key] = { pulls: 0, cancelled: 1, abortSeen: false }
+    await new Promise((r) => request.signal.addEventListener('abort', r, { once: true }))
+    state.sources[key].abortSeen = true
+    if (kind === 'abort-own') throw request.signal.reason
+    if (kind === 'abort-cause') throw new Error('upstream failed', { cause: request.signal.reason })
+    throw new DOMException('upstream timed out', 'AbortError')
+  }
   return text('ok')
 }
 `
 
 let port = 0
 let stop: (() => Promise<void>) | undefined
+let runnerLog = (): string => ''
 let baselineTimers = -1
 
 async function state(): Promise<RunnerState> {
@@ -210,16 +221,18 @@ beforeAll(async () => {
   await writeFile(join(client, 'index.html'), '<html></html>')
   const lib = pathToFileURL(join(import.meta.dirname, '..', '..', 'lib')).href
   await writeFile(join(server, 'entry-server.js'), ENTRY(lib))
-  port = await freePort()
   const outDir = join(TMP, 'out')
   await nodeAdapter().build({
     kind: 'ssr',
     serverEntry: join(server, 'entry-server.js'),
     clientOutDir: client,
     outDir,
-    config: { port },
+    config: {},
   })
-  stop = (await startRunner(node, [join(outDir, 'index.js')], port)).stop
+  const runner = await startRunner(node, [join(outDir, 'index.js')])
+  port = runner.port
+  stop = runner.stop
+  runnerLog = runner.log
   baselineTimers = (await settled([], () => true, 'baseline')).timers
 }, 20000)
 
@@ -303,6 +316,28 @@ describe.skipIf(node === null)('node runner: client disconnect settles the reque
     destroy()
     const s = await settled(['/flood/d'], (x) => (x.sources.d?.cancelled ?? 0) > 0, 'flood')
     expectClean(s, 'd')
+  })
+})
+
+// Review of #4995: after a disconnect the runner skipped logging ANY
+// AbortError, so an unrelated one (an upstream fetch's own timeout) vanished.
+// Only the disconnect's own reason (or an error caused by it) is quiet.
+describe.skipIf(node === null)('node runner: handler errors after a disconnect', () => {
+  it.each([
+    ['abort-own', 'rethrows the signal reason', false],
+    ['abort-cause', 'wraps the signal reason as its cause', false],
+    ['abort-other', 'throws an unrelated AbortError', true],
+  ] as const)('%s: a handler that %s is logged: %s', async (kind, _what, logged) => {
+    await disconnectAt(`/${kind}/k${kind}`, 'ms', 100)
+    const s = await settled(
+      [`/${kind}/k${kind}`],
+      (x) => x.sources[`k${kind}`]?.abortSeen === true,
+      kind,
+    )
+    expect(s.leaked).toEqual([])
+    // stderr arrives through a pipe: give it a moment past the settle.
+    await new Promise((r) => setTimeout(r, 100))
+    expect(runnerLog().includes(`/${kind}/k${kind}`), runnerLog()).toBe(logged)
   })
 })
 
