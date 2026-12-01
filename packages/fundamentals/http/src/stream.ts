@@ -35,6 +35,8 @@
  * ```
  */
 
+import { abortErrorFor, isTimeoutReason } from './errors'
+
 // ─── Wire decoding ───────────────────────────────────────────────────────────
 
 /**
@@ -555,20 +557,36 @@ function createStream<E>(
   // Every abort of the connection carries a reason: an external abort passes
   // ITS reason through (so `connect`'s request settles the way the caller
   // asked), and closing — `close()`, `break`, the end of iteration — aborts
-  // with an `AbortError`.
+  // with an `AbortError`. An external TIMEOUT (`AbortSignal.timeout()`) is not
+  // a close: the stream ends in `error` and iteration throws a TimeoutError.
   const stopWith = (reason: unknown): void => {
     if (controller.signal.aborted) return
     external?.removeEventListener('abort', onExternalAbort)
     controller.abort(reason)
-    emit('closed')
-    if (iterator) void iterator.return(undefined).catch(() => undefined)
+    emit(isTimeoutReason(reason) ? 'error' : 'closed')
+    // A timeout must reach the consumer as a throw. `return()` on a generator
+    // suspended at a `yield` (the consumer is busy inside its loop body)
+    // finishes it there, before `run()` can throw, and the next `next()` would
+    // report a normal end. So a timeout leaves the generator alone: the aborted
+    // signal ends the connection loop on the consumer's next pull, and `run()`
+    // throws the TimeoutError then.
+    if (iterator && !isTimeoutReason(reason)) void iterator.return(undefined).catch(() => undefined)
   }
   const onExternalAbort = (): void => stopWith(external?.reason)
   const close = (): void => stopWith(streamClosed())
   if (external?.aborted) onExternalAbort()
   else external?.addEventListener('abort', onExternalAbort, { once: true })
 
+  // The connection loop ends quietly on any abort; a timeout then surfaces
+  // here, as the TimeoutError, so a deadline never ends as silence.
   async function* run(): AsyncGenerator<E> {
+    yield* connectLoop()
+    if (controller.signal.aborted && isTimeoutReason(controller.signal.reason)) {
+      throw abortErrorFor(controller.signal)
+    }
+  }
+
+  async function* connectLoop(): AsyncGenerator<E> {
     let attempt = 0
     let failures = 0
     try {

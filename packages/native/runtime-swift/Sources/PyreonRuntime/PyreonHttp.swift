@@ -57,10 +57,12 @@ public struct PyreonHttpRequest: Sendable {
     /// rather than held in memory (a picked video must not be read whole).
     /// Takes precedence over `body`.
     public var upload: PyreonHttpUpload?
-    /// The whole-request deadline in MILLISECONDS — `@pyreon/http`'s `timeout`.
-    /// `nil` leaves the platform default. A request that runs past it fails
-    /// (`URLError.timedOut`), so the caller lands in its error state, as the
-    /// web's `TimeoutError` does.
+    /// The deadline in MILLISECONDS — `@pyreon/http`'s `timeout`, lowered to
+    /// `URLRequest.timeoutInterval`. `nil` leaves the platform default. A
+    /// request that runs past it fails (`URLError.timedOut`), so the caller
+    /// lands in its error state, as the web's `TimeoutError` does, and `retry`
+    /// never replays it. Unlike the web's whole-call deadline, Apple applies
+    /// it as an IDLE timeout per attempt.
     public var timeoutMs: Double?
 
     public init(
@@ -826,8 +828,10 @@ public enum PyreonHttpPipeline {
             do {
                 response = try await next()
             } catch {
-                // Cancellation is never a failure to retry.
-                if isAbort(error) || !policy.network || attempt >= policy.limit { throw error }
+                // Cancellation is never a failure to retry, and neither is a
+                // timeout: the web's `retry()` never replays a request whose
+                // deadline passed (the deadline is not a network failure).
+                if isAbort(error) || isTimeout(error) || !policy.network || attempt >= policy.limit { throw error }
                 attempt += 1
                 try await env.sleep(min(defaultBackoff(attempt: attempt, random: env.random()), policy.maxDelay))
                 continue
@@ -889,6 +893,13 @@ public enum PyreonHttpPipeline {
         // The web's `[^/@]*@` stops at the FIRST `@` of the authority.
         guard let at = rest[..<authorityEnd].firstIndex(of: "@") else { return base }
         return String(base[..<scheme.upperBound]) + String(rest[rest.index(after: at)...])
+    }
+
+    /// A deadline that passed: `URLError.timedOut` (the request's `timeoutMs`,
+    /// or the platform's own timeout). Never replayed by `retry`.
+    static func isTimeout(_ error: Error) -> Bool {
+        if let urlError = error as? URLError, urlError.code == .timedOut { return true }
+        return false
     }
 
     static func isAbort(_ error: Error) -> Bool {

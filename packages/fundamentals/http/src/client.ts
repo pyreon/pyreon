@@ -21,7 +21,7 @@ import {
   type EndpointSpec,
   type ResponseKind,
 } from './endpoint'
-import { AbortError, HttpError, TimeoutError, abortErrorFor, isAbortError } from './errors'
+import { AbortError, HttpError, TimeoutError, abortErrorFor, isAbortError, isTimeoutReason } from './errors'
 import {
   buildHttpError,
   createResponsePromise,
@@ -217,15 +217,19 @@ function buildBody(
  * The rejection the abort itself produced — a DOM-shaped abort from a custom
  * transport, or the signal's raw reason passed straight through
  * (`reject(signal.reason)`) — becomes the typed error for that abort: the
- * request's own TimeoutError (the SAME object the signal carries) or an
- * AbortError. "Timed out after 30000ms" and "the user navigated away" demand
+ * request's own TimeoutError (the SAME object the signal carries), a
+ * TimeoutError for a timeout on the caller's signal (`AbortSignal.timeout()`),
+ * or an AbortError — see `abortErrorFor`. "Timed out after 30000ms" and "the user navigated away" demand
  * opposite handling (retry vs. stay silent). Anything else a middleware threw
  * — its own mapped error for a timeout included — passes through untouched.
  */
 function settledFailure(cause: unknown, link: LinkedSignal, req: HttpRequest): unknown {
   const signal = link.signal
   if (signal?.aborted && (cause === signal.reason || isAbortError(cause))) {
-    return cause instanceof AbortError && !link.timedOut() ? cause : abortErrorFor(signal, req)
+    // A middleware's own AbortError stands for a cancellation; for a timeout
+    // (the client's, or the caller's `AbortSignal.timeout()`) the request
+    // settles as the TimeoutError instead.
+    return cause instanceof AbortError && !isTimeoutReason(signal.reason) ? cause : abortErrorFor(signal, req)
   }
   if (isAbortError(cause) && !(cause instanceof AbortError)) return new AbortError(req)
 

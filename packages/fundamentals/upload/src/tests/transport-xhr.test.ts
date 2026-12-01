@@ -1,8 +1,8 @@
 // The XHR transport under the unit runner, on an in-memory XMLHttpRequest (`fake-xhr.ts`). The fake stands in for the browser
 // boundary only; the real path (real XHR, real server, real progress and aborts) is `upload.browser.test.ts` in Chromium.
-import { createHttp } from '@pyreon/http'
+import { createFetchTransport, createHttp, isAbortError, type Transport } from '@pyreon/http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createUploader } from '../index'
+import { createUploader, uploadError } from '../index'
 import { xhrHttpTransport, xhrTransport } from '../transport-xhr'
 import type { TransportContext, TransportFile, UploadError } from '../types'
 import { type FakeXhr, installFakeXhr, tick } from './fake-xhr'
@@ -353,13 +353,62 @@ describe('xhrHttpTransport: the http-client transport', () => {
     expect(xhr.last().aborted).toBe(true)
   })
 
-  it("an abort rejects with the signal's reason, so a client timeout reaches a middleware as its TimeoutError", async () => {
-    const reason = new Error('a reason of the caller')
-    const controller = new AbortController()
-    const c = xhrHttpTransport()(request({ signal: controller.signal }))
+  it('a cancellation rejects with an AbortError whatever the reason; a timeout rejects with its own reason', async () => {
+    const send = xhrHttpTransport()
+    // The queue cancels with a plain UploadError object: still an AbortError here, so a middleware sees an abort.
+    for (const reason of [new Error('a reason of the caller'), 'left', uploadError('aborted', 'The upload was stopped (cancel).')]) {
+      const controller = new AbortController()
+      const c = send(request({ signal: controller.signal }))
 
-    controller.abort(reason)
-    await expect(c).rejects.toBe(reason)
+      controller.abort(reason)
+      const e = await c.catch((x: unknown) => x)
+
+      expect(e).toBeInstanceOf(DOMException)
+      expect((e as DOMException).name).toBe('AbortError')
+      expect(controller.signal.reason).toBe(reason)
+    }
+    const timeout = new DOMException('The operation timed out.', 'TimeoutError')
+    const controller = new AbortController()
+    const t = send(request({ signal: controller.signal }))
+
+    controller.abort(timeout)
+    await expect(t).rejects.toBe(timeout)
+  })
+
+  it('classifies an abort the way the fetch transport does, reason by reason', async () => {
+    const hangingFetch = ((_url: string, init?: RequestInit) =>
+      new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+      })) as typeof fetch
+    const nameOf = async (transport: Transport, reason: unknown): Promise<unknown> => {
+      const controller = new AbortController()
+      const p = createHttp({ baseUrl: 'https://api.test', transport }).get('/x', { signal: controller.signal })
+
+      await tick()
+      controller.abort(reason)
+      const e = await p.catch((x: unknown) => x)
+
+      return (e as { name?: unknown }).name
+    }
+    const reasons = [
+      new DOMException('The operation timed out.', 'TimeoutError'),
+      new DOMException('x', 'AbortError'),
+      new Error('custom'),
+      'left',
+      uploadError('aborted', 'stopped'),
+    ]
+
+    for (const reason of reasons) {
+      const viaFetch = await nameOf(createFetchTransport(hangingFetch), reason)
+      const viaXhr = await nameOf(xhrHttpTransport() as unknown as Transport, reason)
+
+      expect(viaXhr, String(reason)).toBe(viaFetch)
+    }
+    expect(await nameOf(createFetchTransport(hangingFetch), reasons[0])).toBe('TimeoutError')
+    expect(await nameOf(createFetchTransport(hangingFetch), reasons[4])).toBe('AbortError')
+  })
+
+  it('a middleware above the xhr transport sees a client timeout as its TimeoutError, and a user cancel as an abort', async () => {
     const seen: unknown[] = []
     const client = createHttp({
       baseUrl: 'https://api.test',
@@ -373,9 +422,19 @@ describe('xhrHttpTransport: the http-client transport', () => {
       }],
     })
 
-    await xhrTransport({ client, url: '/slow', timeout: 20 }).upload(tf(), ctxOf()).catch(() => undefined)
+    const timedOut = await rejection(xhrTransport({ client, url: '/slow', timeout: 20 }).upload(tf(), ctxOf()))
+
     expect((seen[0] as Error | undefined)?.name).toBe('TimeoutError')
     expect(seen[1]).toBe(seen[0])
+    expect(timedOut).toMatchObject({ kind: 'timeout', retryable: true })
+    seen.length = 0
+    const ctx = ctxOf()
+    const cancelled = rejection(xhrTransport({ client, url: '/slow' }).upload(tf(), ctx))
+
+    await tick()
+    ctx.controller.abort(uploadError('aborted', 'The upload was stopped (cancel).'))
+    expect(await cancelled).toMatchObject({ kind: 'aborted', retryable: false })
+    expect(isAbortError(seen[0])).toBe(true)
   })
 
   it('an already aborted signal rejects without sending; a settled request drops its abort listener', async () => {
