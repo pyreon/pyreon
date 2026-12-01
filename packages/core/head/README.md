@@ -137,23 +137,16 @@ This means `renderWithHead(<HeadProvider><App /></HeadProvider>)` composes corre
 ## SSR
 
 ```ts
-import { renderWithHead } from '@pyreon/head/ssr'
+import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
 
-const page = `<!DOCTYPE html>
-<html ${htmlAttrs}>
-  <head>
-    <meta charset="UTF-8" />
-    ${head}
-  </head>
-  <body ${bodyAttrs}>
-    <div id="app">${html}</div>
-  </body>
-</html>`
+const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs) // <html> / <body> of YOUR template
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
 ```
 
-`renderWithHead` (subpath `@pyreon/head/ssr`) creates its own `HeadContext`, runs `renderToString` from `@pyreon/runtime-server`, then serializes the resolved tags. `htmlAttrs` / `bodyAttrs` are space-prefixed strings ready to splice into the opening tags.
+`renderWithHead` (subpath `@pyreon/head/ssr`) creates its own `HeadContext`, runs `renderToString` from `@pyreon/runtime-server`, then serializes the resolved tags. `htmlAttrs` / `bodyAttrs` are `Record<string, string>` objects. `applyDocumentAttrs(template, htmlAttrs, bodyAttrs)` writes them into the template's first `<html>` and `<body>` start tags: the page's value wins per attribute, `class` is merged with the template's, values are escaped, and event-handler or malformed names are dropped. Apply it before inserting the rendered head and app. `@pyreon/server`'s handler and `@pyreon/zero`'s SSG / dev SSR already do this. The client applies the same rule and removes only the class tokens it added.
 
 **XSS hardening**: inline script/style/noscript bodies are not HTML-escaped (would break the content), but they cannot break out of the wrapping tag. A JSON data block (`application/ld+json`, `speculationrules`, `importmap`, any `+json` / `/json` type) has every `<` written as `\u003C` (via `escapeJsonForScript` from `@pyreon/core`), so it still `JSON.parse`s; script code, CSS and noscript get `</script>` / `</style>` / `</noscript>` and `<!--` rewritten (`<\/script>`, `<\!--`). A `%s` title template inserts the title literally — `$&`, `$'` and the like in a title are not replacement patterns.
 

@@ -2439,14 +2439,28 @@ const { html, head } = await renderWithHead(
     example: `import { renderWithHead } from '@pyreon/head/ssr'
 
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
-// htmlAttrs / bodyAttrs are Record<string, string> — serialize to attribute strings:
-const attrs = (r: Record<string, string>) =>
-  Object.entries(r).map(([k, v]) => \` \${k}="\${v}"\`).join('')
-const doc = \`<!doctype html><html\${attrs(htmlAttrs)}><head>\${head}</head><body\${attrs(bodyAttrs)}>\${html}</body></html>\``,
-    notes: 'SSR companion to `HeadProvider`, exported from the `@pyreon/head/ssr` subpath (kept out of the client entry). Renders the app to HTML via `renderToString` while collecting every `useHead()` call from the tree, then serializes the resolved tags into a single `head` string. `htmlAttrs` / `bodyAttrs` are returned as `Record<string, string>` objects (e.g. `{ lang: "en" }`) — serialize them into attribute strings yourself. Async components that call `useHead()` in their body work — the renderer awaits suspended subtrees before serialization. See also: useHead, HeadProvider.',
+const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--pyreon-head-->', () => head)
+  .replace('<!--pyreon-app-->', () => html)`,
+    notes: 'SSR companion to `HeadProvider`, exported from the `@pyreon/head/ssr` subpath (kept out of the client entry). Renders the app to HTML via `renderToString` while collecting every `useHead()` call from the tree, then serializes the resolved tags into a single `head` string. `htmlAttrs` / `bodyAttrs` are returned as `Record<string, string>` objects (e.g. `{ lang: "en" }`) — write them into your template with `applyDocumentAttrs` (`@pyreon/server` and `@pyreon/zero` do it for you). Async components that call `useHead()` in their body work — the renderer awaits suspended subtrees before serialization. See also: useHead, HeadProvider, applyDocumentAttrs.',
     mistakes: `- Importing \`renderWithHead\` from \`@pyreon/head\` — it lives in the \`@pyreon/head/ssr\` subpath so the base entry stays client-safe
 - Awaiting \`renderWithHead\` and then NOT splicing \`head\` into the \`<head>\` element — every \`useHead()\` call quietly disappears
-- Interpolating \`htmlAttrs\` / \`bodyAttrs\` directly (\`<html\${htmlAttrs}>\`) — they are \`Record<string, string>\` objects, not strings; interpolating them renders \`[object Object]\`. Serialize the entries first`,
+- Interpolating \`htmlAttrs\` / \`bodyAttrs\` directly (\`<html\${htmlAttrs}>\`) — they are \`Record<string, string>\` objects, not strings; interpolating them renders \`[object Object]\`. Use \`applyDocumentAttrs\`
+- Dropping \`htmlAttrs\` / \`bodyAttrs\` — \`head\` holds only the tags, so \`<html lang>\` stays the template's until hydration (crawlers, link previews and screen readers see the wrong language)`,
+  },
+
+  'head/applyDocumentAttrs': {
+    signature: 'applyDocumentAttrs(html: string, htmlAttrs: Record<string, string> | undefined, bodyAttrs: Record<string, string> | undefined): string',
+    example: `import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
+
+const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
+// template: '<html class="dark"><head><!--head--></head><body><!--app--></body></html>'
+const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
+// useHead({ htmlAttrs: { lang: 'cs', class: 'docs' } }) → <html class="dark docs" lang="cs">`,
+    notes: `Writes \`renderWithHead()\`'s \`htmlAttrs\` / \`bodyAttrs\` into the first \`<html …>\` / \`<body …>\` start tags of a document template (\`@pyreon/head/ssr\`). The page's value wins per attribute; \`class\` is merged (the template's tokens stay, the page's are appended once), the same rule the client applies on hydration and navigation. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. \`@pyreon/server\` (\`createHandler\`, \`processTemplate\`, \`processCompiledTemplate\`) and \`@pyreon/zero\` (SSG, dev SSR) call it for you. See also: renderWithHead, useHead. Added in v0.56.0.`,
+    mistakes: `- Applying it to the FINISHED page instead of the template — rendered content that contains an \`<html>\` or \`<body>\` string could then be mistaken for the document's tags. Apply it first, then insert head and app`,
   },
 
   'head/createHeadContext': {

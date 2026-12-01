@@ -150,3 +150,140 @@ function esc(s: string): string {
   }
   return start < s.length ? result + s.slice(start) : result
 }
+
+/** One attribute of a parsed start tag: its name and its source text (`lang="en"`). */
+interface SourceAttr {
+  name: string
+  raw: string
+  value: string
+}
+
+/**
+ * Locate the first `<tagName …>` start tag in `html` and split its attribute
+ * list. Quote-aware, so a `>` inside a quoted value does not end the tag.
+ * `<!doctype html>` and `<htmlx>` are not matches. Returns `null` when the
+ * fragment has no such tag.
+ */
+function findStartTag(
+  html: string,
+  tagName: string,
+): { start: number; end: number; attrs: SourceAttr[] } | null {
+  const lower = html.toLowerCase()
+  const needle = `<${tagName}`
+  let from = 0
+  for (;;) {
+    const start = lower.indexOf(needle, from)
+    if (start < 0) return null
+    const after = html.charAt(start + needle.length)
+    if (after === '>' || after === '/' || /\s/.test(after)) {
+      const attrs: SourceAttr[] = []
+      let i = start + needle.length
+      while (i < html.length) {
+        while (i < html.length && /[\s/]/.test(html.charAt(i))) i++
+        if (i >= html.length) return null
+        if (html.charAt(i) === '>') return { start, end: i + 1, attrs }
+        const nameStart = i
+        while (i < html.length && !/[\s=>/]/.test(html.charAt(i))) i++
+        const name = html.slice(nameStart, i)
+        let value = ''
+        let j = i
+        while (j < html.length && /\s/.test(html.charAt(j))) j++
+        if (html.charAt(j) === '=') {
+          j++
+          while (j < html.length && /\s/.test(html.charAt(j))) j++
+          const quote = html.charAt(j)
+          if (quote === '"' || quote === "'") {
+            const close = html.indexOf(quote, j + 1)
+            if (close < 0) return null
+            value = html.slice(j + 1, close)
+            i = close + 1
+          } else {
+            const valueStart = j
+            while (j < html.length && !/[\s>]/.test(html.charAt(j))) j++
+            value = html.slice(valueStart, j)
+            i = j
+          }
+        }
+        attrs.push({ name, raw: html.slice(nameStart, i), value })
+      }
+      return null
+    }
+    from = start + needle.length
+  }
+}
+
+/** Merge `attrs` into the first `<tagName>` start tag of `html`. */
+function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, string>): string {
+  const keys = Object.keys(attrs)
+  if (keys.length === 0) return html
+  const tag = findStartTag(html, tagName)
+  if (tag === null) return html
+  const parts = tag.attrs.map((a) => a.raw)
+  const indexOf = new Map<string, number>()
+  tag.attrs.forEach((a, i) => {
+    const key = a.name.toLowerCase()
+    if (!indexOf.has(key)) indexOf.set(key, i)
+  })
+  for (const k of keys) {
+    const v = attrs[k] as string
+    if (!isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) continue
+    const at = indexOf.get(k.toLowerCase())
+    let value = esc(v)
+    // `class` is a token list: the template's classes stay (as written), the
+    // head's are appended once (a theme class on `<html>` must survive
+    // `htmlAttrs: { class }`). Every other attribute: the head's value wins.
+    if (k.toLowerCase() === 'class' && at !== undefined) {
+      // A single-quoted source value may hold `"`; the result is double-quoted.
+      const tokens = (tag.attrs[at] as SourceAttr).value
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((t) => t.replace(/"/g, '&quot;'))
+      for (const t of v.split(/\s+/)) {
+        const escaped = esc(t)
+        if (escaped && !tokens.includes(escaped)) tokens.push(escaped)
+      }
+      value = tokens.join(' ')
+    }
+    const raw = `${k}="${value}"`
+    if (at === undefined) {
+      indexOf.set(k.toLowerCase(), parts.length)
+      parts.push(raw)
+    } else {
+      parts[at] = raw
+    }
+  }
+  const open = `<${html.slice(tag.start + 1, tag.start + 1 + tagName.length)}`
+  return html.slice(0, tag.start) + open + parts.map((p) => ` ${p}`).join('') + '>' + html.slice(tag.end)
+}
+
+/**
+ * Write `useHead({ htmlAttrs, bodyAttrs })` into a document TEMPLATE (or a
+ * fragment of one): the first `<html …>` start tag gets `htmlAttrs`, the
+ * first `<body …>` start tag gets `bodyAttrs`.
+ *
+ * Merge rule: the head's value wins per attribute; `class` is merged (the
+ * template's tokens stay, the head's are appended once). Values are escaped
+ * and every name goes through the same guard as head tags (no event
+ * handlers, nothing that breaks the attribute list). Attributes the head does
+ * not set keep their source text byte-for-byte; with nothing to apply the
+ * input is returned unchanged.
+ *
+ * Apply it to the template BEFORE the rendered head and app are inserted, so
+ * page content can never be mistaken for the document's own tags.
+ *
+ * @example
+ * const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(h(App, null))
+ * const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+ *   .replace('<!--pyreon-head-->', () => head)
+ *   .replace('<!--pyreon-app-->', () => html)
+ */
+export function applyDocumentAttrs(
+  html: string,
+  htmlAttrs: Record<string, string> | undefined,
+  bodyAttrs: Record<string, string> | undefined,
+): string {
+  let out = html
+  if (htmlAttrs) out = mergeIntoStartTag(out, 'html', htmlAttrs)
+  if (bodyAttrs) out = mergeIntoStartTag(out, 'body', bodyAttrs)
+  return out
+}

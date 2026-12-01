@@ -27,6 +27,7 @@ describe('gen-docs — head snapshot', () => {
     expect(Object.keys(record).sort()).toEqual([
       'head/HeadProvider',
       'head/ScriptTag',
+      'head/applyDocumentAttrs',
       'head/createHeadContext',
       'head/renderWithHead',
       'head/useHead',

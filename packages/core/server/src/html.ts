@@ -6,6 +6,7 @@
  *   <!--pyreon-app-->      — replaced with rendered application HTML
  *   <!--pyreon-scripts-->  — replaced with client entry script + inline loader data
  */
+import { applyDocumentAttrs } from '@pyreon/head/ssr'
 import { stringifyLoaderDataForScript } from '@pyreon/router'
 
 export const DEFAULT_TEMPLATE = `<!DOCTYPE html>
@@ -25,6 +26,20 @@ export interface TemplateData {
   head: string
   app: string
   scripts: string
+  /**
+   * `useHead({ htmlAttrs })` (`renderWithHead().htmlAttrs`), written into the
+   * template's `<html>` start tag: the head's value wins per attribute,
+   * `class` is merged. Omitted or `{}` leaves the template as it is.
+   */
+  htmlAttrs?: Record<string, string> | undefined
+  /** `useHead({ bodyAttrs })`, written into the template's `<body>` start tag. */
+  bodyAttrs?: Record<string, string> | undefined
+}
+
+function hasAttrs(record: Record<string, string> | undefined): boolean {
+  if (record === undefined) return false
+  for (const _ in record) return true
+  return false
 }
 
 /**
@@ -61,7 +76,13 @@ export function processTemplate(template: string, data: TemplateData): string {
   // replacement would corrupt them. A replacer function returns its
   // value verbatim with zero `$`-pattern interpretation. Same
   // first-occurrence semantics as before.
-  return template
+  // The document attributes go into the TEMPLATE first, so rendered head or
+  // app markup can never be mistaken for the document's own tags.
+  const doc
+    = hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs)
+      ? applyDocumentAttrs(template, data.htmlAttrs, data.bodyAttrs)
+      : template
+  return doc
     .replace('<!--pyreon-head-->', () => data.head)
     .replace('<!--pyreon-app-->', () => data.app)
     .replace('<!--pyreon-scripts-->', () => data.scripts)
@@ -69,7 +90,14 @@ export function processTemplate(template: string, data: TemplateData): string {
 
 /** Fast path using a pre-compiled template */
 export function processCompiledTemplate(compiled: CompiledTemplate, data: TemplateData): string {
-  const [p0, p1, p2, p3] = compiled.parts
+  let [p0, p1] = compiled.parts
+  const [, , p2, p3] = compiled.parts
+  // `<html>` and `<body>` sit in the template text before the app slot, so
+  // only those two parts are rewritten — and only when the page set any.
+  if (hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs)) {
+    p0 = applyDocumentAttrs(p0, data.htmlAttrs, data.bodyAttrs)
+    p1 = applyDocumentAttrs(p1, data.htmlAttrs, data.bodyAttrs)
+  }
   return p0 + data.head + p1 + data.app + p2 + data.scripts + p3
 }
 

@@ -273,6 +273,8 @@ export default async function renderPath(path, options) {
     kind: "html",
     appHtml: result.appHtml,
     head: result.head,
+    htmlAttrs: result.htmlAttrs,
+    bodyAttrs: result.bodyAttrs,
     loaderScript: result.loaderScript,
     routeModules: result.routeModules,
     hydrate: result.hydrate,
@@ -398,6 +400,8 @@ export async function __renderNotFound(locale) {
     return {
       appHtml: result.appHtml,
       head: result.head,
+      htmlAttrs: result.htmlAttrs,
+      bodyAttrs: result.bodyAttrs,
       loaderScript: result.loaderScript,
     }
   }
@@ -412,13 +416,13 @@ export async function __renderNotFound(locale) {
 
   return runWithRequestContext(async () => {
     const vnode = h(component, null)
-    const { html: appHtml, head } = await renderWithHead(vnode)
+    const { html: appHtml, head, htmlAttrs, bodyAttrs } = await renderWithHead(vnode)
 
     const styleTag = __pyreonGetStylerTag()
     const isEmpty = !styleTag || styleTag.indexOf("></style>") !== -1
     const finalHead = isEmpty ? head : styleTag + "\\n" + head
 
-    return { appHtml, head: finalHead, loaderScript: "" }
+    return { appHtml, head: finalHead, htmlAttrs, bodyAttrs, loaderScript: "" }
   })
 }
 `.trimStart()
@@ -1656,6 +1660,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               kind: 'html'
               appHtml: string
               head: string
+              /** `useHead({ htmlAttrs / bodyAttrs })`, for the template's own tags (#5002). */
+              htmlAttrs?: Record<string, string>
+              bodyAttrs?: Record<string, string>
               loaderScript: string
               routeModules?: string[]
               /** `'islands'` for an islands-only page (#4371). Absent from older entries. */
@@ -1682,7 +1689,13 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         __notFoundComponentsByLocale?: Map<string | null, unknown>
         __renderNotFound?: (
           locale?: string | null,
-        ) => Promise<{ appHtml: string; head: string; loaderScript: string } | null>
+        ) => Promise<{
+          appHtml: string
+          head: string
+          htmlAttrs?: Record<string, string>
+          bodyAttrs?: Record<string, string>
+          loaderScript: string
+        } | null>
         // Phase 2 — route-level render modes. Both resolved from the REAL
         // route-record tree inside the entry (meta.renderMode, leaf-first
         // with layout cascade, app-mode default) so the build's decisions

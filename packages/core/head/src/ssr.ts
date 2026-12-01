@@ -4,7 +4,7 @@ import { renderToString } from '@pyreon/runtime-server'
 import { createHeadContext, HeadContext } from './context'
 import { serializeHead } from './serialize'
 
-export { serializeHead } from './serialize'
+export { applyDocumentAttrs, serializeHead } from './serialize'
 
 /**
  * Render a Pyreon app to an HTML fragment + a serialized <head> string.
