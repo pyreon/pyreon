@@ -1283,6 +1283,16 @@ function emitKotlinStruct(s: StructIR): string {
       `compile. Rename the key in the source type (for a generated client, in the spec).`
     if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
   }
+  // kotlinx-serialization gives a `@Serializable` class a `companion object` (the nested class `Companion`, holding
+  // `serializer()`); a property of that name conflicts with it on the real build. The kotlinc stubs run no plugin, so
+  // only this warning says so.
+  if (serializable && s.fields.some((f) => f.name === 'Companion')) {
+    const w =
+      `struct \`${s.name}\`: the key "Companion" is the name of the companion object kotlinx-serialization generates for a ` +
+      `@Serializable class, so the generated Kotlin does NOT compile on the real build (conflicting declarations). ` +
+      `Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   const params = s.fields
     .map((f) => {
       const suffix = typeIsOptional(f.type) ? ' = null' : ''

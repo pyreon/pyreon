@@ -19,6 +19,7 @@ import { swiftStr, kotlinStr } from '@pyreon/native-compiler/plugin-api'
 import type { ZodFieldType, ZodSchemaDefnIR } from './ir'
 import { emitKotlinSchemaTree } from './kotlin'
 import { emitSwiftSchemaTree } from './swift'
+import { capName } from './synth-names'
 
 /** The item `type` of a lowered schema. */
 export const SCHEMA_ITEM_TYPE = 'schema'
@@ -66,7 +67,9 @@ const bindings: ItemBindings = {
       const prefix = `${zs.bindingName}_`
       for (const aux of auxOf(zs.auxSchemas)) {
         if (!aux.bindingName.startsWith(prefix) || renames.has(aux.bindingName)) continue
-        const candidate = `${to}_${aux.bindingName.slice(prefix.length)}`
+        // Re-capped: the aux name was capped under the OLD parent, and a longer parent (`Thing` → `ThingValue`) can push
+        // it past the limit again. The digest is of the full renamed name, so it stays deterministic.
+        const candidate = capName(`${to}_${aux.bindingName.slice(prefix.length)}`)
         if (taken.has(candidate)) continue
         taken.add(candidate)
         renames.set(aux.bindingName, candidate)

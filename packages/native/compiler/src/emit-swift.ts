@@ -1706,6 +1706,14 @@ function emitSwiftStruct(s: StructIR): string {
       `the generated Swift does NOT compile. Rename the key in the source type (for a generated client, in the spec).`
     if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
   }
+  // A Codable struct's synthesized conformance looks up the nested `CodingKeys`; a property of that name breaks it.
+  if (codable !== '' && s.fields.some((f) => f.name === 'CodingKeys')) {
+    const w =
+      `struct \`${s.name}\`: the key "CodingKeys" is the name of the nested enum \`Codable\` synthesizes, so the generated ` +
+      `Swift does NOT compile (the struct no longer conforms to Decodable). Rename the key in the source type (for a ` +
+      `generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   lines.push(`struct ${swiftIdent(s.name)}${codable} {`)
   for (const f of s.fields) {
     // Optional field (`label?: string` → union-with-undefined) gets an

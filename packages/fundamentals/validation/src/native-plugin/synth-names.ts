@@ -141,6 +141,38 @@ export interface FieldNames {
   readonly local: string
 }
 
+/**
+ * The names the emitted Swift schema struct DECLARES or CALLS unqualified inside its own body (`swift.ts`): its nested
+ * `CodingKeys` enum, and every name a static method reads in expression position — `Self()`, `PyreonSchemaError.…`,
+ * `URL(string:)`, `UUID(uuidString:)`, `String(…)`, `Double.init`, `Int(…)`, `abs(…)`, `PyreonParseResult(…)`, plus
+ * the `Result` / `NSNull` types it names. A property spelled like one of them is found FIRST by Swift's lookup inside
+ * the struct, so `var Self` made `Self()` "cannot call value of non-function type 'String'", `var URL` made
+ * `URL(string:)` "instance member 'URL' cannot be used on type", and `var CodingKeys` broke `Decodable`. So is every
+ * `PyreonZodSchema_…` name (a nested schema's type). `native-validate-names.test.ts` (native-compiler) checks this set
+ * against the identifiers the emitted Swift actually calls.
+ */
+export const SWIFT_SCHEMA_RESERVED: ReadonlySet<string> = new Set([
+  'Self',
+  'CodingKeys',
+  'PyreonSchemaError',
+  'PyreonParseResult',
+  'URL',
+  'UUID',
+  'String',
+  'Double',
+  'Int',
+  'abs',
+  'Result',
+  'NSNull',
+])
+
+/**
+ * The Kotlin twin: a data class's `companion object` is the nested class `Companion`, which a property of that name
+ * conflicts with ("conflicting declarations"). The companion's methods do not see the instance properties, so no
+ * other name they call is shadowed.
+ */
+export const KOTLIN_SCHEMA_RESERVED: ReadonlySet<string> = new Set(['Companion'])
+
 /** A spelling with its backticks removed: the name the target actually declares. */
 const bare = (ident: string): string => (ident.startsWith('`') ? ident.slice(1, -1) : ident)
 
@@ -184,8 +216,10 @@ export function fieldNames(keys: readonly string[]): FieldNames[] {
   // Kotlin reserves every all-underscore name. It takes the `_empty` spelling a rewritten name with no identifier
   // character gets (`_` → `__empty`).
   const blank = (k: string): string | undefined => (/^_+$/.test(k) ? `${k}_empty` : undefined)
-  const swiftSpell = (k: string): string => blank(k) ?? swiftIdent(k)
-  const kotlinSpell = (k: string): string => blank(k) ?? kotlinMember(k)
+  // A key that names something the emitted struct itself declares or calls takes a trailing `_` (see the sets).
+  const swiftSpell = (k: string): string =>
+    blank(k) ?? (SWIFT_SCHEMA_RESERVED.has(k) || k.startsWith('PyreonZodSchema_') ? `${k}_` : swiftIdent(k))
+  const kotlinSpell = (k: string): string => blank(k) ?? (KOTLIN_SCHEMA_RESERVED.has(k) ? `${k}_` : kotlinMember(k))
   const swift = allocate(keys, swiftSpell, bare, (k) => bare(swiftSpell(k)))
   const getter = (ident: string): string => {
     const b = bare(ident)

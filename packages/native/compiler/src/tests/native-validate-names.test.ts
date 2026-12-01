@@ -18,6 +18,10 @@
 import { describe, expect, it } from 'vitest'
 import { _swiftRuntimeSourcesDir, isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import {
+  KOTLIN_SCHEMA_RESERVED,
+  SWIFT_SCHEMA_RESERVED,
+} from '../../../../fundamentals/validation/src/native-plugin/synth-names'
 import { canRunKotlinLite, canRunSwift, jvmPath } from './differential-harness'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -220,6 +224,45 @@ describe('a member name a key spells is legal and unique in its struct', () => {
   })
 })
 
+describe('a key that names code the schema struct itself generates is renamed, read by its key', () => {
+  const RESERVED = [...SWIFT_SCHEMA_RESERVED, ...KOTLIN_SCHEMA_RESERVED, 'PyreonZodSchema_X']
+  const src = zod(
+    `${RESERVED.map((k) => `${k}: z.string().min(2)`).join(', ')}, link: z.string().url().uuid(), n: z.number(), i: z.number().int()`,
+  )
+
+  it('every reserved key gets a trailing `_` on the target that reserves it, and both targets compile', () => {
+    const out = lower(src)
+    for (const { warnings } of [out.swift, out.kotlin]) expect(warnings).toEqual([])
+    for (const k of SWIFT_SCHEMA_RESERVED) {
+      expect(out.swift.code).toContain(`var ${k}_: String = ""`)
+      expect(out.swift.code).toContain(`case ${k}_ = "${k}"`)
+    }
+    expect(out.swift.code).toContain('var PyreonZodSchema_X_: String = ""')
+    expect(out.kotlin.code).toContain('var Companion_: String = ""')
+    expect(out.kotlin.code).toContain('input["Companion"]')
+    expectCompiles(out)
+  })
+
+  it('the Swift set covers every name the emitted struct calls unqualified (derived from the emit, not listed by hand)', () => {
+    const sources = [
+      zod(`a: z.string().min(1).max(9).email().url().uuid().regex(/x/i), n: z.number().min(1), i: z.number().int(), ` +
+        `m: z.record(z.string(), z.number().nullable()), o: z.object({ q: z.string() }).optional(), ao: z.array(z.object({ q: z.string() }))`),
+      `import { s } from '@pyreon/validate'\nexport const Rich = s.object({ a: s.string().email().url({ protocol: /^https$/ }), ` +
+        `h: s.string().url(), i: s.number().int(), m: s.record(s.object({ q: s.string() })) })\n` +
+        `export function check(v: unknown): boolean { return s.object({ a: s.string().min(1) }).safeParse(v).ok }\n`,
+    ]
+    const called = new Set<string>()
+    for (const source of sources) {
+      const { code } = transform(source, { target: 'swift' })
+      for (const m of code.matchAll(/(?<![.\w`$])([A-Z][A-Za-z0-9_]*|abs)(?=[(.])/g)) {
+        if (!m[1]!.startsWith('PyreonZodSchema_')) called.add(m[1]!)
+      }
+    }
+    expect(called.size).toBeGreaterThan(5)
+    for (const name of called) expect(SWIFT_SCHEMA_RESERVED, name).toContain(name)
+  })
+})
+
 describe('a synthesized type name is unique in the module and short enough to write', () => {
   it('a nested `A` + `b` never takes the name of a top-level schema `A_B`', () => {
     const src = `${ZOD_HEAD}export const A = zodSchema(z.object({ b: z.object({ c: z.string() }) }))\nexport const A_B = zodSchema(z.object({ d: z.string() }))\n`
@@ -247,6 +290,15 @@ describe('a synthesized type name is unique in the module and short enough to wr
     expect(transform(zod(`${key}: z.object({ c: z.string() })`), { target: 'kotlin' }).code).toBe(
       transform(zod(`${key}: z.object({ c: z.string() })`), { target: 'kotlin' }).code,
     )
+    expectCompiles(out)
+  })
+
+  it('a schema renamed after a type of the same name keeps its synthesized names within the cap', () => {
+    // The schema `Thing` beside `type Thing` is renamed (`ThingValue`), and its aux names follow it.
+    const out = lower(`${ZOD_HEAD}export type Thing = { a: string }\nexport const Thing = zodSchema(z.object({ ${'k'.repeat(260)}: z.object({ c: z.string() }) }))\n`)
+    const names = [...out.kotlin.code.matchAll(/PyreonZodSchema_(\w+)/g)].map((m) => m[1]!)
+    expect(names.some((n) => n.startsWith('ThingValue_Kkk'))).toBe(true)
+    for (const n of names) expect(n.length).toBeLessThanOrEqual(96)
     expectCompiles(out)
   })
 
@@ -280,6 +332,15 @@ describe("PMTC's own struct: a key that cannot be spelled is kept, a collision i
     ])
     expect(transform(`export type T = { _: string }\n`, { target: 'kotlin' }).warnings).toEqual([
       'struct `T`: the key "_" is a name Kotlin reserves, so the generated Kotlin does NOT compile. Rename the key in the source type (for a generated client, in the spec).',
+    ])
+  })
+
+  it('a key named like the code Codable / kotlinx generate in the struct: a named "does NOT compile" warning', () => {
+    expect(transform(`export type T = { CodingKeys: string }\n`, { target: 'swift' }).warnings).toEqual([
+      'struct `T`: the key "CodingKeys" is the name of the nested enum `Codable` synthesizes, so the generated Swift does NOT compile (the struct no longer conforms to Decodable). Rename the key in the source type (for a generated client, in the spec).',
+    ])
+    expect(transform(`export type T = { Companion: string }\n`, { target: 'kotlin' }).warnings).toEqual([
+      'struct `T`: the key "Companion" is the name of the companion object kotlinx-serialization generates for a @Serializable class, so the generated Kotlin does NOT compile on the real build (conflicting declarations). Rename the key in the source type (for a generated client, in the spec).',
     ])
   })
 
