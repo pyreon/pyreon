@@ -283,12 +283,21 @@ private fun downloads() {
     // #4945: the Blob is kept from URL.createObjectURL and read with FileReader,
     // so a page CSP of connect-src 'self' cannot block it; fetch is only the
     // fallback for a blob the shim did not see minted.
-    expect(shim.startsWith(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS) && shim.endsWith("(window.__pyreonNative,${pyreonJsString("tok\"x")});"), "shim = the script + its call")
+    expect(
+        shim.startsWith(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS) &&
+            shim.endsWith("(window.__pyreonNative,${pyreonJsString("tok\"x")},$PYREON_WEBVIEW_KEPT_BLOBS_MAX,$PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES);"),
+        "shim = the script + its call, with the registry bounds",
+    )
+    // The registry is bounded (leak class C): entries and bytes, oldest first.
+    expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("R.size>K||S>Z") && PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("if(b.size>Z)return"), "kept Blobs are bounded")
+    // Every failure carries its onDownloadError reason, the page's as the bridge's fifth argument.
+    expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("'csp')") && PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("'too-large'"), "the page names csp / too-large")
     expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("U.createObjectURL=function") && PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("R.get(h)"), "shim keeps minted Blobs")
     expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.indexOf("R.get(h)") < PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.indexOf("fetch(h)"), "a kept Blob is used before any fetch")
     expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("Content-Security-Policy"), "a CSP refusal says so")
     expect(PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("FileReader") && PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("__pyreonDownloadRead"), "the transfer reads Blobs, through the shim's reader")
     expect(!PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains('$') && !PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains('$'), "the raw scripts interpolate nothing")
+    expect(PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("n.downloadDone(t,i,b.type||'',null,null)"), "a finished transfer has no error and no reason")
     expect(fetchScript.endsWith(",\"1\",${pyreonJsString(hostile)},$PYREON_WEBVIEW_PAGE_DOWNLOAD_CHUNK_BYTES,$PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES);"), "fetch script call: $fetchScript")
 
     // data: URLs are decoded by the host (#4945): a page fetch of one is subject to connect-src.
@@ -303,13 +312,31 @@ private fun downloads() {
     expect(pyreonDecodeDataUrl("data:text/plain").failure != null, "no comma fails")
     expect(pyreonDecodeDataUrl("data:,abcd", maxBytes = 3).failure == "larger than 3 bytes", "size cap")
     expect(pyreonDecodeDataUrl("data:,abc", maxBytes = 3).failure == null, "at the cap")
+    expect(pyreonDecodeDataUrl("data:,abcd", maxBytes = 3).reason == PYREON_DOWNLOAD_FAILED_TOO_LARGE, "over the cap is too-large")
+    expect(pyreonDecodeDataUrl("data:text/plain;base64,@@@").reason == PYREON_DOWNLOAD_FAILED_UNREADABLE, "bad data is unreadable")
+    // The fragment is not part of the data (Fetch's URL parser drops it first, #4957).
+    val fragment = pyreonDecodeDataUrl("data:application/octet-stream;base64,aGk=#page=2")
+    expect(fragment.failure == null && String(fragment.bytes!!) == "hi", "base64 with a fragment: ${fragment.failure}")
+    val svg = pyreonDecodeDataUrl("data:image/svg+xml,<svg fill=\"#fff\"/>")
+    expect(String(svg.bytes!!) == "<svg fill=\"", "an unencoded # ends the data, as in a browser: ${String(svg.bytes!!)}")
+    expect(String(pyreonDecodeDataUrl("data:image/svg+xml,<svg fill=\"%23fff\"/>").bytes!!) == "<svg fill=\"#fff\"/>", "an encoded # is data")
 
     // A failed download is never silent: the onError description says which and why.
     expect(
         pyreonWebViewDownloadFailure("export.csv", "Failed to fetch.") == "the download \"export.csv\" was not saved: Failed to fetch.",
         "failure text: ${pyreonWebViewDownloadFailure("export.csv", "Failed to fetch.")}",
     )
-    expect(PYREON_WEBVIEW_ERROR_DOWNLOAD == "download", "the onError kind")
+    // Reasons: the page's own, or unreadable for anything it did not name.
+    expect(pyreonDownloadFailedReason("csp") == PYREON_DOWNLOAD_FAILED_CSP, "csp from the page")
+    expect(pyreonDownloadFailedReason("bogus") == PYREON_DOWNLOAD_FAILED_UNREADABLE && pyreonDownloadFailedReason(null) == PYREON_DOWNLOAD_FAILED_UNREADABLE, "unknown → unreadable")
+    expect(PYREON_DOWNLOAD_FAILED_REASONS == listOf("csp", "unreadable", "too-large", "fetch", "storage", "save", "navigated"), "the reason set (mirrors the TS union)")
+
+    // A queued DownloadManager download's end (STATUS_SUCCESSFUL 8, STATUS_FAILED 16).
+    expect(pyreonDownloadManagerOutcome(8, 0) == null, "success is no failure")
+    expect(pyreonDownloadManagerOutcome(16, 404) == (PYREON_DOWNLOAD_FAILED_FETCH to "the server answered 404"), "a 404")
+    expect(pyreonDownloadManagerOutcome(16, 1006)?.first == PYREON_DOWNLOAD_FAILED_STORAGE, "a full disk is storage")
+    expect(pyreonDownloadManagerOutcome(16, 1004)?.first == PYREON_DOWNLOAD_FAILED_FETCH, "a dropped connection is fetch")
+    expect(pyreonDownloadManagerOutcome(16, 1000)?.first == PYREON_DOWNLOAD_FAILED_FETCH, "unknown is fetch")
 }
 
 private fun rendererGone() {

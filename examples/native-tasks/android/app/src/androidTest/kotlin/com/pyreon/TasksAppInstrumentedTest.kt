@@ -2344,7 +2344,8 @@ class TasksAppInstrumentedTest {
      * which refuses `fetch(blob:)`: the host used to read the blob that way and
      * dropped the download with only a log line. It must keep the Blob from
      * `URL.createObjectURL` and read it without the network stack, and a
-     * failure would have reached `onError` (`webhost-error`) instead of nothing.
+     * failure would have reached `onDownloadError` (`webhost-download-error`)
+     * instead of nothing.
      */
     @Test
     fun webHostDownloadReachesOnDownloadAndTheSavePicker() {
@@ -2365,7 +2366,7 @@ class TasksAppInstrumentedTest {
         val picker = java.util.regex.Pattern.compile(".*documentsui.*")
         if (!device.wait(Until.hasObject(By.pkg(picker)), 20_000)) {
             throw AssertionError(
-                "the page's blob download (under connect-src 'self') opened no save picker; onError: '${textOf("webhost-error")}'; visible: ${webTexts(device)}",
+                "the page's blob download (under connect-src 'self') opened no save picker; onDownloadError: '${textOf("webhost-download-error")}'; visible: ${webTexts(device)}",
             )
         }
         // The picker offers the page's file name.
@@ -2392,6 +2393,6 @@ class TasksAppInstrumentedTest {
         }
         android.util.Log.i("PyreonWebHostTest", "onDownload reported: ${textOf("webhost-download")}")
         // Cancelling the picker is the user's choice, not a failed download.
-        assertEquals("no download error may be reported", "none", textOf("webhost-error"))
+        assertEquals("no download error may be reported", "none", textOf("webhost-download-error"))
     }
 }

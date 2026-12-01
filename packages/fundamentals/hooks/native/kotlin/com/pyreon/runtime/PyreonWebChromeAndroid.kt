@@ -57,9 +57,11 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -90,6 +92,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -110,7 +113,7 @@ internal class PyreonWebChrome(private val context: Context) {
     var saveLauncher: ActivityResultLauncher<Intent>? = null
 
     /** The download the "save as" picker is open for: its cache file and what to run when it is settled. */
-    private var pendingSave: Triple<PyreonWebViewDownload, File, (String?) -> Unit>? = null
+    private var pendingSave: Triple<PyreonWebViewDownload, File, (PyreonDownloadProblem?) -> Unit>? = null
 
     private val files = PyreonOnceSlot<Array<Uri>>()
     /** The camera's output, while a capture is in flight (deleted if cancelled). */
@@ -474,14 +477,87 @@ internal class PyreonWebChrome(private val context: Context) {
     // ---- downloads -----------------------------------------------------------
 
     /**
-     * An http(s) download: the system DownloadManager fetches it, with a
-     * notification. [done] runs on the main thread with null once it is
-     * queued, or why it could not be (the caller reports that).
+     * The downloads this view queued with DownloadManager and has not heard the
+     * end of, by id, each with what to run when it ends (main thread only).
      */
-    fun systemDownload(download: PyreonWebViewDownload, userAgent: String?, allowedOrigin: String?, done: (String?) -> Unit) {
+    private val queuedDownloads = HashMap<Long, (PyreonDownloadProblem?) -> Unit>()
+    /**
+     * Hears `ACTION_DOWNLOAD_COMPLETE` while [queuedDownloads] is non-empty
+     * (leak class D: one receiver per view at most, registered by the first
+     * queued download, unregistered when the last one ends and by [release]
+     * when the view goes. The one way to register after a release, an enqueue
+     * that was already in flight, is still bounded: every queued download ends,
+     * and its end unregisters). EXPORTED because the
+     * broadcast comes from the system's download provider, another app; a forged
+     * broadcast is harmless, since only an id this view queued is acted on and
+     * its outcome is read back from DownloadManager itself. No permission.
+     */
+    private var downloadCompleteReceiver: BroadcastReceiver? = null
+
+    private fun watchQueuedDownload(manager: DownloadManager, id: Long, finished: (PyreonDownloadProblem?) -> Unit) {
+        queuedDownloads[id] = finished
+        if (downloadCompleteReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                val done = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                val callback = queuedDownloads.remove(done) ?: return
+                // A row that no longer exists was cancelled by the user (the
+                // notification's Cancel): their choice, not a failure.
+                val outcome = try {
+                    manager.query(DownloadManager.Query().setFilterById(done))?.use { row ->
+                        if (!row.moveToFirst()) {
+                            null
+                        } else {
+                            pyreonDownloadManagerOutcome(
+                                row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                                row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),
+                            )
+                        }
+                    }
+                } catch (e: RuntimeException) {
+                    PYREON_DOWNLOAD_FAILED_FETCH to "its outcome could not be read from DownloadManager: ${e.message}"
+                }
+                callback(outcome?.let { PyreonDownloadProblem(it.first, it.second) })
+                if (queuedDownloads.isEmpty()) stopWatchingDownloads()
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        downloadCompleteReceiver = receiver
+    }
+
+    private fun stopWatchingDownloads() {
+        queuedDownloads.clear()
+        val receiver = downloadCompleteReceiver ?: return
+        downloadCompleteReceiver = null
+        try {
+            context.unregisterReceiver(receiver)
+        } catch (_: IllegalArgumentException) {
+            // Already unregistered.
+        }
+    }
+
+    /**
+     * An http(s) download: the system DownloadManager fetches it, with a
+     * notification. [queued] runs on the main thread with null once it is
+     * queued, or why it could not be; [finished] runs when a queued download
+     * ends, with null when it completed (or the user cancelled it) and why it
+     * failed otherwise; after [release] it runs only for an enqueue that was already in flight.
+     */
+    fun systemDownload(
+        download: PyreonWebViewDownload,
+        userAgent: String?,
+        allowedOrigin: String?,
+        queued: (PyreonDownloadProblem?) -> Unit,
+        finished: (PyreonDownloadProblem?) -> Unit,
+    ) {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
         if (manager == null) {
-            done("this device has no DownloadManager")
+            queued(PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_SAVE, "this device has no DownloadManager"))
             return
         }
         val mime = download.mimeType.ifEmpty {
@@ -509,14 +585,15 @@ internal class PyreonWebChrome(private val context: Context) {
                     setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, download.filename)
                 }
             }
+            var id = -1L
             val failure: String? = try {
-                manager.enqueue(request(publicDir))
+                id = manager.enqueue(request(publicDir))
                 null
             } catch (e: RuntimeException) {
                 // SecurityException / IllegalStateException: the public folder was refused.
                 if (publicDir) {
                     try {
-                        manager.enqueue(request(false))
+                        id = manager.enqueue(request(false))
                         null
                     } catch (e2: RuntimeException) {
                         "DownloadManager refused it: ${e2.message}"
@@ -525,7 +602,16 @@ internal class PyreonWebChrome(private val context: Context) {
                     "DownloadManager refused it: ${e.message}"
                 }
             }
-            pyreonWebViewMainHandler.post { done(failure) }
+            val queuedId = id
+            pyreonWebViewMainHandler.post {
+                if (failure != null) {
+                    queued(PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_SAVE, failure))
+                    return@post
+                }
+                // Watched before `queued` runs: the end cannot be missed.
+                watchQueuedDownload(manager, queuedId, finished)
+                queued(null)
+            }
         }.start()
     }
 
@@ -535,11 +621,11 @@ internal class PyreonWebChrome(private val context: Context) {
      * when it was saved or the user cancelled the picker, or why it could not
      * be saved; the cache file is deleted then.
      */
-    fun saveDownloadFile(download: PyreonWebViewDownload, file: File, done: (String?) -> Unit) {
+    fun saveDownloadFile(download: PyreonWebViewDownload, file: File, done: (PyreonDownloadProblem?) -> Unit) {
         val launcher = saveLauncher
         if (launcher == null) {
             file.delete()
-            done("saving it needs a ComponentActivity host for the \"save as\" picker")
+            done(PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_SAVE, "saving it needs a ComponentActivity host for the \"save as\" picker"))
             return
         }
         // The download rule allows one at a time, so this is defensive.
@@ -553,12 +639,12 @@ internal class PyreonWebChrome(private val context: Context) {
         try {
             launcher.launch(intent)
         } catch (e: ActivityNotFoundException) {
-            settleSave("no app can save it (no document provider)")
+            settleSave(PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_SAVE, "no app can save it (no document provider)"))
         }
     }
 
     /** Drop the pending save, if any: delete its cache file and run its `done` with [failure]. */
-    private fun settleSave(failure: String? = null) {
+    private fun settleSave(failure: PyreonDownloadProblem? = null) {
         val (_, file, done) = pendingSave ?: return
         pendingSave = null
         file.delete()
@@ -577,16 +663,16 @@ internal class PyreonWebChrome(private val context: Context) {
         }
         // Copied off the main thread: it can be hundreds of megabytes.
         Thread {
-            var failure: String? = null
+            var failure: PyreonDownloadProblem? = null
             try {
                 val out = context.contentResolver.openOutputStream(uri, "w")
                 if (out == null) {
-                    failure = "the chosen location cannot be written"
+                    failure = PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_SAVE, "the chosen location cannot be written")
                 } else {
                     out.use { o -> file.inputStream().use { it.copyTo(o) } }
                 }
             } catch (e: Exception) {
-                failure = "writing to the chosen location failed: ${e.message}"
+                failure = PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_SAVE, "writing to the chosen location failed: ${e.message}")
             } finally {
                 file.delete()
                 val settled = failure
@@ -622,6 +708,8 @@ internal class PyreonWebChrome(private val context: Context) {
 
     /** The view is going away: answer everything still pending. */
     fun release() {
+        // The queued downloads continue in the system; this view no longer hears of them.
+        stopWatchingDownloads()
         dropSink(unused = "the WebView was released")
         files.cancel()
         clearCapture(deleteFile = true)

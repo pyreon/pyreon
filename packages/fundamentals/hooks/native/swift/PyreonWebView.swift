@@ -154,8 +154,10 @@
 // temporary copy is deleted once that closes. An allowed download that fails
 // (WebKit could not fetch it, the temporary file could not be created, no
 // window to present the sheet on, the save panel's target not writable) is
-// logged AND reported to `onError` with kind `"download"`: never silent
-// (#4945). Dismissing the sheet or panel is the user's choice, not an error.
+// logged (one `[Pyreon] <WebView>` line) AND reported to `onDownloadError`
+// with a reason code when the app passed one: never silent (#4945). Never
+// `onError`, which stays the page's own load outcome. Dismissing the sheet or
+// panel is the user's choice, not an error.
 // WebKit reads a `blob:` / `data:` download itself, so a page
 // Content-Security-Policy (`connect-src`) does not block it here, unlike a page
 // `fetch` (the Android host keeps the Blob for that reason).
@@ -189,9 +191,7 @@ import SwiftUI
 /// refused, TLS), `"http"` (the server answered with a status of 400 or more;
 /// `code` is the status) or `"crash"` (the content process kept dying and the
 /// host stopped reloading). `code` is otherwise the platform's own (an
-/// `NSURLError` code here, `WebViewClient.ERROR_*` on Android). `"download"`:
-/// a download the host allowed could not be saved (`description` says why,
-/// `url` is the download's URL, `code` is 0).
+/// `NSURLError` code here, `WebViewClient.ERROR_*` on Android).
 public struct PyreonWebViewError: Equatable, Sendable {
     public let kind: String
     public let code: Int
@@ -212,10 +212,34 @@ public typealias WebViewError = PyreonWebViewError
 let pyreonWebViewErrorLoad = "load"
 let pyreonWebViewErrorHttp = "http"
 let pyreonWebViewErrorCrash = "crash"
-let pyreonWebViewErrorDownload = "download"
 
-/// The `description` of a `"download"` error (and its log line). Same text as
-/// the Kotlin `pyreonWebViewDownloadFailure`.
+/// What `<WebView onDownloadError>` receives: a download the host ALLOWED that
+/// could not be saved. Mirror of the Kotlin `PyreonWebViewDownloadError` and the
+/// TS `WebViewDownloadError`; `reason` is one of `pyreonDownloadFailedReasons`.
+public struct PyreonWebViewDownloadError: Equatable, Sendable {
+    public let url: String
+    public let filename: String
+    public let message: String
+    public let reason: String
+
+    public init(url: String, filename: String, message: String, reason: String) {
+        self.url = url
+        self.filename = filename
+        self.message = message
+        self.reason = reason
+    }
+}
+
+/// The name app code uses (`(e: WebViewDownloadError) => …` in a named handler lowers to this type).
+public typealias WebViewDownloadError = PyreonWebViewDownloadError
+
+/// The reason codes, same set and order as Kotlin (`csp` and `navigated` are
+/// Android's: WebKit reads a page's blob itself, and a WKDownload outlives a
+/// navigation).
+let pyreonDownloadFailedReasons = ["csp", "unreadable", "too-large", "fetch", "storage", "save", "navigated"]
+
+/// The `message` of a `PyreonWebViewDownloadError` (and its log line). Same text
+/// as the Kotlin `pyreonWebViewDownloadFailure`.
 func pyreonWebViewDownloadFailure(filename: String, reason: String) -> String {
     var trimmed = reason
     while let last = trimmed.last, last == "." || last == " " { trimmed.removeLast() }
@@ -416,6 +440,7 @@ public struct PyreonWebView: View {
     private let onError: ((PyreonWebViewError) -> Void)?
     private let reloadKey: String?
     private let backNavigation: Bool
+    private let onDownloadError: ((PyreonWebViewDownloadError) -> Void)?
 
     /// `html` — inline HTML to render (e.g. an ECharts page). `src` — a
     /// LOCAL bundled asset name (preferred, policy-safe) or a remote URL.
@@ -433,6 +458,7 @@ public struct PyreonWebView: View {
     /// "Downloads" in the file header). `onLoad` / `onError` report the main
     /// frame's load outcome, a changed `reloadKey` loads the page again, and
     /// `backNavigation` turns on the back / forward swipe (see the file header).
+    /// `onDownloadError` gets each allowed download that could not be saved.
     public init(
         html: String? = nil,
         src: String? = nil,
@@ -445,8 +471,10 @@ public struct PyreonWebView: View {
         onLoad: (() -> Void)? = nil,
         onError: ((PyreonWebViewError) -> Void)? = nil,
         reloadKey: String? = nil,
-        backNavigation: Bool = false
+        backNavigation: Bool = false,
+        onDownloadError: ((PyreonWebViewDownloadError) -> Void)? = nil
     ) {
+        self.onDownloadError = onDownloadError
         self.onDownload = onDownload
         self.saveDownloads = saveDownloads
         self.onLoad = onLoad
@@ -473,7 +501,8 @@ public struct PyreonWebView: View {
             content: _PyreonWebViewBridge(
                 html: html, src: src, data: data, onMessage: onMessage, domStorage: domStorage,
                 onDownload: onDownload, saveDownloads: saveDownloads,
-                onLoad: onLoad, onError: onError, reloadKey: reloadKey, backNavigation: backNavigation
+                onLoad: onLoad, onError: onError, reloadKey: reloadKey, backNavigation: backNavigation,
+                onDownloadError: onDownloadError
             ).id(pyreonWebViewLoadKey(html: html, src: src, reloadKey: reloadKey)),
             grow: grow
         )
@@ -731,6 +760,8 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
     var lossHistory = PyreonRendererLossHistory()
     var onLoad: (() -> Void)?
     var onError: ((PyreonWebViewError) -> Void)?
+    /// An allowed download that could not be saved (see "Downloads").
+    var onDownloadError: ((PyreonWebViewDownloadError) -> Void)?
     /// The main-frame document being loaded already failed (an HTTP error
     /// status): its `didFinish` is not a load.
     var currentLoadFailed = false
@@ -773,12 +804,13 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
         return true
     }
 
-    /// An allowed download could not be saved: logged and reported to
-    /// `onError` (kind "download"), never silent.
-    func downloadFailed(_ info: PyreonWebViewDownload, _ reason: String) {
-        let message = pyreonWebViewDownloadFailure(filename: info.filename, reason: reason)
-        print("[Pyreon] <WebView>: \(message)")
-        onError?(PyreonWebViewError(kind: pyreonWebViewErrorDownload, code: 0, description: message, url: info.url))
+    /// An allowed download could not be saved: one `[Pyreon] <WebView>` log line
+    /// always, and `onDownloadError` when the app passed one. Never `onError`.
+    func downloadFailed(_ info: PyreonWebViewDownload, reason: String, _ why: String) {
+        let message = pyreonWebViewDownloadFailure(filename: info.filename, reason: why)
+        let handler = onDownloadError
+        print("[Pyreon] <WebView>: \(message)" + (handler == nil ? " Pass onDownloadError to handle it." : ""))
+        handler?(PyreonWebViewDownloadError(url: info.url, filename: info.filename, message: message, reason: reason))
     }
 
     /// The allowed download is over (saved, dismissed, failed or cancelled).
@@ -904,7 +936,7 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
             destination = try _pyreonDownloadDestination(filename: info.filename)
         } catch {
             downloadSettled()
-            downloadFailed(info, "the temporary file cannot be created: \(error.localizedDescription)")
+            downloadFailed(info, reason: "storage", "the temporary file cannot be created: \(error.localizedDescription)")
             completionHandler(nil)
             return
         }
@@ -918,7 +950,7 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
         onDownload?(entry.info)
         _pyreonDeliverDownload(entry.file, from: webView) { [weak self] failure in
             self?.downloadSettled()
-            if let failure { self?.downloadFailed(entry.info, failure) }
+            if let failure { self?.downloadFailed(entry.info, reason: "save", failure) }
         }
     }
 
@@ -928,7 +960,7 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
         // over with `saveDownloads: false` was cancelled on purpose).
         guard let entry = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
         _pyreonDiscardDownload(entry.file)
-        downloadFailed(entry.info, "WebKit could not fetch it: \(error.localizedDescription)")
+        downloadFailed(entry.info, reason: "fetch", "WebKit could not fetch it: \(error.localizedDescription)")
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -1441,6 +1473,7 @@ private struct _PyreonWebViewBridge: UIViewRepresentable {
     let onError: ((PyreonWebViewError) -> Void)?
     let reloadKey: String?
     let backNavigation: Bool
+    let onDownloadError: ((PyreonWebViewDownloadError) -> Void)?
     func makeCoordinator() -> _PyreonWebViewCoordinator { _PyreonWebViewCoordinator() }
     func makeUIView(context: Context) -> WKWebView {
         // Read once at creation, like `domStorage`.
@@ -1452,6 +1485,7 @@ private struct _PyreonWebViewBridge: UIViewRepresentable {
         context.coordinator.onDownload = onDownload
         context.coordinator.onLoad = onLoad
         context.coordinator.onError = onError
+        context.coordinator.onDownloadError = onDownloadError
         _syncPyreonWebView(
             webView, coordinator: context.coordinator, html: html, src: src, data: data, reloadKey: reloadKey,
             backNavigation: backNavigation
@@ -1474,6 +1508,7 @@ private struct _PyreonWebViewBridge: NSViewRepresentable {
     let onError: ((PyreonWebViewError) -> Void)?
     let reloadKey: String?
     let backNavigation: Bool
+    let onDownloadError: ((PyreonWebViewDownloadError) -> Void)?
     func makeCoordinator() -> _PyreonWebViewCoordinator { _PyreonWebViewCoordinator() }
     func makeNSView(context: Context) -> WKWebView {
         // Read once at creation, like `domStorage`.
@@ -1485,6 +1520,7 @@ private struct _PyreonWebViewBridge: NSViewRepresentable {
         context.coordinator.onDownload = onDownload
         context.coordinator.onLoad = onLoad
         context.coordinator.onError = onError
+        context.coordinator.onDownloadError = onDownloadError
         _syncPyreonWebView(
             webView, coordinator: context.coordinator, html: html, src: src, data: data, reloadKey: reloadKey,
             backNavigation: backNavigation
@@ -1552,7 +1588,8 @@ public struct PyreonWebView: View {
         onLoad: (() -> Void)? = nil,
         onError: ((PyreonWebViewError) -> Void)? = nil,
         reloadKey: String? = nil,
-        backNavigation: Bool = false
+        backNavigation: Bool = false,
+        onDownloadError: ((PyreonWebViewDownloadError) -> Void)? = nil
     ) {}
     public var body: some View { EmptyView() }
 }

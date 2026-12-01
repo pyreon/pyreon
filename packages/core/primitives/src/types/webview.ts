@@ -14,18 +14,12 @@
  * - `'crash'`: the web content process kept dying and the native host stopped
  *   reloading the page (it reloads by itself after the first losses); `code` is
  *   0. A new `reloadKey` tries again.
- * - `'download'`: a download the host allowed (see `WebViewProps.onDownload`)
- *   could not be saved: the page's blob could not be read, it was larger than
- *   the cap, the system refused it, the chosen location could not be written.
- *   `code` is 0, `url` is the download's URL, and the page itself is fine (do
- *   not show a "can't be reached" screen for it). The user dismissing the save
- *   sheet or picker is not an error.
  *
  * `description` is the platform's message (for logs, not for users), `url` the
  * address that failed.
  */
 export interface WebViewError {
-  kind: 'load' | 'http' | 'crash' | 'download'
+  kind: 'load' | 'http' | 'crash'
   code: number
   description: string
   url: string
@@ -47,6 +41,47 @@ export interface WebViewDownload {
   readonly filename: string
   /** The MIME type, or `''` when it is not known. */
   readonly mimeType: string
+}
+
+/**
+ * Why a download failed (see `WebViewDownloadError.reason`):
+ *
+ * - `'csp'`: the page's Content-Security-Policy refused reading the blob
+ *   (`connect-src` without `blob:`); Android only, for a blob URL minted where
+ *   the host could not keep the Blob (see `WebViewProps.onDownload`).
+ * - `'unreadable'`: the page could not hand the bytes over (a revoked or
+ *   unknown blob, a malformed `data:` URL).
+ * - `'too-large'`: over the 256 MB cap of a `blob:` / `data:` download.
+ * - `'fetch'`: fetching it failed (the server answered 400 or more, the
+ *   network, redirects).
+ * - `'storage'`: no room or no writable place for the file.
+ * - `'save'`: it could not be handed to the user (no "save as" picker, no
+ *   window for the share sheet, the chosen place not writable).
+ * - `'navigated'`: the page left its origin before the file was ready (Android).
+ */
+export type WebViewDownloadErrorReason =
+  | 'csp'
+  | 'unreadable'
+  | 'too-large'
+  | 'fetch'
+  | 'storage'
+  | 'save'
+  | 'navigated'
+
+/**
+ * What `<WebView onDownloadError>` receives: a download the host allowed that
+ * could not be saved. The same four fields on every native target: Swift and
+ * Kotlin `PyreonWebViewDownloadError`.
+ */
+export interface WebViewDownloadError {
+  /** The download's URL: `http(s)`, or the `blob:` / `data:` URL the page created. */
+  readonly url: string
+  /** The name it would have been saved under (see `WebViewDownload.filename`). */
+  readonly filename: string
+  /** What went wrong, for logs (not for users). */
+  readonly message: string
+  /** Why, the cross-platform part: branch on this. */
+  readonly reason: WebViewDownloadErrorReason
 }
 
 export interface WebViewProps {
@@ -158,7 +193,8 @@ export interface WebViewProps {
   /**
    * Called when the MAIN frame's load fails (see {@link WebViewError}), so the
    * app can put its own "can't be reached" screen over the view and retry with
-   * `reloadKey`, and (kind `'download'`) when a download could not be saved. A failed image or XHR inside the page is the page's business
+   * `reloadKey`. A download that could not be saved is not a load failure (the
+   * page is fine): it goes to `onDownloadError`. A failed image or XHR inside the page is the page's business
    * and is not reported, and neither is a cancelled navigation (a newer load,
    * or a link handed to the system browser). On Android the system error page
    * stays visible under the app's own screen; on iOS the view is blank.
@@ -208,7 +244,10 @@ export interface WebViewProps {
    * app handles it. Otherwise the host saves the file where the user can find
    * it, and calls `onDownload` once the file is ready to hand over. A download
    * that cannot be fetched, read or saved is never silent: it reaches
-   * `onError` with kind `'download'` and a description that says why.
+   * `onDownloadError` (and is logged as a `[Pyreon] <WebView>` warning either
+   * way). On Android an `http(s)` download is reported to `onDownload` when
+   * `DownloadManager` has queued it; if it then fails (a 404, the network, a
+   * full disk) `onDownloadError` follows.
    *
    * | target  | `http(s)`                                   | `blob:` / `data:`                          |
    * | ------- | ------------------------------------------- | ------------------------------------------ |
@@ -221,13 +260,26 @@ export interface WebViewProps {
    * blob URL minted before the host's script reached the page (during the
    * page's first scripts) or in another frame or a worker: Android reads that
    * one with `fetch`, so under `connect-src` without `blob:` it fails, and
-   * `onError` says the page's CSP blocked it.
+   * `onDownloadError` gets `reason: 'csp'`. The host keeps at most 32 such
+   * Blobs (256 MB in all), oldest first, so a page that mints many and never
+   * revokes them through `URL.revokeObjectURL` can reach the same case.
    *
    * WEB: the browser handles downloads in the `<iframe>` itself (its own
    * download UI); `onDownload` and `saveDownloads` are native-only and are
    * ignored there.
    */
   onDownload?: (download: WebViewDownload) => void
+  /**
+   * Called when a download the host allowed (see `onDownload`) could not be
+   * saved, with the file name, the URL, a message and a `reason`
+   * ({@link WebViewDownloadError}). Dismissing the share sheet or the "save
+   * as" picker, or cancelling the system download, is the user's choice and is
+   * not reported. Without this prop the failure is still logged as a
+   * `[Pyreon] <WebView>` warning. Native-only: on the web the browser downloads
+   * from the `<iframe>` with its own UI and its own errors, and this prop is
+   * ignored.
+   */
+  onDownloadError?: (error: WebViewDownloadError) => void
   /**
    * Whether the native host saves a download for the user (default `true`;
    * see `onDownload`). `false` leaves every download to `onDownload` — the
