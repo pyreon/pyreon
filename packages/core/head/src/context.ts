@@ -238,10 +238,22 @@ export function documentAttrValue(value: unknown): string | null {
   return value === true ? '' : String(value)
 }
 
-/** `Object.assign` with {@link documentAttrValue}: a later `undefined` / `false` unsets. */
+/**
+ * The name rule for `htmlAttrs` / `bodyAttrs`, shared like
+ * {@link documentAttrValue}: HTML attribute names are case-insensitive, so a
+ * key is lower-cased once here. Without it a key spelled `Class` was merged as
+ * tokens by the server but replaced wholesale by the client, and `Lang` and
+ * `lang` from two `useHead` calls were two attributes instead of one.
+ */
+export function documentAttrName(name: string): string {
+  return name.toLowerCase()
+}
+
+/** `Object.assign` with {@link documentAttrValue} / {@link documentAttrName}: a later `undefined` / `false` unsets. */
 function assignDocumentAttrs(target: Record<string, string>, source: Record<string, unknown>): void {
-  for (const k in source) {
-    const v = documentAttrValue(source[k])
+  for (const key in source) {
+    const k = documentAttrName(key)
+    const v = documentAttrValue(source[key])
     if (v === null) delete target[k]
     else target[k] = v
   }

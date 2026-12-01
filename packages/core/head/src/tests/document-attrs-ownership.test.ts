@@ -21,7 +21,7 @@ import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHeadContext, HeadProvider, useHead, type UseHeadInput } from '../index'
-import { applyDocumentAttrs, renderWithHead } from '../ssr'
+import { applyDocumentAttrs, prepareDocumentAttrs, renderWithHead } from '../ssr'
 
 const TEMPLATE = `<!doctype html>
 <html class="base" lang="en">
@@ -209,5 +209,75 @@ describe('only the real <html> / <body> start tags are rewritten', () => {
   it('an unterminated comment or raw-text element hides everything after it', () => {
     expect(applyDocumentAttrs('<!-- <html>', { lang: 'cs' }, {})).toBe('<!-- <html>')
     expect(applyDocumentAttrs('<script> <body>', {}, { id: 'b' })).toBe('<script> <body>')
+  })
+})
+
+describe('<template> content is inert: its <html> / <body> are not the document\'s', () => {
+  it('skips a <body> inside a <template>, nested templates included', () => {
+    const doc = '<html><head><template><body class="t"><template><body></template><body></template></head><body>'
+    expect(applyDocumentAttrs(doc, {}, { id: 'b' })).toBe(
+      '<html><head><template><body class="t"><template><body></template><body></template></head><body id="b" data-pyreon-head-attrs="id">',
+    )
+  })
+
+  it('a template closed with an upper-case end tag still ends', () => {
+    expect(applyDocumentAttrs('<TEMPLATE><body></TEMPLATE ><body>', {}, { id: 'b' })).toBe(
+      '<TEMPLATE><body></TEMPLATE ><body id="b" data-pyreon-head-attrs="id">',
+    )
+  })
+
+  it('an unclosed <template> hides the rest (a browser never leaves it either)', () => {
+    expect(applyDocumentAttrs('<html><template><body>', { lang: 'cs' }, { id: 'b' })).toBe(
+      '<html lang="cs" data-pyreon-head-attrs="lang"><template><body>',
+    )
+  })
+})
+
+describe('attribute names are case-insensitive: one rule on the server and the client', () => {
+  it('the server merges a key spelled Class as tokens and writes the name lower-cased', async () => {
+    const doc = await serverDocument(() => ({ htmlAttrs: { Class: 'light', LANG: 'cs' } }))
+    expect(doc).toContain('<html class="base light" lang="cs" data-pyreon-head-attrs="class,lang" data-pyreon-head-class="light">')
+    expect(applyDocumentAttrs('<html class="a"><body>', { Class: 'b' }, {})).toBe(
+      '<html class="a b" data-pyreon-head-attrs="class" data-pyreon-head-class="b"><body>',
+    )
+  })
+
+  it('the client merges a key spelled Class as tokens too, and removes only its token', () => {
+    document.documentElement.setAttribute('class', 'theme')
+    const on = signal(true)
+    mountClient(() => (on() ? { htmlAttrs: { Class: 'light' } } : {}))
+    expect(classes(document.documentElement)).toEqual(['theme', 'light'])
+    on.set(false)
+    expect(classes(document.documentElement)).toEqual(['theme'])
+  })
+
+  it('Lang and lang from two entries are one attribute, the later wins', async () => {
+    function A() {
+      useHead({ htmlAttrs: { Lang: 'en' } })
+      return h(B, null)
+    }
+    function B() {
+      useHead({ htmlAttrs: { lang: 'cs' } })
+      return h('div', null)
+    }
+    const { htmlAttrs } = await renderWithHead(h(A, null))
+    expect(htmlAttrs).toEqual({ lang: 'cs' })
+  })
+})
+
+describe('prepareDocumentAttrs: locate once, render per request', () => {
+  it('renders the same tags applyDocumentAttrs writes, at the located range', () => {
+    const doc = prepareDocumentAttrs(TEMPLATE)
+    const html = doc.html
+    const body = doc.body
+    if (html === null || body === null) throw new Error('tags not found')
+    expect(TEMPLATE.slice(html.start, html.end)).toBe('<html class="base" lang="en">')
+    expect(TEMPLATE.slice(body.start, body.end)).toBe('<body class="page">')
+    const attrs = { lang: 'cs', class: 'x' }
+    const tag = html.render(attrs)
+    expect(TEMPLATE.slice(0, html.start) + tag + TEMPLATE.slice(html.end)).toBe(applyDocumentAttrs(TEMPLATE, attrs, {}))
+    expect(html.render({})).toBeNull()
+    expect(html.render(undefined)).toBeNull()
+    expect(prepareDocumentAttrs('<p>no document</p>')).toEqual({ html: null, body: null })
   })
 })

@@ -780,7 +780,7 @@ interface TemplateData {
 }
 ```
 
-`htmlAttrs` / `bodyAttrs` are written into the template's own `<html>` / `<body>` start tags before anything is inserted (`applyDocumentAttrs` from `@pyreon/head/ssr`): the page's value wins per attribute, and `class` is merged with the template's. `processCompiledTemplate` follows the same rule. With neither set, the output is unchanged. `createHandler` passes them for every string-mode page, so ISR caches them with the page. Streaming mode flushes the shell before rendering and carries no `useHead()` output.
+`htmlAttrs` / `bodyAttrs` are written into the template's own `<html>` / `<body>` start tags before anything is inserted (`applyDocumentAttrs` from `@pyreon/head/ssr`): the page's value wins per attribute, and `class` is merged with the template's. `processCompiledTemplate` follows the same rule; `compileTemplate` locates the two tags once (`prepareDocumentAttrs`), so a request only renders the two start tags, whatever the template's size. With neither set, the output is unchanged. `createHandler` passes them for every string-mode page, so ISR caches them with the page. Streaming mode flushes the shell before rendering and carries no `useHead()` output.
 
 ### `buildScripts`
 

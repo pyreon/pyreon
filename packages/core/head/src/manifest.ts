@@ -143,7 +143,7 @@ const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
       signature:
         'applyDocumentAttrs(html: string, htmlAttrs: Record<string, unknown> | undefined, bodyAttrs: Record<string, unknown> | undefined): string',
       summary:
-        'Writes `renderWithHead()`\'s `htmlAttrs` / `bodyAttrs` into the real `<html …>` / `<body …>` start tags of a document template (`@pyreon/head/ssr`); tags inside comments, `<script>`, `<style>`, `<textarea>` and `<title>` are skipped. The page\'s value wins per attribute; `class` is merged (the template\'s tokens stay, the page\'s are appended once), the same rule the client applies on hydration and navigation, and the tag gets the ownership markers the client reads (`data-pyreon-head-attrs`, `data-pyreon-head-class`) so hydration removes only what the server\'s head added. `null` / `undefined` / `false` values are skipped, `true` is a bare attribute, anything else is `String()`-ed. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. `@pyreon/server` (`createHandler`, `processTemplate`, `processCompiledTemplate`) and `@pyreon/zero` (SSG, dev SSR) call it for you.',
+        'Writes `renderWithHead()`\'s `htmlAttrs` / `bodyAttrs` into the real `<html …>` / `<body …>` start tags of a document template (`@pyreon/head/ssr`); tags inside comments, `<script>`, `<style>`, `<textarea>`, `<title>` and `<template>` are skipped, and attribute names are lower-cased (`Class` is `class`). The page\'s value wins per attribute; `class` is merged (the template\'s tokens stay, the page\'s are appended once), the same rule the client applies on hydration and navigation, and the tag gets the ownership markers the client reads (`data-pyreon-head-attrs`, `data-pyreon-head-class`) so hydration removes only what the server\'s head added. `null` / `undefined` / `false` values are skipped, `true` is a bare attribute, anything else is `String()`-ed. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. `@pyreon/server` (`createHandler`, `processTemplate`, `processCompiledTemplate`) and `@pyreon/zero` (SSG, dev SSR) call it for you.',
       example: `import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
@@ -155,7 +155,27 @@ const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
       mistakes: [
         'Applying it to the FINISHED page instead of the template — rendered content that contains an `<html>` or `<body>` string could then be mistaken for the document\'s tags. Apply it first, then insert head and app',
       ],
-      seeAlso: ['renderWithHead', 'useHead'],
+      seeAlso: ['renderWithHead', 'useHead', 'prepareDocumentAttrs'],
+      since: '0.56.0',
+    },
+    {
+      name: 'prepareDocumentAttrs',
+      kind: 'function',
+      signature: 'prepareDocumentAttrs(template: string): PreparedDocumentAttrs',
+      summary:
+        'The precompiled form of `applyDocumentAttrs` for a server that serves one template many times (`@pyreon/head/ssr`): it locates the template\'s real `<html>` / `<body>` start tags ONCE and returns `{ html, body }`, each `null` or a site `{ start, end, render(attrs) }`. Per request, `render(attrs)` returns the rewritten start tag (same rule and markers as `applyDocumentAttrs`) or `null` when nothing applies; splice it in at `start` / `end`. Tokenizing a large template per request cost ~140 µs at 200 KB; this keeps the per-request cost independent of the template size. `@pyreon/server`\'s `compileTemplate` uses it.',
+      example: `import { prepareDocumentAttrs } from '@pyreon/head/ssr'
+
+const doc = prepareDocumentAttrs(template) // once, at startup
+// per request:
+const tag = doc.html?.render(htmlAttrs)
+const page = doc.html && tag != null
+  ? template.slice(0, doc.html.start) + tag + template.slice(doc.html.end)
+  : template`,
+      mistakes: [
+        'Splicing the earlier tag first when writing both — the later tag\'s `start` / `end` then point at the wrong place. Splice the one with the larger `start` first (normally `body`)',
+      ],
+      seeAlso: ['applyDocumentAttrs'],
       since: '0.56.0',
     },
     {

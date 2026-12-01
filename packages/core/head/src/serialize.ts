@@ -6,7 +6,7 @@
 // second copy of each.
 import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
 import { isHeadAttrSafe } from './attr-guard'
-import { documentAttrValue, HEAD_ATTR, type HeadTag } from './context'
+import { documentAttrName, documentAttrValue, HEAD_ATTR, type HeadTag } from './context'
 import { applyTitleTemplate } from './title'
 
 const VOID_TAGS = new Set(['meta', 'link', 'base'])
@@ -162,6 +162,14 @@ interface SourceAttr {
   value: string
 }
 
+/** A parsed start tag: its source range, attributes and `<name` as written. */
+interface SourceTag {
+  start: number
+  end: number
+  attrs: SourceAttr[]
+  open: string
+}
+
 const SPACE = /\s/
 
 /** Skip whitespace from `i`. */
@@ -247,36 +255,37 @@ function findEndTag(html: string, lower: string, name: string, i: number): numbe
 }
 
 /**
- * Locate the document's real `<tagName …>` start tag: a small tokenizer that
- * skips comments (`<!-- … -->`, including the IE conditional-comment forms),
- * `<!doctype>` / `<?…>` declarations, end tags, and the TEXT content of
- * raw-text elements (`<script>`, `<style>`, `<textarea>`, `<title>`, …), so a
- * `<body>` inside a commented-out block or a script string is never taken for
- * the real one. The first real match wins; an unterminated comment or
- * raw-text element hides everything after it (as it does for a browser).
- * `null` when there is no such tag.
+ * Locate the document's real `<html …>` and `<body …>` start tags in one pass:
+ * a small tokenizer that skips comments (`<!-- … -->`, including the IE
+ * conditional-comment forms), `<!doctype>` / `<?…>` declarations, end tags,
+ * the TEXT content of raw-text elements (`<script>`, `<style>`, `<textarea>`,
+ * `<title>`, …) and the content of `<template>` elements (inert for a browser,
+ * nested templates included), so a `<body>` inside a commented-out block, a
+ * script string or a template is never taken for the real one. The first real
+ * match of each name wins; an unterminated comment or raw-text element hides
+ * everything after it (as it does for a browser).
  */
-function findStartTag(
-  html: string,
-  tagName: string,
-): { start: number; end: number; attrs: SourceAttr[] } | null {
+function findDocumentTags(html: string): { html: SourceTag | null; body: SourceTag | null } {
+  const found: { html: SourceTag | null; body: SourceTag | null } = { html: null, body: null }
   const lower = html.toLowerCase()
+  let templateDepth = 0
   let i = 0
-  while (i < html.length) {
+  while (i < html.length && (found.html === null || found.body === null)) {
     const lt = html.indexOf('<', i)
-    if (lt < 0) return null
+    if (lt < 0) break
     const next = html.charAt(lt + 1)
     if (html.startsWith('<!--', lt)) {
       // `<!-->` and `<!--->` are complete (empty) comments, so search from `<!` + 2.
       const close = html.indexOf('-->', lt + 2)
-      if (close < 0) return null
+      if (close < 0) break
       i = close + 3
       continue
     }
     if (next === '!' || next === '?' || next === '/') {
       // Declaration, processing instruction or end tag: skip to its `>`.
       const close = html.indexOf('>', lt + 2)
-      if (close < 0) return null
+      if (close < 0) break
+      if (next === '/' && templateDepth > 0 && isNamedAt(html, lower, lt + 2, 'template')) templateDepth--
       i = close + 1
       continue
     }
@@ -288,18 +297,30 @@ function findStartTag(
     while (j < html.length && !/[\s/>]/.test(html.charAt(j))) j++
     const name = lower.slice(lt + 1, j)
     const parsed = readAttrs(html, j)
-    if (parsed === null) return null
-    if (name === tagName) return { start: lt, end: parsed.end, attrs: parsed.attrs }
+    if (parsed === null) break
+    if (name === 'template') {
+      templateDepth++
+    } else if (templateDepth === 0 && (name === 'html' || name === 'body') && found[name] === null) {
+      found[name] = { start: lt, end: parsed.end, attrs: parsed.attrs, open: html.slice(lt, j) }
+    }
     if (RAW_TEXT.has(name)) {
       const close = name === 'plaintext' ? -1 : findEndTag(html, lower, name, parsed.end)
-      if (close < 0) return null
+      if (close < 0) break
       i = close
       continue
     }
     i = parsed.end
   }
 
-  return null
+  return found
+}
+
+/** Is the tag name at `i` exactly `name` (name-bounded, case-insensitive)? */
+function isNamedAt(html: string, lower: string, i: number, name: string): boolean {
+  if (!lower.startsWith(name, i)) return false
+  const after = html.charAt(i + name.length)
+
+  return after === '' || after === '>' || after === '/' || SPACE.test(after)
 }
 
 /** Render one attribute: `name` for an empty value, `name="value"` otherwise. */
@@ -308,20 +329,20 @@ function attrText(name: string, value: string): string {
 }
 
 /**
- * Merge `attrs` into the real `<tagName>` start tag of `html`, and write the
- * ownership markers the client reads (`data-pyreon-head-attrs`: the names head
- * set; `data-pyreon-head-class`: the class tokens head ADDED), so the client's
- * first sync starts from exactly the server's ownership.
+ * The start tag `tag` rewritten with `attrs` merged in, plus the ownership
+ * markers the client reads (`data-pyreon-head-attrs`: the names head set;
+ * `data-pyreon-head-class`: the class tokens head ADDED), so the client's first
+ * sync starts from exactly the server's ownership. `null` when no attribute
+ * survives the value rule and the guard (the tag stays as written).
  */
-function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, unknown>): string {
+function renderStartTag(tag: SourceTag, tagName: string, attrs: Record<string, unknown>): string | null {
   const writes: Array<[string, string]> = []
-  for (const k in attrs) {
-    const v = documentAttrValue(attrs[k])
+  for (const key in attrs) {
+    const v = documentAttrValue(attrs[key])
+    const k = documentAttrName(key)
     if (v !== null && isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) writes.push([k, v])
   }
-  if (writes.length === 0) return html
-  const tag = findStartTag(html, tagName)
-  if (tag === null) return html
+  if (writes.length === 0) return null
   const parts = tag.attrs.map((a) => a.raw)
   const indexOf = new Map<string, number>()
   tag.attrs.forEach((a, i) => {
@@ -329,9 +350,9 @@ function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, 
     if (!indexOf.has(key)) indexOf.set(key, i)
   })
   const set = (name: string, raw: string): void => {
-    const at = indexOf.get(name.toLowerCase())
+    const at = indexOf.get(name)
     if (at === undefined) {
-      indexOf.set(name.toLowerCase(), parts.length)
+      indexOf.set(name, parts.length)
       parts.push(raw)
     } else {
       parts[at] = raw
@@ -339,7 +360,7 @@ function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, 
   }
   const owned: string[] = []
   for (const [k, v] of writes) {
-    if (k.toLowerCase() !== 'class') {
+    if (k !== 'class') {
       set(k, attrText(k, esc(v)))
       continue
     }
@@ -361,9 +382,60 @@ function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, 
   }
   set(`${HEAD_ATTR}-attrs`, `${HEAD_ATTR}-attrs="${esc(writes.map(([k]) => k).join(','))}"`)
   if (owned.length > 0) set(`${HEAD_ATTR}-class`, `${HEAD_ATTR}-class="${owned.join(' ')}"`)
-  const open = `<${html.slice(tag.start + 1, tag.start + 1 + tagName.length)}`
 
-  return html.slice(0, tag.start) + open + parts.map((p) => ` ${p}`).join('') + '>' + html.slice(tag.end)
+  return tag.open + parts.map((p) => ` ${p}`).join('') + '>'
+}
+
+/** Where a prepared document's `<html>` or `<body>` start tag sits in its template. */
+export interface DocumentTagSite {
+  /** Index of the tag's `<` in the template. */
+  start: number
+  /** Index just after the tag's `>`. */
+  end: number
+  /**
+   * The start tag with `attrs` merged in (same rule as
+   * {@link applyDocumentAttrs}), or `null` when nothing applies and the tag
+   * stays as written.
+   */
+  render(attrs: Record<string, unknown> | undefined): string | null
+}
+
+/** A template whose document tags were located once; see {@link prepareDocumentAttrs}. */
+export interface PreparedDocumentAttrs {
+  /** The real `<html …>` start tag, or `null` when the template has none. */
+  html: DocumentTagSite | null
+  /** The real `<body …>` start tag, or `null` when the template has none. */
+  body: DocumentTagSite | null
+}
+
+function tagSite(tag: SourceTag | null, tagName: 'html' | 'body'): DocumentTagSite | null {
+  if (tag === null) return null
+
+  return {
+    start: tag.start,
+    end: tag.end,
+    render: (attrs) => (attrs ? renderStartTag(tag, tagName, attrs) : null),
+  }
+}
+
+/**
+ * Locate a template's real `<html>` and `<body>` start tags ONCE, for a server
+ * that writes `htmlAttrs` / `bodyAttrs` into the same template on every
+ * request: each request then only renders the two start tags
+ * (`site.render(attrs)`) and splices them in at `start` / `end`, instead of
+ * tokenizing the whole template again. Same tags, same output as
+ * {@link applyDocumentAttrs}, which is this plus the splice.
+ *
+ * @example
+ * const doc = prepareDocumentAttrs(template) // at startup
+ * // per request:
+ * const tag = doc.html?.render(htmlAttrs)
+ * const page = tag == null ? template : template.slice(0, doc.html.start) + tag + template.slice(doc.html.end)
+ */
+export function prepareDocumentAttrs(template: string): PreparedDocumentAttrs {
+  const found = findDocumentTags(template)
+
+  return { html: tagSite(found.html, 'html'), body: tagSite(found.body, 'body') }
 }
 
 /**
@@ -398,9 +470,17 @@ export function applyDocumentAttrs(
   htmlAttrs: Record<string, unknown> | undefined,
   bodyAttrs: Record<string, unknown> | undefined,
 ): string {
+  if (!htmlAttrs && !bodyAttrs) return html
+  const doc = prepareDocumentAttrs(html)
+  // Splice the later tag first, so the earlier one's indexes stay valid.
+  const edits: Array<[DocumentTagSite, string]> = []
+  const htmlTag = doc.html?.render(htmlAttrs)
+  const bodyTag = doc.body?.render(bodyAttrs)
+  if (doc.html && htmlTag != null) edits.push([doc.html, htmlTag])
+  if (doc.body && bodyTag != null) edits.push([doc.body, bodyTag])
+  edits.sort((a, b) => b[0].start - a[0].start)
   let out = html
-  if (htmlAttrs) out = mergeIntoStartTag(out, 'html', htmlAttrs)
-  if (bodyAttrs) out = mergeIntoStartTag(out, 'body', bodyAttrs)
+  for (const [site, tag] of edits) out = out.slice(0, site.start) + tag + out.slice(site.end)
 
   return out
 }

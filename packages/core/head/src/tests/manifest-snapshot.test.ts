@@ -29,6 +29,7 @@ describe('gen-docs — head snapshot', () => {
       'head/ScriptTag',
       'head/applyDocumentAttrs',
       'head/createHeadContext',
+      'head/prepareDocumentAttrs',
       'head/renderWithHead',
       'head/useHead',
     ])
