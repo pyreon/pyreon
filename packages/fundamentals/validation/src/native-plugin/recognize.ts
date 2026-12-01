@@ -9,13 +9,13 @@
 import {
   dynamicKeyText,
   hasDynamicKey,
-  localBase,
   staticPropKey,
   unwrapTypeLayers,
   type ModuleParseContext,
 } from '@pyreon/native-compiler/plugin-api'
 import { emailRule } from './email-rule'
 import { parseRecordField } from './record'
+import { auxTypeName, emptySchema, uniqueTypeName, variantCaseName } from './synth-names'
 import type { ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
@@ -279,51 +279,6 @@ function extractTypeAndConstraints(
 }
 
 /**
- * Gap 4 v3.2 — capitalize the first character of an identifier.
- * Used to synthesize aux schema names: `userSchema` + `address` →
- * `userSchema_Address`.
- */
-function capitalizeFirst(s: string): string {
-  if (s.length === 0) return s
-  return s[0]!.toUpperCase() + s.slice(1)
-}
-
-/**
- * Names a nested type may not take: the members every emitted schema type already declares in the same scope (a
- * Kotlin sealed class's `companion object` is the class `Companion`).
- */
-const SYNTHESIZED_TYPE_RESERVED: ReadonlySet<string> = new Set(['Companion'])
-
-/**
- * One segment of a SYNTHESIZED type name, built from an object key. The key is spec-controlled (an OpenAPI property
- * name reaches here through lathe: `x-rate-limit`, `2fa`, or anything at all), and it lands in a Swift struct / Kotlin
- * class name, a `let` / `val` binding and every reference to them — so it is reduced to ASCII letters, digits and `_`
- * (hyphens camelCased, as for a field). Everything else about the name is the caller's: it is always prefixed by its
- * parent's name, so it never starts with a digit and is never a reserved word.
- */
-function typeNameSegment(key: string): string {
-  return capitalizeFirst(localBase(key)) || '_'
-}
-
-/**
- * `candidate`, or `candidate_2`, `candidate_3`, … — the first one no type in this schema tree took. Two keys that
- * reduce to one segment (`x-m` / `xM` / `x_m`), or a key that spells another synthesized name (`a` + `_Item` versus a
- * key `a_Item`), would otherwise declare one type twice. Deterministic: names are taken in walk order.
- */
-function uniqueTypeName(candidate: string, taken: Set<string>): string {
-  let name = candidate
-  for (let i = 2; taken.has(name) || SYNTHESIZED_TYPE_RESERVED.has(name); i++) name = `${candidate}_${i}`
-  taken.add(name)
-
-  return name
-}
-
-/** The name of the type synthesized for `key` of `parent` (`Thing` + `x-m` + `_Value` → `Thing_XM_Value`). */
-function auxTypeName(parent: string, key: string, suffix: string, taken: Set<string>): string {
-  return uniqueTypeName(`${parent}_${typeNameSegment(key)}${suffix}`, taken)
-}
-
-/**
  * Gap 4 v3.2 — parse a `z.object({ ... })` CallExpression node into
  * a `ZodSchemaDefnIR` with the supplied `name` as `bindingName`. Used
  * for nested object fields. Returns null when the shape isn't a
@@ -337,10 +292,9 @@ function parseNestedObjectShape(
   objectCallNode: AnyNode,
   name: string,
   ctx: ModuleParseContext,
-  prefix: string,
-  schemaFn: string | null,
-  taken: Set<string>,
+  walk: SchemaWalk,
 ): ZodSchemaDefnIR | null {
+  const { schemaFn } = walk
   // objectCallNode is `z.object({...})`. Wrap it as `<schemaFn>(z.object({...}))`
   // so the existing walker can extract fields + auxSchemas — EXCEPT for the
   // wrapper-LESS `s` DSL (`schemaFn === null`), whose own re-entry branch
@@ -369,16 +323,7 @@ function parseNestedObjectShape(
     ],
   }
 
-  return tryNamespacedSchemaDefnFromTopLevel(
-    wrapped,
-    ctx,
-    schemaFn,
-    prefix,
-    // libraryDisplay — falls back to the namespace prefix for the
-    // wrapper-less form (`@pyreon/validate`'s `s.object(...)`).
-    /* libraryDisplay (unused here) */ schemaFn ?? prefix,
-    taken,
-  )
+  return walkSchemaDeclaration(wrapped, ctx, walk)
 }
 
 /**
@@ -391,10 +336,9 @@ function tryParseInnerObjectElement(
   innerArg: AnyNode,
   name: () => string,
   ctx: ModuleParseContext,
-  prefix: string,
-  schemaFn: string | null,
-  taken: Set<string>,
+  walk: SchemaWalk,
 ): ZodSchemaDefnIR | null {
+  const { prefix } = walk
   if (innerArg.type !== 'CallExpression') return null
   const callee = innerArg.callee as AnyNode | undefined
   if (callee?.type !== 'MemberExpression') return null
@@ -403,7 +347,7 @@ function tryParseInnerObjectElement(
   if (callee.property?.type !== 'Identifier') return null
   if ((callee.property.name as string) !== 'object') return null
 
-  return parseNestedObjectShape(innerArg, name(), ctx, prefix, schemaFn, taken)
+  return parseNestedObjectShape(innerArg, name(), ctx, walk)
 }
 
 /**
@@ -419,10 +363,9 @@ function parseDiscriminatedUnion(
   innerCall: AnyNode,
   bindingName: string,
   ctx: ModuleParseContext,
-  prefix: string,
-  schemaFn: string | null,
-  taken: Set<string>,
+  walk: SchemaWalk,
 ): ZodSchemaDefnIR | null {
+  const { prefix, schemaFn, taken } = walk
   const callArgs = (innerCall.arguments as AnyNode[] | undefined) ?? []
   // First arg = discriminator field name (string literal).
   const discrArg = callArgs[0]
@@ -480,20 +423,9 @@ function parseDiscriminatedUnion(
 
       return null
     }
-    // The case is a Swift enum case and a Kotlin nested class: identifier-safe, not starting with a digit, not all
-    // underscores (`_` is no Swift case name, and Kotlin reserves `_` / `__`, so an empty or all-symbol literal is
-    // `Variant`), and unique among the variants (`a-b` and `a_b` are two literals but one sanitised name).
-    const segment = typeNameSegment(literal)
-    const caseName = uniqueTypeName(/^_*$/.test(segment) ? 'Variant' : /^[0-9]/.test(segment) ? `_${segment}` : segment, caseNames)
+    const caseName = variantCaseName(literal, caseNames)
     const variantSchemaName = uniqueTypeName(`${bindingName}_${caseName}`, taken)
-    const variantSchema = parseNestedObjectShape(
-      variantNode,
-      variantSchemaName,
-      ctx,
-      prefix,
-      schemaFn,
-      taken,
-    )
+    const variantSchema = parseNestedObjectShape(variantNode, variantSchemaName, ctx, walk)
     if (!variantSchema) {
       ctx.report(
         `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.discriminatedUnion() variant ${i} has an unparseable ${prefix}.object() shape — dropping.`,
@@ -564,28 +496,6 @@ function extractDiscriminatorLiteral(
 }
 
 /**
- * A literal object shape none of whose fields lowered: a struct with NO fields, never a null.
- *
- * A null made the caller reproduce the whole declaration VERBATIM (`zodSchema(z.object({ … }))` in Swift and Kotlin,
- * which fail on `z`) under a warning that blamed the wrong thing ("the schema argument is not an inline literal").
- * An empty shape (`z.object({})`) accepts any object on the web, so the empty struct is its faithful lowering. A
- * shape whose every key was dropped is lowered the same way and says so BY NAME: each key was already reported, and
- * this names the consequence — the struct checks only that the input is an object.
- */
-function emptySchema(label: string, bindingName: string, keys: readonly string[], ctx: ModuleParseContext): ZodSchemaDefnIR {
-  if (keys.length > 0) {
-    ctx.report(
-      `${label}: every field was dropped (${keys.map((k) => `\`${k}\``).join(', ')}), so the native struct has NO ` +
-        `fields — it checks only that the input is an object, and accepts on iOS/Android any value of ` +
-        `${keys.length === 1 ? 'that field' : 'those fields'} the web rejects. Each field's own warning says why it ` +
-        `was dropped; validate ${keys.length === 1 ? 'it' : 'them'} in a web-only helper or reshape the schema.`,
-    )
-  }
-
-  return { bindingName, fields: [] }
-}
-
-/**
  * Shared parser body for Zod + Valibot recognition (the two
  * libraries use isomorphic `<prefix>.object({ field: <prefix>.X() })`
  * call shapes). ArkType's string-valued shape needs its own parser.
@@ -604,12 +514,25 @@ export function tryNamespacedSchemaDefnFromTopLevel(
   schemaFn: string | null,
   prefix: string,
   libraryDisplay: string,
-  /**
-   * Every type name the schema tree has taken so far. A top-level call starts a fresh set; a nested object shares
-   * its parent's, so a synthesized name is unique across the whole tree (see `uniqueTypeName`).
-   */
-  taken: Set<string> = new Set(),
 ): ZodSchemaDefnIR | null {
+  void libraryDisplay
+
+  return walkSchemaDeclaration(node, ctx, { prefix, schemaFn, taken: new Set() })
+}
+
+/**
+ * One walk over a schema tree: the namespace prefix, the wrapper call, and every type name the tree has taken so
+ * far (a nested object shares its parent's, so a synthesized name is unique across the whole tree; see
+ * `uniqueTypeName`).
+ */
+interface SchemaWalk {
+  readonly prefix: string
+  readonly schemaFn: string | null
+  readonly taken: Set<string>
+}
+
+function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: SchemaWalk): ZodSchemaDefnIR | null {
+  const { prefix, schemaFn, taken } = walk
   let varDecl: AnyNode | null = null
   if (
     node.type === 'ExportNamedDeclaration' &&
@@ -651,14 +574,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
   const innerCallMethod = innerCallee.property.name as string
   // Gap 4 v3.3 — discriminated union shape.
   if (innerCallMethod === 'discriminatedUnion') {
-    return parseDiscriminatedUnion(
-      innerCall,
-      bindingName,
-      ctx,
-      prefix,
-      schemaFn,
-      taken,
-    )
+    return parseDiscriminatedUnion(innerCall, bindingName, ctx, walk)
   }
   if (innerCallMethod !== 'object') return null
 
@@ -685,6 +601,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
     if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
     if (hasDynamicKey(prop)) {
       warnDynamicKey(prop, `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.object() shape`, ctx)
+      keys.push(dynamicKeyText(prop, ctx))
       continue
     }
     const fieldName = staticPropKey(prop)
@@ -813,14 +730,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
       // schema named `<binding>_<field>` and reference it from the
       // field's type. The aux schema is added to `auxSchemas` so the
       // emitter renders it as its own struct/data class.
-      const nested = parseNestedObjectShape(
-        value,
-        auxTypeName(bindingName, fieldName, '', taken),
-        ctx,
-        prefix,
-        schemaFn,
-        taken,
-      )
+      const nested = parseNestedObjectShape(value, auxTypeName(bindingName, fieldName, '', taken), ctx, walk)
       if (!nested) {
         ctx.report(
           `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` is a nested ${prefix}.object() but its shape isn't a literal — dropping field.`,
@@ -844,14 +754,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
         | undefined
       // First check: is the inner element itself a z.object literal?
       const innerObjectSchema = innerArg
-        ? tryParseInnerObjectElement(
-            innerArg,
-            () => auxTypeName(bindingName, fieldName, '_Item', taken),
-            ctx,
-            prefix,
-            schemaFn,
-            taken,
-          )
+        ? tryParseInnerObjectElement(innerArg, () => auxTypeName(bindingName, fieldName, '_Item', taken), ctx, walk)
         : null
       if (innerObjectSchema) {
         auxSchemas.push(innerObjectSchema)
@@ -903,7 +806,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
     } else if (method === 'record') {
       const recordType = parseRecordField(value, fieldLabel, prefix, ctx, {
         objectValue: (arg) =>
-          tryParseInnerObjectElement(arg, () => auxTypeName(bindingName, fieldName, '_Value', taken), ctx, prefix, schemaFn, taken),
+          tryParseInnerObjectElement(arg, () => auxTypeName(bindingName, fieldName, '_Value', taken), ctx, walk),
         primitiveValue: (arg, label) => extractTypeAndConstraints(arg, prefix, ctx, schemaFn === null, label),
         auxSchemas,
       })
@@ -916,7 +819,6 @@ export function tryNamespacedSchemaDefnFromTopLevel(
         `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` uses unsupported ${prefix}.${method}() — supported: ${prefix}.string / ${prefix}.number / ${prefix}.boolean / ${prefix}.array / ${prefix}.record / ${prefix}.object. Dropping field.`,
       )
     }
-    void libraryDisplay
   }
 
   if (fields.length === 0) return emptySchema(`${schemaFn ?? prefix} declaration \`${bindingName}\``, bindingName, keys, ctx)
@@ -1049,6 +951,7 @@ export function tryArktypeSchemaDefnFromTopLevel(
     if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
     if (hasDynamicKey(prop)) {
       warnDynamicKey(prop, `arktypeSchema declaration \`${bindingName}\`: type() shape`, ctx)
+      keys.push(dynamicKeyText(prop, ctx))
       continue
     }
     const fieldName = staticPropKey(prop)

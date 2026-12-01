@@ -461,18 +461,24 @@ function noteNativeFreeForm(
         `so the native \`${name}\` does not build. Give the value a schema, or keep the operations that return it web-only.`,
     });
   }
-  // The models are not the only roots: a native component also names the response, the request body and the stream
-  // event of its operation directly, and those may hold free-form JSON INLINE (a bare `{ type: object }` response)
-  // or through an alias the native view expands in place (`$ref Bags` → `{ meta: unknown }[]`). A `$ref` to a struct
-  // model stays a name in the view, so what the model walk above reports is not reported twice.
+  noteOperationFreeForm(doc, models, reach);
+}
+
+/**
+ * The models are not the only roots: a native component also names the response, the request body and the stream
+ * event of its operation directly, and those may hold free-form JSON INLINE (a bare `{ type: object }` response) or
+ * through an alias the native view expands in place (`$ref Bags` → `{ meta: unknown }[]`). A `$ref` to a struct
+ * model stays a name in the view, so what the model walk reports is not reported twice.
+ */
+function noteOperationFreeForm(
+  doc: IrDocument,
+  models: ReadonlyMap<string, IrType>,
+  reach: ReadonlyMap<string, { reach: Reach; reason?: string }>,
+): void {
   for (const op of doc.operations) {
     if (reach.get(op.id)?.reach !== "web+native") continue;
-    const paths: string[] = [];
     const where = `${op.method} ${op.path}`;
-    // A stream-only operation's native component decodes the EVENT; its `response` is the raw stream.
-    if (op.response && !isStreamOnly(op)) freeFormPaths(nativeView(op.response, models), `${where} response`, paths);
-    if (op.body?.type) freeFormPaths(nativeView(op.body.type, models), `${where} body`, paths);
-    if (op.stream?.event) freeFormPaths(nativeView(op.stream.event, models), `${where} event`, paths);
+    const paths = operationFreeFormPaths(op, where, models);
     if (paths.length === 0) continue;
     (doc.notes as IrNote[]).push({
       code: "native-free-form-json",
@@ -483,6 +489,17 @@ function noteNativeFreeForm(
         `so the native component for \`${where}\` does not build. Give the value a schema, or keep the operation web-only.`,
     });
   }
+}
+
+/** The free-form paths of what an operation's native component decodes and sends. */
+function operationFreeFormPaths(op: IrOperation, where: string, models: ReadonlyMap<string, IrType>): string[] {
+  const paths: string[] = [];
+  // A stream-only operation's native component decodes the EVENT; its `response` is the raw stream.
+  if (op.response && !isStreamOnly(op)) freeFormPaths(nativeView(op.response, models), `${where} response`, paths);
+  if (op.body?.type) freeFormPaths(nativeView(op.body.type, models), `${where} body`, paths);
+  if (op.stream?.event) freeFormPaths(nativeView(op.stream.event, models), `${where} event`, paths);
+
+  return paths;
 }
 
 /** Where a native model view holds `unknown`: `Model.field`, `[]` for an array item, `{}` for a map value. */

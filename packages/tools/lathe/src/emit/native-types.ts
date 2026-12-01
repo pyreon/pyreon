@@ -97,27 +97,30 @@ function view(type: IrType, ctx: ViewCtx, hint: string, container: boolean): IrT
       return { ...type, items: view(type.items, ctx, `${hint}Item`, true) }
     case 'union':
       return { ...type, options: type.options.map((o, i) => view(o, ctx, `${hint}Option${i + 1}`, container)) }
-    case 'object': {
-      const { hoist } = ctx
-      // A struct-shaped object in an array / map position has no native type unless it is NAMED. The name is
-      // claimed BEFORE the fields are viewed: it is the owner PMTC names this struct's own lifts after.
-      const owner = container && type.fields.length > 0 && hoist ? claim(hint, hoist) : undefined
-      const base = owner ?? hint
-      // PMTC lifts an inline object that is a DIRECT field to `<owner><Field>` itself. Reserve those names first, so
-      // a hoist elsewhere at this level (a map value of `a` is `<owner>AValue`) never takes the name PMTC is about to
-      // lift a sibling (`a_Value`) to; PMTC refuses a lift onto a declared name and the field stays anonymous.
-      if (hoist) for (const f of type.fields) if (liftsDirectly(f.type)) hoist.taken.add(`${base}${liftPascal(f.name)}`)
-      const fields: IrField[] = type.fields.map((f) => ({ ...f, type: view(f.type, ctx, `${base}${liftPascal(f.name)}`, false) }))
-      const additional = type.additional ? view(type.additional, ctx, `${base}Value`, true) : undefined
-      const viewed: IrType = { kind: 'object', fields, additional }
-      if (owner === undefined || !hoist) return viewed
-      hoist.decls.push({ name: owner, type: viewed })
-
-      return { kind: 'ref', name: owner }
-    }
+    case 'object':
+      return viewObject(type, ctx, hint, container)
     default:
       return type
   }
+}
+
+function viewObject(type: Extract<IrType, { kind: 'object' }>, ctx: ViewCtx, hint: string, container: boolean): IrType {
+  const { hoist } = ctx
+  // A struct-shaped object in an array / map position has no native type unless it is NAMED. The name is claimed
+  // BEFORE the fields are viewed: it is the owner PMTC names this struct's own lifts after.
+  const owner = container && type.fields.length > 0 && hoist ? claim(hint, hoist) : undefined
+  const base = owner ?? hint
+  // PMTC lifts an inline object that is a DIRECT field to `<owner><Field>` itself. Reserve those names first, so a
+  // hoist elsewhere at this level (a map value of `a` is `<owner>AValue`) never takes the name PMTC is about to lift
+  // a sibling (`a_Value`) to; PMTC refuses a lift onto a declared name and the field stays anonymous.
+  if (hoist) for (const f of type.fields) if (liftsDirectly(f.type)) hoist.taken.add(`${base}${liftPascal(f.name)}`)
+  const fields: IrField[] = type.fields.map((f) => ({ ...f, type: view(f.type, ctx, `${base}${liftPascal(f.name)}`, false) }))
+  const additional = type.additional ? view(type.additional, ctx, `${base}Value`, true) : undefined
+  const viewed: IrType = { kind: 'object', fields, additional }
+  if (owner === undefined || !hoist) return viewed
+  hoist.decls.push({ name: owner, type: viewed })
+
+  return { kind: 'ref', name: owner }
 }
 
 /** The first of `hint`, `hint2`, `hint3`, … nothing in the module took. */

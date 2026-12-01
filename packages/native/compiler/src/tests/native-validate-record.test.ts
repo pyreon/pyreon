@@ -251,6 +251,7 @@ describe('the Swift runtime is found where an INSTALLED project has it (#4924)',
     const file = join(install, 'node_modules', '@pyreon', 'native-compiler', ...rel)
     mkdirSync(join(file, '..'), { recursive: true })
     writeFileSync(file, '')
+
     return file
   }
 

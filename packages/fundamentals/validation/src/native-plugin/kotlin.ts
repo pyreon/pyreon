@@ -399,13 +399,19 @@ function emitKotlinNestedObjectParse(lines: string[], name: string, schemaName: 
   }
 }
 
+/**
+ * A `data class` needs at least one constructor parameter; a schema with no fields (`z.object({})`, or one whose every
+ * field was dropped) is a plain class with the same empty constructor.
+ */
+function kotlinClassKeyword(zs: ZodSchemaDefnIR): string {
+  return zs.fields.length === 0 ? 'class' : 'data class'
+}
+
 export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: sealed-class shape.
   if (zs.discriminator) return emitKotlinDiscriminatedUnion(zs)
   const lines: string[] = []
-  // A `data class` needs at least one constructor parameter; a schema with no fields (`z.object({})`, or one whose
-  // every field was dropped) is a plain class with the same empty constructor.
-  lines.push(`${zs.fields.length === 0 ? 'class' : 'data class'} PyreonZodSchema_${zs.bindingName}(`)
+  lines.push(`${kotlinClassKeyword(zs)} PyreonZodSchema_${zs.bindingName}(`)
   for (const f of zs.fields) {
     const t = kotlinFieldType(f.type, f.integer === true)
     if (f.optional) {
