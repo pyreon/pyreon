@@ -547,6 +547,10 @@ public final class PyreonOidcAuth {
         }
     }
 
+    static func scopeRequestsOpenid(_ scope: String) -> Bool {
+        scope.split(whereSeparator: { $0.isWhitespace }).contains("openid")
+    }
+
     private func rehydrate() {
         guard let raw = store.read(key: sessionKey),
               let r = PyreonJose.object(Data(raw.utf8)), (r["issuer"] as? String) == issuer,
@@ -562,11 +566,20 @@ public final class PyreonOidcAuth {
             _ = store.remove(key: sessionKey)
             return
         }
+        let storedClaims = (r["claims"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        // This container is discovery-only and discovery requires jwks_uri, so an `openid` scope
+        // always means a verified identity. A record without a subject under such a scope was
+        // written before that was enforced (#4930: a token response without id_token signed in);
+        // a refresh can never add the identity, so the record is dropped and the user signs in again.
+        if storedClaims["sub"] == nil && Self.scopeRequestsOpenid(scope) {
+            _ = store.remove(key: sessionKey)
+            return
+        }
         // An expired access token is never exposed; the session waits for its refresh (`start()`).
         currentAccessToken = expired ? nil : access
         refreshToken = storedRefresh
         idToken = r["idToken"] as? String
-        claims = (r["claims"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        claims = storedClaims
         subject = claims["sub"]
         expiresAt = exp
         status = expired ? PyreonOidcStatus.signingIn : PyreonOidcStatus.signedIn

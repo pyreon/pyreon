@@ -632,12 +632,45 @@ fun testLogoutHintKeptAcrossRefresh() {
     check(auth.status.value == PyreonOidcStatus.SIGNED_IN && storedIdToken(store) == hint) { "logout hint kept across a refresh after an error: ${storedIdToken(store)}" }
 }
 
-fun testNoAdoptionWithoutSubject() {
+/**
+ * A stored session WITHOUT a subject under an openid scope was written under #4930 (a token response
+ * without id_token signed in). Discovery requires jwks_uri, so openid always means an identity here
+ * and a refresh can never add one: the record is dropped on relaunch. Plain OAuth 2.0 is restored.
+ */
+fun testOpenidSessionWithoutSubjectNotRestored() {
+    for ((label, exp) in listOf("live" to "99999999999999", "expired" to "1")) {
+        val store = MemStore()
+        store.entries[SESSION_KEY] =
+            """{"issuer":"https://idp.example","accessToken":"a0","expiresAt":$exp,"refreshToken":"rt-0","claims":{}}"""
+        val p = FakeProvider()
+        val auth = make(p, store, FakeBrowser(p))
+        check(auth.status.value == PyreonOidcStatus.SIGNED_OUT && auth.accessToken.value == null && auth.subject.value == null) {
+            "a $label openid session without a subject is not restored: ${auth.status.value}"
+        }
+        check(store.entries.isEmpty()) { "its stored record is removed ($label)" }
+        check(p.requests.isEmpty()) { "dropping it makes no request ($label)" }
+    }
+    val store = MemStore()
+    store.entries[SESSION_KEY] =
+        """{"issuer":"https://idp.example","accessToken":"a0","expiresAt":99999999999999,"refreshToken":"rt-0","claims":{}}"""
     val p = FakeProvider()
+    val oauth = PyreonOidcAuth(
+        issuer = ISS, clientId = "app", redirectUri = "com.example.app:/oauth", scope = "profile", store = store,
+        browser = FakeBrowser(p), transport = p, executor = INLINE,
+    )
+    check(oauth.status.value == PyreonOidcStatus.SIGNED_IN && oauth.accessToken.value == "a0") { "a plain OAuth 2.0 session is restored: ${oauth.status.value}" }
+}
+
+/** Plain OAuth 2.0 sessions (under openid such a record is not restored at all). */
+fun testNoAdoptionWithoutSubject() {
+    val p = FakeProvider().apply { omitRefreshIdToken = true }
     val store = MemStore()
     store.entries["pyreon.auth.session.app|https://idp.example"] =
         """{"issuer":"https://idp.example","accessToken":"a0","expiresAt":99999999999999,"refreshToken":"rt-mine","claims":{}}"""
-    val auth = make(p, store, FakeBrowser(p))
+    val auth = PyreonOidcAuth(
+        issuer = ISS, clientId = "app", redirectUri = "com.example.app:/oauth", scope = "profile", store = store,
+        browser = FakeBrowser(p), transport = p, executor = INLINE,
+    )
     store.entries["pyreon.auth.session.app|https://idp.example"] =
         """{"issuer":"https://idp.example","accessToken":"a1","expiresAt":99999999999999,"refreshToken":"rt-theirs","claims":{}}"""
     auth.refresh()
@@ -959,6 +992,7 @@ fun main() {
     testClaimTakenOnActivate()
     testRotatedTokenKeptWhenKeysUnavailable()
     testNoAdoptionWithoutSubject()
+    testOpenidSessionWithoutSubjectNotRestored()
     testDiscoveryRequiresJwksUri()
     testIdentityRefusalBeforeVerification()
     testLogoutHintKeptAcrossRefresh()

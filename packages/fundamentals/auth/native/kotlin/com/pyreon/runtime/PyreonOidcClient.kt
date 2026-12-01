@@ -134,12 +134,13 @@ public object PyreonOidcClient {
         PyreonAuthUrl.assertHttps(token)
         // A discovery document is OpenID Connect, and OIDC Discovery §3 makes jwks_uri REQUIRED:
         // without it no ID token could be verified and a sign-in would complete with no identity.
-        // A plain OAuth 2.0 provider is configured with explicit metadata instead (mirrors the web).
+        // PyreonOidcAuth is discovery-only, so it supports OpenID Connect providers only (on the web,
+        // createAuth takes explicit metadata for a plain OAuth 2.0 provider).
         val jwks = m["jwks_uri"]
         if (jwks !is String || jwks.isEmpty()) {
             throw PyreonAuthError(
                 "no_jwks",
-                "discovery document for \"$issuer\" has no jwks_uri, which OpenID Connect Discovery §3 requires — for a plain OAuth 2.0 provider pass its endpoints as explicit metadata instead of an issuer",
+                "discovery document for \"$issuer\" has no jwks_uri, which OpenID Connect Discovery §3 requires — PyreonOidcAuth supports OpenID Connect providers only; a plain OAuth 2.0 provider (no signing keys) is not supported on Android",
             )
         }
         for (k in listOf("jwks_uri", "userinfo_endpoint", "end_session_endpoint", "revocation_endpoint")) {

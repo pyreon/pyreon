@@ -648,11 +648,36 @@ enum PyreonOidcFlowTests {
         let afterError = PyreonJose.object(Data((lhStore.entries[lh.storedSessionKey] ?? "").utf8))?["idToken"] as? String
         expect(lh.status == PyreonOidcStatus.signedIn && afterError == hint, "logout hint kept across a refresh after an error")
 
+        // A stored session WITHOUT a subject under an openid scope was written under #4930 (a token
+        // response without id_token signed in). Discovery requires jwks_uri, so openid always means
+        // an identity here and a refresh can never add one: the record is dropped on relaunch.
+        for (label, exp) in [("live", "99999999999999"), ("expired", "1")] {
+            let nidStore = CountingStore()
+            nidStore.entries["pyreon.auth.session.app|https://idp.example"] =
+                #"{"issuer":"https://idp.example","accessToken":"a0","expiresAt":"# + exp + #","refreshToken":"rt-0","claims":{}}"#
+            let nidP = FakeProvider()
+            let nid = make(nidP, nidStore, FakeBrowser(nidP))
+            expect(nid.status == PyreonOidcStatus.signedOut && nid.accessToken == nil && nid.subject == nil,
+                   "a \(label) openid session without a subject is not restored (\(nid.status))")
+            expect(nidStore.entries.isEmpty, "its stored record is removed (\(label))")
+            expect(nidP.requests.isEmpty, "dropping it makes no request (\(label))")
+        }
+        // Without openid in the scope it is a plain OAuth 2.0 session and is restored as before.
+        let oaStore = CountingStore()
+        oaStore.entries["pyreon.auth.session.app|https://idp.example"] =
+            #"{"issuer":"https://idp.example","accessToken":"a0","expiresAt":99999999999999,"refreshToken":"rt-0","claims":{}}"#
+        let oa = PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth", scope: "profile",
+                                store: oaStore, transport: FakeProvider(), browser: FakeBrowser(FakeProvider()))
+        expect(oa.status == PyreonOidcStatus.signedIn && oa.accessToken == "a0", "a plain OAuth 2.0 session is restored (\(oa.status))")
+
         // R4a: two sessions without a subject cannot be told apart, so they are never adopted.
+        // (Plain OAuth 2.0 sessions: under openid such a record is not restored at all, see above.)
         let nsP = FakeProvider(), nsB = FakeBrowser(nsP), nsStore = CountingStore()
+        nsP.omitRefreshIdToken = true
         nsStore.entries["pyreon.auth.session.app|https://idp.example"] =
             #"{"issuer":"https://idp.example","accessToken":"a0","expiresAt":99999999999999,"refreshToken":"rt-mine","claims":{}}"#
-        let ns = make(nsP, nsStore, nsB)
+        let ns = PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth", scope: "profile",
+                                store: nsStore, transport: nsP, browser: nsB)
         nsStore.entries["pyreon.auth.session.app|https://idp.example"] =
             #"{"issuer":"https://idp.example","accessToken":"a1","expiresAt":99999999999999,"refreshToken":"rt-theirs","claims":{}}"#
         await ns.refreshNow()

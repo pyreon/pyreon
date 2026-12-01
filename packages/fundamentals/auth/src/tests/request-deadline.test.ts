@@ -229,3 +229,29 @@ describe('timeoutMs is validated at the option boundary', () => {
     }
   })
 })
+
+describe('a configuration error leaves no trace (no leaked redirect-URI claim)', () => {
+  // createAuth registers its redirect URI process-wide (one provider per URI). A throw after that
+  // registration returns no Auth to dispose, so the claim leaked and a correctly configured
+  // provider on the same URI was then refused with "share the redirect URI".
+  const other = 'https://b.example'
+
+  it('createAuth: an invalid timeoutMs throws before the redirect URI is claimed', () => {
+    for (const bad of [{ timeoutMs: -1 }, { jwks: { timeoutMs: Number.NaN } }]) {
+      expect(() => createAuth({ issuer, client, flows: memoryFlowStore(), binding: 'b1', redirect: () => {}, ...bad })).toThrow(
+        expect.objectContaining({ code: 'invalid_timeout' }),
+      )
+      // Another provider without RFC 9207 iss, on the same URI: only refused if a claim leaked.
+      const ok = createAuth({ metadata: { issuer: other, authorization_endpoint: `${other}/auth`, token_endpoint: `${other}/token` }, client, flows: memoryFlowStore(), binding: 'b1', redirect: () => {} })
+      ok.dispose()
+    }
+  })
+
+  it('useOidc: the same, so a remount with a fixed config is not refused', () => {
+    expect(() => useOidc({ issuer, clientId: 'app', redirectUri: client.redirectUri, flows: memoryFlowStore(), redirect: () => {}, timeoutMs: -1 })).toThrow(
+      expect.objectContaining({ code: 'invalid_timeout' }),
+    )
+    const ok = createAuth({ metadata: { issuer: other, authorization_endpoint: `${other}/auth`, token_endpoint: `${other}/token` }, client, flows: memoryFlowStore(), binding: 'b1', redirect: () => {} })
+    ok.dispose()
+  })
+})
