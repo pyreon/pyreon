@@ -546,6 +546,19 @@ export function synthTypedStructName(
  * object, a mixed / un-inferable array, a bare identifier the ctx can't type)
  * returns null → the CALLER keeps its tuple emit, unchanged (no regression).
  */
+/**
+ * The field type a value's INFERRED type gives: a scalar, or — for a read, not a literal shape — an array of scalars
+ * or an optional scalar (`list()`, `maybe()?.id`, `xs() ?? []`). A struct or class typed value is not taken from
+ * inference: it may not be `Codable`, which a synthesized struct requires. A literal shape (array, object,
+ * conditional) is typed by its own rule, which checks every part.
+ */
+function inferredFieldType(value: ExprIR, inferred: TypeIR): TypeIR | null {
+  if (isScalarKind(inferred)) return inferred
+  const literalShape = value.kind === 'array' || value.kind === 'object' || value.kind === 'ternary' || value.kind === 'paren'
+
+  return !literalShape && (isScalarArray(inferred) || isOptionalScalar(inferred)) ? inferred : null
+}
+
 function synthFieldType(
   value: ExprIR,
   structs: StructIR[],
@@ -554,22 +567,8 @@ function synthFieldType(
 ): TypeIR | null {
   const scalar = scalarLiteralType(value)
   if (scalar !== null) return scalar
-  if (inferField !== undefined) {
-    const inferred = inferField(value)
-    if (
-      inferred.kind === 'string' ||
-      inferred.kind === 'boolean' ||
-      inferred.kind === 'number'
-    ) {
-      return inferred
-    }
-    // A read whose inferred type is an array of scalars, or an optional scalar (`list()`, `maybe()?.id`,
-    // `xs() ?? []`), names its own field type — the same evidence the scalar case takes. A struct or class typed
-    // value is not taken from inference: it may not be `Codable`, which a synthesized struct requires.
-    // A literal shape (array, object, conditional) is typed by its own rule below, which checks every part.
-    const literalShape = value.kind === 'array' || value.kind === 'object' || value.kind === 'ternary' || value.kind === 'paren'
-    if (!literalShape && (isScalarArray(inferred) || isOptionalScalar(inferred))) return inferred
-  }
+  const inferred = inferField === undefined ? null : inferredFieldType(value, inferField(value))
+  if (inferred !== null) return inferred
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
     const nested = synthLiteralStructName(value.fields, structs, keys, inferField)
@@ -603,6 +602,17 @@ function isUntypedEmptyArray(e: ExprIR): boolean {
   return x.kind === 'array' && x.elements.length === 0 && (x.elementType === undefined || x.elementType.kind === 'unknown')
 }
 
+/**
+ * A whole and a fractional number are one `number` field, and it is fractional; the same for arrays of numbers
+ * (`on ? [1.5] : [2]` is a `number[]` of fractional values). Null when `a` and `b` are not both numbers / number arrays.
+ */
+function widenedNumbers(a: TypeIR, b: TypeIR): TypeIR | null {
+  if (a.kind === 'number' && b.kind === 'number') return a.float === true ? a : b
+  if (a.kind !== 'array' || b.kind !== 'array' || a.element.kind !== 'number' || b.element.kind !== 'number') return null
+
+  return a.element.float === true ? a : b
+}
+
 function conditionalFieldType(
   a: ExprIR,
   b: ExprIR,
@@ -616,12 +626,8 @@ function conditionalFieldType(
   if (isUntypedEmptyArray(a)) return tb?.kind === 'array' ? tb : null
   if (isUntypedEmptyArray(b)) return ta?.kind === 'array' ? ta : null
   if (ta === null || tb === null) return null
-  // A whole and a fractional number are one `number` field, and it is fractional.
-  if (ta.kind === 'number' && tb.kind === 'number') return ta.float === true ? ta : tb
-  // The same for arrays of numbers (`on ? [1.5] : [2]` is a `number[]` of fractional values).
-  if (ta.kind === 'array' && tb.kind === 'array' && ta.element.kind === 'number' && tb.element.kind === 'number') {
-    return ta.element.float === true ? ta : tb
-  }
+  const widened = widenedNumbers(ta, tb)
+  if (widened !== null) return widened
 
   return typeShapeKey(ta) === typeShapeKey(tb) ? ta : null
 }

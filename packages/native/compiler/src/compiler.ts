@@ -3,12 +3,11 @@ import {
   verbatimPyreonCallWarnings,
   verbatimPyreonTypeWarnings,
 } from './verbatim-call-warning'
-import { untypeableLiteralSurvives } from './expr-utils'
 import { inferType, buildInferenceCtx, buildModuleConstTypes } from './infer-type'
 import { createRegistries, withRegistries } from './active-registries'
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
-import { moduleTag, withSynthStructSuffix } from './expr-utils'
+import { moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
 import { parsePyreon } from './parse'
 import {
   renameSwiftReservedNames,
@@ -346,6 +345,7 @@ export function createCompiler<Target extends string = never>(
             passModule.moduleItems,
           )
           if (locals !== undefined) inference.locals = new Map([...inference.locals, ...locals])
+
           return inferType(expression, inference)
         },
         warn(message: string) {
@@ -392,11 +392,13 @@ export function createCompiler<Target extends string = never>(
         ) {
           throw new Error('[Pyreon] Return { code: string, warnings: string[] } from the backend.')
         }
+
         return result
       }),
     )
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
     const known = [...module.warnings, ...warnings, ...emitted.warnings].filter((w) => untypeableLiteralSurvives(w, emitted.code))
+
     return withSwiftRenames(swift, {
       code: emitted.code,
       warnings: [
