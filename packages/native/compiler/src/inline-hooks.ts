@@ -42,7 +42,7 @@
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
-import { createModuleIndex, importedItemNames, pathKey, type ImportResolution, type ModuleIndex } from './module-index'
+import { createModuleIndex, importedDeclarations, importedItemNames, pathKey, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
 import { isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
 
 // oxc's ESTree output, read structurally.
@@ -179,24 +179,7 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
   const view = options.resolution?.view
   const readTypeModule = options.readTypeModule ?? (view === undefined ? readModule : (p: string) => index.source(p, view))
   const outsideTypeCopies = (file: string): ReadonlySet<string> =>
-    index.memo(`outside-types\0${view?.key ?? ''}\0${pathKey(file)}`, () => {
-      const keys = new Set<string>()
-      const text = view === undefined ? index.readModule(file) : index.source(file, view)
-      if (text === undefined) return keys
-      try {
-        inlineCustomHooks(options.prepare?.(text, file) ?? text, file, {
-          ...options,
-          readModule,
-          readTypeModule,
-          ...(index.compiledModules === undefined ? {} : { compiledModules: index.compiledModules }),
-          recordOutsideType: (key) => keys.add(key),
-        })
-      } catch {
-        // A sibling that does not parse is reported when the build compiles it; it copies nothing here.
-      }
-
-      return keys
-    })
+    inlinedSibling(file, index, { ...options, readModule, readTypeModule }).outsideTypes
   const compiled = compiledSet(filename, index, options, outsideTypeCopies)
   let code = source
   const warnings: string[] = []
@@ -223,6 +206,53 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
   if (!changed && warnings.length === 0) return null
 
   return externalTypes.size > 0 ? { code, warnings, externalTypes: [...externalTypes] } : { code, warnings }
+}
+
+/** One compiled file as its own compile inlines it: the resulting source, and the outside types it copies in. */
+export interface InlinedSibling {
+  readonly code: string
+  readonly outsideTypes: ReadonlySet<string>
+}
+
+/**
+ * `file` (a compiled file of this build) run through this pass in record mode, once per build and view
+ * (`ModuleIndex.memo`). Its result is the same whichever file asks first: it runs in the file's OWN imported-items
+ * context (the stores it imports from siblings, `importedDeclarations`), never the caller's, with the pre-passes its
+ * compile runs (`options.prepare`). Read for who declares an outside type (`compiledSet`) and for the imports hook
+ * inlining adds to the file (`ModuleIndex.importedNames`). A file reached again while it is being read (an import
+ * cycle through hooks) is read as written, without inlining, and that answer is not cached.
+ */
+export function inlinedSibling(file: string, index: ModuleIndex, options: InlineHooksOptions): InlinedSibling {
+  const view = options.resolution?.view
+  const key = `inlined\0${view?.key ?? ''}\0${pathKey(file)}`
+  const active = index.memo(`inlined-active\0${view?.key ?? ''}`, () => new Set<string>())
+  const text = (view === undefined ? index.readModule(file) : index.source(file, view)) ?? ''
+  if (active.has(key)) return { code: text, outsideTypes: new Set() }
+  active.add(key)
+  try {
+    return index.memo(key, () => {
+      const outsideTypes = new Set<string>()
+      const prepared = options.prepare?.(text, file) ?? text
+      const resolution = options.resolution
+      try {
+        const items = resolution === undefined ? [] : importedDeclarations(text, file, resolution).moduleItems
+        const result = withImportedItems(items, () =>
+          inlineCustomHooks(prepared, file, {
+            ...options,
+            ...(index.compiledModules === undefined ? {} : { compiledModules: index.compiledModules }),
+            recordOutsideType: (k) => outsideTypes.add(k),
+          }),
+        )
+
+        return { code: result?.code ?? prepared, outsideTypes }
+      } catch {
+        // A sibling that does not parse is reported when the build compiles it; it copies nothing here.
+        return { code: prepared, outsideTypes }
+      }
+    })
+  } finally {
+    active.delete(key)
+  }
 }
 
 /**
@@ -276,7 +306,7 @@ function remainingImportedHookCalls(
     if (verdict === 'declared') continue
     out.push(
       verdict === 'unresolved-alias'
-        ? `${local}() is imported from '${spec}', a path alias PMTC could not resolve to a file through the app's tsconfig.json / jsconfig.json \`paths\` and \`baseUrl\`, and is called where it is not inlined (only a whole \`const x = ${local}(…)\` statement in a component body inlines a hook from another file), so the native emit calls \`${local}\` by name. If no compiled \`.tsx\` file declares a function \`${local}\`, the native build fails there; check the alias, or import it relatively.`
+        ? `${local}() is imported from '${spec}', a path alias PMTC could not resolve to a file (it reads tsconfig.json / jsconfig.json \`paths\`, \`baseUrl\`, \`extends\` and \`references\`, not a bundler-only alias such as Vite's \`resolve.alias\`), and is called where it is not inlined (only a whole \`const x = ${local}(…)\` statement in a component body inlines a hook from another file). Nothing about it could be checked, so the native emit calls \`${local}\` by name: if no compiled \`.tsx\` file declares a plain function \`${local}\` taking these arguments, the native build fails there, and a store or a stateful hook does not lower this way at all. Declare the alias in tsconfig.json \`paths\`, or import it relatively.`
         : `${local}() is imported from '${spec}' and called where native code cannot lower it: only a whole \`const x = ${local}(…)\` statement in a component body inlines a hook from another file, and no compiled file declares \`${local}\` as a function (${verdict}) — inside a closure (a \`createHttp({ use: [bearer(() => …)] })\` token, a handler) or at module scope the emit names it, and it does not exist natively, so the build fails. Define it in this file, or read it in the component and pass the value in.`,
     )
   }

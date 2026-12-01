@@ -80,9 +80,10 @@ export interface ModuleIndex {
   /**
    * The names declared in `path` (as `view` spells them) that ANOTHER compiled file imports, resolved through
    * re-exports, barrels, default exports and aliases. Natively only these must be module-visible; every other export
-   * stays file-private, as before (#4968). Empty without an input set.
+   * stays file-private, as before (#4968). Empty without an input set. `inlined` gives a compiled file's source after
+   * hook inlining, so an import a hook from another module brings into it counts too.
    */
-  importedNames(path: string, view: SourceView): ReadonlySet<string>
+  importedNames(path: string, view: SourceView, inlined?: ((file: string) => string | undefined) | undefined): ReadonlySet<string>
   /** A per-build fact computed once (`key` names it, view included): the cache lives and dies with the index. */
   memo<T>(key: string, compute: () => T): T
 }
@@ -178,8 +179,15 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
 
       return out ?? undefined
     },
-    importedNames(path, view) {
-      const graph = index.memo(`imports\0${view.key}`, () => importGraph(index, view, bodyIn(view)))
+    importedNames(path, view, inlined) {
+      const body = (file: string): Node[] | undefined => {
+        const text = inlined?.(file)
+        if (text === undefined) return bodyIn(view)(file)
+        const parsed = parseSync(file, text, { sourceType: 'module', lang: 'tsx' })
+
+        return parsed.errors.length > 0 ? bodyIn(view)(file) : ((parsed.program as Node).body as Node[])
+      }
+      const graph = index.memo(`imports\0${view.key}`, () => importGraph(index, view, body))
 
       return graph.get(pathKey(path)) ?? EMPTY_NAMES
     },
@@ -204,12 +212,16 @@ const EMPTY_NAMES: ReadonlySet<string> = new Set()
 function importGraph(index: ModuleIndex, view: SourceView, body: (p: string) => Node[] | undefined): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
   for (const file of index.compiledModules ?? []) {
-    for (const imp of body(file) ?? []) {
+    const stmts = body(file) ?? []
+    // Only an import the file USES makes the export it binds module-visible (as `importedDeclarations` collects only
+    // used imports): an unused import must not turn a common name into a clash with another file's private one.
+    const used = referencedNames({ body: stmts })
+    for (const imp of stmts) {
       if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type') continue
       const mod = index.resolve(file, imp.source.value as string)
       if (mod === undefined) continue
       for (const sp of imp.specifiers as Node[]) {
-        if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type') continue
+        if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type' || !used.has(sp.local.name)) continue
         const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
         const found = index.resolveExport(mod.path, exportName, view)
         if ('reason' in found || pathKey(found.path) === pathKey(file)) continue
@@ -548,7 +560,7 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
     if (site.alias) {
       return quiet
         ? undefined
-        : `\`${local}\` is imported from '${spec}', a path alias PMTC could not resolve to a file through the app's tsconfig.json / jsconfig.json \`paths\` and \`baseUrl\`, so the native emit does not know what it declares and lowers each use of it as an unknown name. If no compiled \`.tsx\` file declares \`${local}\` under that name, the native build fails there; check the alias, or import it relatively.`
+        : `\`${local}\` is imported from '${spec}', a path alias PMTC could not resolve to a file (it reads tsconfig.json / jsconfig.json \`paths\`, \`baseUrl\`, \`extends\` and \`references\`, not a bundler-only alias such as Vite's \`resolve.alias\`), so nothing about \`${local}\` could be checked: each use is emitted by that name, untyped. If no compiled \`.tsx\` file declares \`${local}\`, the native build fails there; if it is an app component, its call site is lowered without its declared props (an \`on*\` callback or a render prop is dropped, and Swift's argument order is not known), which fails to build too. Declare the alias in tsconfig.json \`paths\`, or import it relatively.`
     }
 
     return unresolved('was not found next to this file')
@@ -557,6 +569,9 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
   if ('reason' in found) return unresolved(found.reason)
   const what = declarationIn(found, resolution)
   if (what === undefined) return undefined
+  // A hook from a file the build does not compile is inlined where its call is a whole statement; a call that survives
+  // inlining is named by `inline-hooks.ts` (`remainingImportedHookCalls`), never here.
+  if (quiet && !resolution.index.compiles(found.path)) return undefined
   if (!resolution.index.compiles(found.path)) {
     const why = isCompiledModule(found.path)
       ? `which this build does not compile (it is outside the build's source directory)`
@@ -613,6 +628,17 @@ function addNamedTypes(value: unknown, program: ParseResult, out: { structs: Str
 function declarationIn(found: ResolvedExport, resolution: ImportResolution): Declaration | undefined {
   const program = resolution.index.program(found.path, resolution.view, (source) => resolution.parse(source, found.path))
   if (program === undefined) return undefined
+  // A `use*` export is a HOOK: JSX cannot render a lowercase tag as a component, so the parser's component reading of a
+  // zero-parameter `useX()` is never how it is used. Hooks are `inline-hooks.ts`'s (inlined, or named when a call
+  // survives), so they are not declarations of the sibling here.
+  if (HOOK_NAME.test(found.name)) {
+    const fn = program.helperFns.find((h) => h.name === found.name)
+    if (fn !== undefined) return { kind: 'helper', fn, program }
+    // A store (`export const useAuth = defineStore(…)`) is a module item, named like a hook.
+    const item = program.moduleItems.find((it) => it.name === found.name)
+
+    return item !== undefined && resolution.isSharedItem(item) ? { kind: 'item', item, program } : undefined
+  }
   const component = program.components.find((c) => c.name === found.name)
   if (component !== undefined) return { kind: 'component', component, program }
   const fn = program.helperFns.find((h) => h.name === found.name)

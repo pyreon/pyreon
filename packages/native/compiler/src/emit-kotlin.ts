@@ -733,6 +733,33 @@ function moduleFunctionNamesKotlin(): Set<string> {
   return new Set([..._helperFnNames, ..._moduleViewHelpersKotlin.keys(), ..._moduleClosureNames])
 }
 
+/**
+ * The module-level functions (helpers, view helpers, closure consts) a component can CALL: every one but those a
+ * binding of the component itself shadows (a signal, computed, const, prop or local function of the same name). A
+ * local callable re-adds itself while the component's declarations are read.
+ */
+function moduleFunctionsInScope(all: ReadonlySet<string>, shadowed: ReadonlySet<string>): Set<string> {
+  return new Set([...all].filter((n) => !shadowed.has(n)))
+}
+
+/** The module functions in scope for the component being emitted (`moduleFunctionsInScope`). */
+let _scopeModuleFunctions: ReadonlySet<string> = new Set()
+
+/**
+ * Whether `name` is CALLED where it is read: a function in scope, unless a nested binding (a handler's local, a
+ * callback parameter, a loop variable) that is not itself a function shadows the module-level one there.
+ */
+function isFunctionInScope(name: string): boolean {
+  if (!_functionNames.has(name)) return false
+  if (!_scopeModuleFunctions.has(name)) return true
+  for (const locals of [_kotlinExprInferCtx.locals]) {
+    const t = locals.get(name)
+    if (t !== undefined && t.kind !== 'function') return false
+  }
+
+  return true
+}
+
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
  * `derivedStateOf` mostly self-infers, but a helper call in a typed position
  * still benefits). */
@@ -1036,6 +1063,7 @@ export function emitKotlin(
   // fell through to the signal-read branch and emitted the bare reference
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesKotlin()
+  _scopeModuleFunctions = new Set()
   _viewHelpersKotlin = new Map(_moduleViewHelpersKotlin)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -1491,7 +1519,8 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Seed with file-scope helper names so a `dbl(21)` call in this component
   // resolves as a free function.
   // File-scope view helpers are CALLED (`row()`), never read like a signal.
-  _functionNames = moduleFunctionNamesKotlin()
+  _functionNames = moduleFunctionsInScope(moduleFunctionNamesKotlin(), shadowingNames(c.decls, c.props))
+  _scopeModuleFunctions = new Set(_functionNames)
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _valueArgFnNames = componentNamesTakingAValue(c, _valueArgHelperNames)
   _serviceBindingsKotlin = bindServices(c.decls)
@@ -1775,6 +1804,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _activePropsParamName = undefined
   _signalNames = new Set()
   _functionNames = moduleFunctionNamesKotlin()
+  _scopeModuleFunctions = new Set()
   _serviceBindingsKotlin = new Map()
   _asyncDeclsKotlin = []
   _routerRoutes = new Map()
@@ -4493,7 +4523,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // identifiers continue to round-trip via Kotlin's auto-read
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (_functionNames.has(e.callee.name)) {
+        if (isFunctionInScope(e.callee.name)) {
           return `${kotlinIdent(e.callee.name)}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`);
@@ -6038,7 +6068,7 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
         }
       },
       component: () => kotlinComponentInfo,
-      isFunctionName: (name) => _functionNames.has(name),
+      isFunctionName: (name) => isFunctionInScope(name),
       child: emitKotlinChild,
       generic: emitKotlinGeneric,
       // Against the component's own `KotlinCtx`: an inline object type (a query's `{ data: { id: string } }`) synthesizes a named data class there.
@@ -6730,7 +6760,7 @@ function kotlinEnabledArg(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
  */
 function kotlinValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | undefined>(attr: A): A {
   return withValueArgument(attr, {
-    takesValue: (n) => _valueArgFnNames.has(n) && _functionNames.has(n),
+    takesValue: (n) => _valueArgFnNames.has(n) && isFunctionInScope(n),
     isSignal: (n) => _signalNames.has(n),
     propsParam: _activePropsParamName,
   })
@@ -6835,7 +6865,7 @@ function emitKotlinActionBody(handler: ExprIR, indent: number): string {
   // Resolve to a function-typed identifier (bare OR props-member),
   // mirroring emit-swift.ts:resolveFunctionHandler. Closes the
   // `Button { onRemove }` no-op trap for both handler shapes.
-  if (handler.kind === 'identifier' && _functionNames.has(handler.name)) {
+  if (handler.kind === 'identifier' && isFunctionInScope(handler.name)) {
     if (_kotlinThrowingFns.has(handler.name))
       _pushKotlinEmitWarning(uncaughtThrowWarning(`The handler \`${handler.name}\`, which can throw,`))
 
@@ -6846,7 +6876,7 @@ function emitKotlinActionBody(handler: ExprIR, indent: number): string {
     _activePropsParamName !== undefined &&
     handler.object.kind === 'identifier' &&
     handler.object.name === _activePropsParamName &&
-    _functionNames.has(handler.property)
+    isFunctionInScope(handler.property)
   ) {
     return `{ ${kotlinIdent(handler.property)}() }`
   }

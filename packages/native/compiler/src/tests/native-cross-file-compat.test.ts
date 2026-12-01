@@ -70,6 +70,20 @@ export interface Item {
 export const LIMIT = 3
 `
 
+const HOOK_TS = (name: string, params: string): string => `import { signal } from '@pyreon/reactivity'
+export function ${name}(${params}) {
+  const n = signal(${params === '' ? '0' : 'start'})
+  return n
+}
+`
+const USE_HOOK = (name: string, spec: string, arg: string): string => `import { Text } from '@pyreon/primitives'
+import { ${name} } from '${spec}'
+export function App() {
+  const n = ${name}(${arg})
+  return <Text>{String(n())}</Text>
+}
+`
+
 /** Every row compiled on main and must compile now, on both targets, as one module. */
 const COMPAT: Record<string, { files: Record<string, string>; compiled?: string[] }> = {
   'two files export the same const, nobody imports it': {
@@ -119,6 +133,48 @@ const COMPAT: Record<string, { files: Record<string, string>; compiled?: string[
       'src/App.tsx': `import { fmt } from '@/Util'\n${view('App', 'fmt(1)')}`,
     },
   },
+  // Review of #4994 (finding 1): a `use*` export from a file the build does not compile is a HOOK, inlined; it was read
+  // as a component and warned "fails to build". Names that are not framework hooks, both arities, `.ts` and `.tsx`.
+  'a zero-parameter hook from a `.ts` module (`useCart()`), inlined': {
+    files: {
+      'hooks/useCart.ts': HOOK_TS('useCart', ''),
+      'App.tsx': USE_HOOK('useCart', './hooks/useCart', ''),
+    },
+  },
+  'a hook with a parameter from a shared `models.ts` (`useItems(n)`), inlined': {
+    files: {
+      'shared/models.ts': `${MODELS}\n${HOOK_TS('useItems', 'start: number')}`,
+      'src/App.tsx': USE_HOOK('useItems', '../shared/models', '2'),
+    },
+    compiled: ['src/App.tsx'],
+  },
+  'a zero-parameter hook from a compiled `.tsx` sibling (`useCart()`), inlined': {
+    files: {
+      'useCart.tsx': HOOK_TS('useCart', ''),
+      'App.tsx': USE_HOOK('useCart', './useCart', ''),
+    },
+  },
+  'a hook with a parameter from a compiled `.tsx` sibling (`useItems(n)`), inlined': {
+    files: {
+      'useItems.tsx': HOOK_TS('useItems', 'start: number'),
+      'App.tsx': USE_HOOK('useItems', './useItems', '2'),
+    },
+  },
+  // Finding 4: an UNUSED import does not make the export module-visible.
+  'an export imported but never used, next to another file\'s private const of that name': {
+    files: {
+      'A.tsx': `export const TITLE = 'a'\n${view('A', 'TITLE')}`,
+      'B.tsx': `import { TITLE } from './A'\n${view('B', "'b'")}`,
+      'C.tsx': `const TITLE = 'c'\n${view('C', 'TITLE')}`,
+    },
+  },
+  // Finding 2: a component signal shadowing a module closure const reads the signal (main emitted it so; the call rule
+  // must respect the scope).
+  'a component signal shadowing a module closure const of the same name': {
+    files: {
+      'App.tsx': `import { signal } from '@pyreon/reactivity'\nimport { Text } from '@pyreon/primitives'\nconst label = (): string => 'x'\nexport function App() {\n  const label = signal('a')\n  return <Text>{label()}</Text>\n}\n`,
+    },
+  },
   'a `.tsx` type home outside the input set': {
     files: {
       'shared/Models.tsx': `export interface Item {\n  title: string\n}\n`,
@@ -130,7 +186,14 @@ const COMPAT: Record<string, { files: Record<string, string>; compiled?: string[
 
 describe('cross-file compatibility: what compiled on main still compiles (both targets, one module)', () => {
   for (const [label, { files, compiled }] of Object.entries(COMPAT)) {
-    it(label, () => expectCompiles(build(files, compiled)))
+    it(label, () => {
+      const built = build(files, compiled)
+      // A hook row's IMPORTER must also be silent: main named nothing there, and the hook is inlined.
+      if (label.includes('hook')) {
+        for (const target of ['swift', 'kotlin'] as const) expect(built[target].filter((o) => o.file.endsWith('App.tsx')).flatMap((o) => o.warnings), target).toEqual([])
+      }
+      expectCompiles(built)
+    })
   }
 
   it('a lone transform (no input set) of a file with exports compiles alone and keeps them file-private', () => {

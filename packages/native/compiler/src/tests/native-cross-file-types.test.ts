@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { createModuleIndex } from '../module-index'
 import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-cross-file-types-'))
@@ -290,3 +291,34 @@ export function ${name}() { return <Text>{String(pick${name}([]))}</Text> }
     }
   })
 })
+
+// Review of #4994: which compiled file declares an outside type is read by running the pass over the other files once
+// per build (memoized). That run must not depend on WHICH file asked first (its imported-items context is the
+// sibling's own), so the build's output is the same in any compile order.
+describe('the build output does not depend on the order files are compiled in', () => {
+  it('three orders of one project emit identical code per file', () => {
+    const files = {
+      'models.ts': 'export type Tag = { label: string }\nexport type Item = { id: string; name: string }\n',
+      'Store.tsx': "import { signal } from '@pyreon/reactivity'\nimport { defineStore } from '@pyreon/store'\nexport const useAuth = defineStore('auth', () => {\n  const token = signal('')\n  return { token }\n})\n",
+      'A.tsx': "import { Text } from '@pyreon/primitives'\nimport type { Tag } from './models'\nimport { useAuth } from './Store'\nconst t = (xs: Tag[]): number => xs.length\nexport function A() { return <Text>{useAuth().store.token() + String(t([]))}</Text> }\n",
+      'M.tsx': "import { Text } from '@pyreon/primitives'\nimport type { Item, Tag } from './models'\nconst m = (xs: Item[], ys: Tag[]): number => xs.length + ys.length\nexport function M() { return <Text>{String(m([], []))}</Text> }\n",
+      'Z.tsx': "import { Text } from '@pyreon/primitives'\nimport type { Item } from './models'\nconst z = (xs: Item[]): number => xs.length\nexport function Z() { return <Text>{String(z([]))}</Text> }\n",
+    }
+    const dir = join(root, `p${seq++}`)
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(mkdirSync(dir, { recursive: true }) ?? dir, name), text)
+    const tsx = Object.keys(files).filter((f) => f.endsWith('.tsx'))
+    const compiledModules = tsx.map((f) => join(dir, f))
+    for (const target of ['swift', 'kotlin'] as const) {
+      const runs = [tsx, [...tsx].reverse(), ['M.tsx', 'Z.tsx', 'Store.tsx', 'A.tsx']].map((order) => {
+        const moduleIndex = createModuleIndex({ compiledModules })
+        const out: Record<string, string> = {}
+        for (const f of order) out[f] = transform(files[f as keyof typeof files], { target, filename: join(dir, f), moduleIndex }).code
+
+        return out
+      })
+      expect(runs[1], target).toEqual(runs[0])
+      expect(runs[2], target).toEqual(runs[0])
+    }
+  })
+})
+

@@ -11,8 +11,10 @@ Native builds now resolve what each file's imports point to across the whole app
 - An exported `const`, `let` or view helper that another compiled file imports is declared module-visible (Swift `let`, Kotlin `internal val`) and typed in the importer. Every other export stays file-private, so two files exporting a common name (`TITLE`, `styles`, `config`) still build.
 - A store imported from the `.tsx` file that defines it reads that file's singleton, inline or bound, including inside a `bearer(() => …)` token.
 - A type imported from another file is declared once per build. A type from a module the build does not compile (a shared `types.ts`) is declared by the first compiled file that uses that type, so files importing different types of one module each declare their own.
-- Imports through `tsconfig.json` / `jsconfig.json` `paths` and `baseUrl` (with `extends`) resolve like relative imports.
-- A zero-argument call of an imported function or closure const keeps its call.
+- Imports through `tsconfig.json` / `jsconfig.json` `paths` and `baseUrl` resolve like relative imports, as TypeScript resolves them (`extends`, and a `references` layout such as Vite's `tsconfig.app.json`).
+- A zero-argument call of a module function or closure const keeps its call, unless a binding of the component of the same name (a signal, computed, prop, const or local function) shadows it; a computed named like a helper was emitted as a call of the helper.
+- A `use*` function is always treated as a hook, never as a component.
+- `pyreon-native check --source=<file or subdirectory>` knows the whole app source tree and reports only on what `--source` names.
 - Named instead of emitted as uncompilable code: an import under another name, a namespace import read as `UI.Panel`, a value from a `.ts` module or a file outside the build, an alias that resolves to no file, a hook call that no compiled file declares, and (in `build` and `check`) a name or type that two files declare.
 - `pyreon-native check --typecheck` typechecks the app's whole Swift module (every file, the runtime and every installed package's co-located Swift) against the iOS simulator SDK, falls back to the macOS SDK and says so when the simulator SDK is missing, and reports a compiler timeout as a named result.
 - The `@pyreon/http` advice for a middleware imported from the package root names the `@pyreon/http/middleware` subpath.

@@ -285,7 +285,7 @@ function parsePyreonWithPlain(source: string, filename: string, readModule: Modu
  * declarations (every spelling → a `function` declaration), then props destructuring (→ `props.x`). Each is a property
  * of how a component is WRITTEN. `inline-hooks.ts` runs it over a sibling to see that sibling as its compile does.
  */
-function prepareForInlining(source: string, filename: string): string {
+export function prepareForInlining(source: string, filename: string): string {
   const plained = detectPlain(source) ? (transformPlain(source, filename)?.code ?? source) : source
   const forms = normalizeComponentForms(plained, filename)
   const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename)
@@ -3066,7 +3066,6 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   const name = fn.id.name as string
   const body = fn.body?.body as AnyNode[] | undefined
   if (!body) return null
-
   // Parse props from the first parameter when it carries an object type
   // annotation. Other parameter shapes (no params, no type annotation,
   // destructured params) are tolerated but produce no props — the body's
@@ -3517,6 +3516,14 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
 
   // Confirmed a genuine component (past the helper carve-out) — NOW emit the
   // deferred props + dropped-control-flow warnings.
+  // A `use*` function that is not a pure helper (routed above) is a HOOK: called, never rendered — JSX cannot render
+  // a lowercase tag as a component — so reading a zero-parameter `useCart()` holding a signal as one emitted
+  // `struct useCart: View` around it (uncompilable). A hook is inlined where it is called (`inline-hooks.ts`).
+  if (/^use[A-Z0-9]/.test(name)) {
+    ctx.componentDeclRequests.clear()
+
+    return null
+  }
   for (const w of deferredPropsWarnings) ctx.warnings.push(w)
   for (const w of droppedStmtWarnings) ctx.warnings.push(w)
 

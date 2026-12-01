@@ -10,7 +10,8 @@ import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { moduleTag, withSynthStructSuffix } from './expr-utils'
 import { parseSync } from 'oxc-parser'
-import { parsePyreon } from './parse'
+import { parsePyreon, prepareForInlining } from './parse'
+import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
 import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
 import {
   renameSwiftReservedNames,
@@ -151,7 +152,7 @@ function siblingResolution(
  * which must not mistake a sibling's store for an unknown import, then recorded on the module for the emitters.
  */
 function parseWithSiblings(source: string, filename: string | undefined, resolution: ImportResolution): CompilerModule {
-  const imported = importedDeclarations(source, filename, resolution)
+  const imported = importedDeclarationsAfterInlining(source, filename, resolution)
   const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution }))
   module.moduleItems.push(...imported.moduleItems)
   module.warnings.push(...imported.warnings)
@@ -160,7 +161,7 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
   module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
   module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
   module.crossFile = {
-    exported: [...moduleVisibleNames(source, filename, resolution)],
+    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => md.name)))],
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,
@@ -170,19 +171,67 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
 }
 
 /**
+ * Whether `source` imports a `use*` binding from an APP module (relative or an alias the index resolves): the only
+ * import whose inlining can bring further imports into the file. A framework hook (`useNavigate` from
+ * `@pyreon/router`) never does, so most files skip the extra inlining pass.
+ */
+function importsAppHook(source: string, filename: string, index: ModuleIndex): boolean {
+  for (const m of source.matchAll(IMPORT_STATEMENT)) {
+    if (!/\buse[A-Z0-9]/.test(m[1]!) || !index.isAppImport(filename, m[2]!)) continue
+    // The hook's module must itself import a VALUE from an app module for its inlining to bring one along.
+    const home = index.resolve(filename, m[2]!)
+    if (home === undefined) continue
+    for (const h of home.source.matchAll(IMPORT_STATEMENT)) if (!/^type\b/.test(h[1]!) && index.isAppImport(home.path, h[2]!)) return true
+  }
+
+  return false
+}
+
+const IMPORT_STATEMENT = /\bimport\s+([^;]*?)\s+from\s+['"]([^'"]+)['"]/g
+
+/**
+ * What `source`'s imports bind, read from the source as hook inlining leaves it: a hook from another module brings
+ * that module's imports along (`const n = signal(LIMIT)` with `LIMIT` from `config.tsx`), and those must be typed here
+ * too. The inlining runs in record mode over THIS source (an unsaved buffer included), with its own imported items.
+ */
+function importedDeclarationsAfterInlining(source: string, filename: string | undefined, resolution: ImportResolution) {
+  const first = importedDeclarations(source, filename, resolution)
+  // Only an inlined hook IMPORTED from another module brings imports along; without one there is nothing to add.
+  if (filename === undefined || !importsAppHook(source, filename, resolution.index)) return first
+  // The file as written on disk is the build's case: its record-mode inlining is the one the index already keeps for the
+  // import graph and type ownership. An unsaved buffer (the LSP) is inlined here, as it is.
+  const onDisk = resolution.index.source(isAbsolute(filename) ? filename : resolve(filename), resolution.view) === source
+  const code = onDisk
+    ? inlinedSibling(isAbsolute(filename) ? filename : resolve(filename), resolution.index, { resolution, prepare: prepareForInlining }).code
+    : withImportedItems(first.moduleItems, () =>
+        inlineCustomHooks(prepareForInlining(source, filename), filename, { resolution, prepare: prepareForInlining, recordOutsideType: () => {} }),
+      )?.code
+
+  return code === undefined || code === source ? first : importedDeclarations(code, filename, resolution)
+}
+
+/**
  * The exported values of `source` that must be module-visible natively: those another file of THIS build imports
  * (`ModuleIndex.importedNames`). Every other export stays file-private exactly as before, so two files exporting a
  * common name (`styles`, `config`, `TITLE`) that no one imports never clash in the one Swift module / Kotlin package;
  * a lone `transform` (no input set) makes nothing visible.
  */
-function moduleVisibleNames(source: string, filename: string | undefined, resolution: ImportResolution): Set<string> {
-  if (filename === undefined || !/\bexport\b/.test(source)) return new Set()
-  const imported = resolution.index.importedNames(isAbsolute(filename) ? filename : resolve(filename), resolution.view)
+function moduleVisibleNames(source: string, filename: string | undefined, resolution: ImportResolution, moduleDecls: ReadonlySet<string>): Set<string> {
+  // Visibility is a property of module BINDINGS (`let` / `val`); a file that exports none (only components, helpers,
+  // types) needs no import graph.
+  if (filename === undefined || moduleDecls.size === 0 || !/\bexport\b/.test(source)) return new Set()
+  const { index } = resolution
+  const inlined = (file: string): string | undefined => {
+    const text = index.source(file, resolution.view)
+
+    return text === undefined || !importsAppHook(text, file, index) ? undefined : inlinedSibling(file, index, { resolution, prepare: prepareForInlining }).code
+  }
+  const imported = index.importedNames(isAbsolute(filename) ? filename : resolve(filename), resolution.view, inlined)
   if (imported.size === 0) return new Set()
   const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
   if (parsed.errors.length > 0) return new Set()
 
-  return new Set([...exportedValueNames(parsed.program)].filter((name) => imported.has(name)))
+  return new Set([...exportedValueNames(parsed.program)].filter((name) => moduleDecls.has(name) && imported.has(name)))
 }
 
 /** The transform options read once (class / prototype getters included) and frozen. */

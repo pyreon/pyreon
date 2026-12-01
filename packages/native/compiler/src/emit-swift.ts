@@ -668,6 +668,33 @@ function moduleFunctionNamesSwift(): Set<string> {
   return new Set([..._helperFnNames, ..._moduleViewHelpersSwift.keys(), ..._moduleClosureNames])
 }
 
+/**
+ * The module-level functions (helpers, view helpers, closure consts) a component can CALL: every one but those a
+ * binding of the component itself shadows (a signal, computed, const, prop or local function of the same name). A
+ * local callable re-adds itself while the component's declarations are read.
+ */
+function moduleFunctionsInScope(all: ReadonlySet<string>, shadowed: ReadonlySet<string>): Set<string> {
+  return new Set([...all].filter((n) => !shadowed.has(n)))
+}
+
+/** The module functions in scope for the component being emitted (`moduleFunctionsInScope`). */
+let _scopeModuleFunctions: ReadonlySet<string> = new Set()
+
+/**
+ * Whether `name` is CALLED where it is read: a function in scope, unless a nested binding (a handler's local, a
+ * callback parameter, a loop variable) that is not itself a function shadows the module-level one there.
+ */
+function isFunctionInScope(name: string): boolean {
+  if (!_functionNames.has(name)) return false
+  if (!_scopeModuleFunctions.has(name)) return true
+  for (const locals of [_activeInferCtx.locals, _exprInferCtx.locals]) {
+    const t = locals.get(name)
+    if (t !== undefined && t.kind !== 'function') return false
+  }
+
+  return true
+}
+
 /** File-scope helper name → return type, assigned onto each component's infer
  * ctx so a computed over a helper call infers its return type (not `Any`). */
 let _helperReturns: Map<string, TypeIR> = new Map()
@@ -1281,6 +1308,7 @@ export function emitSwift(
   // fell through to the signal-read branch and emitted the bare reference
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesSwift()
+  _scopeModuleFunctions = new Set()
   _viewHelpersSwift = new Map(_moduleViewHelpersSwift)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -1960,7 +1988,8 @@ function emitSwiftComponent(c: ComponentIR): string {
   // them only for `count()` (signal read). Seed with the file-scope helper
   // names so a `dbl(21)` call in this component resolves as a free function.
   // File-scope view helpers are CALLED (`row()`), never read like a signal.
-  _functionNames = moduleFunctionNamesSwift()
+  _functionNames = moduleFunctionsInScope(moduleFunctionNamesSwift(), shadowingNames(c.decls, c.props))
+  _scopeModuleFunctions = new Set(_functionNames)
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _valueArgFnNames = componentNamesTakingAValue(c, _valueArgHelperNames)
   _serviceBindings = bindServices(c.decls)
@@ -2513,6 +2542,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   _signalEnumTypes = new Map()
   _signalNames = new Set()
   _functionNames = moduleFunctionNamesSwift()
+  _scopeModuleFunctions = new Set()
   _usesRouter = false
   _routerRoutes = new Map()
   _routerTabs = new Map()
@@ -5594,7 +5624,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // type-mapper doesn't yet handle) keep the pre-G2 bare-emit so
       // the snapshot doesn't expose lurking gaps prematurely.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (_functionNames.has(e.callee.name)) {
+        if (isFunctionInScope(e.callee.name)) {
           return `${swiftIdent(e.callee.name)}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`); natively
@@ -7407,7 +7437,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       },
       hostState: swiftHostState,
       component: () => swiftComponentInfo,
-      isFunctionName: (name) => _functionNames.has(name),
+      isFunctionName: (name) => isFunctionInScope(name),
       child: emitSwiftChild,
       generic: emitSwiftGeneric,
       // Against the component's own synthesis context, like the Kotlin twin: an inline object type argument
@@ -8257,7 +8287,7 @@ function emitSwiftCallbackArg(handler: ExprIR, indent: number): string {
  */
 function swiftValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | undefined>(attr: A): A {
   return withValueArgument(attr, {
-    takesValue: (n) => _valueArgFnNames.has(n) && _functionNames.has(n),
+    takesValue: (n) => _valueArgFnNames.has(n) && isFunctionInScope(n),
     isSignal: (n) => _signalNames.has(n),
     propsParam: _activePropsParamName,
   })
@@ -8419,7 +8449,7 @@ function swiftProjectedSignal(value: ExprIR, handler: ExprIR | undefined): strin
  * parameter binding name).
  */
 function resolveFunctionHandler(handler: ExprIR): string | undefined {
-  if (handler.kind === 'identifier' && _functionNames.has(handler.name)) {
+  if (handler.kind === 'identifier' && isFunctionInScope(handler.name)) {
     return handler.name
   }
   if (
@@ -8427,7 +8457,7 @@ function resolveFunctionHandler(handler: ExprIR): string | undefined {
     _activePropsParamName !== undefined &&
     handler.object.kind === 'identifier' &&
     handler.object.name === _activePropsParamName &&
-    _functionNames.has(handler.property)
+    isFunctionInScope(handler.property)
   ) {
     return handler.property
   }

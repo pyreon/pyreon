@@ -17,8 +17,8 @@
 // tree. Exit 0 on clean-or-warnings, 2 on any transform/type error.
 
 import { duplicateBindingWarnings } from './duplicate-bindings'
-import { readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   createModuleIndex,
   transform,
@@ -259,6 +259,24 @@ function appRuntimeSwift(source: string): string[] | undefined {
 }
 
 /**
+ * The app's compiled source tree for a `--source` path: the `src/` of the nearest package (the scaffold's layout, what
+ * `build` / `dev` compile) when it contains that path; otherwise the path itself when it is a directory, else the
+ * directory of the file.
+ */
+export function appSourceRoot(source: string): string {
+  const abs = resolve(source)
+  const isDir = statSync(abs).isDirectory()
+  const appDir = nearestPackageDir(abs)
+  if (appDir !== null) {
+    const src = join(appDir, 'src')
+    const rel = relative(src, abs)
+    if (existsSync(src) && statSync(src).isDirectory() && !rel.startsWith('..') && !isAbsolute(rel)) return src
+  }
+
+  return isDir ? abs : dirname(abs)
+}
+
+/**
  * `--typecheck` over a whole source tree: every file's Swift and the app's runtime sources in ONE compile, as the
  * iOS build compiles them (#4944: a co-located capability such as `PyreonFetch` was not found; #4949: a type declared
  * by a sibling file's output was not found). Each error is reported on the file it is in.
@@ -302,7 +320,14 @@ export function check(options: CheckOptions): CheckResult {
   // The files compiled together, as `build` compiles them. A file-by-file Swift typecheck (no runtime installed)
   // checks each file alone, so each declares the types it imports, as before (#4949).
   const perFile = options.typecheck === true && runtime === undefined
-  const compiledModules = perFile ? undefined : inputs.filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
+  // What the index knows is the APP's compiled source tree, as `build` compiles it — `--source` narrows what is
+  // REPORTED, never what the index knows (a single file or a subdirectory would otherwise see its siblings as files
+  // the build does not compile, and lose their typing).
+  const appFiles = perFile ? inputs : findTsxFiles(appSourceRoot(options.source)).filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
+  const compiledModules = perFile ? undefined : appFiles
+  const reported = new Set(inputs.map((f) => resolve(f)))
+  // The module typecheck compiles the whole app module, so every app file is emitted for it; only `inputs` report.
+  const emittedFiles = runtime === undefined ? inputs : [...new Set([...inputs, ...appFiles])]
   // ONE module index per target for the whole tree (what each file's imports bind in its siblings), and every emit
   // kept for the cross-file collision checks below.
   const base = options.compiler ?? { transform }
@@ -321,7 +346,7 @@ export function check(options: CheckOptions): CheckResult {
     },
   }
   const emitted: { file: string; swift: string }[] = []
-  for (const file of inputs) {
+  for (const file of emittedFiles) {
     const code = readFileSync(file, 'utf8')
     const result = checkSource(code, file, {
       targets,
@@ -329,21 +354,24 @@ export function check(options: CheckOptions): CheckResult {
       compiler,
       ...(perFile ? { typecheck: true } : {}),
     })
+    if (result.swift !== undefined) emitted.push({ file, swift: result.swift })
+    if (!reported.has(resolve(file))) continue
     if (result.webEntry) {
       skippedWebEntries.push(file)
       continue
     }
     filesChecked++
     findings.push(...result.findings)
-    if (result.swift !== undefined) emitted.push({ file, swift: result.swift })
   }
   // A module-visible name or a type two files declare is only visible across them.
   for (const [target, list] of outputs) {
     for (const { file, warning } of [...duplicateBindingWarnings(target, list), ...duplicateTypeWarnings(target, list)]) {
-      findings.push({ file, target, kind: 'warning', message: warning })
+      if (reported.has(resolve(file))) findings.push({ file, target, kind: 'warning', message: warning })
     }
   }
-  if (runtime !== undefined && emitted.length > 0) findings.push(...typecheckAppModule(emitted, runtime, options.source))
+  if (runtime !== undefined && emitted.length > 0) {
+    findings.push(...typecheckAppModule(emitted, runtime, options.source).filter((f) => reported.has(resolve(f.file)) || f.file === resolve(options.source)))
+  }
 
   const errorCount = findings.filter(
     (f) => f.kind === 'error' || f.kind === 'typecheck-error',

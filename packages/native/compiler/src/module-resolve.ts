@@ -132,16 +132,65 @@ function cacheOf(readModule: ReadModule): AliasCache {
 /** The aliases of the nearest `tsconfig.json` / `jsconfig.json` above `fromFile`; `undefined` without one. */
 function aliasesFor(fromFile: string, readModule: ReadModule): Aliases | undefined {
   const cache = cacheOf(readModule)
-  const config = nearestConfig(dirname(resolve(fromFile)), readModule, cache)
+  const file = resolve(fromFile)
+  const config = nearestConfig(dirname(file), readModule, cache)
   if (config === undefined) return undefined
   let aliases = cache.aliases.get(config)
   if (aliases === undefined) {
-    const folded = readAliases(config, readModule, 0)
-    aliases = folded === undefined || (folded.baseUrl === undefined && folded.patterns.length === 0) ? null : { ...folded, root: dirname(config) }
+    aliases = foldedAliases(config, readModule) ?? null
     cache.aliases.set(config, aliases)
   }
+  if (aliases !== null) return aliases
 
-  return aliases ?? undefined
+  return referencedAliases(config, file, readModule, cache)
+}
+
+/** A config's aliases, `paths` targets resolved the way TypeScript does; `null` when it declares none. */
+function foldedAliases(config: string, readModule: ReadModule): Aliases | null {
+  const folded = readAliases(config, readModule, 0)
+  if (folded === undefined || (folded.baseUrl === undefined && folded.paths === undefined)) return null
+  // TypeScript resolves `paths` against the EFFECTIVE `baseUrl` (own or inherited, from the config that declares it);
+  // only without one against the directory of the config that declares `paths`.
+  const base = folded.baseUrl ?? folded.paths?.dir ?? dirname(config)
+  const patterns = (folded.paths?.entries ?? []).map(([pattern, targets]) => ({ pattern, targets: targets.map((t) => resolve(base, t)) }))
+
+  return { baseUrl: folded.baseUrl, patterns, root: dirname(config) }
+}
+
+/**
+ * A solution-style config (Vite's default: `tsconfig.json` with `"files": []` and `references` to `tsconfig.app.json` /
+ * `tsconfig.node.json`) declares no aliases itself: the aliases are those of the referenced config whose `include`
+ * covers the file (a reference without `include` covers everything), the first such in reference order.
+ */
+function referencedAliases(config: string, file: string, readModule: ReadModule, cache: AliasCache): Aliases | undefined {
+  const raw = readModule(config)
+  const json = raw === undefined ? undefined : parseJsonc(raw)
+  const refs = Array.isArray(json?.references) ? (json.references as unknown[]) : []
+  for (const ref of refs) {
+    const path = (ref as { path?: unknown } | null)?.path
+    if (typeof path !== 'string') continue
+    const target = [resolve(dirname(config), path), join(resolve(dirname(config), path), 'tsconfig.json')].find((p) => p.endsWith('.json') && readModule(p) !== undefined)
+    if (target === undefined || !includes(target, file, readModule)) continue
+    let aliases = cache.aliases.get(target)
+    if (aliases === undefined) cache.aliases.set(target, (aliases = foldedAliases(target, readModule)))
+    if (aliases !== null) return aliases
+  }
+
+  return undefined
+}
+
+/** Whether `config`'s `include` (directories or files, globs read up to their first wildcard) covers `file`. */
+function includes(config: string, file: string, readModule: ReadModule): boolean {
+  const json = parseJsonc(readModule(config) ?? '')
+  const include = Array.isArray(json?.include) ? (json.include as unknown[]).filter((i): i is string => typeof i === 'string') : undefined
+  if (include === undefined) return true
+
+  return include.some((pattern) => {
+    const prefix = resolve(dirname(config), pattern.split(/[*?{]/)[0]!.replace(/\/$/, '') || '.')
+    const rel = relative(prefix, file)
+
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  })
 }
 
 function nearestConfig(dir: string, readModule: ReadModule, cache: AliasCache): string | undefined {
@@ -163,7 +212,14 @@ function nearestConfig(dir: string, readModule: ReadModule, cache: AliasCache): 
 }
 
 /** A config's `baseUrl` and `paths`, its own over its `extends` chain's (each relative to the config declaring it). */
-function readAliases(configPath: string, readModule: ReadModule, depth: number): Omit<Aliases, 'root'> | undefined {
+/** What one config chain declares: `baseUrl` (resolved) and the raw `paths` with the directory of the config declaring them. */
+interface RawAliases {
+  readonly baseUrl: string | undefined
+  readonly paths: { readonly entries: readonly [string, readonly string[]][]; readonly dir: string } | undefined
+}
+
+/** A config's `baseUrl` and `paths`, its own over its `extends` chain's (later `extends` entries win). */
+function readAliases(configPath: string, readModule: ReadModule, depth: number): RawAliases | undefined {
   const raw = readModule(configPath)
   const json = raw === undefined ? undefined : parseJsonc(raw)
   if (json === undefined || depth > MAX_EXTENDS_DEPTH) return undefined
@@ -173,19 +229,16 @@ function readAliases(configPath: string, readModule: ReadModule, depth: number):
     .map((e) => extendedConfig(dir, e, readModule))
     .filter((p): p is string => p !== undefined)
     .map((p) => readAliases(p, readModule, depth + 1))
-  // Later `extends` entries override earlier ones, and the config itself overrides them all.
-  let inherited: Omit<Aliases, 'root'> = { baseUrl: undefined, patterns: [] }
-  for (const parent of parents) if (parent !== undefined) inherited = { baseUrl: parent.baseUrl ?? inherited.baseUrl, patterns: parent.patterns.length > 0 ? parent.patterns : inherited.patterns }
+  let inherited: RawAliases = { baseUrl: undefined, paths: undefined }
+  for (const parent of parents) if (parent !== undefined) inherited = { baseUrl: parent.baseUrl ?? inherited.baseUrl, paths: parent.paths ?? inherited.paths }
   const options = (json.compilerOptions ?? {}) as { baseUrl?: unknown; paths?: unknown }
   const baseUrl = typeof options.baseUrl === 'string' ? resolve(dir, options.baseUrl) : inherited.baseUrl
-  if (options.paths === null || typeof options.paths !== 'object') return { baseUrl, patterns: inherited.patterns }
-  // `paths` targets are relative to `baseUrl` when one is set, else to the config that declares them.
-  const root = typeof options.baseUrl === 'string' ? baseUrl! : dir
-  const patterns = Object.entries(options.paths as Record<string, unknown>)
-    .filter((e): e is [string, string[]] => Array.isArray(e[1]))
-    .map(([pattern, targets]) => ({ pattern, targets: targets.filter((t) => typeof t === 'string').map((t) => resolve(root, t)) }))
+  if (options.paths === null || typeof options.paths !== 'object') return { baseUrl, paths: inherited.paths }
+  const entries = Object.entries(options.paths as Record<string, unknown>)
+    .filter((e): e is [string, unknown[]] => Array.isArray(e[1]))
+    .map(([pattern, targets]) => [pattern, targets.filter((t): t is string => typeof t === 'string')] as [string, string[]])
 
-  return { baseUrl, patterns }
+  return { baseUrl, paths: { entries, dir } }
 }
 
 /** The file an `extends` entry names: relative / absolute, or a package's config under a `node_modules` above `dir`. */
@@ -207,10 +260,10 @@ function aliasCandidates(spec: string, aliases: Aliases): string[] {
     const prefix = p.pattern.indexOf('*') === -1 ? Number.POSITIVE_INFINITY : p.pattern.indexOf('*')
     if (best === undefined || prefix > best.prefix) best = { pattern: p, star, prefix }
   }
-  const out = best === undefined ? [] : best.pattern.targets.map((t) => t.replace('*', best!.star))
-  if (aliases.baseUrl !== undefined) out.push(resolve(aliases.baseUrl, spec))
+  // A matching `paths` pattern decides alone: TypeScript does not fall back to `baseUrl` when its targets find nothing.
+  if (best !== undefined) return best.pattern.targets.map((t) => t.replace('*', best!.star))
 
-  return out
+  return aliases.baseUrl === undefined ? [] : [resolve(aliases.baseUrl, spec)]
 }
 
 /** What `*` captures when `spec` matches `pattern` (`''` for an exact pattern); `undefined` when it does not match. */

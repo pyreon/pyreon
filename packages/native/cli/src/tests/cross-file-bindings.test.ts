@@ -136,4 +136,27 @@ export function Other() {
     ], read)
     expect(own!.warning).toContain('Each of these files declares its own type of that name')
   })
+
+  // Review of #4994: `check` used the files it REPORTS on as the build's input set, so `--source=App.tsx` or a
+  // subdirectory saw its siblings as files the build does not compile (false "fails to build" warnings, imported
+  // components' `on*` typing lost). The index knows the app's source tree; `--source` narrows only what is reported.
+  it('check of one file or a subdirectory knows the whole app tree: no false warnings', () => {
+    const app = join(root, `p${seq++}`)
+    mkdirSync(join(app, 'src', 'components'), { recursive: true })
+    writeFileSync(join(app, 'package.json'), '{ "name": "app", "private": true }')
+    writeFileSync(
+      join(app, 'src', 'components', 'Panel.tsx'),
+      `import { Button } from '@pyreon/primitives'\nexport function Panel(props: { label: string; onDone: () => void }) {\n  return <Button onPress={() => props.onDone()}>{props.label}</Button>\n}\n`,
+    )
+    writeFileSync(
+      join(app, 'src', 'App.tsx'),
+      `import { signal } from '@pyreon/reactivity'\nimport { Stack, Text } from '@pyreon/primitives'\nimport { Panel } from './components/Panel'\nexport function App() {\n  const n = signal('a')\n  return <Stack><Text>{n()}</Text><Panel label="x" onDone={() => n.set('b')} /></Stack>\n}\n`,
+    )
+    const whole = check({ source: join(app, 'src'), targets: ['swift', 'kotlin'] })
+    for (const source of [join(app, 'src', 'App.tsx'), join(app, 'src', 'components')]) {
+      const narrowed = check({ source, targets: ['swift', 'kotlin'] })
+      expect(narrowed.findings, source).toEqual(whole.findings.filter((f) => narrowed.findings.some((g) => g.file === f.file) || f.file.startsWith(source)))
+      expect(narrowed.findings.filter((f) => f.message.includes('does not compile')), source).toEqual([])
+    }
+  })
 })
