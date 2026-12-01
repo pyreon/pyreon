@@ -20,22 +20,24 @@ This page is a quick-start + feature overview. SSG has its own dedicated referen
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/zero
+npm install @pyreon/zero vite
 ```
 
 ```bash [bun]
-bun add @pyreon/zero
+bun add @pyreon/zero vite
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/zero
+pnpm add @pyreon/zero vite
 ```
 
 ```bash [yarn]
-yarn add @pyreon/zero
+yarn add @pyreon/zero vite
 ```
 
 :::
+
+`vite` is a peer dependency: Zero builds with your app's Vite, so there is exactly one copy. A second Vite (for example under `node_modules/@pyreon/zero/node_modules/vite`) is what made older versions fail with `Cannot redefine property: filter`.
 
 ## Quick Start
 

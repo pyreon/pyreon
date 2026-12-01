@@ -341,9 +341,66 @@ export async function collectUserPluginObjects(plugins: PluginOption | undefined
  * `undefined` — every `zero build` in ssr/isr/ssg mode crashed (#4892).
  * Intersecting with the user's own plugin objects drops the internals by
  * identity, and also drops a user plugin Vite filtered out (`apply: 'serve'`).
+ * Each picked plugin goes through `withFreshHookObjects` (#4926).
  */
 export function pickUserPlugins(resolvedPlugins: readonly Plugin[], userPluginObjects: ReadonlySet<object>): Plugin[] {
-  return resolvedPlugins.filter((p) => userPluginObjects.has(p))
+  return resolvedPlugins.filter((p) => userPluginObjects.has(p)).map(withFreshHookObjects)
+}
+
+/** An object-form plugin hook (`{ handler, filter?, order? }`). */
+interface HookObject {
+  handler: unknown
+  filter?: unknown
+  order?: unknown
+}
+
+function isHookObject(value: unknown): value is HookObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && 'handler' in value
+}
+
+/**
+ * A forwarded plugin whose object-form hooks (`transform: { filter, handler }`)
+ * are NEW objects, so the inner `build()` never touches the hook objects the
+ * outer build already wrapped.
+ *
+ * When Vite builds, it wraps each object-form hook and redefines the ORIGINAL
+ * hook object's `filter` and `order` as accessors, remembering the object in
+ * a module-level `WeakMap` (`wrapHookObject` in vite's `node.js` chunk). A
+ * key the hook did not declare becomes a NON-CONFIGURABLE accessor. The map
+ * stops the same Vite module from redefining it, but a SECOND Vite copy has
+ * its own map: when the app's Vite ran the client build and the copy
+ * `@pyreon/zero` resolves ran this sub-build, the second wrap threw
+ * `TypeError: Cannot redefine property: filter` (or `order`) and `zero build`
+ * failed in the SSR step (#4926).
+ *
+ * Copying the hook, with `filter` / `order` READ through any accessors, gives
+ * the inner build a plain object carrying the values the user declared,
+ * whichever Vite copy runs it. A plugin with no object-form hook is forwarded
+ * as is, identity kept.
+ */
+export function withFreshHookObjects(plugin: Plugin): Plugin {
+  const hooks = Object.entries(plugin).filter((entry): entry is [string, HookObject] =>
+    isHookObject(entry[1]),
+  )
+  if (hooks.length === 0) return plugin
+
+  const copy: Plugin = Object.create(
+    Object.getPrototypeOf(plugin) as object | null,
+    Object.getOwnPropertyDescriptors(plugin),
+  )
+  for (const [key, hook] of hooks) {
+    const fresh: HookObject = { ...hook, handler: hook.handler }
+    if (hook.filter !== undefined) fresh.filter = hook.filter
+    if (hook.order !== undefined) fresh.order = hook.order
+    Object.defineProperty(copy, key, {
+      value: fresh,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+
+  return copy
 }
 
 const EDGE_BUILTIN_PREFIX = '\0pyreon-edge-builtin:'
