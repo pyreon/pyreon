@@ -77,10 +77,14 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   'native/compiler/src/emit-swift.ts': [
     ['const before = JSON.stringify(cur)', STRUCTURAL],
     ['if (JSON.stringify(cur) === before)', STRUCTURAL],
+    ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Swift property", DIAGNOSTIC],
+    ['the key ${JSON.stringify(f.name)} is no Swift property name', DIAGNOSTIC],
   ],
   'native/compiler/src/emit-kotlin.ts': [
     ['.test(JSON.stringify(stmts))', STRUCTURAL],
     ['const hasReturn = JSON.stringify(e.stmts)', STRUCTURAL],
+    ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Kotlin property", DIAGNOSTIC],
+    ['the key ${JSON.stringify(f.name)} is a name Kotlin reserves', DIAGNOSTIC],
   ],
   'native/compiler/src/infer-type.ts': [
     ['JSON.stringify(elemType) !== JSON.stringify(t)', STRUCTURAL],
