@@ -109,5 +109,5 @@ fileValidator({ rules: { maxFiles: 1 } })([new File([], 'a'), new File([], 'b')]
     { label: 'Server and SSR', note: 'Creating an uploader, a picker or a drop zone on the server touches no browser API and starts no timer. Files only exist in the browser; `xhrTransport` fails with a clear error if it is ever called where there is no XMLHttpRequest.' },
     { label: 'Folders and DataTransfer', note: '`uploader.add(dataTransfer)` takes the top-level files. To read dropped folders use `collectDropped` (what `useFileDrop` does) from the drop handler: the items are only valid while the event runs.' },
   ],
-  since: '0.53.0',
+  since: '0.54.0',
 })

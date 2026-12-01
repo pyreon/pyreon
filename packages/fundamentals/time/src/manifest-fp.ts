@@ -14,7 +14,7 @@ function fpImport(example: string): string {
 }
 
 function fp(name: string, signature: string, summary: string, example: string, seeAlso?: string[]): ApiEntry {
-  return { name: FP_ONLY.includes(name) ? name : `fp.${name}`, kind: 'function', signature, summary, example: fpImport(example) + example, ...(seeAlso ? { seeAlso } : {}), stability: 'experimental', since: '0.53.0' }
+  return { name: FP_ONLY.includes(name) ? name : `fp.${name}`, kind: 'function', signature, summary, example: fpImport(example) + example, ...(seeAlso ? { seeAlso } : {}), stability: 'experimental', since: '0.54.0' }
 }
 
 const ADJ = '<T extends PlainDate | PlainDateTime | PlainYearMonth>(value: T) => same shape as T'

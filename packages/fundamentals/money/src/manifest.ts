@@ -97,5 +97,5 @@ fromMinor(12345, 'ISK')                   // => { amount: '123.45', currency: 'I
     { label: 'Defaults', note: '`divide` of decimals and `ratio` need a scale: 20 digits for `decimal.divide`, 10 for `ratio`, both overridable. `divide(Money, n)` rounds to the currency\'s digits.' },
     { label: 'Formatting', note: 'This package formats nothing. `formatCurrency(m)` from `@pyreon/format` takes a Money directly and formats the amount string exactly, with the Money\'s own digits. Never `formatCurrency(Number(m.amount), ...)`: a large amount loses precision as a number.' },
   ],
-  since: '0.53.0',
+  since: '0.54.0',
 })

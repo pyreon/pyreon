@@ -6,5 +6,5 @@ export function entry(name: string, signature: string, summary: string, example:
 }
 
 export const typeEntry = (name: string, signature: string, summary: string, example: string): ApiEntry =>
-  ({ name, kind: 'type', signature, summary, example, stability: 'experimental', since: '0.53.0' })
+  ({ name, kind: 'type', signature, summary, example, stability: 'experimental', since: '0.54.0' })
 

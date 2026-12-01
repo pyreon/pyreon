@@ -1,5 +1,10 @@
-import { defineManifest } from '@pyreon/manifest'
-import { entry, typeEntry } from './manifest-parts'
+import { type ApiEntry, defineManifest } from '@pyreon/manifest'
+import { entry as partEntry, typeEntry } from './manifest-parts'
+
+// @pyreon/command first shipped in 0.54.0, but `entry` in manifest-parts.ts defaults `since` to 0.53.0, a release the
+// package was never in. That helper is being reworked in #4940, so the real default is applied here; fold it into the
+// helper once #4940 lands. An entry's own `since` wins.
+const entry = (...args: Parameters<typeof partEntry>): ApiEntry => ({ ...partEntry(...args), since: args[4]?.since ?? '0.54.0' })
 
 /** Every `// =>` line in an example is executed by `src/tests/examples.test.ts` and compared with the value after the arrow. */
 export default defineManifest({
@@ -118,5 +123,5 @@ routeCommands(routes, { navigate: () => {}, filter: (r) => r.path !== '/' }).map
     { label: 'Narrowing needs the same list', note: '`createRanker` reuses candidates only for the same array and the same options; the registry resets its rankers when a function title changes. If you keep a ranker over texts that change, call `reset()`.' },
     { label: 'Long input is cut', note: 'A query is cut at 128 characters and 8 words, a text is matched on its first 512 units. Both are far beyond a command title.' },
   ],
-  since: '0.53.0',
+  since: '0.54.0',
 })

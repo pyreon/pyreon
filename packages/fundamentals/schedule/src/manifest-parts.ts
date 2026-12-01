@@ -1,15 +1,18 @@
-import type { ApiEntry } from '@pyreon/manifest'
+import type { ApiEntry, SinceVersion } from '@pyreon/manifest'
 
-/** One manifest entry; every example line with `// =>` is executed by `tests/examples.test.ts`. */
+/**
+ * One manifest entry; every example line with `// =>` is executed by `tests/examples.test.ts`. `since` defaults to
+ * 0.54.0, the package's first release; an entry added later passes its own (`'next'` until it is released), which wins.
+ */
 export function entry(name: string, signature: string, summary: string, example: string, extra?: Partial<ApiEntry>): ApiEntry {
-  return { name, kind: 'function', signature, summary, example, ...extra, stability: 'experimental', since: '0.53.0' }
+  return { name, kind: 'function', signature, summary, example, since: '0.54.0', ...extra, stability: 'experimental' }
 }
 
-export const typeEntry = (name: string, signature: string, summary: string, example: string): ApiEntry =>
-  ({ name, kind: 'type', signature, summary, example, stability: 'experimental', since: '0.53.0' })
+export const typeEntry = (name: string, signature: string, summary: string, example: string, since: SinceVersion = '0.54.0'): ApiEntry =>
+  ({ name, kind: 'type', signature, summary, example, stability: 'experimental', since })
 
-const F = (name: string, signature: string, summary: string, example: string): ApiEntry =>
-  entry(`fp.${name}`, signature, summary, `import { ${name} } from '@pyreon/schedule/fp'\n${example}`)
+const F = (name: string, signature: string, summary: string, example: string, extra?: Partial<ApiEntry>): ApiEntry =>
+  entry(`fp.${name}`, signature, summary, `import { ${name} } from '@pyreon/schedule/fp'\n${example}`, extra)
 
 /** The `@pyreon/schedule/fp` entries. */
 export const fpEntries: ApiEntry[] = [
@@ -26,7 +29,7 @@ export const fpEntries: ApiEntry[] = [
   F('addBusinessTime', '(duration, calendar) => (start: PlainDateTime) => PlainDateTime', 'Value-last `addBusinessTime`.', `addBusinessTime({ hours: 1 }, { hours: { 3: [{ from: '09:00', to: '17:00' }] } })('2026-11-18T09:00')   // => '2026-11-18T10:00'`),
   F('isOpen', '(calendar) => (at: PlainDateTime) => boolean', 'Value-last `isOpen`.', `isOpen({ hours: { 3: [{ from: '09:00', to: '17:00' }] } })('2026-11-18T10:00')   // => true`),
   F('nextOpening', '(calendar) => (at: PlainDateTime) => PlainDateTime | null', 'Value-last `nextOpening`.', `nextOpening({ hours: { 4: [{ from: '09:00', to: '17:00' }] } })('2026-11-18T10:00')   // => '2026-11-19T09:00'`),
-  F('openingWindows', '(calendar) => (date: PlainDate) => Interval[]', 'Value-last `openingWindows`.', `openingWindows({ hours: { 3: [{ from: '09:00', to: '17:00' }] } })('2026-11-18')   // => [{ start: '2026-11-18T09:00', end: '2026-11-18T17:00' }]`),
+  F('openingWindows', '(calendar) => (date: PlainDate) => Interval[]', 'Value-last `openingWindows`.', `openingWindows({ hours: { 3: [{ from: '09:00', to: '17:00' }] } })('2026-11-18')   // => [{ start: '2026-11-18T09:00', end: '2026-11-18T17:00' }]`, { since: '0.55.0' }),
   F('nextClosing', '(calendar) => (at: PlainDateTime) => PlainDateTime | null', 'Value-last `nextClosing`.', `nextClosing({ hours: { 3: [{ from: '09:00', to: '17:00' }] } })('2026-11-18T10:00')   // => '2026-11-18T17:00'`),
   F('overlaps', '(b: Interval) => (a: Interval) => boolean', 'Value-last `overlaps`.', `overlaps({ start: '2026-11-18T09:30', end: '2026-11-18T11:00' })({ start: '2026-11-18T09:00', end: '2026-11-18T10:00' })   // => true`),
   F('intersection', '(b: Interval) => (a: Interval) => Interval | null', 'Value-last `intersection`.', `intersection({ start: '2026-11-18T09:30', end: '2026-11-18T11:00' })({ start: '2026-11-18T09:00', end: '2026-11-18T10:00' })   // => { start: '2026-11-18T09:30', end: '2026-11-18T10:00' }`),

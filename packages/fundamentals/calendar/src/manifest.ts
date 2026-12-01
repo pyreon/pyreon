@@ -147,5 +147,5 @@ export const Bar = () => <CalendarToolbar calendar={calendar} views={['month', '
     { label: 'Keys', note: 'An occurrence key is `"<id>:<original start>"`, the same in every window and, for an instant event, in every zone (it uses the number). Two events with the same id are both listed and the second gets a `~2` suffix; give events unique ids.' },
     { label: 'Hidden days', note: 'A day view on a hidden weekday has no dates; a month with hidden weekdays has fewer columns and keeps the leading and trailing days of the visible weeks.' },
   ],
-  since: '0.53.0',
+  since: '0.54.0',
 })

@@ -22,6 +22,8 @@
  *   - check-release-readiness (publishConfig.access / fixed-group coverage)
  *   - check-manifest-depth  (LOCKED package density regressed)
  *   - check-manifest-examples (a manifest api[].example no longer typechecks vs the shipped export)
+ *   - check-manifest-since  (a manifest `since` is not a release of its package, or a `'next'` sentinel
+ *                            outlived its changeset — the Version PR's rewrite missed it)
  *   - check-client-bundle-node-imports (node: import leaked into client entry)
  *   - check-ios-signing-policy (unsigned test step -> CI-only Keychain denial; xcodebuild without -derivedDataPath)
  *   - check-shared-source-deps (tri-target shared source unbuildable for web)
@@ -57,7 +59,7 @@
  *                            manifest edits leave the docs-site reference,
  *                            troubleshooting and examples pages stale)
  *
- * 67 gates, ~4-15s warm on an unloaded machine. The point is: catch ALL the
+ * 68 gates, ~4-15s warm on an unloaded machine. The point is: catch ALL the
  * cheap-to-detect failures locally with ONE command before pushing.
  *
  * That number is worth keeping honest, because it is what decides whether
@@ -208,6 +210,7 @@ const GATES: Gate[] = [
   { name: 'check-release-readiness', cmd: 'bun scripts/check-release-readiness.ts' },
   { name: 'check-manifest-depth', cmd: 'bun scripts/check-manifest-depth.ts' },
   { name: 'check-manifest-examples', cmd: 'bun scripts/check-manifest-examples.ts' },
+  { name: 'check-manifest-since', cmd: 'bun scripts/check-manifest-since.ts' },
   {
     name: 'check-client-bundle-node-imports',
     cmd: 'bun scripts/check-client-bundle-node-imports.ts',
