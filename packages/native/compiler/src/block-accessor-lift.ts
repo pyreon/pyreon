@@ -1,0 +1,172 @@
+// A reactive ACCESSOR written with a block body — `each={() => { const kept = …; return kept }}`, `when={() => { … }}`,
+// `<Text>{() => { …; return `${n} items` }}</Text>` — reached the emitters as an arrow whose `body` is the parser's
+// empty-literal sentinel (the statements live in `stmts`). Every accessor position unwraps a zero-parameter arrow to
+// its `body`, so the value became `""` on BOTH targets with no warning (#4950): `ForEach("", id: \.id)`,
+// `if !("").isEmpty` (a `<Show>` that never shows), a text that prints nothing.
+//
+// The class collapses at one rule: a block-bodied accessor IS a derived value, and PMTC already lowers a
+// multi-statement `computed(() => { … })` on both targets (a Swift getter with statements, a Kotlin
+// `derivedStateOf` with labelled returns). So a block accessor at the component's own JSX scope is lifted into a
+// synthetic component `computed` and replaced by a read of it. The same holds for an immediately invoked block
+// arrow (`{(() => { …; return x })()}`), whose Swift spelling broke a string interpolation and whose Kotlin body was
+// dropped.
+//
+// Lifted only where the move cannot change meaning:
+//   - at the component's JSX scope, never inside another arrow (a `<For>` row, a render prop): there the block may
+//     read the callback's parameters, which a component-level computed cannot see;
+//   - on a control-flow element (`For`, `Show`) or a canonical primitive, whose attributes are
+//     values — a user component's prop may be a CALLBACK the component calls, which a value would break;
+//   - when the block returns a value and no JSX (a view-returning block is a view builder, lowered by `planViewBlock`).
+// Everything else keeps the arrow, and the emitters' accessor unwrap names it (`blockAccessorWarning`) instead of
+// emitting the sentinel in silence.
+import { isCanonicalPrimitive } from './canonical-primitives'
+import type { ChildIR, DeclIR, ExprIR, StatementIR } from './types'
+
+type Arrow = Extract<ExprIR, { kind: 'arrow' }>
+
+/** Elements whose attributes are values (or a `by` key callback, which has a parameter and is never lifted). */
+const CONTROL_FLOW_TAGS = new Set(['For', 'Show'])
+
+function hostsValues(tag: string): boolean {
+  return CONTROL_FLOW_TAGS.has(tag) || isCanonicalPrimitive(tag)
+}
+
+/** Every `return` expression of a statement list, not descending into nested arrows (their returns are their own). */
+function returnExprs(stmts: readonly StatementIR[]): (ExprIR | undefined)[] {
+  const out: (ExprIR | undefined)[] = []
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const n of node) visit(n)
+      return
+    }
+    const rec = node as { kind?: unknown }
+    if (rec.kind === 'arrow') return
+    if (rec.kind === 'return') {
+      out.push((node as { expr?: ExprIR }).expr)
+      return
+    }
+    for (const v of Object.values(node)) visit(v)
+  }
+  visit(stmts)
+
+  return out
+}
+
+function containsJsx(e: ExprIR | undefined): boolean {
+  if (e === undefined) return false
+  let found = false
+  const visit = (node: unknown): void => {
+    if (found || node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const n of node) visit(n)
+      return
+    }
+    const kind = (node as { kind?: unknown }).kind
+    if (kind === 'jsx-element' || kind === 'jsx-fragment') {
+      found = true
+      return
+    }
+    if (kind === 'arrow') return
+    for (const v of Object.values(node)) visit(v)
+  }
+  visit(e)
+
+  return found
+}
+
+/**
+ * The block of a zero-parameter, block-bodied arrow that returns a VALUE: every path's `return` carries an
+ * expression and none is JSX. `undefined` for anything else (an expression-bodied arrow, a callback with
+ * parameters, an action block with no value, a view builder).
+ */
+export function valueBlockOf(e: ExprIR): StatementIR[] | undefined {
+  const x = e.kind === 'paren' ? e.inner : e
+  if (x.kind !== 'arrow' || x.params.length > 0 || x.async === true) return undefined
+  const stmts = (x as Arrow).stmts
+  if (stmts === undefined || stmts.length === 0) return undefined
+  const returns = returnExprs(stmts)
+  if (returns.length === 0 || returns.some((r) => r === undefined || containsJsx(r))) return undefined
+
+  return stmts
+}
+
+/** An immediately invoked value block: `(() => { …; return x })()`. */
+function invokedValueBlockOf(e: ExprIR): StatementIR[] | undefined {
+  if (e.kind !== 'call' || e.args.length > 0) return undefined
+
+  return valueBlockOf(e.callee)
+}
+
+/**
+ * The warning for a block-bodied accessor that reached an accessor position unlifted. Emitted by both emitters'
+ * accessor unwrap, so the text is shared and identical on both targets.
+ */
+export function blockAccessorWarning(): string {
+  return 'A block-bodied accessor (`() => { const x = …; return x }`) in this position has no native lowering — it would read as an empty value. Block accessors lower when written directly on a control-flow element (`<For each>`, `<Show when>`) or a primitive, or as a child, at the component\'s own JSX level; inside a callback (a `<For>` row, a render prop) or on a user component\'s prop, write an expression body (`() => list().filter(…)`) or move the statements into a component-level `computed(() => { … })` and pass it.'
+}
+
+/**
+ * Lift every liftable block accessor in a confirmed component's JSX into a synthetic `computed`, appended to
+ * `decls` (after every declaration it can read), named clear of every name the component already binds.
+ */
+export function liftBlockAccessors(decls: DeclIR[], returnExpr: ExprIR): ExprIR {
+  const taken = new Set(decls.map((d) => ('name' in d ? String(d.name) : '')))
+  let seq = 0
+  const lifted: DeclIR[] = []
+  const lift = (stmts: StatementIR[]): ExprIR => {
+    let name = `__pyAccessor${seq++}`
+    while (taken.has(name)) name = `__pyAccessor${seq++}`
+    taken.add(name)
+    lifted.push({ kind: 'computed', name, body: stmts })
+
+    return { kind: 'call', callee: { kind: 'identifier', name }, args: [] }
+  }
+  const liftValue = (e: ExprIR): ExprIR | undefined => {
+    const block = valueBlockOf(e) ?? invokedValueBlockOf(e)
+
+    return block === undefined ? undefined : lift(block)
+  }
+
+  // Walk the JSX tree at the component's scope. Arrows are not entered: their bodies are another scope.
+  const walk = (e: ExprIR): ExprIR => {
+    switch (e.kind) {
+      case 'jsx-element': {
+        const values = hostsValues(e.tag)
+        const attrs = e.attrs.map((a) => {
+          if (a.kind !== 'attr') return a
+          const replaced = values ? liftValue(a.value) : undefined
+          return replaced === undefined ? { ...a, value: walk(a.value) } : { ...a, value: replaced }
+        })
+        const children = e.children.map((c): ChildIR => {
+          if (c.kind !== 'expr') return c
+          const replaced = values ? liftValue(c.expr) : undefined
+          return replaced === undefined ? { ...c, expr: walk(c.expr) } : { ...c, expr: replaced }
+        })
+        return { ...e, attrs, children }
+      }
+      case 'jsx-fragment':
+        return {
+          ...e,
+          children: e.children.map((c): ChildIR => {
+            if (c.kind !== 'expr') return c
+            const replaced = liftValue(c.expr)
+            return replaced === undefined ? { ...c, expr: walk(c.expr) } : { ...c, expr: replaced }
+          }),
+        }
+      case 'paren':
+        return { ...e, inner: walk(e.inner) }
+      case 'ternary':
+        return { ...e, then: walk(e.then), otherwise: walk(e.otherwise) }
+      case 'logical':
+        return { ...e, right: walk(e.right) }
+      default:
+        return e
+    }
+  }
+
+  const out = walk(returnExpr)
+  decls.push(...lifted)
+
+  return out
+}

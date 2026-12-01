@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { blockAccessorWarning, valueBlockOf } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -10480,7 +10481,16 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
  * the native condition takes its body.
  */
 function unwrapAccessorArrow(e: ExprIR): ExprIR {
-  return e.kind === 'arrow' && e.params.length === 0 ? e.body : e
+  if (e.kind !== 'arrow' || e.params.length > 0) return e
+  // A block-bodied VALUE accessor carries its statements in `stmts` and an empty-literal `body` sentinel. The
+  // component-scope ones were lifted into a `computed` at parse (`block-accessor-lift.ts`); one that still reaches an
+  // accessor position is named here, never read as `""` in silence (#4950).
+  if (valueBlockOf(e) !== undefined) {
+    const w = blockAccessorWarning()
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+
+  return e.body
 }
 
 /** Mirror of emit-swift's `callBareAccessorFn` — see its doc comment. */
