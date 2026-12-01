@@ -1,74 +1,89 @@
-// `matchLocale` / `preferredLocales` on the web, and the tie that keeps the
+// `matchLocale` / `preferredLocales` on the web, and the ties that keep the
 // native ports (`native/swift/PyreonLocales.swift`,
 // `native/kotlin/.../PyreonLocales.kt`) choosing the same locale:
 //
-//   1. the Swift and Kotlin test files share one case table, byte for byte;
-//   2. every expected result in it is what the WEB `matchLocale` returns;
-//   3. the likely-script table is the same in all three sources.
-//
-// The native suites assert their own port reproduces the table, so a rule
-// changed on one platform fails one of the three suites.
+//   1. one case table (`locale-match-cases.ts`) runs here through the web
+//      `matchLocale`, and is rendered into both native suites, which run it
+//      against their ports;
+//   2. the native data tables are rendered from `locale-data.ts`;
+//   3. the rendered copies equal what `scripts/gen-locale-data.ts` produces now,
+//      so a hand edit or a forgotten regeneration fails here;
+//   4. the CLDR rows agree with the ICU that ships with Node, where ICU exposes them.
 
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { expectedSources, generatedBlocks } from './locale-data-codegen'
 import { _resetPreferredLocalesWarning } from '../internal'
+import { EQUIVALENT_LANGUAGES, LANGUAGE_ALIASES, LIKELY_REGIONS, LIKELY_SCRIPTS, REGION_PARENTS } from '../locale-data'
 import { matchLocale, normalizePreferredLocales, preferredLocales } from '../locale-match'
+import { LOCALE_MATCH_CASES, LOCALE_NORMALIZE_CASES } from './locale-match-cases'
 
 const ROOT = resolve(import.meta.dirname, '../..')
-const read = (rel: string) => readFileSync(resolve(ROOT, rel), 'utf8')
-const SWIFT_TESTS = read('native/tests/PyreonI18nTests.swift')
-const KOTLIN_TESTS = read('native/tests/PyreonI18nTest.kt')
-
-function block(source: string, tag: string): string {
-  const start = source.indexOf(`// <${tag}>`)
-  const end = source.indexOf(`// </${tag}>`)
-  if (start < 0 || end < start) throw new Error(`missing <${tag}> block`)
-
-  return source.slice(start, end)
-}
-
-const quoted = (line: string): string[] => [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]!)
-
-const rows = (source: string, tag: string): string[][] =>
-  block(source, tag)
-    .split('\n')
-    .filter((line) => !line.trim().startsWith('//'))
-    .map(quoted)
-    .filter((strings) => strings.length > 0)
-
 const list = (s: string): string[] => (s === '' ? [] : s.split(','))
 
-const matchCases = rows(SWIFT_TESTS, 'locale-match-cases')
-const normalizeCases = rows(SWIFT_TESTS, 'locale-normalize-cases')
-
 describe('matchLocale — the shared case table', () => {
-  it('the Swift and Kotlin suites share one table', () => {
-    expect(matchCases.length).toBeGreaterThan(30)
-    expect(rows(KOTLIN_TESTS, 'locale-match-cases')).toEqual(matchCases)
-    expect(rows(KOTLIN_TESTS, 'locale-normalize-cases')).toEqual(normalizeCases)
+  it('covers every rule (at least 80 cases)', () => {
+    expect(LOCALE_MATCH_CASES.length).toBeGreaterThanOrEqual(80)
   })
 
-  it.each(matchCases.map((row) => [row[0]!, row[1]!, row[2]!, row[3]!] as const))(
+  it.each(LOCALE_MATCH_CASES.map((row) => [...row]))(
     'requested [%s] in [%s] (default %s) → %s',
     (requested, supported, fallback, expected) => {
       expect(matchLocale(list(requested), list(supported), fallback)).toBe(expected)
     },
   )
 
-  it.each(normalizeCases.map((row) => [row[0]!, row[1]!] as const))('normalizes %s → %s', (raw, expected) => {
+  it.each(LOCALE_NORMALIZE_CASES.map((row) => [...row]))('normalizes %s → %s', (raw, expected) => {
     expect(normalizePreferredLocales(raw.split('|')).join(',')).toBe(expected)
   })
 
-  it('the likely-script table is identical on all three platforms', () => {
-    const table = (source: string) =>
-      rows(source, 'likely-scripts')
-        .filter((row) => row.length > 1)
-        .map((row) => row.join(' '))
-    const web = table(read('src/locale-match.ts').replace(/(\w+): /g, '"$1": ').replace(/'/g, '"'))
-    expect(web).toEqual(['zh Hans TW Hant HK Hant MO Hant', 'sr Cyrl ME Latn', 'uz Latn AF Arab', 'az Latn IR Arab', 'pa Guru PK Arab'])
-    expect(table(read('native/swift/PyreonLocales.swift'))).toEqual(web)
-    expect(table(read('native/kotlin/com/pyreon/runtime/PyreonLocales.kt'))).toEqual(web)
+  it('the Swift and Kotlin tables and cases are exactly what the generator renders from the TS source', () => {
+    const blocks = generatedBlocks()
+    expect(new Set(blocks.map((b) => b.file)).size).toBe(4)
+    for (const [file, expected] of expectedSources()) {
+      expect(readFileSync(resolve(ROOT, file), 'utf8'), `${file} drifted: run bun scripts/gen-locale-data.ts --write`).toBe(expected)
+    }
+  })
+
+  it('the drift check catches a hand edit to a native table', () => {
+    const swift = 'native/swift/PyreonLocales.swift'
+    const edited = (file: string) => {
+      const source = readFileSync(resolve(ROOT, file), 'utf8')
+      return file === swift ? source.replace('"pt": "BR"', '"pt": "PT"') : source
+    }
+    expect(edited(swift)).not.toBe(readFileSync(resolve(ROOT, swift), 'utf8'))
+    expect(expectedSources(edited).get(swift)).not.toBe(edited(swift))
+  })
+})
+
+describe('the CLDR data agrees with the ICU in Node', () => {
+  it('language aliases canonicalize as Intl does', () => {
+    for (const [alias, replacement] of Object.entries(LANGUAGE_ALIASES)) {
+      expect(Intl.getCanonicalLocales(alias)[0], alias).toBe(replacement)
+    }
+  })
+
+  it('likely scripts and regions maximize as Intl.Locale does', () => {
+    for (const [language, [script, byRegion]] of Object.entries(LIKELY_SCRIPTS)) {
+      expect(new Intl.Locale(language).maximize().script, language).toBe(script)
+      for (const [region, regional] of Object.entries(byRegion)) {
+        expect(new Intl.Locale(`${language}-${region}`).maximize().script, `${language}-${region}`).toBe(regional)
+      }
+    }
+    for (const [tag, region] of Object.entries(LIKELY_REGIONS)) {
+      expect(new Intl.Locale(tag).maximize().region, tag).toBe(region)
+    }
+  })
+
+  it('parent-locale rows stay within one language and name real regions', () => {
+    for (const [parent, children] of REGION_PARENTS) {
+      const regions = children.split(' ')
+      expect(new Set(regions).size, parent).toBe(regions.length)
+      for (const region of regions) expect(Intl.getCanonicalLocales(`${parent.split('-')[0]}-${region}`)).toHaveLength(1)
+    }
+    expect(EQUIVALENT_LANGUAGES.nb).toBe('no')
+    expect(EQUIVALENT_LANGUAGES.no).toBe('nb')
   })
 })
 
@@ -80,7 +95,8 @@ describe('matchLocale — the contract', () => {
     expect(matchLocale(['zh-CN'], supported, 'en')).toBe('zh-Hans')
     expect(matchLocale(['pt-BR'], supported, 'en')).toBe('pt-BR')
     expect(matchLocale(['pt-PT'], supported, 'en')).toBe('pt-PT')
-    expect(matchLocale(['pt-AO'], supported, 'en')).toBe('pt-BR')
+    // pt-AO inherits from pt-PT in CLDR (it was pt-BR, the first pt in the list, before #5001's review).
+    expect(matchLocale(['pt-AO'], supported, 'en')).toBe('pt-PT')
     expect(matchLocale(['sr-Latn-RS'], supported, 'en')).toBe('sr-Latn')
     expect(matchLocale(['sr-RS'], supported, 'en')).toBe('sr')
   })
@@ -107,7 +123,7 @@ describe('matchLocale — the contract', () => {
   })
 
   it('normalizes like Intl.getCanonicalLocales for the tags platforms report (extensions aside)', () => {
-    for (const tag of ['en-us', 'zh-hant-tw', 'sr-latn-rs', 'es-419', 'ca-es-valencia', 'de-ch-1996', 'iw-il', 'pt-br']) {
+    for (const tag of ['en-us', 'zh-hant-tw', 'sr-latn-rs', 'es-419', 'ca-es-valencia', 'de-ch-1996', 'iw-il', 'pt-br', 'tl-ph', 'sh-rs', 'mo', 'cmn', 'jw']) {
       expect(normalizePreferredLocales([tag])).toEqual(Intl.getCanonicalLocales(tag))
     }
   })

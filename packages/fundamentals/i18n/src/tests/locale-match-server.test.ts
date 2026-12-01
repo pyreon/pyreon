@@ -35,6 +35,21 @@ describe('preferredLocales — server', () => {
     }
   })
 
+  it('a browser Web Worker (no document, but importScripts and the user navigator) reads navigator.languages', () => {
+    // What a dedicated/shared/service worker global looks like to this module: `document` is absent (so isServer is
+    // true), `importScripts` is a function on every WorkerGlobalScope, and `navigator` is a WorkerNavigator.
+    vi.stubGlobal('navigator', { language: 'cs-CZ', languages: ['cs-CZ', 'zh-hant-tw'] })
+    vi.stubGlobal('importScripts', () => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(preferredLocales()).toEqual(['cs-CZ', 'zh-Hant-TW'])
+      expect(matchLocale(preferredLocales(), ['en', 'cs'], 'en')).toBe('cs')
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('warns again only after the reset hook', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     preferredLocales()

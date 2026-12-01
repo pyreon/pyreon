@@ -263,6 +263,7 @@
     "@capsizecss/unpack": "^4.0.1",
     "@pyreon/compiler": "workspace:^",
     "@pyreon/head": "workspace:^",
+    "@pyreon/i18n": "workspace:^",
     "@pyreon/router": "workspace:^",
     "@pyreon/runtime-server": "workspace:^",
     "@pyreon/server": "workspace:^",

@@ -102,9 +102,24 @@ const i18n = createI18n({
 ```
 
 - **Sources**: web `navigator.languages`; iOS `Locale.preferredLanguages` (a per-app language chosen in Settings comes first); Android `LocaleList.getDefault()` (a per-app locale, API 33 or AppCompat, comes first). Tags come back with conventional casing, `_` read as `-`, Unicode extensions such as Android 14's `-u-mu-celsius` dropped, repeats removed.
-- **Matching**: each preference in order, in its own script first: the exact tag, then its parents (`zh-Hant-TW` → `zh-Hant` → `zh`), then a sibling with the same language and script (same region first, then the first in your list: a `pt-BR` user gets `pt-PT` when that is all you have). The script compared is the likely one (`zh-TW` is Traditional, `sr` is Cyrillic, `sr-ME` is Latin). Only when no preference matches in its own script is another script of the same language used. Otherwise `defaultLocale`. The result is your `supported` entry exactly as written, typed as their union.
+- **Matching** follows the Unicode CLDR data behind ICU's `LocaleMatcher`. The user's order comes first: each preference, in order, takes its closest supported locale, and a later one is consulted only when an earlier one has nothing in its language. For one preference, closest is: the exact tag; the same language, script and region, written or likely (a bare `en` is `en-US`, `pt` is `pt-BR`); a CLDR parent locale (`es-MX` → `es-419`, `pt-AO` → `pt-PT`, `en-AU` → `en-001`); the region-less language (`es` for `es-MX`); a sibling under the same parent (`en-GB` for `en-AU`); the likely region (`en-US` for `en-CA`), then any other region; ties keep your list's order. Scripts are compared after adding the likely script (`zh-TW` is Traditional, `sr` is Cyrillic, `sr-ME` is Latin), and another script of the same language is used only when no preference matches in its own. CLDR language aliases apply on both sides (`iw`/`he`, `in`/`id`, `tl`/`fil`, `mo`/`ro`, `sh` → `sr-Latn`, `cmn` → `zh`), and `nb` and `no` match each other. Otherwise `defaultLocale`. The result is your `supported` entry exactly as written, typed as their union.
+
+  | User | You ship | Gets |
+  | --- | --- | --- |
+  | `es-MX` | `en`, `es-ES`, `es-419` | `es-419` |
+  | `es-419` | `es-ES`, `es-MX` | `es-MX` |
+  | `pt-AO` | `pt-BR`, `pt-PT` | `pt-PT` |
+  | `pt` | `pt-PT`, `pt-BR` | `pt-BR` |
+  | `en-AU` | `en-US`, `en-GB` | `en-GB` |
+  | `en-CA` | `en-GB`, `en-US` | `en-US` |
+  | `zh-HK` | `zh-Hans`, `zh-Hant` | `zh-Hant` |
+  | `zh-Hant-TW`, `en` | `en`, `zh-Hans` | `en` |
+  | `nb-NO` | `en`, `no` | `no` |
+  | `tl` | `en`, `fil` | `fil` |
+
 - **A snapshot, not a signal**: read it once at start and let the app own `i18n.locale` (a user's in-app choice must not be overwritten). A system language change relaunches the app on iOS and recreates the activity on Android, so the next start reads the new list.
-- **SSR**: on the server there is no device: it returns `[]` (and warns once in development), so a locale chosen from it renders the default and can differ from the hydrating client. For SSR, carry the locale in the URL with `@pyreon/zero`'s `i18nRouting`, which negotiates `Accept-Language` on the server.
+- **Web Workers** read the worker's own `navigator.languages`, the same list as the page.
+- **SSR**: on the server there is no user: it returns `[]` (and warns once in development), even though Node, Bun and Deno define a `navigator` (its list is the server's own locale), so a locale chosen from it renders the default and can differ from the hydrating client. For SSR, carry the locale in the URL with `@pyreon/zero`'s `i18nRouting`, which negotiates `Accept-Language` on the server with this same `matchLocale`.
 
 ## Namespaces + lazy loading
 
@@ -281,7 +296,7 @@ Over a messages object typed as `TranslationDictionary` (index signature) the he
 
 - **Plurals** resolve the full CLDR cardinal category set (`zero` / `one` / `two` / `few` / `many` / `other`) for the ACTIVE locale, in the web's order: `key_zero` (count 0 only), `key_<category>`, then the bare `key` and `key_other` — the bare key is the singular form, so it comes first for `one` and last for every other category. Fractional counts follow CLDR (`cs` `1.5` → `many`). Neither platform offers a public "category for a number" API usable from an app message table, so both runtimes carry the CLDR 48 rules as one shared data table, checked against `Intl.PluralRules` in this package's tests. Covered: en, de, nl, sv, fi, et, it, ca, es, fr, pt, pt-PT, tr, hu, el, nb, no, bg, da, hi, cs, sk, pl, ru, uk, hr, sr, bs, sl, lt, lv, ro, he, ar, ja, zh, ko, th, vi, id, ms. A regional tag steps down (`cs-CZ` → `cs`); any other language uses the English-shaped one/other rule.
 - **Locale switching**: `i18n.locale.set('pl')` lowers to a write of the runtime's observable `locale`, so every `t()` read re-renders; `i18n.locale()` reads it.
-- **Starting locale**: `preferredLocales()` and `matchLocale(…)` lower to the co-located `PyreonLocales` runtime (`native/{swift,kotlin}`), a line-for-line port of the web matcher held to it by one shared case table. `createI18n({ locale: matchLocale(preferredLocales(), [...], 'en') })` seeds `PyreonI18n` with the device's best match; any other non-literal `locale` is still declined with a named warning. The emit is typechecked against stubs and (Swift) the real iOS SDK; it is not yet asserted on a device.
+- **Starting locale**: `preferredLocales()` and `matchLocale(…)` lower to the co-located `PyreonLocales` runtime (`native/{swift,kotlin}`), a line-for-line port of the web matcher: its CLDR tables are generated from `src/locale-data.ts` and all three run one shared case table. `createI18n({ locale: matchLocale(preferredLocales(), [...], 'en') })` seeds `PyreonI18n` with the device's best match. iOS seeds it in a stored-property initializer, which cannot see the component, so every `matchLocale` argument must be readable at compile time: a literal, or a `const` (module-level or in the component) holding one; the requested list may be `preferredLocales()`. A prop, a signal or a call there is named in a warning and not lowered on either target, as is any other non-literal `locale`. The emit is typechecked against stubs and (Swift) the real iOS SDK; it is not yet asserted on a device.
 
 ## Documentation
 

@@ -39,11 +39,19 @@ type AnyNode = any
 const I18N_TYPE = 'i18n'
 export const I18N_PLUGIN_NAME = '@pyreon/i18n'
 
+/** `locale: matchLocale(preferredLocales(), ['en', 'cs'], 'en')` with every argument read at compile time. */
+interface LocaleMatchPayload {
+  /** `null` for `preferredLocales()` (the device list), else the literal list. */
+  readonly requested: readonly string[] | null
+  readonly supported: readonly string[]
+  readonly defaultLocale: string
+}
+
 interface I18nPayload {
-  /** The literal locale, or `''` when {@link localeExpr} carries a `matchLocale(…)` call instead. */
+  /** The literal locale, or `''` when {@link localeMatch} chooses it on the device instead. */
   readonly locale: string
-  /** `locale: matchLocale(preferredLocales(), [...], 'en')` — the starting locale chosen on the device. */
-  readonly localeExpr?: ExprIR
+  /** The starting locale chosen on the device. */
+  readonly localeMatch?: LocaleMatchPayload
   readonly messages: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly fallbackLocale?: string
 }
@@ -68,7 +76,7 @@ const recognizeI18n: CallRecognizer = (_call, ctx) => {
   }
 
   let locale: string | undefined
-  let localeExpr: ExprIR | undefined
+  let localeMatch: LocaleMatchPayload | undefined
   let fallbackLocale: string | undefined
   let messagesNode: AnyNode | undefined
   for (const prop of (configArg.properties as AnyNode[] | undefined) ?? []) {
@@ -82,7 +90,12 @@ const recognizeI18n: CallRecognizer = (_call, ctx) => {
     const valueNode = unwrapTypeLayers(prop.value as AnyNode | undefined)
     if (keyName === 'locale') {
       locale = ctx.staticString(valueNode) ?? undefined
-      if (locale === undefined) localeExpr = deviceLocaleExpr(valueNode, ctx)
+      if (locale === undefined) {
+        const device = deviceLocale(valueNode, ctx)
+        // A `matchLocale(…)` whose arguments cannot be read here already reported why; do not add the generic warning.
+        if (device === 'reported') return undefined
+        localeMatch = device
+      }
     } else if (keyName === 'fallbackLocale') {
       fallbackLocale = ctx.staticString(valueNode) ?? undefined
     } else if (keyName === 'messages') {
@@ -95,7 +108,7 @@ const recognizeI18n: CallRecognizer = (_call, ctx) => {
     }
   }
 
-  if (!locale && !localeExpr) {
+  if (!locale && !localeMatch) {
     ctx.report(
       `createI18n declaration \`${name}\`: \`locale\` field is missing or not a string literal — required to seed PyreonI18n. Falling back to silent-drop.`,
     )
@@ -154,23 +167,114 @@ const recognizeI18n: CallRecognizer = (_call, ctx) => {
     flatten(dict, '')
   }
 
-  const seed = localeExpr === undefined ? { locale: locale! } : { locale: '', localeExpr: localeExpr as unknown as ExtPayload }
+  const seed = localeMatch === undefined ? { locale: locale! } : { locale: '', localeMatch: localeMatch as unknown as ExtPayload }
 
   return { type: I18N_TYPE, payload: fallbackLocale === undefined ? { ...seed, messages } : { ...seed, messages, fallbackLocale } }
 }
 
 /**
- * `locale: matchLocale(…)` — the starting locale picked from the device's list. Only that call is accepted as a
- * non-literal locale: it lowers to a static runtime function on both targets, so it is valid in a Swift `@State`
- * initializer and a Compose `remember {}`, where an arbitrary expression (a component local, a signal read) is not.
- * The IR names the call by its CLAIMED binding, so an aliased import still matches and a same-named user function
- * (renamed `matchLocale_` by the hook-binding pass) does not.
+ * `locale: matchLocale(requested, supported, defaultLocale)` — the starting locale picked from the device's list.
+ *
+ * The seed lands in a position that cannot see the component: a Swift `@State` STORED-PROPERTY initializer, which runs
+ * before the view exists and so cannot read a prop, a signal, a body-local `let` or a component helper (swiftc: "cannot
+ * find 'supported' in scope"). Compose's `remember {}` could, which is how a component-local list compiled on Android
+ * and failed only on iOS. So every argument is read at COMPILE time and the seed is emitted from the values, valid in
+ * both positions: `requested` is `preferredLocales()` or a list of strings, `supported` a list of strings,
+ * `defaultLocale` a string — each written inline or as a `const` (module-level or in the component) holding one.
+ * Anything else (a prop, a signal read, a call) is reported by name and the declaration declines, on BOTH targets.
+ *
+ * The callee is matched by its CLAIMED binding (the IR names it so), so an aliased import still matches and a
+ * same-named user function (renamed `matchLocale_` by the hook-binding pass) does not: `undefined` lets the caller
+ * report its generic "not a string literal" warning.
  */
-function deviceLocaleExpr(node: AnyNode, ctx: ParseContext): ExprIR | undefined {
+function deviceLocale(node: AnyNode, ctx: ParseContext): LocaleMatchPayload | 'reported' | undefined {
   if (node?.type !== 'CallExpression') return undefined
   const ir = ctx.expr(node)
+  if (ir.kind !== 'call' || ir.callee.kind !== 'identifier' || ir.callee.name !== 'matchLocale') {
+    // Any other call — the file's own `matchLocale` (renamed `matchLocale_` by the hook-binding pass), a helper, a
+    // signal read — runs on the web but has no value the seed position can hold. Name it.
+    ctx.report(
+      `createI18n declaration \`${ctx.declName}\`: \`locale\` is ${describeArg(node)}, which is not @pyreon/i18n's matchLocale — the only call that can seed PyreonI18n (with a literal or a const holding one). It is not lowered on either target. Import matchLocale from '@pyreon/i18n', or pass a literal locale and switch later with i18n.locale.set(…).`,
+    )
 
-  return ir.kind === 'call' && ir.callee.kind === 'identifier' && ir.callee.name === 'matchLocale' ? ir : undefined
+    return 'reported'
+  }
+  const args = (node.arguments as AnyNode[] | undefined) ?? []
+  const unreadable = (index: number, what: string): 'reported' => {
+    ctx.report(
+      `createI18n declaration \`${ctx.declName}\`: \`locale: matchLocale(…)\` needs ${what}, and ${describeArg(args[index])} is not one the compiler can read. ` +
+        'iOS seeds PyreonI18n in a stored-property initializer, which cannot see component props, signals, body locals or calls, so this would not compile there; it is not lowered on either target. ' +
+        "Write the value inline or as a const holding a literal (the requested list may also be preferredLocales()), or start from a literal locale and pick the match later with i18n.locale.set(matchLocale(…)).",
+    )
+
+    return 'reported'
+  }
+  if (args.length !== 3) {
+    ctx.report(
+      `createI18n declaration \`${ctx.declName}\`: \`locale: matchLocale(…)\` takes (requested, supported, defaultLocale) — ${args.length} argument(s) given. It is not lowered on either target.`,
+    )
+
+    return 'reported'
+  }
+  const requestedNode = ctx.unwrap(ctx.resolveStatic(ctx.unwrap(args[0])))
+  let requested: readonly string[] | null | undefined
+  if (requestedNode?.type === 'CallExpression') {
+    const call = ctx.expr(requestedNode)
+    if (call.kind === 'call' && call.callee.kind === 'identifier' && call.callee.name === 'preferredLocales' && call.args.length === 0) {
+      requested = null
+    }
+  } else {
+    requested = staticStrings(requestedNode, ctx)
+  }
+  if (requested === undefined) return unreadable(0, 'its requested list (argument 1) to be preferredLocales() or a list of strings')
+  const supported = staticStrings(ctx.unwrap(ctx.resolveStatic(ctx.unwrap(args[1]))), ctx)
+  if (supported === undefined) return unreadable(1, 'its supported list (argument 2) to be a list of strings')
+  const defaultLocale = ctx.staticString(ctx.unwrap(ctx.resolveStatic(ctx.unwrap(args[2]))) ?? null)
+  if (defaultLocale === null) return unreadable(2, 'its default locale (argument 3) to be a string')
+
+  return { requested, supported, defaultLocale }
+}
+
+/** An array literal whose every element is a string the compiler can read, else `undefined`. */
+function staticStrings(node: AnyNode, ctx: ParseContext): string[] | undefined {
+  if (node?.type !== 'ArrayExpression') return undefined
+  const out: string[] = []
+  for (const element of (node.elements as AnyNode[] | undefined) ?? []) {
+    const value = element === null ? null : ctx.staticString(ctx.unwrap(ctx.resolveStatic(ctx.unwrap(element))) ?? null)
+    if (value === null) return undefined
+    out.push(value)
+  }
+
+  return out
+}
+
+/** How a warning names an argument: `` `supported` ``, `` `props.list` ``, `` `getList()` ``. */
+function describeArg(node: AnyNode): string {
+  const name = (n: AnyNode): string | undefined =>
+    n?.type === 'Identifier'
+      ? (n.name as string)
+      : n?.type === 'MemberExpression' && !n.computed
+        ? (() => {
+            const object = name(n.object)
+            return object === undefined ? undefined : `${object}.${n.property?.name as string}`
+          })()
+        : n?.type === 'CallExpression'
+          ? (() => {
+              const callee = name(n.callee)
+              return callee === undefined ? undefined : `${callee}(…)`
+            })()
+          : undefined
+  const written = name(unwrapTypeLayers(node))
+
+  return written === undefined ? `the ${String(node?.type ?? 'missing')} given` : `\`${written}\``
+}
+
+/** The seed expression: `PyreonLocales.match(PyreonLocales.preferred(), ["en", "cs"], "en")` from the read values. */
+function localeMatchSeed(m: LocaleMatchPayload, lit: (value: string) => string, list: (items: string) => string): string {
+  const strings = (values: readonly string[]) => list(values.map(lit).join(', '))
+  const requested = m.requested === null ? 'PyreonLocales.preferred()' : strings(m.requested)
+
+  return `PyreonLocales.match(${requested}, ${strings(m.supported)}, ${lit(m.defaultLocale)})`
 }
 
 const i18nDecl: DeclEmitter = {
@@ -178,7 +282,7 @@ const i18nDecl: DeclEmitter = {
   // derives from a declaration's shape hash it under that name, so emitted names did not move.
   legacyKind: I18N_TYPE,
   swift(decl, ctx) {
-    const { locale, localeExpr, messages, fallbackLocale } = payloadOf(decl)
+    const { locale, localeMatch, messages, fallbackLocale } = payloadOf(decl)
     const lit = ctx.stringLiteral
     const entries = Object.entries(messages)
       .map(([loc, kv]) => {
@@ -191,12 +295,12 @@ const i18nDecl: DeclEmitter = {
       .join(', ')
     const fallback = fallbackLocale !== undefined ? `, fallbackLocale: ${lit(fallbackLocale)}` : ''
 
-    const seed = localeExpr === undefined ? lit(locale) : ctx.expr(localeExpr)
+    const seed = localeMatch === undefined ? lit(locale) : localeMatchSeed(localeMatch, lit, (items) => `[${items}]`)
 
     return `@State private var ${ctx.ident(decl.name)} = PyreonI18n(locale: ${seed}, messages: ${entries === '' ? '[:]' : `[${entries}]`}${fallback})`
   },
   kotlin(decl, ctx) {
-    const { locale, localeExpr, messages, fallbackLocale } = payloadOf(decl)
+    const { locale, localeMatch, messages, fallbackLocale } = payloadOf(decl)
     const lit = ctx.stringLiteral
     const entries = Object.entries(messages)
       .map(([loc, kv]) => {
@@ -209,7 +313,7 @@ const i18nDecl: DeclEmitter = {
       .join(', ')
     const fallback = fallbackLocale !== undefined ? `, fallbackLocale = ${lit(fallbackLocale)}` : ''
 
-    const seed = localeExpr === undefined ? lit(locale) : ctx.expr(localeExpr)
+    const seed = localeMatch === undefined ? lit(locale) : localeMatchSeed(localeMatch, lit, (items) => `listOf(${items})`)
 
     return `val ${ctx.ident(decl.name)} = remember { PyreonI18n(initialLocale = ${seed}, messages = ${entries === '' ? 'mapOf()' : `mapOf(${entries})`}${fallback}) }`
   },

@@ -108,6 +108,76 @@ export function App(props: { start: string }) {
     expect(r.warnings.some((w) => w.includes('`locale` field is missing or not a string literal'))).toBe(true)
   })
 
+  // The seed is a Swift @State STORED-PROPERTY initializer, which cannot see the component (its props, signals, body
+  // locals or helpers); Compose's remember {} can. A component-local list used to pass straight through: Kotlin
+  // compiled, swiftc failed with "cannot find 'supported' in scope", and nothing warned. Every argument is now read
+  // at compile time, and what cannot be read is named and declined on both targets.
+  describe('the arguments a stored-property initializer can hold', () => {
+    const app = (setup: string, call: string, params = '') => `
+import { createI18n, matchLocale, preferredLocales } from '@pyreon/i18n'
+import { signal } from '@pyreon/reactivity'
+import { Text } from '@pyreon/primitives'
+
+const MODULE_SUPPORTED = ['en', 'cs']
+const MODULE_DEFAULT = 'en'
+function supportedLocales(): string[] { return ['en', 'cs'] }
+
+export function App(${params}) {
+  ${setup}
+  const i18n = createI18n({ locale: ${call}, messages: { en: { hi: 'Hi' }, cs: { hi: 'Ahoj' } } })
+  return <Text>{i18n.t('hi')}</Text>
+}`
+    const SEED_SWIFT = '@State private var i18n = PyreonI18n(locale: PyreonLocales.match(PyreonLocales.preferred(), ["en", "cs"], "en"), messages:'
+    const SEED_KOTLIN =
+      'val i18n = remember { PyreonI18n(initialLocale = PyreonLocales.match(PyreonLocales.preferred(), listOf("en", "cs"), "en"), messages ='
+
+    const lowered: Array<[string, string]> = [
+      ['a literal list', app('', "matchLocale(preferredLocales(), ['en', 'cs'], 'en')")],
+      ['a module-level const', app('', 'matchLocale(preferredLocales(), MODULE_SUPPORTED, MODULE_DEFAULT)')],
+      [
+        'a component-local const (the iOS build failure)',
+        app("const supported = ['en', 'cs']\n  const fallback = 'en'\n  const tags = preferredLocales()", 'matchLocale(tags, supported, fallback)'),
+      ],
+    ]
+    it.each(lowered)('%s: read at compile time, the seed is identical on both targets', (_name, source) => {
+      const swift = transform(source, { target: 'swift' })
+      const kotlin = transform(source, { target: 'kotlin' })
+      expect(swift.warnings).toEqual([])
+      expect(kotlin.warnings).toEqual([])
+      expect(swift.code).toContain(SEED_SWIFT)
+      expect(kotlin.code).toContain(SEED_KOTLIN)
+    })
+
+    it.runIf(isSwiftcAvailable()).each(lowered)('%s: Swift emit typechecks against the stubs', (_name, source) => {
+      const v = validateSwiftWithStubs(transform(source, { target: 'swift' }).code)
+      expect(v.ok, v.error).toBe(true)
+    })
+
+    it.runIf(isKotlincAvailable()).each(lowered)('%s: Kotlin emit typechecks against the stubs', (_name, source) => {
+      const v = validateKotlin(transform(source, { target: 'kotlin' }).code)
+      expect(v.ok, v.error).toBe(true)
+    })
+
+    const declined: Array<[string, string, string]> = [
+      ['a prop', app('', "matchLocale(preferredLocales(), props.supported, 'en')", 'props: { supported: string[] }'), '`props.supported`'],
+      ['a signal read', app("const supported = signal(['en', 'cs'])", "matchLocale(preferredLocales(), supported(), 'en')"), '`supported(…)`'],
+      ['a function call', app('', "matchLocale(preferredLocales(), supportedLocales(), 'en')"), '`supportedLocales(…)`'],
+      ['a non-literal default', app('', "matchLocale(preferredLocales(), ['en'], props.fallback)", 'props: { fallback: string }'), '`props.fallback`'],
+    ]
+    it.each(declined)('%s: named and declined on BOTH targets, never emitted into the initializer', (_name, source, named) => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const r = transform(source, { target })
+        expect(r.code, target).not.toContain('PyreonI18n(')
+        const warning = r.warnings.find((w) => w.includes('`locale: matchLocale(…)` needs'))
+        expect(warning, `${target}: ${r.warnings.join('\n')}`).toBeDefined()
+        expect(warning).toContain(named)
+        expect(warning).toContain('stored-property initializer')
+        // The specific reason replaces the generic one, not added to it.
+        expect(r.warnings.some((w) => w.includes('`locale` field is missing or not a string literal'))).toBe(false)
+      }
+    })
+  })
+
   it.runIf(isSwiftcAvailable())('Swift emit typechecks against the stubs', () => {
     const v = validateSwiftWithStubs(swift().code)
     expect(v.ok, v.error).toBe(true)
