@@ -246,6 +246,7 @@
     "ip-address": "^10.7.6",
     "qs": "^6.17.1",
     "hono": "^4.13.19",
+    "cross-spawn": "^7.1.0",
     "@changesets/parse": {
       "js-yaml": "^4.3.2"
     },
