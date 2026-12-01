@@ -462,26 +462,26 @@ function noteNativeFreeForm(doc: IrDocument): void {
 
 /** Where a native model view holds `unknown`: `Model.field`, `[]` for an array item, `{}` for a map value. */
 function freeFormPaths(type: IrType, at: string, into: string[]): void {
+  // A `ref` names another struct model, which is checked on its own.
   switch (type.kind) {
     case "unknown":
       into.push(at);
-      return;
+      break;
     case "nullable":
       freeFormPaths(type.inner, at, into);
-      return;
+      break;
     case "array":
       freeFormPaths(type.items, `${at}[]`, into);
-      return;
+      break;
     case "union":
       for (const o of type.options) freeFormPaths(o, at, into);
-      return;
+      break;
     case "object":
       for (const f of type.fields) freeFormPaths(f.type, `${at}.${f.name}`, into);
       if (type.additional) freeFormPaths(type.additional, `${at}{}`, into);
-      return;
+      break;
     default:
-      // A `ref` names another struct model, which is checked on its own.
-      return;
+      break;
   }
 }
 

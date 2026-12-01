@@ -87,6 +87,7 @@ function view(type: IrType, ctx: ViewCtx, hint: string, container: boolean): IrT
       if (isNullableStruct(target)) return { kind: 'nullable', inner: type }
       if (ctx.expanding.has(type.name)) return type
       const expanding = new Set(ctx.expanding).add(type.name)
+
       return view(target, { ...ctx, expanding }, type.name, container)
     }
     case 'nullable': {
@@ -114,5 +115,6 @@ function hoisted(type: IrType, hint: string, hoist: NativeHoist): IrType {
   for (let i = 2; hoist.taken.has(name); i++) name = `${hint}${i}`
   hoist.taken.add(name)
   hoist.decls.push({ name, type })
+
   return { kind: 'ref', name }
 }

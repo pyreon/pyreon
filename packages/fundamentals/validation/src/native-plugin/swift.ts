@@ -346,6 +346,36 @@ function emitSwiftRecordParse(
   if (optional) lines.push(`        }`)
 }
 
+/** `parse()` for a nested object field: through the nested schema's own `parse()`. */
+function emitSwiftNestedObjectParse(lines: string[], name: string, schemaName: string, optional: boolean): void {
+  const nestedType = `PyreonZodSchema_${schemaName}`
+  if (optional) {
+    lines.push(`        if let raw = input[${swiftStr(name)}] {`)
+    lines.push(
+      `            guard let ${localBase(name)}Raw = raw as? [String: Any] else {`,
+    )
+    lines.push(
+      `                throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(nestedType)})`,
+    )
+    lines.push(`            }`)
+    lines.push(
+      `            result.${swiftIdent(name)} = try ${nestedType}.parse(${localBase(name)}Raw)`,
+    )
+    lines.push(`        }`)
+  } else {
+    lines.push(
+      `        guard let ${localBase(name)}Raw = input[${swiftStr(name)}] as? [String: Any] else {`,
+    )
+    lines.push(
+      `            throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(nestedType)})`,
+    )
+    lines.push(`        }`)
+    lines.push(
+      `        result.${swiftIdent(name)} = try ${nestedType}.parse(${localBase(name)}Raw)`,
+    )
+  }
+}
+
 export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: emit as a Swift enum with
   // associated values. Each variant case wraps the variant's struct
@@ -374,32 +404,7 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
     // Gap 4 v3.2 — nested object field: route via the nested schema's
     // own parse() method.
     if (typeof f.type !== 'string' && f.type.kind === 'object') {
-      const nestedType = `PyreonZodSchema_${f.type.schemaName}`
-      if (f.optional) {
-        lines.push(`        if let raw = input[${swiftStr(f.name)}] {`)
-        lines.push(
-          `            guard let ${localBase(f.name)}Raw = raw as? [String: Any] else {`,
-        )
-        lines.push(
-          `                throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(nestedType)})`,
-        )
-        lines.push(`            }`)
-        lines.push(
-          `            result.${swiftIdent(f.name)} = try ${nestedType}.parse(${localBase(f.name)}Raw)`,
-        )
-        lines.push(`        }`)
-      } else {
-        lines.push(
-          `        guard let ${localBase(f.name)}Raw = input[${swiftStr(f.name)}] as? [String: Any] else {`,
-        )
-        lines.push(
-          `            throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(nestedType)})`,
-        )
-        lines.push(`        }`)
-        lines.push(
-          `        result.${swiftIdent(f.name)} = try ${nestedType}.parse(${localBase(f.name)}Raw)`,
-        )
-      }
+      emitSwiftNestedObjectParse(lines, f.name, f.type.schemaName, f.optional === true)
       continue
     }
     if (typeof f.type !== 'string' && f.type.kind === 'record') {

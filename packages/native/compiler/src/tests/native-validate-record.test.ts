@@ -17,6 +17,7 @@ import { join } from 'node:path'
 
 const zod = (shape: string): string =>
   `import { z } from 'zod'\nimport { zodSchema } from '@pyreon/validation'\nexport const Thing = zodSchema(z.object({ ${shape} }))\n`
+
 const pyreon = (shape: string): string => `import { s } from '@pyreon/validate'\nexport const Thing = s.object({ ${shape} })\n`
 
 describe('a record field lowers', () => {

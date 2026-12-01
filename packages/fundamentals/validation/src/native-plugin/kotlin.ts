@@ -364,6 +364,31 @@ function emitKotlinRecordParse(
   lines.push(optional ? `            } else null` : `            }`)
 }
 
+/** `parse()` for a nested object field (twin of `emitSwiftNestedObjectParse`). */
+function emitKotlinNestedObjectParse(lines: string[], name: string, schemaName: string, optional: boolean): void {
+  const nestedType = `PyreonZodSchema_${schemaName}`
+  if (optional) {
+    lines.push(
+      `            val ${localBase(name)}Val: ${nestedType}? = if (input.containsKey(${kotlinStr(name)})) {`,
+    )
+    lines.push(
+      `                val raw = (input[${kotlinStr(name)}] as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
+    )
+    lines.push(`                ${nestedType}.parse(raw)`)
+    lines.push(`            } else null`)
+  } else {
+    lines.push(
+      `            val ${localBase(name)}Raw = (input[${kotlinStr(name)}] as? Map<String, Any?>)`,
+    )
+    lines.push(
+      `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
+    )
+    lines.push(
+      `            val ${localBase(name)}Val = ${nestedType}.parse(${localBase(name)}Raw)`,
+    )
+  }
+}
+
 export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: sealed-class shape.
   if (zs.discriminator) return emitKotlinDiscriminatedUnion(zs)
@@ -400,27 +425,7 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
     // Gap 4 v3.2 — nested object field: route via the nested schema's
     // own parse() method.
     if (typeof f.type !== 'string' && f.type.kind === 'object') {
-      const nestedType = `PyreonZodSchema_${f.type.schemaName}`
-      if (f.optional) {
-        lines.push(
-          `            val ${localBase(f.name)}Val: ${nestedType}? = if (input.containsKey(${kotlinStr(f.name)})) {`,
-        )
-        lines.push(
-          `                val raw = (input[${kotlinStr(f.name)}] as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(nestedType)})`,
-        )
-        lines.push(`                ${nestedType}.parse(raw)`)
-        lines.push(`            } else null`)
-      } else {
-        lines.push(
-          `            val ${localBase(f.name)}Raw = (input[${kotlinStr(f.name)}] as? Map<String, Any?>)`,
-        )
-        lines.push(
-          `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(nestedType)})`,
-        )
-        lines.push(
-          `            val ${localBase(f.name)}Val = ${nestedType}.parse(${localBase(f.name)}Raw)`,
-        )
-      }
+      emitKotlinNestedObjectParse(lines, f.name, f.type.schemaName, f.optional === true)
       continue
     }
     // Gap 4 v3.2 — array of objects field: route via per-element parse().

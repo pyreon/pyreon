@@ -22,6 +22,7 @@ import { transform, validateKotlin, validateSwiftWithStubs } from './native-plug
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
 const obj = { type: 'object', properties: { from: { type: 'string' } }, required: ['from'] }
+
 const thing = (props: Record<string, unknown>, required: string[] = []) => ({
   type: 'object',
   properties: { id: { type: 'string' }, ...props },
@@ -48,6 +49,7 @@ const run = (schemas: Record<string, unknown>, validator: 'zod' | 'pyreon' = 'zo
   const out = generate(spec(schemas), resolveConfig({ input: 'x', target: 'multiplatform', validator }))
   const module = out.files.find((f) => f.path.endsWith('.native.tsx'))
   if (!module) throw new Error('no native module was generated')
+
   return { out, module }
 }
 
