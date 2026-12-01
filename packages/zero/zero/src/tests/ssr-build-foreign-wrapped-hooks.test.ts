@@ -18,8 +18,15 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
+import * as vite from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { buildSsrBundle, materializeEntry, withFreshHookObjects } from '../ssr-build-shared'
+import {
+  buildSsrBundle,
+  isForeignViteEnvironment,
+  materializeEntry,
+  pickUserPlugins,
+  withFreshHookObjects,
+} from '../ssr-build-shared'
 
 const ENV_FLAG = '__ZERO_TEST_FOREIGN_WRAPPED_HOOKS__'
 const MARKER = '__probe_marker__'
@@ -70,6 +77,46 @@ describe('withFreshHookObjects', () => {
     expect(copy.api).toBe((plugin as unknown as { api: unknown }).api)
     expect(copy.name).toBe('p')
   })
+
+  it('leaves a non-hook property with a handler key untouched', () => {
+    const api = { handler: () => 'api' }
+    const onlyApi = { name: 'api-only', api } as unknown as Plugin
+    expect(withFreshHookObjects(onlyApi)).toBe(onlyApi)
+
+    const transform = { handler: (): null => null }
+    wrapAsForeignVite(transform)
+    const withHook = { name: 'api-and-hook', api, transform } as unknown as Plugin
+    const copy = withFreshHookObjects(withHook) as unknown as { api: unknown; transform: unknown }
+    expect(copy.transform).not.toBe(transform)
+    expect(copy.api).toBe(api)
+  })
+})
+
+describe('pickUserPlugins copies hook objects only for a foreign Vite', () => {
+  it('keeps every plugin object when the outer build ran on the same Vite', () => {
+    const transform = { filter: { id: /x/ }, handler: (): null => null }
+    const plugin = { name: 'same-vite', transform } as unknown as Plugin
+    const picked = pickUserPlugins([plugin], new Set([plugin]), false)
+    expect(picked[0]).toBe(plugin)
+    expect((picked[0] as unknown as { transform: unknown }).transform).toBe(transform)
+  })
+
+  it('copies the hook objects when the outer build ran on another Vite copy', () => {
+    const transform = { handler: (): null => null }
+    wrapAsForeignVite(transform)
+    const plugin = { name: 'foreign-vite', transform } as unknown as Plugin
+    const picked = pickUserPlugins([plugin], new Set([plugin]), true)
+    expect(picked[0]).not.toBe(plugin)
+  })
+
+  it('tells environments of this Vite copy from any other object', () => {
+    // Another Vite copy's environment is an instance of THAT copy's class.
+    class ForeignBuildEnvironment {}
+    expect(isForeignViteEnvironment(new ForeignBuildEnvironment(), vite)).toBe(true)
+    expect(isForeignViteEnvironment(undefined, vite)).toBe(true)
+    const own = Object.create(vite.BuildEnvironment.prototype) as unknown
+    expect(isForeignViteEnvironment(own, vite)).toBe(false)
+  })
 })
 
 describe('the SSR sub-build forwards a plugin another Vite copy wrapped (#4926)', () => {
@@ -112,7 +159,12 @@ describe('the SSR sub-build forwards a plugin another Vite copy wrapped (#4926)'
       outputFilename: 'entry-server.js',
       envFlag: ENV_FLAG,
       userConfig: {},
-      outerPlugins: { resolved: [probeA, probeB], declared: [probeA, probeB] },
+      outerPlugins: {
+        resolved: [probeA, probeB],
+        declared: [probeA, probeB],
+        // The other copy's environment: not an instance of this Vite's classes.
+        environment: { name: 'client' },
+      },
     })
   }, 120_000)
 
@@ -125,5 +177,91 @@ describe('the SSR sub-build forwards a plugin another Vite copy wrapped (#4926)'
     expect(out).toContain('__probe_transformed__')
     expect(seen.length).toBeGreaterThan(0)
     expect(seen.every((id) => id.includes('.zero-entry'))).toBe(true)
+  })
+})
+
+/**
+ * With ONE Vite the forwarded plugin must reach the sub-build as the same
+ * object. A real outer `build()` wraps the hook (the accessor shape above, from
+ * this same Vite) and launches the sub-build from `closeBundle` with its own
+ * `this.environment`, as the SSR / SSG plugins do.
+ */
+describe('with one Vite the SSR sub-build forwards the plugin itself', () => {
+  const INNER_FLAG = '__ZERO_TEST_SAME_VITE_FORWARD__'
+  let root: string
+  const innerTransformed: string[] = []
+  const outerTransformed: string[] = []
+  let foundSelfInInner: boolean | undefined
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'zero-same-vite-forward-'))
+    const outerEntry = join(root, 'outer-entry.js')
+    await materializeEntry(outerEntry, 'export default 1\n')
+    const innerEntry = join(root, '.zero-entry.js')
+    await materializeEntry(innerEntry, `export default ${JSON.stringify(MARKER)}\n`)
+
+    // A filter the build-specific `configResolved` below replaces.
+    const transform: { handler: (code: string, id: string) => null; filter: unknown } = {
+      filter: { id: /entry\.js$/ },
+      handler(_code, id) {
+        ;(process.env[INNER_FLAG] === '1' ? innerTransformed : outerTransformed).push(id)
+        return null
+      },
+    }
+    const probe: Plugin = {
+      name: 'user-late-filter',
+      configResolved(config) {
+        if (process.env[INNER_FLAG] !== '1') return
+        // A plugin that finds itself by identity in the resolved chain.
+        foundSelfInInner = config.plugins.includes(probe)
+        // A filter assigned late, on the ORIGINAL hook object: Vite's
+        // accessor carries it to the wrapped copy the sub-build runs.
+        transform.filter = { id: /^\0never-matches$/ }
+      },
+      transform: transform as unknown as Plugin['transform'],
+    }
+
+    let resolvedPlugins: readonly Plugin[] = []
+    const launcher: Plugin = {
+      name: 'test-launch-sub-build',
+      configResolved(config) {
+        resolvedPlugins = config.plugins
+      },
+      async closeBundle() {
+        await buildSsrBundle({
+          root,
+          entryPath: innerEntry,
+          outDir: join(root, 'inner-out'),
+          outputFilename: 'entry-server.js',
+          envFlag: INNER_FLAG,
+          userConfig: {},
+          outerPlugins: { resolved: resolvedPlugins, declared: [probe], environment: this.environment },
+        })
+      },
+    }
+
+    await vite.build({
+      root,
+      configFile: false,
+      logLevel: 'error',
+      plugins: [probe, launcher],
+      build: { outDir: join(root, 'outer-out'), rollupOptions: { input: outerEntry } },
+    })
+  }, 120_000)
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('the outer build ran the hook', () => {
+    expect(outerTransformed.some((id) => id.endsWith('outer-entry.js'))).toBe(true)
+  })
+
+  it('keeps the plugin identity in the sub-build', () => {
+    expect(foundSelfInInner).toBe(true)
+  })
+
+  it('a filter assigned in the sub-build\'s configResolved reaches the hook it runs', () => {
+    expect(innerTransformed).toEqual([])
   })
 })

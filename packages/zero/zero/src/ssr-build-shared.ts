@@ -150,6 +150,12 @@ export interface OuterPlugins {
   resolved: readonly Plugin[]
   /** `userViteConfig.plugins` from a `config` hook: the raw user option. */
   declared: PluginOption | undefined
+  /**
+   * `this.environment` of the outer hook that launches the sub-build. Tells
+   * whether the outer build ran on the same Vite copy as the sub-build (see
+   * `isForeignViteEnvironment`); missing counts as a foreign copy.
+   */
+  environment?: unknown
 }
 
 export interface BuildSsrBundleOptions {
@@ -341,11 +347,73 @@ export async function collectUserPluginObjects(plugins: PluginOption | undefined
  * `undefined` — every `zero build` in ssr/isr/ssg mode crashed (#4892).
  * Intersecting with the user's own plugin objects drops the internals by
  * identity, and also drops a user plugin Vite filtered out (`apply: 'serve'`).
- * Each picked plugin goes through `withFreshHookObjects` (#4926).
+ *
+ * `foreignVite` (see `isForeignViteEnvironment`): the outer build ran on a
+ * different Vite copy than the sub-build will, so each picked plugin goes
+ * through `withFreshHookObjects` (#4926). With one Vite the plugins are
+ * forwarded as they are.
  */
-export function pickUserPlugins(resolvedPlugins: readonly Plugin[], userPluginObjects: ReadonlySet<object>): Plugin[] {
-  return resolvedPlugins.filter((p) => userPluginObjects.has(p)).map(withFreshHookObjects)
+export function pickUserPlugins(
+  resolvedPlugins: readonly Plugin[],
+  userPluginObjects: ReadonlySet<object>,
+  foreignVite: boolean,
+): Plugin[] {
+  const picked = resolvedPlugins.filter((p) => userPluginObjects.has(p))
+
+  return foreignVite ? picked.map(withFreshHookObjects) : picked
 }
+
+/** The parts of the `vite` module `isForeignViteEnvironment` compares against. */
+interface ViteEnvironmentClasses {
+  BuildEnvironment: abstract new (...args: never[]) => unknown
+  DevEnvironment: abstract new (...args: never[]) => unknown
+}
+
+/**
+ * Whether the outer build ran on a different Vite copy than `vite` (the copy
+ * `@pyreon/zero` resolves, which runs the sub-build). `environment` is the
+ * `this.environment` of the outer hook that launches the sub-build: an
+ * instance of the OUTER Vite's environment class. Classes are per module
+ * copy, so `instanceof` against this copy's classes tells the two apart even
+ * when both copies have the same version. A missing environment counts as
+ * foreign: copying the hooks is the variant that cannot crash.
+ */
+export function isForeignViteEnvironment(environment: unknown, vite: ViteEnvironmentClasses): boolean {
+  return !(environment instanceof vite.BuildEnvironment || environment instanceof vite.DevEnvironment)
+}
+
+/**
+ * The plugin keys Vite wraps per environment — `ROLLUP_HOOKS` in vite's
+ * `node.js` chunk, the keys `wrapEnvironmentPlugin` passes to
+ * `wrapHookObject`. Only these can carry a hook object another Vite copy
+ * wrapped; any other property (`api`, user data) is never touched.
+ */
+const WRAPPED_HOOK_KEYS: ReadonlySet<string> = new Set([
+  'options',
+  'buildStart',
+  'buildEnd',
+  'renderStart',
+  'renderError',
+  'renderChunk',
+  'writeBundle',
+  'generateBundle',
+  'banner',
+  'footer',
+  'augmentChunkHash',
+  'outputOptions',
+  'resolveFileUrl',
+  'intro',
+  'outro',
+  'closeBundle',
+  'closeWatcher',
+  'load',
+  'moduleParsed',
+  'watchChange',
+  'resolveDynamicImport',
+  'resolveId',
+  'transform',
+  'onLog',
+])
 
 /** An object-form plugin hook (`{ handler, filter?, order? }`). */
 interface HookObject {
@@ -361,7 +429,8 @@ function isHookObject(value: unknown): value is HookObject {
 /**
  * A forwarded plugin whose object-form hooks (`transform: { filter, handler }`)
  * are NEW objects, so the inner `build()` never touches the hook objects the
- * outer build already wrapped.
+ * outer build already wrapped. Used only when the outer build ran on a
+ * FOREIGN Vite copy (`pickUserPlugins`).
  *
  * When Vite builds, it wraps each object-form hook and redefines the ORIGINAL
  * hook object's `filter` and `order` as accessors, remembering the object in
@@ -375,12 +444,14 @@ function isHookObject(value: unknown): value is HookObject {
  *
  * Copying the hook, with `filter` / `order` READ through any accessors, gives
  * the inner build a plain object carrying the values the user declared,
- * whichever Vite copy runs it. A plugin with no object-form hook is forwarded
- * as is, identity kept.
+ * whichever Vite copy runs it. Only the keys in `WRAPPED_HOOK_KEYS` are
+ * copied. A plugin with no such hook object is forwarded as is, identity
+ * kept. The cost, foreign copy only: a `filter` the plugin assigns to its
+ * ORIGINAL hook object after this point does not reach the copy.
  */
 export function withFreshHookObjects(plugin: Plugin): Plugin {
-  const hooks = Object.entries(plugin).filter((entry): entry is [string, HookObject] =>
-    isHookObject(entry[1]),
+  const hooks = Object.entries(plugin).filter(
+    (entry): entry is [string, HookObject] => WRAPPED_HOOK_KEYS.has(entry[0]) && isHookObject(entry[1]),
   )
   if (hooks.length === 0) return plugin
 
@@ -497,7 +568,8 @@ export default { AsyncLocalStorage }
 export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<void> {
   // Lazy-load Vite so the plugin doesn't pull it into the runtime dep
   // graph at module-evaluation time. Same pattern as ssg-plugin.ts.
-  const { build } = await import('vite')
+  const vite = await import('vite')
+  const { build } = vite
 
   // Re-assemble zero's plugin chain plus `@pyreon/vite-plugin` (JSX
   // compiler) — every Pyreon app already has both. Loading both
@@ -571,7 +643,11 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       'pyreon-zero-i18n-routing',
     ])
     const forwardable = options.outerPlugins
-      ? pickUserPlugins(options.outerPlugins.resolved, await collectUserPluginObjects(options.outerPlugins.declared))
+      ? pickUserPlugins(
+          options.outerPlugins.resolved,
+          await collectUserPluginObjects(options.outerPlugins.declared),
+          isForeignViteEnvironment(options.outerPlugins.environment, vite),
+        )
       : []
     const userPlugins = forwardable.filter((p) => {
       const name = typeof p === 'object' && p !== null ? (p as { name?: string }).name : ''

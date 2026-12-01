@@ -11,7 +11,9 @@
  *  - every published package a Zero app installs that imports `vite` declares
  *    it as a PEER (never a dependency), so the app's copy is the only copy;
  *  - the range the scaffold writes satisfies each of those peer ranges, so a
- *    fresh install never resolves a Vite the framework rejects.
+ *    fresh install never resolves a Vite the framework rejects;
+ *  - a tool that runs `@pyreon/zero` (atlas, loom) peers the SAME Vite range
+ *    as zero, so it never admits a Vite its own commands cannot run on.
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -29,6 +31,9 @@ const VITE_CONSUMERS = [
   'packages/zero/zero-content',
   'packages/tools/vite-plugin',
 ] as const
+
+/** Tools whose `dev` / `build` commands run a `@pyreon/zero` app (optional peers). */
+const ZERO_DRIVING_TOOLS = ['packages/tools/atlas', 'packages/tools/loom'] as const
 
 interface Manifest {
   name: string
@@ -115,6 +120,17 @@ describe('one Vite per Zero app (#4926)', () => {
         satisfies(floorOf(VITE_RANGE), peer),
         `scaffold vite ${VITE_RANGE} admits a Vite below ${pkg.name}'s peer ${peer}`,
       ).toBe(true)
+    })
+  }
+
+  const zeroVitePeer = manifest('packages/zero/zero').peerDependencies?.vite
+  for (const dir of ZERO_DRIVING_TOOLS) {
+    const pkg = manifest(dir)
+
+    it(`${pkg.name} peers the same vite range as @pyreon/zero`, () => {
+      expect(pkg.peerDependencies?.['@pyreon/zero'], `${pkg.name} runs @pyreon/zero`).toBeDefined()
+      expect(pkg.dependencies?.vite, `${pkg.name} must not install its own Vite`).toBeUndefined()
+      expect(pkg.peerDependencies?.vite).toBe(zeroVitePeer)
     })
   }
 })

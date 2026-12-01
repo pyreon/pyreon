@@ -102,7 +102,7 @@
     "@pyreon/server": "workspace:*",
     "@pyreon/vite-plugin": "workspace:*",
     "@pyreon/zero": "workspace:*",
-    "vite": ">=6"
+    "vite": "^8.3.8"
   },
   "peerDependenciesMeta": {
     "@pyreon/head": {
