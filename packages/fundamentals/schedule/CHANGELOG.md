@@ -1,5 +1,25 @@
 # @pyreon/schedule
 
+## 0.55.0
+
+### Minor Changes
+
+- [#4882](https://github.com/pyreon/pyreon/pull/4882) [`88315c8`](https://github.com/pyreon/pyreon/commit/88315c8df8dc530d5974fb8862aa0da455e9caf3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `describeRule` takes inflected names and follows the locale's hour cycle. `messages.weekdays`, `messages.nthWeekdays` and `messages.months` give the weekday and month names in the form a language needs after a preposition (Czech `ve středu`, not `ve středa`); without them the names are still `Intl`'s. The n-th weekdays ("the last Friday") get their own `messages.onNthWeekdays` phrase (default: `onWeekdays`), because the preposition can differ (Czech `ve středu` but `v poslední pátek`). Times are written with `Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })`, so `en-US` reads `7:00 PM` (previously always `19:00`); without a `locale` they stay `HH:mm`, and the new `formatTime` option replaces them. Fixes [#4845](https://github.com/pyreon/pyreon/issues/4845).
+
+- [#4811](https://github.com/pyreon/pyreon/pull/4811) [`3ac3403`](https://github.com/pyreon/pyreon/commit/3ac34038befc9fc9634f5264c9e5cbc58bb829b1) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `BusinessCalendar` gains `specialHours`: opening windows for particular dates (a shortened day before a holiday, a Sunday opening, `[]` to close a date), as a map from date to windows or a function that returns a date's windows (`undefined` for the usual hours). A date's entry replaces its weekday's `hours` and decides the date over `weekend` and `holidays` in every business-day and business-time function (`isBusinessDay`, `addBusinessDays`, `businessDaysBetween`, `nextBusinessDay`, `previousBusinessDay`, `isOpen`, `nextOpening`, `nextClosing`, `addBusinessTime`, `businessTimeBetween`, `freeSlots`). New exported types: `SpecialHours`, `OpeningWindow`.
+
+  New `openingWindows(date, calendar)` (and `fp.openingWindows(calendar)(date)`): the times a calendar is open within one date, the same answer `isOpen` gives for every moment of it (the previous night's overnight tail included, a window past midnight ends at `T00:00` of the next day). Business-time functions require weekly `hours`, a `specialHours` map with at least one window, or a `specialHours` function; anything else throws the "no hours" error.
+
+### Patch Changes
+
+- [#4858](https://github.com/pyreon/pyreon/pull/4858) [`aee634a`](https://github.com/pyreon/pyreon/commit/aee634aac159f80ead617e32fe105b34b1b8cc9d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Every published package declares the supported Node.js floor: `"engines": { "node": ">=22" }`. 73 packages declared no `engines`, 13 said `>= 22` and the seven `@pyreon/compiler-*` binaries still said `>=18`. Node.js 22 is the floor of the support matrix (Node.js 22+, Bun 1.3+, browsers at Baseline 2024, iOS 17+, Android minSdk 26+), now stated on the stability page and in SECURITY.md; the new `check-support-matrix` gate keeps every package, the native platform floors and both documents in agreement, so a new package cannot ship without the field.
+
+  Upgrade: manual — run on Node.js 22 or later (or Bun 1.3 or later); npm warns on an older Node.js
+
+- Updated dependencies [[`9cd77ca`](https://github.com/pyreon/pyreon/commit/9cd77ca2f0e69b259d6f6775c077086e91ebf620), [`579a51e`](https://github.com/pyreon/pyreon/commit/579a51ecda33f7fba2b32d1f6b60f8965ad2e404), [`8485cd3`](https://github.com/pyreon/pyreon/commit/8485cd31118f1f6fe87ed7fa03f9164ebb022861), [`d7350a3`](https://github.com/pyreon/pyreon/commit/d7350a39ecee9a17dafd11d3c60330644e31dbb6), [`552188e`](https://github.com/pyreon/pyreon/commit/552188ec945af3a5e999c6776d338777bb0d7758), [`579a51e`](https://github.com/pyreon/pyreon/commit/579a51ecda33f7fba2b32d1f6b60f8965ad2e404), [`6a71c5f`](https://github.com/pyreon/pyreon/commit/6a71c5fba5a64a6ab32fc3fc023afabdf8977989), [`eb1234a`](https://github.com/pyreon/pyreon/commit/eb1234a28aca17f7c4f74f07db8aac00f8167e65), [`79c6ebb`](https://github.com/pyreon/pyreon/commit/79c6ebb9b2e7f753cbe751765b77a7376cb1197f), [`aee634a`](https://github.com/pyreon/pyreon/commit/aee634aac159f80ead617e32fe105b34b1b8cc9d)]:
+  - @pyreon/reactivity@0.55.0
+  - @pyreon/time@0.55.0
+
 ## 0.54.0
 
 ### Minor Changes
