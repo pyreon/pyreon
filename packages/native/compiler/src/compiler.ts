@@ -124,6 +124,18 @@ function readRenamedSibling(path: string): string | undefined {
   return renameSwiftReservedNames(source, path)?.code ?? source
 }
 
+/** The transform options read once (class / prototype getters included) and frozen. */
+function resolveOptions<T extends string>(options: CompilerOptions<T>) {
+  const { target, filename, fonts, compiledModules } = options
+
+  return Object.freeze({
+    target,
+    ...(filename !== undefined ? { filename } : {}),
+    ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
+    ...(compiledModules !== undefined ? { compiledModules: Object.freeze([...compiledModules]) } : {}),
+  })
+}
+
 /** How the parse reads sibling files: renamed for Swift, and which of them this build compiles. */
 function siblingOptions(swiftEnabled: boolean, compiledModules: readonly string[] | undefined): ParseOptions {
   return {
@@ -323,13 +335,8 @@ export function createCompiler<Target extends string = never>(
 
   function run(original: string, options: CompilerOptions<TargetLanguage | Target>): TransformResult {
     // Capture declared values once, including class/prototype getters.
-    const { target, filename, fonts, runtimeSource, compiledModules } = options
-    const resolvedOptions = Object.freeze({
-      target,
-      ...(filename !== undefined ? { filename } : {}),
-      ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
-      ...(compiledModules !== undefined ? { compiledModules: Object.freeze([...compiledModules]) } : {}),
-    })
+    const { runtimeSource } = options
+    const resolvedOptions = resolveOptions(options)
     const backend = backends.get(resolvedOptions.target)
     if (!backend) {
       throw new Error(
