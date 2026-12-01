@@ -15,6 +15,12 @@ export type TargetLanguage = 'swift' | 'kotlin'
 export interface EmitOptions {
   target: TargetLanguage
   /**
+   * Every source file this build compiles (absolute paths; `--source` minus web-only entries). It decides who declares
+   * a type one file imports from another: the home file when it is in the set, else one deterministic importer
+   * (`inline-hooks.ts` `compiledSet`). Omitted (one file compiled alone), every importer declares its own copy.
+   */
+  compiledModules?: readonly string[] | undefined
+  /**
    * Canonical font name → iOS PostScript name, from the shared
    * `fonts/` dir (read by the CLI's `build` step via `scanFontDir`).
    * `<Text font="Brand">` emits `.font(.custom("<postscript>", …))` on

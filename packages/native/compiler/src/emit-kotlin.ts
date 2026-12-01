@@ -879,7 +879,8 @@ function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: 
   if (arg.kind === 'identifier' && _helperFnNames.has(arg.name) && !_kotlinExprInferCtx.locals.has(arg.name)) {
     return `::${kotlinIdent(arg.name)}`
   }
-  const text = emitKotlinExpr(arg, indent)
+  // Through the parameter's type (mirror of the Swift twin): a string literal into an enum parameter is a case.
+  const text = withExpectedTypeKotlin(expected, () => emitKotlinExpr(arg, indent))
   if (expected === undefined) return text
   const actual = inferType(arg, _kotlinExprInferCtx)
   if (

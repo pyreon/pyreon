@@ -16,6 +16,7 @@
 //   - Per-component output splitting beyond 1-file-in-1-file-out
 //   - Cross-file symbol resolution
 
+import { duplicateTypeWarnings } from './duplicate-types'
 import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { NativeCompiler, TargetLanguage } from '@pyreon/native-compiler'
@@ -642,6 +643,8 @@ export function build(options: BuildOptions): BuildResult {
   const ext = outputExtension(options.target)
 
   const inputs = findTsxFiles(sourceAbs)
+  // What this build compiles decides who declares a type one file imports from another (#4949).
+  const compiledModules = inputs.filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
   const warnings: BuildResult['warnings'] = []
   const outputs: BuildResult['outputs'] = []
   const skippedWebEntries: string[] = []
@@ -664,6 +667,7 @@ export function build(options: BuildOptions): BuildResult {
       // rather than the compiler's in-memory default.
       filename: input,
       moduleIndex,
+      compiledModules,
       ...(options.fonts ? { fonts: options.fonts } : {}),
     })
     for (const w of result.warnings) warnings.push({ file: input, warning: w })
@@ -697,8 +701,10 @@ export function build(options: BuildOptions): BuildResult {
     outputs.push({ source: input, output: outPath, code: finalCode })
   }
 
-  // Each file compiled alone; a module-visible name two outputs declare is only visible across them (#4968).
-  warnings.push(...duplicateBindingWarnings(options.target, outputs.map((o) => ({ file: o.source, code: o.code }))))
+  // Each file compiled alone; a module-visible name or a type two outputs declare is only visible across them.
+  const emitted = outputs.map((o) => ({ file: o.source, code: o.code }))
+  warnings.push(...duplicateBindingWarnings(options.target, emitted))
+  warnings.push(...duplicateTypeWarnings(options.target, emitted))
 
   return { filesCompiled: outputs.length, warnings, outputs, skippedWebEntries }
 }

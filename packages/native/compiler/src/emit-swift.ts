@@ -1134,7 +1134,9 @@ export function _pushSwiftEmitWarning(msg: string): void {
 
 /** Convert integer arguments when a known signature requires fractional number storage. */
 function swiftTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: number): string {
-  const text = emitSwiftExpr(arg, indent)
+  // Through the parameter's type, like every other typed position: a string literal into an enum parameter is a case
+  // (`show(.on)`), where it was passed as a String the enum parameter rejects.
+  const text = withExpectedType(expected, () => emitSwiftExpr(arg, indent))
   if (expected === undefined) return text
   const actual = inferType(arg, _activeInferCtx)
   if (

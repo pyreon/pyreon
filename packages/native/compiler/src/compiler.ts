@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs'
 import {
   verbatimPlatformWarnings,
   verbatimPyreonCallWarnings,
@@ -9,7 +10,7 @@ import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { moduleTag, withSynthStructSuffix } from './expr-utils'
 import { parseSync } from 'oxc-parser'
-import { parsePyreon } from './parse'
+import { parsePyreon, type ParseOptions } from './parse'
 import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
 import {
   renameSwiftReservedNames,
@@ -160,6 +161,37 @@ function exportedNamesOf(source: string, filename: string | undefined): Set<stri
   if (!/\bexport\b/.test(source)) return new Set()
   const parsed = parseSync(filename ?? 'input.tsx', source, { sourceType: 'module', lang: 'tsx' })
   return parsed.errors.length > 0 ? new Set() : exportedValueNames(parsed.program)
+}
+
+/**
+ * A sibling module as the Swift emit of THAT file sees it: with its reserved names renamed. A type copied in from it
+ * (`inline-hooks.ts`) is then spelled as this file spells it after its own rename (`import type { Box_ }` finds `Box_`).
+ */
+function readRenamedSibling(path: string): string | undefined {
+  if (!existsSync(path)) return undefined
+  const source = readFileSync(path, 'utf8')
+
+  return renameSwiftReservedNames(source, path)?.code ?? source
+}
+
+/** The transform options read once (class / prototype getters included) and frozen. */
+function resolveOptions<T extends string>(options: CompilerOptions<T>) {
+  const { target, filename, fonts, compiledModules } = options
+
+  return Object.freeze({
+    target,
+    ...(filename !== undefined ? { filename } : {}),
+    ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
+    ...(compiledModules !== undefined ? { compiledModules: Object.freeze([...compiledModules]) } : {}),
+  })
+}
+
+/** How the parse reads sibling files: renamed for Swift, and which of them this build compiles. */
+function siblingOptions(swiftEnabled: boolean, compiledModules: readonly string[] | undefined): ParseOptions {
+  return {
+    ...(swiftEnabled ? { readTypeModule: readRenamedSibling } : {}),
+    ...(compiledModules === undefined ? {} : { compiledModules }),
+  }
 }
 
 /** The type names a module declares. */
@@ -353,12 +385,8 @@ export function createCompiler<Target extends string = never>(
 
   function run(original: string, options: CompilerOptions<TargetLanguage | Target>): TransformResult {
     // Capture declared values once, including class/prototype getters.
-    const { target, filename, fonts, runtimeSource, moduleIndex } = options
-    const resolvedOptions = Object.freeze({
-      target,
-      ...(filename !== undefined ? { filename } : {}),
-      ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
-    })
+    const { runtimeSource, moduleIndex } = options
+    const resolvedOptions = resolveOptions(options)
     const backend = backends.get(resolvedOptions.target)
     if (!backend) {
       throw new Error(
@@ -366,7 +394,12 @@ export function createCompiler<Target extends string = never>(
       )
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource)
-    let module = parseWithSiblings(swift.source, resolvedOptions.filename, siblingResolution({ target, runtimeSource, moduleIndex }, registries))
+    let module = parseWithSiblings(
+      swift.source,
+      resolvedOptions.filename,
+      siblingResolution({ target: resolvedOptions.target, runtimeSource, moduleIndex }, registries),
+      siblingOptions(swift.enabled, resolvedOptions.compiledModules),
+    )
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({
@@ -395,6 +428,7 @@ export function createCompiler<Target extends string = never>(
             passModule.moduleItems,
           )
           if (locals !== undefined) inference.locals = new Map([...inference.locals, ...locals])
+
           return inferType(expression, inference)
         },
         warn(message: string) {
@@ -441,10 +475,12 @@ export function createCompiler<Target extends string = never>(
         ) {
           throw new Error('[Pyreon] Return { code: string, warnings: string[] } from the backend.')
         }
+
         return result
       }),
     )
     const known = [...module.warnings, ...warnings, ...emitted.warnings]
+
     return withSwiftRenames(swift, {
       code: emitted.code,
       warnings: [
