@@ -6,7 +6,7 @@ import type { HeadContextValue, HeadTag, UseHeadInput } from '../context'
 import { createHeadContext } from '../context'
 import { syncDom } from '../dom'
 import { HeadProvider } from '../provider'
-import { serializeHead } from '../serialize'
+import { applyDocumentAttrs, serializeHead } from '../serialize'
 import { useHead } from '../use-head'
 
 // Real-Chromium smoke suite for @pyreon/head.
@@ -346,6 +346,35 @@ describe('hydrating over server-rendered head tags', () => {
     const desc = document.head.querySelectorAll('meta[name="description"]')
     expect(desc.length).toBe(1)
     expect(desc[0]!.getAttribute('content')).toBe('Server description')
+    unmount()
+  })
+})
+
+// #5002 review: the server writes the ownership markers the client reads, so a
+// server class the client replaces is removed, and a class the APP writes on
+// <html> (a theme switcher) is never touched. Real Chromium: real classList,
+// real DOMParser over the server writer's output.
+describe('server-written <html> class ownership, hydrated in a real browser', () => {
+  afterEach(() => {
+    for (const a of [...document.documentElement.attributes]) document.documentElement.removeAttribute(a.name)
+  })
+
+  it('server light → client dark → navigation away; the app class survives', async () => {
+    const doc = applyDocumentAttrs('<!doctype html><html class="base"><head></head><body></body></html>', { class: 'light' }, {})
+    const server = new DOMParser().parseFromString(doc, 'text/html').documentElement
+    const el = document.documentElement
+    for (const a of [...el.attributes]) el.removeAttribute(a.name)
+    for (const a of [...server.attributes]) el.setAttribute(a.name, a.value)
+
+    const route = signal<'themed' | 'plain'>('themed')
+    const { unmount } = mountInBrowser(
+      h(HeadProvider, null, h(Page, { setup: () => useHead(() => (route() === 'themed' ? { htmlAttrs: { class: 'dark' } } : {})) })),
+    )
+    expect([...el.classList]).toEqual(['base', 'dark'])
+    el.classList.add('user-theme') // the app's own theme switcher
+    route.set('plain')
+    await flush()
+    expect([...el.classList]).toEqual(['base', 'user-theme'])
     unmount()
   })
 })

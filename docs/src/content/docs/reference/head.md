@@ -80,7 +80,7 @@ const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
 | [`useHead`](#usehead-hook) | hook | Register head tags from any component in the tree. |
 | [`HeadProvider`](#headprovider-component) | component | Context provider that collects every `useHead()` call from descendants. |
 | [`renderWithHead`](#renderwithhead-function) | function | SSR companion to `HeadProvider`, exported from the `@pyreon/head/ssr` subpath (kept out of the client entry). |
-| [`applyDocumentAttrs`](#applydocumentattrs-function) | function | Writes `renderWithHead()`'s `htmlAttrs` / `bodyAttrs` into the first `<html …>` / `<body …>` start tags of a document… |
+| [`applyDocumentAttrs`](#applydocumentattrs-function) | function | Writes `renderWithHead()`'s `htmlAttrs` / `bodyAttrs` into the real `<html …>` / `<body …>` start tags of a document… |
 | [`createHeadContext`](#createheadcontext-function) | function | Manual factory for a `HeadContextValue` — only needed when wiring up a custom SSR pipeline that bypasses… |
 | [`ScriptTag`](#scripttag-type) | type | Standard `<script>` tag attributes passed to `useHead({ script: [...] })`. |
 
@@ -192,10 +192,10 @@ const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
 ### `applyDocumentAttrs` `function`
 
 ```ts
-applyDocumentAttrs(html: string, htmlAttrs: Record<string, string> | undefined, bodyAttrs: Record<string, string> | undefined): string
+applyDocumentAttrs(html: string, htmlAttrs: Record<string, unknown> | undefined, bodyAttrs: Record<string, unknown> | undefined): string
 ```
 
-Writes `renderWithHead()`'s `htmlAttrs` / `bodyAttrs` into the first `<html …>` / `<body …>` start tags of a document template (`@pyreon/head/ssr`). The page's value wins per attribute; `class` is merged (the template's tokens stay, the page's are appended once), the same rule the client applies on hydration and navigation. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. `@pyreon/server` (`createHandler`, `processTemplate`, `processCompiledTemplate`) and `@pyreon/zero` (SSG, dev SSR) call it for you.
+Writes `renderWithHead()`'s `htmlAttrs` / `bodyAttrs` into the real `<html …>` / `<body …>` start tags of a document template (`@pyreon/head/ssr`); tags inside comments, `<script>`, `<style>`, `<textarea>` and `<title>` are skipped. The page's value wins per attribute; `class` is merged (the template's tokens stay, the page's are appended once), the same rule the client applies on hydration and navigation, and the tag gets the ownership markers the client reads (`data-pyreon-head-attrs`, `data-pyreon-head-class`) so hydration removes only what the server's head added. `null` / `undefined` / `false` values are skipped, `true` is a bare attribute, anything else is `String()`-ed. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. `@pyreon/server` (`createHandler`, `processTemplate`, `processCompiledTemplate`) and `@pyreon/zero` (SSG, dev SSR) call it for you.
 
 **Example**
 

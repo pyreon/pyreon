@@ -35,8 +35,8 @@ describe('ISR', () => {
       const res = await isr(new Request('http://localhost/'))
       expect(res.headers.get('x-isr-cache')).toBe(expected)
       const html = await res.text()
-      expect(html).toContain('<html class="dark" lang="cs">')
-      expect(html).toContain('<body class="home">')
+      expect(html).toContain('<html class="dark" lang="cs" data-pyreon-head-attrs="lang">')
+      expect(html).toContain('<body class="home" data-pyreon-head-attrs="class" data-pyreon-head-class="home">')
     }
   })
 })
@@ -52,16 +52,16 @@ describe('template fills', () => {
 
   it('dev SSR (fillDevTemplate) and SSG (injectIntoTemplate) write the same document', () => {
     const dev = fillDevTemplate(TEMPLATE, result)
-    expect(dev).toContain('<html class="dark" lang="cs">')
-    expect(dev).toContain('<body data-page="p">')
+    expect(dev).toContain('<html class="dark" lang="cs" data-pyreon-head-attrs="lang">')
+    expect(dev).toContain('<body data-page="p" data-pyreon-head-attrs="data-page">')
     expect(injectIntoTemplate(TEMPLATE, result)).toBe(dev)
   })
 
   it('a template without placeholders still gets the attributes', () => {
     const bare = '<!doctype html><html><head></head><body><div id="app"></div></body></html>'
     const out = injectIntoTemplate(bare, result)
-    expect(out).toContain('<html lang="cs">')
-    expect(out).toContain('<body data-page="p">')
+    expect(out).toContain('<html lang="cs" data-pyreon-head-attrs="lang">')
+    expect(out).toContain('<body data-page="p" data-pyreon-head-attrs="data-page">')
     expect(out).toContain('<div id="app"><h1>x</h1></div>')
   })
 

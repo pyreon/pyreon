@@ -6,7 +6,7 @@
 // second copy of each.
 import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
 import { isHeadAttrSafe } from './attr-guard'
-import { HEAD_ATTR, type HeadTag } from './context'
+import { documentAttrValue, HEAD_ATTR, type HeadTag } from './context'
 import { applyTitleTemplate } from './title'
 
 const VOID_TAGS = new Set(['meta', 'link', 'base'])
@@ -226,34 +226,100 @@ function readAttrs(html: string, i: number): { attrs: SourceAttr[]; end: number 
 }
 
 /**
- * Locate the first `<tagName …>` start tag in `html` and split its attribute
- * list. `<!doctype html>` and `<htmlx>` are not matches. `null` when the
- * fragment has no such tag.
+ * Elements whose content is text, not markup: a `<body>` inside a script string
+ * or a title is not a tag. (`<plaintext>` never closes, so it ends the scan.)
+ */
+const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext'])
+
+const TAG_NAME_START = /[a-z]/i
+
+/** Index of the end tag `</name` (case-insensitive, name-bounded) from `i`, or -1. */
+function findEndTag(html: string, lower: string, name: string, i: number): number {
+  const needle = `</${name}`
+  let at = lower.indexOf(needle, i)
+  while (at >= 0) {
+    const after = html.charAt(at + needle.length)
+    if (after === '' || after === '>' || after === '/' || SPACE.test(after)) return at
+    at = lower.indexOf(needle, at + needle.length)
+  }
+
+  return -1
+}
+
+/**
+ * Locate the document's real `<tagName …>` start tag: a small tokenizer that
+ * skips comments (`<!-- … -->`, including the IE conditional-comment forms),
+ * `<!doctype>` / `<?…>` declarations, end tags, and the TEXT content of
+ * raw-text elements (`<script>`, `<style>`, `<textarea>`, `<title>`, …), so a
+ * `<body>` inside a commented-out block or a script string is never taken for
+ * the real one. The first real match wins; an unterminated comment or
+ * raw-text element hides everything after it (as it does for a browser).
+ * `null` when there is no such tag.
  */
 function findStartTag(
   html: string,
   tagName: string,
 ): { start: number; end: number; attrs: SourceAttr[] } | null {
   const lower = html.toLowerCase()
-  const needle = `<${tagName}`
-  let start = lower.indexOf(needle)
-  while (start >= 0) {
-    const after = html.charAt(start + needle.length)
-    if (after === '>' || after === '/' || SPACE.test(after)) {
-      const parsed = readAttrs(html, start + needle.length)
-
-      return parsed === null ? null : { start, end: parsed.end, attrs: parsed.attrs }
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf('<', i)
+    if (lt < 0) return null
+    const next = html.charAt(lt + 1)
+    if (html.startsWith('<!--', lt)) {
+      // `<!-->` and `<!--->` are complete (empty) comments, so search from `<!` + 2.
+      const close = html.indexOf('-->', lt + 2)
+      if (close < 0) return null
+      i = close + 3
+      continue
     }
-    start = lower.indexOf(needle, start + needle.length)
+    if (next === '!' || next === '?' || next === '/') {
+      // Declaration, processing instruction or end tag: skip to its `>`.
+      const close = html.indexOf('>', lt + 2)
+      if (close < 0) return null
+      i = close + 1
+      continue
+    }
+    if (!TAG_NAME_START.test(next)) {
+      i = lt + 1
+      continue
+    }
+    let j = lt + 1
+    while (j < html.length && !/[\s/>]/.test(html.charAt(j))) j++
+    const name = lower.slice(lt + 1, j)
+    const parsed = readAttrs(html, j)
+    if (parsed === null) return null
+    if (name === tagName) return { start: lt, end: parsed.end, attrs: parsed.attrs }
+    if (RAW_TEXT.has(name)) {
+      const close = name === 'plaintext' ? -1 : findEndTag(html, lower, name, parsed.end)
+      if (close < 0) return null
+      i = close
+      continue
+    }
+    i = parsed.end
   }
 
   return null
 }
 
-/** Merge `attrs` into the first `<tagName>` start tag of `html`. */
-function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, string>): string {
-  const keys = Object.keys(attrs)
-  if (keys.length === 0) return html
+/** Render one attribute: `name` for an empty value, `name="value"` otherwise. */
+function attrText(name: string, value: string): string {
+  return value === '' ? name : `${name}="${value}"`
+}
+
+/**
+ * Merge `attrs` into the real `<tagName>` start tag of `html`, and write the
+ * ownership markers the client reads (`data-pyreon-head-attrs`: the names head
+ * set; `data-pyreon-head-class`: the class tokens head ADDED), so the client's
+ * first sync starts from exactly the server's ownership.
+ */
+function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, unknown>): string {
+  const writes: Array<[string, string]> = []
+  for (const k in attrs) {
+    const v = documentAttrValue(attrs[k])
+    if (v !== null && isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) writes.push([k, v])
+  }
+  if (writes.length === 0) return html
   const tag = findStartTag(html, tagName)
   if (tag === null) return html
   const parts = tag.attrs.map((a) => a.raw)
@@ -262,50 +328,61 @@ function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, 
     const key = a.name.toLowerCase()
     if (!indexOf.has(key)) indexOf.set(key, i)
   })
-  for (const k of keys) {
-    const v = attrs[k] as string
-    if (!isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) continue
-    const at = indexOf.get(k.toLowerCase())
-    let value = esc(v)
-    // `class` is a token list: the template's classes stay (as written), the
-    // head's are appended once (a theme class on `<html>` must survive
-    // `htmlAttrs: { class }`). Every other attribute: the head's value wins.
-    if (k.toLowerCase() === 'class' && at !== undefined) {
-      // A single-quoted source value may hold `"`; the result is double-quoted.
-      const tokens = (tag.attrs[at] as SourceAttr).value
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((t) => t.replace(/"/g, '&quot;'))
-      for (const t of v.split(/\s+/)) {
-        const escaped = esc(t)
-        if (escaped && !tokens.includes(escaped)) tokens.push(escaped)
-      }
-      value = tokens.join(' ')
-    }
-    const raw = `${k}="${value}"`
+  const set = (name: string, raw: string): void => {
+    const at = indexOf.get(name.toLowerCase())
     if (at === undefined) {
-      indexOf.set(k.toLowerCase(), parts.length)
+      indexOf.set(name.toLowerCase(), parts.length)
       parts.push(raw)
     } else {
       parts[at] = raw
     }
   }
+  const owned: string[] = []
+  for (const [k, v] of writes) {
+    if (k.toLowerCase() !== 'class') {
+      set(k, attrText(k, esc(v)))
+      continue
+    }
+    // `class` is a token list: the template's classes stay (as written), the
+    // head's are appended once, and head owns only the tokens it ADDED — the
+    // client's rule (`dom.ts` `syncClassTokens`).
+    const at = indexOf.get('class')
+    // A single-quoted source value may hold `"`; the result is double-quoted.
+    const tokens = at === undefined
+      ? []
+      : (tag.attrs[at] as SourceAttr).value.split(/\s+/).filter(Boolean).map((t) => t.replace(/"/g, '&quot;'))
+    for (const t of v.split(/\s+/)) {
+      const escaped = esc(t)
+      if (!escaped || tokens.includes(escaped)) continue
+      tokens.push(escaped)
+      owned.push(escaped)
+    }
+    if (tokens.length > 0) set(k, `${k}="${tokens.join(' ')}"`)
+  }
+  set(`${HEAD_ATTR}-attrs`, `${HEAD_ATTR}-attrs="${esc(writes.map(([k]) => k).join(','))}"`)
+  if (owned.length > 0) set(`${HEAD_ATTR}-class`, `${HEAD_ATTR}-class="${owned.join(' ')}"`)
   const open = `<${html.slice(tag.start + 1, tag.start + 1 + tagName.length)}`
 
   return html.slice(0, tag.start) + open + parts.map((p) => ` ${p}`).join('') + '>' + html.slice(tag.end)
 }
 
 /**
- * Write `useHead({ htmlAttrs, bodyAttrs })` into a document TEMPLATE (or a
- * fragment of one): the first `<html …>` start tag gets `htmlAttrs`, the
- * first `<body …>` start tag gets `bodyAttrs`.
+ * Write `useHead({ htmlAttrs, bodyAttrs })` into a document TEMPLATE: the
+ * real `<html …>` start tag gets `htmlAttrs`, the real `<body …>` start tag
+ * gets `bodyAttrs` (tags inside comments, scripts, styles, textareas and
+ * titles are skipped; the first real one wins).
  *
  * Merge rule: the head's value wins per attribute; `class` is merged (the
- * template's tokens stay, the head's are appended once). Values are escaped
- * and every name goes through the same guard as head tags (no event
- * handlers, nothing that breaks the attribute list). Attributes the head does
- * not set keep their source text byte-for-byte; with nothing to apply the
- * input is returned unchanged.
+ * template's tokens stay, the head's are appended once). Values follow the
+ * element renderer's rule (`null` / `undefined` / `false` skipped, `true` a
+ * bare attribute, anything else `String()`-ed), are escaped, and every name
+ * goes through the same guard as head tags (no event handlers, nothing that
+ * breaks the attribute list). The tag also gets the ownership markers the
+ * client reads (`data-pyreon-head-attrs`, `data-pyreon-head-class`), so
+ * hydration removes exactly what the server's head wrote and nothing the
+ * template or the app owns. Attributes the head does not set keep their
+ * source text byte-for-byte; with nothing to apply the input is returned
+ * unchanged.
  *
  * Apply it to the template BEFORE the rendered head and app are inserted, so
  * page content can never be mistaken for the document's own tags.
@@ -318,8 +395,8 @@ function mergeIntoStartTag(html: string, tagName: string, attrs: Record<string, 
  */
 export function applyDocumentAttrs(
   html: string,
-  htmlAttrs: Record<string, string> | undefined,
-  bodyAttrs: Record<string, string> | undefined,
+  htmlAttrs: Record<string, unknown> | undefined,
+  bodyAttrs: Record<string, unknown> | undefined,
 ): string {
   let out = html
   if (htmlAttrs) out = mergeIntoStartTag(out, 'html', htmlAttrs)

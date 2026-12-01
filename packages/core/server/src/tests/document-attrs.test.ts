@@ -54,21 +54,21 @@ async function serve(path: string): Promise<{ status: number; html: string }> {
 describe('createHandler (string mode) writes htmlAttrs / bodyAttrs into the document', () => {
   test('a page: head wins per attribute, class merged with the template', async () => {
     const { html } = await serve('/cs')
-    expect(html).toContain('<html lang="cs" class="dark theme-cs">')
-    expect(html).toContain('<body class="page home">')
+    expect(html).toContain('<html lang="cs" class="dark theme-cs" data-pyreon-head-attrs="lang,class" data-pyreon-head-class="theme-cs">')
+    expect(html).toContain('<body class="page home" data-pyreon-head-attrs="class" data-pyreon-head-class="home">')
     expect(html).toContain('<title>Domů</title>')
   })
 
   test('an islands-only page', async () => {
     const { html } = await serve('/islands')
-    expect(html).toContain('<html lang="cs" class="dark theme-cs">')
-    expect(html).toContain('<body class="page home">')
+    expect(html).toContain('<html lang="cs" class="dark theme-cs" data-pyreon-head-attrs="lang,class" data-pyreon-head-class="theme-cs">')
+    expect(html).toContain('<body class="page home" data-pyreon-head-attrs="class" data-pyreon-head-class="home">')
   })
 
   test('the not-found page', async () => {
     const { status, html } = await serve('/nope')
     expect(status).toBe(404)
-    expect(html).toContain('<html lang="de" class="dark">')
+    expect(html).toContain('<html lang="de" class="dark" data-pyreon-head-attrs="lang">')
   })
 
   test('a page that sets none serves the template tags byte-for-byte', async () => {
@@ -86,10 +86,29 @@ describe('template functions', () => {
     const a = processTemplate(TEMPLATE, withAttrs)
     const b = processCompiledTemplate(compileTemplate(TEMPLATE), withAttrs)
     expect(a).toBe(b)
-    expect(a).toContain('<html lang="cs" class="dark">')
-    expect(a).toContain('<body class="page" data-page="p">')
+    expect(a).toContain('<html lang="cs" class="dark" data-pyreon-head-attrs="lang">')
+    expect(a).toContain('<body class="page" data-page="p" data-pyreon-head-attrs="data-page">')
     // Rendered content that happens to contain an <html> tag is not touched.
     expect(a).toContain('<p>app <html lang="xx"></p>')
+  })
+
+  test('the compiled path writes once, into the same tag as processTemplate (never one per part)', () => {
+    const withAttrs = { ...data, htmlAttrs: { lang: 'cs' }, bodyAttrs: { id: 'b' } }
+    const templates = [
+      // an <html> candidate on both sides of the head slot
+      '<html><head><!--pyreon-head--></head><html class="dup"><body><!--pyreon-app--><!--pyreon-scripts-->',
+      // a script string holding <body> after the head slot
+      '<html><head><!--pyreon-head--><script>var s = "<body>"</script></head><body><!--pyreon-app--><!--pyreon-scripts-->',
+      // a commented-out <body> before the real one
+      '<html><head><!--pyreon-head--></head><!-- <body class="old"> --><body><!--pyreon-app-->',
+    ]
+    for (const t of templates) {
+      const a = processTemplate(t, withAttrs)
+      expect(processCompiledTemplate(compileTemplate(t), withAttrs)).toBe(a)
+      expect(a.match(/lang="cs"/g)).toHaveLength(1)
+      expect(a.match(/id="b"/g)).toHaveLength(1)
+    }
+    expect(processTemplate(templates[1] as string, withAttrs)).toContain('<script>var s = "<body>"</script>')
   })
 
   test('no attributes: output identical to before', () => {

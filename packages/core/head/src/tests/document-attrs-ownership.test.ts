@@ -1,0 +1,212 @@
+/**
+ * #5002 review — the server and the client must agree on which `<html>` /
+ * `<body>` attributes and class tokens the HEAD owns.
+ *
+ * The client removes only what it owns (`data-pyreon-head-attrs`,
+ * `data-pyreon-head-class`). A server that writes attributes WITHOUT those
+ * markers hands the client tokens it can never remove: template `base`, server
+ * head class `light`, client theme `dark` → `base light dark` forever. So the
+ * server writes the same markers, and every test here goes through the real
+ * server half (`renderWithHead` + `applyDocumentAttrs`) and then the real
+ * client half (`mount` → `syncDom`) over the document the server produced.
+ *
+ * Also locked here: the value rule (`null`/`undefined`/`false` skipped, `true`
+ * a bare attribute, anything else `String()`-ed — the element renderer's rule)
+ * on both halves, and that only the document's REAL `<html>` / `<body>` start
+ * tags are rewritten (never one inside a comment, a script, a style, a
+ * textarea or a title).
+ */
+import { h } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { mount } from '@pyreon/runtime-dom'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createHeadContext, HeadProvider, useHead, type UseHeadInput } from '../index'
+import { applyDocumentAttrs, renderWithHead } from '../ssr'
+
+const TEMPLATE = `<!doctype html>
+<html class="base" lang="en">
+  <head><!--pyreon-head--></head>
+  <body class="page"><div id="app"><!--pyreon-app--></div></body>
+</html>`
+
+/** Render `input` on the server and return the finished document. */
+async function serverDocument(input: () => UseHeadInput, template = TEMPLATE): Promise<string> {
+  function Page() {
+    useHead(input)
+    return h('div', null)
+  }
+  const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(h(Page, null))
+
+  return applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+    .replace('<!--pyreon-head-->', () => head)
+    .replace('<!--pyreon-app-->', () => html)
+}
+
+/** Make the live document's `<html>` / `<body>` attributes the server's. */
+function loadIntoDocument(doc: string): void {
+  const parsed = new DOMParser().parseFromString(doc, 'text/html')
+  const pairs: Array<[Element, Element]> = [
+    [document.documentElement, parsed.documentElement],
+    [document.body, parsed.body],
+  ]
+  for (const [live, src] of pairs) {
+    for (const a of [...live.attributes]) live.removeAttribute(a.name)
+    for (const a of [...src.attributes]) live.setAttribute(a.name, a.value)
+  }
+}
+
+let container: HTMLElement
+let dispose: (() => void) | undefined
+
+/** Hydrate a client page whose head comes from `input`. */
+function mountClient(input: () => UseHeadInput): void {
+  function Page() {
+    useHead(input)
+    return h('div', null)
+  }
+  dispose = mount(h(HeadProvider, { context: createHeadContext(), children: h(Page, null) }), container)
+}
+
+const classes = (el: Element) => [...el.classList]
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+})
+afterEach(() => {
+  dispose?.()
+  dispose = undefined
+  container.remove()
+  for (const el of [document.documentElement, document.body]) {
+    for (const a of [...el.attributes]) el.removeAttribute(a.name)
+  }
+})
+
+describe('server writes the ownership markers the client reads', () => {
+  it('server head class light, client theme dark: hydration swaps it, navigation removes it', async () => {
+    loadIntoDocument(await serverDocument(() => ({ htmlAttrs: { class: 'light' } })))
+    expect(classes(document.documentElement)).toEqual(['base', 'light'])
+
+    // The client reads the theme from localStorage: `dark`, not the server's `light`.
+    const route = signal<'themed' | 'plain'>('themed')
+    mountClient(() => (route() === 'themed' ? { htmlAttrs: { class: 'dark' } } : {}))
+    expect(classes(document.documentElement)).toEqual(['base', 'dark'])
+
+    route.set('plain') // navigate to a page that sets no head class
+    expect(classes(document.documentElement)).toEqual(['base'])
+  })
+
+  it('a page with no head class on the client removes the server head class on hydration', async () => {
+    loadIntoDocument(await serverDocument(() => ({ htmlAttrs: { class: 'light' } })))
+    mountClient(() => ({}))
+    expect(classes(document.documentElement)).toEqual(['base'])
+  })
+
+  it('a template token the head also sets is never removed (the template owns it)', async () => {
+    loadIntoDocument(await serverDocument(() => ({ htmlAttrs: { class: 'base light' } })))
+    const route = signal(true)
+    mountClient(() => (route() ? { htmlAttrs: { class: 'base light' } } : {}))
+    expect(classes(document.documentElement)).toEqual(['base', 'light'])
+    route.set(false)
+    expect(classes(document.documentElement)).toEqual(['base'])
+  })
+
+  it('a class the APP toggles on <html> at runtime survives head updates and navigations', async () => {
+    loadIntoDocument(await serverDocument(() => ({ htmlAttrs: { class: 'light' } })))
+    const route = signal<'a' | 'b' | 'none'>('a')
+    mountClient(() =>
+      route() === 'a' ? { htmlAttrs: { class: 'light' } } : route() === 'b' ? { htmlAttrs: { class: 'sepia' } } : {},
+    )
+    // A theme switcher writes the class list directly (as ThemeToggle does).
+    document.documentElement.classList.add('user-dark')
+    route.set('b')
+    expect(classes(document.documentElement)).toEqual(['base', 'user-dark', 'sepia'])
+    route.set('none')
+    expect(classes(document.documentElement)).toEqual(['base', 'user-dark'])
+    route.set('a')
+    expect(classes(document.documentElement)).toEqual(['base', 'user-dark', 'light'])
+  })
+
+  it('attributes other than class: a server-written one the client page does not set is removed', async () => {
+    loadIntoDocument(
+      await serverDocument(() => ({ htmlAttrs: { 'data-theme': 'light' }, bodyAttrs: { 'data-page': 'home' } })),
+    )
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    mountClient(() => ({ htmlAttrs: { lang: 'cs' } }))
+    expect(document.documentElement.getAttribute('data-theme')).toBeNull()
+    expect(document.body.getAttribute('data-page')).toBeNull()
+    expect(document.documentElement.getAttribute('lang')).toBe('cs')
+  })
+
+  it('the server document carries the markers', async () => {
+    const doc = await serverDocument(() => ({ htmlAttrs: { class: 'base light', lang: 'cs' } }))
+    expect(doc).toContain('<html class="base light" lang="cs" data-pyreon-head-attrs="class,lang" data-pyreon-head-class="light">')
+  })
+})
+
+describe('non-string values: one rule on the server and the client', () => {
+  // `htmlAttrs` is typed `Record<string, string>`, but JS callers (and loose
+  // configs) pass numbers, booleans and undefined. This used to throw inside
+  // the server serializer — a 500 in SSR, a failed page in SSG.
+  const loose = { lang: undefined, 'data-v': 2, hidden: true, 'data-off': false, 'data-null': null } as unknown as Record<string, string>
+
+  it('the server skips null / undefined / false, writes true bare, String()s the rest', async () => {
+    const doc = await serverDocument(() => ({ htmlAttrs: loose, bodyAttrs: loose }))
+    expect(doc).toContain('<html class="base" lang="en" data-v="2" hidden data-pyreon-head-attrs="data-v,hidden">')
+    expect(doc).toContain('<body class="page" data-v="2" hidden data-pyreon-head-attrs="data-v,hidden">')
+  })
+
+  it('applyDocumentAttrs called directly applies the same rule', () => {
+    expect(applyDocumentAttrs('<html><body>', loose, {})).toBe(
+      '<html data-v="2" hidden data-pyreon-head-attrs="data-v,hidden"><body>',
+    )
+  })
+
+  it('the client applies the same rule', () => {
+    mountClient(() => ({ htmlAttrs: loose }))
+    const el = document.documentElement
+    expect(el.getAttribute('data-v')).toBe('2')
+    expect(el.getAttribute('hidden')).toBe('')
+    expect(el.hasAttribute('lang')).toBe(false)
+    expect(el.hasAttribute('data-off')).toBe(false)
+    expect(el.hasAttribute('data-null')).toBe(false)
+  })
+})
+
+describe('only the real <html> / <body> start tags are rewritten', () => {
+  it('skips a commented-out tag', () => {
+    expect(applyDocumentAttrs('<html><!-- <body class="old"> --><body>', {}, { id: 'b' })).toBe(
+      '<html><!-- <body class="old"> --><body id="b" data-pyreon-head-attrs="id">',
+    )
+  })
+
+  it('skips tag text inside <script>, <style>, <textarea> and <title>', () => {
+    const doc
+      = '<html><head><title>a <body> b</title><style>p::after{content:"<body>"}</style>'
+        + '<script>var s = "<body>"; var t = "<html>"</script></head><body><textarea><body></textarea></body></html>'
+    expect(applyDocumentAttrs(doc, { lang: 'cs' }, { class: 'dark' })).toBe(
+      doc
+        .replace('<html><head>', '<html lang="cs" data-pyreon-head-attrs="lang"><head>')
+        .replace('</head><body>', '</head><body class="dark" data-pyreon-head-attrs="class" data-pyreon-head-class="dark">'),
+    )
+  })
+
+  it('a <script> whose text holds </scrip but not </script> does not end early', () => {
+    const doc = '<html><script>var a = "</scrip" + "t>"; var b = "<body>"</script><body>'
+    expect(applyDocumentAttrs(doc, {}, { id: 'b' })).toBe(
+      '<html><script>var a = "</scrip" + "t>"; var b = "<body>"</script><body id="b" data-pyreon-head-attrs="id">',
+    )
+  })
+
+  it('IE conditional comments: the uncommented <html> is the one rewritten, deterministically', () => {
+    const doc = '<!--[if IE]><html class="ie"><![endif]--><!--[if !IE]><!--><html class="x"><!--<![endif]--><body>'
+    expect(applyDocumentAttrs(doc, { lang: 'cs' }, {})).toBe(
+      '<!--[if IE]><html class="ie"><![endif]--><!--[if !IE]><!--><html class="x" lang="cs" data-pyreon-head-attrs="lang"><!--<![endif]--><body>',
+    )
+  })
+
+  it('an unterminated comment or raw-text element hides everything after it', () => {
+    expect(applyDocumentAttrs('<!-- <html>', { lang: 'cs' }, {})).toBe('<!-- <html>')
+    expect(applyDocumentAttrs('<script> <body>', {}, { id: 'b' })).toBe('<script> <body>')
+  })
+})

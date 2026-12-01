@@ -42,21 +42,21 @@ afterAll(async () => {
 describe('SSG writes useHead htmlAttrs / bodyAttrs into each page', () => {
   it('a page: <html lang> and <body> attributes are the page’s, the template class stays', () => {
     const doc = read('index.html')
-    expect(htmlTag(doc)).toBe('<html class="dark theme-cs" lang="cs">')
-    expect(bodyTag(doc)).toBe('<body data-page="home">')
+    expect(htmlTag(doc)).toBe('<html class="dark theme-cs" lang="cs" data-pyreon-head-attrs="lang,class" data-pyreon-head-class="theme-cs">')
+    expect(bodyTag(doc)).toBe('<body data-page="home" data-pyreon-head-attrs="data-page">')
     expect(doc).toContain('<title>Home</title>')
   })
 
   it('a page in another language gets its own <html lang>', () => {
-    expect(htmlTag(read('en/index.html'))).toBe('<html class="dark" lang="en">')
+    expect(htmlTag(read('en/index.html'))).toBe('<html class="dark" lang="en" data-pyreon-head-attrs="lang">')
   })
 
   it('an islands-only page', () => {
-    expect(htmlTag(read('islands/index.html'))).toBe('<html class="dark" lang="sk">')
+    expect(htmlTag(read('islands/index.html'))).toBe('<html class="dark" lang="sk" data-pyreon-head-attrs="lang">')
   })
 
   it('the 404 page', () => {
-    expect(htmlTag(read('404.html'))).toBe('<html class="dark" lang="de">')
+    expect(htmlTag(read('404.html'))).toBe('<html class="dark" lang="de" data-pyreon-head-attrs="lang">')
   })
 
   it('worker renders (ssg.workers) write the same documents', async () => {

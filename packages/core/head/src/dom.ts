@@ -130,18 +130,26 @@ function patchAttrs(el: Element, props: Record<string, string>): void {
 
 /**
  * `class` on <html> / <body> is a token list shared with the template (a
- * theme class, a no-js marker): head adds its tokens and later removes only
- * the tokens it added, recorded in `data-pyreon-head-class`. The server
- * merges the same way (`applyDocumentAttrs`), so the first sync after
- * hydration finds its tokens already present and changes nothing.
+ * no-js marker) and the app (a theme switcher writing `classList`): head owns
+ * only the tokens it ADDED, recorded in `data-pyreon-head-class`, and removes
+ * only those. A token that was already present when head first asked for it
+ * belongs to whoever put it there and is never removed by head. The server
+ * writes the same marker (`applyDocumentAttrs`), so hydration starts from the
+ * server's ownership: a server `light` the client replaces with `dark` is
+ * removed, not orphaned.
  */
 function syncClassTokens(el: Element, value: string | undefined): void {
   const marker = `${ATTR}-class`
   const previous = (el.getAttribute(marker) ?? '').split(' ').filter(Boolean)
   const next = (value ?? '').split(/\s+/).filter(Boolean)
   for (const t of previous) if (!next.includes(t)) el.classList.remove(t)
-  for (const t of next) if (!el.classList.contains(t)) el.classList.add(t)
-  if (next.length > 0) el.setAttribute(marker, next.join(' '))
+  const owned: string[] = []
+  for (const t of next) {
+    if (!previous.includes(t) && el.classList.contains(t)) continue
+    el.classList.add(t)
+    owned.push(t)
+  }
+  if (owned.length > 0) el.setAttribute(marker, owned.join(' '))
   else el.removeAttribute(marker)
   if (el.getAttribute('class') === '') el.removeAttribute('class')
 }

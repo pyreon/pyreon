@@ -92,13 +92,19 @@ export function processTemplate(template: string, data: TemplateData): string {
 
 /** Fast path using a pre-compiled template */
 export function processCompiledTemplate(compiled: CompiledTemplate, data: TemplateData): string {
-  let [p0, p1] = compiled.parts
-  const [, , p2, p3] = compiled.parts
-  // `<html>` and `<body>` sit in the template text before the app slot, so
-  // only those two parts are rewritten — and only when the page set any.
+  const [p0, p1, p2, p3] = compiled.parts
   if (hasAttrs(data.htmlAttrs) || hasAttrs(data.bodyAttrs)) {
-    p0 = applyDocumentAttrs(p0, data.htmlAttrs, data.bodyAttrs)
-    p1 = applyDocumentAttrs(p1, data.htmlAttrs, data.bodyAttrs)
+    // The document attributes are located in the WHOLE template, once, exactly
+    // as `processTemplate` does: rewriting the parts one by one could take a
+    // tag from the wrong part, or write into two parts. Only pages that set
+    // `htmlAttrs` / `bodyAttrs` pay for the re-join.
+    const doc = applyDocumentAttrs(
+      `${p0}<!--pyreon-head-->${p1}<!--pyreon-app-->${p2}<!--pyreon-scripts-->${p3}`,
+      data.htmlAttrs,
+      data.bodyAttrs,
+    )
+
+    return processCompiledTemplate(compileTemplate(doc), { head: data.head, app: data.app, scripts: data.scripts })
   }
 
   return p0 + data.head + p1 + data.app + p2 + data.scripts + p3

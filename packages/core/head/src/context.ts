@@ -224,6 +224,29 @@ export interface HeadContextValue {
   resolveBodyAttrs(): Record<string, string>
 }
 
+/**
+ * The value rule for `htmlAttrs` / `bodyAttrs`, shared by the server writer
+ * (`applyDocumentAttrs`) and the client syncer (`syncDom`) — the element
+ * renderer's rule: `null` / `undefined` / `false` mean "no attribute", `true`
+ * is a bare attribute (`''`), anything else is `String()`-ed. The type says
+ * `string`, but JS callers pass numbers and booleans, and a non-string used to
+ * crash the server serializer.
+ */
+export function documentAttrValue(value: unknown): string | null {
+  if (value === null || value === undefined || value === false) return null
+
+  return value === true ? '' : String(value)
+}
+
+/** `Object.assign` with {@link documentAttrValue}: a later `undefined` / `false` unsets. */
+function assignDocumentAttrs(target: Record<string, string>, source: Record<string, unknown>): void {
+  for (const k in source) {
+    const v = documentAttrValue(source[k])
+    if (v === null) delete target[k]
+    else target[k] = v
+  }
+}
+
 export function createHeadContext(): HeadContextValue {
   const map = new Map<symbol, HeadEntry>()
 
@@ -250,8 +273,8 @@ export function createHeadContext(): HeadContextValue {
         else unkeyed.push(tag)
       }
       if (entry.titleTemplate !== undefined) titleTemplate = entry.titleTemplate
-      if (entry.htmlAttrs) Object.assign(htmlAttrs, entry.htmlAttrs)
-      if (entry.bodyAttrs) Object.assign(bodyAttrs, entry.bodyAttrs)
+      if (entry.htmlAttrs) assignDocumentAttrs(htmlAttrs, entry.htmlAttrs)
+      if (entry.bodyAttrs) assignDocumentAttrs(bodyAttrs, entry.bodyAttrs)
     }
 
     cachedTags = [...keyed.values(), ...unkeyed]

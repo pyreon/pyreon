@@ -141,9 +141,9 @@ const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
       name: 'applyDocumentAttrs',
       kind: 'function',
       signature:
-        'applyDocumentAttrs(html: string, htmlAttrs: Record<string, string> | undefined, bodyAttrs: Record<string, string> | undefined): string',
+        'applyDocumentAttrs(html: string, htmlAttrs: Record<string, unknown> | undefined, bodyAttrs: Record<string, unknown> | undefined): string',
       summary:
-        'Writes `renderWithHead()`\'s `htmlAttrs` / `bodyAttrs` into the first `<html …>` / `<body …>` start tags of a document template (`@pyreon/head/ssr`). The page\'s value wins per attribute; `class` is merged (the template\'s tokens stay, the page\'s are appended once), the same rule the client applies on hydration and navigation. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. `@pyreon/server` (`createHandler`, `processTemplate`, `processCompiledTemplate`) and `@pyreon/zero` (SSG, dev SSR) call it for you.',
+        'Writes `renderWithHead()`\'s `htmlAttrs` / `bodyAttrs` into the real `<html …>` / `<body …>` start tags of a document template (`@pyreon/head/ssr`); tags inside comments, `<script>`, `<style>`, `<textarea>` and `<title>` are skipped. The page\'s value wins per attribute; `class` is merged (the template\'s tokens stay, the page\'s are appended once), the same rule the client applies on hydration and navigation, and the tag gets the ownership markers the client reads (`data-pyreon-head-attrs`, `data-pyreon-head-class`) so hydration removes only what the server\'s head added. `null` / `undefined` / `false` values are skipped, `true` is a bare attribute, anything else is `String()`-ed. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. `@pyreon/server` (`createHandler`, `processTemplate`, `processCompiledTemplate`) and `@pyreon/zero` (SSG, dev SSR) call it for you.',
       example: `import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)

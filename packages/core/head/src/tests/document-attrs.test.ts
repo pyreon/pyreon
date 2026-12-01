@@ -25,8 +25,8 @@ describe('applyDocumentAttrs', () => {
 
   it('writes attributes into <html> and <body>: head wins per attribute, class merges', () => {
     const out = applyDocumentAttrs(TEMPLATE, { lang: 'cs', class: 'dark theme-x', dir: 'ltr' }, { class: 'docs', 'data-page': 'home' })
-    expect(out).toContain(`<html class="dark no-js theme-x" lang="cs" data-x='1' dir="ltr">`)
-    expect(out).toContain(`<body class="page docs" data-page="home">`)
+    expect(out).toContain(`<html class="dark no-js theme-x" lang="cs" data-x='1' dir="ltr" data-pyreon-head-attrs="lang,class,dir" data-pyreon-head-class="theme-x">`)
+    expect(out).toContain(`<body class="page docs" data-page="home" data-pyreon-head-attrs="class,data-page" data-pyreon-head-class="docs">`)
     // Nothing else moved.
     expect(out.replace(/<html[^>]*>/, '').replace(/<body[^>]*>/, '')).toBe(
       TEMPLATE.replace(/<html[^>]*>/, '').replace(/<body[^>]*>/, ''),
@@ -35,14 +35,14 @@ describe('applyDocumentAttrs', () => {
 
   it('adds attributes to a bare tag and matches tag and attribute names case-insensitively', () => {
     expect(applyDocumentAttrs('<!DOCTYPE html><HTML LANG="en"><BODY>', { lang: 'de' }, { id: 'b' })).toBe(
-      '<!DOCTYPE html><HTML lang="de"><BODY id="b">',
+      '<!DOCTYPE html><HTML lang="de" data-pyreon-head-attrs="lang"><BODY id="b" data-pyreon-head-attrs="id">',
     )
-    expect(applyDocumentAttrs('<html><body>', { lang: 'cs' }, {})).toBe('<html lang="cs"><body>')
+    expect(applyDocumentAttrs('<html><body>', { lang: 'cs' }, {})).toBe('<html lang="cs" data-pyreon-head-attrs="lang"><body>')
   })
 
   it('never matches the doctype, a longer tag name, or a quoted > inside the tag', () => {
     expect(applyDocumentAttrs('<!doctype html><htmlx><html data-a="1>2">', { lang: 'cs' }, {})).toBe(
-      '<!doctype html><htmlx><html data-a="1>2" lang="cs">',
+      '<!doctype html><htmlx><html data-a="1>2" lang="cs" data-pyreon-head-attrs="lang">',
     )
   })
 
@@ -53,7 +53,7 @@ describe('applyDocumentAttrs', () => {
       { lang: '"><script>alert(1)</script>', onclick: 'alert(1)', 'a b': 'x' },
       { class: '"evil' },
     )
-    expect(out).toBe('<html lang="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"><body class="&quot;evil">')
+    expect(out).toBe('<html lang="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;" data-pyreon-head-attrs="lang"><body class="&quot;evil" data-pyreon-head-attrs="class" data-pyreon-head-class="&quot;evil">')
     warn.mockRestore()
   })
 
@@ -72,8 +72,8 @@ describe('renderWithHead → applyDocumentAttrs', () => {
     const doc = applyDocumentAttrs(TEMPLATE, htmlAttrs, bodyAttrs)
       .replace('<!--pyreon-head-->', () => head)
       .replace('<!--pyreon-app-->', () => html)
-    expect(doc).toMatch(/<html class="dark no-js" lang="cs" data-x='1'>/)
-    expect(doc).toContain('<body class="page home">')
+    expect(doc).toMatch(/<html class="dark no-js" lang="cs" data-x='1' data-pyreon-head-attrs="lang">/)
+    expect(doc).toContain('<body class="page home" data-pyreon-head-attrs="class" data-pyreon-head-class="home">')
     expect(doc).toContain('<title>Home</title>')
   })
 })
