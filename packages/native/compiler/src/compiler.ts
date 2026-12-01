@@ -397,15 +397,22 @@ export function createCompiler<Target extends string = never>(
       }),
     )
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
-    const known = [...module.warnings, ...warnings, ...emitted.warnings].filter((w) => untypeableLiteralSurvives(w, emitted.code))
+    const known = [...module.warnings, ...warnings, ...emitted.warnings].filter((w) =>
+      untypeableLiteralSurvives(w, emitted.code, resolvedOptions.target),
+    )
 
     return withSwiftRenames(swift, {
       code: emitted.code,
+      // One line per distinct message, in first-seen order: the same literal shape (or the same plugin limitation)
+      // reached N times is one thing to fix, and N identical lines buried the other warnings (#4961 review: one
+      // Kotlin file went from 7 warnings to 29).
       warnings: [
-        ...known,
-        ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
-        ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
-        ...verbatimPlatformWarnings(swift.source, emitted.code, resolvedOptions.target, known),
+        ...new Set([
+          ...known,
+          ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
+          ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
+          ...verbatimPlatformWarnings(swift.source, emitted.code, resolvedOptions.target, known),
+        ]),
       ],
     }, merged, suffix)
   }

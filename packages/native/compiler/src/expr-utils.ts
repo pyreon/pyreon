@@ -6,6 +6,7 @@
 // SAME idiomatic native emit the hand-written `.set(x().map(...))`
 // form produces (no IIFE, no closure-invocation noise).
 
+import { swiftIdent } from './identifier-safety'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StructIR, TypeIR } from './types'
 
@@ -657,9 +658,58 @@ export function untypeableFieldReason(
     return 'the two branches of the conditional do not share one type the synthesis can name (both must be scalars, arrays of one element type, or objects of one shape; an empty `[]` branch takes the other branch\'s array type, so both cannot be empty)'
   }
 
+  // A field whose type WAS inferred as a declared struct / class (`{ row: maybe() }` with `maybe(): Row | undefined`)
+  // is refused on purpose: a synthesized literal's fields are scalars, scalar arrays and nested literals. Say that,
+  // and name the type, rather than "could not be inferred".
+  const refused = inferField === undefined ? null : namedTypeText(inferField(value))
+  if (refused !== null) {
+    return `its type is \`${refused}\`, and a field holding a struct / class value (or an array or optional of one) is not supported in a synthesized literal — only scalars, arrays of scalars and nested object literals are`
+  }
+
   // Untypeable ⇒ named, by construction: a field the synthesis rejects that no rule explains still gets a cause, or
-  // the bail site would emit the tuple in silence (an inferred struct / class value, an unknown read, a call).
+  // the bail site would emit the tuple in silence (an unknown read, a call).
   return explainUntypeableField(value) ?? `its type could not be inferred as a scalar, an array of scalars or an object literal (a \`${x.kind}\` expression)`
+}
+
+/** `Row`, `Row | undefined`, `Row[]`: the text of a type that names a declared struct / class, or null for any other type. */
+function namedTypeText(t: TypeIR): string | null {
+  if (t.kind === 'typeRef') return t.name
+  if (t.kind === 'array') {
+    const el = namedTypeText(t.element)
+    return el === null ? null : `${el}[]`
+  }
+  if (t.kind === 'union') {
+    const present = t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+    const absent = t.branches.filter((b) => b.kind === 'null' || b.kind === 'undefined')
+    const inner = present.length === 1 ? namedTypeText(present[0]!) : null
+
+    return inner === null ? null : [inner, ...absent.map((b) => b.kind)].join(' | ')
+  }
+
+  return null
+}
+
+/**
+ * What the tuple fallback for an untypeable object literal does on `target`, for the literal's `fields`. Kotlin's
+ * `(a = …)` is named arguments with no constructor: invalid at any count. On Swift (each case checked with swiftc):
+ * a ONE-field `(a: …)` does not compile ("cannot create a single-element tuple with an element label"); a `nil`
+ * field does not either ("'nil' requires a contextual type"); any other `(a: …, b: …)` compiles as a labelled tuple,
+ * which is not `Codable`.
+ */
+export function untypeableLiteralConsequence(target: 'Swift' | 'Kotlin', fields: readonly { value: ExprIR }[]): string {
+  if (target === 'Kotlin') {
+    return 'the emit falls back to a tuple — named arguments with no constructor, which is INVALID Kotlin and fails the Gradle build'
+  }
+  if (fields.length === 1) {
+    return 'the emit falls back to a one-element labelled tuple, which does NOT compile (swiftc: "cannot create a single-element tuple with an element label")'
+  }
+  const nil = (e: ExprIR): boolean =>
+    e.kind === 'paren' ? nil(e.inner) : e.kind === 'literal' && (e.value === null || e.value === undefined)
+  if (fields.some((f) => nil(f.value))) {
+    return 'the emit falls back to a labelled tuple with a `nil` field, which does NOT compile (swiftc: "\'nil\' requires a contextual type")'
+  }
+
+  return 'the emit falls back to a labelled tuple, which COMPILES but is not `Codable` — `PyreonJSON.encode` and a `<WebView data=>` push then silently produce the wrong bytes at runtime'
 }
 
 function isScalarKind(t: TypeIR): boolean {
@@ -1649,13 +1699,25 @@ export function synthStructSuffix(): string {
  * the plugin re-emits its own way): a warning there blames code no build sees. So the warning is kept only when the
  * literal's tuple — `(a: …` on Swift, `(a = …` on Kotlin, an opening paren that is not a call — survived. Any other
  * warning is kept.
+ *
+ * The warning names the SOURCE field; the tuple carries the target's LABEL for it, so the search is for the label
+ * the tuple fallback writes: `swiftIdent` on Swift (`'my-row'` → `myRow`, `where` → `` `where` ``), the source name
+ * as written on Kotlin. Searching the source name on Swift dropped the warning for every non-identifier key.
  */
-export function untypeableLiteralSurvives(warning: string, code: string): boolean {
-  const m = /^object literal \{ ([^,}\s]+)[^}]*\}: no struct could be synthesized/.exec(warning)
+export function untypeableLiteralSurvives(warning: string, code: string, target: string): boolean {
+  const m = /^object literal \{ ([^,}]+?)(?:,[^}]*)? \}: no struct could be synthesized/.exec(warning)
   if (m === null) return true
-  const field = m[1]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const label = untypeableTupleLabel(m[1]!, target)
+  // A keyword label is backticked, or `name_` inside an `@Observable` scope (`swiftIdent`): either spelling counts.
+  const labels = label.startsWith('`') ? [label, `${label.slice(1, -1)}_`] : [label]
 
-  return new RegExp(`(?<![\\w)\\]?!>.])\\(\`?${field}\`? ?[:=] `).test(code)
+  return new RegExp(`(?<![\\w)\\]?!>.])\\((?:${labels.map(escape).join('|')}) ?[:=] `).test(code)
+}
+
+/** The label the tuple fallback writes for a field `name` on `target` (see the emitters' `warnUntypeableObjectLiteral` call sites). */
+export function untypeableTupleLabel(name: string, target: string): string {
+  return target === 'swift' ? swiftIdent(name) : name
 }
 
 /** Whether evaluating `e` can have an effect another field's value could observe (a call, a write, `new`). */

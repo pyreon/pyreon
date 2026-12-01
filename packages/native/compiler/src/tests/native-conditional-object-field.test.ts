@@ -184,3 +184,79 @@ export function App() {
     expect(swift).toContain('P(b: second(), a: "k")')
   })
 })
+
+/**
+ * Review of #4961. (1) The Swift consequence was worded "a labelled tuple, which COMPILES" for every literal; a
+ * one-field `(a: …)` and a `nil` field do not compile (each checked with swiftc here). (2) Identical warnings are one
+ * line, in first-seen order. (3) The survival filter searched the SOURCE field name, but Swift writes the label
+ * through `swiftIdent`, so `{ 'my-row': … }` → `(myRow: …)` lost a true warning. (4) A field whose type WAS inferred
+ * as a declared struct is named as refused, with its type, not as "could not be inferred".
+ */
+describe('the tuple fallback is described truly (#4961 review)', () => {
+  const app = (body: string, use = "'x'"): string => `
+import { Stack, Text } from '@pyreon/primitives'
+interface Row { id: string }
+function maybe(): Row | undefined { return undefined }
+function num(): number { return 1 }
+export function App() {
+  ${body}
+  return <Stack><Text>{${use}}</Text></Stack>
+}
+`
+  const swiftWarning = (src: string): string => {
+    const w = transform(src, { target: 'swift' }).warnings.filter((x) => x.startsWith('object literal {'))
+    expect(w).toHaveLength(1)
+    return w[0]!
+  }
+
+  it('a one-field tuple and a `nil` field are said not to compile, and swiftc agrees', () => {
+    for (const [body, said, swiftc] of [
+      ["const q = { a: num() === 1 ? [] : [1, 'x'] }", 'one-element labelled tuple, which does NOT compile', 'single-element tuple with an element label'],
+      ["const q = { a: null, b: num() }", 'with a `nil` field, which does NOT compile', "'nil' requires a contextual type"],
+    ] as const) {
+      const src = app(body)
+      expect(swiftWarning(src)).toContain(said)
+      expect(swiftWarning(src)).not.toContain('COMPILES')
+      const v = validateSwiftWithStubs(transform(src, { target: 'swift' }).code)
+      expect(v.ok, body).toBe(false)
+      expect(v.error ?? '', body).toContain(swiftc)
+    }
+  })
+
+  it('a several-field tuple with typed values is said to compile, and swiftc agrees', () => {
+    const src = app("const q = { a: num() === 1 ? [] : [1, 'x'], b: num() }")
+    expect(swiftWarning(src)).toContain('labelled tuple, which COMPILES but is not `Codable`')
+    const v = validateSwiftWithStubs(transform(src, { target: 'swift' }).code)
+    expect(v.ok ? [] : [v.error]).toEqual([])
+  })
+
+  it('a non-identifier key keeps its warning on Swift, where the tuple label is rewritten', () => {
+    const src = app("const q = { 'my-row': maybe() }")
+    const swift = transform(src, { target: 'swift' })
+    expect(swift.code).toContain('let q = (myRow: maybe())')
+    expect(swift.warnings.filter((x) => x.startsWith('object literal { my-row }'))).toHaveLength(1)
+    const kotlin = transform(src, { target: 'kotlin' })
+    expect(kotlin.code).toContain('(my-row = maybe())')
+    expect(kotlin.warnings.filter((x) => x.startsWith('object literal { my-row }'))).toHaveLength(1)
+  })
+
+  it('a struct-typed field is named as refused, with its type', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const w = transform(app('const q = { row: maybe() }'), { target }).warnings.join('\n')
+      expect(w, target).toContain('`row`: its type is `Row | undefined`, and a field holding a struct / class value')
+      expect(w, target).not.toContain('could not be inferred')
+    }
+  })
+
+  it('the same warning reached several times is reported once, in first-seen order', () => {
+    const src = app(
+      "const q = [{ a: null }, { a: null }, { a: null }]\n  const r = { b: null }\n  const s = { a: null }",
+      'String(q.length) + String(r) + String(s)',
+    )
+    for (const target of ['swift', 'kotlin'] as const) {
+      const w = transform(src, { target }).warnings.filter((x) => x.startsWith('object literal {'))
+      expect(new Set(w).size, target).toBe(w.length)
+      expect(w.map((x) => x.slice(0, x.indexOf('}') + 1)), target).toEqual(['object literal { a }', 'object literal { b }'])
+    }
+  })
+})

@@ -121,6 +121,8 @@ import {
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
+  untypeableLiteralConsequence,
+  untypeableTupleLabel,
 } from './expr-utils'
 import {
   asyncValueReturnWarning,
@@ -7187,7 +7189,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       }
       warnUntypeableObjectLiteral(e.fields)
       const fields = e.fields
-        .map((f) => `${swiftIdent(f.name)}: ${emitSwiftExpr(f.value, indent)}`)
+        .map((f) => `${untypeableTupleLabel(f.name, 'swift')}: ${emitSwiftExpr(f.value, indent)}`)
         .join(', ')
 
       return `(${fields})`
@@ -7207,7 +7209,10 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
  * equivalent is a labelled tuple typed `Any`, which COMPILES — and a tuple is
  * not `Codable`, so `PyreonJSON.encode`, a `<WebView data=>` push, or a Saver
  * silently produce the wrong bytes at runtime. One target refuses to build and
- * the other ships wrong data, from the same source line.
+ * the other ships wrong data, from the same source line. A ONE-field literal is
+ * the exception: Swift has no one-element labelled tuple, so `(a: …)` fails to
+ * compile too, and so does a `nil` field, which has no type of its own
+ * (`untypeableLiteralConsequence` words each case).
  *
  * Warning at the BAIL SITE rather than by pattern-matching shapes in the parser
  * is deliberate: the failure is a class (empty array, `null`/`undefined` field,
@@ -7223,9 +7228,7 @@ function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]):
   if (causes.length === 0) return
   _emitWarnings.push(
     `object literal { ${fields.map((f) => f.name).join(', ')} }: no struct could be synthesized ` +
-      `because ${causes.join('; ')}. So the emit falls back to a labelled tuple, which COMPILES ` +
-      `but is not \`Codable\` — \`PyreonJSON.encode\` and a \`<WebView data=>\` push then ` +
-      `silently produce the wrong bytes at runtime. Annotate the declaration ` +
+      `because ${causes.join('; ')}. So ${untypeableLiteralConsequence('Swift', fields)}. Annotate the declaration ` +
       `(\`signal<Shape>({ … })\`, or \`const x: Shape = { … }\`) — an annotated literal lowers ` +
       `to a real struct on both targets.`,
   )

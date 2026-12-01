@@ -132,6 +132,8 @@ import {
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
+  untypeableLiteralConsequence,
+  untypeableTupleLabel,
 } from './expr-utils'
 import {
   nilCoalesceTernary,
@@ -5816,9 +5818,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           return `${kotlinIdent(byNames.name)}(${args})`
         }
       }
-      warnUntypeableObjectLiteral(e.fields, 'Kotlin')
+      warnUntypeableObjectLiteral(e.fields)
       const fields = e.fields
-        .map((f) => `${f.name} = ${emitKotlinExpr(f.value, indent)}`)
+        .map((f) => `${untypeableTupleLabel(f.name, 'kotlin')} = ${emitKotlinExpr(f.value, indent)}`)
         .join(', ')
 
       return `(${fields})`
@@ -5837,10 +5839,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
  *
  *   Kotlin  `(id = "a", parent = null)` — named arguments with no constructor.
  *           Not valid Kotlin; the Gradle build dies on it.
- *   Swift   `(id: "a", parent: nil)` typed `Any` — a labelled tuple, which
+ *   Swift   `(id: "a", tags: [1, "x"])` typed `Any` — a labelled tuple, which
  *           COMPILES. Tuples are not `Codable`, so `PyreonJSON.encode`, a
  *           `<WebView data=>` push, or a Saver silently produce the wrong bytes.
- *           Compiling and being wrong is worse than not compiling.
+ *           Compiling and being wrong is worse than not compiling. (A ONE-field
+ *           `(a: …)` and a `nil` field do not compile:
+ *           `untypeableLiteralConsequence` words each case.)
  *
  * Warning HERE rather than in the parser is the point. The first version of
  * this diagnostic pattern-matched the one shape that had been observed — an
@@ -5854,20 +5858,14 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
  * lowers correctly today (the annotation supplies the missing types and both
  * targets emit a real struct), and a spec asserts it still does.
  */
-function warnUntypeableObjectLiteral(
-  fields: { name: string; value: ExprIR }[],
-  target: 'Kotlin' | 'Swift',
-): void {
+function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
   const causes: string[] = []
   for (const f of fields) {
     const why = untypeableFieldReason(f.value, _synthExprStructs, _synthExprStructKeys, (ex) => inferType(ex, _kotlinExprInferCtx))
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
   }
   if (causes.length === 0) return
-  const consequence =
-    target === 'Kotlin'
-      ? 'the emit falls back to a tuple — named arguments with no constructor, which is INVALID Kotlin and fails the Gradle build'
-      : 'the emit falls back to a labelled tuple, which COMPILES but is not `Codable` — so `PyreonJSON.encode` and a `<WebView data=>` push silently produce the wrong bytes at runtime'
+  const consequence = untypeableLiteralConsequence('Kotlin', fields)
   _emitWarnings.push(
     `object literal { ${fields.map((f) => f.name).join(', ')} }: no struct could be synthesized ` +
       `because ${causes.join('; ')}. So ${consequence}. Annotate the declaration ` +
