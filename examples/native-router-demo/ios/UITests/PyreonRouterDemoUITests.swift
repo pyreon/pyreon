@@ -1656,6 +1656,71 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
     }
 
+    /// The label of a native text, read once, or "<absent>".
+    private func label(_ app: XCUIApplication, _ id: String) -> String {
+        let element = app.staticTexts[id].firstMatch
+        return element.exists ? element.label : "<absent>"
+    }
+
+    /// Wait until a native text reads `expected`; the last value is in the failure message.
+    private func waitForLabel(_ app: XCUIApplication, _ id: String, _ expected: String, _ what: String) {
+        let deadline = Date().addingTimeInterval(30)
+        var last = label(app, id)
+        while last != expected && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            last = label(app, id)
+        }
+        XCTAssertEqual(last, expected, what)
+    }
+
+    /// The web tab (#4827, #4829): a followed in-page link is an entry of the PAGE's history (what the
+    /// back / forward edge swipe walks), a page the app replaced is not in it, `onLoad` runs once per
+    /// document, and an unreachable page reports `onError` with kind 'load' that a new `reloadKey` retries.
+    ///
+    /// The swipe itself is not driven here: XCUITest cannot start WebKit's back swipe. Measured on an
+    /// iOS 26.3 simulator: an edge drag of every shape (from x 0-5, press 0.01-0.3 s, slow to 1500 pt/s,
+    /// and `swipeRight`) pops a NavigationStack but never moved a WKWebView back, even one whose
+    /// `goBack()` worked. `allowsBackForwardNavigationGestures` and the history entry are held by
+    /// `PyreonWebViewTests.backNavigation` on a real WKWebView; this test walks the same history from the
+    /// page (`history.back()`).
+    func test_webTabBackHistoryLoadErrorAndRetry() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-pyreonTabsDemo"]
+        app.launchFresh()
+        XCTAssertTrue(app.staticTexts["tabs-feed-title"].waitToExist(timeout: 30), "TabsApp did not open")
+        app.tabBars.firstMatch.buttons["Web"].tap()
+        waitForLabel(app, "tabs-web-state", "at:#one", "page one never loaded")
+
+        // onError 'load' for the unreachable page, and a retry through reloadKey.
+        waitForLabel(app, "tabs-web-errors", "errors:1 load", "no onError for an unreachable page")
+        app.buttons["tabs-web-retry"].tap()
+        waitForLabel(app, "tabs-web-errors", "errors:2 load", "a new reloadKey did not load the page again")
+
+        // Follow the page's link: one entry of history; not a new document for onLoad.
+        let link = app.webViews.links["Go to two"].firstMatch
+        XCTAssertTrue(link.waitToExist(timeout: 20), "the page's link is not in the web view")
+        link.tap()
+        waitForLabel(app, "tabs-web-state", "at:#two", "the link was not followed")
+        XCTAssertEqual(label(app, "tabs-web-loads"), "loads:1", "onLoad ran for an in-page navigation")
+
+        // The link left one entry of history: going back returns to #one, in the same document. Under
+        // loadHTMLString it replaced the only entry, so neither this nor the swipe had anywhere to go.
+        let back = app.webViews.buttons["Back in page"].firstMatch
+        XCTAssertTrue(back.waitToExist(timeout: 20), "the page's Back button is not in the web view")
+        back.tap()
+        waitForLabel(app, "tabs-web-state", "at:#one", "the followed link left no history to go back to")
+        XCTAssertEqual(label(app, "tabs-web-loads"), "loads:1", "going back in the page loaded a new document")
+
+        // After the app swaps the page, its history starts again: nothing to go back to.
+        app.buttons["tabs-web-swap"].tap()
+        waitForLabel(app, "tabs-web-state", "at:page-two", "the swapped page never loaded")
+        let backOnTwo = app.webViews.buttons["Back in page"].firstMatch
+        XCTAssertTrue(backOnTwo.waitToExist(timeout: 20), "the swapped page's Back button is not in the web view")
+        backOnTwo.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertEqual(label(app, "tabs-web-state"), "at:page-two", "going back returned to the page the app replaced")
+    }
+
     /// A global `beforeEach` guard written INLINE (`(to) => to.path !== GUARDED_PATH`) blocks navigation in the real
     /// native router. Before, an inline guard was dropped with a warning, so this route was reachable on iOS.
     func test_inlineBeforeEachGuardBlocksNavigation() throws {
