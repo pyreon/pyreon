@@ -148,6 +148,7 @@ describe('the publish emulation resolves ranges with the function publish.ts use
       ['@pyreon/b', version],
       ['@pyreon/outside', version],
     ])
+
     return publishedManifest(manifest, versions, { fixedGroup, pre }) as {
       dependencies: Record<string, string>
       devDependencies: Record<string, string>
