@@ -47,6 +47,7 @@ const _perRequest = new WeakMap<CoreQueryClient, WeakMap<object, CoreQueryClient
 /** Dev only: clients that served a request, and clients already warned about. */
 const _served: WeakSet<CoreQueryClient> | null =
   process.env.NODE_ENV !== 'production' ? new WeakSet() : null
+
 const _devWarned: WeakSet<CoreQueryClient> | null =
   process.env.NODE_ENV !== 'production' ? new WeakSet() : null
 

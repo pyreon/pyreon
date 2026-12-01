@@ -99,6 +99,7 @@ it('(8) hydration round trip in the browser: dehydrated state renders without a 
             return 'refetched'
           },
         }))
+
         return <p>{() => String(q.data())}</p>
       }}
     </QueryClientProvider>,
