@@ -22,7 +22,8 @@
 // - ONE AES-256-GCM key, alias "pyreon.secure", generated lazily in
 //   AndroidKeyStore (hardware-backed where available; never leaves the
 //   Keystore — encryption happens through Cipher with the key handle).
-// - Values land in app-private SharedPreferences ("pyreon_secure") as
+// - Values land in app-private SharedPreferences ("pyreon_secure", for EVERY
+//   key alias — `location` reports the file, not the alias) as
 //   base64(iv):base64(ciphertext). The IV is the cipher's own random
 //   12-byte GCM nonce, stored alongside — standard GCM practice; never
 //   reuse an IV, never derive it.
@@ -65,7 +66,16 @@ public class KeystoreSecureBackend(
     private val keyAlias: String = "pyreon.secure",
 ) : PyreonSecureBackend {
     private val prefs =
-        context.applicationContext.getSharedPreferences("pyreon_secure", Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+
+    /**
+     * The app-private preferences file — and ONLY the file: every backend writes it whatever its
+     * [keyAlias], so two backends with different aliases still share (and overwrite, and remove)
+     * each other's entries; the alias only decides whether a read can decrypt one. The file is not
+     * namespaced by alias because @pyreon/auth 0.54 already stores Android sessions here under its
+     * own alias: moving them would sign every user out.
+     */
+    override val location: String get() = "android-keystore:$PREFS_FILE"
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -118,5 +128,10 @@ public class KeystoreSecureBackend(
     override fun remove(key: String): Boolean {
         prefs.edit().remove(key).apply()
         return true // idempotent — absent key is still "removed"
+    }
+
+    public companion object {
+        /** The one preferences file every [KeystoreSecureBackend] stores its entries in. */
+        public const val PREFS_FILE: String = "pyreon_secure"
     }
 }
