@@ -65,18 +65,51 @@ auth.claims()?.sub
 `exp` / `nbf`, and this sign-in's `nonce`. The key set is cached and re-fetched when a token names an unknown `kid`, so
 provider key rotation needs no restart.
 
+**An `openid` sign-in needs an ID token.** When `scope` includes `openid` (the default `openid profile email` and every
+preset do) and the provider publishes a `jwks_uri`, a token response without an `id_token` fails the sign-in with
+`missing_id_token` (OpenID Connect Core §3.1.3.3) and its tokens are revoked: without the ID token there is no verified
+identity, and the nonce that ties the result to this browser was never checked. A deliberately plain OAuth 2.0 sign-in
+still works — a `scope` without `openid`, or explicit metadata without a `jwks_uri` (`github`, `facebook`, `oauth2(…)`)
+— and signs in with `claims()` null. Only EXPLICIT metadata can leave `jwks_uri` out: a discovered provider is OpenID
+Connect, so a discovery document without `jwks_uri` (which OIDC Discovery §3 requires) fails with `no_jwks` before any
+redirect — configure a plain OAuth 2.0 provider with `createAuth({ metadata: oauth2(issuer, authorize, token) })`, not
+`issuer`. `useOidc` and the iOS / Android containers are discovery-only and support OpenID Connect providers only. If a provider you registered for OpenID Connect fails with `missing_id_token`, the
+client is registered for plain OAuth at the provider: fix the registration, or drop `openid` from `scope`.
+
 **Staying signed in.** `auth.expiresAt()` is when the access token expires (epoch ms). `await auth.refresh()` swaps in
-fresh tokens; a refreshed ID token must name the same `sub`, so a refresh can never switch users. Providers differ on
+fresh tokens; a refreshed ID token must name the same `sub`, so a refresh can never switch users, and a refresh can
+never attach an identity to a session that signed in without one (`subject_changed`). A refresh response may omit the
+ID token (OIDC Core §12.2): the verified claims and the logout hint stay, on web, iOS and Android, whatever the status
+was before the refresh. Providers differ on
 when they issue a refresh token: request `offline_access` in `scope`, and pass provider-specific parameters through
 `client.authorizationParams` (Google: `{ access_type: 'offline', prompt: 'consent' }`). The parameters that carry the
 flow's security (`state`, `nonce`, PKCE, `redirect_uri`, …) cannot be overridden there.
 
-**When a refresh fails.** If the provider cannot be reached or is unavailable (`network_error`, `provider_unavailable`
-for 429 / 5xx, `discovery_failed`, `jwks_failed`), the session is kept for a retry: `status()` is `'error'` with that
-code, the refresh token stays (on iOS and Android the stored session stays too), and `refresh()` tries again. Any other
+**Every request has a deadline.** Discovery, the key set, the code exchange, a refresh and a revocation each fail with
+`timeout` when the provider has not answered — response body included — within `timeoutMs` (default 30 000 ms;
+`createAuth({ timeoutMs })`, `useOidc({ timeoutMs })`, or `{ timeoutMs }` on the lower-level functions). `0` or
+`Infinity` disables it, and so does any value above 2 147 483 647 ms (about 24.8 days, the largest delay a timer
+supports — a longer one would fire at once). A negative number, `NaN` or a non-number throws `AuthError`
+`invalid_timeout` when you pass it (at construction for `createAuth`, `useOidc` and `createJwksCache`). A provider or proxy that accepts the connection and stalls therefore fails the sign-in instead
+of leaving it `signingIn`, and a stalled refresh fails instead of pinning every later `refresh()` to a promise that
+never settles. You do not need to wrap `fetch` for this. On iOS and Android the default transports time out after 30 s
+of silence and report the same `timeout` code.
+
+**When a refresh fails.** If the provider cannot be reached, is too slow or is unavailable (`network_error`, `timeout`,
+`provider_unavailable` for 429 / 5xx, `discovery_failed`, `jwks_failed`), the session is kept for a retry: `status()` is
+`'error'` with that code, the refresh token stays (on iOS and Android the stored session stays too), and the next
+`refresh()` sends a new request. Any other
 failure (the refresh token refused or revoked, a bad ID token) ends the session. When the token endpoint answered but
 the new ID token cannot be verified yet (key set unreachable), the new tokens — including a rotated refresh token — are
 kept, so the retry never presents a spent one.
+
+**A refresh timeout and rotating refresh tokens.** A `timeout` (like any dropped connection) does not say whether the
+provider processed the refresh. If it did and it rotates refresh tokens with reuse detection (Auth0, Okta, Keycloak
+with revoke-on-use), the token the session still holds is already spent: the retry presents it and the provider revokes
+the whole token family, so the session ends with a refusal and the user signs in again. `@pyreon/auth` does not guess
+here — retrying with the old token is the only option the client has, and it is the same for a connection lost after
+the request was sent. For a provider that is slow AND rotates, raise `timeoutMs` well above its worst response time
+rather than lowering it.
 
 **Redirect URIs are checked when you configure them.** A redirect URI the matcher would refuse (a non-ASCII host —
 write it in punycode — a percent-encoded dot, a backslash or whitespace) throws in `createAuth` and fails
@@ -301,7 +334,8 @@ and pass it down.
 on 2026-11-24, to be fixed after it):
 
 - **L1 — iOS Keychain items survive an uninstall.** The session is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (since 0.56; 0.55 and earlier used `AfterFirstUnlock`, which an encrypted backup moved to another device, and such sessions are re-protected in place the next time they are read): it never leaves the device and stays readable while locked after the first unlock, so a background refresh works. After a restore or transfer to a new device the user signs in again. To keep the old behaviour, pass `useOidc({ …, sessionAccessibility: 'afterFirstUnlock' })` (a string literal; any `useSecureStorage` class is accepted; Android always keeps the session on the device and the web ignores it), or in Swift `store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock)`. Keychain items still survive an uninstall and reinstall of the app.
-- **L2 — OAuth2-only sign-in.** A sign-in with a provider that returns no ID token (GitHub, Facebook) has no verified identity until a refresh brings an ID token, and two such sessions in one app cannot be told apart, so native instances never adopt each other's refresh of one.
+- **L2 — OAuth2-only sign-in.** A plain OAuth 2.0 sign-in (GitHub, Facebook, or a `scope` without `openid`) has no verified identity, and a refresh cannot add one; two such sessions in one app cannot be told apart, so native instances never adopt each other's refresh of one.
+- **Native request deadlines are per-read, not total.** `timeoutMs` is web-only. The default iOS and Android transports time out after 30 s without data (connect or read), which catches a provider that stalls, but a response that trickles in can take longer; a custom `PyreonAuthTransport` has only the deadline it sets itself.
 - **L3 — a flow for another provider is consumed.** On native, a callback carrying a flow started for another provider is refused but the flow is consumed, so that sign-in has to be retried. (Callback parameters are read by one rule on every target — URLSearchParams': a repeated parameter means its first value, a bad `%` escape stays literal, bytes that are not UTF-8 become U+FFFD — held to the shared vectors in `native/tests/callback-vectors.json`.)
 - **Native is unverified on a device against a real provider.** Native sign-in has never completed against a real provider. The native sources are compiled against the iOS and Android SDKs in CI and the `native-tasks` app runs on a simulator and an emulator, but only to the `network_error` path.
 - **Android custom schemes.** Another installed app can claim the scheme and receive the redirect (PKCE is then the only defence). The exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight, so other apps can no longer cancel or feed one. Prefer a verified App Link (see the Android setup above).

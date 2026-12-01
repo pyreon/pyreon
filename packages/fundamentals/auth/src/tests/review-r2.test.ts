@@ -45,7 +45,7 @@ describe('one redirect URI per provider — process-wide, whatever the flow stor
   it('discovered providers: a provider without iss cannot sign in on a shared URI, and a callback there must carry iss', async () => {
     const posts: string[] = []
     const discovery = (iss: string, sendsIss: boolean): FetchLike => async (u) => {
-      if (u.endsWith('openid-configuration')) return json(metaFor(iss, sendsIss ? { authorization_response_iss_parameter_supported: true } : {}))
+      if (u.endsWith('openid-configuration')) return json(metaFor(iss, { jwks_uri: `${iss}/jwks`, ...(sendsIss ? { authorization_response_iss_parameter_supported: true } : {}) }))
       posts.push(u)
 
       return json({ access_token: 'at', token_type: 'Bearer' })
@@ -74,7 +74,7 @@ describe('one redirect URI per provider — process-wide, whatever the flow stor
   it('a callback on a URI that became shared must carry iss, even for a sign-in started before', async () => {
     const posts: string[] = []
     const discovery = (iss: string): FetchLike => async (u) => {
-      if (u.endsWith('openid-configuration')) return json(metaFor(iss))
+      if (u.endsWith('openid-configuration')) return json(metaFor(iss, { jwks_uri: `${iss}/jwks` }))
       posts.push(u)
 
       return json({ access_token: 'at', token_type: 'Bearer' })

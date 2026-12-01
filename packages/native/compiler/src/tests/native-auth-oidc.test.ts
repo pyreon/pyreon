@@ -157,7 +157,7 @@ export function A() {
   })
 
   it('web-only options are ignored natively, silently', () => {
-    const r = transform(screen(`{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', flows: undefined, fetch: undefined }`), { target: 'swift' })
+    const r = transform(screen(`{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', flows: undefined, fetch: undefined, timeoutMs: 5000 }`), { target: 'swift' })
     expect(r.warnings).toEqual([])
   })
 

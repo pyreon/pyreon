@@ -48,7 +48,7 @@ interface OidcPayload {
 }
 
 /** Options whose meaning is web-only: the native runtime supplies its own store, browser and transport. */
-const WEB_ONLY_OPTIONS = new Set(['flows', 'redirect', 'fetch'])
+const WEB_ONLY_OPTIONS = new Set(['flows', 'redirect', 'fetch', 'timeoutMs'])
 const STRING_OPTIONS = ['issuer', 'clientId', 'redirectUri', 'nativeRedirectUri', 'scope', 'postLogoutRedirectUri'] as const
 
 /** `sessionAccessibility` values: the Swift `PyreonSecureAccessibility` cases and the Kotlin enum entries. */
