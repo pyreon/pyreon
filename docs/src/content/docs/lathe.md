@@ -1780,7 +1780,7 @@ never touched. Commit the manifest with the rest of the output.
   `xM` (one Swift property, `xM`), or `a` and `A` (one Kotlin getter, `getA`),
   does not build natively: its struct is the type the app reads, so a field is
   not renamed, and the native compiler names both keys in a "does NOT compile"
-  warning. Every other property name lowers — the empty name is `_empty`,
+  warning. So does a property named `_` (no property name in Swift or Kotlin). Every other property name lowers — the empty name is `_empty`,
   `Type` / `Protocol` are backticked, the name stays the JSON key, and the
   native schema's own members and type names are made unique and kept short.
 - **`int64: 'bigint'` is web-only.** The native modules decode `format: int64`
