@@ -140,10 +140,9 @@ class ScopeWalker {
         this.block(d.body, chain)
         if (d.cleanup !== undefined) this.block(d.cleanup, chain)
         return
-      case 'ext':
-        return
       default:
-        this.any(d, chain)
+        // A plugin declaration's payload is JSON, not IR.
+        if (d.kind !== 'ext') this.any(d, chain)
     }
   }
 
