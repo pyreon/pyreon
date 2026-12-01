@@ -1075,6 +1075,7 @@
       "version": "0.50.3",
       "dependencies": {
         "@pyreon/core": "workspace:*",
+        "@pyreon/hooks": "workspace:*",
         "@pyreon/primitives": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:*",

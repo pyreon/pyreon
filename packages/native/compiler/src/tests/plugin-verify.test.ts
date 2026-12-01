@@ -19,7 +19,10 @@ function read(dir: string, extension: string): string[] {
 
 const REAL = {
   swiftSources: read(join(NATIVE, 'swift'), '.swift'),
-  kotlinSources: read(join(NATIVE, 'kotlin'), '.kt'),
+  // `kotlin` plus the use-gated dirs (`kotlin-background`, pyreon.native.kotlinOptIn): all of them ship.
+  kotlinSources: readdirSync(NATIVE)
+    .filter((d) => d === 'kotlin' || d.startsWith('kotlin-'))
+    .flatMap((d) => read(join(NATIVE, d), '.kt')),
 }
 
 describe('verifyServiceTypes against the REAL runtime sources', () => {

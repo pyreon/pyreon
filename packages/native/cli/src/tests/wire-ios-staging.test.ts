@@ -49,6 +49,8 @@ const sourceDir = (name: string, files: Record<string, string>): string => {
 
 const wiring = (over: Partial<NativeWiring> = {}): NativeWiring => ({
   androidSrcDirs: [],
+  androidDependencies: [],
+  androidProguardFiles: [],
   iosSpmPackages: [],
   iosTargetSources: [],
   brokenDeclarations: [],

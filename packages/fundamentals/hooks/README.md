@@ -104,6 +104,7 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 | `useInterval(fn, delayMs)` | SSR-safe interval with auto-cleanup |
 | `useTimeout(fn, delayMs)` | SSR-safe timeout with auto-cleanup |
 | `useTimeAgo(date, opts?)` | Auto-updating "5 minutes ago" |
+| `useBackgroundTasks()` | `{ runs, lastRun, isScheduled, schedule, schedulePeriodic, cancel }` — named deferred work. Android: WorkManager (survives the app leaving the foreground). iOS: in-process while the screen is shown (no BGTaskScheduler; the compiler warns). Web: idle time / an interval while the page is open (a dev warning says so). Periodic tasks clamp to 15 minutes everywhere |
 
 ### Interaction
 
@@ -146,7 +147,7 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 | `useWebSocket(url, options?)` | `{ lastMessage, messages, isConnected, error, connect, send, close }` — reactive socket state; `autoConnect` defaults `true` to match what both native emitters synthesize |
 | `useSecureStorage()` | `{ write, read, remove, contains }` — app-wide secret store (write is KEY-first); web keeps an in-memory `Map` (never persisted), iOS Keychain / Android Keystore via PMTC. `serverSecureStorage` is the SSR-safe per-request alternative |
 | `usePush()` | `{ token, lastNotification, notifications, isAuthorized, error, isRegistered, tokenReceived, notificationReceived, authorize, fail, start, stop }` — push-notification state; mirrors the native `PyreonPushNotifications`. `start(register)` is idempotent |
-| `usePayments()` | `{ products, ownedProductIds, purchasing, error, owns, productsLoaded, purchaseStarted, purchaseSucceeded, purchaseFailed, restored, connect, purchase, restore }` — in-app-purchase state; mirrors the native `PyreonPayments`. `purchase`/`restore` are no-ops until `connect(register)` wires the app's store actions |
+| `usePayments()` | `{ products, ownedProductIds, purchasing, error, owns, productsLoaded, purchaseStarted, purchaseSucceeded, purchaseFailed, restored, connect, purchase, restore }` — in-app-purchase state; mirrors the native `PyreonPayments`. `purchase`/`restore` are no-ops until `connect(register)` wires the app's store actions. `connectStore(productIds)` wires the platform store instead: StoreKit 2 on iOS (products, purchase, restore, transaction updates); on Android (no Play Billing edge yet) and the web it sets `error` saying so |
 
 ### Composition
 
@@ -197,7 +198,7 @@ Full docs: [pyreon.dev/docs/hooks](https://pyreon.dev/docs/hooks) (or `docs/src/
 
 ## Native (iOS / Android)
 
-The platform-service hooks (`useShare`, `useOnline`, `useGeolocation`, … — 23 of them) and `useFetch` lower to SwiftUI and Compose through this package's plugin (`src/native-plugin.ts` and `src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`). It is the only copy: `@pyreon/native-compiler` carries no hooks table and no built-in plugin, so a bare `transform()` lowers none of them. The Swift/Kotlin runtime containers they hold ship under `native/`.
+The platform-service hooks (`useShare`, `useOnline`, `useGeolocation`, `useBackgroundTasks`, …) and `useFetch` lower to SwiftUI and Compose through this package's plugin (`src/native-plugin.ts` and `src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`). It is the only copy: `@pyreon/native-compiler` carries no hooks table and no built-in plugin, so a bare `transform()` lowers none of them. The Swift/Kotlin runtime containers they hold ship under `native/`.
 
 ## License
 

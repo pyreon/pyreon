@@ -19,7 +19,7 @@
  *
  * Usage: bun scripts/check-native-plugin-types.ts
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -64,7 +64,10 @@ export function checkPluginTypes(
     ...readSources(join(REPO_ROOT, 'packages/native/runtime-swift/Sources'), '.swift'),
   ]
   const kotlinSources = [
-    ...readSources(join(ownNativeDir, 'kotlin'), '.kt'),
+    // `kotlin` plus every use-gated dir (`kotlin-background`, …, `pyreon.native.kotlinOptIn`): all of them ship.
+    ...(existsSync(ownNativeDir) ? readdirSync(ownNativeDir) : [])
+      .filter((d) => d === 'kotlin' || d.startsWith('kotlin-'))
+      .flatMap((d) => readSources(join(ownNativeDir, d), '.kt')),
     ...readSources(join(REPO_ROOT, 'packages/native/runtime-kotlin/src/main'), '.kt'),
   ]
   return {

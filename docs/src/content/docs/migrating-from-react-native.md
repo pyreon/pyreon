@@ -94,7 +94,8 @@ The compiler recognizes a fixed set of hooks. The [capability matrix](/docs/mult
 | `fetch`, `react-query` | `useFetch`, `useQuery` |
 | WebSocket | `useWebSocket` |
 | `react-native-maps` | `useMap` |
-| In-app purchases | `usePayments` |
+| In-app purchases (`react-native-iap`) | `usePayments` (`connectStore` is StoreKit 2 on iOS) |
+| `expo-background-task`, `react-native-background-fetch` | `useBackgroundTasks` (WorkManager on Android) |
 | Sentry / crash reporting | `useCrashReporter` |
 | `useColorScheme`, `Dimensions` | `useColorScheme`, `useSizeClass` |
 

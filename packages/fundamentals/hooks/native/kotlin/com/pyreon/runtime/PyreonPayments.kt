@@ -53,6 +53,13 @@ public class PyreonPaymentActions(
     public val restore: () -> Unit,
 )
 
+/** What [PyreonPayments.connectStore] reports on Android: there is no Google Play Billing edge yet. */
+public class PyreonPaymentsStoreUnavailable(productIds: List<String>) :
+    IllegalStateException(
+        "connectStore(${productIds.joinToString()}) has no Google Play Billing edge on Android yet " +
+            "(testing Billing needs a Play Console account). Wire Billing through connect(register).",
+    )
+
 /**
  * Reactive purchase-state container — the Compose half of `usePayments`.
  * Exposes [products] / [ownedProductIds] / [purchasing] / [error] as Compose
@@ -126,6 +133,20 @@ public class PyreonPayments {
     /** Trigger a restore via the injected actions. No-op if not connected. */
     public fun restore() {
         actions?.restore?.invoke()
+    }
+
+    /**
+     * The platform-store edge, named rather than faked. iOS wires StoreKit 2
+     * here; Android has no Google Play Billing edge yet, because Billing only
+     * answers an app that has a Play Console record, in-app products and a
+     * license tester, none of which a credential-free test can have. So this
+     * sets [error] to [PyreonPaymentsStoreUnavailable] and leaves [products]
+     * empty, and the compiler warns when `usePayments()` is lowered for
+     * Android. Wire Billing yourself through [connect].
+     */
+    public fun connectStore(productIds: List<String>) {
+        if (actions != null) return
+        error.value = PyreonPaymentsStoreUnavailable(productIds)
     }
 
     private var actions: PyreonPaymentActions? = null

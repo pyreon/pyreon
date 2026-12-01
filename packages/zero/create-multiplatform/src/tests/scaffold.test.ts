@@ -355,6 +355,15 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(act).not.toContain('import android.app.Activity')
     // The runtime's BiometricPrompt gate compiles into every app that wires @pyreon/hooks.
     expect(get('android/app/build.gradle.kts')).toContain('implementation("androidx.biometric:biometric:1.1.0")')
+    // A USE-gated capability (useBackgroundTasks → WorkManager) is NOT a fixed dependency: an app that never uses it
+    // gets no androidx.work, no WorkManager initializer and no Room keep rule. The artifacts and R8 rules arrive from
+    // the files `pyreon-native wire` writes for the capabilities the source uses.
+    const gradle = get('android/app/build.gradle.kts')
+    expect(gradle).not.toContain('androidx.work')
+    expect(gradle).toContain('file("pyreon-native.dependencies")')
+    expect(gradle).toContain('.forEach { implementation(it) }')
+    expect(gradle).toContain('proguardFile("pyreon-native-rules.pro")')
+    expect(get('android/app/proguard-rules.pro')).not.toContain('RoomDatabase')
   })
 
   it('build-android.sh stamps the FQN package the MainActivity import needs', () => {
@@ -376,8 +385,8 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(g).toContain('isMinifyEnabled = true')
     expect(g).toContain('getDefaultProguardFile("proguard-android-optimize.txt")')
     expect(g).toContain('"proguard-rules.pro"')
-    // The placeholder proguard file ships (app-specific keep rules go here;
-    // the framework needs none).
+    // The placeholder proguard file ships (app-specific keep rules go here; a
+    // use-gated capability's rules come from pyreon-native-rules.pro).
     const pg = get('android/app/proguard-rules.pro')
     expect(pg).toContain('kotlinx-serialization')
     expect(pg).toContain('NO manual rules')

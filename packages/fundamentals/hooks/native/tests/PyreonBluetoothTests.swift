@@ -44,6 +44,7 @@ struct PyreonBluetoothTests {
             PyreonSpeechTests.runAll()
             PyreonCrashReporterTests.runAll()
             PyreonFetchTests.runAll()
+            PyreonBackgroundTasksTests.runAll()
         }
         print("[PyreonBluetoothTests] all assertions passed")
         // This directory's single @main also drives the sibling suites — see

@@ -822,6 +822,28 @@ public final class PyreonPayments {
   public func owns(_ productId: String) -> Bool { false }
   public func purchase(_ productId: String) {}
   public func restore() {}
+  public func connectStore(_ productIds: [String]) {}
+}
+public protocol PyreonTaskRunner {
+  func runSoon(_ work: @escaping () -> Void) -> () -> Void
+  func every(_ seconds: Double, _ work: @escaping () -> Void) -> () -> Void
+}
+public struct PyreonMainQueueTaskRunner: PyreonTaskRunner {
+  public init() {}
+  public func runSoon(_ work: @escaping () -> Void) -> () -> Void { {} }
+  public func every(_ seconds: Double, _ work: @escaping () -> Void) -> () -> Void { {} }
+}
+public final class PyreonBackgroundTasks {
+  public static let minimumPeriodicMinutes = 15
+  public private(set) var runs: Int = 0
+  public private(set) var lastRun: String = ""
+  public private(set) var scheduled: Set<String> = []
+  public init(runner: PyreonTaskRunner = PyreonMainQueueTaskRunner()) {}
+  public func isScheduled(_ name: String) -> Bool { false }
+  public func schedule(_ name: String, _ run: @escaping () -> Void) {}
+  public func schedulePeriodic(_ name: String, _ everyMinutes: Int, _ run: @escaping () -> Void) {}
+  public func cancel(_ name: String) {}
+  public func stop() {}
 }
 public struct PyreonPushNotification: Sendable, Equatable {
   public let title: String?

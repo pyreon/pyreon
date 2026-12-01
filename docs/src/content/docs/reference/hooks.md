@@ -181,6 +181,7 @@ const idle = useIdle(30_000)               // Signal<boolean> — true after 30s
 | [`useAuth`](#useauth-hook) | hook | The device-proven auth-STATE container, shared across web / iOS / Android — mirrors the native `PyreonAuth<User>`… |
 | [`usePush`](#usepush-hook) | hook | Push-notification STATE + INJECTED REGISTRATION, shared across web / iOS / Android, mirroring the native… |
 | [`usePayments`](#usepayments-hook) | hook | In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments`… |
+| [`useBackgroundTasks`](#usebackgroundtasks-hook) | hook | Named deferred work from one shared source, run by each platform's own mechanism. |
 | [`useDatabase`](#usedatabase-hook) | hook | A tiny, SYNCHRONOUS document store, shared across web / iOS / Android, mirroring the native `PyreonDatabase` container… |
 | [`useCrashReporter`](#usecrashreporter-hook) | hook | The web half of the cross-platform crash-reporter container (`PyreonCrashReporter` natively). |
 | [`useAppState`](#useappstate-hook) | hook | Reactive app lifecycle phase — returns an ACCESSOR (call it in a reactive scope: `state()`), mirroring the native… |
@@ -1805,15 +1806,19 @@ onMount(() => push.start((handlers) => {
 ### `usePayments` `hook`
 
 ```ts
-() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; purchase(id): void; restore(): void }
+() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }
 ```
 
-In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). `price` is a pre-formatted STRING (the store formats it per storefront) on every target.
+In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. `connectStore(productIds)` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (`Product.products(for:)` in the given order, `Product.purchase()` with verified transactions finished, ownership from `Transaction.currentEntitlements` at connect and on `restore()`, `Transaction.updates` for the container lifetime), proven on the iOS Simulator against a local `.storekit` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): `connectStore` sets `error` and the compiler warns. The web has no platform store: `connectStore` sets `error` and warns once in development.
 
 **Example**
 
 ```tsx
+// The platform store (StoreKit 2 on iOS):
 const pay = usePayments()
+<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
+
+// Your own provider (any target):
 onMount(() => pay.connect({
   purchase: (id) => store.buy(id).then(() => pay.purchaseSucceeded(id)).catch((e) => pay.purchaseFailed(e)),
   restore: () => store.restorePurchases().then((ids) => pay.restored(ids)),
@@ -1826,8 +1831,40 @@ onMount(() => pay.connect({
 - Calling `purchase(id)` before `connect(actions)` — it is a total no-op (does not even set `purchasing`) rather than an error, so a missing `connect()` call silently does nothing
 - Assuming `purchaseSucceeded` clears `error` — it does not; only `productsLoaded`/`purchaseStarted`/`restored` clear it
 - Carrying `price` as a number and formatting it yourself — it is already a localized, pre-formatted string on every target; reformatting risks disagreeing with the storefront
+- Expecting `connectStore` to work on Android or the web — it is StoreKit 2 on iOS only; Android reports the missing Play Billing edge in `error` (and the compiler warns), the web reports that it has no platform store. Wire those targets through `connect(actions)`
+- Calling `connectStore` after `connect(actions)` (or the reverse) — both are idempotent connects, so the second one is a no-op
 
-**See also:** `useAuth` · `useSecureStorage`
+**See also:** `useAuth` · `useSecureStorage` · `useBackgroundTasks`
+
+---
+
+### `useBackgroundTasks` `hook`
+
+```ts
+() => { readonly runs: number; readonly lastRun: string; isScheduled(name: string): boolean; schedule(name: string, run: () => void): void; schedulePeriodic(name: string, everyMinutes: number, run: () => void): void; cancel(name: string): void }
+```
+
+Named deferred work from one shared source, run by each platform's own mechanism. Android: WorkManager (unique one-off / periodic work per name; the worker runs the handler on the main thread, so a task survives the app leaving the foreground, and a run with no mounted owner is retried). iOS: in-process (the main queue for `schedule`, a run-loop timer for `schedulePeriodic`) while the scheduling screen is shown, cancelled when it goes away; BGTaskScheduler is not used, and the compiler says so with a named warning. Web: idle time (`requestIdleCallback`, else a 0 ms timer) and `setInterval` while the page is open, with a one-time dev warning that the web has no background execution. On every target scheduling a name again replaces it, `schedulePeriodic` clamps to WorkManager's 15-minute floor, `isScheduled(name)` is reactive, and `runs` / `lastRun` count completed runs in this session.
+
+**Example**
+
+```tsx
+const bg = useBackgroundTasks()
+const synced = signal(0)
+
+<Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
+<Button onPress={() => bg.schedulePeriodic('refresh', 15, () => refresh())}>Refresh every 15 min</Button>
+<Text>Runs: {bg.runs} (last: {bg.lastRun === '' ? 'none' : bg.lastRun})</Text>
+```
+
+**Common mistakes**
+
+- Expecting a task to run with the app suspended on iOS or after the tab closes on the web — only Android (WorkManager) runs work outside the foreground; iOS and the web run it while the screen or page is shown, and both say so (a compiler warning on iOS, a dev warning on the web)
+- Passing an async handler and expecting the platform to wait for it — the handler is `() => void`; the run counts as done when it returns. Start async work from it and keep its result in a signal
+- Scheduling under one name from two screens and expecting both handlers to run — a name is unique on every target; the newest `schedule` replaces the earlier task
+- Asking for a period under 15 minutes — every target clamps it to 15 (WorkManager's minimum), so the three agree
+
+**See also:** `useInterval` · `usePush` · `useAppState`
 
 ---
 
