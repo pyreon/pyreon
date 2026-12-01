@@ -412,6 +412,25 @@ describe('native-gradle.sh', () => {
     expect(runWithFakeGradle([out], [0], { CI: '' })).toMatchObject({ status: 0 })
   })
 
+  // A retry after a download failure finds the compile attempt 1 ran UP-TO-DATE: not a cache restore, and the
+  // warnings attempt 1 printed still count.
+  it('a retry whose compile is up to date because attempt 1 ran it is not a stale compile', () => {
+    const first = `> Task :app:compileDebugKotlin\n${RESOLVE_FAILURE}`
+    const second = '> Task :app:compileDebugKotlin UP-TO-DATE\nBUILD SUCCESSFUL in 2s'
+    const r = runWithFakeGradle([first, second], [1, 0], { CI: 'true' })
+    expect(r).toMatchObject({ status: 0, calls: 2 })
+    expect(r.stdout).not.toContain('did not run')
+  })
+
+  it('keeps the warnings of the attempt that compiled when a retry succeeds', () => {
+    const first = `> Task :app:compileDebugKotlin\nw: file:///w/packages/a/X.kt:3:4 Redundant call of conversion method.\n${RESOLVE_FAILURE}`
+    const second = '> Task :app:compileDebugKotlin UP-TO-DATE\nBUILD SUCCESSFUL in 2s'
+    const r = runWithFakeGradle([first, second], [1, 0], { CI: 'true' })
+    expect(r).toMatchObject({ status: 1, calls: 2 })
+    expect(r.stdout).toContain('::error::Kotlin compiler warning: file:///w/packages/a/X.kt:3:4 Redundant call of conversion method.')
+    expect(r.stdout).not.toContain('did not run')
+  })
+
   it('PYREON_ALLOW_KOTLIN_WARNINGS=1 (a Kotlin/AGP bump) reports the warnings and passes', () => {
     const r = runWithFakeGradle(
       ["w: file:///w/packages/a/X.kt:1:2 'foo' is deprecated.\nBUILD SUCCESSFUL in 2s"],

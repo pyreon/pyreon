@@ -25,10 +25,20 @@
 # location (a daemon fallback or an environment diagnostic), which is echoed
 # as a `::warning::` and never fails the job.
 #
-# The check needs the compile to RUN: CI restores neither Gradle build outputs
-# nor the Kotlin DSL script cache. If a Kotlin compile task of this invocation
-# reports UP-TO-DATE or FROM-CACHE under CI, the step fails loudly instead of
-# passing on a compile that printed nothing.
+# The check needs the compile to RUN, because a compile that does not run prints
+# nothing. What holds:
+# - Kotlin SOURCE warnings: CI restores no Gradle build outputs, so each app's
+#   compile runs in every job. Under CI the step fails loudly if a Kotlin
+#   compile task reports UP-TO-DATE or FROM-CACHE without having run in an
+#   earlier attempt of this same invocation (a retry after a download failure
+#   legitimately finds it up to date; the warnings from the attempt that ran
+#   are kept and checked).
+# - BUILD-SCRIPT warnings: the Kotlin DSL script cache (~/.gradle/caches/<ver>/
+#   kotlin-dsl) is not restored across jobs, but it IS shared by the apps built
+#   in one job, so a build script byte-identical to one an earlier app in the
+#   same job compiled is not recompiled and does not reprint its warnings. The
+#   first app that compiles it still reports them, so the job still fails; the
+#   check is complete across jobs, not per app within a job.
 #
 # Escape hatch for the PR that bumps Kotlin or AGP (new deprecations land with
 # the bump): PYREON_ALLOW_KOTLIN_WARNINGS=1 reports the warnings as
@@ -46,21 +56,30 @@ generated_code='/com/pyreon/generated/'
 compiler_warning='^w: (file://)?/[^ ]+\.kts?:[0-9]+:[0-9]+:? '
 
 log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+# Every attempt's output: a compile that ran (and its warnings) in attempt 1 is
+# up to date in attempt 2, and must count for the whole invocation.
+all="$(mktemp)"
+trap 'rm -f "$log" "$all"' EXIT
 attempt=1
 while :; do
   gradle "$@" 2>&1 | tee "$log"
   rc=${PIPESTATUS[0]}
+  cat "$log" >> "$all"
   if [ "$rc" -eq 0 ]; then
-    stale="$(grep -E '^> Task :[^ ]*:compile[A-Za-z]*Kotlin (UP-TO-DATE|FROM-CACHE)' "$log" || true)"
+    # Up to date / from cache, and never run by any attempt of this invocation.
+    stale=""
+    while IFS= read -r task; do
+      [ -z "$task" ] && continue
+      grep -Eq "^> Task ${task}[[:space:]]*\$" "$all" || stale="${stale:+$stale; }> Task ${task} $(grep -Eom1 "^> Task ${task} (UP-TO-DATE|FROM-CACHE)" "$all" | awk '{print $4}')"
+    done <<< "$(grep -Eo '^> Task :[^ ]*:compile[A-Za-z]*Kotlin (UP-TO-DATE|FROM-CACHE)' "$all" | awk '{print $3}' | sort -u)"
     if [ -n "$stale" ] && [ "${CI:-}" = "true" ]; then
-      echo "::error::gradle $*: a Kotlin compile did not run (${stale//$'\n'/; }), so its warnings were never printed and the warning check (#4946) cannot see them. CI must not restore Gradle build outputs; remove that cache."
+      echo "::error::gradle $*: a Kotlin compile did not run (${stale}), so its warnings were never printed and the warning check (#4946) cannot see them. CI must not restore Gradle build outputs; remove that cache."
       exit 1
     fi
     while IFS= read -r line; do
       [ -n "$line" ] && echo "::warning::gradle $*: a w: line that is not a compiler warning about a source file (not failing the job): ${line#w: }"
-    done <<< "$(grep -E '^w: ' "$log" | grep -Ev "$compiler_warning" || true)"
-    warnings="$(grep -E "$compiler_warning" "$log" | grep -Fv "$generated_code" || true)"
+    done <<< "$(grep -E '^w: ' "$all" | grep -Ev "$compiler_warning" | awk '!seen[$0]++' || true)"
+    warnings="$(grep -E "$compiler_warning" "$all" | grep -Fv "$generated_code" | awk '!seen[$0]++' || true)"
     [ -z "$warnings" ] && exit 0
     count="$(printf '%s\n' "$warnings" | wc -l | tr -d ' ')"
     if [ "${PYREON_ALLOW_KOTLIN_WARNINGS:-}" = "1" ]; then
