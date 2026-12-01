@@ -7561,6 +7561,16 @@
       "bytes": 2166,
       "warnings": 0
     },
+    "example:native-router-demo/OfflinePage.tsx|swift": {
+      "sha": "b9c2a26c9979af19acb31eb59edf2ee5b410084e10084cee16179a9742e5be4a",
+      "bytes": 2251,
+      "warnings": 0
+    },
+    "example:native-router-demo/OfflinePage.tsx|kotlin": {
+      "sha": "33ca850f66b4dcecd4d9c71e597799ebbcab49053160af68fd116507e68281ca",
+      "bytes": 2063,
+      "warnings": 0
+    },
     "example:native-router-demo/QueryPage.tsx|swift": {
       "sha": "89e79db124a2d09de17889edbe467188bc919b92e0a2892f52d402fc7cb2d53c",
       "bytes": 1936,
@@ -7582,13 +7592,13 @@
       "warnings": 0
     },
     "example:native-router-demo/RouterApp.tsx|swift": {
-      "sha": "047cf65cb70291d84902f5f56cc8623ff6429b6fd6c70b1118a6402627e3c82b",
-      "bytes": 46557,
+      "sha": "c766ba9d932049a36b94ea7863e57ee289735d4924c279eb5d0e62f78e17ff32",
+      "bytes": 44318,
       "warnings": 1
     },
     "example:native-router-demo/RouterApp.tsx|kotlin": {
-      "sha": "095513575b5ab4c966fb9f53e927c3aa5711b9a107a7f5af774ac04cbe6e8dfc",
-      "bytes": 39132,
+      "sha": "4ee32286d368705cf47a49e058524e2c058345b0d79c98708f4bc9d136cda078",
+      "bytes": 37170,
       "warnings": 1
     },
     "example:native-router-demo/SpringPage.tsx|swift": {
