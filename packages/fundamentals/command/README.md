@@ -46,7 +46,7 @@ Things worth knowing:
 - A shortcut is registered through `@pyreon/hotkeys` once while the command is registered and enabled. Shortcuts with Ctrl, Alt or Meta fire in a text field; bare keys do not.
 - A later registration of an id wins until it is removed, so two screens can both offer "save".
 - `<CommandPalette>` is a native modal `<dialog>`: focus moves in and is kept in, comes back on close, the page behind is inert, scroll is locked without a shift, Escape goes back a page and then closes, and a live region says the count, "No results", "Loading…" and why a disabled command cannot run.
-- Async sources are debounced, cancellable and latest-wins; the previous rows stay while the next load.
+- Async sources are debounced, cancellable and latest-wins; the previous rows stay while the next load, and go when it fails, so rows that answer an older query are never listed (or run) next to the error.
 - Every word the palette says (`label`, `placeholder`, and `messages` such as `noResults`, `loading`, `recent`, `back`, `close`) takes a string or an accessor read when it is rendered or announced, so `() => i18n.t('…')` follows a locale switch in an open palette without remaking it.
 - On the server the registry and the palette are inert.
 

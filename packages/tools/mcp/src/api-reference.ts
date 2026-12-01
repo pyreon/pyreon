@@ -9707,6 +9707,14 @@ export const Busy = () => <CommandLoading />`,
     notes: '[EXPERIMENTAL] Shown while an async source or a run is pending (hidden from assistive technology: the live region says it). Added in v0.53.0.',
   },
 
+  'command/CommandError': {
+    signature: '(props: { class?, children? }) => VNode',
+    example: `import { CommandError } from '@pyreon/command/components'
+
+export const Failed = () => <CommandError />`,
+    notes: '[EXPERIMENTAL] Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. Added in v0.55.1.',
+  },
+
   'command/usePalette': {
     signature: '() => Palette',
     example: 'typeof usePalette',
