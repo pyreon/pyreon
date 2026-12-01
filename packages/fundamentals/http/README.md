@@ -241,6 +241,28 @@ RequestError                  base — catch this to cover everything
 `AbortError` is kept deliberately distinct: "the user navigated away" and
 "the API is down" demand opposite handling.
 
+### Timeout vs cancellation inside a middleware
+
+The request's signal says which one happened, the way `AbortSignal.timeout()`
+does. A timeout aborts `req.signal` with the request's own `TimeoutError`, the
+transport rejects with that same object, and the caller receives it — so a
+middleware can map a timeout to the app's own error before the caller sees
+it. A caller's `controller.abort(reason)` leaves `reason` on `req.signal.reason`
+unchanged, and the request settles with an `AbortError`. Neither is ever a
+`NetworkError`, and `retry()` replays neither — the timeout covers the whole
+call, backoff included.
+
+```ts
+const appErrors: HttpMiddleware = async (req, next) => {
+  try {
+    return await next(req)
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new AppError('no-answer') // req.signal.reason === e
+    throw e
+  }
+}
+```
+
 An `HttpError` carries its decoded `body` (JSON when it parses, the text
 otherwise; read from a clone, so `response.raw` stays readable). Declare
 `errors` on an endpoint to validate and TYPE it by status:

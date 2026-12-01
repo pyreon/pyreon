@@ -206,6 +206,23 @@ export class ResponseValidationError extends RequestError {
 }
 
 /**
+ * The error an ABORTED request settles with, read from its signal's reason.
+ *
+ * The request's own timeout aborts the signal with its {@link TimeoutError},
+ * so that same object comes back: a middleware, the transport and the caller
+ * all see one timeout. Any other reason is a cancellation — the caller's own
+ * reason (whatever it is: a string, an `Error`, `AbortSignal.timeout()`'s
+ * `DOMException`) stays on `signal.reason` untouched, and the request settles
+ * with an {@link AbortError}. Never a {@link NetworkError}: the transport
+ * failing BECAUSE the signal aborted is the abort, not a network failure.
+ */
+export function abortErrorFor(signal: AbortSignal | undefined, request?: HttpRequest): RequestError {
+  const reason: unknown = signal?.reason
+  if (reason instanceof TimeoutError) return reason
+  return new AbortError(request)
+}
+
+/**
  * True when `value` is a DOM abort — either our own {@link AbortError} or
  * the platform's `DOMException { name: 'AbortError' }`, which is what
  * `fetch` rejects with. Both must be treated as cancellation.

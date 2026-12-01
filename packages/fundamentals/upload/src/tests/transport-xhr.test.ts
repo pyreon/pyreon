@@ -353,6 +353,31 @@ describe('xhrHttpTransport: the http-client transport', () => {
     expect(xhr.last().aborted).toBe(true)
   })
 
+  it("an abort rejects with the signal's reason, so a client timeout reaches a middleware as its TimeoutError", async () => {
+    const reason = new Error('a reason of the caller')
+    const controller = new AbortController()
+    const c = xhrHttpTransport()(request({ signal: controller.signal }))
+
+    controller.abort(reason)
+    await expect(c).rejects.toBe(reason)
+    const seen: unknown[] = []
+    const client = createHttp({
+      baseUrl: 'https://api.test',
+      use: [async (req, next) => {
+        try {
+          return await next(req)
+        } catch (error) {
+          seen.push(error, req.signal?.reason)
+          throw error
+        }
+      }],
+    })
+
+    await xhrTransport({ client, url: '/slow', timeout: 20 }).upload(tf(), ctxOf()).catch(() => undefined)
+    expect((seen[0] as Error | undefined)?.name).toBe('TimeoutError')
+    expect(seen[1]).toBe(seen[0])
+  })
+
   it('an already aborted signal rejects without sending; a settled request drops its abort listener', async () => {
     const controller = new AbortController()
 
