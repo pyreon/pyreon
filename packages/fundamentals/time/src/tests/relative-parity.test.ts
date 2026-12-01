@@ -149,3 +149,44 @@ describe('a date-only target is a day: compared as a calendar day, never as hour
     expect(rel('2026-11-18T00:00', '2026-11-18T10:00:00Z', 'UTC')).toBe('10 hours ago')
   })
 })
+
+// #4934 (ported from format's relative-sign-of-zero.test.ts): a distance that truncates to zero keeps its direction in the sign
+// of zero, so `Intl.RelativeTimeFormat` with numeric: 'always' says "0 seconds ago" for a target under a second in the past.
+describe('the sign of zero carries the direction', () => {
+  const always = new Intl.RelativeTimeFormat('en-US', { numeric: 'always' })
+  const BASE = Date.UTC(2026, 10, 18, 12, 0, 0)
+
+  it.each([1, 400, 999])('%d ms in the past is -0 seconds ("0 seconds ago"); in the future +0 ("in 0 seconds")', (ms) => {
+    const past = relativeDistance(BASE - ms, BASE, 'UTC')
+    const future = relativeDistance(BASE + ms, BASE, 'UTC')
+
+    expect(past.unit).toBe('second')
+    expect(Object.is(past.value, -0)).toBe(true)
+    expect(always.format(past.value, past.unit)).toBe('0 seconds ago')
+    expect(auto.format(past.value, past.unit)).toBe('now')
+    expect(Object.is(future.value, 0)).toBe(true)
+    expect(always.format(future.value, future.unit)).toBe('in 0 seconds')
+  })
+
+  it('exactly base, and the same calendar day, have no direction: +0', () => {
+    expect(Object.is(relativeDistance(BASE, BASE, 'UTC').value, 0)).toBe(true)
+    expect(Object.is(relativeDistance(-0, 0, 'UTC').value, 0)).toBe(true)
+    for (const base of [Date.UTC(2026, 10, 18), BASE, Date.UTC(2026, 10, 18, 23, 59, 59)]) {
+      const sameDay = relativeDistance('2026-11-18', base, 'UTC')
+
+      expect(sameDay.unit).toBe('day')
+      expect(Object.is(sameDay.value, 0)).toBe(true)
+    }
+  })
+
+  it('in every unit, a past target reads as the past and a future one as the future', () => {
+    const S = 1000, M = 60 * S, H = 60 * M, D = 24 * H
+    for (const ms of [1, 400, 999, S, 59 * S + 999, M, 59 * M + 59 * S, H, 23 * H + 59 * M, D, 6 * D, 7 * D, 29 * D, 45 * D, 364 * D, 400 * D]) {
+      const past = relativeDistance(BASE - ms, BASE, 'UTC')
+      const future = relativeDistance(BASE + ms, BASE, 'UTC')
+
+      expect(always.format(past.value, past.unit), `-${ms}`).toMatch(/ ago$/)
+      expect(always.format(future.value, future.unit), `+${ms}`).toMatch(/^in /)
+    }
+  })
+})

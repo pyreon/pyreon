@@ -568,7 +568,7 @@ function Ago(props: { at: number }) {
 
 With `@pyreon/format` the last line becomes its relative formatter; the thresholds are the same as `formatRelativeTo`, so the same two moments give the same words (the rule is tested against its cases). A displayed value can lag the true boundary by up to one tick of its ticker. For a server-rendered page, provide the render instant and emit it with the page so the first client render matches (see [the clock hand-over](/docs/ambient)). In tests, `setClock(() => instant)` pins every one of these.
 
-`relativeDistance(target, base, zone)` is the same calculation as a plain function in `@pyreon/time/core`.
+`relativeDistance(target, base, zone)` is the same calculation as a plain function in `@pyreon/time/core`. A distance under a second keeps its direction in the sign of zero: `value` is `-0` for a target in the past ("0 seconds ago" with `numeric: 'always'`) and `+0` in the future or at exactly `base`, so pass it to `Intl.RelativeTimeFormat` as it is; a `value === 0` check is true for both.
 
 ## Errors and warnings
 
