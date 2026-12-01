@@ -4691,9 +4691,10 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
     return { kind: 'signal', name, type, initial }
   }
   if (calleeName === 'computed') {
-    // `computed<Mode>(…)`: a NAMED type argument is kept; the emitters apply it when it names an enum (see DeclIR).
+    // `computed<Mode>(…)`: a type argument naming one of the file's string-literal unions (an enum natively) is kept;
+    // any other (`computed<Label>` over `type Label = string`, a numeric union, a struct) is not, as before (see DeclIR).
     const written = ((init.typeArguments?.params as AnyNode[] | undefined)?.length ?? 0) > 0 ? parseGenericTypeArg(init, ctx) : undefined
-    const typed = written?.kind === 'typeRef' && written.args.length === 0 ? { type: written } : {}
+    const typed = written !== undefined && enumTypeRef(written, ctx) ? { type: written } : {}
     const arg = init.arguments?.[0]
     if (!arg || arg.type !== 'ArrowFunctionExpression') {
       ctx.warnings.push(
@@ -4859,15 +4860,20 @@ function withValueDeclType(
 /**
  * The NAMED type an initializer is cast to (`'on' as Mode`), which types its binding as an annotation would: the cast
  * is transparent to the value, so without this `const m = 'on' as Mode` emitted a String where the `Mode` enum is
- * expected (#4972). Only a plain named type over string literals (the values a union names): any other cast keeps
- * its existing lowering.
+ * expected (#4972). Only a string literal cast to one of the file's string-literal unions (an enum natively): any
+ * other cast keeps its existing lowering.
  */
 function castNamedType(init: AnyNode | undefined, ctx: ParseCtx): TypeIR | undefined {
   if (init?.type !== 'TSAsExpression' && init?.type !== 'TSTypeAssertion') return undefined
   if (!isStringLiteralLeaves(init.expression as AnyNode)) return undefined
   const t = parseTypeAnnotation(init.typeAnnotation, ctx)
 
-  return t.kind === 'typeRef' && t.args.length === 0 ? t : undefined
+  return enumTypeRef(t, ctx) ? t : undefined
+}
+
+/** Whether `t` names one of the file's string-literal union aliases — a type the emitters declare as an enum. */
+function enumTypeRef(t: TypeIR, ctx: ParseCtx): boolean {
+  return t.kind === 'typeRef' && t.args.length === 0 && ctx.enumTypeNames.has(t.name)
 }
 
 /** A string literal, or a conditional / parenthesis whose every branch is one (`flag ? 'on' : 'off'`). */

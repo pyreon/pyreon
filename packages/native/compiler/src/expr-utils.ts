@@ -414,11 +414,13 @@ export function synthLiteralStructName(
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  /** Names a file's enum (a string-literal union): a field holding one is typed as it (a `Codable` / serializable enum). */
+  isEnum?: (name: string) => boolean,
 ): string | null {
   if (fields.length === 0) return null
   const typed: { name: string; type: TypeIR }[] = []
   for (const f of fields) {
-    const t = synthFieldType(f.value, structs, keys, inferField)
+    const t = synthFieldType(f.value, structs, keys, inferField, isEnum)
     if (t === null) return null
     typed.push({ name: f.name, type: t })
   }
@@ -534,6 +536,7 @@ function synthFieldType(
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
 ): TypeIR | null {
   const scalar = scalarLiteralType(value)
   if (scalar !== null) return scalar
@@ -546,17 +549,20 @@ function synthFieldType(
     ) {
       return inferred
     }
+    // A value of a string-literal union (`{ mode: m }`): the field is that enum, which encodes as its raw string on
+    // both targets — the JSON the web sends (#4972). Without it the literal fell back to a tuple, which is no payload.
+    if (inferred.kind === 'typeRef' && inferred.args.length === 0 && isEnum?.(inferred.name) === true) return inferred
   }
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
-    const nested = synthLiteralStructName(value.fields, structs, keys, inferField)
+    const nested = synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
     return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
   }
   // Array literal → array of the (homogeneous) element type — nested objects
   // (`[{ sub: {…} }]`) synthesize an element struct; scalar-literal elements
   // give a scalar element.
   if (value.kind === 'array') {
-    const el = synthArrayElementType(value.elements, structs, keys, inferField)
+    const el = synthArrayElementType(value.elements, structs, keys, inferField, isEnum)
     return el === null ? null : { kind: 'array', element: el }
   }
   return null
@@ -567,6 +573,7 @@ function synthArrayElementType(
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
 ): TypeIR | null {
   if (elements.length === 0) return null
   // Array of object literals → element struct (first-element shape convention;
@@ -574,7 +581,7 @@ function synthArrayElementType(
   // require EVERY element to be an object literal).
   if (elements.every((e) => e.kind === 'object')) {
     const first = elements[0] as Extract<ExprIR, { kind: 'object' }>
-    const nested = synthLiteralStructName(first.fields, structs, keys, inferField)
+    const nested = synthLiteralStructName(first.fields, structs, keys, inferField, isEnum)
     return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
   }
   // Array of scalar literals → scalar element (require homogeneous kind).

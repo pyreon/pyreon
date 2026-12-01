@@ -174,7 +174,12 @@ import {
   rootedAtExtDecl,
   widenFloatSignals,
   isValueAccessorForFunction,
+  bindingType,
+  enumBindingType,
+  enumTyping,
 } from './infer-type'
+import type { EnumTyping } from './infer-type'
+import { enumRawValue, isSignalRef, isStringKeyedIndex, runtimeStringIntoEnumWarning, stringMemberOfEnum } from './enum-string'
 import {
   safeIdent,
   swiftArgLabel,
@@ -302,6 +307,8 @@ import type {
 let _enumNames: Set<string> = new Set()
 /** Enum name → its cases (the union's string literals), for a const reference read as a case (`constEnumCase`). */
 let _enumCases: Map<string, ReadonlySet<string>> = new Map()
+/** The file's enums as the inference contexts see them (`InferenceCtx.enums`), so a binding typed as one is one. */
+let _enumTyping: EnumTyping | undefined
 
 /**
  * In an enum position, a module `const` holding one of that enum's literals (`export const Shelf = 'reading'` read as
@@ -590,19 +597,19 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
 }
 
 /**
- * The `: Mode` a binding steered by an enum annotation needs: only when its value spells a case as a string literal
- * (`.off` has no type of its own to resolve against). A value that is already typed (`m`, `props.mode`) keeps its own
- * type, as before — annotating a String-typed const would turn a compiling binding into a mismatch.
+ * A binding annotated `t` (`const m: Mode = …`): the type steering its value and the `: Mode` the `let` needs. Both
+ * come from `enumBindingType`, the rule the inference applies too, so the binding is the enum natively exactly when
+ * it is typed as one: when its value spells a case or is already the enum. Only a value spelling a case needs the
+ * annotation (`.off` alone has nothing to resolve against); a runtime String keeps its String binding.
  */
-function enumBindingAnnotation(t: TypeIR | undefined, value: ExprIR): string {
-  const spellsCase = (e: ExprIR): boolean =>
-    (e.kind === 'literal' && typeof e.value === 'string') ||
-    (e.kind === 'identifier' && withExpectedType(t, () => constEnumCase(e.name)) !== undefined) ||
-    (e.kind === 'paren' && spellsCase(e.inner)) ||
-    (e.kind === 'ternary' && (spellsCase(e.then) || spellsCase(e.otherwise))) ||
-    (e.kind === 'logical' && (spellsCase(e.left) || spellsCase(e.right)))
-  const asEnum = enumAnnotation(t)
-  return asEnum !== undefined && spellsCase(value) ? `: ${swiftType(asEnum)}` : ''
+function swiftEnumBinding(t: TypeIR | undefined, value: ExprIR): { steer: TypeIR | undefined; ann: string } {
+  const asEnum = enumBindingType(t, value, _activeInferCtx)
+  // A runtime String keeps its String binding, as on main: it compiles and renders as before, and is named only where
+  // it reaches an enum position (a parameter, a prop, `.set`).
+  if (asEnum === undefined) return { steer: undefined, ann: '' }
+  const already = enumTypeOfExpr(value) !== undefined
+
+  return { steer: asEnum, ann: already ? '' : `: ${swiftType(asEnum)}` }
 }
 
 /**
@@ -611,10 +618,37 @@ function enumBindingAnnotation(t: TypeIR | undefined, value: ExprIR): string {
  * (`let m: Mode = .off` — `.off` alone has no type to resolve against, #4972).
  */
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
-  const steer =
-    d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : enumAnnotation(d.type)
+  if (d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')) {
+    return `let ${swiftIdent(d.name)} = ${withExpectedType(d.type, () => emitSwiftExpr(d.expr, indent))}`
+  }
+  const { steer, ann } = swiftEnumBinding(d.type, d.expr)
+  const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
 
-  return `let ${swiftIdent(d.name)}${enumBindingAnnotation(d.type, d.expr)} = ${withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))}`
+  return `let ${swiftIdent(d.name)}${ann} = ${swiftAtStringPosition(d.type, d.expr, value)}`
+}
+
+/** Name a runtime String written where the enum `expected` names is required (see `runtimeStringIntoEnumWarning`). */
+function warnRuntimeStringIntoEnum(expected: TypeIR | undefined, value: ExprIR, where: string): void {
+  const w = runtimeStringIntoEnumWarning(expected, value, where, _activeInferCtx)
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
+/**
+ * An enum-typed `sub` (emitted as `emitted`) where a String is read: its raw value (`list-view`), never the case —
+ * `"\(m)"` prints the case NAME (`listView`) and every other String position rejects the enum (enum-string.ts).
+ * Undefined when `sub` is not an enum.
+ */
+function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
+  if (enumTypeOfExpr(sub) === undefined) return undefined
+
+  return enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)), 'swift')
+}
+
+/** `emitted` for a position typed `expected`: the raw value when that type is a String and the value an enum. */
+function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emitted: string): string {
+  if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
+
+  return swiftEnumRaw(value, emitted) ?? emitted
 }
 
 /** Run `fn` with `t` as the enclosing return type when it names an enum, so a returned literal is its case. */
@@ -1203,8 +1237,11 @@ function swiftTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: n
     actual.element.float !== true
   )
     return `(${text}).map { Double($0) }`
+  // The enum ↔ String boundary (enum-string.ts): an enum into a `string` parameter is its raw value, and a runtime
+  // String into an enum parameter is named.
+  warnRuntimeStringIntoEnum(expected, arg, 'a parameter')
 
-  return text
+  return swiftAtStringPosition(expected, arg, text)
 }
 
 export function emitSwift(
@@ -1287,6 +1324,7 @@ export function emitSwift(
   }
   _enumNames = new Set(enums.map((e) => e.name))
   _enumCases = new Map(enums.map((e) => [e.name, new Set(e.cases)]))
+  _enumTyping = enumTyping(enums, moduleDecls)
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()
   _declaredStructs = structs
@@ -1415,6 +1453,8 @@ export function emitSwift(
     _helperReturns,
     _moduleConstTypes,
     moduleItems,
+    undefined,
+    _enumTyping,
   )
   // BOTH contexts: Swift keeps two (`_activeInferCtx` for the type-gated call
   // lowerings, `_exprInferCtx` for the condition + optional lowerings), and
@@ -1429,6 +1469,8 @@ export function emitSwift(
     _helperReturns,
     _moduleConstTypes,
     moduleItems,
+    undefined,
+    _enumTyping,
   )
   // Gap 3 PR-3.4 — reset KeepAlive-wrapper flag per transform.
   _needsSwiftKeepAliveWrapper = false
@@ -1919,6 +1961,8 @@ function emitSwiftComponent(c: ComponentIR): string {
     _helperReturns,
     _moduleConstTypes,
     _moduleItems,
+    undefined,
+    _enumTyping,
   )
   // Expose it to the object-literal emit so a non-literal field
   // (`{ id: count() }`) gets its struct-field type inferred.
@@ -2814,6 +2858,9 @@ function swiftTemplatePart(expr: ExprIR, indent: number): string {
   const emitted = emitSwiftExpr(expr, indent)
   // An optional interpoland prints `Optional(3)` / `nil` under Swift interpolation (optional-text.ts).
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _activeInferCtx))
+  // An enum interpolates its raw value (`list-view`), never the case name `listView` (enum-string.ts).
+  const raw = swiftEnumRaw(expr, emitted)
+  if (raw !== undefined) return spelling !== null ? optionalTextCall(raw, spelling) : raw
   if (spelling !== null) return optionalTextCall(emitted, spelling)
   const t = normalizeNumericAlias(inferType(expr, _activeInferCtx))
 
@@ -3090,8 +3137,9 @@ function emitSwiftDecl(
     const inlinedStmts = inlineValueConstsInStmts(d.body)
     const savedLocals = seedHandlerLocals(inlinedStmts, _exprInferCtx)
     const savedLocalsAct3 = seedHandlerLocals(inlinedStmts, _activeInferCtx)
-    // `computed<Mode>(() => { … return 'on' })`: its returns are emitted against the enum, like a typed function's.
-    const bodyLines = withEnumReturnType(d.type, () => emitSwiftStmtLines(inlinedStmts, 4).join('\n'))
+    // `computed<Mode>(() => { … return 'on' })`: when it is that enum (its pre-inferred type, `enumBindingType`), its
+    // returns are emitted against it, like a typed function's.
+    const bodyLines = withEnumReturnType(enumAnnotation(inferred), () => emitSwiftStmtLines(inlinedStmts, 4).join('\n'))
     _exprInferCtx.locals = savedLocals
     _activeInferCtx.locals = savedLocalsAct3
     const last = inlinedStmts[inlinedStmts.length - 1]
@@ -3110,8 +3158,9 @@ function emitSwiftDecl(
   const pre = inferCtx.computeds.get(d.name)
   const inferred = pre === undefined || pre.kind === 'unknown' ? inferType(d.expr!, inferCtx) : pre
   const swiftReturnType = swiftType(inferred)
-  // `computed<Mode>(…)`: the value is emitted against the enum, so its string literals are cases.
-  const value = withExpectedType(enumAnnotation(d.type), () => emitSwiftExpr(inlineValueConsts(d.expr!), 0))
+  // `computed<Mode>(…)`: the value is emitted against the enum when it is one, so its string literals are cases.
+  const { steer } = swiftEnumBinding(d.type, d.expr!)
+  const value = withExpectedType(steer, () => emitSwiftExpr(inlineValueConsts(d.expr!), 0))
   const annotated = inferred.kind === 'unknown' ? annotateComputedLiteral(d.name, d.expr!, inferCtx) : null
   if (annotated === null && inferred.kind !== 'unknown') inferCtx.computeds.set(d.name, inferred)
 
@@ -3373,8 +3422,7 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
     if (s.kind === 'let') {
       for (const c of [_exprInferCtx, _activeInferCtx]) {
         if (c.locals.has(s.name)) continue
-        const t = inferType(s.expr, c)
-        const typed = t.kind === 'unknown' && s.declaredType !== undefined ? s.declaredType : t
+        const typed = bindingType(s.declaredType, s.expr, c)
         // Any known type, not only an optional one: every type-gated lowering of a nested local
         // (`Object.keys(r)` over a `Record`, a numeric coercion) needs it (#4588).
         if (typed.kind !== 'unknown') c.locals.set(s.name, typed)
@@ -3729,9 +3777,10 @@ function emitSwiftFunction(
   try {
     if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
       const conciseExpr = inlineValueConsts((d.body[0]! as { expr: ExprIR }).expr)
-      const concise = withExpectedType(
-        conciseExpr.kind === 'object' ? _currentReturnType : undefined,
-        () => emitSwiftExpr(conciseExpr, 0),
+      const concise = swiftAtStringPosition(
+        _currentReturnType,
+        conciseExpr,
+        withExpectedType(conciseExpr.kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0)),
       )
       const vis = visibility === 'private' ? 'private ' : ''
       if (isAsync) {
@@ -3891,9 +3940,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const emptyLiteral =
         (s.expr.kind === 'array' && s.expr.elements.length === 0) ||
         (s.expr.kind === 'object' && s.expr.fields.length === 0)
-      const asEnum = enumAnnotation(s.declaredType)
-      const ann =
-        emptyLiteral && s.declaredType !== undefined ? `: ${swiftType(s.declaredType)}` : enumBindingAnnotation(s.declaredType, s.expr)
+      const isLiteralSteer = s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
+      const asEnum = isLiteralSteer ? { steer: undefined, ann: '' } : swiftEnumBinding(s.declaredType, s.expr)
+      const ann = emptyLiteral && s.declaredType !== undefined ? `: ${swiftType(s.declaredType)}` : asEnum.ann
       const kw = s.mutable || s.expr.kind === 'new-collection' ? 'var' : 'let'
       const prevTyped = _typedClosureLet
       if (s.expr.kind === 'arrow') _typedClosureLet = true
@@ -3903,12 +3952,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // field set alone: `{ label, value, color }` picked `Slice` over the
       // annotated `TooltipRow` (same names, same types), and a literal that
       // omitted an optional field matched nothing and emitted a TUPLE.
-      const steer =
-        s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
-          ? s.declaredType
-          : asEnum
+      const steer = isLiteralSteer ? s.declaredType : asEnum.steer
       try {
-        return `${kw} ${swiftIdent(s.name)}${ann} = ${withExpectedType(steer, () => emitSwiftExpr(s.expr, indent))}`
+        const value = withExpectedType(steer, () => emitSwiftExpr(s.expr, indent))
+        return `${kw} ${swiftIdent(s.name)}${ann} = ${swiftAtStringPosition(s.declaredType, s.expr, value)}`
       } finally {
         _typedClosureLet = prevTyped
       }
@@ -4348,8 +4395,12 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
   )
   if (subset !== null) return subset
 
-  return synthLiteralStructName(fields, _synthExprStructs, _synthExprStructKeys, (ex) =>
-    inferType(ex, _exprInferCtx),
+  return synthLiteralStructName(
+    fields,
+    _synthExprStructs,
+    _synthExprStructKeys,
+    (ex) => inferType(ex, _exprInferCtx),
+    (name) => _enumNames.has(name),
   )
 }
 
@@ -4847,6 +4898,10 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
   // `rethrows`, so the closure inherits the context and the CALL is marked `try` (see `case 'call'`).
   if (e.kind === 'arrow' && _swiftThrowCtx !== 'none' && !_swiftRethrowingArrows.has(e))
     return withSwiftThrowCtx('none', () => emitSwiftExpr(e, indent))
+  // A member of an enum value is a STRING member (`m.length`, `m.toUpperCase()`): TypeScript has no other on a
+  // string-literal union. Read on its raw value, typed as the String it is (enum-string.ts).
+  const onString = stringMemberOfEnum(e, (x) => (isSignalRef(x, _activeInferCtx, _signalNames) ? undefined : enumTypeOfExpr(x)))
+  if (onString !== undefined) return emitSwiftExpr(onString, indent)
   switch (e.kind) {
     case 'literal':
       if (typeof e.value === 'string') {
@@ -5097,6 +5152,9 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // description (optional-text.ts).
       if (e.callee.kind === 'identifier' && e.callee.name === 'String' && e.args.length === 1) {
         const spelling = interpolandAbsentSpelling(e.args[0]!, (x) => inferType(x, _activeInferCtx))
+        // `String(m)` over an enum is its raw value (enum-string.ts); `String(m)` does not compile on a Swift enum.
+        const raw = swiftEnumRaw(e.args[0]!, emitSwiftExpr(e.args[0]!, indent))
+        if (raw !== undefined) return spelling !== null ? optionalTextCall(raw, spelling) : raw
         if (spelling !== null) return optionalTextCall(emitSwiftExpr(e.args[0]!, indent), spelling)
       }
       if (
@@ -5575,9 +5633,14 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         // `[SelectOption]` state (a type error the initializer did not have,
         // because a declaration IS typed by its annotation).
         const targetType = inferType(e.callee.object, _activeInferCtx)
+        // The enum ↔ String boundary (enum-string.ts): a runtime String set on an enum signal is named, an enum set on a
+        // String signal is its raw value.
+        if (e.args[0] !== undefined) warnRuntimeStringIntoEnum(targetType, e.args[0], '`.set(…)` of an enum signal')
         const value = e.args[0]
-          ? withExpectedType(targetType.kind === 'unknown' ? undefined : targetType, () =>
-              emitSwiftExpr(e.args[0]!, indent),
+          ? swiftAtStringPosition(
+              targetType,
+              e.args[0],
+              withExpectedType(targetType.kind === 'unknown' ? undefined : targetType, () => emitSwiftExpr(e.args[0]!, indent)),
             )
           : '0'
         if (prevEnumType !== undefined || _activeEnumType !== undefined) {
@@ -6453,7 +6516,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       {
         const idxT = inferType(e.index, _activeInferCtx)
         const idxRaw = emitSwiftExpr(e.index, indent)
-        const idxOut = isFloatTypeIR(idxT) ? `Int(${idxRaw})` : idxRaw
+        const idxOut = isFloatTypeIR(idxT) ? `Int(${idxRaw})` : (isStringKeyedIndex(e, _activeInferCtx) ? swiftEnumRaw(e.index, idxRaw) : undefined) ?? idxRaw
 
         return `${emitSwiftExpr(e.object, indent)}[${idxOut}]`
       }
@@ -6642,14 +6705,20 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // A purely numeric `+` (neither side a string) never enters here and
       // falls through to the Int×Double arithmetic handling below unchanged;
       // a `string + unknown` leaves the unknown operand alone (best-effort).
+      // An ENUM operand is a string too (a string-literal union): `m + '!'`, `'mode: ' + m`, `a + b` all concatenate.
       if (
         e.op === '+' &&
         (inferType(e.left, _activeInferCtx).kind === 'string' ||
-          inferType(e.right, _activeInferCtx).kind === 'string')
+          inferType(e.right, _activeInferCtx).kind === 'string' ||
+          enumTypeOfExpr(e.left) !== undefined ||
+          enumTypeOfExpr(e.right) !== undefined)
       ) {
         const coerce = (sub: ExprIR, emitted: string): string => {
           // An OPTIONAL operand: `"n=" + u.nick` did not compile on Swift, and prints `n=null` on Kotlin.
           const spelling = interpolandAbsentSpelling(sub, (x) => inferType(x, _activeInferCtx))
+          // An enum operand is its raw value (enum-string.ts).
+          const raw = swiftEnumRaw(sub, emitted)
+          if (raw !== undefined) return spelling !== null ? optionalTextCall(raw, spelling) : raw
           if (spelling !== null) return optionalTextCall(emitted, spelling)
           const t = normalizeNumericAlias(inferType(sub, _activeInferCtx))
           // A DOUBLE operand takes the JS-faithful formatter: `String(250.0)`
@@ -6749,10 +6818,18 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         prevEnumType = _activeEnumType
         _activeEnumType = enumType
       }
-      const leftStr = emitSwiftExpr(e.left, indent)
-      const rightStr = emitSwiftExpr(e.right, indent)
+      let leftStr = emitSwiftExpr(e.left, indent)
+      let rightStr = emitSwiftExpr(e.right, indent)
       if (prevEnumType !== undefined || _activeEnumType !== undefined) {
         _activeEnumType = prevEnumType
+      }
+      // An enum against a String that is not a case literal (a variable, a template): compare its raw value — the
+      // literal side already became a case above (enum-string.ts).
+      if (enumType !== undefined) {
+        const isString = (x: ExprIR): boolean =>
+          enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && inferType(x, _activeInferCtx).kind === 'string'
+        if (isString(e.right)) leftStr = swiftEnumRaw(e.left, leftStr) ?? leftStr
+        else if (isString(e.left)) rightStr = swiftEnumRaw(e.right, rightStr) ?? rightStr
       }
       // Mixed Int×Double comparison — Swift requires SAME-type operands for
       // `> < >= <= == !=` (JS compares numbers freely). The arithmetic ops
@@ -7334,6 +7411,7 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     _moduleConstTypes,
     [...(savedInfer.moduleItems?.values() ?? [])],
     scope.receiver,
+    _enumTyping,
   )
   _signalNames = new Set(
     decls.flatMap((d) => (d.kind === 'signal' || d.kind === 'computed' ? [d.name] : [])),
@@ -7850,6 +7928,9 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // would never fire for an arrow-wrapped optional.
   const expr = resolveAccessorChild(e)
   const emitted = emitSwiftExpr(expr, indent)
+  // An enum renders its raw value (`list-view`), never the case name `listView` (enum-string.ts).
+  const raw = swiftEnumRaw(expr, emitted)
+  if (raw !== undefined) return typeIsOptional(inferType(expr, _activeInferCtx)) ? `\\(${optionalTextCall(raw, '')})` : `\\(${raw})`
   const t = normalizeNumericAlias(inferType(expr, _activeInferCtx))
   // An absent JSX text child renders nothing on the web. An OPTIONAL — an optional chain, or a read the inference
   // cannot type (a plugin's `q.data`, which is optional until the query resolves) — goes through
@@ -12246,7 +12327,12 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       // An accessor passed uncalled to a `() => T` prop is a VALUE natively (`data`, a signal): pass it as a closure.
       const expected = isUserComponent ? _componentPropsMap.get(e.tag)?.find((p) => p.name === a.name)?.type : undefined
       // An enum-typed prop takes its case (`<Badge mode="on" />` → `mode: .on`), as every other typed position does.
-      const value = withExpectedType(enumAnnotation(expected), () => emitSwiftExpr(a.value, indent))
+      const value = swiftAtStringPosition(
+        expected,
+        a.value,
+        withExpectedType(enumAnnotation(expected), () => emitSwiftExpr(a.value, indent)),
+      )
+      warnRuntimeStringIntoEnum(expected, a.value, `the prop \`${a.name}\` of <${e.tag}>`)
       argEntries.push({
         name: a.name,
         part: `${swiftArgLabel(safeIdent(a.name))}: ${isValueAccessorForFunction(a.value, expected, _activeInferCtx) ? `{ ${value} }` : value}`,

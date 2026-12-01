@@ -382,8 +382,8 @@
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|swift": {
-      "sha": "93e50cbf6b83cf27e8b8c0dfa82864c6527709c70fcb490aa3d290e2b928ed49",
-      "bytes": 7941,
+      "sha": "d99e3ad52b5582bc355a83247d43d29c643d51e632546df095c369a2ab44ff78",
+      "bytes": 7950,
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|kotlin": {
@@ -5762,8 +5762,8 @@
       "warnings": 0
     },
     "golden-fixture:storage-01.tsx|swift": {
-      "sha": "00e2aec93c07f47c278209fabacf61b8cc9b2fe115965b0828b6f84468e61685",
-      "bytes": 2156,
+      "sha": "b3e0fdde1703567eb48d77ca345c383da7532550d153ef7857e61353974ba8ee",
+      "bytes": 2141,
       "warnings": 0
     },
     "golden-fixture:storage-01.tsx|kotlin": {

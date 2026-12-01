@@ -151,9 +151,10 @@ export type DeclIR =
       expr?: ExprIR
       body?: StatementIR[]
       /**
-       * The explicit `computed<T>(…)` type argument, when it is a NAMED type. The emitters apply it when it names an
-       * ENUM (a string-literal union): the value is emitted against it, so a string literal in it is that enum's case
-       * and the property is declared as the enum. Any other `T` stays inferred from the value, as before.
+       * The explicit `computed<T>(…)` type argument, only when it names one of the file's string-literal unions (an
+       * enum natively). The value is emitted against it, so a string literal in it is that enum's case, and the
+       * property is declared as the enum when the value is one (`enumBindingType`). Any other `T` is not kept: the
+       * computed stays inferred from its value, as before.
        */
       type?: TypeIR
     }
