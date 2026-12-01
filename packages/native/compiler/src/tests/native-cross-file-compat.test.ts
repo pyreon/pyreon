@@ -76,6 +76,7 @@ export function ${name}(${params}) {
   return n
 }
 `
+
 const USE_HOOK = (name: string, spec: string, arg: string): string => `import { Text } from '@pyreon/primitives'
 import { ${name} } from '${spec}'
 export function App() {

@@ -396,6 +396,35 @@ export function App() {
   }, TOOLCHAIN_TIMEOUT)
 })
 
+// Review of #4994 (5a): a hook from a `.ts` module that reads `LIMIT` from `config.tsx` brings that import into the
+// file it is inlined into. Visibility and typing were read from the ORIGINAL imports, so `LIMIT` stayed private (and
+// untyped, `Any`) and the build failed with no warning. Both now read the file as hook inlining leaves it.
+describe('an export reached through an inlined hook from another module', () => {
+  it('is module-visible and typed in the file the hook is inlined into, compiled as one module', () => {
+    const built = build({
+      'config.tsx': `export const LIMIT = 3\n`,
+      'hooks.ts': `import { signal } from '@pyreon/reactivity'
+import { LIMIT } from './config'
+export function useLimited() {
+  const n = signal(LIMIT)
+  return n
+}
+`,
+      'App.tsx': `import { Text } from '@pyreon/primitives'
+import { useLimited } from './hooks'
+export function App() {
+  const n = useLimited()
+  return <Text>{String(n())}</Text>
+}
+`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) expect(built.warnings['App.tsx']![target]).toEqual([])
+    expect(built.code['config.tsx']!.swift).toMatch(/^let LIMIT/m)
+    expect(built.code['App.tsx']!.swift).toContain('@State private var n: Int = LIMIT')
+    expectModuleCompiles(built)
+  }, TOOLCHAIN_TIMEOUT)
+})
+
 describe('#4953: a store defined in another file', () => {
   it('lowers to the declaring file’s singleton in a component and inside a bearer token closure', () => {
     const built = build({
