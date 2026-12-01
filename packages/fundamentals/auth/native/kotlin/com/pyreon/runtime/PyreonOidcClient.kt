@@ -104,6 +104,9 @@ public object PyreonOidcClient {
         transport.send(request)
     } catch (e: PyreonAuthError) {
         throw e
+    } catch (e: java.net.SocketTimeoutException) {
+        // Past the transport's timeout: `timeout`, the code the web and iOS report.
+        throw PyreonAuthError("timeout", "request to ${request.url.substringBefore('?')} did not complete in time — the provider is slow or unreachable; retry")
     } catch (e: Exception) {
         throw PyreonAuthError("network_error", "request to ${request.url.substringBefore('?')} failed")
     }
@@ -190,6 +193,14 @@ public object PyreonOidcClient {
         }
         return PyreonTokenSet(access, t["id_token"] as? String, t["refresh_token"] as? String, PyreonJose.number(t["expires_in"]))
     }
+
+    /**
+     * True when the sign-in is OpenID Connect and so must end with a verified ID token (OIDC Core
+     * §3.1.3.3): the scope includes `openid` AND the provider publishes signing keys (`jwks_uri`).
+     * Mirrors the web `requiresIdToken`.
+     */
+    public fun requiresIdToken(meta: PyreonOidcMetadata, scope: String): Boolean =
+        meta.jwksUri != null && scope.split(Regex("\\s+")).contains("openid")
 
     /** Exchange the authorization code (PKCE verifier, public client — no secret). */
     public fun exchangeCode(meta: PyreonOidcMetadata, clientId: String, flow: PyreonAuthFlow, code: String, transport: PyreonAuthTransport): PyreonTokenSet =

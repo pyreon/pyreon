@@ -85,7 +85,9 @@ Understanding the round trip makes every option and error below obvious.
 3. **The user signs in at the provider**, which never shares the password with your app.
 4. **The redirect.** The provider sends the browser back to `redirectUri` with a short-lived `code`, the `state` and (RFC 9207) its `iss`. `useOidc` scrubs these from the URL first, then looks up the pending flow under a key made of the `state`, this provider, this client, this redirect URI and this browser — an unknown, reused or foreign `state` finds nothing — and checks that the callback arrived at the flow's own redirect URI and that `iss` (when the provider sends it) is the issuer. Giving every provider its own redirect URI is what stops the IdP mix-up attack for providers that send no `iss` (GitHub, Facebook and many others), so two providers may share one only if both send `iss` — see "One redirect URI per provider".
 5. **The code exchange.** The app posts the `code` with the PKCE verifier to the token endpoint and receives an access token, an ID token and (if you asked for `offline_access`) a refresh token.
-6. **ID-token verification.** Before anything reads as signed in, the ID token's signature is verified against the keys the provider publishes, and `iss`, `aud`, `azp`, `exp`, `nbf`, `sub` and **this flow's `nonce`** are checked. Only then does `status()` become `signedIn`.
+6. **ID-token verification.** Before anything reads as signed in, the ID token's signature is verified against the keys the provider publishes, and `iss`, `aud`, `azp`, `exp`, `nbf`, `sub` and **this flow's `nonce`** are checked. Only then does `status()` become `signedIn`. A token response with no ID token at all fails the sign-in with `missing_id_token` ([OpenID Connect Core §3.1.3.3](https://openid.net/specs/openid-connect-core-1_0.html#TokenResponseValidation)): without it there is no verified identity and the nonce was never checked. This applies whenever `scope` includes `openid` (the default) and the provider publishes signing keys; a deliberately plain OAuth 2.0 sign-in — a `scope` without `openid`, or `github` / `facebook` / `oauth2(…)` metadata — completes without one and `claims()` stays `null`.
+
+Every request to the provider in these steps (discovery, the key set, the code exchange — and later each refresh and revocation) has a deadline: it fails with `timeout` if the provider has not answered, body included, within `timeoutMs` (default 30 000 ms; `useOidc({ timeoutMs })` / `createAuth({ timeoutMs })`, `0` or `Infinity` disables it). A provider that accepts the connection and then stalls fails the sign-in instead of leaving it `signingIn` forever. On iOS and Android the default transports time out after 30 s without data and report the same code.
 
 The pending flow is single-use and expires after ten minutes. On the web it lives in `sessionStorage`, which is per-tab and survives the full-page round trip to the provider; native apps keep it in the Keychain (iOS) or an Android Keystore-encrypted store, so a sign-in survives the app being killed while the system browser is open.
 
@@ -191,7 +193,7 @@ On the server, validate the access token as your provider documents (a JWT acces
 
 `auth.refresh()` exchanges the refresh token for new tokens. Two rules make it safe:
 
-- **A refresh can never switch users.** If the provider returns a new ID token, it must verify and name the same `sub`; otherwise the session is cleared with `subject_changed`.
+- **A refresh can never switch users.** If the provider returns a new ID token, it must verify and name the same `sub`; otherwise the session is cleared with `subject_changed`. A refresh can confirm an identity but never introduce one: an ID token on the refresh of a session that signed in without one also ends it with `subject_changed`. A refresh response may omit the ID token ([OIDC Core §12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse)) — the verified claims and the logout hint are kept.
 - **Rotation is handled.** When the provider rotates the refresh token, the new one is kept; when it does not, the old one is reused.
 
 Providers differ on when they issue a refresh token:
@@ -229,7 +231,7 @@ On iOS and Android you rarely need this: the native session is restored from the
 
 ### When a refresh fails
 
-If the provider cannot be reached or is unavailable (`network_error`, `provider_unavailable` for 429 / 5xx, `discovery_failed`, `jwks_failed`), the session is kept for a retry: `status()` is `'error'` with that code, the refresh token stays (on iOS and Android the stored session stays too, so an offline launch does not sign the user out), and `refresh()` tries again. Any other failure — the refresh token refused or revoked, a bad ID token — ends the session. When the token endpoint answered but the new ID token cannot be verified yet (the key set unreachable), the new tokens, including a rotated refresh token, are kept, so the retry never presents a spent one.
+If the provider cannot be reached, is too slow or is unavailable (`network_error`, `timeout`, `provider_unavailable` for 429 / 5xx, `discovery_failed`, `jwks_failed`), the session is kept for a retry: `status()` is `'error'` with that code, the refresh token stays (on iOS and Android the stored session stays too, so an offline launch does not sign the user out), and the next `refresh()` sends a new request — a stalled one never pins later calls, because it times out after `timeoutMs`. Any other failure — the refresh token refused or revoked, a bad ID token — ends the session. When the token endpoint answered but the new ID token cannot be verified yet (the key set unreachable), the new tokens, including a rotated refresh token, are kept, so the retry never presents a spent one.
 
 `accessToken` never returns an expired token on any target (`useOidc().accessToken()` on the web, `accessToken` on iOS and Android): it is `null` once `expiresAt` has passed, until a refresh lands; the web's raw `createAuth().tokens()` is not gated. On iOS and Android a restored session whose access token has expired is `signingIn` until its refresh completes. The refresh starts when the screen appears (iOS: the compiler emits `.onAppear { auth.start() }`; Android: when the container enters the composition) or on the first `accessToken` read on iOS. Hand-written Swift or Kotlin can call `freshAccessToken()` to get a token refreshed first when needed (Swift: `await`; Kotlin: blocking, and it throws on the Android main thread). On iOS, reads of an expired token start at most one automatic refresh per 30 seconds.
 
@@ -361,7 +363,7 @@ createAuth({
 Give every provider its own redirect URI (register `/auth/callback/github` at GitHub, `/auth/callback/google` at Google). Most providers do not send `iss` on the redirect, so the redirect URI is the only thing that says which provider answered: with a shared one, a malicious or compromised provider you also offer can bounce the user to an honest one and receive the honest provider's code and your PKCE verifier (the OAuth mix-up attack, [RFC 9700 §4.4](https://www.rfc-editor.org/rfc/rfc9700#section-4.4)). Instances are registered process-wide by redirect URI: two providers may share one only if both send RFC 9207 `iss` (a multi-tenant Keycloak, say); a provider known not to is refused when it is constructed (explicit metadata) or when it signs in (`redirect_shared`, after discovery), and every callback on a shared URI must then carry `iss`. `auth.dispose()` releases an instance's claim (`useOidc` does it when its component unmounts, the iOS container on deinit, `rememberPyreonOidcAuth` when it leaves the composition); a disposed instance that signs in again registers again. The registry only sees providers that exist in the same process at the same time — not a page that builds only the provider the user picked — so separate redirect URIs remain the complete defence. It lives as long as the page or process: a module-level `createAuth` whose issuer you edit during hot reload keeps its old claim until a full reload, and in your own tests call `dispose()` on every instance a test creates. Native apps follow the same rule — see "Redirect URIs for native apps".
 :::
 
-GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified identity to read — `useOidc` (which is OIDC) does not apply to them; use `createAuth` with `metadata`.
+GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified identity to read — `useOidc` (which is OIDC) does not apply to them; use `createAuth` with `metadata`. Metadata without a `jwks_uri` is treated as plain OAuth 2.0, so these sign in without an ID token; still set `scope` to the scopes the provider knows (`read:user user:email` for GitHub).
 
 ## Errors
 
@@ -372,6 +374,7 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 | `cancelled` | Native: the user closed the browser before finishing. | Nothing — show the sign-in button again. |
 | `provider_error` | The provider redirected back with `error=` (the user clicked Deny, consent was required, …). | Offer to try again. |
 | `network_error` | A request to the provider could not be made (offline, DNS, TLS). | Retry when online. |
+| `timeout` | The provider did not answer a request within `timeoutMs` (default 30 s; on iOS and Android, 30 s without data). | Retry; a refresh keeps the session. Raise `timeoutMs` only for a provider that is slow by design. |
 | `discovery_failed` | The discovery document was missing, not JSON, or lacked endpoints. | Check the `issuer` value. |
 | `issuer_mismatch` | Discovery or the redirect's `iss` named a different issuer — the IdP mix-up attack. | Check the `issuer`; if it is right, the redirect was not from your provider. |
 | `issuer_missing` | The provider advertises RFC 9207 but the redirect had no `iss`. | A proxy stripped the parameter, or the redirect was forged. |
@@ -382,6 +385,7 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 | `missing_code` | The redirect carried neither a code nor an error. | Check the provider's client configuration (response type `code`). |
 | `token_exchange_failed` | The token endpoint refused the code (expired, reused, wrong redirect URI, PKCE mismatch). | Check the redirect URI is registered exactly; start again. |
 | `bad_token_response` | The token response was not JSON or had no bearer access token. | A provider or proxy fault. |
+| `missing_id_token` | An `openid` sign-in got a token response without an ID token. | The client is registered for plain OAuth at the provider: register it for OpenID Connect, or drop `openid` from `scope`. |
 | `no_jwks` / `jwks_failed` | The provider published no signing keys, or they could not be fetched. | A provider fault — an ID token that cannot be verified is refused, not trusted. |
 | `bad_signature` / `no_key` | The ID token was not signed by a key the provider publishes. | A forged token, or a key rotation the provider has not published yet. |
 | `bad_nonce` | The ID token belongs to a different sign-in. | A replayed or injected token. Start again. |
@@ -390,7 +394,7 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 | `too_old` | `verifyIdToken` with `maxAge`: the token was issued longer ago than allowed. | Sign in again. |
 | `bad_alg` / `bad_token` | An unsupported algorithm (only RS256 and ES256 are accepted) or a malformed token. | — |
 | `no_refresh_token` | `refresh()` without a refresh token. | Request `offline_access` (or Google's `access_type: 'offline'`). |
-| `subject_changed` | A refreshed ID token named a different user. | The session is cleared; sign in again. |
+| `subject_changed` | A refreshed ID token named a different user, or arrived for a session that signed in without one. | The session is cleared; sign in again. |
 | `insecure_url` / `invalid_url` | An issuer or endpoint was not https (loopback http is allowed for local development). | Fix the configuration. |
 | `reserved_param` | `authorizationParams` tried to set a parameter the flow owns (`state`, `nonce`, PKCE, `redirect_uri`, …). | Remove it — those cannot be overridden. |
 | `browser_failed` / `no_browser` | Native: the system browser could not be opened. | Rare; the device has no browser. |
@@ -683,7 +687,7 @@ Native code bakes the configuration in at compile time, so `useOidc`'s options m
 | You write | Native result |
 | --- | --- |
 | `issuer`, `clientId`, `nativeRedirectUri`, `scope`, `postLogoutRedirectUri`, `authorizationParams` as literals | Baked into `PyreonOidcAuth(…)` |
-| `flows`, `redirect`, `fetch` | Web-only — ignored on native, silently |
+| `flows`, `redirect`, `fetch`, `timeoutMs` | Web-only — ignored on native, silently (native transports time out after 30 s without data) |
 | An option read from props or computed at runtime | Warning naming the option; nothing is emitted |
 | An `http://` issuer that is not loopback | Warning — native refuses it exactly as the web does |
 | A reserved `authorizationParams` key (`state`, `nonce`, …) | Warning |
@@ -745,7 +749,8 @@ The live demo at the top of this page is built exactly this way — its provider
 **Known limits** (accepted for the first release on 2026-11-24, to be fixed after it) — read these before you ship:
 
 - **L1 — iOS Keychain backups.** The session is stored with `kSecAttrAccessibleAfterFirstUnlock`, not `…ThisDeviceOnly`: an encrypted backup moves it to another device, and Keychain items survive an uninstall.
-- **L2 — OAuth2-only sign-in.** A sign-in with a provider that returns no ID token (GitHub, Facebook) has no verified identity until a refresh brings an ID token, and two such sessions in one app cannot be told apart, so native instances never adopt each other's refresh of one.
+- **L2 — OAuth2-only sign-in.** A plain OAuth 2.0 sign-in (GitHub, Facebook, or a `scope` without `openid`) has no verified identity, and a refresh cannot add one; two such sessions in one app cannot be told apart, so native instances never adopt each other's refresh of one.
+- **Native request deadlines are per-read, not total.** `timeoutMs` is web-only. The default iOS and Android transports time out after 30 s without data, which catches a provider that stalls, but a response that trickles in can take longer; a custom `PyreonAuthTransport` has only the deadline it sets itself.
 - **L3 — a flow for another provider is consumed.** On native, a callback carrying a flow started for another provider is refused but the flow is consumed, so that sign-in has to be retried. (Callback parameters are read by one rule on every target — URLSearchParams': a repeated parameter means its first value, a bad `%` escape stays literal, bytes that are not UTF-8 become U+FFFD — held to the shared vectors in `native/tests/callback-vectors.json`.)
 - **Native is unverified on a device against a real provider.** Native sign-in has never completed against a real provider. The native sources are compiled against the iOS and Android SDKs in CI and the `native-tasks` app runs on a simulator and an emulator, but only to the `network_error` path.
 - **Android custom schemes.** Another installed app can claim the scheme and receive the redirect (PKCE is then the only defence). The exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight, so other apps can no longer cancel or feed one. Prefer a verified App Link (see the Android setup above).

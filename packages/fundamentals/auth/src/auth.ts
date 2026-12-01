@@ -12,6 +12,7 @@ import {
   redirectTarget,
   redirectUriProblem,
   refreshTokens,
+  requiresIdToken,
   revokeToken,
 } from './oidc'
 import type { ClientConfig, FetchLike, OidcMetadata, PendingFlow, TokenResponse } from './oidc'
@@ -60,6 +61,13 @@ export interface AuthOptions {
   fetch?: FetchLike
   /** JWKS cache tuning (key-set max age, re-fetch throttle on an unknown `kid`). */
   jwks?: JwksCacheOptions
+  /**
+   * How long each request to the provider (discovery, the key set, the code exchange, a refresh,
+   * a revocation) may take, response body included, before it fails with `AuthError` `timeout`.
+   * Default 30 000 ms; `0` or `Infinity` disables it. A refresh that times out keeps the session
+   * (status `error`, code `timeout`) and the next `refresh()` sends a new request.
+   */
+  timeoutMs?: number | undefined
 }
 
 export interface SignOutOptions {
@@ -179,8 +187,10 @@ export function createAuth(opts: AuthOptions): Auth {
   let metaPromise: Promise<OidcMetadata> | undefined
   let metaResolved: OidcMetadata | undefined
   let jwks: JwksCache | undefined
+  // Every request to the provider runs under this deadline (see RequestOptions).
+  const timeoutMs = opts.timeoutMs
   const meta = () =>
-    (metaPromise ??= (opts.metadata ? Promise.resolve(opts.metadata) : discover(opts.issuer ?? '', opts.fetch)).then(
+    (metaPromise ??= (opts.metadata ? Promise.resolve(opts.metadata) : discover(opts.issuer ?? '', opts.fetch, { timeoutMs })).then(
       (m) => {
         metaResolved = m
         return m
@@ -200,7 +210,7 @@ export function createAuth(opts: AuthOptions): Auth {
     if (!m.jwks_uri) {
       throw new AuthError('no_jwks', 'provider returned an id_token but publishes no jwks_uri to verify it')
     }
-    jwks ??= createJwksCache(m, opts.fetch, opts.jwks)
+    jwks ??= createJwksCache(m, opts.fetch, { ...opts.jwks, timeoutMs: opts.jwks?.timeoutMs ?? timeoutMs })
     return verifyIdToken(idToken, jwks, m, { clientId: opts.client.clientId, ...(nonce === undefined ? {} : { nonce }) })
   }
 
@@ -250,7 +260,7 @@ export function createAuth(opts: AuthOptions): Auth {
     if (t.refresh_token && !live.has(t.refresh_token)) issued.push([t.refresh_token, 'refresh_token'])
     if (t.access_token && !live.has(t.access_token)) issued.push([t.access_token, 'access_token'])
     for (const [token, hint] of issued) {
-      revokeToken(m, opts.client, token, { tokenTypeHint: hint, fetch: opts.fetch }).catch(() => {})
+      revokeToken(m, opts.client, token, { tokenTypeHint: hint, fetch: opts.fetch, timeoutMs }).catch(() => {})
     }
   }
 
@@ -269,10 +279,13 @@ export function createAuth(opts: AuthOptions): Auth {
       const current = tokens.peek()
       if (!current?.refresh_token) throw new AuthError('no_refresh_token', 'no refresh token — sign in again')
       const m = await meta()
-      const t = await refreshTokens(m, opts.client, current.refresh_token, opts.fetch)
+      const t = await refreshTokens(m, opts.client, current.refresh_token, opts.fetch, { timeoutMs })
       issued = { m, t }
-      // Providers may rotate the refresh token; keep the old one when they don't.
+      // Providers may rotate the refresh token; keep the old one when they don't. A refresh
+      // response may omit the ID token (OIDC Core §12.2): the session's identity stays, and its
+      // last ID token stays the logout hint.
       const next: TokenResponse = { ...t, refresh_token: t.refresh_token ?? current.refresh_token }
+      if (next.id_token === undefined && current.id_token !== undefined) next.id_token = current.id_token
       let verified = claims.peek()
       if (t.id_token) {
         // A refreshed ID token carries no new nonce (OIDC Core §12.2) but must be
@@ -299,8 +312,16 @@ export function createAuth(opts: AuthOptions): Auth {
           }
           throw e
         }
-        if (verified !== null && c.sub !== verified.sub) {
-          throw new AuthError('subject_changed', 'refreshed id_token is for a different user')
+        // Identity is established at sign-in, where the nonce binds it to this browser. A refresh
+        // carries no nonce, so it can confirm that identity but never introduce one.
+        if (verified === null) {
+          throw new AuthError(
+            'subject_changed',
+            'refresh returned an id_token for a session that was signed in without one — sign in again with the openid scope to establish an identity',
+          )
+        }
+        if (c.sub !== verified.sub) {
+          throw new AuthError('subject_changed', 'refreshed id_token is for a different user — sign in again')
         }
         verified = c
       }
@@ -337,8 +358,10 @@ export function createAuth(opts: AuthOptions): Auth {
     const timer = setTimeout(() => ctl.abort(), REVOKE_TIMEOUT_MS)
     try {
       const results = await Promise.allSettled([
-        ...(held.refresh_token ? [revokeToken(m, opts.client, held.refresh_token, { tokenTypeHint: 'refresh_token', fetch: opts.fetch, signal: ctl.signal })] : []),
-        revokeToken(m, opts.client, held.access_token, { tokenTypeHint: 'access_token', fetch: opts.fetch, signal: ctl.signal }),
+        ...(held.refresh_token
+          ? [revokeToken(m, opts.client, held.refresh_token, { tokenTypeHint: 'refresh_token', fetch: opts.fetch, signal: ctl.signal, timeoutMs })]
+          : []),
+        revokeToken(m, opts.client, held.access_token, { tokenTypeHint: 'access_token', fetch: opts.fetch, signal: ctl.signal, timeoutMs }),
       ])
       const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
       if (!failed) return null
@@ -400,8 +423,17 @@ export function createAuth(opts: AuthOptions): Auth {
         }
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
         const { code } = parseCallback(href, flow, claim.shared() ? { ...m, authorization_response_iss_parameter_supported: true } : m, binding)
-        const t = await exchangeCode(m, opts.client, flow, code, opts.fetch)
+        const t = await exchangeCode(m, opts.client, flow, code, opts.fetch, { timeoutMs })
         issued = { m, t }
+        // An OpenID Connect sign-in ends with an ID token (OIDC Core §3.1.3.3). Without one there
+        // is no verified identity and the nonce — what binds the result to this browser — was
+        // never checked, so the response is refused and its tokens discarded.
+        if (!t.id_token && requiresIdToken(m, opts.client)) {
+          throw new AuthError(
+            'missing_id_token',
+            'the token response has no id_token although the sign-in requested the openid scope (OIDC Core §3.1.3.3) — register the client for OpenID Connect at the provider, or drop openid from scope to use plain OAuth 2.0',
+          )
+        }
         // An ID token is identity, so it must verify before the session counts:
         // signature, iss / aud / expiry, and THIS flow's nonce (which binds the
         // token to the browser that started it).
@@ -488,7 +520,7 @@ function callbackHref(url: string, redirectUri: string): string {
 }
 
 /** Refresh failures that keep the session for a retry: the provider could not be reached or was unavailable. */
-const TRANSIENT_REFRESH_ERRORS = new Set(['network_error', 'provider_unavailable', 'discovery_failed', 'jwks_failed'])
+const TRANSIENT_REFRESH_ERRORS = new Set(['network_error', 'timeout', 'provider_unavailable', 'discovery_failed', 'jwks_failed'])
 
 /** How long `signOut()` waits for the provider to revoke the tokens before it moves on. */
 const REVOKE_TIMEOUT_MS = 5000

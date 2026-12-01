@@ -32,6 +32,12 @@ export interface UseOidcOptions {
   redirect?: ((url: string) => void) | undefined
   /** Web only: the fetch to use. */
   fetch?: FetchLike | undefined
+  /**
+   * Web only: how long each request to the provider may take before it fails with the error
+   * code `timeout`. Default 30 000 ms; `0` or `Infinity` disables it. The native transports
+   * bound each request with their own 30 s timeout, reported as the same `timeout` code.
+   */
+  timeoutMs?: number | undefined
 }
 
 /**
@@ -224,6 +230,7 @@ export function useOidc(opts: UseOidcOptions): UseOidcResult {
         if (isBrowser()) location.assign(url)
       }),
     ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
+    ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
   })
   // Release the redirect-URI claim with the component (a remount, a realm switch, HMR).
   if (getCurrentScope()) onScopeDispose(() => auth.dispose())

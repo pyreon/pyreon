@@ -13,6 +13,8 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     var kid = "k1"
     var subject = "user-1"
     var nonceOverride: String?
+    /// Answer the code exchange WITHOUT an ID token (a client not registered for OpenID Connect).
+    var omitIdToken = false
     var advertiseIss = false
     /// Issue fresh refresh AND access tokens per sign-in (`rt-cN` / `at-cN`; a real provider does),
     /// and delay refresh responses.
@@ -71,9 +73,9 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
             else { return PyreonAuthResponse(status: 400, body: Data("{\"error\":\"invalid_grant\"}".utf8)) }
             codeCount += 1
             let n = uniqueTokens ? "c\(codeCount)" : "0"
-            return ok(["access_token": "at-\(n)", "token_type": "Bearer", "expires_in": 3600,
-                       "refresh_token": "rt-\(n)",
-                       "id_token": idToken(nonce: nonceOverride ?? grant.nonce)])
+            var t: [String: Any] = ["access_token": "at-\(n)", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "rt-\(n)"]
+            if !omitIdToken { t["id_token"] = idToken(nonce: nonceOverride ?? grant.nonce) }
+            return ok(t)
         }
         if form["grant_type"] == "refresh_token" {
             presentedRefreshTokens.append(form["refresh_token"] ?? "")
@@ -197,6 +199,26 @@ enum PyreonOidcFlowTests {
         let down = make(DownTransport(), CountingStore(), FakeBrowser(FakeProvider()))
         await down.signInNow()
         expect(down.status == PyreonOidcStatus.error && down.error == "network_error", "network_error (\(down.error ?? ""))")
+
+        // An openid sign-in whose token response carries no ID token never signs in (OIDC Core §3.1.3.3).
+        let bare = FakeProvider(), bs = CountingStore()
+        bare.omitIdToken = true
+        let noId = make(bare, bs, FakeBrowser(bare))
+        await noId.signInNow()
+        expect(noId.status == PyreonOidcStatus.error && noId.error == "missing_id_token", "missing_id_token (\(noId.error ?? ""))")
+        expect(bs.entries["pyreon.auth.session.app|https://idp.example"] == nil && noId.accessToken == nil, "nothing stored without an ID token")
+        // Without openid in the scope it is plain OAuth 2.0: signed in with no identity, and a refresh cannot add one.
+        let oauth = PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth", scope: "profile",
+                                   store: CountingStore(), transport: bare, browser: FakeBrowser(bare))
+        await oauth.signInNow()
+        expect(oauth.status == PyreonOidcStatus.signedIn && oauth.subject == nil, "plain OAuth 2.0 sign-in (\(oauth.error ?? ""))")
+        await oauth.refreshNow()
+        expect(oauth.error == "subject_changed" && oauth.accessToken == nil, "a refresh cannot introduce an identity (\(oauth.error ?? ""))")
+
+        // A request past the transport's timeout is `timeout` — the code the web and Android report too.
+        let slow = make(TimedOutTransport(), CountingStore(), FakeBrowser(FakeProvider()))
+        await slow.signInNow()
+        expect(slow.status == PyreonOidcStatus.error && slow.error == "timeout", "timeout (\(slow.error ?? ""))")
 
         // Metadata built directly (no discovery) with an http token endpoint is refused at
         // USE, before any request is sent — the same rule as the web `postToken`.
@@ -643,6 +665,10 @@ final class Clock: @unchecked Sendable {
 final class CountingTransport: PyreonAuthTransport, @unchecked Sendable {
     var count = 0
     func send(_ request: PyreonAuthRequest) async throws -> PyreonAuthResponse { count += 1; return PyreonAuthResponse(status: 500) }
+}
+
+struct TimedOutTransport: PyreonAuthTransport {
+    func send(_ request: PyreonAuthRequest) async throws -> PyreonAuthResponse { throw URLError(.timedOut) }
 }
 
 struct DownTransport: PyreonAuthTransport {

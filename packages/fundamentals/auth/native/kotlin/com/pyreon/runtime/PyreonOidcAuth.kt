@@ -214,6 +214,11 @@ public class PyreonOidcAuth(
         val (code, flow) = PyreonAuthCore(store).complete(callback, m.issuer, m.issParameterSupported || redirectClaim.isShared)
         val t = PyreonOidcClient.exchangeCode(m, clientId, flow, code, transport)
         try {
+            // An OpenID Connect sign-in ends with an ID token: without one there is no verified
+            // identity and the nonce was never checked, so the response is refused.
+            if (t.idToken == null && PyreonOidcClient.requiresIdToken(m, scope)) {
+                throw PyreonAuthError("missing_id_token", "the token response has no id_token although the sign-in requested the openid scope (OIDC Core §3.1.3.3) — register the client for OpenID Connect at the provider, or drop openid from scope to use plain OAuth 2.0")
+            }
             val verified = verify(m, t.idToken, flow.nonce)
             val committed = synchronized(sessionLock) {
                 // A sign-out (or a newer attempt) overtook this exchange: the tokens are never used.
@@ -371,9 +376,11 @@ public class PyreonOidcAuth(
                 if (!kept) discardIssued(m, t)
                 return
             }
+            // Identity is established at sign-in (the nonce binds it to this device's flow); a
+            // refresh can confirm it but never introduce one into a session signed in without it.
             val sub = subject.value
-            if (verified != null && sub != null && verified["sub"] != sub) {
-                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user")
+            if (verified != null && (sub == null || verified["sub"] != sub)) {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user, or for a session signed in without one — sign in again")
             }
             // The check and the commit are one step against a sign-out (see sessionLock); a
             // result that lost to one is revoked, not dropped.

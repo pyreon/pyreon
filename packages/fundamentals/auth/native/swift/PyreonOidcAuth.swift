@@ -228,6 +228,11 @@ public final class PyreonOidcAuth {
         let t = try await PyreonOidcClient.exchangeCode(m, clientId: clientId, flow: flow, code: code, transport: transport)
         let verified: [String: String]?
         do {
+            // An OpenID Connect sign-in ends with an ID token: without one there is no verified
+            // identity and the nonce was never checked, so the response is refused.
+            if t.idToken == nil && PyreonOidcClient.requiresIdToken(m, scope: scope) {
+                throw PyreonAuthError("missing_id_token", "the token response has no id_token although the sign-in requested the openid scope (OIDC Core §3.1.3.3) — register the client for OpenID Connect at the provider, or drop openid from scope to use plain OAuth 2.0")
+            }
             verified = try await verify(m, t.idToken, nonce: flow.nonce)
         } catch {
             discardIssued(m, t)
@@ -345,8 +350,10 @@ public final class PyreonOidcAuth {
                 keepRotated(t, refreshToken: t.refreshToken ?? current, code: e.code)
                 return
             }
-            if let verified, let subject, verified["sub"] != subject {
-                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user")
+            // Identity is established at sign-in (the nonce binds it to this device's flow); a
+            // refresh can confirm it but never introduce one into a session signed in without it.
+            if let verified, subject == nil || verified["sub"] != subject {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user, or for a session signed in without one — sign in again")
             }
             guard stillCurrent() else { discardIssued(m, t); return }
             // Providers may rotate the refresh token; keep the old one when they do not.

@@ -26,6 +26,19 @@ export interface ClientConfig {
   authorizationParams?: Record<string, string>
 }
 
+/** The scope a sign-in requests when `ClientConfig.scope` is not set. */
+export const DEFAULT_SCOPE = 'openid profile email'
+
+/**
+ * True when the sign-in is OpenID Connect and so must end with a verified ID token
+ * (OIDC Core §3.1.3.3): the requested scope includes `openid` AND the provider publishes signing
+ * keys (`jwks_uri`). A scope without `openid`, or a provider without `jwks_uri` (plain OAuth 2.0:
+ * `oauth2(…)`, `github`, `facebook`), signs in without identity — `claims` stays `null`.
+ */
+export function requiresIdToken(meta: OidcMetadata, client: Pick<ClientConfig, 'scope'>): boolean {
+  return Boolean(meta.jwks_uri) && (client.scope ?? DEFAULT_SCOPE).split(/\s+/).includes('openid')
+}
+
 const RESERVED_PARAMS = new Set([
   'response_type',
   // `form_post` would POST the code cross-site, which drops the SameSite=Lax binding cookie.
@@ -74,16 +87,81 @@ export class AuthError extends Error {
   }
 }
 
+/** How long one request to the identity provider may take by default, in milliseconds. */
+export const DEFAULT_TIMEOUT_MS = 30_000
+
+/** Per-request options shared by every call to the identity provider. */
+export interface RequestOptions {
+  /**
+   * How long the request may take, response body included, before it fails with `AuthError`
+   * `timeout`. Default 30 000 ms. `0` or `Infinity` disables the deadline.
+   */
+  timeoutMs?: number | undefined
+  /** Abort the request early; combined with the deadline. An abort fails with `network_error`. */
+  signal?: AbortSignal | undefined
+}
+
 /**
- * One request. A transport failure (no network, DNS, TLS, a refused redirect) becomes
- * `network_error` — the same code the native transports report — instead of escaping as
- * a raw TypeError that the state machine could only call `unknown`.
+ * One request and the read of its response, under ONE deadline. A transport failure (no network,
+ * DNS, TLS, a refused redirect, the caller's abort) becomes `network_error` — the same code the
+ * native transports report — instead of escaping as a raw TypeError that the state machine could
+ * only call `unknown`. Passing the deadline fails it with `timeout`, even when `fetchImpl` ignores
+ * the abort signal or the body stalls after the headers. The timer is cleared on every outcome.
  */
-export async function send(fetchImpl: FetchLike, url: string, init: RequestInit): Promise<Response> {
+export async function request<T>(
+  fetchImpl: FetchLike,
+  url: string,
+  init: RequestInit,
+  opts: RequestOptions,
+  read: (res: Response) => Promise<T>,
+): Promise<T> {
+  const endpoint = url.split('?')[0]
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const ctl = new AbortController()
+  let failure: AuthError | undefined
+  const abort = (e: AuthError) => {
+    if (failure) return
+    failure = e
+    ctl.abort(e)
+  }
+  const caller = opts.signal
+  const onCallerAbort = () => abort(new AuthError('network_error', `request to ${endpoint} was aborted`))
+  let timer: ReturnType<typeof setTimeout> | undefined
+  if (caller?.aborted) onCallerAbort()
+  else caller?.addEventListener('abort', onCallerAbort, { once: true })
+  if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
+    timer = setTimeout(
+      () =>
+        abort(
+          new AuthError(
+            'timeout',
+            `request to ${endpoint} did not complete within ${timeoutMs} ms — the provider is slow or unreachable; retry, or raise timeoutMs`,
+          ),
+        ),
+      timeoutMs,
+    )
+  }
+  const aborted = new Promise<never>((_, reject) => {
+    ctl.signal.addEventListener('abort', () => reject(failure), { once: true })
+  })
+  const work = (async () => {
+    let res: Response
+    try {
+      res = await fetchImpl(url, { ...init, signal: ctl.signal })
+    } catch {
+      throw failure ?? new AuthError('network_error', `request to ${endpoint} failed`)
+    }
+
+    return read(res)
+  })()
+  // Whichever loses the race settles unobserved: never an unhandled rejection.
+  work.catch(() => {})
+  aborted.catch(() => {})
   try {
-    return await fetchImpl(url, init)
-  } catch {
-    throw new AuthError('network_error', `request to ${url.split('?')[0]} failed`)
+    return await Promise.race([work, aborted])
+  } finally {
+    clearTimeout(timer)
+    caller?.removeEventListener('abort', onCallerAbort)
   }
 }
 
@@ -109,17 +187,21 @@ export function assertHttps(url: string, what: string): URL {
  * fetched from (OIDC Discovery §4.3) — otherwise a hostile document could redirect
  * the whole flow. Every advertised endpoint must also be https.
  */
-export async function discover(issuer: string, fetchImpl: FetchLike = (i, o) => fetch(i, o)): Promise<OidcMetadata> {
+export async function discover(
+  issuer: string,
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+  opts: RequestOptions = {},
+): Promise<OidcMetadata> {
   const base = assertHttps(issuer, 'issuer')
   const url = `${base.origin}${base.pathname.replace(/\/$/, '')}/.well-known/openid-configuration`
-  const res = await send(fetchImpl, url, { redirect: 'error', headers: { accept: 'application/json' } })
-  if (!res.ok) throw new AuthError('discovery_failed', `discovery returned ${res.status}`)
-  let meta: OidcMetadata
-  try {
-    meta = (await res.json()) as OidcMetadata
-  } catch {
-    throw new AuthError('discovery_failed', 'discovery document is not JSON')
-  }
+  const meta = await request(fetchImpl, url, { redirect: 'error', headers: { accept: 'application/json' } }, opts, async (res) => {
+    if (!res.ok) throw new AuthError('discovery_failed', `discovery returned ${res.status}`)
+    try {
+      return (await res.json()) as OidcMetadata
+    } catch {
+      throw new AuthError('discovery_failed', 'discovery document is not JSON')
+    }
+  })
   if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
     throw new AuthError('discovery_failed', 'discovery document is not a JSON object')
   }
@@ -171,7 +253,7 @@ export async function beginAuthorization(
   u.searchParams.set('response_type', 'code')
   u.searchParams.set('client_id', client.clientId)
   u.searchParams.set('redirect_uri', client.redirectUri)
-  u.searchParams.set('scope', client.scope ?? 'openid profile email')
+  u.searchParams.set('scope', client.scope ?? DEFAULT_SCOPE)
   u.searchParams.set('state', flow.state)
   u.searchParams.set('nonce', flow.nonce)
   u.searchParams.set('code_challenge', await codeChallengeS256(flow.codeVerifier))
@@ -323,25 +405,27 @@ async function postToken(
   meta: OidcMetadata,
   body: Record<string, string>,
   fetchImpl: FetchLike,
+  opts: RequestOptions,
 ): Promise<TokenResponse> {
   // The POST carries the code + PKCE verifier (or a refresh token): never over
   // cleartext, whether the metadata came from discovery or was passed explicitly.
   assertHttps(meta.token_endpoint, 'token_endpoint')
-  const res = await send(fetchImpl, meta.token_endpoint, {
+  const init: RequestInit = {
     method: 'POST',
     redirect: 'error',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams(body),
-  })
-  // 429 and 5xx are the provider being unavailable (retry later); anything else is a refusal.
-  if (res.status === 429 || res.status >= 500) throw new AuthError('provider_unavailable', `token endpoint returned ${res.status}`)
-  if (!res.ok) throw new AuthError('token_exchange_failed', `token endpoint returned ${res.status}`)
-  let tokens: TokenResponse
-  try {
-    tokens = (await res.json()) as TokenResponse
-  } catch {
-    throw new AuthError('bad_token_response', 'token response is not JSON')
   }
+  const tokens = await request(fetchImpl, meta.token_endpoint, init, opts, async (res) => {
+    // 429 and 5xx are the provider being unavailable (retry later); anything else is a refusal.
+    if (res.status === 429 || res.status >= 500) throw new AuthError('provider_unavailable', `token endpoint returned ${res.status}`)
+    if (!res.ok) throw new AuthError('token_exchange_failed', `token endpoint returned ${res.status}`)
+    try {
+      return (await res.json()) as TokenResponse
+    } catch {
+      throw new AuthError('bad_token_response', 'token response is not JSON')
+    }
+  })
   if (tokens === null || typeof tokens !== 'object') {
     throw new AuthError('bad_token_response', 'token response is not a JSON object')
   }
@@ -359,6 +443,7 @@ export function exchangeCode(
   flow: PendingFlow,
   code: string,
   fetchImpl: FetchLike = (i, o) => fetch(i, o),
+  opts: RequestOptions = {},
 ): Promise<TokenResponse> {
   if (flow.clientId !== client.clientId || flow.issuer !== meta.issuer) {
     return Promise.reject(new AuthError('issuer_mismatch', 'this pending authorization belongs to another client or issuer'))
@@ -374,6 +459,7 @@ export function exchangeCode(
       code_verifier: flow.codeVerifier,
     },
     fetchImpl,
+    opts,
   )
 }
 
@@ -386,8 +472,9 @@ export function refreshTokens(
   client: ClientConfig,
   refreshToken: string,
   fetchImpl: FetchLike = (i, o) => fetch(i, o),
+  opts: RequestOptions = {},
 ): Promise<TokenResponse> {
-  return postToken(meta, { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: client.clientId }, fetchImpl)
+  return postToken(meta, { grant_type: 'refresh_token', refresh_token: refreshToken, client_id: client.clientId }, fetchImpl, opts)
 }
 
 /**
@@ -396,32 +483,34 @@ export function refreshTokens(
  * providers (RFC 7009 §2.1); `signOut()` revokes both anyway. The provider answers 200 for a token
  * it does not know, so success means "not usable any more", not "was valid". Throws
  * `no_revocation_endpoint` when the provider advertises none, `provider_unavailable` on 429 / 5xx,
- * `revocation_failed` on any other refusal, `network_error` when it cannot be reached.
+ * `revocation_failed` on any other refusal, `network_error` when it cannot be reached (or `signal`
+ * aborts it), `timeout` past `timeoutMs` (default 30 s).
  */
 export async function revokeToken(
   meta: OidcMetadata,
   client: Pick<ClientConfig, 'clientId'>,
   token: string,
-  opts: { tokenTypeHint?: 'refresh_token' | 'access_token' | undefined; fetch?: FetchLike | undefined; signal?: AbortSignal | undefined } = {},
+  opts: RequestOptions & { tokenTypeHint?: 'refresh_token' | 'access_token' | undefined; fetch?: FetchLike | undefined } = {},
 ): Promise<void> {
-  const { tokenTypeHint, signal } = opts
+  const { tokenTypeHint } = opts
   const fetchImpl = opts.fetch ?? ((i, o) => fetch(i, o))
   if (!meta.revocation_endpoint) throw new AuthError('no_revocation_endpoint', 'the provider advertises no revocation_endpoint')
   // The POST carries a live token: never over cleartext.
   assertHttps(meta.revocation_endpoint, 'revocation_endpoint')
   const body: Record<string, string> = { token, client_id: client.clientId }
   if (tokenTypeHint) body.token_type_hint = tokenTypeHint
-  const res = await send(fetchImpl, meta.revocation_endpoint, {
+  const init: RequestInit = {
     method: 'POST',
     redirect: 'error',
     // A sign-out that navigates away (provider logout) must not cancel the request in a browser.
     keepalive: true,
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams(body),
-    ...(signal ? { signal } : {}),
+  }
+  await request(fetchImpl, meta.revocation_endpoint, init, opts, async (res) => {
+    if (res.status === 429 || res.status >= 500) throw new AuthError('provider_unavailable', `revocation endpoint returned ${res.status}`)
+    if (!res.ok) throw new AuthError('revocation_failed', `revocation endpoint returned ${res.status}`)
   })
-  if (res.status === 429 || res.status >= 500) throw new AuthError('provider_unavailable', `revocation endpoint returned ${res.status}`)
-  if (!res.ok) throw new AuthError('revocation_failed', `revocation endpoint returned ${res.status}`)
 }
 
 /**

@@ -121,12 +121,15 @@ public enum PyreonOidcClient {
     static func json(_ r: PyreonAuthResponse) -> [String: Any]? { PyreonJose.object(r.body) }
 
     /// One request. A transport failure (no network, DNS, TLS) becomes `network_error` — the
-    /// same code the web and Android report — rather than an untyped Error.
+    /// same code the web and Android report — rather than an untyped Error; a request that
+    /// passed the transport's timeout becomes `timeout`, as on the web and Android.
     static func send(_ transport: PyreonAuthTransport, _ request: PyreonAuthRequest) async throws -> PyreonAuthResponse {
         do {
             return try await transport.send(request)
         } catch let e as PyreonAuthError {
             throw e
+        } catch let e as URLError where e.code == .timedOut {
+            throw PyreonAuthError("timeout", "request to \(request.url.split(separator: "?").first ?? "") did not complete in time — the provider is slow or unreachable; retry")
         } catch {
             throw PyreonAuthError("network_error", "request to \(request.url.split(separator: "?").first ?? "") failed")
         }
@@ -215,6 +218,13 @@ public enum PyreonOidcClient {
         return PyreonTokenSet(
             accessToken: access, idToken: t["id_token"] as? String, refreshToken: t["refresh_token"] as? String,
             expiresIn: PyreonJose.number(t["expires_in"]))
+    }
+
+    /// True when the sign-in is OpenID Connect and so must end with a verified ID token (OIDC Core
+    /// §3.1.3.3): the scope includes `openid` AND the provider publishes signing keys (`jwks_uri`).
+    /// Mirrors the web `requiresIdToken`.
+    public static func requiresIdToken(_ meta: PyreonOidcMetadata, scope: String) -> Bool {
+        meta.jwksUri != nil && scope.split(whereSeparator: { $0.isWhitespace }).contains("openid")
     }
 
     /// Exchange the authorization code (PKCE verifier, public client — no secret).

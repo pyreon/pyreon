@@ -48,6 +48,8 @@ class FakeProvider : PyreonAuthTransport {
     var kid = "k1"
     var subject = "user-1"
     var nonceOverride: String? = null
+    /** Answer the code exchange WITHOUT an ID token (a client not registered for OpenID Connect). */
+    var omitIdToken = false
     var advertiseIss = false
     /** Issue fresh refresh AND access tokens per sign-in (`rt-cN` / `at-cN`), as a real provider does. */
     var uniqueTokens = false
@@ -102,8 +104,9 @@ class FakeProvider : PyreonAuthTransport {
                 return PyreonAuthResponse(400, """{"error":"invalid_grant"}""")
             }
             val n = if (uniqueTokens) "c${++codeCount}" else "0"
-            return ok(mapOf("access_token" to "at-$n", "token_type" to "Bearer", "expires_in" to 3600.0, "refresh_token" to "rt-$n",
-                "id_token" to idToken(nonceOverride ?: grant.second)))
+            val t = linkedMapOf<String, Any?>("access_token" to "at-$n", "token_type" to "Bearer", "expires_in" to 3600.0, "refresh_token" to "rt-$n")
+            if (!omitIdToken) t["id_token"] = idToken(nonceOverride ?: grant.second)
+            return ok(t)
         }
         if (form["grant_type"] == "refresh_token") {
             presentedRefreshTokens.add(form["refresh_token"] ?: "")
@@ -252,6 +255,31 @@ fun testFailures() {
     )
     down.signIn()
     check(down.status.value == PyreonOidcStatus.ERROR && down.error.value == "network_error") { "network_error: ${down.error.value}" }
+
+    // An openid sign-in whose token response carries no ID token never signs in (OIDC Core §3.1.3.3).
+    val bare = FakeProvider().apply { omitIdToken = true }
+    val bs = MemStore()
+    val noId = make(bare, bs, FakeBrowser(bare))
+    noId.signIn()
+    check(noId.status.value == PyreonOidcStatus.ERROR && noId.error.value == "missing_id_token") { "missing_id_token: ${noId.error.value}" }
+    check(bs.entries["pyreon.auth.session.app|https://idp.example"] == null && noId.accessToken.value == null) { "nothing stored without an ID token" }
+    // Without openid in the scope it is plain OAuth 2.0: signed in with no identity, and a refresh cannot add one.
+    val oauth = PyreonOidcAuth(
+        issuer = ISS, clientId = "app", redirectUri = "com.example.app:/oauth", scope = "profile", store = MemStore(),
+        browser = FakeBrowser(bare), transport = bare, executor = INLINE,
+    )
+    oauth.signIn()
+    check(oauth.status.value == PyreonOidcStatus.SIGNED_IN && oauth.subject.value == null) { "plain OAuth 2.0 sign-in: ${oauth.error.value}" }
+    oauth.refresh()
+    check(oauth.error.value == "subject_changed" && oauth.accessToken.value == null) { "a refresh cannot introduce an identity: ${oauth.error.value}" }
+
+    // A request past the transport's timeout is `timeout` — the code the web and iOS report too.
+    val slow = PyreonOidcAuth(
+        issuer = ISS, clientId = "app", redirectUri = "com.example.app:/oauth", store = MemStore(),
+        browser = FakeBrowser(FakeProvider()), transport = { throw java.net.SocketTimeoutException("read timed out") }, executor = INLINE,
+    )
+    slow.signIn()
+    check(slow.status.value == PyreonOidcStatus.ERROR && slow.error.value == "timeout") { "timeout: ${slow.error.value}" }
 
     val cp = FakeProvider()
     val cb = FakeBrowser(cp).apply { cancel = true }

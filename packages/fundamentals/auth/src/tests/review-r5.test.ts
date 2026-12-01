@@ -32,7 +32,8 @@ describe('a refresh whose ID token cannot be verified yet', () => {
       return json({ access_token: `at${n}`, token_type: 'Bearer', refresh_token: `rt${n}`, ...(n === 1 ? { id_token: 'x.y.z' } : {}) })
     }
     let loc = ''
-    const auth = createAuth({ metadata: meta, client: { clientId: 'c', redirectUri: 'https://app.example/cb' }, flows: memoryFlowStore(), binding: B, redirect: (u) => (loc = u), fetch: f })
+    // A plain OAuth 2.0 sign-in (no openid scope): the sign-in itself needs no ID token.
+    const auth = createAuth({ metadata: meta, client: { clientId: 'c', redirectUri: 'https://app.example/cb', scope: 'offline_access' }, flows: memoryFlowStore(), binding: B, redirect: (u) => (loc = u), fetch: f })
     await auth.signIn()
     await auth.handleCallback(`https://app.example/cb?code=x&state=${new URL(loc).searchParams.get('state')}`)
     await auth.refresh()
@@ -50,7 +51,8 @@ describe('useOidc().accessToken()', () => {
     let expiresIn = 3600
     const f: FetchLike = async (u) => (u.endsWith('openid-configuration') ? json(meta) : json({ access_token: 'at', token_type: 'Bearer', expires_in: expiresIn }))
     let loc = ''
-    const auth = useOidc({ issuer: meta.issuer, clientId: 'c', redirectUri: 'https://app.example/cb', fetch: f, flows: memoryFlowStore(), redirect: (u) => (loc = u) })
+    // No openid scope: the provider's token response carries no ID token (see id-token-required.test.ts).
+    const auth = useOidc({ issuer: meta.issuer, clientId: 'c', redirectUri: 'https://app.example/cb', scope: 'profile', fetch: f, flows: memoryFlowStore(), redirect: (u) => (loc = u) })
     const signIn = async () => {
       await auth.signIn()
       await auth.handleCallback(`https://app.example/cb?code=x&state=${new URL(loc).searchParams.get('state')}`)

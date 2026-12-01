@@ -1,0 +1,11 @@
+---
+"@pyreon/auth": minor
+---
+
+An OpenID Connect sign-in now requires an ID token, and every request to the identity provider has a deadline.
+
+**Behaviour change: a token response without `id_token` no longer signs in.** When `scope` includes `openid` (the default `openid profile email` and every preset do) and the provider publishes a `jwks_uri`, `createAuth().handleCallback()` and `useOidc` now fail the sign-in with `AuthError` `missing_id_token` (OIDC Core §3.1.3.3) and revoke the issued tokens. Before, such a response reported `signedIn` with no verified identity and the nonce check skipped. A deliberately plain OAuth 2.0 sign-in still works: a `scope` without `openid`, or explicit metadata without `jwks_uri` (`github`, `facebook`, `oauth2(…)`). If a provider you registered for OpenID Connect now fails with `missing_id_token`, the client is registered for plain OAuth there: fix the registration, or drop `openid` from `scope`. The iOS and Android containers apply the same rule.
+
+A refresh response may still omit the ID token (OIDC Core §12.2); the verified claims and the `id_token` logout hint are now kept across such a refresh (the web used to drop the hint). A refresh can no longer attach an identity to a session that signed in without one: an ID token on such a refresh ends the session with `subject_changed`, on web, iOS and Android.
+
+**New: `timeoutMs`.** Discovery, the JWKS fetch, the code exchange, refresh and revocation each fail with the new `AuthError` code `timeout` when the provider has not answered, response body included, within `timeoutMs`: default 30 000 ms, set with `createAuth({ timeoutMs })`, `useOidc({ timeoutMs })` (web only), `createJwksCache(meta, fetch, { timeoutMs })`, or the new `opts` argument of `discover`, `exchangeCode`, `refreshTokens` and `revokeToken` (`RequestOptions`, which also takes a `signal`); `0` or `Infinity` disables it. A stalled refresh now fails with `timeout`, keeps the session (status `error`) and the next `refresh()` sends a new request, where before every later `refresh()` returned a promise that never settled. On iOS and Android the default transports already time out after 30 s without data; that is now reported as `timeout` (was `network_error`), and `timeout` is a transient refresh failure on every target.
