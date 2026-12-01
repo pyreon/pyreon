@@ -14,6 +14,7 @@ export { createPalette } from './palette'
 export type {
   Palette,
   PaletteMessages,
+  PaletteMessagesInput,
   PaletteMove,
   PaletteOptions,
   PaletteStatus,

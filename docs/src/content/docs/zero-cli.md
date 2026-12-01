@@ -12,19 +12,19 @@ description: 'The Zero meta-framework CLI — the `zero` binary for dev, build, 
 :::code-group
 
 ```bash [npm]
-npm install -D @pyreon/zero-cli
+npm install -D @pyreon/zero-cli vite
 ```
 
 ```bash [bun]
-bun add -D @pyreon/zero-cli
+bun add -D @pyreon/zero-cli vite
 ```
 
 ```bash [pnpm]
-pnpm add -D @pyreon/zero-cli
+pnpm add -D @pyreon/zero-cli vite
 ```
 
 ```bash [yarn]
-yarn add -D @pyreon/zero-cli
+yarn add -D @pyreon/zero-cli vite
 ```
 
 :::
