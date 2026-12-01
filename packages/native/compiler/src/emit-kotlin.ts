@@ -2904,6 +2904,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const helper = integerOpHelper(s.op[0]!, s.target, s.value)
         if (helper !== undefined) return `${target} = ${helper}(${target}, ${value})`
       }
+
       return `${target} ${s.op} ${coerced}`
     }
     case 'return': {
@@ -5242,6 +5243,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           _needsKotlinThrown = true
           const obj = emitKotlinExpr(e.object, indent)
           const optional = dot === '?.' || t.kind === 'union'
+
           return optional ? `${obj}?.let { ${ERROR_MESSAGE_FN}(it) }` : `${ERROR_MESSAGE_FN}(${obj})`
         }
       }
@@ -5543,6 +5545,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const arg = emitKotlinExpr(e.argument, indent)
         return `${arg}.also { ${arg} = ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1L) }`
       }
+
       return `${emitKotlinExpr(e.argument, indent)}${e.op}`
     case 'arrow': {
       // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded,
@@ -8241,6 +8244,7 @@ function emitKotlinWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string 
     lowerWebViewReloadKey(e, options),
     lowerWebViewBackNavigation(e, options, grows),
   ].filter((a) => a !== undefined)
+
   return `PyreonWebView(${args}${modifierArg}${trailing.map((a) => `, ${a}`).join('')})`
 }
 
@@ -8257,6 +8261,7 @@ function emitKotlinMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { 
     defaultParamType.kind === 'string'
       ? ((handler.kind === 'arrow' ? handler.paramTypes?.[0] : undefined) ?? defaultParamType)
       : defaultParamType
+
   return withKotlinLocals(messageParam !== undefined ? [[messageParam, paramType]] : [], () => {
     if (handler.kind === 'arrow') {
       // A BLOCK body parses to an empty `body` with its statements in `stmts`;
@@ -8757,6 +8762,7 @@ function scrollRole(e: Extract<ExprIR, { kind: 'jsx-element' }>, renderers: Read
   if (!CANONICAL_PRIMITIVES.has(e.tag)) return NO_SCROLL_ROLE
   const style = e.attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style')
   const axes = style === undefined ? [] : styleBoundedAxes(style.value)
+
   return axes.length === 0 ? NO_SCROLL_ROLE : { kind: 'bound', axes }
 }
 
@@ -8957,50 +8963,69 @@ function walkScrollFrames(node: unknown, frames: SlotFrames, w: ScrollWalk): voi
     for (const n of node) walkScrollFrames(n, frames, w)
     return
   }
-  const expose = (exposed: ExposedScrollers): void => {
-    if (w.exposed === undefined) return
-    for (const [axis, inner] of exposed) if (!frames.has(axis) && !w.exposed.has(axis)) w.exposed.set(axis, inner)
-  }
   const n = node as ExprIR
-  const use = w.slotUse
-  if (use !== undefined && (n.kind === 'identifier' || n.kind === 'member')) {
-    const name = propRefName(n, use.propsParamName)
-    if (name !== null && use.names.has(name)) {
-      const seen = use.slots.get(name)
-      use.slots.set(name, seen === undefined ? frames : mergeSlotFrames(seen, frames))
-      return
-    }
-  }
+  if (recordSlotUse(n, frames, w)) return
   let inside = frames
   if (n.kind === 'jsx-element') {
-    const role = scrollRole(n, w.renderers)
-    if (role.kind === 'scroller') {
-      expose(new Map([[role.axis, role.inner]]))
-      inside = framesWith(frames, [role.axis], role.frame)
-    } else if (role.kind === 'renders') expose(role.exposed)
-    else if (role.kind === 'bound') inside = framesWith(frames, role.axes, 'bounded')
+    inside = elementScrollFrames(n, frames, w)
     if (_componentNames.has(n.tag)) {
-      // The content passed into a component's slots is emitted here, inside the frames the component puts around them.
-      const into = (slot: string): SlotFrames => {
-        const f = w.slotFrames.get(n.tag)?.get(slot)
-        return f === undefined ? inside : new Map([...inside, ...f])
-      }
-      for (const a of n.attrs) walkScrollFrames(a, a.kind === 'attr' ? into(a.name) : inside, w)
-      walkScrollFrames(n.children, into('children'), w)
+      walkComponentSlots(n, inside, w)
       return
     }
-  } else if (n.kind === 'call' && n.callee.kind === 'identifier') {
-    const exposed = w.renderers.get(n.callee.name)
-    if (exposed !== undefined) expose(exposed)
-    // A component's own local view function renders its slots where it is called.
-    const body = use?.local.get(n.callee.name)
-    if (use !== undefined && body !== undefined && !use.followed.has(n.callee.name)) {
-      use.followed.add(n.callee.name)
-      walkScrollFrames(body, inside, w)
-      use.followed.delete(n.callee.name)
-    }
-  }
+  } else if (n.kind === 'call' && n.callee.kind === 'identifier') walkScrollCall(n.callee.name, inside, w)
   for (const v of Object.values(node)) walkScrollFrames(v, inside, w)
+}
+
+/** Record in `w.exposed` each of `exposed` with no frame of its axis around it. */
+function exposeScrollers(exposed: ExposedScrollers, frames: SlotFrames, w: ScrollWalk): void {
+  if (w.exposed === undefined) return
+  for (const [axis, inner] of exposed) if (!frames.has(axis) && !w.exposed.has(axis)) w.exposed.set(axis, inner)
+}
+
+/** A read of the walked component's own slot: record the frames around it (merged with its other reads). */
+function recordSlotUse(n: ExprIR, frames: SlotFrames, w: ScrollWalk): boolean {
+  const use = w.slotUse
+  if (use === undefined || (n.kind !== 'identifier' && n.kind !== 'member')) return false
+  const name = propRefName(n, use.propsParamName)
+  if (name === null || !use.names.has(name)) return false
+  const seen = use.slots.get(name)
+  use.slots.set(name, seen === undefined ? frames : mergeSlotFrames(seen, frames))
+
+  return true
+}
+
+/** The frames inside element `n`, exposing it (or what it renders) when it is a scroller nothing above it frames. */
+function elementScrollFrames(n: Extract<ExprIR, { kind: 'jsx-element' }>, frames: SlotFrames, w: ScrollWalk): SlotFrames {
+  const role = scrollRole(n, w.renderers)
+  if (role.kind === 'scroller') {
+    exposeScrollers(new Map([[role.axis, role.inner]]), frames, w)
+    return framesWith(frames, [role.axis], role.frame)
+  }
+  if (role.kind === 'renders') exposeScrollers(role.exposed, frames, w)
+
+  return role.kind === 'bound' ? framesWith(frames, role.axes, 'bounded') : frames
+}
+
+/** The content passed into a component's slots is emitted at the call site, inside the frames it puts around them. */
+function walkComponentSlots(n: Extract<ExprIR, { kind: 'jsx-element' }>, inside: SlotFrames, w: ScrollWalk): void {
+  const into = (slot: string): SlotFrames => {
+    const f = w.slotFrames.get(n.tag)?.get(slot)
+    return f === undefined ? inside : new Map([...inside, ...f])
+  }
+  for (const a of n.attrs) walkScrollFrames(a, a.kind === 'attr' ? into(a.name) : inside, w)
+  walkScrollFrames(n.children, into('children'), w)
+}
+
+/** A call: a view helper exposes what it renders; a component's own local view function renders its slots here. */
+function walkScrollCall(name: string, inside: SlotFrames, w: ScrollWalk): void {
+  const exposed = w.renderers.get(name)
+  if (exposed !== undefined) exposeScrollers(exposed, inside, w)
+  const use = w.slotUse
+  const body = use?.local.get(name)
+  if (use === undefined || body === undefined || use.followed.has(name)) return
+  use.followed.add(name)
+  walkScrollFrames(body, inside, w)
+  use.followed.delete(name)
 }
 
 function emitKotlinScroll(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {

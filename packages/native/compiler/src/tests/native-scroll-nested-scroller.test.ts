@@ -64,21 +64,27 @@ const CLAMP = 'function Clamp(props: { children?: VNodeChild }) { return <Stack 
 const BOX = 'function Box(props: { children?: VNodeChild }) { return <Stack style={{ height: 200 }}>{props.children}</Stack> }'
 const NARROW = 'function Narrow(props: { children?: VNodeChild }) { return <Stack style={{ maxWidth: 200 }}>{props.children}</Stack> }'
 const PAGE = 'function Page(props: { children?: VNodeChild }) { return <Scroll><Text>title</Text>{props.children}</Scroll> }'
+
 const CARD = `function Card(props: { header: VNodeChild; children?: VNodeChild }) {
   return <Stack><Stack style={{ height: 120 }}>{props.header}</Stack>{props.children}</Stack>
 }`
+
 const PANE = 'function Pane(props: { render: (xs: Row[]) => VNodeChild }) { return <Stack style={{ maxHeight: 200 }}>{props.render(rows)}</Stack> }'
 const FEED = 'function Feed(props: { render: (xs: Row[]) => VNodeChild }) { return <Scroll><Text>title</Text>{props.render(rows)}</Scroll> }'
+
 const MAYBE = `function Maybe(props: { tight: boolean; children?: VNodeChild }) {
   return props.tight ? <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> : <Stack>{props.children}</Stack>
 }`
+
 const EITHER = `function Either(props: { tight: boolean; children?: VNodeChild }) {
   return props.tight ? <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> : <Stack style={{ height: 300 }}>{props.children}</Stack>
 }`
+
 const FRAMED = `function Framed(props: { children?: VNodeChild }) {
   const frame = () => <Stack style={{ height: 200 }}>{props.children}</Stack>
   return <Stack>{frame()}</Stack>
 }`
+
 const VIA_PAGE = /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\), the one <Page> puts around its children/
 
 const LIST_IN_SCROLL = /^A <For> \(a LazyColumn\) is rendered inside a <Scroll> that keeps its Column\(Modifier\.verticalScroll\(\)\)/
