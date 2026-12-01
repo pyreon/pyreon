@@ -271,12 +271,6 @@ The HTML parser case-adjusts SVG element names (`linearGradient`, `clipPath`, `f
 
 ---
 
-### PMTC: a warning wired to ONE call position of a construct.
-
-A hook imported from another file was named only when called as a component's top-level `const x = useX()` statement (the one position the inliner handles); the same call inside a closure handed to a runtime helper (`bearer(() => useAuth().store.token())`) emitted the unresolvable `useAuth` with no warning (#4953). Name the construct by what SURVIVES the lowering — any call left after inlining — not by the positions a recognizer visits. Lock: `native-cross-file-hook-closure.test.ts`.
-
----
-
 ### A per-file gate cannot see cross-file collisions; add a cheap separate check.
 
 `@pyreon/native-runtime-kotlin` verifies each file alone against stubs (`verify-kotlin.ts --service=X`), but examples compile `runtime-kotlin` and `router-kotlin` as one Gradle module, where duplicate top-level names fail with `Redeclaration:`. `packages/native/runtime-kotlin/scripts/check-duplicate-declarations.ts` scans every top-level `package::name` across both source roots. It runs unconditionally (outside the `kotlinc` guard and the CI-skip branch), keys functions on name + parameter list so overloads pass, and fails on an empty scan or missing root. A whole-source-set compile is not used because the per-module stubs deliberately disagree. Lock: `packages/internals/test-utils/src/tests/check-duplicate-declarations.test.ts`. Second instance, in the EMITTER: PMTC wrote `PyreonSchemaError` / `PyreonParseResult` into every schema-bearing file, so two such files passed every per-file gate and failed together in one target. Shared emitted types belong in the runtime, declared once (`private` is no escape — the emitted public `parse`/`safeParse` signatures name them). `validateSwiftFilesWithStubs` / `validateKotlinFiles` compile several emitted files as one module; lock: `packages/native/compiler/src/tests/multi-module-compile.test.ts`.
