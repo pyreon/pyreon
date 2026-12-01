@@ -88,7 +88,7 @@ export function streamEventHelper(client: ClientName): string[] {
       '      return parse(value) as ResponseOf<V>',
       '    } catch (cause) {',
       "      if (settings.validate !== 'warn') throw cause",
-      '      // Not dev-gated: `warn` exists to keep a drifting backend visible in production.',
+      '      // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- validate: "warn" keeps a drifting backend visible in production',
       '      console.warn(`[Pyreon] a streamed event did not match its schema (validate: "warn"): ${cause instanceof Error ? cause.message : String(cause)}`)',
       '      return value as ResponseOf<V>',
       '    }',

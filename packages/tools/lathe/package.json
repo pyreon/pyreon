@@ -72,6 +72,7 @@
     "@faker-js/faker": "^10.6.0",
     "@pyreon/core": "workspace:*",
     "@pyreon/http": "workspace:*",
+    "@pyreon/lint": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/query": "workspace:*",
