@@ -7472,13 +7472,13 @@
       "warnings": 0
     },
     "example:native-counter/Counter.tsx|swift": {
-      "sha": "9175754dd612bc8f93f4175306f9ff078b2011928114e8aeacb52a9040a0945b",
-      "bytes": 23613,
+      "sha": "019543efcaeaa561ff1e3236822850d222061cbd96ecefe510a686041547f8f0",
+      "bytes": 23960,
       "warnings": 0
     },
     "example:native-counter/Counter.tsx|kotlin": {
-      "sha": "4df67c9c9ecd07a296798e53cc63c5d568d3f84743f3d26c4d2cb0a7aa0f1cb4",
-      "bytes": 22367,
+      "sha": "84ae43fbe4c154e467169bb98d4d932c0594d821a0dd66a2209aedc8992f4552",
+      "bytes": 22744,
       "warnings": 0
     },
     "example:native-finance/FinanceApp.tsx|swift": {
