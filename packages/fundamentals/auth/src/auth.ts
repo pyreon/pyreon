@@ -164,6 +164,12 @@ export function createAuth(opts: AuthOptions): Auth {
   if (redirectTarget(opts.client.redirectUri) === null) {
     throw new Error(`[Pyreon] auth: ${redirectUriProblem(opts.client.redirectUri)}.`)
   }
+  // Checked at construction, so a bad value is a configuration error now, not a failed sign-in later.
+  resolveTimeoutMs(opts.timeoutMs)
+  resolveTimeoutMs(opts.jwks?.timeoutMs, 'jwks.timeoutMs')
+  // EVERY check that can throw runs above this line. claimRedirect registers the redirect URI
+  // process-wide, and a throw after it returns no Auth to dispose: the claim would leak and refuse
+  // the next, correctly configured provider on the same URI. Nothing below throws.
   const knownIss = opts.metadata ? opts.metadata.authorization_response_iss_parameter_supported === true : undefined
   let claim = claimRedirect(opts.client.redirectUri, issuerName, knownIss)
   let disposed = false
@@ -192,11 +198,8 @@ export function createAuth(opts: AuthOptions): Auth {
   let metaPromise: Promise<OidcMetadata> | undefined
   let metaResolved: OidcMetadata | undefined
   let jwks: JwksCache | undefined
-  // Every request to the provider runs under this deadline (see RequestOptions). Checked here, at
-  // construction, so a bad value is a configuration error now, not a failed sign-in later.
+  // Every request to the provider runs under this deadline (see RequestOptions).
   const timeoutMs = opts.timeoutMs
-  resolveTimeoutMs(timeoutMs)
-  resolveTimeoutMs(opts.jwks?.timeoutMs, 'jwks.timeoutMs')
   const meta = () =>
     (metaPromise ??= (opts.metadata ? Promise.resolve(opts.metadata) : discover(opts.issuer ?? '', opts.fetch, { timeoutMs })).then(
       (m) => {

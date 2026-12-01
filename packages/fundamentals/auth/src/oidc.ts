@@ -255,7 +255,7 @@ export async function discover(
   if (typeof meta.jwks_uri !== 'string' || meta.jwks_uri === '') {
     throw new AuthError(
       'no_jwks',
-      `discovery document for "${issuer}" has no jwks_uri, which OpenID Connect Discovery §3 requires — for a plain OAuth 2.0 provider pass its endpoints as metadata (oauth2(issuer, authorizationEndpoint, tokenEndpoint)) instead of issuer`,
+      `discovery document for "${issuer}" has no jwks_uri, which OpenID Connect Discovery §3 requires. useOidc (and the iOS and Android containers) support OpenID Connect providers only; for a plain OAuth 2.0 provider use createAuth({ metadata: oauth2(issuer, authorizationEndpoint, tokenEndpoint) }) instead of issuer`,
     )
   }
   // Every endpoint must be https too. jwks_uri matters most: it is where the ID-token signing

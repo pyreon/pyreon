@@ -72,7 +72,8 @@ identity, and the nonce that ties the result to this browser was never checked. 
 still works — a `scope` without `openid`, or explicit metadata without a `jwks_uri` (`github`, `facebook`, `oauth2(…)`)
 — and signs in with `claims()` null. Only EXPLICIT metadata can leave `jwks_uri` out: a discovered provider is OpenID
 Connect, so a discovery document without `jwks_uri` (which OIDC Discovery §3 requires) fails with `no_jwks` before any
-redirect — configure a plain OAuth 2.0 provider with `metadata: oauth2(issuer, authorize, token)`, not `issuer`. If a provider you registered for OpenID Connect fails with `missing_id_token`, the
+redirect — configure a plain OAuth 2.0 provider with `createAuth({ metadata: oauth2(issuer, authorize, token) })`, not
+`issuer`. `useOidc` and the iOS / Android containers are discovery-only and support OpenID Connect providers only. If a provider you registered for OpenID Connect fails with `missing_id_token`, the
 client is registered for plain OAuth at the provider: fix the registration, or drop `openid` from `scope`.
 
 **Staying signed in.** `auth.expiresAt()` is when the access token expires (epoch ms). `await auth.refresh()` swaps in

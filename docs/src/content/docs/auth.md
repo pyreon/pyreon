@@ -389,7 +389,7 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 | `token_exchange_failed` | The token endpoint refused the code (expired, reused, wrong redirect URI, PKCE mismatch). | Check the redirect URI is registered exactly; start again. |
 | `bad_token_response` | The token response was not JSON or had no bearer access token. | A provider or proxy fault. |
 | `missing_id_token` | An `openid` sign-in got a token response without an ID token. | The client is registered for plain OAuth at the provider: register it for OpenID Connect, or drop `openid` from `scope`. |
-| `no_jwks` / `jwks_failed` | The provider published no signing keys (a discovery document without `jwks_uri`, or an ID token from explicit metadata without one), or they could not be fetched. | A provider fault — an ID token that cannot be verified is refused, not trusted. For a plain OAuth 2.0 provider, configure it with `metadata: oauth2(…)` instead of `issuer`. |
+| `no_jwks` / `jwks_failed` | The provider published no signing keys (a discovery document without `jwks_uri`, or an ID token from explicit metadata without one), or they could not be fetched. | A provider fault — an ID token that cannot be verified is refused, not trusted. For a plain OAuth 2.0 provider, use `createAuth({ metadata: oauth2(…) })` instead of `issuer`; `useOidc` and the iOS / Android containers support OpenID Connect providers only. |
 | `bad_signature` / `no_key` | The ID token was not signed by a key the provider publishes. | A forged token, or a key rotation the provider has not published yet. |
 | `bad_nonce` | The ID token belongs to a different sign-in. | A replayed or injected token. Start again. |
 | `bad_iss` / `bad_aud` / `bad_azp` | The token was issued by someone else or for another client. | Check `issuer` and `clientId`. |
@@ -608,7 +608,7 @@ User verification (biometric or PIN) is required by default (`requireUserVerific
 - the system browser — `ASWebAuthenticationSession` on iOS, a Custom Tab on Android;
 - the code exchange and ID-token verification against the provider's keys (RS256 / ES256), with the same checks in the same order as the web;
 - refresh and provider sign-out;
-- the session kept in the **Keychain / Keystore** (through `@pyreon/storage`), so the app is still signed in after a relaunch — and an expired session that has a refresh token refreshes itself on launch.
+- the session kept in the **Keychain / Keystore** (through `@pyreon/storage`), so the app is still signed in after a relaunch — and an expired session that has a refresh token refreshes itself on launch. A stored session with no verified subject under an `openid` scope (one an earlier version accepted from a token response without an ID token) is not restored: it is removed and the user signs in again.
 
 The shared component is exactly what you write for the web:
 

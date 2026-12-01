@@ -149,7 +149,8 @@ describe('discovered metadata is always OpenID Connect', () => {
     const e = await discover(issuer, p.fetchImpl).catch((x: unknown) => x)
     expect(e).toBeInstanceOf(AuthError)
     expect((e as AuthError).code).toBe('no_jwks')
-    expect((e as AuthError).message).toMatch(/^\[Pyreon\] auth: .*jwks_uri.*oauth2\(/)
+    // It names what each caller can do: useOidc has no metadata option, createAuth does.
+    expect((e as AuthError).message).toMatch(/^\[Pyreon\] auth: .*jwks_uri.*useOidc .*OpenID Connect providers only.*createAuth\(\{ metadata: oauth2\(/)
   })
 
   it('createAuth({ issuer }): the sign-in fails before any redirect, so no token is ever issued', async () => {

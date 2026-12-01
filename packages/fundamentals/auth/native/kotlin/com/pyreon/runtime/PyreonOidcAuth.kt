@@ -608,11 +608,19 @@ public class PyreonOidcAuth(
             store.remove(sessionKey)
             return
         }
+        val c = (r["claims"] as? Map<String, Any?>)?.entries?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }?.toMap() ?: emptyMap()
+        // This container is discovery-only and discovery requires jwks_uri, so an `openid` scope
+        // always means a verified identity. A record without a subject under such a scope was
+        // written before that was enforced (#4930: a token response without id_token signed in);
+        // a refresh can never add the identity, so the record is dropped and the user signs in again.
+        if (c["sub"] == null && scope.split(Regex("\\s+")).contains("openid")) {
+            store.remove(sessionKey)
+            return
+        }
         // An expired access token is never exposed; the session waits for its refresh (`start()`).
         rawAccessToken.value = if (expired) null else access
         refreshToken = storedRefresh
         idToken = r["idToken"] as? String
-        val c = (r["claims"] as? Map<String, Any?>)?.entries?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }?.toMap() ?: emptyMap()
         claims.value = c
         subject.value = c["sub"]
         expiresAt.value = exp
