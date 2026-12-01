@@ -33,13 +33,15 @@ const backends: [string, Backend][] = [
 try {
   const native = createRequire(import.meta.url)('../../../compiler/native/pyreon-compiler.node') as {
     transformJsx: (
-      source: string,
-      filename: string,
-      ssr: boolean,
-      known: null,
-      lens: boolean,
-      collapse: undefined,
-      ssrTemplate: boolean,
+      ...args: [
+        source: string,
+        filename: string,
+        ssr: boolean,
+        known: null,
+        lens: boolean,
+        collapse: undefined,
+        ssrTemplate: boolean,
+      ]
     ) => { code: string }
   }
   backends.push([
@@ -119,6 +121,7 @@ const settle = async () => {
 }
 
 const cleanups: (() => void)[] = []
+
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
   document.body.innerHTML = ''

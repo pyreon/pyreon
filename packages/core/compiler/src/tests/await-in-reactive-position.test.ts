@@ -23,17 +23,20 @@ import { transformDeferInline } from '../defer-inline'
 import { transformJSX_JS } from '../jsx'
 
 type NativeTransform = (
-  code: string,
-  filename: string,
-  ssr: boolean,
-  known: string[] | null,
-  reactivityLens?: boolean,
-  collapse?: unknown,
-  ssrTemplate?: boolean,
-  templatizeComponentChildren?: boolean,
+  ...args: [
+    code: string,
+    filename: string,
+    ssr: boolean,
+    known: string[] | null,
+    reactivityLens?: boolean,
+    collapse?: unknown,
+    ssrTemplate?: boolean,
+    templatizeComponentChildren?: boolean,
+  ]
 ) => { code: string }
 
 let nativeTransform: NativeTransform | null = null
+
 try {
   const here = dirname(fileURLToPath(import.meta.url))
   nativeTransform = (
@@ -46,6 +49,7 @@ try {
 }
 
 type Mode = { ssr?: boolean; ssrTemplate?: boolean; templatizeComponentChildren?: boolean }
+
 const MODES: [string, Mode][] = [
   ['client', {}],
   ['ssr', { ssr: true }],
@@ -56,6 +60,7 @@ const MODES: [string, Mode][] = [
 const backends: [string, (src: string, m: Mode) => string][] = [
   ['JavaScript', (src, m) => transformJSX_JS(src, 'a.tsx', m).code],
 ]
+
 if (nativeTransform) {
   const nt = nativeTransform
   backends.push([
