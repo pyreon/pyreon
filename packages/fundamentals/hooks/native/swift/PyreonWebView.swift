@@ -151,8 +151,15 @@
 // `saveDownloads: true` (default) `downloadDidFinish` reports it to
 // `onDownload` (URL, a sanitised file name, MIME type) and presents the SHARE
 // SHEET (iOS: Save to Files, AirDrop, Mail, …) or a SAVE PANEL (macOS); the
-// temporary copy is deleted once that closes. A failed download is not
-// reported. With `saveDownloads: false` the download is reported as it starts
+// temporary copy is deleted once that closes. An allowed download that fails
+// (WebKit could not fetch it, the temporary file could not be created, no
+// window to present the sheet on, the save panel's target not writable) is
+// logged AND reported to `onError` with kind `"download"`: never silent
+// (#4945). Dismissing the sheet or panel is the user's choice, not an error.
+// WebKit reads a `blob:` / `data:` download itself, so a page
+// Content-Security-Policy (`connect-src`) does not block it here, unlike a page
+// `fetch` (the Android host keeps the Blob for that reason).
+// With `saveDownloads: false` the download is reported as it starts
 // and then cancelled (a nil destination): the app handles it itself. Nothing
 // is written anywhere the user can see without the user acting on the sheet or
 // panel.
@@ -182,7 +189,9 @@ import SwiftUI
 /// refused, TLS), `"http"` (the server answered with a status of 400 or more;
 /// `code` is the status) or `"crash"` (the content process kept dying and the
 /// host stopped reloading). `code` is otherwise the platform's own (an
-/// `NSURLError` code here, `WebViewClient.ERROR_*` on Android).
+/// `NSURLError` code here, `WebViewClient.ERROR_*` on Android). `"download"`:
+/// a download the host allowed could not be saved (`description` says why,
+/// `url` is the download's URL, `code` is 0).
 public struct PyreonWebViewError: Equatable, Sendable {
     public let kind: String
     public let code: Int
@@ -203,6 +212,15 @@ public typealias WebViewError = PyreonWebViewError
 let pyreonWebViewErrorLoad = "load"
 let pyreonWebViewErrorHttp = "http"
 let pyreonWebViewErrorCrash = "crash"
+let pyreonWebViewErrorDownload = "download"
+
+/// The `description` of a `"download"` error (and its log line). Same text as
+/// the Kotlin `pyreonWebViewDownloadFailure`.
+func pyreonWebViewDownloadFailure(filename: String, reason: String) -> String {
+    var trimmed = reason
+    while let last = trimmed.last, last == "." || last == " " { trimmed.removeLast() }
+    return "the download \"\(filename)\" was not saved: \(trimmed)."
+}
 
 /// Whether a failed navigation is a cancellation rather than an error: one the
 /// host cancelled itself (WebKit 102, "frame load interrupted", when the policy
@@ -755,6 +773,14 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
         return true
     }
 
+    /// An allowed download could not be saved: logged and reported to
+    /// `onError` (kind "download"), never silent.
+    func downloadFailed(_ info: PyreonWebViewDownload, _ reason: String) {
+        let message = pyreonWebViewDownloadFailure(filename: info.filename, reason: reason)
+        print("[Pyreon] <WebView>: \(message)")
+        onError?(PyreonWebViewError(kind: pyreonWebViewErrorDownload, code: 0, description: message, url: info.url))
+    }
+
     /// The allowed download is over (saved, dismissed, failed or cancelled).
     func downloadSettled() {
         downloadBusySince = nil
@@ -873,8 +899,12 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
             completionHandler(nil)
             return
         }
-        guard let destination = _pyreonDownloadDestination(filename: info.filename) else {
+        let destination: URL
+        do {
+            destination = try _pyreonDownloadDestination(filename: info.filename)
+        } catch {
             downloadSettled()
+            downloadFailed(info, "the temporary file cannot be created: \(error.localizedDescription)")
             completionHandler(nil)
             return
         }
@@ -886,14 +916,19 @@ final class _PyreonWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDeleg
         guard let entry = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
         // Reported once the file exists: a failed download is never reported.
         onDownload?(entry.info)
-        _pyreonDeliverDownload(entry.file, from: webView) { [weak self] in self?.downloadSettled() }
+        _pyreonDeliverDownload(entry.file, from: webView) { [weak self] failure in
+            self?.downloadSettled()
+            if let failure { self?.downloadFailed(entry.info, failure) }
+        }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         downloadSettled()
+        // Only a download the host was saving has an entry (one the app took
+        // over with `saveDownloads: false` was cancelled on purpose).
         guard let entry = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
         _pyreonDiscardDownload(entry.file)
-        print("[Pyreon] <WebView>: the download of \"\(entry.info.filename)\" failed, so it was not reported: \(error.localizedDescription)")
+        downloadFailed(entry.info, "WebKit could not fetch it: \(error.localizedDescription)")
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -1242,16 +1277,11 @@ enum _PyreonDialogKind {
 /// A download is written to a directory of its own under the temporary
 /// directory (WebKit refuses a destination that exists) and handed to the user
 /// from there.
-private func _pyreonDownloadDestination(filename: String) -> URL? {
+private func _pyreonDownloadDestination(filename: String) throws -> URL {
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("pyreon-downloads", isDirectory: true)
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
-    do {
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    } catch {
-        print("[Pyreon] <WebView>: cannot save the download \"\(filename)\": \(error.localizedDescription)")
-        return nil
-    }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir.appendingPathComponent(filename, isDirectory: false)
 }
 
@@ -1311,17 +1341,17 @@ private func _pyreonOpenExternally(_ url: URL) {
 /// view (an iPad presents it as a popover). The temporary copy is removed once
 /// the sheet closes, whatever the user chose.
 @MainActor
-private func _pyreonDeliverDownload(_ file: URL, from webView: WKWebView?, done: @escaping @MainActor () -> Void) {
+private func _pyreonDeliverDownload(_ file: URL, from webView: WKWebView?, done: @escaping @MainActor (String?) -> Void) {
     guard let webView, let presenter = _pyreonTopViewController(for: webView) else {
-        print("[Pyreon] <WebView>: the download \"\(file.lastPathComponent)\" finished, but the view is not in a window to present the share sheet on; discarded.")
         _pyreonDiscardDownload(file)
-        done()
+        done("the view is not in a window to present the share sheet on")
         return
     }
     let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+    // Dismissed or shared, it is the user's choice: not a failure.
     sheet.completionWithItemsHandler = { _, _, _, _ in
         _pyreonDiscardDownload(file)
-        done()
+        done(nil)
     }
     if let popover = sheet.popoverPresentationController {
         popover.sourceView = webView
@@ -1374,20 +1404,21 @@ private func _pyreonOpenExternally(_ url: URL) {
 /// macOS asks where to save a finished download (a save panel, as Safari does
 /// when it is set to ask), then moves the temporary copy there.
 @MainActor
-private func _pyreonDeliverDownload(_ file: URL, from webView: WKWebView?, done: @escaping @MainActor () -> Void) {
+private func _pyreonDeliverDownload(_ file: URL, from webView: WKWebView?, done: @escaping @MainActor (String?) -> Void) {
     let panel = NSSavePanel()
     panel.nameFieldStringValue = file.lastPathComponent
     let finish: (NSApplication.ModalResponse) -> Void = { response in
+        var failure: String?
         if response == .OK, let target = panel.url {
             do {
                 if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
                 try FileManager.default.moveItem(at: file, to: target)
             } catch {
-                print("[Pyreon] <WebView>: saving the download \"\(file.lastPathComponent)\" failed: \(error.localizedDescription)")
+                failure = "the chosen location cannot be written: \(error.localizedDescription)"
             }
         }
         _pyreonDiscardDownload(file)
-        done()
+        done(failure)
     }
     if let window = webView?.window {
         panel.beginSheetModal(for: window, completionHandler: finish)
