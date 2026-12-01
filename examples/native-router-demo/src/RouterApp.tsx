@@ -372,13 +372,37 @@ function MediaPage() {
   return (
     <Stack gap={3} padding={4} data-testid="media-page">
       <Text>Media</Text>
-      <Image
-        src="http://localhost:8790/dot.png"
-        alt="remote red dot"
-        width={48}
-        height={48}
-        data-testid="remote-dot"
-      />
+      {/* Image `fit` geometry. The same square fixture goes into two frames
+          that are twice as wide as they are tall. `contain` keeps the whole
+          square, so the left and right quarters of the frame stay empty;
+          `cover` fills the frame, so the same spot is red. The device tests
+          sample a pixel near the left edge of each. One row, so the page
+          does not grow taller. */}
+      <Inline gap={2}>
+        <Image
+          src="http://localhost:8790/dot.png"
+          alt="remote red dot"
+          width={48}
+          height={48}
+          data-testid="remote-dot"
+        />
+        <Image
+          src="http://localhost:8790/dot.png"
+          alt="red dot, contained"
+          width={96}
+          height={48}
+          fit="contain"
+          data-testid="fit-contain"
+        />
+        <Image
+          src="http://localhost:8790/dot.png"
+          alt="red dot, covering"
+          width={96}
+          height={48}
+          fit="cover"
+          data-testid="fit-cover"
+        />
+      </Inline>
       {/* Video-row proof — the Media row's AV half, which had NO vocabulary.
           <Video> lowers to web <video> / AVKit VideoPlayer over AVPlayer /
           Media3 ExoPlayer in an AndroidView. The fixture's 1s clip plays
