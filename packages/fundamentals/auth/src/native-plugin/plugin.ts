@@ -47,7 +47,7 @@ interface OidcPayload {
 }
 
 /** Options whose meaning is web-only: the native runtime supplies its own store, browser and transport. */
-const WEB_ONLY_OPTIONS = new Set(['flows', 'redirect', 'fetch'])
+const WEB_ONLY_OPTIONS = new Set(['flows', 'redirect', 'fetch', 'timeoutMs'])
 const STRING_OPTIONS = ['issuer', 'clientId', 'redirectUri', 'nativeRedirectUri', 'scope', 'postLogoutRedirectUri'] as const
 const RESERVED_PARAMS = new Set(['response_type', 'response_mode', 'client_id', 'redirect_uri', 'scope', 'state', 'nonce', 'code_challenge', 'code_challenge_method'])
 
