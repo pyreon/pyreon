@@ -143,6 +143,21 @@ function withSwiftRenames(swift: SwiftNames, result: TransformResult, merged: Re
   }
 }
 
+
+/**
+ * One line per distinct message, in first-seen order: the same literal shape (or the same plugin limitation) reached
+ * N times is one thing to fix, and N identical lines buried the other warnings (#4961 review: one Kotlin file went
+ * from 7 warnings to 29).
+ */
+function distinct(warnings: readonly string[]): string[] {
+  return [...new Set(warnings)]
+}
+
+/** `warnings` without an untypeable-literal warning whose tuple is not in `code` (`untypeableLiteralSurvives`). */
+function survivingWarnings(warnings: readonly string[], code: string, target: string): string[] {
+  return warnings.filter((w) => untypeableLiteralSurvives(w, code, target))
+}
+
 /**
  * Registrations are snapshotted once and never grow during compilation.
  * Every invocation owns its IR and warning buffers; no global plugin registry.
@@ -397,23 +412,16 @@ export function createCompiler<Target extends string = never>(
       }),
     )
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
-    const known = [...module.warnings, ...warnings, ...emitted.warnings].filter((w) =>
-      untypeableLiteralSurvives(w, emitted.code, resolvedOptions.target),
-    )
+    const known = survivingWarnings([...module.warnings, ...warnings, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
     return withSwiftRenames(swift, {
       code: emitted.code,
-      // One line per distinct message, in first-seen order: the same literal shape (or the same plugin limitation)
-      // reached N times is one thing to fix, and N identical lines buried the other warnings (#4961 review: one
-      // Kotlin file went from 7 warnings to 29).
-      warnings: [
-        ...new Set([
-          ...known,
-          ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
-          ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
-          ...verbatimPlatformWarnings(swift.source, emitted.code, resolvedOptions.target, known),
-        ]),
-      ],
+      warnings: distinct([
+        ...known,
+        ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
+        ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
+        ...verbatimPlatformWarnings(swift.source, emitted.code, resolvedOptions.target, known),
+      ]),
     }, merged, suffix)
   }
 }
