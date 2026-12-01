@@ -98,9 +98,9 @@ describe('zero plugin — __PYREON_ROUTER_LOADERS__ define', () => {
     const { zeroPlugin } = await vitePluginModulePromise
     const plugins = zeroPlugin()
     const plugin = (Array.isArray(plugins) ? plugins[0] : plugins) as {
-      config: (c: object, e: object) => { define: Record<string, string> }
+      config: (c: object, e: object) => Promise<{ define: Record<string, string> }>
     }
-    return plugin.config({ root, ...(define ? { define } : {}) }, { command, mode: 'production' })
+    return (await plugin.config({ root, ...(define ? { define } : {}) }, { command, mode: 'production' }))
       .define
   }
 

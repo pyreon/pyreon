@@ -20,6 +20,14 @@ import { PYREON_DEP_RANGE } from './own-version'
 const PRINT_WIDTH = 100
 
 /**
+ * The `vite` range the scaffold installs. `@pyreon/vite-plugin` (and the
+ * `@pyreon/zero*` packages) declare `vite` as a peer, so the app's Vite is the
+ * only copy; this floor must satisfy those peer ranges (#4926, locked by
+ * `vite-range.test.ts`).
+ */
+export const VITE_RANGE = '^8.3.8'
+
+/**
  * A JSON file in the shape the shipped formatter gives it, so a new project's
  * first `bun run format` leaves it alone. `JSON.stringify(_, null, 2)` already
  * matches oxfmt for objects (an expanded object stays expanded); the one
@@ -386,7 +394,7 @@ __pyreon-zero-ssr-entry*.js
           oxfmt: '^0.78.0',
           oxlint: '^1.93.0',
           typescript: '^6.0.3',
-          vite: '^8.3.7',
+          vite: VITE_RANGE,
         },
       },
     ),

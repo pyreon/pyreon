@@ -504,7 +504,7 @@
         "oxfmt": "^0.78.0",
         "oxlint": "^1.93.0",
         "typescript": "^6.0.3",
-        "vite": "^8.3.7",
+        "vite": "^8.3.8",
       },
     },
     "examples/fixtures/cpa/blog": {
@@ -532,7 +532,7 @@
         "oxfmt": "^0.78.0",
         "oxlint": "^1.93.0",
         "typescript": "^6.0.3",
-        "vite": "^8.3.7",
+        "vite": "^8.3.8",
       },
     },
     "examples/fixtures/cpa/dash": {
@@ -569,7 +569,7 @@
         "oxfmt": "^0.78.0",
         "oxlint": "^1.93.0",
         "typescript": "^6.0.3",
-        "vite": "^8.3.7",
+        "vite": "^8.3.8",
       },
     },
     "examples/fixtures/cssvars": {
@@ -2640,7 +2640,7 @@
         "@pyreon/zero": "workspace:*",
         "happy-dom": ">=15",
         "playwright-core": ">=1.40",
-        "vite": ">=6",
+        "vite": "^8.3.8",
       },
       "optionalPeers": [
         "@pyreon/compiler",
@@ -2811,7 +2811,7 @@
         "@pyreon/server": "workspace:*",
         "@pyreon/vite-plugin": "workspace:*",
         "@pyreon/zero": "workspace:*",
-        "vite": ">=6",
+        "vite": "^8.3.8",
       },
       "optionalPeers": [
         "@pyreon/head",
@@ -3399,13 +3399,16 @@
         "@pyreon/cli": "workspace:^",
         "@pyreon/create-zero": "workspace:^",
         "@pyreon/zero": "workspace:^",
-        "vite": "^8.3.8",
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",
         "@pyreon/router": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "vite": "^8.3.8",
+      },
+      "peerDependencies": {
+        "vite": "^8.3.8",
       },
     },
     "packages/zero/create-multiplatform": {
@@ -3499,7 +3502,6 @@
         "@pyreon/vite-plugin": "workspace:^",
         "@standard-schema/spec": "^1.1.0",
         "oxc-parser": "^0.159.0",
-        "vite": "^8.3.8",
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",
@@ -3510,12 +3512,14 @@
         "@vitest/browser-playwright": "^5.1.0",
         "sharp": "^0.35.5",
         "typescript": "^6.0.3",
+        "vite": "^8.3.8",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "sharp": "^0.33.0 || ^0.34.0 || ^0.35.0",
+        "vite": "^8.3.8",
       },
       "optionalPeers": [
         "sharp",
@@ -3539,7 +3543,6 @@
         "remark-parse": "^11.0.0",
         "shiki": "^4.6.0",
         "unified": "^11.0.5",
-        "vite": "^8.3.8",
         "yaml": "^2.9.1",
       },
       "devDependencies": {
@@ -3553,12 +3556,14 @@
         "mdast-util-directive": "^3.2.0",
         "mdast-util-mdx-jsx": "^3.2.1",
         "unist-util-visit": "^5.2.0",
+        "vite": "^8.3.8",
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/zero": "workspace:^",
+        "vite": "^8.3.8",
       },
     },
   },
