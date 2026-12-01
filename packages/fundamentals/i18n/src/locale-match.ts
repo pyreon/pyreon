@@ -333,8 +333,9 @@ export function preferredLocales(): string[] {
 
     return []
   }
-  const nav = typeof navigator === 'undefined' ? undefined : navigator
-  const list = nav?.languages !== undefined && nav.languages.length > 0 ? nav.languages : nav?.language ? [nav.language] : []
+  if (typeof navigator === 'undefined') return []
+  const { languages, language } = navigator
+  const list = languages !== undefined && languages.length > 0 ? languages : language ? [language] : []
 
   return normalizePreferredLocales(list)
 }
