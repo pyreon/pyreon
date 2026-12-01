@@ -10,6 +10,7 @@ import {
   _replayReads,
   _currentScope,
   _effectOwned,
+  _noopDispose,
 } from '@pyreon/reactivity/internal'
 
 type MountFn = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
@@ -177,12 +178,7 @@ const _structuralDead = /* @__PURE__ */ new WeakMap<Node, boolean>()
  * whatever the accessor returns (`undefined` included). One shared symbol, not
  * one per boundary — every boundary only compares against it.
  */
-const NEVER_RAN: unique symbol = Symbol('pyreon.never-ran')
-
-/** `mountReactive`'s cleanup while nothing is mounted. Shared; only ever called. */
-const noopCleanup: Cleanup = () => {
-  /* noop */
-}
+const NEVER_RAN: unique symbol = Symbol()
 
 /** Is this array element a compiled-template item (`_tpl` NativeItem)? */
 const isNativeEntry = (v: unknown): boolean => (v as { __isNative?: boolean } | null)?.__isNative === true
@@ -210,9 +206,9 @@ export function mountReactive(
   // resolve ancestor providers, with no stack snapshot to dedup or leak.
   const ownerAtSetup = getContextOwner()
 
-  // `noopCleanup` exactly while `hasCleanup` is false: the two are assigned
-  // together everywhere below.
-  let currentCleanup: Cleanup = noopCleanup
+  // The shared `_noopDispose` exactly while `hasCleanup` is false: the two are
+  // assigned together everywhere below. Only ever called, never compared.
+  let currentCleanup: Cleanup = _noopDispose
   // hasCleanup gates `runtime.cleanup` so we don't count the placeholder
   // noop on the first effect run as a "cleanup invocation".
   let hasCleanup = false
@@ -299,7 +295,7 @@ export function mountReactive(
     if (hasCleanup) {
       _emitCleanup()
       runUntracked(currentCleanup)
-      currentCleanup = noopCleanup
+      currentCleanup = _noopDispose
       hasCleanup = false
     }
     // Recorded only once the teardown has actually happened, so a throw from
