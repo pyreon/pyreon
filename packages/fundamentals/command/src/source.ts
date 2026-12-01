@@ -6,7 +6,10 @@ import type { Command } from './types'
 export type SourceFn = (query: string, signal: AbortSignal) => readonly Command[] | Promise<readonly Command[]>
 
 export interface Source {
-  /** The commands of the latest answer. Kept while a newer request is pending, so the list does not flicker. */
+  /**
+   * The commands of the latest answer. Kept while a newer request is pending, so the list does not flicker; emptied when the
+   * request for the current query fails, so rows answering an older query are never listed (or run) next to its error.
+   */
   readonly results: Signal<readonly Command[]>
   /** `true` from the request until its answer (the debounce wait included). */
   readonly loading: Signal<boolean>
@@ -46,14 +49,22 @@ export function createSource(debounceMs: number): Source {
     controller = null
   }
 
+  /** The request for the current query failed: its error replaces the rows, which answered an older query. */
+  function fail(thrown: unknown): void {
+    results.set([])
+    error.set(thrown)
+  }
+
   function settle(mine: number, answer: () => void): void {
     if (mine !== ticket) return
-    try {
-      answer()
-    } catch (thrown) {
-      error.set(thrown)
-    }
-    loading.set(false)
+    batch(() => {
+      try {
+        answer()
+      } catch (thrown) {
+        fail(thrown)
+      }
+      loading.set(false)
+    })
   }
 
   function start(load: SourceFn, query: string, mine: number): void {
@@ -64,7 +75,7 @@ export function createSource(debounceMs: number): Source {
     try {
       answer = load(query, own.signal)
     } catch (thrown) {
-      settle(mine, () => error.set(thrown))
+      settle(mine, () => fail(thrown))
 
       return
     }
@@ -83,7 +94,7 @@ export function createSource(debounceMs: number): Source {
           error.set(undefined)
         }),
       (thrown: unknown) => {
-        if (!own.signal.aborted) settle(mine, () => error.set(thrown))
+        if (!own.signal.aborted) settle(mine, () => fail(thrown))
       },
     )
   }
