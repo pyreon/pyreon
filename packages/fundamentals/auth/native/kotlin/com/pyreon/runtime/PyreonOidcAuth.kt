@@ -214,6 +214,11 @@ public class PyreonOidcAuth(
         val (code, flow) = PyreonAuthCore(store).complete(callback, m.issuer, m.issParameterSupported || redirectClaim.isShared)
         val t = PyreonOidcClient.exchangeCode(m, clientId, flow, code, transport)
         try {
+            // An OpenID Connect sign-in ends with an ID token: without one there is no verified
+            // identity and the nonce was never checked, so the response is refused.
+            if (t.idToken == null && PyreonOidcClient.requiresIdToken(m, scope)) {
+                throw PyreonAuthError("missing_id_token", "the token response has no id_token although the sign-in requested the openid scope (OIDC Core §3.1.3.3) — register the client for OpenID Connect at the provider, or drop openid from scope to use plain OAuth 2.0")
+            }
             val verified = verify(m, t.idToken, flow.nonce)
             val committed = synchronized(sessionLock) {
                 // A sign-out (or a newer attempt) overtook this exchange: the tokens are never used.
@@ -356,6 +361,14 @@ public class PyreonOidcAuth(
             val m = metadata()
             val t = PyreonOidcClient.refresh(m, clientId, current, transport)
             issued = m to t
+            // Identity is established at sign-in (the nonce binds it to this device's flow); a
+            // refresh can confirm it but never introduce one into a session signed in without it.
+            // Checked BEFORE verification: it needs no keys, so a key-set outage cannot turn this
+            // refusal into a kept session (mirrors the web).
+            val sub = subject.value
+            if (t.idToken != null && sub == null) {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a session signed in without one — sign in again")
+            }
             // A refreshed ID token carries no nonce (OIDC Core §12.2) but must name the same user.
             val verified = try {
                 verify(m, t.idToken, null)
@@ -371,15 +384,14 @@ public class PyreonOidcAuth(
                 if (!kept) discardIssued(m, t)
                 return
             }
-            val sub = subject.value
-            if (verified != null && sub != null && verified["sub"] != sub) {
-                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user")
+            if (verified != null && verified["sub"] != sub) {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user — sign in again")
             }
             // The check and the commit are one step against a sign-out (see sessionLock); a
             // result that lost to one is revoked, not dropped.
             val committed = synchronized(sessionLock) {
                 // Providers may rotate the refresh token; keep the old one when they do not.
-                stillCurrent().also { if (it) commit(t, t.refreshToken ?: current, verified ?: claims.value) }
+                stillCurrent().also { if (it) commit(t, t.refreshToken ?: current, verified ?: claims.value, refreshed = true) }
             }
             issued = null
             if (!committed) discardIssued(m, t)
@@ -531,12 +543,16 @@ public class PyreonOidcAuth(
         persist()
     }
 
-    private fun commit(t: PyreonTokenSet, refresh: String?, verified: Map<String, String>?) {
+    /**
+     * [refreshed]: the response came from a refresh, which may omit the ID token (OIDC Core §12.2)
+     * — the session's last one then stays the logout hint, whatever the status was (an earlier
+     * transient error, or a relaunch with an expired access token). A sign-in replaces it.
+     */
+    private fun commit(t: PyreonTokenSet, refresh: String?, verified: Map<String, String>?, refreshed: Boolean = false) {
         signedOutExplicitly = false
         sessionGen++
         refreshToken = refresh
-        // A refresh response may omit the ID token; the last one stays the logout hint.
-        if (t.idToken != null) idToken = t.idToken else if (status.value != PyreonOidcStatus.SIGNED_IN) idToken = null
+        if (t.idToken != null) idToken = t.idToken else if (!refreshed) idToken = null
         claims.value = verified ?: emptyMap()
         subject.value = verified?.get("sub")
         rawAccessToken.value = t.accessToken
@@ -592,11 +608,19 @@ public class PyreonOidcAuth(
             store.remove(sessionKey)
             return
         }
+        val c = (r["claims"] as? Map<String, Any?>)?.entries?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }?.toMap() ?: emptyMap()
+        // This container is discovery-only and discovery requires jwks_uri, so an `openid` scope
+        // always means a verified identity. A record without a subject under such a scope was
+        // written before that was enforced (#4930: a token response without id_token signed in);
+        // a refresh can never add the identity, so the record is dropped and the user signs in again.
+        if (c["sub"] == null && scope.split(Regex("\\s+")).contains("openid")) {
+            store.remove(sessionKey)
+            return
+        }
         // An expired access token is never exposed; the session waits for its refresh (`start()`).
         rawAccessToken.value = if (expired) null else access
         refreshToken = storedRefresh
         idToken = r["idToken"] as? String
-        val c = (r["claims"] as? Map<String, Any?>)?.entries?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }?.toMap() ?: emptyMap()
         claims.value = c
         subject.value = c["sub"]
         expiresAt.value = exp
