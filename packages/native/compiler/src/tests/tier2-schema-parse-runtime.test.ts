@@ -64,11 +64,11 @@ export const b = zodSchema(z.object({ y: z.number() }))
     expect(r.code).toContain('?: throw PyreonSchemaError.MissingOrWrongType("name", "String")')
   })
 
-  it('Kotlin: emits safeParse() companion method using Result<T>', () => {
+  it('Kotlin: emits safeParse() companion method using kotlin.Result<T> (qualified: a user `Result` type cannot shadow it)', () => {
     const r = transform(SRC, { target: 'kotlin' })
-    expect(r.code).toContain('fun safeParse(input: Map<String, Any?>): Result<PyreonZodSchema_userSchema>')
-    expect(r.code).toContain('Result.success(parse(input))')
-    expect(r.code).toContain('Result.failure(e)')
+    expect(r.code).toContain('fun safeParse(input: Map<String, Any?>): kotlin.Result<PyreonZodSchema_userSchema>')
+    expect(r.code).toContain('kotlin.Result.success(parse(input))')
+    expect(r.code).toContain('kotlin.Result.failure(e)')
   })
 
   it('Kotlin: references PyreonSchemaError but never declares it', () => {

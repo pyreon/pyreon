@@ -113,8 +113,20 @@ function viewObject(type: Extract<IrType, { kind: 'object' }>, ctx: ViewCtx, hin
   // PMTC lifts an inline object that is a DIRECT field to `<owner><Field>` itself. Reserve those names first, so a
   // hoist elsewhere at this level (a map value of `a` is `<owner>AValue`) never takes the name PMTC is about to lift
   // a sibling (`a_Value`) to; PMTC refuses a lift onto a declared name and the field stays anonymous.
-  if (hoist) for (const f of type.fields) if (liftsDirectly(f.type)) hoist.taken.add(`${base}${liftPascal(f.name)}`)
-  const fields: IrField[] = type.fields.map((f) => ({ ...f, type: view(f.type, ctx, `${base}${liftPascal(f.name)}`, false) }))
+  //
+  // A lift name too long for a class file (`liftTooLong`) is not left to PMTC, which would use it as is: the field's
+  // object is hoisted here instead, under a shortened name.
+  if (hoist) {
+    for (const f of type.fields) {
+      const lift = `${base}${liftPascal(f.name)}`
+      if (liftsDirectly(f.type) && !liftTooLong(lift)) hoist.taken.add(lift)
+    }
+  }
+  const fields: IrField[] = type.fields.map((f) => {
+    const lift = `${base}${liftPascal(f.name)}`
+
+    return { ...f, type: view(f.type, ctx, lift, hoist !== undefined && liftsDirectly(f.type) && liftTooLong(lift)) }
+  })
   const additional = type.additional ? view(type.additional, ctx, `${base}Value`, true) : undefined
   const viewed: IrType = { kind: 'object', fields, additional }
   if (owner === undefined || !hoist) return viewed
@@ -123,10 +135,39 @@ function viewObject(type: Extract<IrType, { kind: 'object' }>, ctx: ViewCtx, hin
   return { kind: 'ref', name: owner }
 }
 
-/** The first of `hint`, `hint2`, `hint3`, … nothing in the module took. */
+/**
+ * The longest type name a native module declares for a hoisted object. Kotlin writes every class to
+ * `<Name>.class` (and `<Name>$Companion.class`, `<Name>$$serializer.class` for a `@Serializable` one), and a file
+ * name over 255 bytes cannot be written: a 260-character property name made `kotlinc` fail with "error while
+ * writing … .class". The name is built from property names, which the spec controls.
+ */
+export const MAX_NATIVE_TYPE_NAME = 96
+
+function liftTooLong(name: string): boolean {
+  return name.length > MAX_NATIVE_TYPE_NAME
+}
+
+/** FNV-1a over UTF-16 units, as 8 hex digits: a deterministic digest for a shortened name. */
+function digest(text: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+
+  return h.toString(16).padStart(8, '0')
+}
+
+/** `name`, or its first characters and a digest of the WHOLE name when it is too long to declare. */
+export function capNativeTypeName(name: string): string {
+  return liftTooLong(name) ? `${name.slice(0, MAX_NATIVE_TYPE_NAME - 9)}_${digest(name)}` : name
+}
+
+/** The first of `hint`, `hint2`, `hint3`, … nothing in the module took, shortened first (`capNativeTypeName`). */
 function claim(hint: string, hoist: NativeHoist): string {
-  let name = hint
-  for (let i = 2; hoist.taken.has(name); i++) name = `${hint}${i}`
+  const base = capNativeTypeName(hint)
+  let name = base
+  for (let i = 2; hoist.taken.has(name); i++) name = `${base}${i}`
   hoist.taken.add(name)
 
   return name

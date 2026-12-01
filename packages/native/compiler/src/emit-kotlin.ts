@@ -166,7 +166,15 @@ import {
   isValueAccessorForFunction,
 } from './infer-type'
 import type { InferenceCtx } from './infer-type'
-import { kotlinEnumEntry, kotlinIdent, kotlinMember, safeIdent } from './identifier-safety'
+import {
+  kotlinEnumEntry,
+  kotlinGetterKey,
+  kotlinIdent,
+  kotlinMember,
+  kotlinSerialName,
+  memberCollisions,
+  safeIdent,
+} from './identifier-safety'
 import { KOTLIN_INT } from './spelling'
 import { lowerMathCall, lowerMathConstant } from './math-lowering'
 import {
@@ -1259,10 +1267,29 @@ function emitKotlinStruct(s: StructIR): string {
   // to the default for defaulted properties. Mirrors emit-swift's
   // `var label: String? = nil`.
   const serializable = !s.fields.some((f) => typeContainsFunction(f.type))
+  // Two properties with one JVM getter (`a` / `A` → `getA`) cannot both be declared: name the keys (twin of the
+  // Swift struct's redeclaration warning) rather than leave kotlinc's "platform declaration clash".
+  for (const group of memberCollisions(s.fields.map((f) => f.name), kotlinGetterKey)) {
+    const w =
+      `struct \`${s.name}\`: the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Kotlin property ` +
+      `getter \`${kotlinGetterKey(group[0] as string)}()\`, so the generated Kotlin does NOT compile (platform declaration ` +
+      `clash). Rename one of the keys in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+  // Kotlin reserves every all-underscore name (twin of the Swift struct's `_` warning).
+  for (const f of s.fields.filter((field) => /^_+$/.test(field.name))) {
+    const w =
+      `struct \`${s.name}\`: the key ${JSON.stringify(f.name)} is a name Kotlin reserves, so the generated Kotlin does NOT ` +
+      `compile. Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   const params = s.fields
     .map((f) => {
       const suffix = typeIsOptional(f.type) ? ' = null' : ''
-      return `${kotlinDateField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
+      // A rewritten name (the empty key, an unquotable one) keeps its JSON key.
+      const key = serializable ? kotlinSerialName(f.name) : undefined
+      const serialName = key === undefined ? '' : `@SerialName(${kotlinStr(key)}) `
+      return `${serialName}${kotlinDateField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
     })
     .join(', ')
   // A FUNCTION-typed property can't be @Serializable — the kotlinx

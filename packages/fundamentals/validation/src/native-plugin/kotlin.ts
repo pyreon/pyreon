@@ -2,10 +2,11 @@
 // `parse` / `safeParse`, per-field constraint checks, and the `validateField` a native form delegates to.
 // Plugin-owned: the compiler core only calls `emitKotlinSchemaItem` through the item emitter.
 
-import { KOTLIN_INT, kotlinMember, kotlinStr, localBase } from '@pyreon/native-compiler/plugin-api'
+import { KOTLIN_INT, kotlinStr } from '@pyreon/native-compiler/plugin-api'
 import type { EmailRule, ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
 import { EMAIL_RFC5322_MAX_LENGTH, emailPattern } from './email-rule'
 import { HTTP_URL_PATTERN, URI_PATTERN } from './url-rule'
+import { fieldNames, type FieldNames } from './synth-names'
 
 /**
  * Gap 4 follow-up — `@pyreon/validation` Zod-schema v1 emit (Kotlin).
@@ -201,10 +202,11 @@ function emitKotlinArrayElementConstraints(
   lines: string[],
   targetName: string,
   t: ZodFieldType,
-  fieldName: string,
+  field: FieldNames,
   indent: number,
   nullableTarget: boolean,
 ): void {
+  const fieldName = field.key
   if (typeof t === 'string') return
   if (t.kind !== 'array') return
   // v3.2 — object-element arrays don't have primitive elementConstraints;
@@ -213,7 +215,7 @@ function emitKotlinArrayElementConstraints(
   if (!t.elementConstraints) return
   if (Object.keys(t.elementConstraints).length === 0) return
   const ind = ' '.repeat(indent)
-  const elementVar = `${localBase(fieldName)}Element`
+  const elementVar = `${field.local}Element`
   if (nullableTarget) {
     lines.push(`${ind}if (${targetName} != null) {`)
     lines.push(`${ind}    for (${elementVar} in ${targetName}) {`)
@@ -282,12 +284,12 @@ function emitKotlinDiscriminatedUnion(zs: ZodSchemaDefnIR): string {
   lines.push(`        }`)
   lines.push(``)
   lines.push(
-    `        fun safeParse(input: Map<String, Any?>): Result<${typeName}> {`,
+    `        fun safeParse(input: Map<String, Any?>): kotlin.Result<${typeName}> {`,
   )
   lines.push(`            return try {`)
-  lines.push(`                Result.success(parse(input))`)
+  lines.push(`                kotlin.Result.success(parse(input))`)
   lines.push(`            } catch (e: PyreonSchemaError) {`)
-  lines.push(`                Result.failure(e)`)
+  lines.push(`                kotlin.Result.failure(e)`)
   lines.push(`            }`)
   lines.push(`        }`)
   lines.push(`    }`)
@@ -327,11 +329,12 @@ function kotlinEmailCheck(
  */
 function emitKotlinRecordParse(
   lines: string[],
-  name: string,
+  field: FieldNames,
   t: Extract<ZodFieldType, { kind: 'record' }>,
   optional: boolean,
 ): void {
-  const b = localBase(name)
+  const name = field.key
+  const b = field.local
   const mapType = kotlinFieldType(t)
   const valueType = kotlinRecordValueType(t)
   const head = optional
@@ -375,11 +378,12 @@ function emitKotlinRecordParse(
 }
 
 /** `parse()` for a nested object field (twin of `emitSwiftNestedObjectParse`). */
-function emitKotlinNestedObjectParse(lines: string[], name: string, schemaName: string, optional: boolean): void {
+function emitKotlinNestedObjectParse(lines: string[], field: FieldNames, schemaName: string, optional: boolean): void {
+  const name = field.key
   const nestedType = `PyreonZodSchema_${schemaName}`
   if (optional) {
     lines.push(
-      `            val ${localBase(name)}Val: ${nestedType}? = if (input.containsKey(${kotlinStr(name)})) {`,
+      `            val ${field.local}Val: ${nestedType}? = if (input.containsKey(${kotlinStr(name)})) {`,
     )
     lines.push(
       `                val raw = (input[${kotlinStr(name)}] as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
@@ -388,13 +392,13 @@ function emitKotlinNestedObjectParse(lines: string[], name: string, schemaName: 
     lines.push(`            } else null`)
   } else {
     lines.push(
-      `            val ${localBase(name)}Raw = (input[${kotlinStr(name)}] as? Map<String, Any?>)`,
+      `            val ${field.local}Raw = (input[${kotlinStr(name)}] as? Map<String, Any?>)`,
     )
     lines.push(
       `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
     )
     lines.push(
-      `            val ${localBase(name)}Val = ${nestedType}.parse(${localBase(name)}Raw)`,
+      `            val ${field.local}Val = ${nestedType}.parse(${field.local}Raw)`,
     )
   }
 }
@@ -412,13 +416,16 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   if (zs.discriminator) return emitKotlinDiscriminatedUnion(zs)
   const lines: string[] = []
   lines.push(`${kotlinClassKeyword(zs)} PyreonZodSchema_${zs.bindingName}(`)
-  for (const f of zs.fields) {
+  // One spelling per key, unique in the class (`a` and `A` are not both the getter `getA`); the KEY is what is read.
+  const names = fieldNames(zs.fields.map((f) => f.name))
+  for (const [i, f] of zs.fields.entries()) {
+    const n = names[i]!
     const t = kotlinFieldType(f.type, f.integer === true)
     if (f.optional) {
-      lines.push(`    var ${kotlinMember(f.name)}: ${t}? = null,`)
+      lines.push(`    var ${n.kotlin}: ${t}? = null,`)
     } else {
       const initial = kotlinFieldInitial(f.type, f.integer === true)
-      lines.push(`    var ${kotlinMember(f.name)}: ${t} = ${initial},`)
+      lines.push(`    var ${n.kotlin}: ${t} = ${initial},`)
     }
   }
   lines.push(`) {`)
@@ -430,20 +437,21 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   lines.push(
     `        fun parse(input: Map<String, Any?>): PyreonZodSchema_${zs.bindingName} {`,
   )
-  for (const f of zs.fields) {
+  for (const [i, f] of zs.fields.entries()) {
+    const n = names[i]!
     const t = kotlinFieldType(f.type, f.integer === true)
     // What the web accepts (twin of `swiftRead`): a Double field reads any Number (a JSON-shaped input map holds a
     // whole number as a Long); an integer (`.int()`) field reads any whole Number, so `3.0` and a platform `Int` are
     // accepted and a fractional, non-finite or out-of-range value is still a wrong type.
     const read = (e: string): string => kotlinRead(e, t)
     if (typeof f.type !== 'string' && f.type.kind === 'record') {
-      emitKotlinRecordParse(lines, f.name, f.type, f.optional === true)
+      emitKotlinRecordParse(lines, n, f.type, f.optional === true)
       continue
     }
     // Gap 4 v3.2 — nested object field: route via the nested schema's
     // own parse() method.
     if (typeof f.type !== 'string' && f.type.kind === 'object') {
-      emitKotlinNestedObjectParse(lines, f.name, f.type.schemaName, f.optional === true)
+      emitKotlinNestedObjectParse(lines, n, f.type.schemaName, f.optional === true)
       continue
     }
     // Gap 4 v3.2 — array of objects field: route via per-element parse().
@@ -457,7 +465,7 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
       const arrayType = `List<${nestedType}>`
       if (f.optional) {
         lines.push(
-          `            val ${localBase(f.name)}Val: ${arrayType}? = if (input.containsKey(${kotlinStr(f.name)})) {`,
+          `            val ${n.local}Val: ${arrayType}? = if (input.containsKey(${kotlinStr(f.name)})) {`,
         )
         lines.push(
           `                val raw = (input[${kotlinStr(f.name)}] as? List<Map<String, Any?>>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(arrayType)})`,
@@ -466,13 +474,13 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
         lines.push(`            } else null`)
       } else {
         lines.push(
-          `            val ${localBase(f.name)}Raw = (input[${kotlinStr(f.name)}] as? List<Map<String, Any?>>)`,
+          `            val ${n.local}Raw = (input[${kotlinStr(f.name)}] as? List<Map<String, Any?>>)`,
         )
         lines.push(
           `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(arrayType)})`,
         )
         lines.push(
-          `            val ${localBase(f.name)}Val = ${localBase(f.name)}Raw.map { ${nestedType}.parse(it) }`,
+          `            val ${n.local}Val = ${n.local}Raw.map { ${nestedType}.parse(it) }`,
         )
       }
       continue
@@ -480,13 +488,13 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
     if (f.optional) {
       // Optional field: missing → null, present-but-wrong-type → throw
       lines.push(
-        `            val ${localBase(f.name)}Val: ${t}? = if (input.containsKey(${kotlinStr(f.name)})) ${read(`input[${kotlinStr(f.name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(t)}) else null`,
+        `            val ${n.local}Val: ${t}? = if (input.containsKey(${kotlinStr(f.name)})) ${read(`input[${kotlinStr(f.name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(t)}) else null`,
       )
       // Gap 4 v3 — constraints on optional fields apply ONLY when present;
       // the null branch above leaves the field null untouched.
       emitKotlinScalarConstraints(
         lines,
-        `${localBase(f.name)}Val`,
+        `${n.local}Val`,
         f.type,
         f.constraints,
         f.name,
@@ -497,16 +505,16 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
       // when the array is present.
       emitKotlinArrayElementConstraints(
         lines,
-        `${localBase(f.name)}Val`,
+        `${n.local}Val`,
         f.type,
-        f.name,
+        n,
         12,
         /* nullableTarget */ true,
       )
       continue
     }
     lines.push(
-      `            val ${localBase(f.name)}Val = ${read(`input[${kotlinStr(f.name)}]`)}`,
+      `            val ${n.local}Val = ${read(`input[${kotlinStr(f.name)}]`)}`,
     )
     lines.push(
       `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(t)})`,
@@ -514,7 +522,7 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
     // Gap 4 v2.1 — scalar constraints.
     emitKotlinScalarConstraints(
       lines,
-      `${localBase(f.name)}Val`,
+      `${n.local}Val`,
       f.type,
       f.constraints,
       f.name,
@@ -524,26 +532,26 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
     // Gap 4 v3 — per-element constraints for required array fields.
     emitKotlinArrayElementConstraints(
       lines,
-      `${localBase(f.name)}Val`,
+      `${n.local}Val`,
       f.type,
-      f.name,
+      n,
       12,
       /* nullableTarget */ false,
     )
   }
-  const ctorArgs = zs.fields.map((f) => `${kotlinMember(f.name)} = ${localBase(f.name)}Val`).join(', ')
+  const ctorArgs = names.map((n) => `${n.kotlin} = ${n.local}Val`).join(', ')
   lines.push(
     `            return PyreonZodSchema_${zs.bindingName}(${ctorArgs})`,
   )
   lines.push(`        }`)
   lines.push(``)
   lines.push(
-    `        fun safeParse(input: Map<String, Any?>): Result<PyreonZodSchema_${zs.bindingName}> {`,
+    `        fun safeParse(input: Map<String, Any?>): kotlin.Result<PyreonZodSchema_${zs.bindingName}> {`,
   )
   lines.push(`            return try {`)
-  lines.push(`                Result.success(parse(input))`)
+  lines.push(`                kotlin.Result.success(parse(input))`)
   lines.push(`            } catch (e: PyreonSchemaError) {`)
-  lines.push(`                Result.failure(e)`)
+  lines.push(`                kotlin.Result.failure(e)`)
   lines.push(`            }`)
   lines.push(`        }`)
   // Per-FIELD validation — the Kotlin mirror of the Swift `validateField`, so

@@ -197,6 +197,8 @@ export function conditionalKotlinImports(emitted: string): string {
   // CoroutineScope, outside any star-import — same class as withContext.
   if (emitted.includes('.launch {')) imports.push('import kotlinx.coroutines.launch')
   if (emitted.includes('Json.')) imports.push('import kotlinx.serialization.json.Json')
+  // A property whose Kotlin name was rewritten keeps its JSON key with `@SerialName("…")` (emitKotlinStruct).
+  if (emitted.includes('@SerialName(')) imports.push('import kotlinx.serialization.SerialName')
   // `Json.encodeToString(x)` is a reified EXTENSION on StringFormat — it needs
   // its own import on the real device build (the kotlinc stub fakes it as a
   // Json member, so the validate gate passes WITHOUT this, the classic

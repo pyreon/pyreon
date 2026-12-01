@@ -505,7 +505,8 @@ function resolveRuntimeRoot(from: string): string | undefined {
 /**
  * Found runtime source dirs by `from` + `cwd`. Bounded: a process that validates from many project roots (a
  * workspace sweep) keeps the last `RUNTIME_DIR_CACHE_MAX`, and the oldest entry is EVICTED on insert. Only a hit is
- * cached, so installing the runtime during a long-running process (watch mode) is seen on the next lookup.
+ * cached, so installing the runtime during a long-running process (watch mode) is seen on the next lookup, and a hit
+ * is dropped and resolved again when its directory has gone.
  */
 const runtimeDirCache = new Map<string, string>()
 const RUNTIME_DIR_CACHE_MAX = 16
@@ -529,7 +530,13 @@ export function _swiftRuntimeDirCacheSize(): number {
 export function _swiftRuntimeSourcesDir(cwd = process.cwd(), from: string = import.meta.url): string | undefined {
   const key = `${from}\0${cwd}`
   const cached = runtimeDirCache.get(key)
-  if (cached !== undefined) return cached
+  // A hit is re-checked: a package moved or removed while the process runs (watch mode, a reinstall) would otherwise
+  // keep answering a directory that is gone, the helpers would read as empty, and `_missingSwiftRuntime` — which
+  // trusts a defined dir — would let swiftc report the bare `cannot find type 'PyreonMap'` again.
+  if (cached !== undefined) {
+    if (existsSync(join(cached, 'PyreonCollections.swift'))) return cached
+    runtimeDirCache.delete(key)
+  }
   for (const root of [resolveRuntimeRoot(from), resolveRuntimeRoot(join(cwd, 'package.json'))]) {
     if (root === undefined) continue
     const sources = join(root, 'Sources', 'PyreonRuntime')

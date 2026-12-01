@@ -24,6 +24,8 @@ const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
 const obj = { type: 'object', properties: { from: { type: 'string' } }, required: ['from'] }
 
 const INLINE_A = { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] }
+/** A property name longer than any class file name allows once a type is named after it. */
+const LONG = 'k'.repeat(260)
 /** A property name written to close the synthesized declaration and open a new one, on either target. */
 const INJECTION = 'q: Int }; struct Evil { var z'
 
@@ -128,6 +130,13 @@ const LOWERS: Record<string, Record<string, unknown>> = {
       [INJECTION]: { type: 'object', additionalProperties: INLINE_A },
     }),
   },
+  // A property name long enough that every type named after it (PMTC's lift of a direct inline object, lathe's hoist
+  // of an array item / map value, the schema plugin's synthesized types) is too long for a class file name: kotlinc
+  // failed "error while writing … .class". And the empty property name, which spelled `var _` / `` var `` ``.
+  'a 260-character property name': {
+    Thing: thing({ [LONG]: INLINE_A, [`${LONG}m`]: { type: 'object', additionalProperties: INLINE_A }, [`${LONG}a`]: { type: 'array', items: INLINE_A } }),
+  },
+  'an empty property name': { Thing: thing({ '': { type: 'string', minLength: 5 } }, ['']) },
 }
 
 describe('component shapes a native module names now lower', () => {

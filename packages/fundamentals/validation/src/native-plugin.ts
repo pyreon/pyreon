@@ -11,6 +11,7 @@ export { validationPlugin, validationPlugin as default } from './native-plugin/p
 export {
   tryNamespacedSchemaDefnFromTopLevel,
 } from './native-plugin/recognize'
+export { synthesizedSchemaName } from './native-plugin/synth-names'
 export {
   createSchemaItem,
   createSchemaStructRefinement,
