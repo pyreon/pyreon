@@ -300,7 +300,7 @@ formatDate('14:30', { locale: 'en-US', fallback: 'no date' })                  /
 
 | Distance | Unit | How it is counted |
 | --- | --- | --- |
-| under 1 minute | seconds | elapsed, truncated toward zero |
+| under 1 minute | seconds | elapsed, truncated toward zero, keeping the direction (see below) |
 | under 1 hour | minutes | elapsed |
 | under 24 hours | hours | elapsed |
 | 24 hours or more, under 7 calendar days | days | calendar days between the local dates in `timeZone` |
@@ -309,6 +309,8 @@ formatDate('14:30', { locale: 'en-US', fallback: 'no date' })                  /
 | 12 calendar months or more | years | calendar years (`last year` is the previous calendar year) |
 
 From a day on, the calendar decides, so "yesterday", "tomorrow" and "last month" are always literally true; the zone is the `timeZone` option, else the active zone. Under a day, elapsed time is used even across midnight (23 hours is "23 hours ago"). The thresholds are not options.
+
+Under a second the count is zero, and its direction is kept: with `numeric: 'always'`, a target 400 ms in the past is "0 seconds ago" and one 400 ms in the future "in 0 seconds", as `Intl.RelativeTimeFormat` says `-0` and `+0`. Exactly `base` has no direction and reads as Intl reads `0`: "in 0 seconds". The same calendar day is "in 0 days" for the same reason. With `numeric: 'auto'` (the default) all of these are "now" or "today".
 
 ```ts
 formatRelativeTo('2026-11-16T13:00:00Z', '2026-11-18T01:00:00Z', { locale: 'en-US', timeZone: 'UTC' })   // → "2 days ago"
