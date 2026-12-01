@@ -18,6 +18,7 @@ import {
 } from './mdx-scan/validate'
 import {
   emptyConfigWarning,
+  unknownConfigKeysWarning,
   findConfigFile,
   loadConfig,
   type LoadedConfig,
@@ -404,7 +405,6 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
       resolve
         ? { alias: resolve.alias, preserveSymlinks: resolve.preserveSymlinks, tsconfigPaths: resolve.tsconfigPaths }
         : {},
-      (message) => config.logger.warn(message),
     )
   }
 
@@ -415,8 +415,13 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   ): Promise<void> => {
     if (loaded === null) return
     loadedConfig = loaded
-    const empty = emptyConfigWarning(loaded, resolvedConfig?.root ?? process.cwd())
+    const where = resolvedConfig?.root ?? process.cwd()
+    const empty = emptyConfigWarning(loaded, where)
     if (empty !== null) logger.warn(empty)
+    if (process.env.NODE_ENV !== 'production') {
+      const unknownKeys = unknownConfigKeysWarning(loaded, where)
+      if (unknownKeys !== null) logger.warn(unknownKeys)
+    }
     await maybeEmitTypes(loaded)
   }
 

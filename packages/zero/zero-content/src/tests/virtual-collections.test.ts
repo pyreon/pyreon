@@ -152,9 +152,12 @@ describe('renderVirtualCollections — any collection name (#5004)', () => {
 
   it('encodes the metadata module id, and decodes it back', () => {
     expect(metaModuleId('docs-en')).toBe('virtual:zero-content/meta/docs-en')
-    expect(metaModuleId('a b?')).toBe('virtual:zero-content/meta/a%20b%3F')
+    expect(metaModuleId('a b?')).toBe('virtual:zero-content/meta/a!20b!3F')
+    expect(metaModuleId('hi!')).toBe('virtual:zero-content/meta/hi!21')
     for (const name of NAMES) expect(collectionFromMetaId('\0' + metaModuleId(name))).toBe(name)
     expect(collectionFromMetaId('\0virtual:zero-content/meta/%E0%A4%A')).toBeNull()
+    expect(collectionFromMetaId('\0virtual:zero-content/meta/!E0!A4')).toBeNull()
+    expect(collectionFromMetaId('\0virtual:zero-content/meta/a!2')).toBeNull()
     expect(collectionFromMetaId('\0virtual:zero-content/collections')).toBeNull()
   })
 })

@@ -315,6 +315,27 @@ body
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[Pyreon] zero-content: content.config.js declares no collections'))
   })
 
+  it('warns in development about a misspelled top-level key, naming the nearest valid one', async () => {
+    await writeProjectFile('content.config.js', `export default { collection: { docs: { type: 'pages', schema: {} } }, mdxDir: 'src/mdx' }`)
+    const run = async () => {
+      const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+      const warn = vi.fn()
+      await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+        root: tmpDir,
+        command: 'serve',
+        logger: { warn },
+      })
+      return warn.mock.calls.map((c) => String(c[0]))
+    }
+    expect(await run()).toContainEqual(expect.stringContaining('unknown top-level key "collection" (did you mean "collections"?)'))
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect((await run()).some((m) => m.includes('unknown top-level key'))).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('dev logs a load failure at error level when the logger has one', async () => {
     await writeProjectFile('content.config.js', `import { schema } from './lib/nowhere'\nexport default { collections: {} }`)
     const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })

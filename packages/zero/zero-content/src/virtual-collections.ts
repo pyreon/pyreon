@@ -25,21 +25,43 @@ import type { ContentConfig } from './types'
 export const VIRTUAL_META_PREFIX = 'virtual:zero-content/meta/'
 
 /**
- * The metadata module id of a collection. The name is URI-encoded, so a name
+ * The metadata module id of a collection. Every character outside
+ * `[A-Za-z0-9_.~-]` is written as `!HH` (its UTF-8 bytes in hex), so a name
  * with a space, `?`, `#`, `%` or non-ASCII characters is still one plain id
- * (Vite reads a `?` as a query and the dev client requests ids as URLs).
- * Every name made of `[A-Za-z0-9_.~-]` encodes to itself.
+ * (Vite reads a `?` as a query) and every name made of `[A-Za-z0-9_.~-]`
+ * encodes to itself.
+ *
+ * NOT percent-encoding: in dev the browser requests the id as a URL and
+ * Vite's transform middleware `decodeURI`s the request before resolving it,
+ * while SSR and the build resolve the id as written. A `%XX` id would reach
+ * `load` decoded on one path and encoded on the other (`100%` broke, `a%41`
+ * loaded collection `aA`). An id with no `%` is the same string on every
+ * path, and so is the module-graph id HMR invalidates.
  */
 export function metaModuleId(collectionName: string): string {
-  return VIRTUAL_META_PREFIX + encodeURIComponent(collectionName)
+  return VIRTUAL_META_PREFIX + encodeURIComponent(collectionName).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%/g, '!')
+}
+
+/**
+ * The property key of a collection in the generated registry literal. A
+ * plain `"__proto__": …` in an object literal sets the prototype instead of
+ * defining a key, so that one name is emitted as a computed key (which
+ * defines an own property); every other name keeps the plain literal key.
+ */
+function registryKey(name: string): string {
+  return name === '__proto__' ? `[${jsStringLiteral(name)}]` : jsStringLiteral(name)
 }
 
 /** Inverse of `metaModuleId` for a resolved (`\0`-prefixed) id; `null` for any other id. */
 export function collectionFromMetaId(resolvedId: string): string | null {
   const prefix = '\0' + VIRTUAL_META_PREFIX
   if (!resolvedId.startsWith(prefix)) return null
+  const encoded = resolvedId.slice(prefix.length)
+  // Only ids `metaModuleId` can produce: anything else (a `%`, a stray `!`)
+  // is not a collection's id.
+  if (!/^(?:[A-Za-z0-9_.~-]|![0-9A-F]{2})*$/.test(encoded)) return null
   try {
-    return decodeURIComponent(resolvedId.slice(prefix.length))
+    return decodeURIComponent(encoded.replace(/!/g, '%'))
   } catch {
     return null
   }
@@ -125,7 +147,7 @@ _setRegistry({})
         : '')
     // Slug derivation matches `deriveSlug` in parse.ts: strip ext + `/index`
     registryLines.push(
-      `  ${jsStringLiteral(name)}: {
+      `  ${registryKey(name)}: {
     name: ${jsStringLiteral(name)},
     type: ${JSON.stringify(def.type)},${publishLines}
     meta: () => import(${jsStringLiteral(metaModuleId(name))}),

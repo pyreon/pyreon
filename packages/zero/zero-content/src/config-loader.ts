@@ -1,7 +1,10 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import type { InlineConfig, ResolvedConfig } from 'vite'
+import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
+import { RESERVED_BINDING_WORDS } from './_shared/codegen-identifier'
+import { levenshtein } from './_shared/levenshtein'
 import { isBrandedComponentsRegistry } from './config'
 import type { ContentConfig } from './types'
 
@@ -91,8 +94,14 @@ export async function loadConfig(
   try {
     mod = await loader(configFile)
   } catch (err) {
+    // A relative `.js` file written as CommonJS is transformed as an ES module
+    // (as Vite does for the app); say what to change.
+    const commonJsHint =
+      err instanceof Error && /\b(?:module|exports|require) is not defined\b/.test(err.message)
+        ? '\nA file the config imports looks like CommonJS: rename it to .cjs (loaded with require()) or convert it to ESM.'
+        : ''
     throw new Error(
-      `[Pyreon] zero-content: Failed to load content config ${path.relative(root, configFile)}: ${describeLoadError(err)}\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.`,
+      `[Pyreon] zero-content: Failed to load content config ${path.relative(root, configFile)}: ${describeLoadError(err)}${commonJsHint}\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.`,
       { cause: err },
     )
   }
@@ -140,15 +149,13 @@ export function validateConfigShape(
       `[@pyreon/zero-content] ${where}: defineConfig must return an object.`,
     )
   }
-  // No `collections` at all is a config that only sets `components` /
-  // `mdxDir` (a site that renders markdown but never queries a collection):
-  // it loads with no collections. Any other non-map value is a mistake.
-  const collections = (config as { collections?: unknown }).collections ?? {}
-  if (
-    collections === null ||
-    typeof collections !== 'object' ||
-    Array.isArray(collections)
-  ) {
+  // No `collections` at all (`undefined`) is a config that only sets
+  // `components` / `mdxDir` (a site that renders markdown but never queries a
+  // collection): it loads with no collections. Any other value that is not a
+  // plain object (`null`, an array, a Map, a string) is a mistake.
+  const declared = (config as { collections?: unknown }).collections
+  const collections = declared === undefined ? {} : declared
+  if (!isPlainObject(collections)) {
     throw new Error(
       `[@pyreon/zero-content] ${where}: defineConfig must include a "collections" map.`,
     )
@@ -216,6 +223,43 @@ export function emptyConfigWarning(loaded: LoadedConfig, root: string): string |
   return `[Pyreon] zero-content: ${path.relative(root, loaded.configFile)} declares no collections, so getCollection() / getEntry() find nothing. Add one with defineCollection({ type: 'pages', path: 'src/content/docs', schema }), or delete the file.`
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false
+  const proto = Object.getPrototypeOf(value)
+
+  return proto === Object.prototype || proto === null
+}
+
+const CONFIG_KEYS = ['collections', 'components', 'mdxDir'] as const
+
+/**
+ * A warning naming every top-level key of the config that `ContentConfig`
+ * does not have, with the nearest valid key (`collection` → `collections`),
+ * or `null`. A misspelled key is otherwise ignored silently: the config loads
+ * with no collections. The plugin logs it in development only.
+ *
+ * @internal exported for the plugin + tests
+ */
+export function unknownConfigKeysWarning(loaded: LoadedConfig, root: string): string | null {
+  const unknown = Object.keys(loaded.config).filter((k) => !(CONFIG_KEYS as readonly string[]).includes(k))
+  if (unknown.length === 0) return null
+  const named = unknown.map((key) => {
+    let nearest: string = CONFIG_KEYS[0]
+    let best = Number.POSITIVE_INFINITY
+    for (const valid of CONFIG_KEYS) {
+      const d = levenshtein(key, valid, { caseInsensitive: true })
+      if (d < best) {
+        best = d
+        nearest = valid
+      }
+    }
+
+    return `"${key}" (did you mean "${nearest}"?)`
+  })
+
+  return `[Pyreon] zero-content: ${path.relative(root, loaded.configFile)} has unknown top-level key${unknown.length > 1 ? 's' : ''} ${named.join(', ')}. defineConfig reads only ${CONFIG_KEYS.join(', ')}; any other key is ignored.`
+}
+
 /** The parts of the app's resolution a config load reuses. */
 export type ConfigResolveOptions = Pick<
   ResolvedConfig['resolve'],
@@ -236,51 +280,62 @@ export type ConfigResolveOptions = Pick<
 export function viteRunnerLoader(
   root: string,
   resolve: Partial<ConfigResolveOptions> = {},
-  onNodeFallback?: (message: string) => void,
 ): (file: string) => Promise<{ default?: unknown }> {
   return async (file) => {
-    try {
-      return await runnerImport(root, resolve, file)
-    } catch (runnerError) {
-      // A build used to load the config with Node's own `import()`. A
-      // config that Node loads but the Vite runner cannot (a runner-specific
-      // transform or resolution failure) keeps loading that way, with the
-      // runner's error as a warning; when Node fails too, the RUNNER's error
-      // is the one reported (it resolves like the app, so its message is the
-      // relevant one).
-      let mod: { default?: unknown }
-      try {
-        mod = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as { default?: unknown }
-      } catch {
-        throw runnerError
-      }
-      onNodeFallback?.(
-        `[Pyreon] zero-content: Vite could not load the content config ${path.relative(root, file)}, so it was loaded with Node's import() instead (imports resolve without the app's aliases or extensionless paths there). Vite's error: ${describeLoadError(runnerError)}`,
-      )
-
-      return mod
+    const { runnerImport } = await import('vite')
+    const inline: InlineConfig = {
+      root,
+      logLevel: 'error',
+      plugins: [commonJsFiles()],
+      resolve: {
+        ...(resolve.alias !== undefined ? { alias: resolve.alias } : {}),
+        ...(resolve.preserveSymlinks !== undefined ? { preserveSymlinks: resolve.preserveSymlinks } : {}),
+        ...(resolve.tsconfigPaths !== undefined ? { tsconfigPaths: resolve.tsconfigPaths } : {}),
+      },
     }
+    const { module } = await runnerImport<{ default?: unknown }>(file, inline)
+
+    return module
   }
 }
 
-async function runnerImport(
-  root: string,
-  resolve: Partial<ConfigResolveOptions>,
-  file: string,
-): Promise<{ default?: unknown }> {
-  const { runnerImport: viteRunnerImport } = await import('vite')
-  const inline: InlineConfig = {
-    root,
-    logLevel: 'error',
-    resolve: {
-      ...(resolve.alias !== undefined ? { alias: resolve.alias } : {}),
-      ...(resolve.preserveSymlinks !== undefined ? { preserveSymlinks: resolve.preserveSymlinks } : {}),
-      ...(resolve.tsconfigPaths !== undefined ? { tsconfigPaths: resolve.tsconfigPaths } : {}),
+/**
+ * The runner transforms every RELATIVE import as an ES module (packages are
+ * loaded by Node), so a `.cjs` file a config imports (`module.exports = …`)
+ * failed with "module is not defined", where Node's own `import()` loads it.
+ * This plugin serves a `.cjs` file as a small ES module that `require()`s it:
+ * Node runs the file, ONCE (the load hook and the module share Node's require
+ * cache; the entry is dropped first so each config load sees the current
+ * file), and the module re-exports `module.exports` as the default export
+ * plus each key that is a valid binding name as a named export, like Node's
+ * CommonJS interop.
+ *
+ * @internal exported for tests
+ */
+export function commonJsFiles(): Plugin {
+  return {
+    name: 'pyreon:zero-content-config-cjs',
+    enforce: 'pre',
+    load(id) {
+      const file = id.split('?')[0]!
+      if (!file.endsWith('.cjs') || !path.isAbsolute(file)) return null
+      const req = createRequire(file)
+      delete req.cache[file]
+      const exported: unknown = req(file)
+      const names =
+        exported !== null && (typeof exported === 'object' || typeof exported === 'function')
+          ? Object.keys(exported).filter((k) => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k) && !RESERVED_BINDING_WORDS.has(k))
+          : []
+      const lines = [
+        `import { createRequire } from 'node:module'`,
+        `const __cjs = createRequire(${JSON.stringify(pathToFileURL(file).href)})(${JSON.stringify(file)})`,
+        `export default __cjs`,
+      ]
+      if (names.length > 0) lines.push(`export const { ${names.join(', ')} } = __cjs`)
+
+      return lines.join('\n')
     },
   }
-  const { module } = await viteRunnerImport<{ default?: unknown }>(file, inline)
-
-  return module
 }
 
 /**

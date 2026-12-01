@@ -71,6 +71,15 @@ export function _setRegistry(registry: CollectionRegistry): void {
 }
 
 /**
+ * `record[key]` for an OWN key only. Collection names and slugs are any
+ * string, so `constructor`, `toString` or `__proto__` must not reach
+ * `Object.prototype`: an undeclared one is simply absent.
+ */
+function own<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined
+}
+
+/**
  * Get the active registry — throws if the virtual module hasn't been
  * imported yet. The error names the missing setup step so the failure
  * is self-explanatory.
@@ -110,7 +119,7 @@ async function loadEntries(collection: CollectionRuntime<unknown>): Promise<Coll
   if (collection.meta) {
     const { entries } = await collection.meta()
     return entries
-      .filter((meta) => collection.loaders[meta.slug] !== undefined)
+      .filter((meta) => own(collection.loaders, meta.slug) !== undefined)
       .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
       .map((meta) => ({
         slug: meta.slug,
@@ -183,7 +192,7 @@ export async function getCollection(
   name: string,
   options?: GetCollectionOptions,
 ): Promise<CollectionEntry[]> {
-  const collection = _getRegistry()[name]
+  const collection = own(_getRegistry(), name)
   if (!collection) {
     const available = Object.keys(_getRegistry()).sort().join(', ') || '(none)'
     throw new Error(
@@ -224,7 +233,7 @@ export async function getCollection(
  * unpublished entry an `unpublished: 'runtime'` build still bundles.
  */
 export function isEntryPublished(name: string, data: Record<string, unknown>): boolean {
-  const collection = _getRegistry()[name]
+  const collection = own(_getRegistry(), name)
   if (!collection) return false
   return isPublished(data, collection.publishDate, collection.publishCutoff ?? Date.now())
 }
@@ -246,9 +255,9 @@ export async function getEntry(
   name: string,
   slug: string,
 ): Promise<CollectionEntry | undefined> {
-  const collection = _getRegistry()[name]
+  const collection = own(_getRegistry(), name)
   if (!collection) return undefined
-  const loader = collection.loaders[slug]
+  const loader = own(collection.loaders, slug)
   if (!loader) return undefined
   const mod = await loader()
   return {
@@ -277,11 +286,11 @@ export async function getEntries(
   name: string,
   slugs: string[],
 ): Promise<CollectionEntry[]> {
-  const collection = _getRegistry()[name]
+  const collection = own(_getRegistry(), name)
   if (!collection) return []
   const entries = await Promise.all(
     slugs.map(async (slug): Promise<CollectionEntry | null> => {
-      const loader = collection.loaders[slug]
+      const loader = own(collection.loaders, slug)
       if (!loader) return null
       const mod = await loader()
       return {

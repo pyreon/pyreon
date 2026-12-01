@@ -527,7 +527,7 @@ The decision is made at **build** time on a static site, so a scheduled entry go
 - `type: 'pages'` — routed under `/<collection>/<slug>` via zero's fs-router.
 - `type: 'data'` — not routed; query-only (blog metadata, author info, etc.).
 - Collection name → `src/content/<name>/` by default; override per-collection with `path:`.
-- A collection name is any string without `/`, `\` or control characters (and not `.` / `..`): `docs-en`, `docs.en`, `2024` and `über` all work, and the name you declare is the one `getCollection()` takes.
+- A collection name is any string without `/`, `\` or control characters (and not `.` / `..`): `docs-en`, `docs.en`, `2024`, `über`, `100%` and even `constructor` all work, and the name you declare is the one `getCollection()` takes.
 - `<collection>/index.md` → slug `''` → route `/<collection>/` (not `/index/`).
 - Subdirectories nest into the slug (`docs/patterns/signals.md` → slug `patterns/signals`).
 - When two collection paths nest, the **longest** prefix that is an ancestor of a file wins — deterministic regardless of declaration order.
@@ -536,7 +536,7 @@ The decision is made at **build** time on a static site, so a scheduled entry go
 - Wrap each schema in `defineCollection` — the plugin needs the wrapper to know the collection name + type.
 - Don't `type: 'pages'` a collection that should not be routed (e.g. blog metadata queried for an index page) — use `type: 'data'`.
 - `content.config.{ts,mts,js,mjs}` lives at the project root and must `export default` the `defineConfig(...)` result; the plugin reads the default export.
-- The config is loaded through Vite (the dev server's SSR graph in dev, a Vite module runner in a build), so its imports resolve like the app's: extensionless relative imports, index files, `.ts` / `.tsx` / `.mts`, and your `resolve.alias` / `resolve.tsconfigPaths`. A config that fails to load stops the build with the file and the original error's message and stack (in dev it is logged as an error, and an edit reloads it). A config that Vite cannot load but Node's own `import()` can (how builds loaded it before) still loads that way, with Vite's error as a warning. `collections` may be left out of a config that only sets `components` or `mdxDir`; a config that declares nothing at all is a warning.
+- The config is loaded through Vite (the dev server's SSR graph in dev, a Vite module runner in a build), so its imports resolve like the app's: extensionless relative imports, index files, `.ts` / `.tsx` / `.mts`, and your `resolve.alias` / `resolve.tsconfigPaths`. A config that fails to load stops the build with the file and the original error's message and stack (in dev it is logged as an error, and an edit reloads it). A `.cjs` file the config imports is loaded with Node's `require()`; a `.js` file written as CommonJS fails with a hint to rename it to `.cjs` or convert it to ESM. `collections` may be left out of a config that only sets `components` or `mdxDir`; a config that declares nothing at all is a warning, and in development so is an unknown top-level key (a typo like `collection`).
 - A collection's `path` must point at a real directory — the default is `src/content/<name>`.
 :::
 
