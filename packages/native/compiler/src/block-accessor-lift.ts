@@ -20,7 +20,7 @@
 // Everything else keeps the arrow, and the emitters' accessor unwrap names it (`blockAccessorWarning`) instead of
 // emitting the sentinel in silence.
 import { isCanonicalPrimitive } from './canonical-primitives'
-import type { ChildIR, DeclIR, ExprIR, StatementIR } from './types'
+import type { ChildIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 type Arrow = Extract<ExprIR, { kind: 'arrow' }>
 
@@ -106,12 +106,16 @@ function alwaysReturns(stmts: readonly StatementIR[]): boolean {
 
 /**
  * THE read of a zero-parameter accessor arrow's value (`each={() => list()}` → `list()`), for every position that
- * takes a value from one. An arrow with a block body keeps its statements in `stmts` and an empty-literal `body`
- * sentinel; one that reaches a reader here was not lifted (`liftBlockAccessors`), so it is NAMED into `warnings`
- * rather than read as `""` (#4950), and so is an `async` accessor, whose value is a Promise. No reader may take
- * `.body` of a zero-parameter arrow itself: `accessor-body-invariant.test.ts` holds the sources to that.
+ * takes a value from one, in the core and in every plugin (it is exported from `plugin-api`). An arrow with a block
+ * body keeps its statements in `stmts` and an empty-literal `body` sentinel; one that reaches a reader here was not
+ * lifted (`liftBlockAccessors`), so it is NAMED rather than read as `""` (#4950), and so is an `async` accessor,
+ * whose value is a Promise. Anything that is not a zero-parameter arrow is returned as it is.
+ *
+ * `warn` is the core's warning array (the message is pushed once) or a plugin's reporter: pass the emit context's
+ * `warnOnce`, since a host reads the same attribute more than once. No reader may take `.body` of a zero-parameter
+ * arrow itself: `native-block-accessor-readers.test.ts` holds the compiler's and every plugin's sources to that.
  */
-export function accessorBody(e: ExprIR, warnings: string[]): ExprIR {
+export function accessorBody(e: ExprIR, warn: string[] | ((message: string) => void)): ExprIR {
   if (e.kind !== 'arrow' || e.params.length > 0) return e
   const w =
     e.async === true
@@ -119,7 +123,10 @@ export function accessorBody(e: ExprIR, warnings: string[]): ExprIR {
       : e.stmts !== undefined && e.stmts.length > 0
         ? blockAccessorWarning()
         : undefined
-  if (w !== undefined && !warnings.includes(w)) warnings.push(w)
+  if (w !== undefined) {
+    if (typeof warn === 'function') warn(w)
+    else if (!warn.includes(w)) warn.push(w)
+  }
 
   return e.body
 }
@@ -141,6 +148,23 @@ function invokedValueBlockOf(e: ExprIR): StatementIR[] | undefined {
  */
 export function blockAccessorWarning(): string {
   return 'A block-bodied accessor (`() => { const x = …; return x }`) in this position has no native lowering — it would read as an empty value. A block lowers only when every path returns a value and none returns JSX. Block accessors lower when written directly on a control-flow element (`<For each>`, `<Show when>`) or a primitive, or as a child, at the component\'s own JSX level; inside a callback (a `<For>` row, a render prop) or on a user component\'s prop, write an expression body (`() => list().filter(…)`) or move the statements into a component-level `computed(() => { … })` and pass it.'
+}
+
+/**
+ * A block-bodied zero-parameter arrow passed to a user component's prop that the component DECLARES as a value
+ * (`title: string`, not `() => string`): `<Label title={() => { const k = n(); return `v${k}` }} />`. A user
+ * component's prop is never lifted (it could be a callback), so the arrow reaches the call as a closure where the
+ * component takes a value — a type error on both targets. Named here, with the fix, instead of the Swift build
+ * failing with no warning or Kotlin naming an unrelated "multi-statement callback". `expected` is the prop's declared
+ * type with its optionality unwrapped; an undeclared or function-typed prop is not this shape.
+ */
+export function blockOnValuePropWarning(tag: string, prop: string, value: ExprIR, expected: TypeIR | undefined): string | undefined {
+  if (expected === undefined || expected.kind === 'function' || expected.kind === 'unknown') return undefined
+  if (expected.kind === 'union' && expected.branches.some((b) => b.kind === 'function')) return undefined
+  const x = value.kind === 'paren' ? value.inner : value
+  if (x.kind !== 'arrow' || x.params.length > 0 || x.stmts === undefined || x.stmts.length === 0) return undefined
+
+  return `<${tag} ${prop}>: a block-bodied arrow (\`() => { …; return x }\`) is passed to \`${prop}\`, which \`${tag}\` declares as a value, not a function — natively a user component's prop is not lifted into a computed (it could be a callback), so the arrow is emitted as a closure where a value is expected and the native build fails. Move the statements into a component-level \`computed(() => { … })\` and pass its value (\`${prop}={derived()}\`), or write an expression body.`
 }
 
 /**

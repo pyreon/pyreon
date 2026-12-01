@@ -1,8 +1,9 @@
-import { readFileSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
-import { asyncAccessorWarning, blockAccessorWarning } from '../block-accessor-lift'
+import { asyncAccessorWarning, blockAccessorWarning, blockOnValuePropWarning } from '../block-accessor-lift'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 /**
@@ -61,6 +62,97 @@ describe('every reader of an accessor names a block it cannot lower', () => {
   })
 })
 
+// The plugins read accessor attributes too (a chart host's `data`, a Flow `<path d>`); they read through the same
+// helper (`accessorBody`, exported from `plugin-api`), so an unlifted block is named there as well rather than
+// emitted as `"".enumerated()` / `svgPath: ""` with no warning.
+const FLOW = (renderer: string): string => `
+import { createFlow, Flow, type EdgeComponentProps, type NodeComponentProps } from '@pyreon/flow'
+import { Stack } from '@pyreon/primitives'
+${renderer}
+export function Diagram() {
+  const flow = createFlow({
+    nodes: [{ id: 'a', type: 'icon', position: { x: 0, y: 0 }, data: { label: 'A' } }],
+    edges: [{ id: 'ab', source: 'a', target: 'a', type: 'wire' }],
+  })
+  return <Flow instance={flow} nodeTypes={{ icon: IconNode }} edgeTypes={{ wire: WireEdge }} />
+}
+`
+const PLUGIN_READERS: readonly [string, string, RegExp][] = [
+  [
+    'a chart host `data` (charts `chartAttrExpr`)',
+    `import { Chart, Line } from '@pyreon/charts'
+import { signal } from '@pyreon/reactivity'
+interface Row { m: string; a: number }
+export function App() {
+  const rows = signal<Row[]>([{ m: 'Jan', a: 3 }])
+  return <Chart data={() => { const k = rows().filter((r) => r.a > 0); return k }} x="m" height={200}><Line y="a" /></Chart>
+}
+`,
+    /""\.(enumerated|mapIndexed)/,
+  ],
+  [
+    'a Flow custom edge `<path d>`',
+    FLOW(`function WireEdge(props: EdgeComponentProps) {
+  return <path d={() => { const x = props.sourceX(); return \`M \${x} 0 L 10 10\` }} />
+}
+function IconNode(props: NodeComponentProps) {
+  return <Stack />
+}`),
+    /CustomEdgePath\(result(: PyreonFlowPathResult\(svgPath: | = pyreonFlowPathResultFromSvg\()""/,
+  ],
+  [
+    'a Flow renderer `<svg>` `<path d>`',
+    FLOW(`function WireEdge(props: EdgeComponentProps) {
+  return <path d="M 0 0 L 10 10" />
+}
+function IconNode(props: NodeComponentProps) {
+  return <Stack><svg width={24} height={24} viewBox="0 0 24 24"><path d={() => { const s = props.selected() ? 'M 0 0 H 24' : 'M 0 0 H 12'; return s }} /></svg></Stack>
+}`),
+    /SvgShape\(result(: PyreonFlowPathResult\(svgPath: | = pyreonFlowPathResultFromSvg\()""/,
+  ],
+]
+
+describe('a plugin reader names a block accessor it cannot lower', () => {
+  for (const [what, src, sentinel] of PLUGIN_READERS) {
+    it(what, () => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const r = transform(src, { target })
+        // The emit still carries the empty value; what changed is that it is no longer silent.
+        expect(r.code, target).toMatch(sentinel)
+        expect(r.warnings.filter((w) => w === blockAccessorWarning()), target).toHaveLength(1)
+      }
+    })
+  }
+})
+
+describe('a block arrow on a user component\'s VALUE prop is named on both targets', () => {
+  const SRC = `
+import { signal } from '@pyreon/reactivity'
+import { Stack, Text } from '@pyreon/primitives'
+function Label(props: { title: string; hint?: string; onTap: () => void; render: () => string }) {
+  return <Text>{props.title}</Text>
+}
+export function App() {
+  const n = signal(1)
+  return (
+    <Stack>
+      <Label title={() => { const k = n() * 2; return \`v\${k}\` }} hint={() => { const h = n(); return \`\${h}\` }} onTap={() => { n.set(2); n.set(3) }} render={() => { const r = n(); return \`\${r}\` }} />
+    </Stack>
+  )
+}
+`
+  it('names `title` (a value) and an optional `hint`, not the function-typed `render` or the `onTap` handler', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const w = transform(SRC, { target }).warnings
+      expect(w, target).toContain(blockOnValuePropWarning('Label', 'title', { kind: 'arrow', params: [], body: { kind: 'literal', value: '' }, stmts: [{ kind: 'return' }] } as never, { kind: 'string' } as never))
+      expect(w.filter((x) => x.startsWith('<Label ')).map((x) => x.slice(0, x.indexOf('>') + 1)), target).toEqual(['<Label title>', '<Label hint>'])
+      // Kotlin's arrow emit used to name `title` and `hint` an unrelated "multi-statement callback … DROPPED"; that
+      // warning now belongs to `render` alone, a real callback whose returning block has no Kotlin lowering here.
+      expect(w.filter((x) => x.includes('multi-statement callback')), target).toHaveLength(target === 'kotlin' ? 1 : 0)
+    }
+  })
+})
+
 describe('a lifted block over props recomputes on Android when a prop changes', () => {
   const SRC = `
 import { For } from '@pyreon/core'
@@ -96,15 +188,301 @@ export function Label(props: { name: string }) {
   })
 })
 
+// ── The one-helper rule, held structurally ──────────────────────────────────────────────────────────────────────
+// A reader that takes `.body` of an arrow it has narrowed to zero parameters bypasses `accessorBody` and reads a
+// block's empty-literal sentinel as `""` in silence. The scan parses every compiler source and every package's
+// `native-plugin` source and flows two facts through the AST, per receiver `K`: `K.kind === 'arrow'` and
+// `K.params.length === 0` (spelled `=== 0`, `== 0`, `< 1`, `!K.params.length`, mirrored, or the negation of `> 0`,
+// `!== 0`, `>= 1`, a bare `K.params.length`). A test narrows a ternary's or an `if`'s branches, the right of `&&` /
+// `||`, and the statements after an `if` whose consequent exits. Where both facts hold, `K.body` and
+// `const { body } = K` are bypasses — unless a test on the way reads `K.stmts` (that reader has handled the block).
+// Requiring the arrow fact keeps oxc AST nodes and plugin records that merely have `params` and `body` out.
+type Node = { type: string; start: number; [k: string]: unknown }
+const isNode = (v: unknown): v is Node => v !== null && typeof v === 'object' && typeof (v as Node).type === 'string'
+
+function keyOf(n: unknown): string | undefined {
+  if (!isNode(n)) return undefined
+  switch (n.type) {
+    case 'Identifier':
+      return n.name as string
+    case 'ThisExpression':
+      return 'this'
+    case 'ParenthesizedExpression':
+    case 'TSNonNullExpression':
+    case 'TSAsExpression':
+    case 'TSSatisfiesExpression':
+      return keyOf(n.expression)
+    case 'ChainExpression':
+      return keyOf(n.expression)
+    case 'MemberExpression': {
+      if (n.computed === true) return undefined
+      const o = keyOf(n.object)
+      return o === undefined ? undefined : `${o}.${(n.property as Node).name as string}`
+    }
+    default:
+      return undefined
+  }
+}
+
+/** `K` when `n` is `K.params.length`. */
+function paramsLengthOf(n: unknown): string | undefined {
+  const k = keyOf(n)
+  return k?.endsWith('.params.length') === true ? k.slice(0, -'.params.length'.length) : undefined
+}
+
+const num = (n: unknown): number | undefined => (isNode(n) && n.type === 'Literal' && typeof n.value === 'number' ? n.value : undefined)
+
+type Fact = 'zero' | 'arrow' | 'stmts'
+type Facts = Map<string, Set<Fact>>
+
+function add(out: Facts, k: string, f: Fact): void {
+  const s = out.get(k) ?? new Set<Fact>()
+  s.add(f)
+  out.set(k, s)
+}
+
+/** `K` when `n` is `K.kind`. */
+function kindOf(n: unknown): string | undefined {
+  const k = keyOf(n)
+  return k?.endsWith('.kind') === true ? k.slice(0, -'.kind'.length) : undefined
+}
+
+/**
+ * What `test` being TRUE (`want`) or FALSE (`!want`) proves about each key: `zero` (`K.params.length === 0`) and
+ * `arrow` (`K.kind === 'arrow'`).
+ */
+function factsWhen(test: unknown, want: boolean, out: Facts = new Map()): Facts {
+  if (!isNode(test)) return out
+  switch (test.type) {
+    case 'ParenthesizedExpression':
+    case 'ChainExpression':
+      return factsWhen(test.expression, want, out)
+    case 'UnaryExpression': {
+      if (test.operator !== '!') return out
+      const k = paramsLengthOf(test.argument)
+      if (k !== undefined) {
+        if (want) add(out, k, 'zero')
+        return out
+      }
+      return factsWhen(test.argument, !want, out)
+    }
+    case 'LogicalExpression':
+      // `a && b` true ⇒ both true; `a || b` false ⇒ both false.
+      if ((test.operator === '&&' && want) || (test.operator === '||' && !want)) {
+        factsWhen(test.left, want, out)
+        factsWhen(test.right, want, out)
+      }
+      return out
+    case 'MemberExpression': {
+      const k = paramsLengthOf(test)
+      if (k !== undefined && !want) add(out, k, 'zero')
+      return out
+    }
+    case 'BinaryExpression': {
+      const op0 = test.operator as string
+      const kindKey = kindOf(test.left) ?? kindOf(test.right)
+      const other = kindOf(test.left) === undefined ? test.left : test.right
+      if (kindKey !== undefined && isNode(other) && other.type === 'Literal' && other.value === 'arrow') {
+        if (((op0 === '===' || op0 === '==') && want) || ((op0 === '!==' || op0 === '!=') && !want)) add(out, kindKey, 'arrow')
+        return out
+      }
+      let op = op0
+      let k = paramsLengthOf(test.left)
+      let n = num(test.right)
+      if (k === undefined) {
+        k = paramsLengthOf(test.right)
+        n = num(test.left)
+        op = ({ '<': '>', '>': '<', '<=': '>=', '>=': '<=' } as Record<string, string>)[op] ?? op
+      }
+      if (k === undefined || n === undefined) return out
+      const zeroIfTrue = ((op === '===' || op === '==') && n === 0) || (op === '<' && n === 1) || (op === '<=' && n === 0)
+      const zeroIfFalse = ((op === '!==' || op === '!=') && n === 0) || (op === '>' && n === 0) || (op === '>=' && n === 1)
+      if ((zeroIfTrue && want) || (zeroIfFalse && !want)) add(out, k, 'zero')
+      return out
+    }
+    default:
+      return out
+  }
+}
+
+/** `scope` refined by `test` being `want`: its facts added, and `stmts` for every key whose `stmts` the test reads. */
+function refine(scope: Facts, test: unknown, want: boolean): Facts {
+  const out: Facts = new Map([...scope].map(([k, v]) => [k, new Set(v)]))
+  for (const [k, fs] of factsWhen(test, want)) for (const f of fs) add(out, k, f)
+  for (const k of stmtsReadIn(test)) add(out, k, 'stmts')
+  return out
+}
+
+/** Every `K` whose `K.stmts` `test` reads. */
+function stmtsReadIn(test: unknown): string[] {
+  const out: string[] = []
+  const visit = (n: unknown): void => {
+    if (Array.isArray(n)) return n.forEach(visit)
+    if (!isNode(n)) return
+    const k = keyOf(n)
+    if (n.type === 'MemberExpression' && k?.endsWith('.stmts') === true) out.push(k.slice(0, -'.stmts'.length))
+    for (const v of Object.values(n)) if (typeof v === 'object') visit(v)
+  }
+  visit(test)
+  return out
+}
+
+/** Both facts hold and no test on the way has looked at the block body (`stmts`). */
+const bypassed = (scope: Facts, k: string | undefined): boolean => {
+  const fs = k === undefined ? undefined : scope.get(k)
+  return fs !== undefined && fs.has('zero') && fs.has('arrow') && !fs.has('stmts')
+}
+
+/** A parameter typed as an arrow (`e: Extract<ExprIR, { kind: 'arrow' }>`) carries the arrow fact into the body. */
+function typedArrowParams(fn: Node, source: string, scope: Facts): Facts {
+  let out = scope
+  for (const p of (fn.params as Node[] | undefined) ?? []) {
+    const ann = p.typeAnnotation as Node | null | undefined
+    if (p.type !== 'Identifier' || !isNode(ann)) continue
+    if (!/kind:\s*['"]arrow['"]/.test(source.slice(ann.start, ann.end as number))) continue
+    if (out === scope) out = new Map([...scope].map(([k, v]) => [k, new Set(v)]))
+    out.set(p.name as string, new Set<Fact>(['arrow']))
+  }
+  return out
+}
+
+const exits = (n: unknown): boolean => {
+  if (!isNode(n)) return false
+  if (['ReturnStatement', 'ThrowStatement', 'ContinueStatement', 'BreakStatement'].includes(n.type)) return true
+  if (n.type === 'BlockStatement') return exits((n.body as unknown[]).at(-1))
+  return false
+}
+
+/** Source offsets of every bypass in `source`. */
+export function zeroParamBodyReads(filename: string, source: string): number[] {
+  const program = parseSync(filename, source, { sourceType: 'module', lang: filename.endsWith('x') ? 'tsx' : 'ts' }).program
+  const hits: number[] = []
+  const statements = (list: unknown[], scope: Facts): void => {
+    let s = scope
+    for (const st of list) {
+      walk(st, s)
+      if (isNode(st) && st.type === 'IfStatement' && exits(st.consequent)) s = refine(s, st.test, false)
+    }
+  }
+  const walk = (n: unknown, scope: Facts): void => {
+    if (Array.isArray(n)) {
+      for (const c of n) walk(c, scope)
+      return
+    }
+    if (!isNode(n)) return
+    switch (n.type) {
+      case 'Program':
+      case 'BlockStatement':
+      case 'StaticBlock':
+        return statements(n.body as unknown[], scope)
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        walk(n.params, scope)
+        walk(n.body, typedArrowParams(n, source, scope))
+        return
+      case 'SwitchCase':
+        walk(n.test, scope)
+        return statements(n.consequent as unknown[], scope)
+      case 'IfStatement':
+      case 'ConditionalExpression':
+        walk(n.test, scope)
+        walk(n.consequent, refine(scope, n.test, true))
+        walk(n.alternate, refine(scope, n.test, false))
+        return
+      case 'LogicalExpression':
+        walk(n.left, scope)
+        walk(n.right, n.operator === '??' ? scope : refine(scope, n.left, n.operator === '&&'))
+        return
+      case 'MemberExpression':
+        if (n.computed !== true && (n.property as Node).name === 'body' && bypassed(scope, keyOf(n.object))) hits.push(n.start)
+        break
+      case 'VariableDeclarator': {
+        const id = n.id as Node
+        if (id.type === 'ObjectPattern' && bypassed(scope, keyOf(n.init))) {
+          if ((id.properties as Node[]).some((p) => p.type === 'Property' && keyOf(p.key) === 'body')) hits.push(n.start)
+        }
+        break
+      }
+    }
+    for (const [key, v] of Object.entries(n)) if (key !== 'type' && typeof v === 'object') walk(v, scope)
+  }
+  walk(program, new Map())
+  return hits
+}
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../../../..')
+
+function sourcesUnder(dir: string): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (entry.name !== 'tests' && entry.name !== 'node_modules' && !entry.name.includes('fixtures')) out.push(...sourcesUnder(p))
+    } else if (/\.tsx?$/.test(entry.name) && !/\.(test|spec)\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+      out.push(p)
+    }
+  }
+  return out
+}
+
+/** The compiler's sources, and every package's plugin (`packages/<cat>/<pkg>/src/native-plugin.ts` and `native-plugin/**`). */
+function readerSources(): string[] {
+  const files = sourcesUnder(join(REPO, 'packages/native/compiler/src'))
+  for (const cat of readdirSync(join(REPO, 'packages'), { withFileTypes: true })) {
+    if (!cat.isDirectory()) continue
+    for (const pkg of readdirSync(join(REPO, 'packages', cat.name), { withFileTypes: true })) {
+      if (!pkg.isDirectory()) continue
+      const src = join(REPO, 'packages', cat.name, pkg.name, 'src')
+      if (existsSync(join(src, 'native-plugin.ts'))) files.push(join(src, 'native-plugin.ts'))
+      if (existsSync(join(src, 'native-plugin'))) files.push(...sourcesUnder(join(src, 'native-plugin')))
+    }
+  }
+  return files
+}
+
 describe('no reader takes `.body` of a zero-parameter arrow itself', () => {
-  it('every unwrap goes through accessorBody (block-accessor-lift.ts)', () => {
-    const dir = join(dirname(fileURLToPath(import.meta.url)), '..')
-    // A zero-parameter test followed by a `.body` read, as a ternary or a return (`… params.length === 0 ? v.body`,
-    // `… params.length === 0) return v.body`). A guard that also excludes `stmts` is a different, safe reader.
-    const bypass = /params\.length === 0\s*(?:\?\s*\w+\.body|\)\s*return\s+\w+\.body)/
-    const offenders = readdirSync(dir)
-      .filter((f) => f.endsWith('.ts') && f !== 'block-accessor-lift.ts')
-      .filter((f) => bypass.test(readFileSync(join(dir, f), 'utf8')))
+  it('the scan sees every spelling of the bypass', () => {
+    const bypasses: string[] = [
+      'function f(v) { if (v.kind === "arrow" && v.params.length === 0) return v.body; return v }',
+      'function f(v) { return v.kind === "arrow" && v.params.length < 1 ? v.body : v }',
+      'function f(v) { if (v?.kind !== "arrow") return v; if (v.params.length >= 1) throw new Error(); return v.body }',
+      'function f(v) { if (v.kind === "arrow" && !v.params.length) { return v.body } return v }',
+      'function f(v) { if (v.kind === "arrow" && v.params.length == 0) { const { body } = v; return body } return v }',
+      'function f(a) { let d = a.value; if (d?.kind === "arrow" && d.params.length === 0) d = d.body; return d }',
+      'function f(v) { if (v.kind !== "arrow" || v.params.length > 0) return v; return v.body }',
+      'function f(v) { return v.kind === "arrow" && 0 === v.params.length && v.body }',
+      'function f(v) { if (v.kind !== "arrow") return v; return v.params.length !== 0 ? v : v.body }',
+    ]
+    bypasses.push("function f(e: Extract<ExprIR, { kind: 'arrow' }>) { if (e.params.length === 0) return e.body }")
+    for (const src of bypasses) expect(zeroParamBodyReads('probe.ts', src), src).toHaveLength(1)
+    const safe = [
+      'function f(v) { if (v.kind === "arrow" && v.params.length === 1) return v.body; return v }',
+      'function f(v) { if (v.kind === "arrow" && v.params.length === 0 && (v.stmts === undefined || v.stmts.length === 0)) return v.body }',
+      'function f(v) { if (v.kind !== "arrow" || v.params.length !== 0) return v; if (v.stmts !== undefined) return v; return v.body }',
+      'function f(v, w) { if (v.kind === "arrow" && w.params.length === 0) return v.body }',
+      'function f(v) { if (v.kind === "arrow" && v.params.length > 0) return v.body }',
+      'function f(n) { if (n.params.length === 0) return n.body }',
+      'function f(v) { if (v.kind !== "arrow") return v; if (v.stmts !== undefined) { return v } if (v.params.length === 0) return v.body }',
+    ]
+    for (const src of safe) expect(zeroParamBodyReads('probe.ts', src), src).toEqual([])
+    // The helper itself is the one sanctioned reader, and the scan sees it.
+    const helper = join(REPO, 'packages/native/compiler/src/block-accessor-lift.ts')
+    expect(zeroParamBodyReads(helper, readFileSync(helper, 'utf8'))).toHaveLength(1)
+  })
+
+  it('every unwrap in the compiler and in every plugin goes through accessorBody', () => {
+    const files = readerSources()
+    // Guard the walk itself: it must reach the plugins the review named.
+    for (const f of ['fundamentals/charts/src/native-plugin/swift-support.ts', 'fundamentals/flow/src/native-plugin/svg.ts']) {
+      expect(files).toContain(join(REPO, 'packages', f))
+    }
+    const offenders = files
+      .filter((f) => !f.endsWith('/block-accessor-lift.ts'))
+      .flatMap((f) => {
+        const source = readFileSync(f, 'utf8')
+        return zeroParamBodyReads(f, source).map((at) => `${relative(REPO, f)}:${source.slice(0, at).split('\n').length}`)
+      })
     expect(offenders).toEqual([])
   })
 })

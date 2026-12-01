@@ -4,7 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
-import { accessorBody } from './block-accessor-lift'
+import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -10380,7 +10380,15 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       const expected = isUserComponent
         ? _componentPropsMapKotlin.get(e.tag)?.find((p) => p.name === a.name)?.type
         : undefined
+      // A block arrow on a value prop is named BY ITS SHAPE; the arrow emit's own "multi-statement callback" warning
+      // describes a different case, so it is replaced rather than added to.
+      const blockOnValue = blockOnValuePropWarning(e.tag, a.name, a.value, expected && unwrapOptionalType(expected))
+      const before = _emitWarnings.length
       const value = emitKotlinExpr(a.value, indent)
+      if (blockOnValue !== undefined) {
+        _emitWarnings.length = before
+        if (!_emitWarnings.includes(blockOnValue)) _emitWarnings.push(blockOnValue)
+      }
       argParts.push(
         `${kotlinIdent(safeIdent(a.name))} = ${isValueAccessorForFunction(a.value, expected, _kotlinExprInferCtx) ? `{ ${value} }` : value}`,
       )

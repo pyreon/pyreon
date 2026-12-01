@@ -2,7 +2,7 @@
  * The Swift flow hosts: `<Flow>`, the controls / minimap / background it consumes, the
  * custom edge paths and the `<FlowWebView>` host. Moved verbatim from the compiler's Swift emitter.
  */
-import { type ChildIR, type ExprIR, swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
+import { accessorBody, type ChildIR, type ExprIR, swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
 import { PALETTE_STROKE, planBaseEdge } from './base-edge'
 import { FLOW_ARBITRARY_PATH_WARNING, HANDLED_FLOW_WEBVIEW_PROPS, NODE_RESIZER_FOREIGN_NODE_WARNING, classifyFlowPathMember, resolveStaticFlowRendererMap } from './lowering'
 import { type FlowPathPaintValue, resolveFlowPathPaint } from './path-paint'
@@ -159,8 +159,7 @@ export function emitSwiftStandaloneFlowControls(e: Extract<ExprIR, { kind: 'jsx-
 
 export function emitSwiftFlowCustomPath(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   const attr = e.attrs.find((a) => a.kind === 'attr' && a.name === 'd')
-  let value = attr?.kind === 'attr' ? attr.value : undefined
-  if (value?.kind === 'arrow' && value.params.length === 0) value = value.body
+  const value = attr?.kind === 'attr' ? accessorBody(attr.value, host.warnOnce) : undefined
   // A structured helper result (`get*Path({...}).path`, or a local bound to
   // one) or the connection line's `path()` keeps its segments; any other `d`
   // is SVG path data, parsed at runtime into the same segments.
