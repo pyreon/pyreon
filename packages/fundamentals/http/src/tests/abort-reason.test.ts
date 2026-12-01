@@ -286,6 +286,7 @@ class AppError extends Error {
     super(kind)
   }
 }
+
 const mapErrors: HttpMiddleware = async (req, next) => {
   try {
     return await next(req)

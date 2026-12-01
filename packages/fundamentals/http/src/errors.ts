@@ -250,6 +250,7 @@ export function abortErrorFor(signal: AbortSignal | undefined, request?: HttpReq
   const reason: unknown = signal?.reason
   if (reason instanceof TimeoutError) return reason
   if (isTimeoutReason(reason)) return new TimeoutError(undefined, request, { cause: reason })
+
   return new AbortError(request)
 }
 

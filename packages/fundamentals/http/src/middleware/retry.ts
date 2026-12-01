@@ -15,7 +15,7 @@
 
 import { abortErrorFor, isAbortError } from '../errors'
 import { discardBody, isReplayable } from './body'
-import type { HttpMethod, HttpMiddleware, HttpResponse } from '../types'
+import type { HttpMethod, HttpMiddleware, HttpRequest, HttpResponse } from '../types'
 
 /** Methods that are safe to replay. POST is excluded — it is not idempotent. */
 const IDEMPOTENT: readonly HttpMethod[] = ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS']
@@ -88,6 +88,15 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   })
 }
 
+/**
+ * What a failure becomes once the signal has aborted: the typed abort error
+ * (`abortErrorFor`) when the abort itself caused it — the signal's reason, or
+ * an abort-shaped rejection — and otherwise the error itself, untouched.
+ */
+function abortedFailure(error: unknown, signal: AbortSignal, request: HttpRequest): unknown {
+  return error === signal.reason || isAbortError(error) ? abortErrorFor(signal, request) : error
+}
+
 /** Build the retry middleware. */
 export function retry(options: RetryOptions = {}): HttpMiddleware {
   const limit = options.limit ?? 2
@@ -117,10 +126,7 @@ export function retry(options: RetryOptions = {}): HttpMiddleware {
         // or an abort-shaped rejection) becomes the typed abort error; an
         // error a middleware below mapped it to (`AppError('timeout')`) is
         // rethrown unchanged — the same rule as the client's `settledFailure`.
-        if (request.signal?.aborted) {
-          if (error === request.signal.reason || isAbortError(error)) throw abortErrorFor(request.signal, request)
-          throw error
-        }
+        if (request.signal?.aborted) throw abortedFailure(error, request.signal, request)
         if (isAbortError(error) || !network || attempt >= limit) throw error
         attempt += 1
         await sleep(Math.min(backoff(attempt), maxDelay), request.signal)
