@@ -19,11 +19,13 @@
  * API is history that stops mattering at the stable cut, and a `since`
  * pinned to an rc would read as a pre-release dependency forever.
  *
- * The rewrite is textual (a manifest is source code, written back as the
- * author wrote it) and limited to `src/manifest*.ts` files of packages that
- * have a `src/manifest.ts`. `check-manifest-since.ts` holds the other half:
- * a sentinel must be written in one of those files, and none may survive
- * once the pending changesets are consumed.
+ * The rewrite edits source as the author wrote it, but finds the sentinels
+ * by PARSING (oxc-parser): only a property `since` whose value is the string
+ * literal `'next'`, never a comment or an example string. It is limited to
+ * `src/manifest*.ts` files of packages that have a `src/manifest.ts`.
+ * `check-manifest-since.ts` holds the other half: every `'next'` value must
+ * be reached by this rewrite (checked per entry), and none may survive once
+ * the pending changesets are consumed.
  *
  * Usage (normally only through `bun run version-packages`):
  *   bun scripts/manifest-since.ts --rewrite                # version from the workspace
@@ -31,19 +33,20 @@
  *
  * Idempotent: with no sentinel left it changes nothing and exits 0. When it
  * changed a manifest it regenerates the docs that render `since`
- * (`gen-docs`), so the Version PR passes `gen-docs --check`.
+ * (`gen-docs`, which reads manifests and `@pyreon/manifest` from source, so it
+ * needs no built `lib/`), so the Version PR passes `gen-docs --check`. If that
+ * regeneration fails it warns and exits 0: the manifests carry the right
+ * numbers, and the Version PR's Docs Sync check names the stale file.
  */
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { parseSync } from 'oxc-parser'
 
 export const NEXT = 'next'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
-
-/** `since: 'next'` / `since: "next"` — the property, not prose. */
-const SENTINEL_RE = /(\bsince\s*:\s*)(['"])next\2/g
 
 export interface Version {
   major: number
@@ -65,7 +68,7 @@ export function stableBase(version: string): string {
   return `${v.major}.${v.minor}.${v.patch}`
 }
 
-/** Compare two stable `MAJOR.MINOR.PATCH` versions. */
+/** Compare two versions by their stable `MAJOR.MINOR.PATCH`. */
 export function compareStable(a: string, b: string): number {
   const x = parseVersion(stableBase(a))
   const y = parseVersion(stableBase(b))
@@ -73,20 +76,65 @@ export function compareStable(a: string, b: string): number {
   return x.major - y.major || x.minor - y.minor || x.patch - y.patch
 }
 
+interface Span {
+  start: number
+  end: number
+  quote: string
+}
+
+type AstNode = { type?: unknown; [key: string]: unknown }
+
+function isSinceKey(key: unknown): boolean {
+  const k = key as AstNode | undefined
+  if (!k) return false
+  return (k.type === 'Identifier' && k.name === 'since') || (k.type === 'Literal' && k.value === 'since')
+}
+
+/**
+ * The `'next'` value literals of `since` properties in a source file
+ * (UTF-16 offsets, as `String#slice` takes them). Comments, example strings
+ * and other keys never match. Throws on a file that does not parse.
+ */
+export function findSinceSentinels(text: string, filename = 'manifest.ts'): Span[] {
+  const parsed = parseSync(filename, text)
+  if (parsed.errors.length > 0) {
+    throw new Error(`[Pyreon] manifest-since: ${filename} does not parse (${parsed.errors[0]?.message ?? 'syntax error'}); fix it before rewriting.`)
+  }
+  const spans: Span[] = []
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child)
+      return
+    }
+    if (!node || typeof node !== 'object') return
+    const n = node as AstNode
+    if (n.type === 'Property' && !n.computed && isSinceKey(n.key)) {
+      const value = n.value as AstNode
+      if (value.type === 'Literal' && value.value === NEXT) {
+        const start = value.start as number
+        spans.push({ start, end: value.end as number, quote: text[start] ?? "'" })
+      }
+    }
+    for (const [key, child] of Object.entries(n)) {
+      if (key !== 'parent' && child && typeof child === 'object') visit(child)
+    }
+  }
+  visit(parsed.program)
+  return spans.sort((a, b) => a.start - b.start)
+}
+
 /** Replace every `since: 'next'` in a source text with the stable form of `version`. */
-export function rewriteSinceSentinel(text: string, version: string): { text: string; count: number } {
+export function rewriteSinceSentinel(text: string, version: string, filename = 'manifest.ts'): { text: string; count: number } {
   const target = stableBase(version)
-  let count = 0
-  const out = text.replace(SENTINEL_RE, (_all, head: string, quote: string) => {
-    count++
-    return `${head}${quote}${target}${quote}`
-  })
-  return { text: out, count }
+  const spans = findSinceSentinels(text, filename)
+  let out = text
+  for (const { start, end, quote } of [...spans].reverse()) out = `${out.slice(0, start)}${quote}${target}${quote}${out.slice(end)}`
+  return { text: out, count: spans.length }
 }
 
 /** How many `since: 'next'` sentinels a source text holds. */
-export function countSinceSentinels(text: string): number {
-  return [...text.matchAll(SENTINEL_RE)].length
+export function countSinceSentinels(text: string, filename = 'manifest.ts'): number {
+  return findSinceSentinels(text, filename).length
 }
 
 /** The package directories (`packages/<category>/<pkg>`) that have a `src/manifest.ts`. */
@@ -107,25 +155,29 @@ export function manifestPackageDirs(root: string): string[] {
 /** The files of one package the rewrite reaches: `src/manifest*.ts(x)`. */
 export function manifestSourceFiles(pkgDir: string): string[] {
   const src = join(pkgDir, 'src')
+  if (!existsSync(src)) return []
   return readdirSync(src)
     .filter((f) => /^manifest[\w.-]*\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
     .sort()
     .map((f) => join(src, f))
 }
 
-/** Rewrite every sentinel under `root`. Returns the files changed, with their sentinel counts. */
-export function rewriteManifests(root: string, version: string): Array<{ file: string; count: number }> {
+/** Rewrite the sentinels of one package. Returns the files changed (relative to `root`), with their counts. */
+export function rewritePackageManifests(root: string, pkgDir: string, version: string): Array<{ file: string; count: number }> {
   const changed: Array<{ file: string; count: number }> = []
-  for (const pkgDir of manifestPackageDirs(root)) {
-    for (const file of manifestSourceFiles(pkgDir)) {
-      const before = readFileSync(file, 'utf8')
-      const { text, count } = rewriteSinceSentinel(before, version)
-      if (count === 0) continue
-      writeFileSync(file, text)
-      changed.push({ file: relative(root, file), count })
-    }
+  for (const file of manifestSourceFiles(pkgDir)) {
+    const before = readFileSync(file, 'utf8')
+    const { text, count } = rewriteSinceSentinel(before, version, file)
+    if (count === 0) continue
+    writeFileSync(file, text)
+    changed.push({ file: relative(root, file), count })
   }
   return changed
+}
+
+/** Rewrite every sentinel under `root`. Returns the files changed, with their sentinel counts. */
+export function rewriteManifests(root: string, version: string): Array<{ file: string; count: number }> {
+  return manifestPackageDirs(root).flatMap((pkgDir) => rewritePackageManifests(root, pkgDir, version))
 }
 
 /** Every `## X.Y.Z[-pre]` heading of a CHANGELOG, as written. */
@@ -135,47 +187,18 @@ export function changelogVersions(text: string): string[] {
   return out
 }
 
-function walkChangelogs(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (entry === 'node_modules' || entry === 'lib' || entry.startsWith('.')) continue
-    const full = join(dir, entry)
-    let s
-    try {
-      s = statSync(full)
-    } catch {
-      continue
-    }
-    if (s.isDirectory()) walkChangelogs(full, out)
-    else if (entry === 'CHANGELOG.md') out.push(full)
-  }
-}
-
-export interface ReleaseHistory {
-  /** Every stable version the fixed group has released, or is releasing in a Version PR. */
-  released: Set<string>
-  /** Per package directory: the stable versions in its own CHANGELOG. */
-  perPackage: Map<string, string[]>
-}
-
 /**
- * The release history, read from the committed CHANGELOGs, so it needs no
- * network and no git tags (a CI checkout is shallow and tag-less). A
- * CHANGELOG heading is written by `changeset version`, so on a Version PR the
- * history already includes the version being cut, and on any other branch
- * it ends at the last version cut. Pre-release headings count as their
- * stable base (`1.0.0-rc.0` admits `since: '1.0.0'`, see the header).
+ * The stable versions in a package's own CHANGELOG, ascending. A CHANGELOG
+ * heading is written by `changeset version`, so on a Version PR it already
+ * holds the version being cut. Pre-release headings count as their stable
+ * base (`1.0.0-rc.0` admits `since: '1.0.0'`, see the header). It does NOT
+ * hold the bootstrap version a package was first published at by hand:
+ * that is in `scripts/first-published.json`.
  */
-export function readReleaseHistory(root: string): ReleaseHistory {
-  const files: string[] = []
-  walkChangelogs(join(root, 'packages'), files)
-  const released = new Set<string>()
-  const perPackage = new Map<string, string[]>()
-  for (const file of files) {
-    const versions = changelogVersions(readFileSync(file, 'utf8')).map(stableBase)
-    for (const v of versions) released.add(v)
-    perPackage.set(relative(root, join(file, '..')), [...new Set(versions)].sort(compareStable))
-  }
-  return { released, perPackage }
+export function packageChangelogVersions(pkgDir: string): string[] {
+  const file = join(pkgDir, 'CHANGELOG.md')
+  if (!existsSync(file)) return []
+  return [...new Set(changelogVersions(readFileSync(file, 'utf8')).map(stableBase))].sort(compareStable)
 }
 
 /** The fixed group's version, read from `@pyreon/core`. */
@@ -201,9 +224,24 @@ export function pendingChangesets(root: string): string[] {
     .sort()
 }
 
-function regenerateDocs(root: string): void {
-  const r = spawnSync('bun', ['scripts/gen-docs.ts'], { cwd: root, stdio: 'inherit' })
-  if (r.status !== 0) throw new Error('[Pyreon] manifest-since: gen-docs failed after the rewrite; run `bun run gen-docs` and commit the result.')
+/** Regenerate the docs that render `since`. Never throws: a failure is a warning the Version PR's Docs Sync turns red. */
+export function regenerateDocs(root: string, run: (root: string) => number | null = defaultGenDocs): boolean {
+  let status: number | null
+  try {
+    status = run(root)
+  } catch {
+    status = null
+  }
+  if (status === 0) return true
+  console.warn(
+    '::warning title=manifest-since::gen-docs failed after the since rewrite. The manifests carry the right versions; ' +
+      'the generated docs are stale and the Version PR Docs Sync check will say so. Run `bun run gen-docs` on the Version PR branch and push.',
+  )
+  return false
+}
+
+function defaultGenDocs(root: string): number | null {
+  return spawnSync('bun', ['scripts/gen-docs.ts'], { cwd: root, stdio: 'inherit' }).status
 }
 
 if (import.meta.main) {

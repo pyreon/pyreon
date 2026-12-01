@@ -1,12 +1,9 @@
 ---
-'@pyreon/ambient': patch
-'@pyreon/calendar': patch
-'@pyreon/command': patch
-'@pyreon/money': patch
 '@pyreon/schedule': patch
-'@pyreon/time': patch
+'@pyreon/calendar': patch
+'@pyreon/money': patch
 '@pyreon/upload': patch
 '@pyreon/mcp': patch
 ---
 
-The API reference now gives the release each API of `@pyreon/ambient`, `@pyreon/calendar`, `@pyreon/command`, `@pyreon/money`, `@pyreon/schedule`, `@pyreon/time` and `@pyreon/upload` actually shipped in. Every entry said "Added in v0.53.0", a release none of these packages was in; they first shipped in 0.54.0, and `openingWindows` and `SpecialHours` in `@pyreon/schedule` (with `openingWindows` from `@pyreon/schedule/fp`) in 0.55.0. The MCP `get_api` notes carry the corrected versions.
+The API reference now says `openingWindows` and `SpecialHours` in `@pyreon/schedule`, and `openingWindows` from `@pyreon/schedule/fp`, were added in 0.55.0, the first release that has them. Before, it said 0.53.0, which was the default for every entry. The manifests of `@pyreon/calendar`, `@pyreon/money`, `@pyreon/schedule` and `@pyreon/upload` now let an entry set its own `since` instead of always getting the package default (0.53.0, the version each package was first published at). No other version in the reference changes.

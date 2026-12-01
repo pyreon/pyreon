@@ -621,6 +621,28 @@ for (const { dirPath, pkgPath, raw, pkg, resolved, distTag } of publishOrder) {
       // umbrella GitHub Release step (gated on it) silently skips.
       console.log(`New tag: ${pkg.name}@${pkg.version}`)
       published.push(pkg.name)
+      // A bootstrap (`--only`) is the package's first publish: record its
+      // version as the floor for manifest `since`, and resolve `since: 'next'`
+      // in its manifest to it (npm now has those APIs at this version; the next
+      // Version PR would stamp them with a later one). Never fails the
+      // publish, which has already happened: a failure is printed with the
+      // command that does it by hand. (scripts/first-published.ts)
+      if (only && !dryRun) {
+        try {
+          // Loaded here, not at the top: a release run (no `--only`) never loads the parser it pulls in.
+          const { recordBootstrap } = await import('./first-published')
+          const { recorded, rewritten } = recordBootstrap(join(import.meta.dirname, '..'), pkg.name, pkg.version, dirPath)
+          if (recorded) {
+            console.log(`📝 scripts/first-published.json: ${pkg.name} first published at ${recorded}`)
+            for (const { file, count } of rewritten) console.log(`📝 ${file}: ${count} × since 'next' → '${recorded}'`)
+            console.log(`   Commit these (and run \`bun run gen-docs\` if a manifest changed) in a PR.`)
+          }
+        } catch (error) {
+          console.warn(
+            `⚠️  ${pkg.name} published, but recording its first version failed (${(error as Error).message}). Run: bun scripts/first-published.ts --record ${pkg.name} ${pkg.version}, and replace since: 'next' in its manifest with ${pkg.version}.`,
+          )
+        }
+      }
     }
   } finally {
     await writeFile(pkgPath, raw)

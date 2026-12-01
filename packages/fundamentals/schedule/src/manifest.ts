@@ -96,5 +96,5 @@ overlaps({ start: '2026-11-18T09:00', end: '2026-11-18T10:00' }, { start: '2026-
     { label: 'Free slot grid', note: '`freeSlots` starts slots on a grid of `step` from the start of each stretch of working time, not from the end of each meeting, so a booking page keeps offering :00 and :30. A zero-length busy interval is ignored.' },
     { label: 'Differences from rrule', note: 'Verified against the `rrule` library; where they differ ours follows the RFC: chronological order for unsorted BYHOUR, union of plain and n-th BYDAY, whole-week BYSETPOS, week-year BYWEEKNO, an interval grid that never drifts, a date UNTIL meaning the whole day.' },
   ],
-  since: '0.54.0',
+  since: '0.53.0',
 })

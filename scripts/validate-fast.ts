@@ -22,8 +22,8 @@
  *   - check-release-readiness (publishConfig.access / fixed-group coverage)
  *   - check-manifest-depth  (LOCKED package density regressed)
  *   - check-manifest-examples (a manifest api[].example no longer typechecks vs the shipped export)
- *   - check-manifest-since  (a manifest `since` is not a release of its package, or a `'next'` sentinel
- *                            outlived its changeset — the Version PR's rewrite missed it)
+ *   - check-manifest-since  (a manifest `since` is not a version its package was published at, or a `'next'`
+ *                            sentinel the Version PR's rewrite cannot reach or already missed)
  *   - check-client-bundle-node-imports (node: import leaked into client entry)
  *   - check-ios-signing-policy (unsigned test step -> CI-only Keychain denial; xcodebuild without -derivedDataPath)
  *   - check-shared-source-deps (tri-target shared source unbuildable for web)
