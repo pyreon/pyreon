@@ -2038,6 +2038,7 @@
         "@pyreon/server": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "@pyreon/zero": "workspace:*",
         "@tanstack/react-query": "5.107.1",
         "graphql": "17.1.0",
         "react": "^19.3.1",

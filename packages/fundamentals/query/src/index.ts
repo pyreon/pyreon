@@ -57,6 +57,7 @@ export {
 
 export type { QueryClientProviderProps } from './query-client'
 export { QueryClientContext, QueryClientProvider, useQueryClient } from './query-client'
+export { defineQueryClient } from './request-client'
 export type { HydrationBoundaryProps } from './hydration-boundary'
 export { HydrationBoundary } from './hydration-boundary'
 export type { IsRestoringProviderProps } from './is-restoring'

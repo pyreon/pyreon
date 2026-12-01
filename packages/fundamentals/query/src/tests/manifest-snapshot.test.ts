@@ -27,6 +27,7 @@ describe('gen-docs — query snapshot', () => {
 
       \`\`\`typescript
       import {
+        defineQueryClient,
         QueryClient,
         QueryClientProvider,
         useQuery,
@@ -38,16 +39,16 @@ describe('gen-docs — query snapshot', () => {
         QuerySuspense,
       } from '@pyreon/query'
 
-      // 1. Create a QueryClient in the root component and provide it. Never at
-      //    module scope in a server-rendered app: that is one cache for every request.
-      const App = () => {
-        const client = new QueryClient()
-        return (
-          <QueryClientProvider client={client}>
-            <Content />
-          </QueryClientProvider>
-        )
-      }
+      // 1. Declare the client with defineQueryClient: one per app in the browser,
+      //    one per request on the server (also in that request's loaders). Never a
+      //    module-level \`new QueryClient()\` in a server-rendered app.
+      const getQueryClient = defineQueryClient(() => new QueryClient())
+
+      const App = () => (
+        <QueryClientProvider client={getQueryClient()}>
+          <Content />
+        </QueryClientProvider>
+      )
 
       // 2. useQuery — \`options\` is a function so it can read Pyreon signals.
       //    When the signal changes (e.g. a reactive queryKey), the observer
@@ -159,7 +160,7 @@ describe('gen-docs — query snapshot', () => {
     expect(keys).toContain('query/QueryDevtools')
     expect(keys).toContain('query/Persistence subpath re-exports')
     expect(keys).toContain('query/TanStack core re-exports')
-    expect(keys.length).toBe(29)
+    expect(keys.length).toBe(30)
 
     // Spot-check flagship entry density
     const useQuery = record['query/useQuery']!

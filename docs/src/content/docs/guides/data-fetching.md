@@ -18,18 +18,19 @@ Fetch server data, cache it, keep it fresh, and mutate it — with `@pyreon/quer
 
 ## Setup
 
-Wrap your app once in a `QueryClientProvider`, creating the client inside the root component:
+Declare the client with `defineQueryClient` and wrap your app once in a `QueryClientProvider`:
 
 ```tsx
-import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
+
+// One client per app in the browser, one per request on the server (the same
+// one in that request's loaders). Never a module-level `new QueryClient()` in a
+// server-rendered app: a server evaluates the module once for every visitor.
+export const getQueryClient = defineQueryClient(() => new QueryClient())
 
 export function App() {
-  // Not at module scope: on a server (SSR, ISR, SSG) a module-level client is
-  // one cache shared by every request, so one visitor's data would render for
-  // the next. Components run once: one client per request, one per app.
-  const client = new QueryClient()
   return (
-    <QueryClientProvider client={client}>
+    <QueryClientProvider client={getQueryClient()}>
       <Posts />
     </QueryClientProvider>
   )

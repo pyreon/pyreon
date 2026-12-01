@@ -9,15 +9,16 @@ seeAlso: [signal-writes, form-fields]
 Pass query options as a **function** (not an object) so signal reads inside track automatically:
 
 ```tsx
-import { useQuery, useMutation, QueryClientProvider, QueryClient } from '@pyreon/query'
+import { defineQueryClient, useQuery, useMutation, QueryClientProvider, QueryClient } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 
+// One client per app in the browser, one per request on the server — never a
+// module-level `new QueryClient()` in a server-rendered app (see /docs/query).
+const getQueryClient = defineQueryClient(() => new QueryClient())
+
 function Root() {
-  // Inside the root component, not at module scope: on a server a module-level
-  // client is one cache shared by every request (see /docs/query).
-  const queryClient = new QueryClient()
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={getQueryClient()}>
       <App />
     </QueryClientProvider>
   )

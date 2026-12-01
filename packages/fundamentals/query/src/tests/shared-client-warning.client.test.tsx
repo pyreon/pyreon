@@ -7,7 +7,7 @@
 import { mount } from '@pyreon/runtime-dom'
 import type { MockInstance } from 'vitest'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { QueryClient, QueryClientProvider, useQuery } from '../index'
+import { defineQueryClient, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '../index'
 
 const moduleClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -37,4 +37,32 @@ it('a module-scope client mounted repeatedly in the browser never warns', async 
     el.remove()
   }
   expect(warn.mock.calls.filter((c) => String(c[0]).includes('QueryClient'))).toEqual([])
+})
+
+it('in the browser useQueryClient returns the provided client itself', () => {
+  const seen: unknown[] = []
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const unmount = mount(
+    <QueryClientProvider client={moduleClient}>
+      {() => {
+        seen.push(useQueryClient())
+        return null
+      }}
+    </QueryClientProvider>,
+    el,
+  )
+  unmount()
+  el.remove()
+  expect(seen).toEqual([moduleClient])
+})
+
+it('defineQueryClient gives ONE client per app in the browser, however often it is called', () => {
+  let made = 0
+  const getQueryClient = defineQueryClient(() => {
+    made++
+    return new QueryClient()
+  })
+  expect(getQueryClient()).toBe(getQueryClient())
+  expect(made).toBe(1)
 })

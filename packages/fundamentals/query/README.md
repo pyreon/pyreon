@@ -17,7 +17,7 @@ bun add @pyreon/query @pyreon/core @pyreon/reactivity
 
 ```tsx
 // @check
-import { QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
+import { defineQueryClient, QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
 
 function UserProfile(props: { id: string }) {
   const query = useQuery(() => ({
@@ -32,15 +32,14 @@ function UserProfile(props: { id: string }) {
   }
 }
 
+// One client per app in the browser, one per request on the server — never a
+// module-level `new QueryClient()` in a server-rendered app (one cache for
+// every visitor). See "One client per request on the server" in the docs.
+const getQueryClient = defineQueryClient(() => new QueryClient())
+
 const App = () => {
-  // In the root component, not at module scope: on a server (SSR, ISR, SSG) a
-  // module-level client is one cache for every request, so one visitor's data
-  // would render for the next. Components run once: one client per request on
-  // the server, one per app in the browser. Dev mode warns if one client
-  // reaches two server requests.
-  const queryClient = new QueryClient()
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={getQueryClient()}>
       <UserProfile id="1" />
     </QueryClientProvider>
   )
@@ -302,16 +301,19 @@ Access the nearest `QueryClient`. Throws if no provider is mounted above the cal
 ## SSR dehydration
 
 ```ts
-import { QueryClient, dehydrate, hydrate } from '@pyreon/query'
+import { defineQueryClient, QueryClient, dehydrate, hydrate } from '@pyreon/query'
 
-// Server — a NEW client per request, never a module-level one (that would be
-// one cache, and one dehydrated payload, shared by every visitor):
-const queryClient = new QueryClient()
-await queryClient.prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
-const dehydratedState = dehydrate(queryClient)
+// One client per request on the server (the same one in loaders and in the
+// render), one per app in the browser. Never a module-level client: on a
+// server that is one cache, and one dehydrated payload, for every visitor.
+export const getQueryClient = defineQueryClient(() => new QueryClient())
 
-// Client:
-hydrate(queryClient, dehydratedState)
+// Server, inside the request (a loader, then dehydrate during the render):
+await getQueryClient().prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
+const dehydratedState = dehydrate(getQueryClient())
+
+// Browser, before mount:
+hydrate(getQueryClient(), dehydratedState)
 ```
 
 ## Re-exports from `@tanstack/query-core`

@@ -20,6 +20,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 ## Features
 
 - Fine-grained signals per observer field (data, error, isFetching independent)
+- Server-safe by default: one QueryClient per server request (`defineQueryClient`), and a module-level client is isolated per request automatically (opt out for public data with `shareAcrossRequests`)
 - Re-exports the full TanStack core surface: QueryClient/QueryCache/MutationCache, all four observers, dehydrate/hydrate, skipToken, focus/online/notify managers, matchQuery/matchMutation, replaceEqualDeep, etc.
 - useQuery / useMutation / useInfiniteQuery / useQueries with signal-driven options
 - useSuspenseQuery / useSuspenseInfiniteQuery / useSuspenseQueries + QuerySuspense boundary (non-undefined data)
@@ -40,6 +41,7 @@ A full, end-to-end usage of the package:
 
 ```tsx
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useQuery,
@@ -51,16 +53,16 @@ import {
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Create a QueryClient in the root component and provide it. Never at
-//    module scope in a server-rendered app: that is one cache for every request.
-const App = () => {
-  const client = new QueryClient()
-  return (
-    <QueryClientProvider client={client}>
-      <Content />
-    </QueryClientProvider>
-  )
-}
+// 1. Declare the client with defineQueryClient: one per app in the browser,
+//    one per request on the server (also in that request's loaders). Never a
+//    module-level `new QueryClient()` in a server-rendered app.
+const getQueryClient = defineQueryClient(() => new QueryClient())
+
+const App = () => (
+  <QueryClientProvider client={getQueryClient()}>
+    <Content />
+  </QueryClientProvider>
+)
 
 // 2. useQuery — `options` is a function so it can read Pyreon signals.
 //    When the signal changes (e.g. a reactive queryKey), the observer
@@ -158,6 +160,7 @@ const feed = useInfiniteQuery(() => ({
 | [`useIsMutating`](#useismutating-hook) | hook | Global reactive count of currently-running mutations (optionally filtered by `MutationFilters`). |
 | [`QueryErrorResetBoundary`](#queryerrorresetboundary-component) | component | Resets errored queries inside its subtree when a sibling `ErrorBoundary` recovers. |
 | [`useQueryErrorResetBoundary`](#usequeryerrorresetboundary-hook) | hook | Imperative access to the nearest `QueryErrorResetBoundary`. |
+| [`defineQueryClient`](#definequeryclient-function) | function | Declare how the app's `QueryClient` is made and get a getter that returns the right one wherever it is called: ONE… |
 | [`useQueryClient`](#usequeryclient-hook) | hook | Access the nearest `QueryClient` from context. |
 | [`PersistQueryClientProvider`](#persistqueryclientprovider-component) | component | Drop-in replacement for `<QueryClientProvider>` that ALSO restores the query cache from a persister on mount and keeps… |
 | [`useIsRestoring`](#useisrestoring-hook) | hook | Reactive accessor — `true` while the persisted cache is being restored by `<PersistQueryClientProvider>`. |
@@ -172,7 +175,7 @@ const feed = useInfiniteQuery(() => ({
 ### `QueryClientProvider` `component`
 
 ```ts
-(props: { client: QueryClient; children: VNodeChild }) => VNode
+(props: { client: QueryClient; shareAcrossRequests?: boolean; children: VNodeChild }) => VNode
 ```
 
 Mounts a `QueryClient` at the root of the component tree via context so every descendant hook (`useQuery`, `useMutation`, `useSubscription`, `useSSE`, etc.) can reach it via `useQueryClient()`. Must wrap the app — omitting it causes a runtime throw on the first hook call. One provider per app; nested providers are not supported (the deepest one wins, silently shadowing the outer).
@@ -180,21 +183,26 @@ Mounts a `QueryClient` at the root of the component tree via context so every de
 **Example**
 
 ```tsx
-// In the root component (a layout): one client per server request, one per app in the browser.
+export const getQueryClient = defineQueryClient(() => new QueryClient())
+
 export function layout() {
-  const client = new QueryClient()
   return (
-    <QueryClientProvider client={client}>
+    <QueryClientProvider client={getQueryClient()}>
       <RouterView />
     </QueryClientProvider>
   )
 }
+
+// A client deliberately shared by every request (public data only):
+<QueryClientProvider client={catalogClient} shareAcrossRequests>…</QueryClientProvider>
 ```
 
 **Common mistakes**
 
 - Forgetting to wrap the app — every query/mutation hook throws "No QueryClient set" at runtime
-- Creating the `QueryClient` at module scope in an app the server renders (SSR, streaming, ISR, SSG). A module is evaluated once per server process, so that is ONE cache for every request: `useQuery` fetches during the server render and the next request renders the result, whoever sent it (a cross-user leak), and the cache grows for the life of the process. Create it in the root component body — components run once, so that is one client per request on the server and one per app in the browser. Dev mode warns when one client reaches two server requests. A module-level client is fine only in a browser-only app (`mount`)
+- Creating the `QueryClient` at module scope in an app the server renders (SSR, streaming, ISR, SSG). A module is evaluated once per server process, so it would be ONE cache for every request; `useQuery` fetches during the server render. Since #4998 such a client is isolated per request automatically (each request after the first gets its own client derived from it; dev warns once), but the first request still writes the shared client and loaders calling it directly still do. Use `defineQueryClient(() => new QueryClient())` and provide `getQueryClient()`. A module-level client is right only in a browser-only app (`mount`)
+- Creating the client with `new QueryClient()` in a layout body and expecting it to live for the app — a layout re-runs when its loader key changes, when its `errorComponent` replaces it, and under compat runtimes, dropping the cache each time. `defineQueryClient` keeps one per app in the browser
+- Adding `shareAcrossRequests` to a client whose queries depend on the visitor (a cookie, a session, an auth header) — that re-opens the cross-user leak, and behind ISR a cached one
 - Nesting providers expecting scoped caches — only one provider is supported; the deepest one wins silently
 
 **See also:** `useQueryClient` · `QueryClient`
@@ -756,13 +764,43 @@ const { reset } = useQueryErrorResetBoundary()
 
 ---
 
+### `defineQueryClient` `function`
+
+```ts
+(create: () => QueryClient) => () => QueryClient
+```
+
+Declare how the app's `QueryClient` is made and get a getter that returns the right one wherever it is called: ONE client per app in the browser (however often a layout remounts), and one client per request on the server — the same one in that request's route loaders and in its render, cleared (queries, gc timers, observers) when the request ends. Outside a request on a server (a script, a test) each call returns a fresh client. The request is identified by its owner scope, not `typeof document`, so a server with DOM globals is covered. This is how a route loader prefetches into the client the page renders from.
+
+**Example**
+
+```tsx
+// src/lib/query-client.ts
+export const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
+)
+
+// layout:  <QueryClientProvider client={getQueryClient()}>…</QueryClientProvider>
+// loader:  export const loader = async () => { await getQueryClient().ensureQueryData(postsQuery); return null }
+// browser: hydrate(getQueryClient(), window.__PYREON_QUERY_STATE__) before mount
+```
+
+**Common mistakes**
+
+- Calling `create` yourself or caching `getQueryClient()` in a module-level const — that is the shared client again; call the getter where the client is needed
+- Dehydrating after the request has ended (after `await renderToString(...)` returned) — the request's client is cleared then; dehydrate inside the render (`dehydrate(useQueryClient())`) or in the loader
+
+**See also:** `QueryClientProvider` · `useQueryClient` · `HydrationBoundary`
+
+---
+
 ### `useQueryClient` `hook`
 
 ```ts
 () => QueryClient
 ```
 
-Access the nearest `QueryClient` from context. Used to invalidate queries (`client.invalidateQueries`), prefetch data (`client.prefetchQuery`), read/write cache (`getQueryData` / `setQueryData`), or cancel queries. Throws "[Pyreon] No QueryClient set" if no `QueryClientProvider` is mounted above the call site. Returns the same `QueryClient` instance that TanStack core exposes — all TanStack methods work.
+Access the nearest `QueryClient` from context. Used to invalidate queries (`client.invalidateQueries`), prefetch data (`client.prefetchQuery`), read/write cache (`getQueryData` / `setQueryData`), or cancel queries. Throws "[Pyreon] No QueryClient set" if no `QueryClientProvider` is mounted above the call site. Returns the same `QueryClient` instance that TanStack core exposes — all TanStack methods work. During a server render it is the client of THIS request: a client a different request already used is replaced by a per-request client derived from it (unless provided with `shareAcrossRequests`), so `dehydrate(useQueryClient())` in the render serializes exactly the cache of this request. In a browser it is always the provided client.
 
 **Example**
 
@@ -897,15 +935,15 @@ import { QueryClient, QueryCache, MutationCache, QueryObserver, InfiniteQueryObs
 **Example**
 
 ```tsx
-// SSR dehydration round-trip:
-import { QueryClient, dehydrate, hydrate, skipToken } from '@pyreon/query'
+// SSR dehydration round-trip (getQueryClient from defineQueryClient):
+import { dehydrate, hydrate, skipToken } from '@pyreon/query'
 
-const server = new QueryClient()
-await server.prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
-const snapshot = dehydrate(server)
+// server, inside the request (loader / render):
+await getQueryClient().prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
+const snapshot = dehydrate(getQueryClient())
 
-const client = new QueryClient()
-hydrate(client, snapshot)
+// browser, before mount:
+hydrate(getQueryClient(), snapshot)
 
 // skipToken: type-safe conditional disabling
 useQuery(() => ({ queryKey: ['user', id()], queryFn: id() ? fetchUser : skipToken }))

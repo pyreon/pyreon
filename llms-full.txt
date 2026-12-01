@@ -1847,6 +1847,7 @@ Pyreon adapter for TanStack Query. Fine-grained signals per observer field (data
 
 ```typescript
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useQuery,
@@ -1858,16 +1859,16 @@ import {
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Create a QueryClient in the root component and provide it. Never at
-//    module scope in a server-rendered app: that is one cache for every request.
-const App = () => {
-  const client = new QueryClient()
-  return (
-    <QueryClientProvider client={client}>
-      <Content />
-    </QueryClientProvider>
-  )
-}
+// 1. Declare the client with defineQueryClient: one per app in the browser,
+//    one per request on the server (also in that request's loaders). Never a
+//    module-level `new QueryClient()` in a server-rendered app.
+const getQueryClient = defineQueryClient(() => new QueryClient())
+
+const App = () => (
+  <QueryClientProvider client={getQueryClient()}>
+    <Content />
+  </QueryClientProvider>
+)
 
 // 2. useQuery — `options` is a function so it can read Pyreon signals.
 //    When the signal changes (e.g. a reactive queryKey), the observer
