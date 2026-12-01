@@ -15,6 +15,7 @@ const messages = {
   cs: { greeting: 'Ahoj' },
   'pt-BR': { greeting: 'Olá' },
 }
+
 const SUPPORTED = ['en', 'cs', 'pt-BR'] as const
 
 function Greeting() {
@@ -27,6 +28,7 @@ function startApp(): { container: HTMLElement; i18n: ReturnType<typeof createI18
   const container = document.createElement('div')
   document.body.appendChild(container)
   const unmount = mount(h(I18nProvider, { value: i18n }, h(Greeting, null)), container)
+
   return { container, i18n, unmount }
 }
 

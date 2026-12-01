@@ -69,18 +69,13 @@ function parseTag(raw: string): ParsedTag | undefined {
   for (const [i, part] of parts.entries()) {
     // A singleton starts an extension or private use: everything after it is not the language.
     if (part.length === 1) break
-    if (part.length > 8 || !ALPHANUM.test(part)) return undefined
+    if (!isSubtag(part, i)) return undefined
     if (i === 0) {
-      if (part.length < 2 || !LETTERS.test(part)) return undefined
       subtags.push(LANGUAGE_ALIASES[part] ?? part)
-    } else if (part.length === 4 && LETTERS.test(part) && i === 1) {
+    } else if (i === 1 && part.length === 4 && LETTERS.test(part)) {
       explicitScript = part[0]!.toUpperCase() + part.slice(1)
       subtags.push(explicitScript)
-    } else if (
-      region === '' &&
-      (subtags.length === 1 || (subtags.length === 2 && explicitScript !== '')) &&
-      ((part.length === 2 && LETTERS.test(part)) || (part.length === 3 && DIGITS.test(part)))
-    ) {
+    } else if (region === '' && atRegionPosition(subtags.length, explicitScript) && isRegion(part)) {
       region = part.toUpperCase()
       subtags.push(region)
     } else {
@@ -89,10 +84,24 @@ function parseTag(raw: string): ParsedTag | undefined {
   }
   if (subtags.length === 0) return undefined
   const language = subtags[0]!
-  const likely = LIKELY_SCRIPTS[language]
-  const script = explicitScript !== '' ? explicitScript : likely ? (likely[1][region] ?? likely[0]) : ''
 
-  return { subtags, tag: subtags.join('-'), language, region, script }
+  return { subtags, tag: subtags.join('-'), language, region, script: explicitScript || likelyScript(language, region) }
+}
+
+/** 2–8 letters and digits; the first (language) subtag is letters only. */
+const isSubtag = (part: string, index: number): boolean =>
+  part.length <= 8 && ALPHANUM.test(part) && (index > 0 || (part.length >= 2 && LETTERS.test(part)))
+
+/** A region follows the language, or the language and an explicit script. */
+const atRegionPosition = (count: number, explicitScript: string): boolean =>
+  count === 1 || (count === 2 && explicitScript !== '')
+
+const isRegion = (part: string): boolean => (part.length === 2 && LETTERS.test(part)) || (part.length === 3 && DIGITS.test(part))
+
+function likelyScript(language: string, region: string): string {
+  const likely = LIKELY_SCRIPTS[language]
+
+  return likely === undefined ? '' : (likely[1][region] ?? likely[0])
 }
 
 /** Two scripts agree when they are equal or either is unknown. */

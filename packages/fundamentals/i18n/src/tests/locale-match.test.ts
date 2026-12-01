@@ -24,16 +24,19 @@ function block(source: string, tag: string): string {
   const start = source.indexOf(`// <${tag}>`)
   const end = source.indexOf(`// </${tag}>`)
   if (start < 0 || end < start) throw new Error(`missing <${tag}> block`)
+
   return source.slice(start, end)
 }
 
 const quoted = (line: string): string[] => [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]!)
+
 const rows = (source: string, tag: string): string[][] =>
   block(source, tag)
     .split('\n')
     .filter((line) => !line.trim().startsWith('//'))
     .map(quoted)
     .filter((strings) => strings.length > 0)
+
 const list = (s: string): string[] => (s === '' ? [] : s.split(','))
 
 const matchCases = rows(SWIFT_TESTS, 'locale-match-cases')
