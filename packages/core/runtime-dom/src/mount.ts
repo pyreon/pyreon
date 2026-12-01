@@ -1392,6 +1392,17 @@ function handOffStructural(
   }
 }
 
+/**
+ * Remove a slot's placeholder comment, if any, from wherever it sits now; always
+ * returns `null` for the caller to store. Module-level rather than a closure
+ * declared in `mountAccessorChild`, which allocated one function per accessor
+ * child (and kept it for the binding's lifetime, since the dispatcher captures it).
+ */
+function removeComment(c: Comment | null): null {
+  c?.parentNode?.removeChild(c)
+  return null
+}
+
 function mountAccessorChild(
   child: () => VNodeChild | VNodeChild[],
   parent: Node,
@@ -1467,7 +1478,7 @@ function mountAccessorChild(
         text = document.createTextNode(written as string)
         into.insertBefore(text, at)
         _releaseRun(run)
-        dropPlaceholder()
+        placeholder = removeComment(placeholder)
 
         return
       }
@@ -1486,7 +1497,7 @@ function mountAccessorChild(
       if (reads === null) _releaseRun(run)
       // Structural shape — hand off to the effect()-grade machinery.
       handoff = handOffStructural(child, v, into, at, reads === null ? undefined : { value: v as VNodeChild, reads, run })
-      dropPlaceholder()
+      placeholder = removeComment(placeholder)
     } catch (err) {
       // Whatever the throwing call registered goes where it always went.
       _releaseRun(run)
@@ -1494,10 +1505,6 @@ function mountAccessorChild(
       firstRunError = err
     }
   })
-  function dropPlaceholder(): void {
-    placeholder?.parentNode?.removeChild(placeholder)
-    placeholder = null
-  }
   if (firstRunError !== FIRST_RUN_OK) {
     if (process.env.NODE_ENV !== 'production') _rdDropBinding(disposeEffect)
     disposeEffect()
@@ -1512,7 +1519,7 @@ function mountAccessorChild(
       ;(handoff as Cleanup | null)?.()
       core?.dispose()
       if (text !== null) text.parentNode?.removeChild(text)
-      dropPlaceholder()
+      placeholder = removeComment(placeholder)
     }
   }
   if (handoff !== null) {
