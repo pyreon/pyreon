@@ -3,6 +3,7 @@ import {
   verbatimPyreonCallWarnings,
   verbatimPyreonTypeWarnings,
 } from './verbatim-call-warning'
+import { untypeableLiteralSurvives } from './expr-utils'
 import { inferType, buildInferenceCtx, buildModuleConstTypes } from './infer-type'
 import { createRegistries, withRegistries } from './active-registries'
 import { kotlinBackend, swiftBackend } from './backends'
@@ -394,7 +395,8 @@ export function createCompiler<Target extends string = never>(
         return result
       }),
     )
-    const known = [...module.warnings, ...warnings, ...emitted.warnings]
+    // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
+    const known = [...module.warnings, ...warnings, ...emitted.warnings].filter((w) => untypeableLiteralSurvives(w, emitted.code))
     return withSwiftRenames(swift, {
       code: emitted.code,
       warnings: [

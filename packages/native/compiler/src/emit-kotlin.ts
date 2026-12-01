@@ -116,6 +116,7 @@ import {
   type JsonLiteralPart,
   subsetStructName,
   untypeableFieldReason,
+  reorderChangesEffects,
   synthLiteralStructName,
   synthTypedStructName,
   namedInlineParamType,
@@ -432,7 +433,10 @@ function kotlinStructCtorArgs(
     _synthExprStructs.find((st) => st.name === structName) ??
     _synthStateClassesKotlin.get(structName)
   const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
-  return orderFieldsByStructK(fields, structName)
+  // Kotlin evaluates named arguments in the order WRITTEN, so a reorder that would move two effectful values
+  // (`{ a: f(), b: g() }` into a class declared `b, a`) keeps the literal's source order — JavaScript's order.
+  const declared = orderFieldsByStructK(fields, structName)
+  return (reorderChangesEffects(fields, declared) ? fields : declared)
     .map((f) => {
       const ft = fieldT.get(f.name)
       const raw = withExpectedTypeKotlin(ft, () => emitKotlinExpr(f.value, indent))
@@ -5626,7 +5630,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (spreadConcat !== null) return spreadConcat
       const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
 
-      return `listOf(${e.elements.map((el) => withExpectedTypeKotlin(elT, () => emitKotlinExpr(el, indent))).join(', ')})`
+      // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`).
+      return `listOf(${e.elements.map((el) => withExpectedTypeKotlin(elT, () => emitKotlinExpr(asFloatLiteral(el, elT), indent))).join(', ')})`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT

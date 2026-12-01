@@ -563,6 +563,12 @@ function synthFieldType(
     ) {
       return inferred
     }
+    // A read whose inferred type is an array of scalars, or an optional scalar (`list()`, `maybe()?.id`,
+    // `xs() ?? []`), names its own field type — the same evidence the scalar case takes. A struct or class typed
+    // value is not taken from inference: it may not be `Codable`, which a synthesized struct requires.
+    // A literal shape (array, object, conditional) is typed by its own rule below, which checks every part.
+    const literalShape = value.kind === 'array' || value.kind === 'object' || value.kind === 'ternary' || value.kind === 'paren'
+    if (!literalShape && (isScalarArray(inferred) || isOptionalScalar(inferred))) return inferred
   }
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
@@ -612,6 +618,10 @@ function conditionalFieldType(
   if (ta === null || tb === null) return null
   // A whole and a fractional number are one `number` field, and it is fractional.
   if (ta.kind === 'number' && tb.kind === 'number') return ta.float === true ? ta : tb
+  // The same for arrays of numbers (`on ? [1.5] : [2]` is a `number[]` of fractional values).
+  if (ta.kind === 'array' && tb.kind === 'array' && ta.element.kind === 'number' && tb.element.kind === 'number') {
+    return ta.element.float === true ? ta : tb
+  }
 
   return typeShapeKey(ta) === typeShapeKey(tb) ? ta : null
 }
@@ -641,7 +651,25 @@ export function untypeableFieldReason(
     return 'the two branches of the conditional do not share one type the synthesis can name (both must be scalars, arrays of one element type, or objects of one shape; an empty `[]` branch takes the other branch\'s array type, so both cannot be empty)'
   }
 
-  return explainUntypeableField(value)
+  // Untypeable ⇒ named, by construction: a field the synthesis rejects that no rule explains still gets a cause, or
+  // the bail site would emit the tuple in silence (an inferred struct / class value, an unknown read, a call).
+  return explainUntypeableField(value) ?? `its type could not be inferred as a scalar, an array of scalars or an object literal (a \`${x.kind}\` expression)`
+}
+
+function isScalarKind(t: TypeIR): boolean {
+  return t.kind === 'string' || t.kind === 'boolean' || t.kind === 'number'
+}
+
+function isScalarArray(t: TypeIR): boolean {
+  return t.kind === 'array' && isScalarKind(t.element)
+}
+
+/** `T | null` / `T | undefined` over one scalar `T`. */
+function isOptionalScalar(t: TypeIR): boolean {
+  if (t.kind !== 'union') return false
+  const present = t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+
+  return present.length === 1 && present.length < t.branches.length && isScalarKind(present[0]!)
 }
 
 function synthArrayElementType(
@@ -1606,4 +1634,58 @@ export function isNumericLiteralOrNegation(x: ExprIR): boolean {
 /** The current emit's per-file name suffix (empty without a filename) — see `withSynthStructSuffix`. */
 export function synthStructSuffix(): string {
   return _synthStructSuffix
+}
+
+/**
+ * Whether an "object literal { a, b }: no struct could be synthesized" warning describes code that is in the FINAL
+ * emit. Every untypeable literal the emitters reach is named (`untypeableFieldReason` always has a cause), but an
+ * emitter also renders literals whose text a plugin then discards (a declined `useSortable({ items, by })` config
+ * the plugin re-emits its own way): a warning there blames code no build sees. So the warning is kept only when the
+ * literal's tuple — `(a: …` on Swift, `(a = …` on Kotlin, an opening paren that is not a call — survived. Any other
+ * warning is kept.
+ */
+export function untypeableLiteralSurvives(warning: string, code: string): boolean {
+  const m = /^object literal \{ ([^,}\s]+)[^}]*\}: no struct could be synthesized/.exec(warning)
+  if (m === null) return true
+  const field = m[1]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  return new RegExp(`(?<![\\w)\\]?!>.])\\(\`?${field}\`? ?[:=] `).test(code)
+}
+
+/** Whether evaluating `e` can have an effect another field's value could observe (a call, a write, `new`). */
+function mayHaveEffect(e: ExprIR): boolean {
+  let found = false
+  const visit = (n: unknown): void => {
+    if (found || n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const kind = (n as { kind?: unknown }).kind
+    if (kind === 'arrow') return // a closure is a value; its body does not run here
+    if (kind === 'call' || kind === 'new-collection' || kind === 'assign' || kind === 'postfix' || kind === 'update') {
+      found = true
+      return
+    }
+    for (const v of Object.values(n)) visit(v)
+  }
+  visit(e)
+
+  return found
+}
+
+/**
+ * Whether passing `ordered` (a struct initializer's declaration order) instead of `source` (the literal's order)
+ * would change the order two effectful field values run in: JavaScript evaluates an object literal in source order,
+ * and both targets evaluate arguments in the order written.
+ */
+export function reorderChangesEffects(
+  source: readonly { name: string; value: ExprIR }[],
+  ordered: readonly { name: string; value: ExprIR }[],
+): boolean {
+  const effectful = (xs: readonly { name: string; value: ExprIR }[]): string[] =>
+    xs.filter((f) => mayHaveEffect(f.value)).map((f) => f.name)
+  const a = effectful(source)
+
+  return a.length > 1 && a.join('\u0000') !== effectful(ordered).join('\u0000')
 }
