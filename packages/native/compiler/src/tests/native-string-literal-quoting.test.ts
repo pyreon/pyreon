@@ -92,9 +92,11 @@ describe('identifiers that are not identifiers', () => {
     )
     expect(line('swift', 'var mode')).toContain('.topLeft')
   })
-  it('Kotlin enum entries are backticked (serialized name unchanged)', () => {
-    expect(code('kotlin')).toContain('enum class Mode { `top-left`, `bottom-right`, `class` }')
-    expect(line('kotlin', 'var mode')).toContain('Mode.`top-left`')
+  it('Kotlin enum entries are plain identifiers; the raw value and @SerialName keep the original string', () => {
+    // The entry NAME is a plain identifier; the original string is the declared raw value and, where they differ, the
+    // @SerialName (the wire name) — #4972 review.
+    expect(code('kotlin')).toContain('enum class Mode(val rawValue: String) { @SerialName("top-left") topLeft("top-left"), @SerialName("bottom-right") bottomRight("bottom-right"), `class`("class");')
+    expect(line('kotlin', 'var mode')).toContain('Mode.topLeft')
   })
   it('Swift struct fields from quoted keys are renamed with CodingKeys keeping the JSON key', () => {
     const c = code('swift')
