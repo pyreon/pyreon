@@ -107,6 +107,15 @@ A module-level `Map` keyed by a user key (`defineStore('cart')`, `useCookie('ses
   - Wire from the choke point: `@pyreon/runtime-server`'s `withIsolatedRegistries` (inside `renderToString`/`renderToStream`/`runWithRequestContext`) picks up each package's `globalThis` setter.
   - Sweep siblings with `grep -rn "new Map<" packages/fundamentals/*/src` when fixing one.
   - happy-dom hides this (`isServer` is false, `useCookie` reads `document.cookie`); regression specs use `// @vitest-environment node`.
+
+---
+
+### A cache object the APP creates at module scope in server-rendered code (`const queryClient = new QueryClient()` in a layout module)
+
+The framework can isolate a registry it owns (above), but not an instance the app constructs at import time. A module is evaluated once per server process, so it is one cache for every request. `@pyreon/query` subscribes during setup and TanStack fetches on subscribe, so `useQuery` runs its `queryFn` ON THE SERVER: request A's result lands in the shared cache and request B renders it (a `['me']` query showed one user's data to the next, #4998). It also grows for the process's life: server queries default to `gcTime: Infinity` and a server render never unmounts observers, so each request leaves one observer (and its closure) subscribed.
+  - Fix: create it in the root component body (one per request on the server, one per app in the browser; a loader-less layout is not re-run on navigation), or `typeof window === 'undefined' ? new X() : (browserX ??= new X())` when it must outlive a route in the browser.
+  - Detect exactly, not heuristically: `_requestOwner()` (`@pyreon/reactivity/internal`) is the request's owner scope (null on a client); an instance seen under two different scopes IS shared. `useQueryClient` warns this way in dev (`query/src/query-client.ts`); weak maps keyed by instance and scope retain nothing.
+  - Locks: `query/src/tests/ssr-request-scope.ssr.test.ts` (two requests with different cookies through `createHandler`, string and stream), `create-zero/src/tests/no-module-scope-query-client.test.ts` (no template creates one at module scope).
   - Code: `packages/fundamentals/storage/src/{registry,custom}.ts`, `packages/fundamentals/state-tree/src/model.ts`. Tests: `storage/src/tests/ssr-request-isolation.test.ts`, `state-tree/src/tests/ssr-request-isolation.test.ts`.
 
 ---

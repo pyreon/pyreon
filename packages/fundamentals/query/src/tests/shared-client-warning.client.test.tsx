@@ -12,9 +12,11 @@ import { QueryClient, QueryClientProvider, useQuery } from '../index'
 const moduleClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
 let warn: MockInstance<typeof console.warn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => warn.mockRestore())
 
 it('a module-scope client mounted repeatedly in the browser never warns', async () => {

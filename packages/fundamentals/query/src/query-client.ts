@@ -30,6 +30,7 @@ function QueryClientProvider(props: QueryClientProviderProps): VNode {
   })
 
   const ch = props.children
+
   return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNode
 }
 
@@ -60,8 +61,10 @@ export { _QueryClientProvider as QueryClientProvider }
 // the request is gone. Dev only; the production build drops all of it.
 const _devRequestIds: WeakMap<object, number> | null =
   process.env.NODE_ENV !== 'production' ? new WeakMap() : null
+
 const _devClientRequest: WeakMap<QueryClient, number> | null =
   process.env.NODE_ENV !== 'production' ? new WeakMap() : null
+
 let _devNextRequestId = 0
 /** Marks a client already warned about, so it warns once, not once per request. */
 const WARNED = -1
@@ -81,15 +84,19 @@ function devCheckSharedAcrossRequests(client: QueryClient): void {
   }
   if (seen === id || seen === WARNED) return
   _devClientRequest!.set(client, WARNED)
-  // oxlint-disable-next-line no-console
-  console.warn(
-    '[Pyreon] One QueryClient was used by two different server requests. A client created at module scope ' +
-      'is shared by every request this server renders: data a query fetched for one user is served from the ' +
-      'cache to the next (a cross-user data leak), and the cache grows for the life of the process. Create the ' +
-      'client inside the component that provides it — `const client = new QueryClient()` in the layout body, ' +
-      'then `<QueryClientProvider client={client}>` — so the server makes one per request and the browser one ' +
-      'per app.',
-  )
+  // The caller is already dev-gated; the gate is repeated where the warning
+  // is emitted so the guard is visible (and lint-checked) at the call site.
+  if (process.env.NODE_ENV !== 'production') {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon] One QueryClient was used by two different server requests. A client created at module scope ' +
+        'is shared by every request this server renders: data a query fetched for one user is served from the ' +
+        'cache to the next (a cross-user data leak), and the cache grows for the life of the process. Create the ' +
+        'client inside the component that provides it — `const client = new QueryClient()` in the layout body, ' +
+        'then `<QueryClientProvider client={client}>` — so the server makes one per request and the browser one ' +
+        'per app.',
+    )
+  }
 }
 
 /**
@@ -104,5 +111,6 @@ export function useQueryClient(): QueryClient {
     )
   }
   if (process.env.NODE_ENV !== 'production' && isServer) devCheckSharedAcrossRequests(client)
+
   return client
 }

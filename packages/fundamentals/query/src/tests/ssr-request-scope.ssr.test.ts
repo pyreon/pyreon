@@ -35,6 +35,7 @@ const Profile: ComponentFn = () => {
     queryKey: ['me'],
     queryFn: async () => ({ secret: `secret-of-${user}` }),
   }))
+
   return h('p', { id: 'me' }, () => me.data()?.secret ?? 'loading')
 }
 
@@ -44,12 +45,15 @@ const request = (path: string, user: string) =>
 const routes = [
   { path: '/', component: Profile },
   { path: '/other', component: Profile },
+  { path: '*', component: () => h('p', null, 'not found') },
 ]
 
 let warn: MockInstance<typeof console.warn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => warn.mockRestore())
 
 describe('a QueryClient at module scope (the old scaffold) leaks across requests', () => {
@@ -93,6 +97,7 @@ describe('dev warning: one QueryClient reaching two server requests', () => {
     const shared = new QueryClient()
     const App: ComponentFn = () =>
       h(QueryClientProvider, { client: shared }, h(RouterView, null) as VNodeChild)
+
     return createHandler({ App, routes, middleware: [auth] })
   }
   const messages = () => warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('QueryClient'))
@@ -168,6 +173,7 @@ describe('a QueryClient created in the layout (the fixed scaffold) is per reques
       // through the HTML — but a shared cache would still hand B's dehydrated
       // payload every earlier user's entry.
       client.setQueryData(['profile', user], { secret: `secret-of-${user}` })
+
       return h(Dump, null)
     }
     const handler = createHandler({

@@ -27,6 +27,7 @@ function sourceFiles(dir: string): string[] {
     if (statSync(path).isDirectory()) out.push(...sourceFiles(path))
     else if (/\.(?:[cm]?[jt]sx?)$/.test(name)) out.push(path)
   }
+
   return out
 }
 
@@ -61,6 +62,7 @@ function moduleScopeQueryClients(code: string): number[] {
     }
     i++
   }
+
   return found
 }
 
