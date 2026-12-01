@@ -337,6 +337,18 @@ private fun downloads() {
     expect(pyreonDownloadManagerOutcome(16, 1006)?.first == PYREON_DOWNLOAD_FAILED_STORAGE, "a full disk is storage")
     expect(pyreonDownloadManagerOutcome(16, 1004)?.first == PYREON_DOWNLOAD_FAILED_FETCH, "a dropped connection is fetch")
     expect(pyreonDownloadManagerOutcome(16, 1000)?.first == PYREON_DOWNLOAD_FAILED_FETCH, "unknown is fetch")
+
+    // Queued downloads (#4957): registered on the first, unregistered after the last, kept until dispose.
+    val queued = PyreonQueuedDownloads<String>()
+    expect(queued.add(1L, "a"), "the first queued download registers the receiver")
+    expect(!queued.add(2L, "b"), "a second one does not register again")
+    expect(queued.take(9L) == (null to false), "an id this host never queued is ignored")
+    expect(queued.take(1L) == ("a" to false), "one ended, one still pending")
+    expect(queued.take(2L) == ("b" to true), "the last one ended: unregister")
+    queued.add(3L, "c")
+    queued.dispose()
+    expect(queued.disposed && queued.size == 0, "dispose drops everything")
+    expect(!queued.add(4L, "d") && queued.size == 0, "nothing is watched after dispose (an enqueue still in flight)")
 }
 
 private fun rendererGone() {

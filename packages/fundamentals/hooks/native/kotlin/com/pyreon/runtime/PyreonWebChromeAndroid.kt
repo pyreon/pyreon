@@ -477,52 +477,60 @@ internal class PyreonWebChrome(private val context: Context) {
     // ---- downloads -----------------------------------------------------------
 
     /**
-     * The downloads this view queued with DownloadManager and has not heard the
-     * end of, by id, each with what to run when it ends (main thread only).
+     * The downloads this host queued with DownloadManager and has not heard the
+     * end of, each with what to run when it ends. Lives as long as the host
+     * COMPOSABLE, not one WebView: [release] (a renderer swap replaces the view)
+     * leaves it alone, and only [dispose] (the composable leaves) ends it.
      */
-    private val queuedDownloads = HashMap<Long, (PyreonDownloadProblem?) -> Unit>()
+    private val queuedDownloads = PyreonQueuedDownloads<(PyreonDownloadProblem?) -> Unit>()
     /**
      * Hears `ACTION_DOWNLOAD_COMPLETE` while [queuedDownloads] is non-empty
-     * (leak class D: one receiver per view at most, registered by the first
-     * queued download, unregistered when the last one ends and by [release]
-     * when the view goes. The one way to register after a release, an enqueue
-     * that was already in flight, is still bounded: every queued download ends,
-     * and its end unregisters). EXPORTED because the
-     * broadcast comes from the system's download provider, another app; a forged
-     * broadcast is harmless, since only an id this view queued is acted on and
+     * (leak class D: one receiver per host at most, registered by the first
+     * queued download, unregistered when the last one ends and by [dispose];
+     * nothing registers after [dispose]). Registered on the APPLICATION context,
+     * so it never holds a destroyed Activity. EXPORTED because the broadcast
+     * comes from the system's download provider, another app; a forged
+     * broadcast is harmless, since only an id this host queued is acted on and
      * its outcome is read back from DownloadManager itself. No permission.
      */
     private var downloadCompleteReceiver: BroadcastReceiver? = null
+    private val appContext: Context get() = context.applicationContext ?: context
 
     private fun watchQueuedDownload(manager: DownloadManager, id: Long, finished: (PyreonDownloadProblem?) -> Unit) {
-        queuedDownloads[id] = finished
-        if (downloadCompleteReceiver != null) return
+        if (!queuedDownloads.add(id, finished) || downloadCompleteReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 val done = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                val callback = queuedDownloads.remove(done) ?: return
-                // A row that no longer exists was cancelled by the user (the
-                // notification's Cancel): their choice, not a failure.
-                val outcome = try {
-                    manager.query(DownloadManager.Query().setFilterById(done))?.use { row ->
-                        if (!row.moveToFirst()) {
-                            null
-                        } else {
-                            pyreonDownloadManagerOutcome(
-                                row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
-                                row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),
-                            )
+                val (callback, none) = queuedDownloads.take(done)
+                if (callback == null) return
+                if (none) stopWatchingDownloads()
+                // The provider query (a ContentResolver read) off the main thread,
+                // like every other blocking step in this file; the answer is
+                // posted back. A row that no longer exists was cancelled by the
+                // user (the notification's Cancel): their choice, not a failure.
+                Thread {
+                    val outcome = try {
+                        manager.query(DownloadManager.Query().setFilterById(done))?.use { row ->
+                            if (!row.moveToFirst()) {
+                                null
+                            } else {
+                                pyreonDownloadManagerOutcome(
+                                    row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                                    row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),
+                                )
+                            }
                         }
+                    } catch (e: RuntimeException) {
+                        PYREON_DOWNLOAD_FAILED_FETCH to "its outcome could not be read from DownloadManager: ${e.message}"
                     }
-                } catch (e: RuntimeException) {
-                    PYREON_DOWNLOAD_FAILED_FETCH to "its outcome could not be read from DownloadManager: ${e.message}"
-                }
-                callback(outcome?.let { PyreonDownloadProblem(it.first, it.second) })
-                if (queuedDownloads.isEmpty()) stopWatchingDownloads()
+                    pyreonWebViewMainHandler.post {
+                        if (!queuedDownloads.disposed) callback(outcome?.let { PyreonDownloadProblem(it.first, it.second) })
+                    }
+                }.start()
             }
         }
         ContextCompat.registerReceiver(
-            context,
+            appContext,
             receiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
             ContextCompat.RECEIVER_EXPORTED,
@@ -531,14 +539,23 @@ internal class PyreonWebChrome(private val context: Context) {
     }
 
     private fun stopWatchingDownloads() {
-        queuedDownloads.clear()
         val receiver = downloadCompleteReceiver ?: return
         downloadCompleteReceiver = null
         try {
-            context.unregisterReceiver(receiver)
+            appContext.unregisterReceiver(receiver)
         } catch (_: IllegalArgumentException) {
             // Already unregistered.
         }
+    }
+
+    /**
+     * The host composable left (not a renderer swap): stop hearing of the
+     * downloads it queued, which continue in the system with their own
+     * notification. Called from the host's `DisposableEffect`.
+     */
+    fun dispose() {
+        queuedDownloads.dispose()
+        stopWatchingDownloads()
     }
 
     /**
@@ -546,7 +563,7 @@ internal class PyreonWebChrome(private val context: Context) {
      * notification. [queued] runs on the main thread with null once it is
      * queued, or why it could not be; [finished] runs when a queued download
      * ends, with null when it completed (or the user cancelled it) and why it
-     * failed otherwise; after [release] it runs only for an enqueue that was already in flight.
+     * failed otherwise. It survives a renderer swap ([release]) and stops with [dispose].
      */
     fun systemDownload(
         download: PyreonWebViewDownload,
@@ -708,8 +725,9 @@ internal class PyreonWebChrome(private val context: Context) {
 
     /** The view is going away: answer everything still pending. */
     fun release() {
-        // The queued downloads continue in the system; this view no longer hears of them.
-        stopWatchingDownloads()
+        // Queued downloads are NOT dropped here: this also runs when a renderer
+        // crash replaces the WebView, and a queued download outlives that; only
+        // dispose() (the composable leaving) stops watching them (#4957).
         dropSink(unused = "the WebView was released")
         files.cancel()
         clearCapture(deleteFile = true)

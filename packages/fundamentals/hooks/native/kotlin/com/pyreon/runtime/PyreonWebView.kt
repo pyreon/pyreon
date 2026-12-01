@@ -144,7 +144,8 @@
 //   app's own Downloads directory before that without WRITE_EXTERNAL_STORAGE;
 //   a notification either way). A queued download can still fail (a 404, the
 //   network, a full disk): the host watches `ACTION_DOWNLOAD_COMPLETE` for the
-//   downloads it queued, only while one is pending and the view exists, and
+//   downloads it queued, only while one is pending and the host composable
+//   exists (across a renderer swap, which replaces only the WebView), and
 //   reports a failed one (`pyreonDownloadManagerOutcome`) to `onDownloadError`. The page's cookies go only to its own exact
 //   origin: the host follows redirects itself first, because `DownloadManager`
 //   repeats a request's headers on every redirect. A `blob:` URL exists only
@@ -283,6 +284,10 @@ fun PyreonWebView(
     val chrome = rememberPyreonWebChrome()
     // A delayed reload after a renderer loss must not outlive the host.
     DisposableEffect(state) { onDispose { pyreonWebViewMainHandler.removeCallbacksAndMessages(state) } }
+    // Queued system downloads are watched for the host's whole life, across a
+    // renderer swap (whose onRelease only releases the old view); they stop
+    // being watched when the host itself leaves the composition (#4957).
+    DisposableEffect(chrome) { onDispose { chrome.dispose() } }
     // A new WebView after the renderer process is gone (see `rendererGone`).
     key(state.generation.intValue) {
         AndroidView(

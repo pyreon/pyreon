@@ -364,6 +364,43 @@ val PYREON_DOWNLOAD_FAILED_REASONS: List<String> = listOf(
 /** Why an allowed download failed: an `onDownloadError` reason code and the text. */
 data class PyreonDownloadProblem(val reason: String, val why: String)
 
+/**
+ * The DownloadManager downloads a `<WebView>` host queued and has not heard
+ * the end of, by id (main thread only). Its lifetime is the WHOLE host
+ * composable, not one WebView: a renderer crash replaces the WebView while a
+ * queued download keeps running in the system and must still reach
+ * `onDownloadError` (#4957). [add] answers whether the completion receiver
+ * must be registered now (the first entry), [take] whether it may be
+ * unregistered (the last one ended); [dispose] drops everything for good, and
+ * nothing is added after it (an enqueue still in flight when the host left).
+ */
+class PyreonQueuedDownloads<T> {
+    private val pending = LinkedHashMap<Long, T>()
+    var disposed: Boolean = false
+        private set
+
+    /** Remember [id]; true when it is the first one (register the receiver). False after [dispose]. */
+    fun add(id: Long, value: T): Boolean {
+        if (disposed) return false
+        pending[id] = value
+        return pending.size == 1
+    }
+
+    /** The entry for [id] (null when this host never queued it) and whether none is left. */
+    fun take(id: Long): Pair<T?, Boolean> {
+        val value = pending.remove(id)
+        return value to pending.isEmpty()
+    }
+
+    val size: Int get() = pending.size
+
+    /** The host composable is gone: nothing is watched any more. */
+    fun dispose() {
+        disposed = true
+        pending.clear()
+    }
+}
+
 /** A reason the page script sent, or [PYREON_DOWNLOAD_FAILED_UNREADABLE] for anything else. */
 fun pyreonDownloadFailedReason(fromPage: String?): String =
     if (fromPage != null && fromPage in PYREON_DOWNLOAD_FAILED_REASONS) fromPage else PYREON_DOWNLOAD_FAILED_UNREADABLE
