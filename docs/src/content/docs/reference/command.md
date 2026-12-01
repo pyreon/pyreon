@@ -260,7 +260,7 @@ commands.commands().length   // => 0
 (options?: PaletteOptions) => Palette
 ```
 
-The state of a command palette with no markup. `open(page?)`, `close()`, `toggle()`, a query, a stack of nested pages (`back()`), `results()` (rows grouped and ranked, async rows as they arrive) and `groups()`, the active row and `move(...)`, `runActive()` (opens a page, or runs and closes unless `keepOpen`; an error stays on the palette), a polite `announcement()`, and `inputProps`, `listProps`, `itemProps(item)` and `groupProps(group)` for a renderer of your own. Registers `mod+k` through `@pyreon/hotkeys` (`hotkey: false` for none). One palette is open at a time. Inert on the server.
+The state of a command palette with no markup. `open(page?)`, `close()`, `toggle()`, a query, a stack of nested pages (`back()`), `results()` (rows grouped and ranked, async rows as they arrive) and `groups()`, the active row and `move(...)`, `runActive()` (opens a page, or runs and closes unless `keepOpen`; an error stays on the palette), a polite `announcement()`, and `inputProps`, `listProps`, `itemProps(item)` and `groupProps(group)` for a renderer of your own. Registers `mod+k` through `@pyreon/hotkeys` (`hotkey: false` for none). `label`, `placeholder` and every text field of `messages` (`noResults`, `loading`, `recent`, `back`, `close`, ...) take a string or an accessor, resolved when rendered or announced, so a signal-backed locale (`() => i18n.t(...)`) updates open and closed palettes without remaking them; `palette.messages` resolves each field when read, so read it in an accessor (`aria-label={() => palette.messages.back}`). One palette is open at a time. Inert on the server.
 
 **Example**
 
@@ -638,7 +638,7 @@ const none: readonly Match[] = createCommands().search('x')
 ### `Palette` `type` — **experimental**
 
 ```ts
-interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }
+interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); messages; label(); placeholder(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }
 ```
 
 What `createPalette` returns.
