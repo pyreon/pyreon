@@ -1153,6 +1153,33 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
     }
 
+    // Media — AUDIO playback state through the real iOS audio pipeline. The
+    // media page's <Audio> has no view on iOS; autoPlay+loop against the
+    // fixture server's clip and its onStatusChange drives the status text.
+    // "Audio: playing" can only render if the clip was fetched over HTTP and
+    // playback started; a dead server, a dropped emit or a player that never
+    // starts leaves the text at "Audio: waiting".
+    func test_audioPlaybackStateReachesUI() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+
+        XCTAssertTrue(
+            app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
+            "Home page did not render"
+        )
+        app.buttons["View media"].tap()
+        XCTAssertTrue(
+            app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
+            "Media page did not render"
+        )
+
+        XCTAssertTrue(
+            app.staticTexts["Audio: playing"].waitToExist(timeout: 30),
+            "Audio status never reached playing — the audio pipeline did "
+                + "not start (observed: \(app.staticTexts["audio-status"].firstMatch.label))"
+        )
+    }
+
     // Error handling — `throw` and `try`/`catch`/`finally` through the real
     // Swift error model. `parseQuantity` throws; `describeQuantity` calls it
     // WITHOUT catching, so it must be emitted `throws` (the fixed point) and
