@@ -10,7 +10,6 @@
  * and keeping them out is the whole point.
  */
 import type { ComponentFn } from '@pyreon/core'
-import { isServer } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
 
@@ -44,7 +43,12 @@ export interface StartClientLazyOptions extends IslandsOnlyOptions {
  * startClientLazy({ routes: () => import('virtual:zero/routes'), islands })
  */
 export function startClientLazy(options: StartClientLazyOptions): () => void {
-  if (isServer) {
+  // Not `isServer` from `@pyreon/core`: importing it put the reactivity
+  // environment module in the entry's static graph, and with it a static
+  // import of the islands runtime chunk on every page (client-marker.ts
+  // avoids it for the same reason).
+  // pyreon-lint-disable-next-line pyreon/prefer-isserver -- importing isServer costs every page the runtime chunk (see above)
+  if (typeof document === 'undefined') {
     throw new Error('[Pyreon] startClientLazy() can only be called in the browser.')
   }
   // `__ZERO_APP_PAGES__` is `false` when every page is islands-only

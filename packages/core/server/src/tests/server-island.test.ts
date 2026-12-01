@@ -51,6 +51,18 @@ describe('serverIsland — marker component', () => {
     expect(html).not.toContain('data-base')
   })
 
+  it('refuses to render a marker in a build that compiled the client activator out (zero, no serverIsland found)', async () => {
+    const key = Symbol.for('pyreon.serverIslands.compiledOut')
+    const g = globalThis as Record<symbol, unknown>
+    g[key] = true
+    try {
+      const Marker = serverIsland(async () => ({ default: () => null }), { name: 'CompiledOut' })
+      await expect(renderToString(h(Marker, {}))).rejects.toThrow(/\[Pyreon\] serverIsland "CompiledOut".*zero\(\{ serverIslands: true \}\)/)
+    } finally {
+      delete g[key]
+    }
+  })
+
   it('renders the fallback inside the marker (no-JS / pre-swap content)', async () => {
     const Island = serverIsland(async () => Badge, {
       name: 'WithFallback',

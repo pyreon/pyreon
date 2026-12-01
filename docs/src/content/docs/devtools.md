@@ -42,7 +42,7 @@ Four isolated execution contexts cooperate: a **page hook** (reads `__PYREON_DEV
 
 The panel uses the pyreon.dev tokens in both themes; inside Chrome DevTools it follows the DevTools theme. Below 760 px the component tree sits above the inspector. Everything it shows is read from the running page; nothing is sampled or simulated.
 
-- **Components**: the mounted tree, rebuilt from `parentId` (the framework registers post-order, so a parent's own `childIds` is empty). Filter by name, move with the arrow keys, click or press Enter to outline the component on the page. The inspector shows the owner path, the component's **props** (from `getComponentProps`), what it **owns** (the signals, computeds and effects it created in setup and `onMount`, from `reactive.nodesForComponent`) and the **reactive reads**: the signals and computeds rendered as text inside the component (from `reactive.nodesForElement`). **Why did this update?** is the causal chain (`getUpdateCause`) behind the most recent fire among those reads and the nodes it owns, root first, with the source line: `draft signal changed (Composer.tsx:18) → Composer.tsx:31 computed recomputed`.
+- **Components**: the mounted tree, rebuilt from `parentId` (the framework registers post-order, so a parent's own `childIds` is empty). Filter by name, move with the arrow keys, click or press Enter to outline the component on the page. The inspector shows the owner path, the component's **props** (from `getComponentProps`), what it **owns** (the signals, computeds and effects it created in setup and `onMount`, from `reactive.nodesForComponent`) and the **reactive reads**: the signals and computeds behind the text, attributes, classes, styles and DOM properties inside the component, each with the binding that shows it (`text`, `class`, `attr title`, `prop disabled`; from `reactive.nodesForElement`). **Why did this update?** is the causal chain (`getUpdateCause`) behind the most recent fire among those reads and the nodes it owns, root first, with the source line: `draft signal changed (Composer.tsx:18) → Composer.tsx:31 computed recomputed`.
 - **Graph**: the dependency graph, signals → computeds → effects. *Selected* shows the chain around the selected signal, the selected component's reads, or the last write; *Everything* shows the most active 120 nodes and says how many it left out. Nodes that fired in the last write are outlined in ember.
 - **Signals**: signals and computeds with their value, subscribers, writes and last write, newest first. Virtualised, so 10,000 rows stay smooth. Selecting a row scopes the Graph to it.
 - **Effects**: one lane per effect that ran in the last 10 seconds, with what it reads.
@@ -53,7 +53,7 @@ Computeds and effects carry no runtime name, so the panel names them by where th
 
 ### Limits
 
-- The reactive reads come from text bindings only: text a compiled template binds directly to one signal or computed. Attribute, class and style bindings, and text expressions that read more than one signal, are not correlated to their signals, so neither the inspector nor `nodesForElement` lists them. Correlating them needs a compiler-emitted owner tag on each binding ([#4446](https://github.com/pyreon/pyreon/issues/4446)).
+- The reactive reads cover what a binding writes through the framework: text, attributes, classes, styles and DOM properties. A write made outside a binding (a `ref` callback, an event handler, `el.textContent = …` in `onMount`) has no binding to link, so it is not listed.
 - The Console only sees what is logged after the panel opens.
 
 ## Programmatic API
@@ -172,20 +172,20 @@ This is the **inverse of React DevTools' "why did this render?"** — instead of
 
 #### Inspect — point at the pixel, get the signal
 
-The **DOM→signal picker**. Press the **🎯 Pick** button, then click any element in your app, and the panel shows the signals whose values that element's text displays — plus each one's causal chain:
+The **DOM→signal picker**. Press the **🎯 Pick** button, then click any element in your app, and the panel shows the signals behind that element's text, attributes, classes and styles, with the binding that shows each one, plus each one's causal chain:
 
 ```text
-<span> displays 1 reactive value:
+<span> shows 1 reactive value:
 
-• count (signal)
+• count (signal) → text
   Why did count (signal) update?
     count was updated directly (no upstream dependency fired before it).
 ```
 
-The correlation is **exact, not a heuristic**: it's captured at bind time in `_bindText`, where both the text node and its source signal are in scope — so clicking a `{count()}` element resolves to exactly `count`, never a guess. Available programmatically as `__PYREON_DEVTOOLS__.reactive.nodesForElement(el)` (also exported from `@pyreon/runtime-dom`) and via the console shorthand `$p.pick()`. `Escape` cancels picking.
+The correlation is **exact, not a heuristic**: it's recorded at bind time. `_bindText` tags a text node with the one signal it shows. Every other binding runs its first write inside a label frame, the DOM setter it calls (`_setAttr`, `_setClass`, `_setStyle`, `_setProp`, `_setValue`, `_setText`, …) reports the node it writes, and the binding's sources are its edges in the reactive graph. A compiled `_bind` that writes several elements splits its reads by the setter each one fed. So clicking `<button disabled={busy}>` resolves to exactly `busy`, never a guess. Each entry is `{ id, name, kind, binding, key?, node }`: `binding` is what it writes (`text`, `attr`, `class`, `style`, `prop`, `child`, `list`) and `key` the attribute or property name. Available programmatically as `__PYREON_DEVTOOLS__.reactive.nodesForElement(el)` (also exported from `@pyreon/runtime-dom`) and via the console shorthand `$p.pick()`. `Escape` cancels picking.
 
 The component-side counterpart is `__PYREON_DEVTOOLS__.reactive.nodesForComponent(id)`: the signals, computeds and effects a component created during its setup and `onMount` hooks, as `{ id, name, kind }` with graph node ids, in creation order. Disposed nodes drop out, a child component's nodes belong to the child, and compiler-emitted DOM bindings are not graph nodes, so they are not listed. Use the ids with `getGraph()` and `getUpdateCause(id)`, or to scope the graph to one component.
 
-Scope: text bindings only — the dominant "I see a wrong value" case. Attribute / class / style bindings and multi-signal text expressions aren't correlated (their owner element isn't in scope at bind time). Returns `[]` in production (nothing is tagged).
+Scope: everything a binding writes, inside the element and its descendants, deduped by signal in document order. Returns `[]` in production (nothing is recorded).
 
 Opening the panel **auto-activates** graph/fire tracking, so it works even if the app never called `reactive.activate()`. It's build-only in effect: the whole devtools module (overlay included) is tree-shaken from production by the `process.env.NODE_ENV !== 'production'` gate, so there is nothing to ship or disable. Use the `⟳` button to re-read after interacting with the app. This is the runtime complement to the component-inspect overlay (`Ctrl+Shift+P`, hover-to-inspect DOM) and the [Reactivity Lens](/docs/reactivity-lens) editor hints (compiler-side static analysis).

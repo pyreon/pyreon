@@ -74,6 +74,8 @@ function watchServerModules(): void {
   if (hot) hot.on(SSR_UPDATE_EVENT, () => location.reload())
 }
 
+declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
+
 /** True when the server marked this page islands-only. */
 export function isIslandsOnlyPage(): boolean {
   // pyreon-lint-disable-next-line pyreon/prefer-isserver -- importing isServer costs every page a request (see the module comment)
@@ -89,16 +91,13 @@ export function startIslandsOnlyPage(options: IslandsOnlyOptions): () => void {
   // pyreon-lint-disable-next-line pyreon/prefer-isserver -- importing isServer costs every page a request (see the module comment)
   if (typeof document === 'undefined') return () => {}
   watchServerModules()
-  const hasIslands = document.querySelector('pyreon-island') !== null
-  // A server island outside every client island is activated by the islands
-  // runtime's scan: no router or app runs on this page to mount it, so it
-  // stayed on its fallback forever.
-  const hasServerIslands = document.querySelector('pyreon-server-island') !== null
-  if (!hasIslands && !hasServerIslands) return () => {}
   const islands = options.islands
-  if (hasIslands && !islands) {
-    // A wiring mistake every islands-only page shows in dev; its text stays
-    // out of the production entry, which every page downloads.
+  // An island this client can hydrate. Without a registry none can (a wiring
+  // mistake every islands-only page shows in dev; its text stays out of the
+  // production entry, which every page downloads).
+  let hydrates = document.querySelector('pyreon-island') !== null
+  if (hydrates && !islands) {
+    hydrates = false
     if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.error(
@@ -108,35 +107,44 @@ export function startIslandsOnlyPage(options: IslandsOnlyOptions): () => void {
           "  startClientLazy({ routes: () => import('virtual:zero/routes'), islands })",
       )
     }
-
-    if (!hasServerIslands) return () => {}
   }
-  if (!hasIslands) {
-    // Server islands only: the small activator, not the client-island runtime.
-    import('./client-server-islands').then(
-      (m) => m.startServerIslands(),
-      (err: unknown) => {
-        // oxlint-disable-next-line no-console
-        console.error('[Pyreon] Could not load the server-islands runtime for this page:', err)
-      },
-    )
-
-    return () => {}
+  // A server island outside every client island: no router or app runs on
+  // this page to mount it, so the small activator does (it stayed on its
+  // fallback forever before). Loaded from here, next to the islands runtime
+  // and not from inside it, so the runtime chunk has no dynamic import of
+  // its own and never imports the entry (Vite's preload helper lives there).
+  // `__ZERO_SERVER_ISLANDS__` is `false` when the app's source never mentions
+  // `serverIsland`, which compiles all of this out.
+  // The constant check inline, not behind a helper: the minifier folds an
+  // inline `false` and drops the import, but kept the call to a helper.
+  if (
+    (typeof __ZERO_SERVER_ISLANDS__ === 'undefined' || __ZERO_SERVER_ISLANDS__) &&
+    document.querySelector('pyreon-server-island') !== null
+  ) {
+    import('./client-server-islands').then((m) => m.startServerIslands(), loadFailed)
   }
+  if (!hydrates) return () => {}
   let disposed = false
   let stop: (() => void) | null = null
-  import('./client-islands').then(
-    (m) => {
-      if (!disposed) stop = m.startIslands(islands, options.islandRoot)
-    },
-    (err: unknown) => {
-      // oxlint-disable-next-line no-console
-      console.error('[Pyreon] Could not load the islands runtime for this page:', err)
-    },
-  )
+  import('./client-islands').then((m) => {
+    if (!disposed) stop = m.startIslands(islands, options.islandRoot)
+  }, loadFailed)
 
   return () => {
     disposed = true
     stop?.()
   }
+}
+
+/**
+ * A runtime chunk did not load (a deploy replaced it, the network failed).
+ * Vite's `vite:preloadError` event fires too; the long text is dev-only, as
+ * every page downloads this module.
+ */
+export function loadFailed(err: unknown): void {
+  // oxlint-disable-next-line no-console
+  console.error(
+    process.env.NODE_ENV !== 'production' ? '[Pyreon] Could not load the islands runtime for this page:' : '[Pyreon]',
+    err,
+  )
 }

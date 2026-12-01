@@ -152,13 +152,13 @@
       "warnings": 0
     },
     "fixture:every-primitive.tsx|swift": {
-      "sha": "0d2afab890f40754dccc8b47384c5e0e2189ba9f938f0750169e97ff6eeb39c1",
-      "bytes": 7571,
+      "sha": "612ee5f793c8db33b204e5fb26620201dbd79416776cd2677dfe86b30c086b9f",
+      "bytes": 7637,
       "warnings": 0
     },
     "fixture:every-primitive.tsx|kotlin": {
-      "sha": "9885eafd4cae837bcdc8176bad182d38bfc3657610e94d40bb23b03714e87654",
-      "bytes": 7490,
+      "sha": "00a91fba24e07fa860ebeb0dddc56670ae9bebc01247a62821f9544fa861333f",
+      "bytes": 7559,
       "warnings": 0
     },
     "fixture:lifecycle-errorboundary.tsx|swift": {
@@ -7582,13 +7582,13 @@
       "warnings": 0
     },
     "example:native-router-demo/RouterApp.tsx|swift": {
-      "sha": "61f9179572c8e84de71729d5104623e55549c9c244c2ae5a0436d8e2c5baacb7",
-      "bytes": 45050,
+      "sha": "047cf65cb70291d84902f5f56cc8623ff6429b6fd6c70b1118a6402627e3c82b",
+      "bytes": 46557,
       "warnings": 1
     },
     "example:native-router-demo/RouterApp.tsx|kotlin": {
-      "sha": "24362e4cbe746691c15c86915d43b07bff87b06b24afe8ee1b9adb9fc58326d8",
-      "bytes": 38162,
+      "sha": "095513575b5ab4c966fb9f53e927c3aa5711b9a107a7f5af774ac04cbe6e8dfc",
+      "bytes": 39132,
       "warnings": 1
     },
     "example:native-router-demo/SpringPage.tsx|swift": {
@@ -7599,6 +7599,16 @@
     "example:native-router-demo/SpringPage.tsx|kotlin": {
       "sha": "b464748f19020bb2c44136fd0f8895c3299098d3c19ed5fc806eae41a5813af1",
       "bytes": 1252,
+      "warnings": 0
+    },
+    "example:native-router-demo/TabWebHome.tsx|swift": {
+      "sha": "7bbe2705c63132c9ff5b76d412396792b3a00e0e67aea2234e96e1d9b81ffb9b",
+      "bytes": 2343,
+      "warnings": 0
+    },
+    "example:native-router-demo/TabWebHome.tsx|kotlin": {
+      "sha": "ddccd111cbc7b3e3df2ba59821e3494f4ae7420d04bde43f8f77b023fccb2063",
+      "bytes": 2478,
       "warnings": 0
     },
     "example:native-showcase/TodayApp.tsx|swift": {
@@ -7632,13 +7642,13 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "d46b89a4a3020f81c30a9f6b81c05d05bf8a78a9f57709225486ff3bdd24e218",
-      "bytes": 192587,
+      "sha": "06a7ff8cc2d317323499d1fc83731a4e3cff8137c706f47c7e886b412b73f922",
+      "bytes": 192609,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
-      "sha": "117a339d8cfd35c323bd986da7a4a6a1c07be3fd29feaa4a0117664ebe74e144",
-      "bytes": 194304,
+      "sha": "ff7a94c2a1ea27501890e4b83aaf653211e434e904ded33a6565e87e06873753",
+      "bytes": 194327,
       "warnings": 2
     },
     "example:native-todomvc/TodoApp.tsx|swift": {

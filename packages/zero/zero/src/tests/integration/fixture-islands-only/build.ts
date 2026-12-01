@@ -22,6 +22,8 @@ export async function buildIslandsOnlyFixture(
   server?: { mode: 'ssr'; port: number },
   /** `routeRules` for the build: `{ '/**': { hydrate: 'islands' } }` makes every page islands-only. */
   routeRules?: ZeroConfig['routeRules'],
+  /** Another client entry (`/src/entry-client-shared.ts`: an entry that reads shared signal state). */
+  entryClient?: string,
 ): Promise<void> {
   await build({
     root: FIXTURE,
@@ -32,6 +34,7 @@ export async function buildIslandsOnlyFixture(
       ...zeroPlugin({
         ...(server ? { mode: server.mode, port: server.port } : { mode: 'ssg' as const }),
         ...(routeRules ? { routeRules } : {}),
+        ...(entryClient ? { entryClient } : {}),
       }),
     ],
     resolve: { conditions: ['bun'] },

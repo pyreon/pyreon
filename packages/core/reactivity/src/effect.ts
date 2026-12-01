@@ -623,7 +623,7 @@ export function _bind(fn: () => void): () => void {
   // snapshot would just push the same frames again redundantly.
   // Dev: the first run is bracketed by the binding-label frame, so the DOM
   // setter it calls (`_setAttr(el, 'aria-busy', …)`) names the binding.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
+  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame(run)
   const collected = deps
   try {
     runCollect(run, collected, fn)
@@ -748,15 +748,18 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // run, once its deps are known. Registering before the run (as this did)
   // left every dead binding in the graph as a never-fired node, and coverage
   // reported each as "created but never executed".
-  // One body for both builds: the dev calls fold away, leaving the bare
-  // `run()`. No try/finally: Bun's minifier keeps an emptied `finally {}`, so
-  // the production output would change. If the first run throws (the error
-  // propagates out of the mount anyway) the dev frame stays open; that is
-  // harmless — every later frame saves and restores around it, and only setter
-  // writes made outside any binding could land in it, which nothing reads.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
-  run()
-  if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
+  // The frame closes in a `finally`, so a first run that throws does not leave
+  // it open to collect later, unrelated writes. The try/finally sits in the
+  // dev branch only: Bun's minifier keeps an emptied `finally {}`, so a shared
+  // body would change the production output, which stays the bare `run()`.
+  if (process.env.NODE_ENV !== 'production') {
+    _rdOpenBindingFrame(run)
+    try {
+      run()
+    } finally {
+      _rdCloseBindingFrame()
+    }
+  } else run()
 
   // Dead binding (see `_noopDispose`): no dependency was
   // tracked on the first run, so no signal can ever schedule `run` again.

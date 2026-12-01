@@ -164,6 +164,52 @@ describe('createHook', () => {
     expect(detail.cause!.chain.map((l) => l.name)).toEqual(['draft'])
   })
 
+  it('inspect reports the signals behind attribute, class, style and property bindings and multi-signal text (#4446)', () => {
+    const active = signal(false, { name: 'active' })
+    const busy = signal(false, { name: 'busy' })
+    const color = signal('red', { name: 'color' })
+    const given = signal('Ada', { name: 'given' })
+    const family = signal('Lovelace', { name: 'family' })
+    keepAlive.push(active, busy, color, given, family)
+    // h() path: every function prop becomes a binding whose setter reports
+    // the element it writes (the h() path writes `disabled` as an attribute);
+    // the text child reads two signals, one of them shown nowhere else.
+    function Badge() {
+      return h(
+        'button',
+        {
+          class: () => (active() ? 'on' : 'off'),
+          disabled: () => busy(),
+          style: () => ({ color: color() }),
+          'aria-label': () => given(),
+        },
+        () => `${given()} ${family()}`,
+      )
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposeApp = mount(h(Badge, null), container)
+    const h1 = start()
+    h1.handle({ type: 'reactive-activate' })
+    busy.set(true)
+    h1.handle({ type: 'get-all' })
+    const badge = last('all-result').entries.find((e) => e.name === 'Badge')!
+    h1.handle({ type: 'inspect', id: badge.id })
+    const { detail } = last('component-detail')
+    expect(detail.reads.map((r) => [r.name, r.via])).toEqual([
+      ['active', 'class'],
+      ['busy', 'attr disabled'],
+      ['color', 'style'],
+      ['given', 'attr aria-label'],
+      ['family', 'text'],
+    ])
+    expect(detail.reads[1]).toMatchObject({ kind: 'signal', value: 'true', fires: 1 })
+    // The latest fire among the reads is the `busy` write.
+    expect(detail.cause!.target.name).toBe('busy')
+    // Plain data across the bridge.
+    expect(JSON.parse(JSON.stringify(detail))).toEqual(detail)
+  })
+
   it('inspect of a component with no bindings, or one that is gone', () => {
     mountApp()
     const h1 = start()

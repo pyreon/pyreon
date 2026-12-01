@@ -67,6 +67,19 @@ function declaresLoader(r: RouteRecord): boolean {
  *
  * Used internally by entry-server and entry-client.
  */
+declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
+
+/**
+ * A build that compiled server-island support out of the islands-only client
+ * (`__ZERO_SERVER_ISLANDS__` false) tells `@pyreon/server` so: a marker the
+ * server then renders would never load its fragment, and `serverIsland()`
+ * throws instead (SSG prerender, SSR, ISR). A `globalThis` symbol, not module
+ * state: an SSR bundle can hold two copies of the server-island module.
+ */
+if (typeof __ZERO_SERVER_ISLANDS__ !== 'undefined' && !__ZERO_SERVER_ISLANDS__) {
+  ;(globalThis as Record<symbol, unknown>)[Symbol.for('pyreon.serverIslands.compiledOut')] = true
+}
+
 export function createApp(options: CreateAppOptions) {
   // zero's production build defines `globalThis.__PYREON_ROUTER_LOADERS__`
   // from its scan of src/routes, and `false` compiles the router's loader

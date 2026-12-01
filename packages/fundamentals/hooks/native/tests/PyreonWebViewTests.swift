@@ -30,9 +30,35 @@ enum PyreonWebViewTests {
 
         originScope()
         rendererGone()
+        MainActor.assumeIsolated { backNavigation() }
         downloads()
         print("[PyreonWebViewTests] all assertions passed")
         #endif
+        loadOutcome()
+    }
+
+    /// `onLoad` / `onError` / `reloadKey` decisions (#4827). Mirrored in
+    /// PyreonWebChromePolicyTest.kt `loadOutcome`.
+    static func loadOutcome() {
+        // A cancellation is not an error: a newer load superseding this one,
+        // or WebKit's "frame load interrupted" when a link goes to the system.
+        check(pyreonWebViewIsCancellation(domain: NSURLErrorDomain, code: NSURLErrorCancelled), "NSURLErrorCancelled is a cancellation")
+        check(pyreonWebViewIsCancellation(domain: "WebKitErrorDomain", code: 102), "WebKit 102 is a cancellation")
+        check(!pyreonWebViewIsCancellation(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), "offline is reported")
+        check(!pyreonWebViewIsCancellation(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost), "refused is reported")
+        check(!pyreonWebViewIsCancellation(domain: "WebKitErrorDomain", code: 101), "WebKit 101 (cannot show URL) is reported")
+        check(pyreonWebViewIsCancellation(domain: "WebKitErrorDomain", code: 204), "WebKit 204 (a media URL handed to the player) is not an error")
+        let alias: WebViewError = PyreonWebViewError(kind: "load", code: -1004, description: "x", url: "u")
+        check(alias.kind == "load", "WebViewError names the same type")
+        check(pyreonWebViewIsHttpError(404) && pyreonWebViewIsHttpError(500) && pyreonWebViewIsHttpError(400), "4xx / 5xx fail the load")
+        check(!pyreonWebViewIsHttpError(200) && !pyreonWebViewIsHttpError(304) && !pyreonWebViewIsHttpError(399), "2xx / 3xx do not")
+        // reloadKey is part of the load key: bumping it loads the page again.
+        check(pyreonWebViewLoadKey(html: nil, src: "p.html", reloadKey: "1") != pyreonWebViewLoadKey(html: nil, src: "p.html", reloadKey: "2"), "a new reloadKey reloads")
+        check(pyreonWebViewLoadKey(html: nil, src: "p.html", reloadKey: nil) == pyreonWebViewLoadKey(html: nil, src: "p.html", reloadKey: nil), "the same props do not")
+        check(pyreonWebViewLoadKey(html: "a", src: nil, reloadKey: nil) != pyreonWebViewLoadKey(html: nil, src: "a", reloadKey: nil), "html and src are distinct")
+        let e = PyreonWebViewError(kind: pyreonWebViewErrorHttp, code: 503, description: "service unavailable", url: "https://a.test/")
+        check(e.kind == "http" && e.code == 503 && e.url == "https://a.test/", "the error carries kind, code and url")
+        print("[PyreonWebViewTests] load outcome assertions passed")
     }
 
     #if canImport(WebKit)
@@ -190,6 +216,44 @@ enum PyreonWebViewTests {
         for bad in ["file:///etc/hosts", "javascript:alert(1)", "data:text/html,x", "myapp://x", "https://"] {
             check(pyreonWebViewRemoteURL(bad) == nil, "\(bad) is not a remote src")
         }
+    }
+
+    /// `backNavigation` (#4827) through the host's own make / sync / load path
+    /// on a real WKWebView. The edge swipe itself cannot be driven from XCUITest
+    /// (synthesized edge drags pop a NavigationStack but never start WebKit's
+    /// swipe, even with a back item), so this holds its two preconditions: the
+    /// property, and that an in-page link in `html` content IS history. Under
+    /// `loadHTMLString` the followed `#two` link replaced the only entry
+    /// (`backList` empty, `canGoBack` false), so the swipe had nothing to go to.
+    @MainActor
+    static func backNavigation() {
+        func spin(_ what: String, until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(20)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            check(done(), "timed out waiting for \(what)")
+        }
+        let coordinator = _PyreonWebViewCoordinator()
+        let web = _makePyreonWebView(coordinator: coordinator, domStorage: true)
+        let html = "<!doctype html><a id=\"go\" href=\"#two\">Go to two</a>"
+        _syncPyreonWebView(web, coordinator: coordinator, html: html, src: nil, data: nil, reloadKey: nil, backNavigation: true)
+        check(web.allowsBackForwardNavigationGestures, "backNavigation: true turns the swipe on")
+        spin("the html page to load") { coordinator.loaded }
+        check(web.backForwardList.backList.isEmpty, "a fresh page has nothing to go back to")
+
+        web.evaluateJavaScript("document.getElementById('go').click()", completionHandler: nil)
+        spin("the in-page link") { web.url?.fragment == "two" }
+        check(web.canGoBack && web.backForwardList.backList.count == 1, "an in-page link in html content is one entry of history")
+
+        web.goBack()
+        // The URL moves before the list does: wait for both.
+        spin("going back in the page") { web.url?.fragment == nil && web.canGoForward }
+
+        // A data-only sync (same load key) keeps the page and follows the flag.
+        _syncPyreonWebView(web, coordinator: coordinator, html: html, src: nil, data: "x", reloadKey: nil, backNavigation: false)
+        check(!web.allowsBackForwardNavigationGestures, "backNavigation: false turns the swipe off")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(web.canGoForward && web.url?.fragment == nil, "a data-only update does not load the page again (a load drops the forward entry)")
+        print("[PyreonWebViewTests] back navigation assertions passed")
     }
     #endif
 }

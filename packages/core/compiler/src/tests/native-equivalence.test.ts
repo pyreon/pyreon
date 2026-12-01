@@ -1220,7 +1220,24 @@ describe('JS syntax and optional native parity — DOM properties', () => {
     test(`DOM_PROP in template: <div><input ${prop}={true} /></div> (literal)`, () => {
       compare(`<div><input ${prop}={true} /></div>`)
     })
+
+    // The direct tier (`_bindDirect`) writes through `_setProp`, the tracked
+    // tier's sink, so the setter reports the element to devtools (#4446).
+    test(`DOM_PROP direct tier: <div><input ${prop}={on} /></div> (bare known signal)`, () => {
+      const src = `<div><input ${prop}={on} /></div>`
+      compareWithSignals(src, ['on'])
+      const sink = prop === 'value' ? '_setValue(__e0, v)' : `_setProp(__e0, "${prop}", v)`
+      expect(transformJSX_JS(src, 'test.tsx', { knownSignals: ['on'] }).code).toContain(
+        `_bindDirect(on, (v) => ${sink})`,
+      )
+    })
   }
+
+  test('DOM_PROP direct tier on a non-control element (<progress value>) uses _setProp', () => {
+    const src = '<div><progress value={pct()} /></div>'
+    compare(src)
+    expect(transformJSX_JS(src, 'test.tsx').code).toContain('_bindDirect(pct, (v) => _setProp(__e0, "value", v))')
+  })
 
   test('regression: all DOM_PROPS together in one template', () => {
     // Sentinel — if a future PR adds a new DOM property to either

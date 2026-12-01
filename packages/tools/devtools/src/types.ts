@@ -88,11 +88,19 @@ export interface ReactiveFire {
   cascade: number
 }
 
-/** The part of runtime-dom's `BoundReactiveNode` the hook reads (it never keeps the text node). */
+/** The part of runtime-dom's `BoundReactiveNode` the hook reads (it never keeps the DOM node). */
 export interface BoundReactiveNodeLike {
   id: number
   name: string
   kind: ReactiveNodeKind
+  /**
+   * What the binding that reads it writes (`text`, `attr`, `class`, `style`,
+   * `prop`, …). Optional: frameworks before attribute links (#4446) report
+   * text bindings only and do not name them.
+   */
+  binding?: string
+  /** The attribute or property an `attr` / `prop` binding writes. */
+  key?: string
 }
 
 // Structural subset of @pyreon/runtime-dom's `PyreonReactiveDevtools` that the
@@ -182,6 +190,8 @@ export interface ComponentRead {
   id: number
   name: string
   kind: ReactiveNodeKind
+  /** How the component's DOM shows it: `text`, `class`, `style`, `attr title`, `prop disabled`, … */
+  via?: string
   loc?: SourceLocation
   value: string
   fires: number
@@ -198,7 +208,7 @@ export interface ComponentDetail {
    * value preview. `null` when the framework does not expose props.
    */
   props: Record<string, string> | null
-  /** Signals/computeds whose values are text inside the component's DOM. */
+  /** Signals/computeds that drive the text, attributes, classes or styles inside the component's DOM. */
   reads: ComponentRead[]
   /** Signals, computeds and effects the component created (setup and onMount), in creation order. */
   owned: ComponentRead[]

@@ -552,14 +552,15 @@ export default defineConfig({
   {
     // #4086 residual. The compiled DOM-property sinks `_setProp` /
     // `_setPropStatic` (a function value in `checked={isOn}` is an ACCESSOR,
-    // as on the h() path) are new runtime-dom exports, so a compiler newer than
-    // the resolved `@pyreon/runtime-dom` names a symbol the user never wrote.
+    // as on the h() path) and the text sink `_setText` (#4446) are runtime-dom
+    // exports a compiler newer than the resolved `@pyreon/runtime-dom` can name,
+    // so the error names a symbol the user never wrote.
     pattern:
-      /(?:does not provide an export named|no exported member|is not a function|is not defined)[^\n]*?['"`]?_setProp(?:Static)?\b['"`]?|\b_setProp(?:Static)?[^\n]*?(?:is not a function|is not defined)/,
+      /(?:does not provide an export named|no exported member|is not a function|is not defined)[^\n]*?['"`]?_set(?:Prop(?:Static)?|Text)\b['"`]?|\b_set(?:Prop(?:Static)?|Text)\b[^\n]*?(?:is not a function|is not defined)/,
     diagnose: () => ({
       cause:
-        '`_setProp` / `_setPropStatic` are emitted by the compiler for DOM-property bindings (`checked`, `disabled`, `selected`, `multiple`, `readOnly`, `indeterminate`, `value`) whose value is not a literal, so that a FUNCTION held in a named binding (`checked={isOn}`, a helper param, a function-valued prop) is treated as an accessor rather than assigned as-is (which left a checkbox permanently checked). They are exported by `@pyreon/runtime-dom`, so this error means the resolved `@pyreon/runtime-dom` predates the compiler — a version skew, not a bad emit.',
-      fix: 'Align the `@pyreon/*` versions — they ship as one fixed release group. `pyreon info` reports the skew and `pyreon upgrade` aligns it. If you evaluate compiled output by hand (a test harness passing runtime helpers as function arguments), add `_setProp` and `_setPropStatic` to the helpers you provide.',
+        '`_setProp` / `_setPropStatic` are emitted by the compiler for DOM-property bindings (`checked`, `disabled`, `selected`, `multiple`, `readOnly`, `indeterminate`, `value`) whose value is not a literal, so that a FUNCTION held in a named binding (`checked={isOn}`, a helper param, a function-valued prop) is treated as an accessor rather than assigned as-is (which left a checkbox permanently checked). `_setText` is emitted for formatted single-signal text (`{price().toFixed(2)}`) and a selector ternary in a text position, so devtools can link the text to its signal. All three are exported by `@pyreon/runtime-dom`, so this error means the resolved `@pyreon/runtime-dom` predates the compiler — a version skew, not a bad emit.',
+      fix: 'Align the `@pyreon/*` versions — they ship as one fixed release group. `pyreon info` reports the skew and `pyreon upgrade` aligns it. If you evaluate compiled output by hand (a test harness passing runtime helpers as function arguments), add `_setProp`, `_setPropStatic` and `_setText` to the helpers you provide.',
       fixCode: `// $ pyreon info      # prints the mismatched versions
 // $ pyreon upgrade   # aligns them`,
       related:

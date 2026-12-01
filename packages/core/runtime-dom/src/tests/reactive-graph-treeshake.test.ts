@@ -16,7 +16,9 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
-const HELPERS = /_rdLabelBinding|_rdNoteTarget|_rdOpenBindingFrame|_rdCloseBindingFrame|_rdDropBinding/
+
+const HELPERS =
+  /_rdLabelBinding|_rdNoteTarget|_rdOpenBindingFrame|_rdCloseBindingFrame|_rdDropBinding|_rdTargetBindings/
 
 async function bundle(file: string, env: 'production' | 'development'): Promise<string> {
   const r = await build({
@@ -31,11 +33,14 @@ async function bundle(file: string, env: 'production' | 'development'): Promise<
     external: ['@pyreon/*', '*/package.json'],
     define: { 'process.env.NODE_ENV': JSON.stringify(env) },
   })
+
   return r.outputFiles[0]!.text
 }
 
 describe('reactive-graph binding instrumentation — production tree-shake', () => {
-  for (const file of ['template.ts', 'props.ts', 'mount.ts', 'nodes.ts', 'hydration-plan.ts']) {
+  // `binding-registry.ts`: `nodesForElement` is a package export, so its body
+  // (the DOM walk and the graph reads, #4446) must fold away on its own.
+  for (const file of ['template.ts', 'props.ts', 'mount.ts', 'nodes.ts', 'hydration-plan.ts', 'binding-registry.ts']) {
     it(`${file}: no devtools helper survives (not even as an import)`, async () => {
       expect(await bundle(file, 'production')).not.toMatch(HELPERS)
     })
@@ -44,4 +49,10 @@ describe('reactive-graph binding instrumentation — production tree-shake', () 
       expect(await bundle(file, 'development')).toMatch(HELPERS)
     })
   }
+
+  it('binding-registry.ts: `nodesForElement` keeps no graph read or DOM walk in production (#4446)', async () => {
+    const prod = await bundle('binding-registry.ts', 'production')
+    expect(prod).not.toMatch(/getReactiveGraph|activateReactiveDevtools|createTreeWalker/)
+    expect(await bundle('binding-registry.ts', 'development')).toMatch(/getReactiveGraph[\s\S]*createTreeWalker|createTreeWalker[\s\S]*getReactiveGraph/)
+  })
 })
