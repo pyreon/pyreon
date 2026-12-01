@@ -387,8 +387,11 @@ export function isForeignViteEnvironment(environment: unknown, vite: ViteEnviron
  * `node.js` chunk, the keys `wrapEnvironmentPlugin` passes to
  * `wrapHookObject`. Only these can carry a hook object another Vite copy
  * wrapped; any other property (`api`, user data) is never touched.
+ *
+ * A hand copy: `vite-wrapped-hook-keys.test.ts` compares it with the installed
+ * Vite's list, so a Vite that wraps a new key fails that test.
  */
-const WRAPPED_HOOK_KEYS: ReadonlySet<string> = new Set([
+export const WRAPPED_HOOK_KEYS: ReadonlySet<string> = new Set([
   'options',
   'buildStart',
   'buildEnd',
