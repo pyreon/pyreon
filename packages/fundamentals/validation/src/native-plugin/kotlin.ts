@@ -29,6 +29,7 @@ function kotlinFieldType(t: ZodFieldType, integer = true): string {
     // Gap 4 v3.2 — nested object reference. Emit the synthesized data class name.
     return `PyreonZodSchema_${t.schemaName}`
   }
+  if (t.kind === 'record') return `Map<String, ${kotlinRecordValueType(t)}${t.valueNullable === true ? '?' : ''}>`
   // v2.2 array — element may now be a nested object (v3.2).
   let elem: string
   if (typeof t.element === 'string') {
@@ -41,6 +42,24 @@ function kotlinFieldType(t: ZodFieldType, integer = true): string {
   return `List<${elem}>`
 }
 
+/** Twin of `swiftRecordValueType`: a `number()` value is a `Double` unless `.int()`. */
+function kotlinRecordValueType(t: Extract<ZodFieldType, { kind: 'record' }>): string {
+  if (typeof t.value !== 'string') return `PyreonZodSchema_${t.value.schemaName}`
+  if (t.value === 'number') return t.valueInteger === true ? KOTLIN_INT : 'Double'
+
+  return t.value === 'string' ? 'String' : 'Boolean'
+}
+
+/** What the web accepts for one value (twin of `swiftRead`): any Number for a Double, any whole Number for an Int. */
+function kotlinRead(e: string, t: string): string {
+  if (t === 'Double') return `(${e} as? Number)?.toDouble()`
+  if (t === KOTLIN_INT) {
+    return `((${e} as? Number)?.let { n -> if (n is Double || n is Float) n.toDouble().takeIf { it % 1.0 == 0.0 && Math.abs(it) < 9.2E18 }?.toLong() else n.toLong() })`
+  }
+
+  return `(${e} as? ${t})`
+}
+
 function kotlinFieldInitial(t: ZodFieldType, integer = true): string {
   if (typeof t === 'string') {
     return t === 'string' ? '""' : t === 'boolean' ? 'false' : integer ? '0' : '0.0'
@@ -49,6 +68,7 @@ function kotlinFieldInitial(t: ZodFieldType, integer = true): string {
     // Initialize nested object with its own default constructor
     return `PyreonZodSchema_${t.schemaName}()`
   }
+  if (t.kind === 'record') return 'emptyMap()'
 
   return 'emptyList()'
 }
@@ -193,7 +213,7 @@ function emitKotlinArrayElementConstraints(
   if (!t.elementConstraints) return
   if (Object.keys(t.elementConstraints).length === 0) return
   const ind = ' '.repeat(indent)
-  const elementVar = `${fieldName}Element`
+  const elementVar = `${localBase(fieldName)}Element`
   if (nullableTarget) {
     lines.push(`${ind}if (${targetName} != null) {`)
     lines.push(`${ind}    for (${elementVar} in ${targetName}) {`)
@@ -300,11 +320,98 @@ function kotlinEmailCheck(
   return `${guard}if (${len}!Regex(${kotlinStr(emailPattern(rule.precision))}).containsMatchIn(${v})) ${fail}`
 }
 
+/**
+ * `parse()` for a `record` field (twin of `emitSwiftRecordParse`): the input must be a map, every key a String and
+ * every value read as the value type (a nested object through its own `parse()`), with the value constraints applied
+ * per value. Insertion order is kept (`LinkedHashMap`). A missing optional field stays null.
+ */
+function emitKotlinRecordParse(
+  lines: string[],
+  name: string,
+  t: Extract<ZodFieldType, { kind: 'record' }>,
+  optional: boolean,
+): void {
+  const b = localBase(name)
+  const mapType = kotlinFieldType(t)
+  const valueType = kotlinRecordValueType(t)
+  const head = optional
+    ? `            val ${b}Val: ${mapType}? = if (input.containsKey(${kotlinStr(name)})) run {`
+    : `            val ${b}Val: ${mapType} = run {`
+  lines.push(head)
+  lines.push(
+    `                val ${b}Raw = (input[${kotlinStr(name)}] as? Map<*, *>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(mapType)})`,
+  )
+  const nullable = t.valueNullable === true
+  lines.push(`                val ${b}Acc = LinkedHashMap<String, ${valueType}${nullable ? '?' : ''}>()`)
+  lines.push(`                for ((${b}Key, ${b}Entry) in ${b}Raw) {`)
+  if (nullable) {
+    // A JSON `null` value is KEPT as null (twin of the Swift NSNull branch).
+    lines.push(`                    if (${b}Entry == null) {`)
+    lines.push(
+      `                        ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = null`,
+    )
+    lines.push(`                        continue`)
+    lines.push(`                    }`)
+  }
+  if (typeof t.value !== 'string') {
+    lines.push(
+      `                    val ${b}Item = (${b}Entry as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(valueType)})`,
+    )
+    lines.push(
+      `                    ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = ${valueType}.parse(${b}Item)`,
+    )
+  } else {
+    lines.push(
+      `                    val ${b}Item = ${kotlinRead(`${b}Entry`, valueType)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(valueType)})`,
+    )
+    emitKotlinScalarConstraints(lines, `${b}Item`, t.value, t.valueConstraints, name, 20, /* nullableTarget */ false, ' (value)')
+    lines.push(
+      `                    ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = ${b}Item`,
+    )
+  }
+  lines.push(`                }`)
+  lines.push(`                ${b}Acc`)
+  lines.push(optional ? `            } else null` : `            }`)
+}
+
+/** `parse()` for a nested object field (twin of `emitSwiftNestedObjectParse`). */
+function emitKotlinNestedObjectParse(lines: string[], name: string, schemaName: string, optional: boolean): void {
+  const nestedType = `PyreonZodSchema_${schemaName}`
+  if (optional) {
+    lines.push(
+      `            val ${localBase(name)}Val: ${nestedType}? = if (input.containsKey(${kotlinStr(name)})) {`,
+    )
+    lines.push(
+      `                val raw = (input[${kotlinStr(name)}] as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
+    )
+    lines.push(`                ${nestedType}.parse(raw)`)
+    lines.push(`            } else null`)
+  } else {
+    lines.push(
+      `            val ${localBase(name)}Raw = (input[${kotlinStr(name)}] as? Map<String, Any?>)`,
+    )
+    lines.push(
+      `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
+    )
+    lines.push(
+      `            val ${localBase(name)}Val = ${nestedType}.parse(${localBase(name)}Raw)`,
+    )
+  }
+}
+
+/**
+ * A `data class` needs at least one constructor parameter; a schema with no fields (`z.object({})`, or one whose every
+ * field was dropped) is a plain class with the same empty constructor.
+ */
+function kotlinClassKeyword(zs: ZodSchemaDefnIR): string {
+  return zs.fields.length === 0 ? 'class' : 'data class'
+}
+
 export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: sealed-class shape.
   if (zs.discriminator) return emitKotlinDiscriminatedUnion(zs)
   const lines: string[] = []
-  lines.push(`data class PyreonZodSchema_${zs.bindingName}(`)
+  lines.push(`${kotlinClassKeyword(zs)} PyreonZodSchema_${zs.bindingName}(`)
   for (const f of zs.fields) {
     const t = kotlinFieldType(f.type, f.integer === true)
     if (f.optional) {
@@ -328,38 +435,15 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
     // What the web accepts (twin of `swiftRead`): a Double field reads any Number (a JSON-shaped input map holds a
     // whole number as a Long); an integer (`.int()`) field reads any whole Number, so `3.0` and a platform `Int` are
     // accepted and a fractional, non-finite or out-of-range value is still a wrong type.
-    const read = (e: string): string => {
-      if (t === 'Double') return `(${e} as? Number)?.toDouble()`
-      if (t === KOTLIN_INT) {
-        return `((${e} as? Number)?.let { n -> if (n is Double || n is Float) n.toDouble().takeIf { it % 1.0 == 0.0 && Math.abs(it) < 9.2E18 }?.toLong() else n.toLong() })`
-      }
-
-      return `(${e} as? ${t})`
+    const read = (e: string): string => kotlinRead(e, t)
+    if (typeof f.type !== 'string' && f.type.kind === 'record') {
+      emitKotlinRecordParse(lines, f.name, f.type, f.optional === true)
+      continue
     }
     // Gap 4 v3.2 — nested object field: route via the nested schema's
     // own parse() method.
     if (typeof f.type !== 'string' && f.type.kind === 'object') {
-      const nestedType = `PyreonZodSchema_${f.type.schemaName}`
-      if (f.optional) {
-        lines.push(
-          `            val ${localBase(f.name)}Val: ${nestedType}? = if (input.containsKey(${kotlinStr(f.name)})) {`,
-        )
-        lines.push(
-          `                val raw = (input[${kotlinStr(f.name)}] as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(nestedType)})`,
-        )
-        lines.push(`                ${nestedType}.parse(raw)`)
-        lines.push(`            } else null`)
-      } else {
-        lines.push(
-          `            val ${localBase(f.name)}Raw = (input[${kotlinStr(f.name)}] as? Map<String, Any?>)`,
-        )
-        lines.push(
-          `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(nestedType)})`,
-        )
-        lines.push(
-          `            val ${localBase(f.name)}Val = ${nestedType}.parse(${localBase(f.name)}Raw)`,
-        )
-      }
+      emitKotlinNestedObjectParse(lines, f.name, f.type.schemaName, f.optional === true)
       continue
     }
     // Gap 4 v3.2 — array of objects field: route via per-element parse().

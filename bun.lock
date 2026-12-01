@@ -2565,12 +2565,19 @@
       },
       "devDependencies": {
         "@pyreon/http": "workspace:^",
+        "@pyreon/native-runtime-swift": "workspace:^",
         "@pyreon/query": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/validate": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "vitest": "^5.1.0",
       },
+      "peerDependencies": {
+        "@pyreon/native-runtime-swift": "workspace:^",
+      },
+      "optionalPeers": [
+        "@pyreon/native-runtime-swift",
+      ],
     },
     "packages/native/router-kotlin": {
       "name": "@pyreon/native-router-kotlin",

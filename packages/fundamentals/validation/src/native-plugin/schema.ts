@@ -16,7 +16,7 @@ import type {
   TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
 import { swiftStr, kotlinStr } from '@pyreon/native-compiler/plugin-api'
-import type { ZodSchemaDefnIR } from './ir'
+import type { ZodFieldType, ZodSchemaDefnIR } from './ir'
 import { emitKotlinSchemaTree } from './kotlin'
 import { emitSwiftSchemaTree } from './swift'
 
@@ -141,15 +141,22 @@ export function createSchemaStructRefinement(owner: string): StructRefinement {
       if (t.kind === 'union') return { ...t, branches: t.branches.map(floatElement) }
       return t
     }
+    const floatValue = (t: TypeIR): TypeIR => {
+      if (t.kind === 'map') return { ...t, value: floatNumber(t.value) }
+      if (t.kind === 'union') return { ...t, branches: t.branches.map(floatValue) }
+      return t
+    }
     const structOf = (t: TypeIR): StructIR | undefined => {
       if (t.kind === 'typeRef') return structByName.get(t.name)
       if (t.kind === 'array') return structOf(t.element)
+      if (t.kind === 'map') return structOf(t.value)
       if (t.kind === 'union') {
         for (const b of t.branches) {
           const found = structOf(b)
           if (found) return found
         }
       }
+
       return undefined
     }
     const refine = (struct: StructIR, schema: ZodSchemaDefnIR): void => {
@@ -170,12 +177,26 @@ export function createSchemaStructRefinement(owner: string): StructRefinement {
             const nestedSchema = schemaByName.get(t.element.schemaName)
             if (nested && nestedSchema) refine(nested, nestedSchema)
           }
+        } else if (typeof t === 'object' && t.kind === 'record') {
+          refineRecord(field, t)
         } else if (typeof t === 'object' && t.kind === 'object') {
           const nested = structOf(field.type)
           const nestedSchema = schemaByName.get(t.schemaName)
           if (nested && nestedSchema) refine(nested, nestedSchema)
         }
       }
+    }
+
+    // A map's number values are Double unless `.int()`; an object value refines its own struct.
+    function refineRecord(field: StructIR['fields'][number], t: Extract<ZodFieldType, { kind: 'record' }>): void {
+      if (t.value === 'number') {
+        if (t.valueInteger !== true) field.type = floatValue(field.type)
+        return
+      }
+      if (typeof t.value !== 'object') return
+      const nested = structOf(field.type)
+      const nestedSchema = schemaByName.get(t.value.schemaName)
+      if (nested && nestedSchema) refine(nested, nestedSchema)
     }
 
     for (const decode of decodes) {
