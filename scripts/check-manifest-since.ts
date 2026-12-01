@@ -244,14 +244,21 @@ function extractTree(gitDir: string, treeish: string, paths: string[], dest: str
 }
 
 /** API names of a package's manifest at a release tag; an empty set when the package was not in that release. */
-async function releasedApiNames(
-  gitDir: string,
-  moduleRoot: string,
-  tag: string,
-  relDir: string,
-  name: string,
-  load: (root: string) => Promise<LoadedManifest[]>,
-): Promise<Set<string>> {
+async function releasedApiNames({
+  gitDir,
+  moduleRoot,
+  tag,
+  relDir,
+  name,
+  load,
+}: {
+  gitDir: string
+  moduleRoot: string
+  tag: string
+  relDir: string
+  name: string
+  load: (root: string) => Promise<LoadedManifest[]>
+}): Promise<Set<string>> {
   if (git(gitDir, ['cat-file', '-e', `${tag}:${relDir}/src/manifest.ts`]).status !== 0) return new Set()
   const scratch = scratchDir(moduleRoot, 'released-')
   try {
@@ -301,7 +308,7 @@ export async function readRepoSinceInput(root: string, options: ReadOptions = {}
           tag = tags.status === 0 ? pickReleaseTag(tags.stdout.toString().split('\n').filter(Boolean), version) : null
           if (tag === null) notes.push(`no release tag (v<X.Y.Z>) in this checkout: skipped the "'next' on an API that already shipped" check.`)
         }
-        if (tag) releasedNames = await releasedApiNames(gitDir, moduleRoot, tag, dir, manifest.name, load)
+        if (tag) releasedNames = await releasedApiNames({ gitDir, moduleRoot, tag, relDir: dir, name: manifest.name, load })
       }
     }
     packages.push({

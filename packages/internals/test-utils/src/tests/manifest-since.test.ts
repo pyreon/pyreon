@@ -413,6 +413,7 @@ describe('the real repo', () => {
 
   it('the bootstrap (publish.ts --only) records the first version', () => {
     const publish = readFileSync(join(REPO, 'scripts/publish.ts'), 'utf8')
-    expect(publish).toMatch(/if \(only && !dryRun\) \{[\s\S]*recordBootstrap\(/)
+    expect(publish).toMatch(/if \(only && !dryRun\) await recordFirstPublish\(/)
+    expect(publish).toMatch(/async function recordFirstPublish[\s\S]*?recordBootstrap\(/)
   })
 })
