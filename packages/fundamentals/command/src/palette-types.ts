@@ -132,7 +132,7 @@ export interface Palette {
    * The palette's words, resolved when read: each read of a text field returns the current text (a `Text` accessor in
    * `messages` is called then), so read them in an accessor or a computed to follow a locale switch.
    */
-  readonly messages: PaletteMessages
+  readonly messages: Readonly<PaletteMessages>
   placeholder(): string
   label(): string
   /** Attributes of the `<input role="combobox">`: the ARIA wiring, the value and the keyboard. */

@@ -74,7 +74,7 @@ function messagesOf(options: PaletteOptions): PaletteMessages {
 export interface PaletteCore {
   readonly options: PaletteOptions
   readonly commands: Commands
-  readonly messages: PaletteMessages
+  readonly messages: Readonly<PaletteMessages>
   readonly open: Signal<boolean>
   readonly query: Signal<string>
   readonly frames: Signal<readonly PageFrame[]>
