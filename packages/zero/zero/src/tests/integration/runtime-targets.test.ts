@@ -19,6 +19,7 @@ import { rm } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   DENO_ADAPTER_OUTPUT,
@@ -52,6 +53,7 @@ const VERCEL = join(FIXTURE, ...VERCEL_ADAPTER_OUTPUT.outputDir.split('/'))
 
 async function buildFixture(zeroConfig: ZeroConfig, root = FIXTURE): Promise<void> {
   await build({
+    cacheDir: testCacheDir(),
     root,
     configFile: false,
     logLevel: 'error',

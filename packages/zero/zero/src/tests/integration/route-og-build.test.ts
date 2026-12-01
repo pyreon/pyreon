@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path'
 import sharp from 'sharp'
 import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { zeroPlugin } from '../../vite-plugin'
 
@@ -46,6 +47,7 @@ async function topLeftPixel(buf: Buffer): Promise<number[]> {
 beforeAll(async () => {
   await rm(DIST, { recursive: true, force: true })
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',

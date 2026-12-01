@@ -72,6 +72,9 @@ export default defineNodeConfig({
   // branches keep an exemption. Raise as tests land, never lower to absorb
   // a regression (BELOW_FLOOR_EXEMPTIONS in scripts/check-coverage.ts
   // mirrors these and the drift check requires they match exactly).
+  // One Vite cache dir per dev server / build in the tests, all under a
+  // per-run directory this removes at the end (src/tests/vite-test-cache.ts).
+  overrides: { test: { globalSetup: ['./src/tests/vite-test-cache.setup.ts'] } },
   coverageThresholds: {
     statements: 96,
     branches: 92,
