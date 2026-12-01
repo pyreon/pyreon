@@ -10,7 +10,6 @@ import {
   _replayReads,
   _currentScope,
   _effectOwned,
-  _noopDispose,
 } from '@pyreon/reactivity/internal'
 
 type MountFn = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
@@ -180,9 +179,6 @@ const _structuralDead = /* @__PURE__ */ new WeakMap<Node, boolean>()
  */
 const NEVER_RAN: unique symbol = Symbol()
 
-/** Is this array element a compiled-template item (`_tpl` NativeItem)? */
-const isNativeEntry = (v: unknown): boolean => (v as { __isNative?: boolean } | null)?.__isNative === true
-
 /**
  * Mount a reactive node whose content changes over time.
  *
@@ -206,12 +202,10 @@ export function mountReactive(
   // resolve ancestor providers, with no stack snapshot to dedup or leak.
   const ownerAtSetup = getContextOwner()
 
-  // The shared `_noopDispose` exactly while `hasCleanup` is false: the two are
-  // assigned together everywhere below. Only ever called, never compared.
-  let currentCleanup: Cleanup = _noopDispose
-  // hasCleanup gates `runtime.cleanup` so we don't count the placeholder
-  // noop on the first effect run as a "cleanup invocation".
-  let hasCleanup = false
+  // The mounted content's cleanup; `null` while nothing is mounted (no
+  // placeholder no-op to allocate). Also gates `runtime.cleanup`, so a run with
+  // nothing mounted does not count a "cleanup invocation".
+  let currentCleanup: Cleanup | null = null
   let generation = 0
 
   // The value mounted by the previous run, for the identity check below.
@@ -290,18 +284,19 @@ export function mountReactive(
     // Run cleanup outside tracking context — cleanup may write to signals
     // (e.g. onUnmount hooks), and those writes must not accidentally register
     // as dependencies of this effect, which would cause infinite recursion.
-    // Nothing mounted (the first run, or a run after a null value): the cleanup
-    // is the shared no-op, so there is nothing to call.
-    if (hasCleanup) {
+    // Passed directly, not through a thunk: no closure per run.
+    if (currentCleanup !== null) {
       _emitCleanup()
       runUntracked(currentCleanup)
-      currentCleanup = _noopDispose
-      hasCleanup = false
+      currentCleanup = null
     }
     // Recorded only once the teardown has actually happened, so a throw from
     // `accessor()` above leaves the previous mount and its record intact.
     lastValue = value
-    lastItems = Array.isArray(value) && value.some(isNativeEntry) ? value.slice() : null
+    lastItems =
+      Array.isArray(value) && value.some((v) => (v as { __isNative?: boolean } | null)?.__isNative === true)
+        ? value.slice()
+        : null
     // NOTE: `typeof value === 'function'` is a VALID accessor return — a nested
     // `() => VNodeChild` (the `{() => show() ? <A /> : null}` pattern), which
     // mountChild handles reactively. Do NOT warn on function returns.
@@ -325,7 +320,6 @@ export function mountReactive(
       // discard our stale cleanup rather than overwriting the newer one.
       if (myGen === generation) {
         currentCleanup = cleanup
-        hasCleanup = true
       } else {
         _emitCleanup()
         cleanup()
@@ -345,8 +339,10 @@ export function mountReactive(
 
   return () => {
     e.dispose()
-    if (hasCleanup) _emitCleanup()
-    currentCleanup()
+    if (currentCleanup !== null) {
+      _emitCleanup()
+      currentCleanup()
+    }
     // The marker goes like the content it bounds: skipped inside a bulk-detach
     // window (the whole parent is emptied right after), removed otherwise —
     // from a DocumentFragment too, unlike `detachNode`.
@@ -875,18 +871,12 @@ export function mountFor<T>(
     // whatever the row's template gives the ambient scope (`ownByScope`) to the
     // component's scope on the first render — kept with the removed row until
     // the component unmounted — and to NO scope on a later run, never disposed.
-    // The row frame (see `rowCollector`), inline: claim the collector, make it
-    // current, open an owner frame; on a throw abort the frame and stop the
-    // collector; always restore the scope; then settle. No callback closure,
-    // closure context or `{ result, scope }` object per row.
-    let native: import('@pyreon/core').NativeItem | null = null
-    let priorLast: Node | null = null
-    let mounted: Cleanup | null = null
-    const prevScope = _currentScope()
-    const collector = claimRowCollector()
-    setCurrentScope(collector)
-    const ownerFrame = _openOwnerFrame()
-    try {
+    // Typed by assertion: TS does not see the callback assign them, and would
+    // narrow each to `null` after it.
+    let native = null as import('@pyreon/core').NativeItem | null
+    let priorLast = null as Node | null
+    let mounted = null as Cleanup | null
+    const { scope: rowScope } = runRowCallback(() => {
       const r = renderItem(item)
       // Optional-chained: `renderItem` may legitimately return null/undefined —
       // `{(r) => r.visible ? <Row/> : null}` is how a row is conditionally
@@ -907,13 +897,7 @@ export function mountFor<T>(
         priorLast = before ? before.previousSibling : container.lastChild
         mounted = mountChild(r as import('@pyreon/core').VNode, container, before)
       }
-    } catch (err) {
-      abortRow(collector, ownerFrame)
-      throw err
-    } finally {
-      setCurrentScope(prevScope)
-    }
-    const rowScope = settleRow(collector, ownerFrame)
+    })
     if (native !== null) {
       const nativeCleanup = withRowScope(rowScope, native.cleanup ?? null)
       cache.set(key, { anchor: native.el, cleanup: nativeCleanup, pos, end: null, seen: 0 })
@@ -1438,22 +1422,9 @@ export function mountFor<T>(
             items: items as unknown[],
             n,
             getKey: getKey as (item: unknown) => string | number,
-            // The same row frame as `renderInto`'s, around the callback only.
             renderItem: (item: unknown) => {
-              const prevScope = _currentScope()
-              const collector = claimRowCollector()
-              setCurrentScope(collector)
-              const ownerFrame = _openOwnerFrame()
-              let result: unknown
-              try {
-                result = renderItem(item as T)
-              } catch (err) {
-                abortRow(collector, ownerFrame)
-                throw err
-              } finally {
-                setCurrentScope(prevScope)
-              }
-              adoptScope = settleRow(collector, ownerFrame)
+              const { result, scope } = runRowCallback(() => renderItem(item as T))
+              adoptScope = scope
               return result
             },
             tailMarker,
@@ -1536,55 +1507,44 @@ export function mountFor<T>(
  * runs under a collector scope that the row keeps, and stops on removal, ONLY
  * when something registered with it; a row that registers nothing (no binding,
  * no effect) costs no allocation. One collector is pooled across rows.
- *
- * The ROW FRAME, written inline by its two callers (`renderInto` and the
- * hydration adoption's `renderItem`) so a row allocates no callback closure or
- * result object: save the current scope, `claimRowCollector()`, make it
- * current, `_openOwnerFrame()`; run the callback; on a throw `abortRow()` and
- * rethrow; always restore the scope; then `settleRow()`. Template bindings the
- * row builds are owned by the row's cleanup, not the collector; the owner
- * frame owns them only if the callback throws.
  */
 let rowCollector: EffectScope | null = null
 
-/**
- * CLAIM the pooled collector for a row before its callback runs. A row can
- * build another `<For>` whose rows run their callbacks inside this one; reading
- * the shared slot there handed THIS row's collector to the inner list's first
- * row, which then stopped it on removal: whatever the outer row had registered
- * (an `effect()` in its callback, in 0.54 the inner `<For>`'s own effect) was
- * disposed with an unrelated row (#4800).
- */
-function claimRowCollector(): EffectScope {
+function runRowCallback<R>(fn: () => R): { result: R; scope: EffectScope | null } {
+  const prev = _currentScope()
+  // CLAIM the pooled collector for this row before its callback runs. A row
+  // can build another `<For>` whose rows run their callbacks inside this one;
+  // reading the shared slot there handed THIS row's collector to the inner
+  // list's first row, which then stopped it on removal: whatever the outer row
+  // had registered (an `effect()` in its callback, in 0.54 the inner `<For>`'s
+  // own effect) was disposed with an unrelated row (#4800). Only a REUSABLE
+  // collector goes back to the pool: nothing registered, and nobody holds it
+  // (`getCurrentScope()` pins it; the holder may register later, e.g.
+  // `scope.runInScope(...)` after an await, so the row keeps it).
   const collector = rowCollector ?? effectScope()
   rowCollector = null
-  return collector
-}
-
-/**
- * A row callback threw: dispose what its owner frame recorded, and stop the
- * half-filled collector, which must never be handed to the next row (it does
- * not go back to the pool).
- */
-function abortRow(collector: EffectScope, ownerFrame: number): void {
-  _abortOwnerFrame(ownerFrame)
-  collector.stop()
-}
-
-/**
- * A row callback returned: close its owner frame and return the scope the row
- * keeps, or `null`. Only a REUSABLE collector goes back to the pool: nothing
- * registered, and nobody holds it (`getCurrentScope()` pins it; the holder may
- * register later, e.g. `scope.runInScope(...)` after an await, so the row keeps
- * it).
- */
-function settleRow(collector: EffectScope, ownerFrame: number): EffectScope | null {
+  setCurrentScope(collector)
+  // Template bindings the row builds are owned by the row's cleanup, not the
+  // collector; this frame owns them only if the callback throws.
+  const ownerFrame = _openOwnerFrame()
+  let result: R
+  try {
+    result = fn()
+  } catch (err) {
+    _abortOwnerFrame(ownerFrame)
+    // A half-filled collector must never be handed to the next row: it is
+    // stopped and not returned to the pool.
+    collector.stop()
+    throw err
+  } finally {
+    setCurrentScope(prev)
+  }
   _closeOwnerFrame(ownerFrame)
   if (collector._isDroppable()) {
     rowCollector = collector
-    return null
+    return { result, scope: null }
   }
-  return collector
+  return { result, scope: collector }
 }
 
 /** Chain a row scope's stop in front of the row's own cleanup. */
