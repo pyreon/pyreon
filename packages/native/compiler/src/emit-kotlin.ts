@@ -115,7 +115,7 @@ import {
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
-  explainUntypeableField,
+  untypeableFieldReason,
   synthLiteralStructName,
   synthTypedStructName,
   namedInlineParamType,
@@ -5773,11 +5773,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           (ex) => inferType(ex, _kotlinExprInferCtx),
         )
         if (synthName !== null) {
-          const args = e.fields
-            .map((f) => `${kotlinMember(f.name)} = ${emitKotlinExpr(f.value, indent)}`)
-            .join(', ')
-
-          return `${kotlinIdent(synthName)}(${args})`
+          // Through the struct's own field types, as the Swift twin does: a nested literal then constructs the
+          // struct the FIELD names (`[__Obj4(name = "a")]`), not a declared look-alike it matches by name
+          // (`listOf(Tag(name = "a"))` for a `List<__Obj4>` field, which kotlinc rejects).
+          return `${kotlinIdent(synthName)}(${kotlinStructCtorArgs(e.fields, synthName, indent)})`
         }
         // Last resort before the (INVALID-Kotlin) tuple: match an
         // already-synthesized struct by field-NAME-set. `synthLiteralStructName`
@@ -5856,7 +5855,7 @@ function warnUntypeableObjectLiteral(
 ): void {
   const causes: string[] = []
   for (const f of fields) {
-    const why = explainUntypeableField(f.value)
+    const why = untypeableFieldReason(f.value, _synthExprStructs, _synthExprStructKeys, (ex) => inferType(ex, _kotlinExprInferCtx))
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
   }
   if (causes.length === 0) return

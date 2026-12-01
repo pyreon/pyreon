@@ -103,7 +103,7 @@ import {
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
-  explainUntypeableField,
+  untypeableFieldReason,
   synthLiteralStructName,
   synthTypedStructName,
   namedInlineParamType,
@@ -7208,7 +7208,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
 function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
   const causes: string[] = []
   for (const f of fields) {
-    const why = explainUntypeableField(f.value)
+    const why = untypeableFieldReason(f.value, _synthExprStructs, _synthExprStructKeys, (ex) => inferType(ex, _exprInferCtx))
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
   }
   if (causes.length === 0) return

@@ -38,6 +38,7 @@ export function buildComponentConstMap(decls: DeclIR[]): Map<string, string | nu
       if (aliased !== undefined) map.set(d.name, aliased)
     }
   }
+
   return map
 }
 
@@ -70,6 +71,7 @@ export function chainHasOptional(e: ExprIR): boolean {
   if (e.kind === 'member') return e.optional === true || chainHasOptional(e.object)
   if (e.kind === 'index') return chainHasOptional(e.object)
   if (e.kind === 'call') return chainHasOptional(e.callee)
+
   return false
 }
 
@@ -85,6 +87,7 @@ export function scalarLiteralType(e: ExprIR): TypeIR | null {
     return { kind: 'number', float: e.float === true || !Number.isInteger(e.value) }
   }
   if (typeof e.value === 'boolean') return { kind: 'boolean' }
+
   return null // null literal — can't type a field from it
 }
 
@@ -164,6 +167,7 @@ export function subsetStructName(
     if (found !== null) return null // ambiguous — two structs accept it
     found = s.name
   }
+
   return found
 }
 
@@ -212,6 +216,7 @@ export function buildJsonLiteralParts(expr: ExprIR): JsonLiteralPart[] | null {
       if (v === null || v === undefined) pushStatic(output, 'null')
       else if (typeof v === 'string') pushStatic(output, JSON.stringify(v))
       else pushStatic(output, JSON.stringify(v))
+
       return true
     }
     if (e.kind === 'array') {
@@ -229,6 +234,7 @@ export function buildJsonLiteralParts(expr: ExprIR): JsonLiteralPart[] | null {
           }
         }
         output.push({ array: segments })
+
         return true
       }
       pushStatic(output, '[')
@@ -237,6 +243,7 @@ export function buildJsonLiteralParts(expr: ExprIR): JsonLiteralPart[] | null {
         if (!walk(e.elements[i]!, output)) return false
       }
       pushStatic(output, ']')
+
       return true
     }
     if (e.kind === 'object') {
@@ -249,15 +256,18 @@ export function buildJsonLiteralParts(expr: ExprIR): JsonLiteralPart[] | null {
         if (!walk(e.fields[i]!.value, output)) return false
       }
       pushStatic(output, '}')
+
       return true
     }
     if (e.kind === 'paren') return walk(e.inner, output)
     // Anything else is a runtime value — leave a hole for the emitter to fill
     // with its own `encode(…)` interpolation.
     output.push({ dyn: e })
+
     return true
   }
   if (expr.kind !== 'object' && expr.kind !== 'array') return null
+
   return walk(expr) ? parts : null
 }
 
@@ -363,6 +373,7 @@ export function moduleTag(parsed: ParseResult): string {
     h ^= key.charCodeAt(i)
     h = Math.imul(h, 0x01000193) >>> 0
   }
+
   return h.toString(36)
 }
 
@@ -398,6 +409,7 @@ export function explainUntypeableField(value: ExprIR): string | null {
     if (value.elements.some((el) => kindOf(el) !== kindOf(first))) {
       return 'the array mixes element types, so it has no single element type'
     }
+
     return 'the array element type could not be resolved'
   }
   if (value.kind === 'literal' && (value.value === null || value.value === undefined)) {
@@ -406,6 +418,8 @@ export function explainUntypeableField(value: ExprIR): string | null {
   if (value.kind === 'object') {
     return 'a nested object literal whose own fields are not all typeable (check the nested fields for the same causes)'
   }
+  if (value.kind === 'paren') return explainUntypeableField(value.inner)
+
   return null
 }
 
@@ -432,6 +446,7 @@ export function synthLiteralStructName(
   const name = synthStructName(structs.length)
   structs.push({ name, fields: typed })
   keys.set(shapeKey, name)
+
   return name
 }
 
@@ -498,6 +513,7 @@ export function synthTypedStructName(
       const element = lift(t.element)
       return element === null ? null : { kind: 'array', element }
     }
+
     return t
   }
   const typed: { name: string; type: TypeIR }[] = []
@@ -516,6 +532,7 @@ export function synthTypedStructName(
   const name = synthStructName(structs.length)
   structs.push({ name, fields: typed })
   keys.set(shapeKey, name)
+
   return name
 }
 
@@ -554,12 +571,77 @@ function synthFieldType(
   }
   // Array literal → array of the (homogeneous) element type — nested objects
   // (`[{ sub: {…} }]`) synthesize an element struct; scalar-literal elements
-  // give a scalar element.
+  // give a scalar element. A TYPED empty array (`[] as string[]`) says its
+  // element type itself.
   if (value.kind === 'array') {
+    if (value.elements.length === 0 && value.elementType !== undefined && value.elementType.kind !== 'unknown') {
+      return { kind: 'array', element: value.elementType }
+    }
     const el = synthArrayElementType(value.elements, structs, keys, inferField)
     return el === null ? null : { kind: 'array', element: el }
   }
+  if (value.kind === 'paren') return synthFieldType(value.inner, structs, keys, inferField)
+  // A CONDITIONAL field (`flag ? ['a'] : ['b']`, `on ? { a: 1 } : { a: 2 }`) has
+  // the type its branches share (#4956). An untyped empty array branch
+  // (`flag ? ['a'] : []`) takes the other branch's array type, as TypeScript
+  // does. Branches of different types have no one field type: null, and the
+  // bail site names it.
+  if (value.kind === 'ternary') return conditionalFieldType(value.then, value.otherwise, structs, keys, inferField)
+
   return null
+}
+
+function isUntypedEmptyArray(e: ExprIR): boolean {
+  const x = e.kind === 'paren' ? e.inner : e
+
+  return x.kind === 'array' && x.elements.length === 0 && (x.elementType === undefined || x.elementType.kind === 'unknown')
+}
+
+function conditionalFieldType(
+  a: ExprIR,
+  b: ExprIR,
+  structs: StructIR[],
+  keys: Map<string, string>,
+  inferField?: (e: ExprIR) => TypeIR,
+): TypeIR | null {
+  if (isUntypedEmptyArray(a) && isUntypedEmptyArray(b)) return null
+  const ta = isUntypedEmptyArray(a) ? null : synthFieldType(a, structs, keys, inferField)
+  const tb = isUntypedEmptyArray(b) ? null : synthFieldType(b, structs, keys, inferField)
+  if (isUntypedEmptyArray(a)) return tb?.kind === 'array' ? tb : null
+  if (isUntypedEmptyArray(b)) return ta?.kind === 'array' ? ta : null
+  if (ta === null || tb === null) return null
+  // A whole and a fractional number are one `number` field, and it is fractional.
+  if (ta.kind === 'number' && tb.kind === 'number') return ta.float === true ? ta : tb
+
+  return typeShapeKey(ta) === typeShapeKey(tb) ? ta : null
+}
+
+/**
+ * Why `value` cannot be a synthesized struct's field, or null when it can. Typeability is decided by the synthesis
+ * ITSELF, on a scratch copy of the registry, so a literal shape the synthesis rejects is never reported as fine; the
+ * reason comes from `explainUntypeableField` (#4956: a conditional array field was rejected, no rule explained it,
+ * and the tuple fallback was silent).
+ */
+export function untypeableFieldReason(
+  value: ExprIR,
+  structs: readonly StructIR[],
+  keys: ReadonlyMap<string, string>,
+  inferField?: (e: ExprIR) => TypeIR,
+): string | null {
+  const typeable = (e: ExprIR): boolean => synthFieldType(e, [...structs], new Map(keys), inferField) !== null
+  if (typeable(value)) return null
+  const x = value.kind === 'paren' ? value.inner : value
+  if (x.kind === 'ternary') {
+    for (const branch of [x.then, x.otherwise]) {
+      if (isUntypedEmptyArray(branch) || typeable(branch)) continue
+      const why = untypeableFieldReason(branch, structs, keys, inferField)
+      if (why !== null) return `a branch of the conditional is untypeable: ${why}`
+    }
+
+    return 'the two branches of the conditional do not share one type the synthesis can name (both must be scalars, arrays of one element type, or objects of one shape; an empty `[]` branch takes the other branch\'s array type, so both cannot be empty)'
+  }
+
+  return explainUntypeableField(value)
 }
 
 function synthArrayElementType(
@@ -588,6 +670,7 @@ function synthArrayElementType(
   ) {
     return firstScalar
   }
+
   return null
 }
 
@@ -625,6 +708,7 @@ export function typeShapeKey(
       if (fields !== undefined && !(seen?.has(t.name) ?? false)) {
         return `obj{${structShapeKey(fields, resolve, new Set([...(seen ?? []), t.name]))}}`
       }
+
       return `ref:${t.name}`
     }
     case 'array':
@@ -672,6 +756,7 @@ export function exprHasOptionalLink(expr: ExprIR): boolean {
   }
   if (expr.kind === 'call') return exprHasOptionalLink(expr.callee)
   if (expr.kind === 'paren') return exprHasOptionalLink(expr.inner)
+
   return false
 }
 
@@ -684,6 +769,7 @@ export function isReReadableExpr(expr: ExprIR): boolean {
   // member/field access on a re-readable base (`obj.field`, `store.tasks`)
   if (expr.kind === 'member') return isReReadableExpr(expr.object)
   if (expr.kind === 'paren') return isReReadableExpr(expr.inner)
+
   return false
 }
 
@@ -778,6 +864,7 @@ function childrenReferenceIdent(children: ChildIR[], name: string): boolean {
   for (const c of children) {
     if (c.kind !== 'text' && exprReferencesIdent(c.expr, name)) return true
   }
+
   return false
 }
 
@@ -842,8 +929,10 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
           if (nk === null || nv === null) return null
           entries.push([nk, nv])
         }
+
         return { ...expr, entries }
       }
+
       return expr
     }
     case 'literal':
@@ -859,12 +948,14 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
         if (sub === null) return null
         args.push(sub)
       }
+
       return { ...expr, callee, args }
     }
     case 'member': {
       const hit = subst.narrowing === true && expr.optional === true && subst.matches(expr.object)
       const object = substituteMatching(expr.object, subst)
       if (object === null) return null
+
       return hit ? { ...expr, object, optional: false } : { ...expr, object }
     }
     case 'index': {
@@ -872,6 +963,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
       if (object === null) return null
       const index = substituteMatching(expr.index, subst)
       if (index === null) return null
+
       return { ...expr, object, index }
     }
     case 'binary':
@@ -881,6 +973,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
       if (left === null) return null
       const right = substituteMatching(expr.right, subst)
       if (right === null) return null
+
       return { ...expr, left, right }
     }
     case 'unary':
@@ -896,6 +989,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
       if (then === null) return null
       const otherwise = substituteMatching(expr.otherwise, subst)
       if (otherwise === null) return null
+
       return { ...expr, cond, then, otherwise }
     }
     case 'arrow': {
@@ -905,6 +999,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
       if (subst.narrowing === true && expr.stmts !== undefined && expr.stmts.length > 0) return null
       const body = substituteMatching(expr.body, subst)
       if (body === null) return null
+
       return { ...expr, body }
     }
     case 'array': {
@@ -914,6 +1009,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
         if (sub === null) return null
         elements.push(sub)
       }
+
       return { ...expr, elements }
     }
     case 'template': {
@@ -925,6 +1021,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
         if (sub === null) return null
         exprs.push(sub)
       }
+
       return { ...expr, exprs }
     }
     case 'object': {
@@ -943,6 +1040,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
           spreads.push(sub)
         }
       }
+
       return spreads !== undefined
         ? { ...expr, fields, spreads }
         : { ...expr, fields }
@@ -972,6 +1070,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
         if (next === null) return null
         args.push(next)
       }
+
       return { ...expr, args }
     }
     case 'spread': {
@@ -996,6 +1095,7 @@ export function substituteMatching(expr: ExprIR, subst: Substitution): ExprIR | 
       }
       const children = substituteInChildren(expr.children, subst)
       if (children === null) return null
+
       return { ...expr, attrs, children }
     }
     case 'jsx-fragment': {
@@ -1027,6 +1127,7 @@ export interface LowerParamsResult {
   usesParams: boolean
   residualCtx: boolean
 }
+
 export function lowerRouteParams(expr: ExprIR, ctxName: string): LowerParamsResult {
   const flags = { usesParams: false, residualCtx: false }
   const out = walkLowerParams(expr, ctxName, flags)
@@ -1071,6 +1172,7 @@ function walkLowerParams(
           entries: expr.entries.map(([k, v]): [ExprIR, ExprIR] => [rec(k), rec(v)]),
         }
       }
+
       return expr
     case 'literal':
       return expr
@@ -1084,6 +1186,7 @@ function walkLowerParams(
         flags.usesParams = true
         return paramRead({ kind: 'literal', value: expr.property })
       }
+
       return { ...expr, object: rec(expr.object) }
     }
     case 'index': {
@@ -1092,6 +1195,7 @@ function walkLowerParams(
         flags.usesParams = true
         return paramRead(rec(expr.index))
       }
+
       return { ...expr, object: rec(expr.object), index: rec(expr.index) }
     }
     case 'call':
@@ -1146,6 +1250,7 @@ function substituteInChildren(children: ChildIR[], subst: Substitution): ChildIR
     if (next === null) return null
     out.push({ ...c, expr: next })
   }
+
   return out
 }
 
@@ -1179,9 +1284,11 @@ export function classifyDynamicStylingAttr(
       ) {
         return { kind: 'ternary', cond: v.cond, a: v.then.value, b: v.otherwise.value }
       }
+
       return { kind: 'dynamic' }
     }
   }
+
   return { kind: 'none' }
 }
 
@@ -1250,6 +1357,7 @@ export function literalShapeKey(fields: readonly { name: string; value: ExprIR }
     else if (typeof v.value === 'boolean') parts.push(`${f.name}:boolean`)
     else return null
   }
+
   return parts.sort().join(',')
 }
 
