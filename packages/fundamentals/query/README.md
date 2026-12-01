@@ -19,8 +19,6 @@ bun add @pyreon/query @pyreon/core @pyreon/reactivity
 // @check
 import { QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
 
-const queryClient = new QueryClient()
-
 function UserProfile(props: { id: string }) {
   const query = useQuery(() => ({
     queryKey: ['user', props.id],
@@ -34,11 +32,19 @@ function UserProfile(props: { id: string }) {
   }
 }
 
-const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <UserProfile id="1" />
-  </QueryClientProvider>
-)
+const App = () => {
+  // In the root component, not at module scope: on a server (SSR, ISR, SSG) a
+  // module-level client is one cache for every request, so one visitor's data
+  // would render for the next. Components run once: one client per request on
+  // the server, one per app in the browser. Dev mode warns if one client
+  // reaches two server requests.
+  const queryClient = new QueryClient()
+  return (
+    <QueryClientProvider client={queryClient}>
+      <UserProfile id="1" />
+    </QueryClientProvider>
+  )
+}
 ```
 
 ## Performance vs `@tanstack/react-query`
@@ -298,7 +304,8 @@ Access the nearest `QueryClient`. Throws if no provider is mounted above the cal
 ```ts
 import { QueryClient, dehydrate, hydrate } from '@pyreon/query'
 
-// Server:
+// Server — a NEW client per request, never a module-level one (that would be
+// one cache, and one dehydrated payload, shared by every visitor):
 const queryClient = new QueryClient()
 await queryClient.prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
 const dehydratedState = dehydrate(queryClient)

@@ -25,16 +25,6 @@ const can = createPermissions({
   admin: false,
 })
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      // HN content updates slowly; 30s stale is plenty.
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
-
 /**
  * Globally registered keyboard shortcuts via `@pyreon/hotkeys`. Runs once
  * at app mount inside the layout component. Pressing `?` shows the
@@ -144,6 +134,18 @@ function SkipToContent() {
 }
 
 export function layout() {
+  // Per render, not module-level: on a server one module-level client is one
+  // cache for every request (and every prerendered page). This layout has no
+  // loader, so it still runs only once per app in the browser.
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        // HN content updates slowly; 30s stale is plenty.
+        staleTime: 30_000,
+        refetchOnWindowFocus: false,
+      },
+    },
+  })
   // useToggle returns `{ value, toggle, setTrue, setFalse }`.
   const sidebar = useToggle(false)
 

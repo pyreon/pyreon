@@ -5,11 +5,16 @@ import { ThemeToggle } from '@pyreon/zero/theme'
 
 import { useAppStore } from '../stores/app'
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30000 } },
-})
-
 export function layout() {
+  // Created HERE, not at module scope. A module is evaluated once per server
+  // process, so a module-level client would be one cache shared by every
+  // request: data one visitor's query fetched would be rendered for the next.
+  // This layout (it has no loader) runs once per server request and once per
+  // app in the browser: navigation re-renders the routes inside it, not it.
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { staleTime: 30000 } },
+  })
+
   const app = useAppStore()
   const sidebarOpen = app.store.sidebarOpen
   const toggleSidebar = app.store.toggleSidebar

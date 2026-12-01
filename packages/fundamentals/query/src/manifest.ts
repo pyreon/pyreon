@@ -35,14 +35,16 @@ export default defineManifest({
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Create a QueryClient and mount the provider at the app root.
-const client = new QueryClient()
-
-const App = () => (
-  <QueryClientProvider client={client}>
-    <Content />
-  </QueryClientProvider>
-)
+// 1. Create a QueryClient in the root component and provide it. Never at
+//    module scope in a server-rendered app: that is one cache for every request.
+const App = () => {
+  const client = new QueryClient()
+  return (
+    <QueryClientProvider client={client}>
+      <Content />
+    </QueryClientProvider>
+  )
+}
 
 // 2. useQuery — \`options\` is a function so it can read Pyreon signals.
 //    When the signal changes (e.g. a reactive queryKey), the observer
@@ -136,13 +138,18 @@ const feed = useInfiniteQuery(() => ({
       signature: '(props: { client: QueryClient; children: VNodeChild }) => VNode',
       summary:
         'Mounts a `QueryClient` at the root of the component tree via context so every descendant hook (`useQuery`, `useMutation`, `useSubscription`, `useSSE`, etc.) can reach it via `useQueryClient()`. Must wrap the app — omitting it causes a runtime throw on the first hook call. One provider per app; nested providers are not supported (the deepest one wins, silently shadowing the outer).',
-      example: `const client = new QueryClient()
-<QueryClientProvider client={client}>
-  <App />
-</QueryClientProvider>`,
+      example: `// In the root component (a layout): one client per server request, one per app in the browser.
+export function layout() {
+  const client = new QueryClient()
+  return (
+    <QueryClientProvider client={client}>
+      <RouterView />
+    </QueryClientProvider>
+  )
+}`,
       mistakes: [
         'Forgetting to wrap the app — every query/mutation hook throws "No QueryClient set" at runtime',
-        'Creating the `QueryClient` inside a component body — it re-creates on every render. Hoist to module scope or use `useMemo`-equivalent (`const client = useMemo(() => new QueryClient())`)',
+        'Creating the `QueryClient` at module scope in an app the server renders (SSR, streaming, ISR, SSG). A module is evaluated once per server process, so that is ONE cache for every request: `useQuery` fetches during the server render and the next request renders the result, whoever sent it (a cross-user leak), and the cache grows for the life of the process. Create it in the root component body — components run once, so that is one client per request on the server and one per app in the browser. Dev mode warns when one client reaches two server requests. A module-level client is fine only in a browser-only app (`mount`)',
         'Nesting providers expecting scoped caches — only one provider is supported; the deepest one wins silently',
       ],
       seeAlso: ['useQueryClient', 'QueryClient'],

@@ -2029,9 +2029,13 @@
       "devDependencies": {
         "@apollo/client": "4.3.8",
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/head": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
+        "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:*",
+        "@pyreon/server": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@tanstack/react-query": "5.107.1",

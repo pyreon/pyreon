@@ -31,10 +31,6 @@ async function createUser(input: { name: string; email: string }): Promise<User>
   return user
 }
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 5000 } },
-})
-
 function QueryContent() {
   const client = useQueryClient()
   let nameInput = state('')
@@ -132,6 +128,11 @@ function QueryContent() {
 }
 
 export function QueryDemo() {
+  // Per mount, not module-level: this app renders on the server, where a
+  // module-level client is one cache shared by every request (see FeatureDemo).
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { staleTime: 5000 } },
+  })
   return (
     <div>
       <h2>Query</h2>

@@ -104,6 +104,40 @@ mount(<App />, document.getElementById('app')!)
 2. Calls `client.mount()` on mount -- this activates window focus refetching and online/offline handling.
 3. Calls `client.unmount()` on unmount -- this unsubscribes `focusManager` and `onlineManager`.
 
+### One client per request on the server
+
+The example above is a browser-only app (`mount`), where one process serves one user and a module-level client is correct. **In an app the server renders (SSR, streaming, ISR, SSG, `zero dev`), never create the client at module scope.** A module is evaluated once per server process, so a module-level client is one cache for every request. `useQuery` runs during a server render: it subscribes in setup and TanStack fetches on subscribe, so the `queryFn` runs on the server and its result lands in that shared cache. The next request renders it, whoever sent it — with a `['me']` query that is one user's data in another user's HTML. The cache also grows for the life of the process: server queries default to `gcTime: Infinity`, and a server render never unmounts their observers.
+
+Create the client inside the component that provides it. Components run once, so that is one client per request on the server and one per app in the browser (a root layout without a loader is not re-rendered on navigation):
+
+```tsx
+// src/routes/_layout.tsx
+import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { RouterView } from '@pyreon/router'
+
+export function layout() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
+  return (
+    <QueryClientProvider client={queryClient}>
+      <RouterView />
+    </QueryClientProvider>
+  )
+}
+```
+
+If the client must outlive the component in the browser (it is created in a route that can unmount, or it carries `setMutationDefaults` that restored mutations need), keep one per app in the browser and still make one per render on the server:
+
+```ts
+let browserClient: QueryClient | undefined
+export function getQueryClient(): QueryClient {
+  if (typeof window === 'undefined') return new QueryClient() // server: one per render
+  browserClient ??= new QueryClient()
+  return browserClient
+}
+```
+
+In development `@pyreon/query` warns (`[Pyreon] One QueryClient was used by two different server requests…`) when the same client is read by two server requests. The warning is compiled out of production builds.
+
 ### QueryClient Configuration
 
 ```ts
@@ -1299,42 +1333,47 @@ Prefetch queries on the server, serialize them, and hydrate on the client:
 import { QueryClient, dehydrate } from '@pyreon/query'
 import { stringifyLoaderDataForScript } from '@pyreon/router'
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 60 * 1000, // Data is fresh for 1 minute
+// Called once PER REQUEST. Never hoist the client to module scope: on a server
+// that is one cache for every request, and the dehydrated state you embed
+// below would carry every earlier visitor's queries to this one.
+export async function renderQueryState(): Promise<string> {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 60 * 1000, // Data is fresh for 1 minute
+      },
     },
-  },
-})
+  })
 
-// Prefetch all the data your page needs
-await Promise.all([
-  queryClient.prefetchQuery({
-    queryKey: ['user', 1],
-    queryFn: fetchUser,
-  }),
-  queryClient.prefetchQuery({
-    queryKey: ['posts'],
-    queryFn: fetchPosts,
-  }),
-])
+  // Prefetch all the data your page needs
+  await Promise.all([
+    queryClient.prefetchQuery({
+      queryKey: ['user', 1],
+      queryFn: fetchUser,
+    }),
+    queryClient.prefetchQuery({
+      queryKey: ['posts'],
+      queryFn: fetchPosts,
+    }),
+  ])
 
-const dehydratedState = dehydrate(queryClient)
+  const dehydratedState = dehydrate(queryClient)
 
-// Embed in HTML. Never interpolate a bare JSON.stringify into a <script>: cached
-// data is user data, so a string containing </script> or <!--<script> breaks out
-// of the element (XSS), and a "__proto__" key becomes the prototype when the
-// literal is evaluated. stringifyLoaderDataForScript (from @pyreon/router)
-// neutralises both.
-const html = `
-  <script>
-    window.__PYREON_QUERY_STATE__ = ${stringifyLoaderDataForScript(dehydratedState)}
-  </script>
-`
+  // Embed in HTML. Never interpolate a bare JSON.stringify into a <script>: cached
+  // data is user data, so a string containing </script> or <!--<script> breaks out
+  // of the element (XSS), and a "__proto__" key becomes the prototype when the
+  // literal is evaluated. stringifyLoaderDataForScript (from @pyreon/router)
+  // neutralises both.
+  return `
+    <script>
+      window.__PYREON_QUERY_STATE__ = ${stringifyLoaderDataForScript(dehydratedState)}
+    </script>
+  `
+}
 ```
 
 ```ts
-// --- client.ts ---
+// --- client.ts (browser only: one client per app is right here) ---
 import { QueryClient, hydrate } from '@pyreon/query'
 
 const queryClient = new QueryClient()
