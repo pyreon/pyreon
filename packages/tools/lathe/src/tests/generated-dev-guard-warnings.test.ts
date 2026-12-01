@@ -10,8 +10,9 @@
  * purpose, as `@pyreon/http`'s do, so they carry the same documented
  * suppression `@pyreon/http` uses instead of a gate.
  *
- * Linted with the REAL rule over every generated file, for each client, so a
- * new emitted warning is covered without naming it here.
+ * Linted with the REAL rule over every generated TypeScript file of EVERY
+ * built-in plugin, for each client, so a new emitted warning is covered
+ * without naming it here.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,7 +21,7 @@ import { h } from '@pyreon/core'
 import type { HttpMiddleware } from '@pyreon/http'
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { mount } from '@pyreon/runtime-dom'
-import { resolveConfig } from '../core/config'
+import { ALL_PLUGINS, resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
 import type { ClientName } from '../core/config'
 import { cleanEmitted, emitToDisk } from './helpers/emit-to-disk'
@@ -55,13 +56,34 @@ const SPEC = JSON.stringify({
 
 const STREAMS = readFileSync(join(__dirname, 'fixtures', 'streams.json'), 'utf8')
 
+/** What the runtime test below emits to disk and loads. */
 const PLUGINS = ['schemas', 'client', 'queries'] as const
 
+/**
+ * Every built-in plugin. With the `pyreon` client (the only one
+ * `target: 'multiplatform'` accepts) the per-tag `*.native.tsx` modules are
+ * emitted too; that target is additive, so the web output is the same.
+ * `swift` / `kotlin` also write `.swift` / `.kt`, which no JS rule reads.
+ */
 function generated(spec: string, client: ClientName): { path: string; contents: string }[] {
-  return generate(spec, resolveConfig({ input: 'x', client, plugins: [...PLUGINS] })).files.filter((f) =>
-    /\.tsx?$/.test(f.path),
+  const target = client === 'pyreon' ? 'multiplatform' : 'web'
+  return generate(spec, resolveConfig({ input: 'x', client, target, plugins: [...ALL_PLUGINS] })).files.filter(
+    (f) => /\.tsx?$/.test(f.path),
   )
 }
+
+/** One file each TypeScript-emitting plugin writes, so the lint is not vacuous for any of them. */
+const PLUGIN_OUTPUT = [
+  'types.ts',
+  'schemas.ts',
+  'client.ts',
+  'queries/things.ts',
+  'mocks.ts',
+  'faker.ts',
+  'components.tsx',
+  'atlas.scenarios.ts',
+  'mcp.ts',
+]
 
 function findings(files: { path: string; contents: string }[]): string[] {
   return files.flatMap((f) =>
@@ -75,7 +97,10 @@ describe('generated code passes pyreon/dev-guard-warnings', () => {
   for (const client of ['pyreon', 'fetch', 'axios', 'ky'] as const) {
     it(`client: ${client}`, () => {
       const files = [...generated(SPEC, client), ...generated(STREAMS, client)]
-      // Not vacuous: the output does warn somewhere.
+      // Not vacuous: every plugin's output is in the set, and it warns somewhere.
+      const paths = new Set(files.map((f) => f.path))
+      const expected = client === 'pyreon' ? [...PLUGIN_OUTPUT, 'things.native.tsx'] : PLUGIN_OUTPUT
+      expect(expected.filter((p) => !paths.has(p))).toEqual([])
       expect(files.some((f) => f.contents.includes('console.warn('))).toBe(true)
       expect(findings(files)).toEqual([])
     })
