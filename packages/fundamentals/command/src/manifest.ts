@@ -91,7 +91,7 @@ export const None = () => <CommandEmpty>Nothing matches.</CommandEmpty>`, { kind
 export const Busy = () => <CommandLoading />`, { kind: 'component' }),
     entry('CommandError', '(props: { class?, children? }) => VNode', 'Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile.', `import { CommandError } from '@pyreon/command/components'
 
-export const Failed = () => <CommandError />`, { kind: 'component', since: '0.55.1' }),
+export const Failed = () => <CommandError />`, { kind: 'component', since: '0.56.0' }),
     entry('usePalette', '() => Palette', 'The palette of the nearest `<CommandPalette>`, for parts of your own.', `typeof usePalette`),
     entry('routeCommands', '(routes: RouteLike[], options: { navigate, filter?, title?, group?, keywords?, id? }) => Command[]', 'Navigation commands from the routes you gave `createRouter` (import `@pyreon/command/router`): one per route you can go to without more information; a path with a parameter or a wildcard, and a redirect, are left out, and a child path is joined to its parent. The router does not expose its route table, so this takes the same array; `navigate` is `router.push`. The title is `meta.title`, else the name or the last segment made readable, "Home" for the root; the path is always a keyword.', `const routes = [{ path: '/', name: 'home' }, { path: '/settings', meta: { title: 'Settings' }, children: [{ path: 'profile' }, { path: ':section' }] }, { path: '/users/:id' }]
 routeCommands(routes, { navigate: () => {} }).map((c) => c.id)   // => ['route:/', 'route:/settings', 'route:/settings/profile']
