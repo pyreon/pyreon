@@ -65,7 +65,6 @@ import { _takePendingForAdoption, detachNode, mountFor, mountKeyedList, mountRea
 import type { FirstRun } from './nodes'
 import { applyProps, applySelectValueProp } from './props'
 import { suspenseAttachOf } from './suspense-boundary'
-import type { RemountableNativeItem } from './template'
 
 // Dev-mode gate: see `pyreon/no-process-dev-gate` lint rule for why this
 // uses `import.meta.env.DEV` instead of `typeof process !== 'undefined'`.
@@ -212,21 +211,21 @@ export function mountChild(
   // NativeItem — pre-built DOM element from _tpl() or createTemplate().
   if ((child as unknown as NativeItem).__isNative) {
     const native = child as unknown as NativeItem
-    // A re-mountable item whose bindings were disposed by an earlier unmount
-    // must be rebuilt before it goes back in the DOM.
-    if ((native as Partial<RemountableNativeItem>).__dead === true) {
-      ;(native as RemountableNativeItem).__revive()
-    }
-    parent.insertBefore(native.el, anchor)
-    if (!native.cleanup) {
+    // Read ONCE, before any cleanup: a re-mountable item whose bindings an
+    // earlier unmount disposed rebuilds itself on this read, and a read after
+    // its cleanup would build it again (see `RemountableItem` in template.ts).
+    const el = native.el
+    parent.insertBefore(el, anchor)
+    const cleanup = native.cleanup
+    if (!cleanup) {
       if (_elementDepth > 0) return noop
-      return () => detachNode(native.el)
+      return () => detachNode(el)
     }
-    if (_elementDepth > 0) return native.cleanup
+    if (_elementDepth > 0) return cleanup
 
     return () => {
-      native.cleanup?.()
-      detachNode(native.el)
+      cleanup()
+      detachNode(el)
     }
   }
 

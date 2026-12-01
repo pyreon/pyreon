@@ -6,6 +6,11 @@
  * exactly the removed row. The node-level matrix (emit, clones, hydration, key
  * readers) is `keyed-root-template.test.tsx`.
  *
+ * The memoised-mapping spec (`MemoKeyedList`) closes and reopens a keyed list
+ * whose items are the SAME objects both times: the reopened rows must be fresh
+ * builds that keep updating. Its node-level bisect (RemountableItem without the
+ * dead check in `built()` → stale text) is in `keyed-root-remount.test.tsx`.
+ *
  * Bisect-verified (2026-11-24): with the item's key dropped
  * (`RemountableItem.key = null`), the list takes the unkeyed path and re-creates
  * every row on each change: both specs fail on node identity (the moved row's
@@ -17,7 +22,7 @@ import { mount } from '@pyreon/runtime-dom'
 import { flush } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it } from 'vitest'
 import { server } from 'vitest/browser'
-import { KeyedTable, type KeyedRow } from './fixtures/keyed-root.fixture'
+import { KeyedTable, MemoKeyedList, type KeyedRow } from './fixtures/keyed-root.fixture'
 
 const hasMoveBefore = typeof (Element.prototype as { moveBefore?: unknown }).moveBefore === 'function'
 const cleanups: (() => void)[] = []
@@ -79,5 +84,31 @@ describe('keyed .map() rows compiled as one template (real browsers)', () => {
     await flush()
     expect(container.querySelectorAll('span')).toHaveLength(4) // ids 1, 2, 4, 6
     expect(after[0]!.namespaceURI).toBe('http://www.w3.org/1999/xhtml')
+  })
+
+  it('a memoised keyed list closed and reopened rebuilds its rows; they keep updating', async () => {
+    const rows = Array.from({ length: 3 }, (_, i) => mk(i + 1))
+    const list = signal(rows)
+    const open = signal(true)
+    const container = document.createElement('ul')
+    document.body.appendChild(container)
+    const unmount = mount(h(MemoKeyedList, { open, rows: list }), container)
+    cleanups.push(() => {
+      unmount()
+      container.remove()
+    })
+    const lis = () => [...container.querySelectorAll('li')]
+    const first = lis()
+    open.set(false)
+    await flush()
+    expect(lis()).toHaveLength(0)
+    open.set(true)
+    await flush()
+    const reopened = lis()
+    expect(reopened.map((li) => li.textContent)).toEqual(['row 1', 'row 2', 'row 3'])
+    expect(reopened[0]).not.toBe(first[0])
+    rows[1]!.label.set('two')
+    await flush()
+    expect(lis().map((li) => li.textContent)).toEqual(['row 1', 'two', 'row 3'])
   })
 })
