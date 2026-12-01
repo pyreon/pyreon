@@ -10,6 +10,7 @@ import type { FetchLike, OidcMetadata, PendingFlow } from '../index'
 import { _resetRedirectClaims } from '../redirects'
 
 beforeEach(() => vi.useFakeTimers())
+
 afterEach(() => {
   vi.useRealTimers()
   _resetRedirectClaims()
@@ -23,9 +24,14 @@ const flow: PendingFlow = { state: 's', nonce: 'n', codeVerifier: 'v', issuer, c
 
 /** A request that is accepted and never answered — unless the caller aborts it. */
 const stall = (init?: RequestInit) =>
-  new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+  new Promise<Response>((_, reject) =>
+    // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- a fake fetch honouring the request's AbortSignal, as a real fetch does
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+  )
+
 /** A request that is never answered and ignores its signal (a fetch wrapper that drops it). */
 const deaf = () => new Promise<Response>(() => {})
+
 /** Headers arrive, the body never does. */
 const stalledBody = () =>
   Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'content-type': 'application/json' } }))
@@ -108,6 +114,7 @@ describe('createAuth with a stalled provider (#4931)', () => {
         if (stallRefresh) return stall(init)
         return json({ access_token: `at-r${refreshes}`, token_type: 'Bearer', expires_in: 60 })
       }
+
       return json({ access_token: 'at0', refresh_token: 'rt0', token_type: 'Bearer', expires_in: 60 })
     }
     const redirects: string[] = []

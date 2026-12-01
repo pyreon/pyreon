@@ -156,6 +156,12 @@ A 27-package audit of `packages/fundamentals` (PRs #3642–#3653) found the same
 
 ---
 
+### A single-flight slot over a request with no deadline, and a protocol step that treats a missing artifact as optional
+
+(`@pyreon/auth`, #4930 / #4931): `createAuth().refresh()` correctly shared one in-flight refresh, but no request to the identity provider had a deadline, so one stalled response left the shared promise pending forever and every later `refresh()` returned it; and the code-exchange path verified the ID token only `if (t.id_token)`, so a response without one completed an `openid` sign-in with no identity and the nonce check skipped. **Rules: every request that a single-flight, dedupe or in-flight slot can share has a deadline covering the body (one abort signal combined with the caller's, timer cleared in `finally`, a typed timeout error the caller can retry on), so the slot always clears; a check that is optional only when the protocol says the artifact may be absent decides from the REQUEST (scope, flow kind), never from the response's own shape.** Reference: `packages/fundamentals/auth/src/oidc.ts` (`request`, `requiresIdToken`); locks `auth/src/tests/request-deadline.test.ts`, `id-token-required.test.ts`.
+
+---
+
 ### Chainable builders that push and `return this`
 
 `validate`'s `.min()`/`.max()` mutated the schema they were called on, so a shared base schema changed under every schema built from it, and a JIT cache made the result depend on parse order. **Rule: builder methods return a copy with the new op (copy-on-write); `withField`-style metadata helpers wrap, never write into the argument.**

@@ -111,24 +111,32 @@ export interface RequestOptions {
 export async function request<T>(
   fetchImpl: FetchLike,
   url: string,
-  init: RequestInit,
+  req: { init: RequestInit; read: (res: Response) => Promise<T> },
   opts: RequestOptions,
-  read: (res: Response) => Promise<T>,
 ): Promise<T> {
   const endpoint = url.split('?')[0]
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const ctl = new AbortController()
   let failure: AuthError | undefined
+  let rejectAborted: (e: AuthError) => void = () => {}
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAborted = reject
+  })
   const abort = (e: AuthError) => {
     if (failure) return
     failure = e
+    rejectAborted(e)
     ctl.abort(e)
   }
   const caller = opts.signal
   const onCallerAbort = () => abort(new AuthError('network_error', `request to ${endpoint} was aborted`))
   let timer: ReturnType<typeof setTimeout> | undefined
-  if (caller?.aborted) onCallerAbort()
-  else caller?.addEventListener('abort', onCallerAbort, { once: true })
+  if (caller?.aborted) {
+    onCallerAbort()
+  } else {
+    // pyreon-lint-disable-next-line pyreon/no-raw-addeventlistener -- an AbortSignal inside one request, not a DOM node in a component; removed in finally on every path
+    caller?.addEventListener('abort', onCallerAbort, { once: true })
+  }
   if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
     timer = setTimeout(
       () =>
@@ -141,18 +149,15 @@ export async function request<T>(
       timeoutMs,
     )
   }
-  const aborted = new Promise<never>((_, reject) => {
-    ctl.signal.addEventListener('abort', () => reject(failure), { once: true })
-  })
   const work = (async () => {
     let res: Response
     try {
-      res = await fetchImpl(url, { ...init, signal: ctl.signal })
+      res = await fetchImpl(url, { ...req.init, signal: ctl.signal })
     } catch {
       throw failure ?? new AuthError('network_error', `request to ${endpoint} failed`)
     }
 
-    return read(res)
+    return req.read(res)
   })()
   // Whichever loses the race settles unobserved: never an unhandled rejection.
   work.catch(() => {})
@@ -194,14 +199,16 @@ export async function discover(
 ): Promise<OidcMetadata> {
   const base = assertHttps(issuer, 'issuer')
   const url = `${base.origin}${base.pathname.replace(/\/$/, '')}/.well-known/openid-configuration`
-  const meta = await request(fetchImpl, url, { redirect: 'error', headers: { accept: 'application/json' } }, opts, async (res) => {
+  const init: RequestInit = { redirect: 'error', headers: { accept: 'application/json' } }
+  const read = async (res: Response): Promise<OidcMetadata> => {
     if (!res.ok) throw new AuthError('discovery_failed', `discovery returned ${res.status}`)
     try {
       return (await res.json()) as OidcMetadata
     } catch {
       throw new AuthError('discovery_failed', 'discovery document is not JSON')
     }
-  })
+  }
+  const meta = await request(fetchImpl, url, { init, read }, opts)
   if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) {
     throw new AuthError('discovery_failed', 'discovery document is not a JSON object')
   }
@@ -416,7 +423,7 @@ async function postToken(
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams(body),
   }
-  const tokens = await request(fetchImpl, meta.token_endpoint, init, opts, async (res) => {
+  const read = async (res: Response): Promise<TokenResponse> => {
     // 429 and 5xx are the provider being unavailable (retry later); anything else is a refusal.
     if (res.status === 429 || res.status >= 500) throw new AuthError('provider_unavailable', `token endpoint returned ${res.status}`)
     if (!res.ok) throw new AuthError('token_exchange_failed', `token endpoint returned ${res.status}`)
@@ -425,7 +432,8 @@ async function postToken(
     } catch {
       throw new AuthError('bad_token_response', 'token response is not JSON')
     }
-  })
+  }
+  const tokens = await request(fetchImpl, meta.token_endpoint, { init, read }, opts)
   if (tokens === null || typeof tokens !== 'object') {
     throw new AuthError('bad_token_response', 'token response is not a JSON object')
   }
@@ -437,6 +445,7 @@ async function postToken(
 }
 
 /** Exchange the code (PKCE verifier, no client secret — public client). */
+// oxlint-disable-next-line max-params -- public signature: the positional fetchImpl predates RequestOptions and stays for compatibility
 export function exchangeCode(
   meta: OidcMetadata,
   client: ClientConfig,
@@ -507,10 +516,11 @@ export async function revokeToken(
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams(body),
   }
-  await request(fetchImpl, meta.revocation_endpoint, init, opts, async (res) => {
+  const read = async (res: Response): Promise<void> => {
     if (res.status === 429 || res.status >= 500) throw new AuthError('provider_unavailable', `revocation endpoint returned ${res.status}`)
     if (!res.ok) throw new AuthError('revocation_failed', `revocation endpoint returned ${res.status}`)
-  })
+  }
+  await request(fetchImpl, meta.revocation_endpoint, { init, read }, opts)
 }
 
 /**

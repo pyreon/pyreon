@@ -34,6 +34,7 @@ async function provider(init: Partial<Mode> = {}) {
     const h = base64url(enc.encode(JSON.stringify({ alg: 'ES256', kid: 'k1' })))
     const p = base64url(enc.encode(JSON.stringify(claims)))
     const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k.privateKey, enc.encode(`${h}.${p}`)))
+
     return `${h}.${p}.${base64url(sig)}`
   }
   let nonce = ''
@@ -57,9 +58,11 @@ async function provider(init: Partial<Mode> = {}) {
       refreshes++
       const sub = mode.refreshIdTokenSub
       const id_token = sub === undefined ? undefined : await sign({ iss: issuer, aud: 'app', sub, exp: nowS() + 300, iat: nowS() })
+
       return json({ access_token: `at-r${refreshes}`, token_type: 'Bearer', expires_in: 60, ...(id_token ? { id_token } : {}) })
     }
     const id_token = mode.codeIdToken ? await sign({ iss: issuer, aud: 'app', sub: 'u1', email: 'a@example.com', exp: nowS() + 300, iat: nowS(), nonce }) : undefined
+
     return json({ access_token: 'at0', refresh_token: 'rt0', token_type: 'Bearer', expires_in: 60, ...(id_token ? { id_token } : {}) })
   }
 

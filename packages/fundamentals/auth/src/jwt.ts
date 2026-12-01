@@ -73,14 +73,15 @@ export async function fetchJwks(
   if (!meta.jwks_uri) throw new AuthError('no_jwks', 'provider metadata has no jwks_uri')
   // Same rule as discovery: https, or loopback http for a local dev provider.
   assertHttps(meta.jwks_uri, 'jwks_uri')
-  const body = await request(fetchImpl, meta.jwks_uri, { redirect: 'error' }, opts, async (res): Promise<unknown> => {
+  const read = async (res: Response): Promise<unknown> => {
     if (!res.ok) throw new AuthError('jwks_failed', `jwks returned ${res.status}`)
     try {
       return await res.json()
     } catch {
       throw new AuthError('jwks_failed', 'jwks document is not JSON')
     }
-  })
+  }
+  const body = await request(fetchImpl, meta.jwks_uri, { init: { redirect: 'error' }, read }, opts)
   const keys = (body as { keys?: unknown } | null)?.keys
   if (!Array.isArray(keys)) throw new AuthError('jwks_failed', 'jwks document has no keys array')
 
