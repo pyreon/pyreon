@@ -2,6 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { REQUEST_RUNTIME } from './request-runtime'
+import { precompressStaticFiles, STATIC_CODINGS_RUNTIME } from './precompress'
 import { stageClientThenServer } from './stage'
 import { validateBuildInputs } from './validate'
 
@@ -22,6 +23,12 @@ export interface BunAdapterOptions {
    * `schedule` export fails the build rather than being silently ignored.
    */
   scheduler?: boolean
+  /**
+   * Write `.br` / `.gz` siblings of every compressible client file at build
+   * time and serve the best one the client accepts. Default `true` (Bun does
+   * not compress responses). See `NodeAdapterOptions.precompress`.
+   */
+  precompress?: boolean
 }
 
 export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
@@ -49,6 +56,9 @@ export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
         serverDest: join(outDir, BUN_ADAPTER_OUTPUT.serverDir),
         preserve: [BUN_ADAPTER_OUTPUT.runnerEntry],
       })
+      if (adapterOptions.precompress !== false) {
+        await precompressStaticFiles(join(outDir, BUN_ADAPTER_OUTPUT.clientDir))
+      }
 
       const port = options.config.port ?? 3000
       // Opt-in in-process cron for `export const schedule` API routes: each
@@ -92,6 +102,24 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 // \`__pyreonIsHiddenPath\`: hidden files (\`/.vite/manifest.json\`, \`/.env\`)
 // are never served as static files; only \`/.well-known/\` is public.
 ${REQUEST_RUNTIME}
+// Precompressed siblings (\`.br\` / \`.gz\`, written at build time): the
+// best one the client accepts, typed as the original file, else the file.
+${STATIC_CODINGS_RUNTIME}
+async function staticResponse(path, acceptEncoding, headers) {
+  const file = Bun.file(path)
+  const codings = __pyreonStaticCodings(acceptEncoding, path)
+  if (codings) {
+    for (const [coding, suffix] of codings) {
+      const sibling = Bun.file(path + suffix)
+      if (await sibling.exists()) {
+        return new Response(sibling, {
+          headers: { "content-type": file.type, ...headers, "content-encoding": coding, vary: "Accept-Encoding" },
+        })
+      }
+    }
+  }
+  return new Response(file, { headers: codings ? { ...headers, vary: "Accept-Encoding" } : headers })
+}
 // \`ORIGIN\` (e.g. "https://example.com") fixes the request URL's origin:
 // without it Bun builds the URL from the client's \`Host\` header, and SSR
 // code that resolves against the request origin (a relative fetch,
@@ -168,13 +196,10 @@ Bun.serve({
           clientDir + (decoded === "/" ? "index.html" : decoded + "/index.html"),
         )
         if (pagePath.startsWith(clientDir)) {
-          const page = Bun.file(pagePath)
-          if (await page.exists()) {
-            return new Response(page, {
-              headers: {
-                "content-type": "text/html",
-                "cache-control": "public, max-age=0, must-revalidate",
-              },
+          if (await Bun.file(pagePath).exists()) {
+            return staticResponse(pagePath, req.headers.get("accept-encoding"), {
+              "content-type": "text/html",
+              "cache-control": "public, max-age=0, must-revalidate",
             })
           }
         }
@@ -199,14 +224,12 @@ Bun.serve({
           // revalidate (prerendered pages change on every content edit), and so
           // must a service worker + web manifest: the SW script is the update
           // channel — an hour of HTTP caching delays every PWA update.
-          return new Response(file, {
-            headers: {
-              "cache-control": decoded.startsWith(${JSON.stringify(assetPrefix)})
-                ? "public, max-age=31536000, immutable"
-                : decoded.endsWith(".html") || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(decoded)
-                  ? "public, max-age=0, must-revalidate"
-                  : "public, max-age=3600",
-            },
+          return staticResponse(candidate, req.headers.get("accept-encoding"), {
+            "cache-control": decoded.startsWith(${JSON.stringify(assetPrefix)})
+              ? "public, max-age=31536000, immutable"
+              : decoded.endsWith(".html") || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(decoded)
+                ? "public, max-age=0, must-revalidate"
+                : "public, max-age=3600",
           })
         }
       }

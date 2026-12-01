@@ -228,6 +228,8 @@ const handler = compose([
 ])
 ```
 
+`compressionMiddleware()` compresses every response `createServer` returns (SSR pages, streamed chunk by chunk, API routes, ISR hits) with the best of `br` / `zstd` / `gzip` the client accepts, adds `Vary: Accept-Encoding`, and skips `HEAD`, bodiless and already-encoded responses, `Cache-Control: no-transform`, 206s, non-text types and bodies under `threshold` (1 KiB). It stands down on Vercel, Netlify, Cloudflare and Deno, whose platforms compress. The node and bun adapters precompress the client build (`.br` / `.gz` siblings) and serve the best sibling; `nodeAdapter({ precompress: false })` turns that off. Up to 0.55.0 the middleware compressed nothing.
+
 ## i18n routing
 
 ```ts

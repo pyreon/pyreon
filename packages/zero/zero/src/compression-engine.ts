@@ -1,0 +1,256 @@
+// ─── compression-engine.ts ──────────────────────────────────────────────────
+//
+// Internal, server-only: content-coding negotiation and the streaming
+// compressor behind `compressionMiddleware` / `compressResponse`. Split out
+// of the public `compression.ts` so these helpers are not public API; their
+// unit tests reach them through `@pyreon/zero/internal-server`.
+//
+// `node:zlib` is imported lazily and feature-detected: it is the only API
+// that can FLUSH after every chunk (a streamed SSR response must reach the
+// browser boundary by boundary, and `CompressionStream` has no flush), and
+// the only one with brotli and zstd on Node 22+ / Bun 1.3+. Without it
+// (an edge bundle stubs node builtins) gzip/deflate fall back to
+// `CompressionStream` and br/zstd are not offered.
+
+import type * as Zlib from 'node:zlib'
+
+export type CompressionEncoding = 'br' | 'zstd' | 'gzip' | 'deflate'
+
+/** The codings this module can produce, in the default server preference. */
+export const ALL_ENCODINGS: readonly CompressionEncoding[] = ['br', 'zstd', 'gzip', 'deflate']
+
+// ─── Negotiation (RFC 9110 §12.5.3) ─────────────────────────────────────────
+
+export interface EncodingChoice {
+  /** The coding to apply, or `null` to send the representation as is. */
+  encoding: CompressionEncoding | null
+  /** `false` when the client excluded `identity` (`identity;q=0`, or `*;q=0` without identity). */
+  identityAcceptable: boolean
+}
+
+/**
+ * Pick a content coding for an `Accept-Encoding` header value.
+ *
+ * - No header → no coding (a client that can decode says so).
+ * - The highest q-value wins; a tie goes to the earlier entry of `supported`
+ *   (the server's preference). `q=0` means "not acceptable".
+ * - `*` gives its q-value to every coding not listed by name; `x-gzip` is an
+ *   alias of `gzip`. Names are case-insensitive.
+ * - A malformed q-value counts as `0`: the client did not clearly accept it.
+ */
+export function negotiateEncoding(
+  header: string | null | undefined,
+  supported: readonly CompressionEncoding[],
+): EncodingChoice {
+  if (header === null || header === undefined) return { encoding: null, identityAcceptable: true }
+  const q = new Map<string, number>()
+  for (const part of header.split(',')) {
+    const segments = part.split(';')
+    const name = (segments[0] ?? '').trim().toLowerCase()
+    if (name === '') continue
+    let value = 1
+    for (let i = 1; i < segments.length; i++) {
+      const param = segments[i] ?? ''
+      const eq = param.indexOf('=')
+      if (eq === -1 || param.slice(0, eq).trim().toLowerCase() !== 'q') continue
+      const raw = param.slice(eq + 1).trim()
+      const n = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(raw) ? Number(raw) : 0
+      value = n
+    }
+    const key = name === 'x-gzip' ? 'gzip' : name
+    q.set(key, Math.max(q.get(key) ?? 0, value))
+  }
+  const star = q.get('*')
+  let encoding: CompressionEncoding | null = null
+  let bestQ = 0
+  for (const enc of supported) {
+    const v = q.get(enc) ?? star ?? 0
+    if (v > bestQ) {
+      encoding = enc
+      bestQ = v
+    }
+  }
+  const identity = q.get('identity')
+  const identityAcceptable = identity !== undefined ? identity > 0 : star !== 0
+
+  return { encoding, identityAcceptable }
+}
+
+// ─── Runtime support ────────────────────────────────────────────────────────
+
+type ZlibModule = typeof Zlib
+
+let zlibPromise: Promise<ZlibModule | null> | undefined
+
+/** `node:zlib`, or `null` where it does not exist (one lookup per process). */
+function loadZlib(): Promise<ZlibModule | null> {
+  zlibPromise ??= import('node:zlib').then(
+    (mod) => {
+      const z = ((mod as { default?: ZlibModule }).default ?? mod) as ZlibModule
+      return typeof z.createGzip === 'function' ? z : null
+    },
+    () => null,
+  )
+
+  return zlibPromise
+}
+
+/** The subset of `wanted` this runtime can produce, order kept. */
+export async function availableEncodings(
+  wanted: readonly CompressionEncoding[],
+): Promise<CompressionEncoding[]> {
+  const z = await loadZlib()
+  const hasStream = typeof CompressionStream !== 'undefined'
+  return wanted.filter((enc) => {
+    if (enc === 'br') return typeof z?.createBrotliCompress === 'function'
+    if (enc === 'zstd') return typeof (z as { createZstdCompress?: unknown } | null)?.createZstdCompress === 'function'
+    return z !== null || hasStream
+  })
+}
+
+// ─── Streaming compressor ───────────────────────────────────────────────────
+
+/** Dynamic-response levels: fast enough per request, far smaller than identity. */
+const BROTLI_QUALITY = 4
+const GZIP_LEVEL = 6
+const ZSTD_LEVEL = 3
+
+type Engine = Zlib.Gzip & { flush(kind: number, callback: () => void): void }
+
+function createEngine(z: ZlibModule, encoding: CompressionEncoding): { engine: Engine; flushKind: number } {
+  const c = z.constants as Record<string, number>
+  switch (encoding) {
+    case 'br':
+      return {
+        engine: z.createBrotliCompress({
+          params: { [c.BROTLI_PARAM_QUALITY as number]: BROTLI_QUALITY },
+        }) as unknown as Engine,
+        flushKind: c.BROTLI_OPERATION_FLUSH as number,
+      }
+    case 'zstd': {
+      const create = (z as unknown as { createZstdCompress: (o: object) => Engine }).createZstdCompress
+      return {
+        engine: create({ params: { [c.ZSTD_c_compressionLevel as number]: ZSTD_LEVEL } }),
+        flushKind: c.ZSTD_e_flush as number,
+      }
+    }
+    case 'gzip':
+      return { engine: z.createGzip({ level: GZIP_LEVEL }) as Engine, flushKind: c.Z_SYNC_FLUSH as number }
+    case 'deflate':
+      return { engine: z.createDeflate({ level: GZIP_LEVEL }) as unknown as Engine, flushKind: c.Z_SYNC_FLUSH as number }
+  }
+}
+
+const encoder = new TextEncoder()
+
+/** A body chunk as bytes: a streamed render enqueues strings. */
+export function toBytes(chunk: Uint8Array | string): Uint8Array {
+  return typeof chunk === 'string' ? encoder.encode(chunk) : chunk
+}
+
+const schedule: (fn: () => void) => () => void =
+  typeof setImmediate === 'function'
+    ? (fn) => {
+        const id = setImmediate(fn)
+        return () => clearImmediate(id)
+      }
+    : (fn) => {
+        const id = setTimeout(fn, 0)
+        return () => clearTimeout(id)
+      }
+
+/**
+ * Compress a byte stream with `encoding`, without buffering it. Chunks that
+ * are already available are compressed together; the compressor is FLUSHED
+ * whenever the source has nothing more to give right now (a macrotask after
+ * the last write), so a streamed SSR response reaches the client at each
+ * boundary instead of when the compressor's window fills, and a render that
+ * enqueues thousands of tiny strings does not pay a flush per string.
+ * Cancelling the output cancels the input (a client disconnect still aborts
+ * the render). `null` when this runtime cannot produce `encoding`.
+ */
+export async function compressStream(
+  source: ReadableStream<Uint8Array | string>,
+  encoding: CompressionEncoding,
+): Promise<ReadableStream<Uint8Array> | null> {
+  const z = await loadZlib()
+  if (!z) {
+    if ((encoding === 'gzip' || encoding === 'deflate') && typeof CompressionStream !== 'undefined') {
+      return source
+        .pipeThrough(
+          new TransformStream<Uint8Array | string, Uint8Array>({
+            transform: (chunk, controller) => controller.enqueue(toBytes(chunk)),
+          }),
+        )
+        .pipeThrough(new CompressionStream(encoding) as unknown as TransformStream<Uint8Array, Uint8Array>)
+    }
+
+    return null
+  }
+  if ((await availableEncodings([encoding])).length === 0) return null
+
+  const { engine, flushKind } = createEngine(z, encoding)
+  const reader = source.getReader()
+  let finished = false
+  let cancelFlush: (() => void) | null = null
+
+  const stopFlush = (): void => {
+    cancelFlush?.()
+    cancelFlush = null
+  }
+  const scheduleFlush = (): void => {
+    if (cancelFlush) return
+    cancelFlush = schedule(() => {
+      cancelFlush = null
+      if (!finished) engine.flush(flushKind, () => {})
+    })
+  }
+
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      engine.on('data', (data: Uint8Array) => {
+        if (!finished) controller.enqueue(new Uint8Array(data))
+      })
+      engine.on('end', () => {
+        stopFlush()
+        if (finished) return
+        finished = true
+        controller.close()
+      })
+      engine.on('error', (err) => {
+        stopFlush()
+        if (finished) return
+        finished = true
+        controller.error(err)
+        void reader.cancel(err).catch(() => {})
+      })
+      void (async () => {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (finished) return
+            const bytes = toBytes(value)
+            if (bytes.byteLength === 0) continue
+            if (!engine.write(bytes)) {
+              await new Promise<void>((resolve) => engine.once('drain', () => resolve()))
+            }
+            scheduleFlush()
+          }
+          stopFlush()
+          engine.end()
+        } catch (err) {
+          stopFlush()
+          engine.destroy(err instanceof Error ? err : new Error(String(err)))
+        }
+      })()
+    },
+    cancel(reason) {
+      finished = true
+      stopFlush()
+      engine.destroy()
+
+      return reader.cancel(reason).catch(() => {})
+    },
+  })
+}

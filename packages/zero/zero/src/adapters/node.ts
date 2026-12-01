@@ -4,6 +4,7 @@ import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { stageClientThenServer } from './stage'
 import { STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
+import { precompressStaticFiles, STATIC_CODINGS_RUNTIME } from './precompress'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -23,6 +24,16 @@ export interface NodeAdapterOptions {
    * `schedule` export fails the build rather than being silently ignored.
    */
   scheduler?: boolean
+  /**
+   * Write `.br` / `.gz` siblings of every compressible client file (JS, CSS,
+   * HTML, SVG, JSON, …) at build time, and serve the best one the client
+   * accepts (`Content-Encoding` + `Vary: Accept-Encoding`). Default `true`:
+   * nothing in front of a self-hosted Node server compresses the static
+   * files, and they are the largest responses of a page load. Turn it off
+   * when a reverse proxy in front already compresses (it will not
+   * double-encode either way: a proxy leaves an encoded response alone).
+   */
+  precompress?: boolean
 }
 
 export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
@@ -53,6 +64,9 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
         serverDest: join(outDir, NODE_ADAPTER_OUTPUT.serverDir),
         preserve: [NODE_ADAPTER_OUTPUT.runnerEntry, 'package.json'],
       })
+      if (adapterOptions.precompress !== false) {
+        await precompressStaticFiles(join(outDir, NODE_ADAPTER_OUTPUT.clientDir))
+      }
 
       // Generate standalone server entry
       const port = options.config.port ?? 3000
@@ -99,6 +113,21 @@ try {
 } catch {}
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
+
+// Precompressed siblings (\`.br\` / \`.gz\`, written at build time): the
+// best one the client accepts, else the file itself.
+${STATIC_CODINGS_RUNTIME}
+async function readStatic(filePath, acceptEncoding) {
+  const codings = __pyreonStaticCodings(acceptEncoding, filePath)
+  if (codings) {
+    for (const [coding, suffix] of codings) {
+      try {
+        return { data: await readFile(filePath + suffix), headers: { "content-encoding": coding, vary: "Accept-Encoding" } }
+      } catch {}
+    }
+  }
+  return { data: await readFile(filePath), headers: codings ? { vary: "Accept-Encoding" } : {} }
+}
 
 // The request's real origin. Server actions compare the browser's \`Origin\`
 // header against it (CSRF baseline), so a hardcoded "http://localhost" made
@@ -158,12 +187,13 @@ const server = createServer(async (req, res) => {
           ? join(clientDir, "index.html")
           : join(clientDir, staticPathname, "index.html")
         if (resolve(pagePath).startsWith(clientRoot)) {
-          const html = await readFile(pagePath)
+          const page = await readStatic(pagePath, req.headers["accept-encoding"])
           res.writeHead(200, {
             "content-type": "text/html",
             "cache-control": "public, max-age=0, must-revalidate",
+            ...page.headers,
           })
-          res.end(html)
+          res.end(page.data)
           return
         }
       } catch {}
@@ -180,7 +210,7 @@ const server = createServer(async (req, res) => {
           res.end("Forbidden")
           return
         }
-        const data = await readFile(filePath)
+        const file = await readStatic(filePath, req.headers["accept-encoding"])
         const mime = MIME_TYPES[ext] || "application/octet-stream"
         // Immutable cache ONLY for content-hashed assets under /assets/ (Vite's
         // hashed output dir — the same scope vercel/netlify use). Keying on the
@@ -196,8 +226,9 @@ const server = createServer(async (req, res) => {
             : ext === ".html" || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(url.pathname)
               ? "public, max-age=0, must-revalidate"
               : "public, max-age=3600",
+          ...file.headers,
         })
-        res.end(data)
+        res.end(file.data)
         return
       } catch {}
     }

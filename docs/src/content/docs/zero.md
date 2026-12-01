@@ -1009,7 +1009,7 @@ Built-in server middleware. Wire them into `createServer({ middleware: [...] })`
 | `varyEncoding`            | `@pyreon/zero/cache`         | `Vary: Accept-Encoding` for CDN correctness        |
 | `corsMiddleware`          | `@pyreon/zero/cors`          | CORS                                               |
 | `rateLimitMiddleware`     | `@pyreon/zero/rate-limit`    | Token-bucket rate limiting                         |
-| `compressionMiddleware`   | `@pyreon/zero/compression`   | gzip/br via native `CompressionStream`             |
+| `compressionMiddleware`   | `@pyreon/zero/compression`   | br / zstd / gzip response compression              |
 | `cspMiddleware`           | `@pyreon/zero/csp`           | Content-Security-Policy with per-request nonce     |
 | `loggerMiddleware`        | `@pyreon/zero/logger`        | Structured request logging                         |
 
@@ -1022,6 +1022,18 @@ cacheMiddleware({ immutable: 31536000, static: 86400, pages: 0, staleWhileRevali
 corsMiddleware({ origin: ['https://app.com'], credentials: true, maxAge: 86400 })
 rateLimitMiddleware({ max: 20, window: 60, include: ['/api/*'] })
 ```
+
+**`compressionMiddleware` compresses the final response of every request** `createServer` answers: string and streamed SSR (the compressor flushes whenever the render pauses, so a streamed shell still arrives before its Suspense boundaries), API routes, ISR hits and misses (the cache stores the identity body; each requester gets its own coding), error pages. It picks the coding by the client's `Accept-Encoding` q-values (ties go to your `encodings` order, default `['br', 'zstd', 'gzip']`; `br` and `zstd` need `node:zlib`, which Node 22+ and Bun 1.3+ have), merges `Vary: Accept-Encoding`, drops `Content-Length` and weakens a strong `ETag`. It leaves alone `HEAD` (which only gets the `Vary`), 204/304/redirects, responses that already have a `Content-Encoding`, `Cache-Control: no-transform`, 206 partial content, non-text types (images, fonts, archives) and bodies under `threshold` (default 1024 bytes, ignored when the client sends `identity;q=0`). Pass `filter: (request, response) => boolean` to skip more, for example a response that reflects a secret next to user input.
+
+Where it runs depends on the adapter:
+
+| Adapter | Dynamic responses | Static files |
+| --- | --- | --- |
+| `node`, `bun` | compressed by the middleware | `.br` / `.gz` siblings written at build time and served by the runner (`nodeAdapter({ precompress: false })` / `bunAdapter({ precompress: false })` to turn off) |
+| `vercel`, `netlify`, `cloudflare`, `deno` | the platform compresses; the middleware stands down (compressing twice would double-encode on Cloudflare) | the platform's CDN / `Deno.serve` |
+| your own host around `createServer` | compressed by the middleware | your static server's job |
+
+`zero dev` does not compress. Up to 0.55.0 the middleware only recorded a choice that nothing applied, so responses went out uncompressed.
 
 **`rateLimitMiddleware` does not read `X-Forwarded-For` unless you tell it a proxy is there.** That header is part of the request, so its first entry is whatever the caller claimed — keying on it lets a rotating header bypass the limit entirely, and lets a prepended victim address spend the victim's bucket. Declare the chain with `trustProxy`, or key on something you control:
 
