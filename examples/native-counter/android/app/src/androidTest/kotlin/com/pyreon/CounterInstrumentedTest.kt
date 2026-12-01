@@ -798,6 +798,23 @@ class CounterInstrumentedTest {
         composeRule.onNodeWithText("2 Stücke").assertExists()
     }
 
+    // A four-category plural locale — the Android half of the iOS
+    // `test_i18nFewAndManyPluralCategoriesFollowCount`. German only selects
+    // `_one` or `_other`; the Polish table on the same count selects `_many`
+    // for 0, `_one` for 1 and `_few` for 2. `_other` holds a fourth word
+    // ("pliku"), so a fallback to `_other` is visible as a wrong label.
+    @Test
+    fun i18nFewAndManyPluralCategoriesFollowCount() {
+        composeRule.onNodeWithText("0 plików").assertExists()
+        composeRule.onNodeWithText("0 pliku").assertDoesNotExist()
+        tapIncrement()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 plik").assertExists()
+        tapIncrement()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 pliki").assertExists()
+    }
+
     // Switching language at runtime — the Android half of the iOS
     // `test_i18nLocaleSwitchRetranslatesInPlace`. `i18n.locale.set('en')`
     // assigns the container's Compose-state `locale`, so every composable
