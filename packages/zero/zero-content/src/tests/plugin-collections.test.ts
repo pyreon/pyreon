@@ -325,6 +325,7 @@ body
         command: 'serve',
         logger: { warn },
       })
+
       return warn.mock.calls.map((c) => String(c[0]))
     }
     expect(await run()).toContainEqual(expect.stringContaining('unknown top-level key "collection" (did you mean "collections"?)'))
