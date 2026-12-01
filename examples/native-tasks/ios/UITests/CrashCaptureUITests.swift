@@ -62,8 +62,12 @@ final class CrashCaptureUITests: XCTestCase {
         // XCTest records the target app's crash as an issue (attributed to the launch after it). Here the crash is
         // the point of the test, so that one issue — and only an issue naming a crash — is expected; every
         // assertion below still fails the test.
+        // Not strict: whether XCTest records that issue depends on how the app is relaunched. A fresh
+        // XCUIApplication() attributes the crash to its launch; `relaunchKeepingState()` (the harness's only way to
+        // relaunch without the reset) records none, which a strict expectation turns into a failure (CI, 2026-11-30).
+        // The matcher still admits only the crash issue, so any other recorded failure fails the test.
         let options = XCTExpectedFailure.Options()
-        options.isStrict = true
+        options.isStrict = false
         options.issueMatcher = { $0.compactDescription.hasSuffix("PyreonTasks crashed") }
         XCTExpectFailure("the app is crashed on purpose", options: options)
 
