@@ -15,20 +15,35 @@
 # Gradle's exit code. Each retry prints a `::warning::` with the attempt number
 # and the line that caused it, so a retried run is visibly a retried run.
 #
-# A build that succeeds must also be WARNING-FREE (#4946): every `w:` line the
-# Kotlin compiler prints (the app's build scripts, the Pyreon runtime sources
-# every app compiles, the example's own Kotlin) fails the step, one `::error::`
-# per warning. Fix the warning at its cause; an app that gates on a clean build
-# otherwise inherits it. The one exclusion is the PMTC output in
-# `com/pyreon/generated/`, whose remaining warnings are the compiler's emit and
-# are tracked there. Reliable here because CI never restores Gradle's build
-# outputs or the Kotlin DSL script cache, so every compile runs and prints.
+# A build that succeeds must also be WARNING-FREE (#4946): every Kotlin
+# compiler warning about a source file (`w: <path>.kt[s]:<line>:<col> <message>`:
+# the app's build scripts, the Pyreon runtime sources every app compiles, the
+# example's own Kotlin) fails the step, one `::error::` per warning. Fix the
+# warning at its cause; an app that gates on a clean build otherwise inherits
+# it. Excluded: the PMTC output in `com/pyreon/generated/` (the compiler emit's
+# remaining warnings, tracked there), and any `w:` line WITHOUT a source
+# location (a daemon fallback or an environment diagnostic), which is echoed
+# as a `::warning::` and never fails the job.
+#
+# The check needs the compile to RUN: CI restores neither Gradle build outputs
+# nor the Kotlin DSL script cache. If a Kotlin compile task of this invocation
+# reports UP-TO-DATE or FROM-CACHE under CI, the step fails loudly instead of
+# passing on a compile that printed nothing.
+#
+# Escape hatch for the PR that bumps Kotlin or AGP (new deprecations land with
+# the bump): PYREON_ALLOW_KOTLIN_WARNINGS=1 reports the warnings as
+# `::warning::` and passes. Off by default; never set it in a workflow file.
+# What the check does not see: `androidTest` Kotlin and release builds (not
+# compiled through this script) and a freshly scaffolded app (no CI job builds
+# one with Gradle). See .agents/guides/ci/README.md.
 set -uo pipefail
 
 max_attempts=3
 backoff="${PYREON_GRADLE_RETRY_SLEEP:-20}"
 download_failure='Could not resolve all (artifacts|files|dependencies|task dependencies)|Could not (GET|HEAD|download) |Could not resolve [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:'
 generated_code='/com/pyreon/generated/'
+# `w: file:///a/b/X.kt:12:3 message` / `w: /a/b/build.gradle.kts:83:17: message`
+compiler_warning='^w: (file://)?/[^ ]+\.kts?:[0-9]+:[0-9]+:? '
 
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
@@ -37,10 +52,24 @@ while :; do
   gradle "$@" 2>&1 | tee "$log"
   rc=${PIPESTATUS[0]}
   if [ "$rc" -eq 0 ]; then
-    warnings="$(grep -E '^w: ' "$log" | grep -Fv "$generated_code" || true)"
+    stale="$(grep -E '^> Task :[^ ]*:compile[A-Za-z]*Kotlin (UP-TO-DATE|FROM-CACHE)' "$log" || true)"
+    if [ -n "$stale" ] && [ "${CI:-}" = "true" ]; then
+      echo "::error::gradle $*: a Kotlin compile did not run (${stale//$'\n'/; }), so its warnings were never printed and the warning check (#4946) cannot see them. CI must not restore Gradle build outputs; remove that cache."
+      exit 1
+    fi
+    while IFS= read -r line; do
+      [ -n "$line" ] && echo "::warning::gradle $*: a w: line that is not a compiler warning about a source file (not failing the job): ${line#w: }"
+    done <<< "$(grep -E '^w: ' "$log" | grep -Ev "$compiler_warning" || true)"
+    warnings="$(grep -E "$compiler_warning" "$log" | grep -Fv "$generated_code" || true)"
     [ -z "$warnings" ] && exit 0
+    count="$(printf '%s\n' "$warnings" | wc -l | tr -d ' ')"
+    if [ "${PYREON_ALLOW_KOTLIN_WARNINGS:-}" = "1" ]; then
+      while IFS= read -r line; do echo "::warning::Kotlin compiler warning: ${line#w: }"; done <<< "$warnings"
+      echo "::warning::gradle $*: ${count} compiler warning(s) allowed by PYREON_ALLOW_KOTLIN_WARNINGS=1 (for a Kotlin/AGP bump only)."
+      exit 0
+    fi
     while IFS= read -r line; do echo "::error::Kotlin compiler warning: ${line#w: }"; done <<< "$warnings"
-    echo "::error::gradle $*: the build succeeded with $(printf '%s\n' "$warnings" | wc -l | tr -d ' ') compiler warning(s); an app's build must be warning-free (#4946). Fix each at its cause."
+    echo "::error::gradle $*: the build succeeded with ${count} compiler warning(s); an app's build must be warning-free (#4946). Fix each at its cause."
     exit 1
   fi
   if [ "$attempt" -lt "$max_attempts" ] && grep -Eq "$download_failure" "$log"; then

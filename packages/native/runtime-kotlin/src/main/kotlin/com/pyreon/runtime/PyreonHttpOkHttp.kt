@@ -18,8 +18,16 @@
 // source besides the websocket transport that imports okhttp3, so the
 // dependency stays attributable to exactly one file per capability, and the
 // per-service kotlinc verify compiles it against an okhttp3 stub set that
-// mirrors the real surface of the OkHttp the apps pin (5.x) EXACTLY (a
-// superset stub masks — the 4x-documented stub-design rule).
+// mirrors the real surface EXACTLY (a superset stub masks — the 4x-documented
+// stub-design rule), once per supported OkHttp shape.
+//
+// ## Supported OkHttp: 4.12 and 5.x
+//
+// This file ships as SOURCE and compiles against whatever OkHttp the app pins:
+// create-multiplatform 0.52/0.53 scaffolded 4.12.0, 0.54+ pins 5.x. The one
+// member that differs between them here is `Response.body` (nullable in 4.x,
+// non-null in 5.x), read through `pyreonBodyText`, which compiles warning-free
+// on both (verify-kotlin checks both shapes, #4946).
 //
 // ## Threading
 //
@@ -45,6 +53,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.ResponseBody
 import okio.BufferedSink
 
 private val sharedHttpClient: OkHttpClient by lazy { OkHttpClient() }
@@ -130,13 +140,21 @@ public object PyreonHttpOkHttp : PyreonHttpExecutor {
             return PyreonHttpResponse(
                 status = response.code,
                 headers = headers,
-                // `body.string()` consumes the stream exactly once — reading
-                // it twice returns empty, which is why it is captured here
-                // rather than handed out lazily. OkHttp 5 (the version apps
-                // pin) gives every response a non-null body, empty when the
-                // server sent none.
-                body = response.body.string(),
+                body = pyreonBodyText(response),
             )
         }
     }
+}
+
+/**
+ * The response body as text: `string()` consumes the stream exactly once
+ * (reading it twice returns empty), which is why it is captured eagerly. The
+ * explicitly nullable local is what compiles WITHOUT a warning on both OkHttp
+ * majors: 4.x declares `body` nullable (a bare `.string()` does not compile),
+ * 5.x non-null (a `?.` directly on it is an "unnecessary safe call" warning in
+ * every app). Empty when there is no body.
+ */
+private fun pyreonBodyText(response: Response): String {
+    val body: ResponseBody? = response.body
+    return body?.string() ?: ""
 }

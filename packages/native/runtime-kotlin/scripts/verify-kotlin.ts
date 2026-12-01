@@ -1250,7 +1250,8 @@ class BigDecimal {
 `
 
 // PyreonHttpOkHttp-specific stubs — the okhttp3 REQUEST/RESPONSE surface of
-// the version every app pins (5.x), mirrored EXACTLY. Deliberately SEPARATE from OKHTTP3_STUBS above (which
+// the supported versions (4.12 and 5.x), mirrored EXACTLY; the one member whose
+// shape differs, `Response.body`, is filled in per version (`okhttpHttpStubs`). Deliberately SEPARATE from OKHTTP3_STUBS above (which
 // mirrors the websocket surface): each service compiles alone against only its
 // own stubs, and merging the two would hand the websocket check a
 // `newCall`/`execute` it never uses, and this one a `newWebSocket` it never
@@ -1260,9 +1261,12 @@ class BigDecimal {
 // takes `(String, RequestBody?)` — a NULLABLE body, which is the whole reason
 // the executor branches per verb; `toRequestBody` and `toMediaTypeOrNull` are
 // COMPANION extensions in 4.x (not top-level functions); `Response` is
-// `Closeable` so `use { }` resolves; `Response.body` is NON-NULL in 5.x (it
-// was nullable in 4.x, and a `?.` on it is a compiler warning in every app)
-// and `string()` consumes the stream; and `Headers` is `Iterable<Pair<String,
+// `Closeable` so `use { }` resolves; `Response.body` is NULLABLE in 4.x and
+// NON-NULL in 5.x, and the runtime ships as SOURCE compiled against whichever
+// the app pins (create-multiplatform 0.52/0.53 scaffolded 4.12.0, 0.54+ pins
+// 5.x), so the service is compiled against BOTH shapes and must be free of
+// warnings on each (#4946: a `?.` on the 5.x body warned in every app; a bare
+// `.string()` does not compile on 4.x); and `string()` consumes the stream; and `Headers` is `Iterable<Pair<String,
 // String>>`, which is what makes the destructuring loop compile.
 // The Android surface PyreonUploadAndroid.kt resolves a `content://` URI through — exactly
 // what that file touches, one file per real package (per-service stubs stay minimal:
@@ -1325,6 +1329,15 @@ interface BufferedSink {
 }
 `
 
+/** `Response.body` per supported OkHttp major: nullable in 4.x, non-null in 5.x. */
+const OKHTTP_RESPONSE_BODY = {
+  '4': 'val body: ResponseBody? = null',
+  '5': 'val body: ResponseBody = ResponseBody()',
+} as const
+
+const okhttpHttpStubs = (major: keyof typeof OKHTTP_RESPONSE_BODY): string =>
+  OKHTTP3_HTTP_STUBS.replace('__RESPONSE_BODY__', OKHTTP_RESPONSE_BODY[major])
+
 const OKHTTP3_HTTP_STUBS = `package okhttp3
 
 import java.io.Closeable
@@ -1362,7 +1375,7 @@ class ResponseBody {
 class Response : Closeable {
   val code: Int = 0
   val headers: Headers = Headers()
-  val body: ResponseBody = ResponseBody()
+  __RESPONSE_BODY__
   override fun close() {}
 }
 
@@ -1953,7 +1966,7 @@ try {
     writeFileSync(join(tempDir, 'UploadAndroidProvider.kt'), UPLOAD_ANDROID_PROVIDER_STUBS, 'utf8')
   }
   if (SERVICE === 'PyreonHttpOkHttp') {
-    writeFileSync(okhttpHttpPath, OKHTTP3_HTTP_STUBS, 'utf8')
+    writeFileSync(okhttpHttpPath, okhttpHttpStubs('5'), 'utf8')
     // The one okio member a streamed body writes through. Its own file: okio is a separate package.
     writeFileSync(join(tempDir, 'OkioSink.kt'), OKIO_SINK_STUBS, 'utf8')
   }
@@ -2387,6 +2400,30 @@ try {
     console.error('[verify-kotlin] FAILED — kotlinc exited non-zero')
     console.error(stderr)
     process.exit(1)
+  }
+
+  // PyreonHttpOkHttp compiles in apps on OkHttp 4.12 AND 5.x (see the stubs):
+  // compile it against both shapes, and fail on any warning in the source on
+  // either, so neither "does not compile on 4" nor "warns on 5" can come back.
+  if (SERVICE === 'PyreonHttpOkHttp') {
+    const outcomes: Array<[string, string]> = [['5', stderr]]
+    writeFileSync(okhttpHttpPath, okhttpHttpStubs('4'), 'utf8')
+    const r4 = spawnSync(kotlinc, finalKotlincArgs, { encoding: 'utf8' })
+    if (r4.status !== 0) {
+      console.error('[verify-kotlin] FAILED — PyreonHttpOkHttp.kt does not compile against the OkHttp 4.x shape:')
+      console.error(r4.stderr ?? '')
+      process.exit(1)
+    }
+    outcomes.push(['4', r4.stderr ?? ''])
+    for (const [major, out] of outcomes) {
+      const warnings = out.split('\n').filter((l) => /PyreonHttpOkHttp\.kt:\d+:\d+:\s*warning:/.test(l))
+      if (warnings.length > 0) {
+        console.error(`[verify-kotlin] FAILED — PyreonHttpOkHttp.kt warns against the OkHttp ${major}.x shape (it compiles in every app):`)
+        for (const line of warnings) console.error(`  ${line}`)
+        process.exit(1)
+      }
+    }
+    console.log('[verify-kotlin] ✓ PyreonHttpOkHttp.kt compiles warning-free against OkHttp 4.x and 5.x shapes')
   }
 
   console.log(

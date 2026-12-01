@@ -321,7 +321,7 @@ describe('native-gradle.sh', () => {
   const SCRIPT = resolve(import.meta.dirname, '../../../../../scripts/native-gradle.sh')
 
   /** Put a fake `gradle` first on PATH: attempt N prints `outputs[N-1]` and exits `codes[N-1]`. */
-  function runWithFakeGradle(outputs: string[], codes: number[]) {
+  function runWithFakeGradle(outputs: string[], codes: number[], env: Record<string, string> = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-gradle-'))
     const counter = join(dir, 'count')
     writeFileSync(counter, '0')
@@ -335,7 +335,7 @@ describe('native-gradle.sh', () => {
       encoding: 'utf8',
       // spawnSync blocks the event loop, so vitest's own timeout cannot fire.
       timeout: 15_000,
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0' },
+      env: { ...process.env, PYREON_ALLOW_KOTLIN_WARNINGS: '', PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0', ...env },
     })
     return { status: r.status, stdout: r.stdout, calls: Number(readFileSync(counter, 'utf8')) }
   }
@@ -393,6 +393,33 @@ describe('native-gradle.sh', () => {
       [0],
     )
     expect(r).toMatchObject({ status: 0, calls: 1 })
+    expect(r.stdout).not.toContain('::error::')
+  })
+
+  it('never fails on a w: line that is not a compiler warning about a source file', () => {
+    const r = runWithFakeGradle(['w: Kotlin daemon fell back to in-process compilation\nBUILD SUCCESSFUL in 2s'], [0])
+    expect(r).toMatchObject({ status: 0, calls: 1 })
+    expect(r.stdout).toContain('::warning::gradle assembleDebug --stacktrace: a w: line that is not a compiler warning about a source file')
+    expect(r.stdout).not.toContain('::error::')
+  })
+
+  it('fails under CI when a Kotlin compile did not run, so the check cannot pass on silence', () => {
+    const out = '> Task :app:compileDebugKotlin FROM-CACHE\nBUILD SUCCESSFUL in 2s'
+    const r = runWithFakeGradle([out], [0], { CI: 'true' })
+    expect(r).toMatchObject({ status: 1, calls: 1 })
+    expect(r.stdout).toContain('::error::gradle assembleDebug --stacktrace: a Kotlin compile did not run (> Task :app:compileDebugKotlin FROM-CACHE)')
+    // Locally an incremental build is normal.
+    expect(runWithFakeGradle([out], [0], { CI: '' })).toMatchObject({ status: 0 })
+  })
+
+  it('PYREON_ALLOW_KOTLIN_WARNINGS=1 (a Kotlin/AGP bump) reports the warnings and passes', () => {
+    const r = runWithFakeGradle(
+      ["w: file:///w/packages/a/X.kt:1:2 'foo' is deprecated.\nBUILD SUCCESSFUL in 2s"],
+      [0],
+      { PYREON_ALLOW_KOTLIN_WARNINGS: '1' },
+    )
+    expect(r).toMatchObject({ status: 0, calls: 1 })
+    expect(r.stdout).toContain("::warning::Kotlin compiler warning: file:///w/packages/a/X.kt:1:2 'foo' is deprecated.")
     expect(r.stdout).not.toContain('::error::')
   })
 
