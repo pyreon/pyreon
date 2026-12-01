@@ -45,6 +45,7 @@ export function readFirstPublished(root: string): Record<string, string> {
   const file = join(root, FIRST_PUBLISHED_FILE)
   if (!existsSync(file)) return {}
   const data = JSON.parse(readFileSync(file, 'utf8')) as { packages?: Record<string, string> }
+
   return data.packages ?? {}
 }
 
@@ -80,6 +81,7 @@ export function publishablePackages(root: string): Map<string, string> {
       if (json.name && !json.private) out.set(json.name, join(categoryDir, pkg))
     }
   }
+
   return out
 }
 
@@ -100,6 +102,7 @@ export function recordBootstrap(root: string, name: string, version: string, pkg
   if (record[name]) return { recorded: null, rewritten: [] }
   const first = stableBase(version)
   writeFirstPublished(root, { ...record, [name]: first })
+
   return { recorded: first, rewritten: rewritePackageManifests(root, pkgDir, version) }
 }
 
@@ -109,6 +112,7 @@ function npmTimes(name: string): Record<string, string> | null {
     if (/E404|404 Not Found/i.test(r.stderr)) return null
     throw new Error(`[Pyreon] first-published: npm view ${name} failed: ${r.stderr.trim()}`)
   }
+
   return JSON.parse(r.stdout) as Record<string, string>
 }
 

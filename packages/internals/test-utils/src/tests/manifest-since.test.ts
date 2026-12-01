@@ -36,12 +36,14 @@ import {
 const REPO = resolve(__dirname, '../../../../..')
 
 const temps: string[] = []
+
 function tempDir(): string {
   // realpath: the module loader resolves `/var` → `/private/var` on macOS and would miss the file.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'manifest-since-')))
   temps.push(dir)
   return dir
 }
+
 afterEach(() => {
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -303,6 +305,7 @@ function fixtureRepo(manifest = MANIFEST): string {
   write(root, 'packages/fundamentals/x/src/other.ts', `export const cursor = { since: 'next' }\n`)
   write(root, 'scripts/first-published.json', JSON.stringify({ packages: { '@pyreon/core': '0.1.0', '@pyreon/x': '0.53.0' } }))
   write(root, '.changeset/x-fresh.md', `---\n'@pyreon/x': minor\n---\n\nAdd fresh.\n`)
+
   return root
 }
 

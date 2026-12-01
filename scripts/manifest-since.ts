@@ -73,6 +73,7 @@ export function compareStable(a: string, b: string): number {
   const x = parseVersion(stableBase(a))
   const y = parseVersion(stableBase(b))
   if (!x || !y) throw new Error(`[Pyreon] manifest-since: cannot compare '${a}' and '${b}'.`)
+
   return x.major - y.major || x.minor - y.minor || x.patch - y.patch
 }
 
@@ -120,6 +121,7 @@ export function findSinceSentinels(text: string, filename = 'manifest.ts'): Span
     }
   }
   visit(parsed.program)
+
   return spans.sort((a, b) => a.start - b.start)
 }
 
@@ -129,6 +131,7 @@ export function rewriteSinceSentinel(text: string, version: string, filename = '
   const spans = findSinceSentinels(text, filename)
   let out = text
   for (const { start, end, quote } of [...spans].reverse()) out = `${out.slice(0, start)}${quote}${target}${quote}${out.slice(end)}`
+
   return { text: out, count: spans.length }
 }
 
@@ -149,6 +152,7 @@ export function manifestPackageDirs(root: string): string[] {
       if (existsSync(join(pkgDir, 'src', 'manifest.ts'))) out.push(pkgDir)
     }
   }
+
   return out
 }
 
@@ -172,6 +176,7 @@ export function rewritePackageManifests(root: string, pkgDir: string, version: s
     writeFileSync(file, text)
     changed.push({ file: relative(root, file), count })
   }
+
   return changed
 }
 
@@ -217,6 +222,7 @@ export function pendingChangesets(root: string): string[] {
     const pre = JSON.parse(readFileSync(prePath, 'utf8')) as { changesets?: string[] }
     consumed = new Set(pre.changesets ?? [])
   }
+
   return readdirSync(dir)
     .filter((f) => f.endsWith('.md') && f !== 'README.md')
     .map((f) => f.slice(0, -3))
@@ -237,6 +243,7 @@ export function regenerateDocs(root: string, run: (root: string) => number | nul
     '::warning title=manifest-since::gen-docs failed after the since rewrite. The manifests carry the right versions; ' +
       'the generated docs are stale and the Version PR Docs Sync check will say so. Run `bun run gen-docs` on the Version PR branch and push.',
   )
+
   return false
 }
 

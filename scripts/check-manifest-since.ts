@@ -51,7 +51,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { findManifests, type LoadedManifest, type PackageManifest } from '../packages/internals/manifest/src'
-import { readFirstPublished } from './first-published'
+import { FIRST_PUBLISHED_FILE, readFirstPublished } from './first-published'
 import {
   compareStable,
   NEXT,
@@ -108,6 +108,7 @@ export function sinceValues(manifest: PackageManifest): SinceValue[] {
       values.push({ where: `deprecated ${entry.name}`, value: entry.deprecated.since, kind: 'deprecated', entry: entry.name })
     }
   }
+
   return values
 }
 
@@ -163,6 +164,7 @@ export function checkManifestSince({ packages, pending }: Pick<SinceInput, 'pack
       }
     }
   }
+
   return findings
 }
 
@@ -184,6 +186,7 @@ function scratchDir(moduleRoot: string, prefix: string): string {
     mkdirSync(join(dir, 'node_modules', '@pyreon'), { recursive: true })
     symlinkSync(manifestPkg, join(dir, 'node_modules', '@pyreon', 'manifest'))
   }
+
   return dir
 }
 
@@ -209,6 +212,7 @@ async function unreachedSentinels(
     rewritePackageManifests(scratch, copy, PROBE_VERSION)
     const probed = (await load(scratch)).find((m) => m.manifest.name === name)
     if (!probed) return [`manifest (the rewritten copy of ${name} did not load)`]
+
     return sinceValues(probed.manifest)
       .filter((v) => v.value === NEXT)
       .map((v) => v.where)
@@ -223,6 +227,7 @@ export function pickReleaseTag(tags: string[], current: string): string | null {
     .filter((t) => /^v\d+\.\d+\.\d+$/.test(t))
     .filter((t) => compareStable(t.slice(1), current) <= 0)
     .sort((a, b) => compareStable(a.slice(1), b.slice(1)))
+
   return stable.at(-1) ?? null
 }
 
@@ -310,6 +315,7 @@ export async function readRepoSinceInput(root: string, options: ReadOptions = {}
       releasedNames,
     })
   }
+
   return { packages, pending: pendingChangesets(root), notes }
 }
 
@@ -342,16 +348,24 @@ export async function sweep(gitDir: string, base: string, refs: string[]): Promi
       results.push({ ref, findings: [], error: `does not merge cleanly into ${base}; resolve the conflict, then sweep again` })
       continue
     }
+    if (git(gitDir, ['cat-file', '-e', `${tree}:${FIRST_PUBLISHED_FILE}`]).status !== 0) {
+      results.push({
+        ref,
+        findings: [],
+        error: `the merge has no ${FIRST_PUBLISHED_FILE}; sweep against a base that contains this gate (origin/main once #4999 is merged, or its branch)`,
+      })
+      continue
+    }
     const scratch = scratchDir(gitDir, 'sweep-')
     try {
       extractTree(gitDir, tree, SWEEP_PATHS, scratch)
-      if (!existsSync(join(scratch, 'scripts'))) mkdirSync(join(scratch, 'scripts'))
       const input = await readRepoSinceInput(scratch, { gitDir, moduleRoot: gitDir })
       results.push({ ref, findings: checkManifestSince(input) })
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
   }
+
   return results
 }
 
