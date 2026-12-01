@@ -295,17 +295,8 @@ export function createAuth(opts: AuthOptions): Auth {
       const next: TokenResponse = { ...t, refresh_token: t.refresh_token ?? current.refresh_token }
       if (next.id_token === undefined && current.id_token !== undefined) next.id_token = current.id_token
       let verified = claims.peek()
-      // Identity is established at sign-in, where the nonce binds it to this browser. A refresh
-      // carries no nonce, so it can confirm that identity but never introduce one. Checked BEFORE
-      // the token is verified: it needs no keys, so the outcome cannot depend on whether the key
-      // set is reachable (an outage must not turn this refusal into a kept session).
-      if (t.id_token && verified === null) {
-        throw new AuthError(
-          'subject_changed',
-          'refresh returned an id_token for a session that was signed in without one — sign in again with the openid scope to establish an identity',
-        )
-      }
-      if (t.id_token && verified !== null) {
+      refuseNewIdentity(t, verified)
+      if (t.id_token) {
         // A refreshed ID token carries no new nonce (OIDC Core §12.2) but must be
         // for the same user: a different `sub` means the session changed hands.
         let c: IdTokenClaims
@@ -330,7 +321,7 @@ export function createAuth(opts: AuthOptions): Auth {
           }
           throw e
         }
-        if (c.sub !== verified.sub) {
+        if (c.sub !== verified?.sub) {
           throw new AuthError('subject_changed', 'refreshed id_token is for a different user — sign in again')
         }
         verified = c
@@ -526,6 +517,21 @@ function callbackHref(url: string, redirectUri: string): string {
     return new URL(url).href
   } catch {
     throw new AuthError('invalid_callback', 'the callback must be an absolute URL, or the path and query of the request (e.g. Node\'s req.url)')
+  }
+}
+
+/**
+ * Identity is established at sign-in, where the nonce binds it to this browser. A refresh carries
+ * no nonce, so it can confirm that identity but never introduce one. Checked BEFORE the refreshed
+ * token is verified: it needs no keys, so the outcome cannot depend on whether the key set is
+ * reachable (an outage must not turn this refusal into a kept session).
+ */
+function refuseNewIdentity(t: TokenResponse, held: IdTokenClaims | null): void {
+  if (t.id_token && held === null) {
+    throw new AuthError(
+      'subject_changed',
+      'refresh returned an id_token for a session that was signed in without one — sign in again with the openid scope to establish an identity',
+    )
   }
 }
 
