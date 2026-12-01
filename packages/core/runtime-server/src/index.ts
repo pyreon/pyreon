@@ -405,6 +405,26 @@ function newRequestCtx(): RequestCtx {
   return { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [] }
 }
 
+/**
+ * The same request with its own copy of the context stack (a late Suspense
+ * boundary's view of it). `holds` reads and writes through to `req`, so a
+ * render held inside the fork holds the request itself, and the owner scope
+ * and registries are shared: releasing through the fork is releasing `req`.
+ */
+function forkRequestCtx(req: RequestCtx): RequestCtx {
+  return {
+    stack: req.stack.slice(),
+    scope: req.scope,
+    registries: req.registries,
+    get holds() {
+      return req.holds
+    },
+    set holds(n: number) {
+      req.holds = n
+    },
+  }
+}
+
 /** Take one more hold on `req` (a render starting inside it). */
 function holdRequest(req: RequestCtx): RequestCtx {
   req.holds++
@@ -824,6 +844,17 @@ export interface RenderToStreamOptions {
    * them. Without it streaming forced apps onto `'unsafe-inline'`.
    */
   nonce?: string
+  /**
+   * Called once, when the SHELL has rendered (everything outside Suspense
+   * boundaries that are still pending, including awaited async components);
+   * its return value goes out ahead of the shell, in the same first chunk.
+   * While it is set, nothing is handed to the consumer before that point, so
+   * whatever the shell render collected (the `useHead()` registrations a
+   * document `<head>` needs) can be written in front of it.
+   * `@pyreon/server`'s stream mode uses it to put the page's head in `<head>`.
+   * Unset, the stream is byte- and chunk-identical to before.
+   */
+  shellPrefix?: () => string
 }
 
 /**
@@ -882,8 +913,16 @@ export function renderToStream(
   return new ReadableStream<string>({
     start(controller) {
       let pendingOut = ''
+      // Held until the shell is complete when the caller writes a prefix
+      // from what the shell render collected (see `shellPrefix`).
+      let shellHeld = options.shellPrefix !== undefined
+      const releaseShell = (): void => {
+        if (!shellHeld) return
+        shellHeld = false
+        pendingOut = (options.shellPrefix as () => string)() + pendingOut
+      }
       const flush = (): void => {
-        if (pendingOut === '') return
+        if (shellHeld || pendingOut === '') return
         const out = pendingOut
         pendingOut = ''
         if (!signal.aborted) controller.enqueue(out)
@@ -939,6 +978,7 @@ export function renderToStream(
             // ones). Each batch is RACED against the abort signal so a mid-flight
             // child doesn't keep us blocked after the consumer hung up.
             // The shell is complete: hand it over before waiting on boundaries.
+            releaseShell()
             flush()
             while (ctx.pending.length > 0) {
               if (signal.aborted) break
@@ -973,6 +1013,7 @@ export function renderToStream(
               return
             }
             // Deliver what rendered before the failure, then error the stream.
+            releaseShell()
             flush()
             controller.error(err)
           })
@@ -1394,11 +1435,16 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   await streamNode(fallback ?? null, enqueue)
   enqueue('</div>')
 
-  // Capture the context store for the async resolution so it inherits context.
-  // `?? []` is defensive — the streaming pipeline always runs inside an active
-  // `_contextAls` run, so `getStore()` is defined here.
+  // The async resolution runs AFTER the shell: by then every ancestor
+  // component has trimmed its `provide()` frames off the shared request stack,
+  // and sibling boundaries push and trim on it concurrently. It gets its own
+  // copy of the stack as it is NOW, so a late child reads the providers of its
+  // ancestors (router, head, theme, i18n), as it does in string mode and on
+  // the client. Holds, owner scope and registries stay the request's own.
+  // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
+  // inside an active `_contextAls` run, so `getStore()` is defined here.
   /* v8 ignore next */
-  const ctxStore = _contextAls.getStore() ?? newRequestCtx()
+  const ctxStore = forkRequestCtx(_contextAls.getStore() ?? newRequestCtx())
 
   // Queue async resolution — runs in parallel, emits to the main stream when done.
   // Errors are caught per-boundary so one failing Suspense doesn't abort the

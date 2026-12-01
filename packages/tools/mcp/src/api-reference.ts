@@ -2449,6 +2449,29 @@ const doc = \`<!doctype html><html\${attrs(htmlAttrs)}><head>\${head}</head><bod
 - Interpolating \`htmlAttrs\` / \`bodyAttrs\` directly (\`<html\${htmlAttrs}>\`) — they are \`Record<string, string>\` objects, not strings; interpolating them renders \`[object Object]\`. Serialize the entries first`,
   },
 
+  'head/createHeadCollector': {
+    signature: 'createHeadCollector(options?: { nonce?: string }): { context: HeadContextValue; wrap(app: VNode): VNode; render(): { head: string; htmlAttrs: Record<string, string>; bodyAttrs: Record<string, string> }; version(): number }',
+    example: `import { createHeadCollector } from '@pyreon/head/ssr'
+import { renderToStream } from '@pyreon/runtime-server'
+
+const collector = createHeadCollector({ nonce })
+const stream = renderToStream(collector.wrap(<App />), {
+  shellPrefix: () => shellStart + collector.render().head + shellRest,
+})`,
+    notes: `Collect \`useHead()\` from a render you drive yourself (\`@pyreon/head/ssr\`) — \`renderToStream\`, or any pipeline that is not \`renderToString\`. Render \`wrap(app)\`, or \`provide(HeadContext, collector.context)\` at request scope before the render; then call \`render()\` whenever you need the serialized head (for a stream: inside \`renderToStream\`'s \`shellPrefix\`). \`version()\` changes on every registration, so a stream can tell whether a resolved Suspense boundary changed the head after the shell left. \`renderWithHead\` is this plus \`renderToString\`; \`@pyreon/server\`'s stream mode uses it. See also: renderWithHead, headUpdateScript. Added in v0.56.0.`,
+    mistakes: `- Rendering \`app\` instead of \`collector.wrap(app)\` (and not providing \`collector.context\`) — every \`useHead()\` registers nowhere and \`render()\` returns an empty head
+- Reading \`render()\` before the render reached the components — with a stream, read it in \`shellPrefix\`, which runs once the shell has rendered`,
+  },
+
+  'head/headUpdateScript': {
+    signature: 'headUpdateScript(collected: { head: string; htmlAttrs: Record<string, string>; bodyAttrs: Record<string, string> }, nonce?: string): string',
+    example: `import { headUpdateScript } from '@pyreon/head/ssr'
+
+push(boundaryChunk)
+if (collector.version() !== sentVersion) push(headUpdateScript(collector.render(), nonce))`,
+    notes: `An inline \`<script data-pyreon-head-stream>\` (\`@pyreon/head/ssr\`) that brings the client's live \`<head>\` and \`<html>\` / \`<body>\` attributes to a collected head: sets the title, replaces or appends each keyed tag (re-creating \`<script>\` tags so they run), removes keyed tags the head no longer has, and writes the attribute ownership marker — the same keys and markers \`syncDom\` uses, so hydration adopts what it wrote instead of duplicating it. It removes itself after running. Attribute names go through the head guard (no event handlers). \`@pyreon/server\` emits it in stream mode after a Suspense boundary that changed the head after the shell left. The nonce, when given, is stamped on the tag. Crawlers that do not run scripts never see its effect. See also: createHeadCollector. Added in v0.56.0.`,
+  },
+
   'head/createHeadContext': {
     signature: '() => HeadContextValue',
     example: `import { createHeadContext, HeadContext } from '@pyreon/head'
@@ -3230,7 +3253,7 @@ export default createHandler({
   mode: "stream",  // or "string"
   onError: (error, { phase, request }) => Sentry.captureException(error, { tags: { phase } }),
 })`,
-    notes: 'Build a production SSR handler from your `App`, `routes`, and optional template / client entry / middleware. The template is precompiled once at handler-creation (split into 4 parts to skip three string scans per request); a missing `<!--pyreon-app-->` placeholder throws at creation time, not per request. Middleware runs before render with `ctx.locals` for cross-middleware data passing — return a `Response` to short-circuit the chain. `mode: "stream"` uses `renderToStream` so Suspense boundaries flush out-of-order; `mode: "string"` uses `renderToString` (default). `onError(error, { request, phase })` receives every unexpected server error (`phase`: `middleware` — including API routes —, `render`, `stream`, `action` from zero server actions, or `reported` via `ctx.reportError`) to forward to Sentry / OpenTelemetry; it runs after the console line, never changes the 500 response, and a throwing hook is caught. `clientPreload: { app?, islands? }` (base-prefixed hrefs) emits `<link rel=modulepreload>` for what the client entry loads with a dynamic import, per page kind: `app` on a page that starts the app, `islands` on an islands-only page with an island to hydrate (string mode in the head; streaming puts the app set in the head and the islands set before the scripts). `@pyreon/zero` fills it from the client manifest for `startClientLazy`. See also: prerender, island, useRequestLocals.',
+    notes: `Build a production SSR handler from your \`App\`, \`routes\`, and optional template / client entry / middleware. The template is precompiled once at handler-creation (split into 4 parts to skip three string scans per request); a missing \`<!--pyreon-app-->\` placeholder throws at creation time, not per request. Middleware runs before render with \`ctx.locals\` for cross-middleware data passing — return a \`Response\` to short-circuit the chain. \`mode: "stream"\` uses \`renderToStream\` so Suspense boundaries flush out-of-order, and writes the shell's \`useHead()\` into \`<head>\` (late boundaries' head arrives by inline script); \`mode: "string"\` uses \`renderToString\` (default). \`onError(error, { request, phase })\` receives every unexpected server error (\`phase\`: \`middleware\` — including API routes —, \`render\`, \`stream\`, \`action\` from zero server actions, or \`reported\` via \`ctx.reportError\`) to forward to Sentry / OpenTelemetry; it runs after the console line, never changes the 500 response, and a throwing hook is caught. \`clientPreload: { app?, islands? }\` (base-prefixed hrefs) emits \`<link rel=modulepreload>\` for what the client entry loads with a dynamic import, per page kind: \`app\` on a page that starts the app, \`islands\` on an islands-only page with an island to hydrate (string mode in the head; streaming puts the app set in the head and the islands set before the scripts). \`@pyreon/zero\` fills it from the client manifest for \`startClientLazy\`. See also: prerender, island, useRequestLocals.`,
     mistakes: `- Omitting \`<!--pyreon-app-->\` from the custom template — throws at handler-creation, not per request
 - Returning a \`Response\` from middleware and expecting downstream middleware to still run — the chain short-circuits on the first \`Response\`
 - Reading \`ctx.locals\` from inside the component without \`useRequestLocals()\` — the component tree only sees locals when bridged through that hook
@@ -3547,7 +3570,7 @@ const html = await renderToString(<App />)`,
   },
 
   'runtime-server/renderToStream': {
-    signature: 'renderToStream(root: VNode | null, options?: { signal?: AbortSignal; suspenseTimeoutMs?: number; nonce?: string }): ReadableStream<string>',
+    signature: 'renderToStream(root: VNode | null, options?: { signal?: AbortSignal; suspenseTimeoutMs?: number; nonce?: string; shellPrefix?: () => string }): ReadableStream<string>',
     example: `import { renderToStream } from "@pyreon/runtime-server"
 
 return new Response(renderToStream(<App />, {
@@ -3556,9 +3579,9 @@ return new Response(renderToStream(<App />, {
 }), {
   headers: { "content-type": "text/html" },
 })`,
-    notes: `Render to a Web-standard \`ReadableStream<string>\` with true progressive flushing — synchronous subtrees enqueue immediately, async component boundaries are awaited in order. Suspense boundaries stream OUT OF ORDER: the fallback is emitted inline at once, and the resolved children arrive later as a \`<template>\` + a tiny inline swap \`<script>\` that replaces the placeholder client-side — without blocking the rest of the page. Each call gets its own isolated ALS context stack. A Suspense boundary that does not resolve within the per-boundary timeout (default 30_000 ms, configurable via \`options.suspenseTimeoutMs\`; pass \`Infinity\` to disable) leaves its fallback in place and a dev-mode warning fires; a boundary that throws also leaves the fallback (no swap script emitted). Pass \`options.signal\` (e.g. \`Request.signal\`) to abort pending Suspense work when the consumer disconnects. Pass \`options.nonce\` (the per-request CSP nonce) and every inline \`<script>\`/\`<style>\` the stream emits carries it, so a strict \`script-src 'nonce-…'\` policy admits the Suspense swaps; \`@pyreon/server\` forwards \`ctx.locals.cspNonce\` automatically. See also: renderToString.`,
+    notes: `Render to a Web-standard \`ReadableStream<string>\` with true progressive flushing — synchronous subtrees enqueue immediately, async component boundaries are awaited in order. Suspense boundaries stream OUT OF ORDER: the fallback is emitted inline at once, and the resolved children arrive later as a \`<template>\` + a tiny inline swap \`<script>\` that replaces the placeholder client-side — without blocking the rest of the page. Each call gets its own isolated ALS context stack. A Suspense boundary that does not resolve within the per-boundary timeout (default 30_000 ms, configurable via \`options.suspenseTimeoutMs\`; pass \`Infinity\` to disable) leaves its fallback in place and a dev-mode warning fires; a boundary that throws also leaves the fallback (no swap script emitted). Pass \`options.signal\` (e.g. \`Request.signal\`) to abort pending Suspense work when the consumer disconnects. Pass \`options.nonce\` (the per-request CSP nonce) and every inline \`<script>\`/\`<style>\` the stream emits carries it, so a strict \`script-src 'nonce-…'\` policy admits the Suspense swaps; \`@pyreon/server\` forwards \`ctx.locals.cspNonce\` automatically. Pass \`options.shellPrefix\` and nothing is handed over until the SHELL (everything outside pending Suspense boundaries, awaited async components included) has rendered; the function is then called once and its return goes out ahead of the shell in the first chunk, so whatever the shell render collected (the document \`<head>\`) can be written in front of it — \`@pyreon/server\`'s stream mode uses it for \`useHead()\`. A late Suspense boundary resolves with the context stack of the moment it was created, so it reads its ancestors' providers (router, head, theme, locale) as it does in string mode. See also: renderToString.`,
     mistakes: `- Assuming Suspense children arrive in source order — they are swapped in as each boundary resolves; the fallback ships first, resolved content can arrive in any order
-- Expecting \`@pyreon/head\` tags registered inside a Suspense child to reach the document \`<head>\` — the head is flushed in the shell BEFORE any boundary resolves, so async-loaded data does not contribute to it
+- Expecting \`@pyreon/head\` tags registered inside a Suspense child that resolves after the shell to be in the document \`<head>\` bytes — the head leaves with the shell. \`@pyreon/server\` delivers them with an inline script after the boundary (crawlers that do not run scripts see only the shell's head); put a page's title and SEO meta outside Suspense
 - Treating a timed-out boundary as an error — by design the fallback simply stays; only a dev-mode \`console.warn\` signals it. Tune \`options.suspenseTimeoutMs\` to match your SLA (5_000–10_000 typical for user-facing apps; \`Infinity\` to disable entirely for export jobs / reports)
 - Buffering the whole stream before responding — that throws away the progressive-flush benefit; pass the stream straight into the \`Response\`
 - Forgetting \`signal: req.signal\` — without it, in-flight Suspense work keeps running (and tries to write to a closed stream) after the consumer disconnects`,

@@ -155,6 +155,8 @@ const page = `<!DOCTYPE html>
 
 `renderWithHead` (subpath `@pyreon/head/ssr`) creates its own `HeadContext`, runs `renderToString` from `@pyreon/runtime-server`, then serializes the resolved tags. `htmlAttrs` / `bodyAttrs` are space-prefixed strings ready to splice into the opening tags.
 
+**Streaming.** `createHeadCollector({ nonce })` collects `useHead()` from a render you drive yourself: render `collector.wrap(app)` (or `provide(HeadContext, collector.context)` at request scope) and read `collector.render()` when you need the head, for example in `renderToStream(app, { shellPrefix })`, which runs once the shell has rendered. `headUpdateScript(collector.render(), nonce)` is the inline script that applies a head registered after the shell left (keyed like the client, so hydration adopts it). `@pyreon/server`'s stream mode does both for you.
+
 **XSS hardening**: inline script/style/noscript bodies are not HTML-escaped (would break the content), but they cannot break out of the wrapping tag. A JSON data block (`application/ld+json`, `speculationrules`, `importmap`, any `+json` / `/json` type) has every `<` written as `\u003C` (via `escapeJsonForScript` from `@pyreon/core`), so it still `JSON.parse`s; script code, CSS and noscript get `</script>` / `</style>` / `</noscript>` and `<!--` rewritten (`<\/script>`, `<\!--`). A `%s` title template inserts the title literally — `$&`, `$'` and the like in a title are not replacement patterns.
 
 ## Subpath exports
@@ -162,7 +164,7 @@ const page = `<!DOCTYPE html>
 ```ts
 import { useHead } from '@pyreon/head/use-head'         // tree-shake fine-grained
 import { HeadProvider } from '@pyreon/head/provider'    // tree-shake fine-grained
-import { renderWithHead } from '@pyreon/head/ssr'       // SSR-only
+import { renderWithHead, createHeadCollector, headUpdateScript } from '@pyreon/head/ssr'  // SSR-only
 import { HeadContext, createHeadContext } from '@pyreon/head/context'  // sub-bundle-stable
 ```
 
@@ -173,7 +175,7 @@ The main entry re-exports everything from `/use-head` + `/provider` for ergonomi
 ## Caveats
 
 - `useHead()` called outside any `HeadProvider` / `renderWithHead` boundary is a **silent no-op** (does not throw).
-- `useHead()` inside a `<Suspense>` child does NOT reach the document `<head>` during SSR — the head is flushed in the shell before any boundary resolves. Hoist the call into the layout / shell-level component.
+- Streaming SSR (`@pyreon/server` `mode: 'stream'`): `useHead()` in the shell (everything outside a Suspense boundary that is still pending) is written into `<head>`. Inside a `<Suspense>` child that resolves after the shell left, it is applied on the client by an inline script (`headUpdateScript`), which crawlers that do not run scripts never see. Keep a page's title and SEO meta outside Suspense.
 - Speculation Rules are a declarative HINT. Supported browsers prefetch/prerender at their discretion; non-supporting browsers ignore the tag. It is NOT a replacement for `RouterLink prefetch`, which warms loader data.
 
 ## Documentation

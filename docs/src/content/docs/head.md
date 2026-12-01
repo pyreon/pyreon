@@ -145,6 +145,25 @@ function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 
 `useHead` is a no-op if no `HeadProvider` ancestor exists (CSR) or if called outside `renderWithHead` (SSR). It does not throw.
 
+### Streaming SSR
+
+With `@pyreon/server`'s `mode: 'stream'` (zero's `ssr: { mode: 'stream' }`), the document goes out once the app shell has rendered — everything outside Suspense boundaries that are still pending. Every `useHead()` the shell registers is in `<head>` of that first chunk, as in string mode. A `useHead()` inside a Suspense boundary that resolves later cannot change the `<head>` already sent; an inline script applies it on the client right after that boundary, keyed like the client so hydration does not duplicate it. Crawlers that do not run scripts see only the shell's head: keep a page's title and SEO meta outside Suspense.
+
+For a custom streaming pipeline, `createHeadCollector` and `headUpdateScript` (both in `@pyreon/head/ssr`) are the two halves:
+
+```ts
+import { createHeadCollector, headUpdateScript } from '@pyreon/head/ssr'
+import { renderToStream } from '@pyreon/runtime-server'
+
+const collector = createHeadCollector({ nonce })
+const stream = renderToStream(collector.wrap(<App />), {
+  // Runs once the shell has rendered; goes out ahead of it.
+  shellPrefix: () => templateStart.replace('<!--pyreon-head-->', () => collector.render().head),
+})
+// After a chunk in which collector.version() changed:
+// push(headUpdateScript(collector.render(), nonce))
+```
+
 ## UseHeadInput
 
 The full input interface for `useHead`:

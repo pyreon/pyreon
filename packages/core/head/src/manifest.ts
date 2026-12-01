@@ -138,6 +138,40 @@ const doc = \`<!doctype html><html\${attrs(htmlAttrs)}><head>\${head}</head><bod
       seeAlso: ['useHead', 'HeadProvider'],
     },
     {
+      name: 'createHeadCollector',
+      kind: 'function',
+      since: '0.56.0',
+      signature:
+        'createHeadCollector(options?: { nonce?: string }): { context: HeadContextValue; wrap(app: VNode): VNode; render(): { head: string; htmlAttrs: Record<string, string>; bodyAttrs: Record<string, string> }; version(): number }',
+      summary:
+        'Collect `useHead()` from a render you drive yourself (`@pyreon/head/ssr`) — `renderToStream`, or any pipeline that is not `renderToString`. Render `wrap(app)`, or `provide(HeadContext, collector.context)` at request scope before the render; then call `render()` whenever you need the serialized head (for a stream: inside `renderToStream`\'s `shellPrefix`). `version()` changes on every registration, so a stream can tell whether a resolved Suspense boundary changed the head after the shell left. `renderWithHead` is this plus `renderToString`; `@pyreon/server`\'s stream mode uses it.',
+      example: `import { createHeadCollector } from '@pyreon/head/ssr'
+import { renderToStream } from '@pyreon/runtime-server'
+
+const collector = createHeadCollector({ nonce })
+const stream = renderToStream(collector.wrap(<App />), {
+  shellPrefix: () => shellStart + collector.render().head + shellRest,
+})`,
+      mistakes: [
+        'Rendering `app` instead of `collector.wrap(app)` (and not providing `collector.context`) — every `useHead()` registers nowhere and `render()` returns an empty head',
+        'Reading `render()` before the render reached the components — with a stream, read it in `shellPrefix`, which runs once the shell has rendered',
+      ],
+      seeAlso: ['renderWithHead', 'headUpdateScript'],
+    },
+    {
+      name: 'headUpdateScript',
+      kind: 'function',
+      since: '0.56.0',
+      signature: 'headUpdateScript(collected: { head: string; htmlAttrs: Record<string, string>; bodyAttrs: Record<string, string> }, nonce?: string): string',
+      summary:
+        'An inline `<script data-pyreon-head-stream>` (`@pyreon/head/ssr`) that brings the client\'s live `<head>` and `<html>` / `<body>` attributes to a collected head: sets the title, replaces or appends each keyed tag (re-creating `<script>` tags so they run), removes keyed tags the head no longer has, and writes the attribute ownership marker — the same keys and markers `syncDom` uses, so hydration adopts what it wrote instead of duplicating it. It removes itself after running. Attribute names go through the head guard (no event handlers). `@pyreon/server` emits it in stream mode after a Suspense boundary that changed the head after the shell left. The nonce, when given, is stamped on the tag. Crawlers that do not run scripts never see its effect.',
+      example: `import { headUpdateScript } from '@pyreon/head/ssr'
+
+push(boundaryChunk)
+if (collector.version() !== sentVersion) push(headUpdateScript(collector.render(), nonce))`,
+      seeAlso: ['createHeadCollector'],
+    },
+    {
       name: 'createHeadContext',
       kind: 'function',
       signature: '() => HeadContextValue',

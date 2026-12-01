@@ -302,6 +302,18 @@ Use `isServer` / `isClient` from `@pyreon/reactivity` (re-exported by `@pyreon/c
 
 ---
 
+### [FIXED, 2026-12] Streaming SSR with no head context (#5011).
+
+`createHandler({ mode: 'stream' })` pushed the template's `<head>` before rendering and ran the render with no `HeadContext`, so every `useHead()` was a no-op: wrong `<title>`, no `robots` / `description` / OpenGraph for crawlers, while string mode had them. **Rule: a streamed document's head is known only once the shell has rendered; hold the first bytes until then, and deliver anything registered later by script, never drop it.** The handler provides a `createHeadCollector` context at request scope, and `renderToStream({ shellPrefix })` holds every flush until the shell (everything outside pending Suspense boundaries, awaited async components included) has rendered, then emits `shellPrefix()` ahead of it. After each later chunk whose head changed, `headUpdateScript` applies it on the client with `syncDom`'s keys and markers. Locks: `server/src/tests/stream-head.test.ts`, `head/src/tests/stream-head-update.test.ts`, `zero/src/tests/stream-head.test.ts`.
+
+---
+
+### [FIXED, 2026-12] A late Suspense boundary resolved on the shared, already-trimmed context stack.
+
+`streamSuspenseBoundary` ran its async children with the request's stack as it was when they RESOLVED: every ancestor component had trimmed its `provide()` frames by then, and concurrent boundaries pushed and trimmed on the same array. A late child read every context at its default (router, head, theme, locale). **Rule: async work that renders later must capture the context stack when it is scheduled.** The boundary runs on `forkRequestCtx` (a copy of the stack at creation; holds, owner scope and registries forwarded to the request). Lock: `runtime-server/src/tests/stream-suspense-context.test.ts`.
+
+---
+
 ### Streaming SSR emitting CSS-in-JS only at end of stream
 
 `renderToStream` sends `<head>` before render, so styles collected later arrive after Suspense boundaries and cause FOUC. A CSS-in-JS engine that supports streaming needs a delta-flush API with a watermark, called once after the shell and inside each Suspense boundary before its `<template>`. Pyreon uses `globalThis.__PYREON_STYLER_FLUSH__` (no `runtime-server → styler` dependency; no-op without styler). A second flush with no new rules returns `''`; the watermark resets per request (`reset()`/`clearAll()`/`resetSSRBuffer()`). Do not re-emit all rules per boundary. Code: `packages/ui-system/styler/src/sheet.ts:flushSSRPending`, `packages/core/runtime-server/src/index.ts` (`streamSuspenseBoundary`). Tests: `styler/src/__tests__/streaming-flush.test.ts`, `runtime-server/src/tests/styler-stream-flush.test.ts`.

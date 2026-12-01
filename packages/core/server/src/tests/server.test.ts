@@ -583,14 +583,22 @@ describe('createHandler — stream mode', () => {
 
     const ac = new AbortController()
     const res = await handler(new Request('http://localhost/', { signal: ac.signal }))
-    // The boundary is in flight (Slow is parked on the gate). Abort first,
-    // THEN let the boundary resolve: its post-resolve enqueue must see the
-    // aborted signal and skip.
+    // The boundary is in flight (Slow is parked on the gate). Wait for the
+    // shell (it goes out once it has rendered, with the fallback — #5011 holds
+    // it until then so the page's useHead() is in <head>), abort, THEN let the
+    // boundary resolve: its post-resolve enqueue must see the aborted signal
+    // and skip.
     await started
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+    const decoder = new TextDecoder()
+    let html = decoder.decode((await reader.read()).value)
     ac.abort()
     release()
-
-    const html = await res.text()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      html += decoder.decode(value)
+    }
     // Fallback was emitted before the abort fired.
     expect(html).toContain('loading-shown')
     // Post-resolve enqueue MUST be skipped — the resolved content +

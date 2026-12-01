@@ -25,7 +25,8 @@
  */
 
 import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, provide } from '@pyreon/core'
+import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
   getRedirectInfo,
@@ -35,6 +36,7 @@ import {
   RouterProvider,
   serializeLoaderData,
 } from '@pyreon/router'
+import { createHeadCollector, headUpdateScript } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   type ClientStartPreload,
@@ -479,11 +481,23 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 }
 
+function hasKeys(record: Record<string, string>): boolean {
+  for (const _ in record) return true
+  return false
+}
+
 /**
- * Streaming mode: shell is emitted immediately, app content streams progressively.
+ * Streaming mode: the document goes out as soon as the app SHELL has rendered
+ * (everything outside pending Suspense boundaries, including awaited async
+ * components), then each Suspense boundary streams as it resolves, out of
+ * order, via inline <template> + swap scripts.
  *
- * Head tags from the initial synchronous render are included in the shell.
- * Suspense boundaries resolve out-of-order via inline <template> + swap scripts.
+ * `useHead()` (#5011): the shell is held until it has rendered so the head it
+ * registered is written into `<head>` of the first chunk, where crawlers and
+ * link previews read it. A boundary that resolves later and changes the head
+ * is followed by an inline script (`headUpdateScript`) that applies the head
+ * on the client; a crawler that does not run scripts sees the shell's head.
+ * `htmlAttrs` / `bodyAttrs` go out through that script right after the shell.
  */
 async function renderStreamResponse(
   app: ReturnType<typeof h>,
@@ -530,8 +544,49 @@ async function renderStreamResponse(
 
   // Use pre-split parts: [before-head, between-head-app, between-app-scripts, after-scripts]
   const [p0, p1, p2, p3] = compiled.parts
-  const shellHead = p0 + (islandsOnly ? '' : preload.app) + p1
+  const appPreload = islandsOnly ? '' : preload.app
+  // The head slot holds the preloads and then the page's head tags, as in
+  // string mode. A page with no head keeps the exact bytes it had before.
+  const shellHead = (head: string): string =>
+    p0 + (head ? (appPreload ? `${appPreload}\n${head}` : head) : appPreload) + p1
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
+
+  // Every `useHead()` in the render registers with this collector. Provided at
+  // REQUEST scope (we are inside the handler's `runWithRequestContext`), not
+  // through a wrapper component: every component, including a late Suspense
+  // boundary, sees it, and the render's shape is unchanged.
+  const collector = createHeadCollector({ nonce })
+  provide(HeadContext, collector.context)
+  // The first app chunk always starts with the shell (`shellPrefix`), so once
+  // a chunk went out the client has it.
+  let shellSent = false
+  // The head the client has, as far as the server knows: what the shell
+  // carried, then what each update script applied. `htmlAttrs` / `bodyAttrs`
+  // are not written into the shell, so they count as undelivered until the
+  // first update script.
+  let delivered = ''
+  let deliveredVersion = -1
+  let attrsPending = false
+  const renderShell = (): string => {
+    const collected = collector.render()
+    deliveredVersion = collector.version()
+    attrsPending = hasKeys(collected.htmlAttrs) || hasKeys(collected.bodyAttrs)
+    delivered = JSON.stringify({ ...collected, htmlAttrs: {}, bodyAttrs: {} })
+    return shellHead(collected.head)
+  }
+  /** After a chunk: an update script when the head moved past what the client has. */
+  const headUpdate = (): string => {
+    if (!shellSent) return ''
+    const version = collector.version()
+    if (version === deliveredVersion && !attrsPending) return ''
+    deliveredVersion = version
+    attrsPending = false
+    const collected = collector.render()
+    const key = JSON.stringify(collected)
+    if (key === delivered) return ''
+    delivered = key
+    return headUpdateScript(collected, nonce)
+  }
 
   // Forward the upstream request's abort signal AND the Suspense
   // timeout config so renderToStream can (a) skip post-resolve
@@ -539,14 +594,16 @@ async function renderStreamResponse(
   // ops-controlled per-boundary timeout. Both options are only
   // included when defined, so unconfigured deploys land on
   // renderToStream's defaults byte-identically.
-  const streamOptions: { signal?: AbortSignal; suspenseTimeoutMs?: number; nonce?: string } = {}
+  const streamOptions: {
+    signal?: AbortSignal
+    suspenseTimeoutMs?: number
+    nonce?: string
+    shellPrefix: () => string
+  } = { shellPrefix: renderShell }
   if (signal !== undefined) streamOptions.signal = signal
   if (suspenseTimeoutMs !== undefined) streamOptions.suspenseTimeoutMs = suspenseTimeoutMs
   if (nonce) streamOptions.nonce = nonce
-  const appStream
-    = Object.keys(streamOptions).length > 0
-      ? renderToStream(app, streamOptions)
-      : renderToStream(app)
+  const appStream = renderToStream(app, streamOptions)
   const reader = appStream.getReader()
   // Set when the CONSUMER cancels the response body (the client disconnected).
   // From then on nothing is written to it, so a disconnect is never logged or
@@ -558,9 +615,16 @@ async function renderStreamResponse(
       const encoder = new TextEncoder()
       const push = (s: string) => controller.enqueue(encoder.encode(s))
 
-      try {
-        push(shellHead)
+      // The stream writes the shell (with the head) as its first chunk; a
+      // render whose shell never went out (aborted before it completed) still
+      // gets a document.
+      const ensureShell = (): void => {
+        if (shellSent) return
+        shellSent = true
+        push(renderShell())
+      }
 
+      try {
         // Stream app content
         let done = false
         while (!done) {
@@ -570,9 +634,13 @@ async function renderStreamResponse(
           if (result.value) {
             if (islandPreloads && !sawIsland) sawIsland = hasIslandToHydrate(result.value)
             push(result.value)
+            shellSent = true
+            const update = headUpdate()
+            if (update) push(update)
           }
         }
 
+        ensureShell()
         push(shellTail())
       } catch (err) {
         // Defensive: catastrophic stream-level failure (rare; the SSR pipeline
@@ -583,6 +651,7 @@ async function renderStreamResponse(
         /* v8 ignore start */
         logServerError('Stream render failed', '', err)
         reportStreamError?.(err)
+        ensureShell()
         push(`<script>console.error("[pyreon/server] Stream render failed")</script>`)
         push(shellTail())
         /* v8 ignore stop */

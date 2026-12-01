@@ -649,7 +649,7 @@ zero({
 zero({ mode: 'ssr', ssr: { mode: 'stream' } })
 ```
 
-With `mode: 'stream'`, the shell flushes immediately and Suspense boundaries resolve out-of-order (styles flush inline per boundary, so streamed content arrives styled). ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes.
+With `mode: 'stream'`, the document goes out as soon as the shell (everything outside pending Suspense boundaries) has rendered, with the page's `useHead()` title and meta in `<head>`, and Suspense boundaries resolve out-of-order (styles flush inline per boundary, so streamed content arrives styled). A `useHead()` inside a boundary that resolves later is applied on the client by an inline script, so keep a page's title and SEO meta outside Suspense for crawlers. ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes.
 
 A narrow exception exists at the framework level, worth knowing if you hand-build your own `entry-server.ts` calling `createServer({ config })` OUTSIDE the `zero()` Vite plugin entirely (so `__ZERO_SERVER_CONFIG__` is never injected): in that specific case, an omitted `ssr.mode` falls back to `'stream'` when the app `mode` is `'ssr'`. This fallback never fires for a normal `zero()`-plugin app — `resolveConfig` always fills in `ssr.mode: 'string'` before the runtime ever sees the config, so the default you get in practice is buffered.
 

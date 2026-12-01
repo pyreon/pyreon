@@ -207,12 +207,13 @@ const handler = createHandler({
 
 In streaming mode:
 
-- The HTML shell (everything before `<!--pyreon-app-->`) is flushed immediately.
-- App content streams progressively as components resolve.
+- The document goes out as soon as the app **shell** has rendered: everything outside Suspense boundaries that are still pending, including async components it awaits. The first chunk holds the template's head, the page's `useHead()` tags, and the shell's HTML.
 - Suspense boundaries resolve out-of-order via inline `<template>` elements and swap scripts.
 - The closing shell (after `<!--pyreon-app-->`) is sent after all content is flushed.
 
-This gives the browser a head start on parsing CSS and fetching resources while the app renders.
+The first byte waits for the shell render, never for a Suspense boundary. Put slow data behind `<Suspense>` to keep the first byte early.
+
+**`useHead()` in streaming mode.** Everything the shell registers (title, `description` / `robots` / OpenGraph meta, links, JSON-LD) is written into `<head>`, exactly as in string mode, so crawlers and link previews see it. A `useHead()` inside a Suspense boundary that resolves after the shell left cannot change the `<head>` bytes already sent: an inline `<script data-pyreon-head-stream>` (carrying the CSP nonce, if any) follows that boundary and applies the head on the client, keyed so hydration adopts its tags instead of adding a second copy. Crawlers that do not run scripts see only the shell's head, so keep a page's title and SEO meta outside Suspense. `htmlAttrs` / `bodyAttrs` reach the client through the same script, right after the shell.
 
 ### Error handling
 
