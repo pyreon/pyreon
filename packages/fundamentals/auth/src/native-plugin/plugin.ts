@@ -50,6 +50,7 @@ interface OidcPayload {
 /** Options whose meaning is web-only: the native runtime supplies its own store, browser and transport. */
 const WEB_ONLY_OPTIONS = new Set(['flows', 'redirect', 'fetch'])
 const STRING_OPTIONS = ['issuer', 'clientId', 'redirectUri', 'nativeRedirectUri', 'scope', 'postLogoutRedirectUri'] as const
+
 /** `sessionAccessibility` values: the Swift `PyreonSecureAccessibility` cases and the Kotlin enum entries. */
 export const SESSION_ACCESSIBILITY: ReadonlySet<string> = new Set([
   'afterFirstUnlock',
@@ -58,6 +59,7 @@ export const SESSION_ACCESSIBILITY: ReadonlySet<string> = new Set([
   'whenUnlockedThisDeviceOnly',
   'whenPasscodeSetThisDeviceOnly',
 ])
+
 const RESERVED_PARAMS = new Set(['response_type', 'response_mode', 'client_id', 'redirect_uri', 'scope', 'state', 'nonce', 'code_challenge', 'code_challenge_method'])
 
 const isLoopback = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
@@ -73,6 +75,17 @@ function issuerProblem(issuer: string): string | undefined {
   if (u.protocol === 'https:' || (u.protocol === 'http:' && isLoopback(u.hostname))) return undefined
 
   return `must be https (got ${u.protocol})`
+}
+
+const SESSION_ACCESSIBILITY_PROBLEM = `\`sessionAccessibility\` must be one of ${[...SESSION_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')} (a string literal)`
+
+/** A `sessionAccessibility` value: the class, `undefined` for the default (`undefined` written out), or `null` when unreadable. */
+function readSessionAccessibility(value: AnyNode, ctx: Parameters<CallRecognizer>[1]): string | undefined | null {
+  const raw = ctx.unwrap(value) as AnyNode
+  if (raw?.type === 'Identifier' && raw.name === 'undefined') return undefined
+  const v = ctx.staticString(value)
+
+  return v !== null && SESSION_ACCESSIBILITY.has(v) ? v : null
 }
 
 const recognizeOidc: CallRecognizer = (_call, ctx) => {
@@ -104,15 +117,9 @@ const recognizeOidc: CallRecognizer = (_call, ctx) => {
       continue
     }
     if (key === 'sessionAccessibility') {
-      const raw = ctx.unwrap(prop.value) as AnyNode
-      // `undefined` means the default, as on the web.
-      if (raw?.type === 'Identifier' && raw.name === 'undefined') continue
-      const v = ctx.staticString(prop.value)
-      if (v === null || !SESSION_ACCESSIBILITY.has(v)) {
-        problems.push(`\`sessionAccessibility\` must be one of ${[...SESSION_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')} (a string literal)`)
-      } else {
-        sessionAccessibility = v
-      }
+      const v = readSessionAccessibility(prop.value, ctx)
+      if (v === null) problems.push(SESSION_ACCESSIBILITY_PROBLEM)
+      else if (v !== undefined) sessionAccessibility = v
       continue
     }
     if (key === 'authorizationParams') {

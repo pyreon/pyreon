@@ -89,6 +89,7 @@ export const recognizeWebSocket: CallRecognizer = (_call, ctx) => {
 }
 
 export const recognizeDatabase: CallRecognizer = () => ({ type: DATABASE_TYPE })
+
 /** The `accessibility` values of `useSecureStorage` — the Swift `PyreonSecureAccessibility` cases and the Kotlin enum entries. */
 export const SECURE_ACCESSIBILITY: ReadonlySet<string> = new Set([
   'afterFirstUnlock',
@@ -98,32 +99,44 @@ export const SECURE_ACCESSIBILITY: ReadonlySet<string> = new Set([
   'whenPasscodeSetThisDeviceOnly',
 ])
 
+type RecognizerCtx = Parameters<CallRecognizer>[1]
+
+/** The `accessibility` literal of a `useSecureStorage` options argument: the class, `undefined` for the default, or `null` when it cannot be read. */
+function readAccessibility(arg: unknown, ctx: RecognizerCtx): string | undefined | null {
+  const opts = ctx.unwrap(arg as never) as { type?: string; properties?: unknown[] } | undefined
+  if (opts === undefined) return undefined
+  if (opts.type !== 'ObjectExpression') return null
+  const props = (opts.properties ?? []) as { type?: string; value?: unknown }[]
+  const named = props.map((p) => (p.type === 'Property' || p.type === 'ObjectProperty' ? ctx.propKey(p as never) : undefined))
+  if (named.some((n) => n !== 'accessibility')) return null
+  const found = props.find((_p, i) => named[i] === 'accessibility')
+  const value = found === undefined ? undefined : (ctx.unwrap(found.value as never) as { type?: string; value?: unknown; name?: string } | undefined)
+  // Absent, or `{ accessibility: undefined }`: the default, as on the web.
+  if (value === undefined || (value.type === 'Identifier' && value.name === 'undefined')) return undefined
+  const literal = value.type === 'Literal' && typeof value.value === 'string' ? value.value : undefined
+
+  return literal !== undefined && SECURE_ACCESSIBILITY.has(literal) ? literal : null
+}
+
 /**
  * `useSecureStorage({ accessibility? })`: the class must be one of the string literals, so it can be written into the
  * native constructor. Anything the compiler cannot read is named and the runtime default
  * (`afterFirstUnlockThisDeviceOnly`) is kept — never a class that lets the secret leave the device.
  */
 export const recognizeSecureStorage: CallRecognizer = (_call, ctx) => {
-  const opts = ctx.unwrap(ctx.args[0]) as { type?: string; properties?: unknown[] } | undefined
-  if (opts === undefined) return { type: SECURE_STORAGE_TYPE }
-  const props = opts.type === 'ObjectExpression' ? ((opts.properties ?? []) as { type?: string; value?: unknown }[]) : undefined
-  const named = props?.map((p) => ((p.type === 'Property' || p.type === 'ObjectProperty') ? ctx.propKey(p as never) : undefined))
-  const found = props?.find((_p, i) => named?.[i] === 'accessibility')
-  const value = found === undefined ? undefined : (ctx.unwrap(found.value as never) as { type?: string; value?: unknown; name?: string } | undefined)
-  // `{ accessibility: undefined }` means the default, as it does on the web: no class, no warning.
-  const prop = value?.type === 'Identifier' && value.name === 'undefined' ? undefined : found
-  const accessibility = value?.type === 'Literal' && typeof value.value === 'string' ? value.value : undefined
-  const unknown = named?.filter((n) => n !== 'accessibility') ?? []
-  if (props === undefined || unknown.length > 0 || (prop !== undefined && (accessibility === undefined || !SECURE_ACCESSIBILITY.has(accessibility)))) {
+  const accessibility = readAccessibility(ctx.args[0], ctx)
+  if (accessibility === null) {
     ctx.warn(
       `useSecureStorage options: write \`{ accessibility: '<class>' }\` with a string literal, one of ${[...SECURE_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')}, ` +
         "for the native store to use it; this one is not, so secrets are stored with the default 'afterFirstUnlockThisDeviceOnly'.",
     )
-  }
-  if (accessibility === undefined || !SECURE_ACCESSIBILITY.has(accessibility)) return { type: SECURE_STORAGE_TYPE }
 
-  return { type: SECURE_STORAGE_TYPE, payload: { accessibility } }
+    return { type: SECURE_STORAGE_TYPE }
+  }
+
+  return accessibility === undefined ? { type: SECURE_STORAGE_TYPE } : { type: SECURE_STORAGE_TYPE, payload: { accessibility } }
 }
+
 export const recognizeMap: CallRecognizer = () => ({ type: MAP_TYPE })
 
 /** `useAuth<User>()`: generic over the app's user type. The no-generic form falls back to a placeholder type the emit handles. */
@@ -183,6 +196,7 @@ export const secureStorageDecl: DeclEmitter = {
     const accessibility = accessibilityOf(d)
     if (accessibility === undefined) return kotlinCtxDecl(d, ctx, 'PyreonSecureStorage')
     const id = ctx.ident(d.name)
+
     return [`val ${id}Ctx = LocalContext.current`, `val ${id} = remember { PyreonSecureStorage(${id}Ctx, PyreonSecureAccessibility.${accessibility}) }`]
   },
   // `PyreonSecureStorage.read` is `String?` on both targets: typed so `if (token) { … }` classifies for the optional-condition lowering.
@@ -430,6 +444,7 @@ export const mapReceiver: ReceiverLowering = {
   swift: { expr: (site, ctx) => mapCall(site, ctx, true) ?? mapFields.swift?.expr?.(site, ctx) },
   kotlin: { expr: (site, ctx) => mapCall(site, ctx, false) ?? mapFields.kotlin?.expr?.(site, ctx) },
 }
+
 export const authReceiver = stateFieldsReceiver(AUTH_FIELDS)
 
 // ---------------------------------------------------------------------------------------------------------------------
