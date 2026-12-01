@@ -737,7 +737,7 @@ function moduleTopBindings(program: Node, source: string, path = ''): Map<string
  * does not exist. An aliased type import is left alone, and a different same-named declaration here is refused.
  */
 function collectImportedTypes(program: Node, filename: string, copy: TypeCopy): Set<string> {
-  const { readModule, callerTop, additions, externalTypes, warnings, modules } = copy
+  const { readModule, warnings, modules } = copy
   const spent = new Set<string>()
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
   let callerExists: boolean | undefined
@@ -843,7 +843,7 @@ function copyTypes(
  * A parameter the author annotated, a generic component and a callback the component does not declare are left alone.
  */
 function annotateImportedRenderProps(program: Node, source: string, filename: string, copy: TypeCopy): Edit[] {
-  const { readModule, callerTop, additions, externalTypes, warnings, modules } = copy
+  const { readModule, callerTop, warnings, modules } = copy
   const callerPath = isAbsolute(filename) ? filename : resolve(filename)
   // local tag name → slot name → parameter type texts, and the module that declares them
   const signatures = new Map<string, { slots: Map<string, (string | undefined)[]>; home: ModuleTypes }>()

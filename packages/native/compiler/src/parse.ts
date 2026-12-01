@@ -284,6 +284,14 @@ function parsePyreonWithPlain(source: string, filename: string, readModule: Modu
  * Inline same-file custom hooks (`inline-hooks.ts`) into the components that call them, then parse. Runs AFTER the
  * Plain-Mode pre-pass so a Plain-Mode hook is inlined in its classic form. Warnings from the inlining are prepended.
  */
+/** The parse options `inline-hooks.ts` reads, without an `undefined` key (`exactOptionalPropertyTypes`). */
+function inlineOptionsOf(o: ModuleReader): { readTypeModule?: ModuleReader['readTypeModule']; compiledModules?: readonly string[] } {
+  return {
+    ...(o.readTypeModule === undefined ? {} : { readTypeModule: o.readTypeModule }),
+    ...(o.compiledModules === undefined ? {} : { compiledModules: o.compiledModules }),
+  }
+}
+
 function parseWithInlinedHooks(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   // Component declarations first (every spelling → a `function` declaration), then props destructuring (→ `props.x`),
   // then hook inlining. Each is a property of how a component is WRITTEN, so each normalises the source into the one
@@ -291,10 +299,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   const forms = normalizeComponentForms(source, filename)
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
-  const inlined = inlineCustomHooks(code, filename, {
-    ...(readModule.readTypeModule === undefined ? {} : { readTypeModule: readModule.readTypeModule }),
-    ...(readModule.compiledModules === undefined ? {} : { compiledModules: readModule.compiledModules }),
-  })
+  const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
   const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []))
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
@@ -6067,6 +6072,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
       const decls = scopes[i]!.get(name)
       if (decls === undefined) continue
       for (const d of decls) d.mutable = true
+
       return
     }
   }
@@ -6102,6 +6108,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
         if (arrow.stmts !== undefined && arrow.stmts.length > 0) block(arrow.stmts)
         expressions(arrow.body)
       })
+
       return
     }
     for (const v of Object.values(node)) expressions(v)
@@ -6120,11 +6127,13 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
           expressions(c.tests)
           block(c.body)
         }
+
         return
       case 'try':
         block(s.body)
         if (s.catchBody) block(s.catchBody, s.catchParam !== undefined ? [s.catchParam] : [])
         if (s.finallyBody) block(s.finallyBody)
+
         return
       default:
         for (const l of childStatementLists(s)) block(l)

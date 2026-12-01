@@ -9,7 +9,7 @@ import { createRegistries, withRegistries } from './active-registries'
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { moduleTag, withSynthStructSuffix } from './expr-utils'
-import { parsePyreon } from './parse'
+import { parsePyreon, type ParseOptions } from './parse'
 import {
   renameSwiftReservedNames,
   sourceSpelling,
@@ -122,6 +122,14 @@ function readRenamedSibling(path: string): string | undefined {
   const source = readFileSync(path, 'utf8')
 
   return renameSwiftReservedNames(source, path)?.code ?? source
+}
+
+/** How the parse reads sibling files: renamed for Swift, and which of them this build compiles. */
+function siblingOptions(swiftEnabled: boolean, compiledModules: readonly string[] | undefined): ParseOptions {
+  return {
+    ...(swiftEnabled ? { readTypeModule: readRenamedSibling } : {}),
+    ...(compiledModules === undefined ? {} : { compiledModules }),
+  }
 }
 
 /** The type names a module declares. */
@@ -329,10 +337,7 @@ export function createCompiler<Target extends string = never>(
       )
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource)
-    let module = parsePyreon(swift.source, resolvedOptions.filename, {
-      ...(swift.enabled ? { readTypeModule: readRenamedSibling } : {}),
-      ...(resolvedOptions.compiledModules === undefined ? {} : { compiledModules: resolvedOptions.compiledModules }),
-    })
+    let module = parsePyreon(swift.source, resolvedOptions.filename, siblingOptions(swift.enabled, resolvedOptions.compiledModules))
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({
@@ -361,6 +366,7 @@ export function createCompiler<Target extends string = never>(
             passModule.moduleItems,
           )
           if (locals !== undefined) inference.locals = new Map([...inference.locals, ...locals])
+
           return inferType(expression, inference)
         },
         warn(message: string) {
@@ -407,10 +413,12 @@ export function createCompiler<Target extends string = never>(
         ) {
           throw new Error('[Pyreon] Return { code: string, warnings: string[] } from the backend.')
         }
+
         return result
       }),
     )
     const known = [...module.warnings, ...warnings, ...emitted.warnings]
+
     return withSwiftRenames(swift, {
       code: emitted.code,
       warnings: [
