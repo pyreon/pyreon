@@ -27,7 +27,7 @@ import { recordSsgOutcome } from './ssg-outcome'
 import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { withSilent } from '@pyreon/reactivity'
+import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
@@ -1701,29 +1701,32 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         .update(await readFile(handlerPath))
         .digest('hex')
         .slice(0, 16)
+      // Everything this process registered BEFORE importing the bundle (what
+      // `vite.config.ts` and a `content.config.ts` loaded, zero itself) may
+      // register ONE more location: the bundle's own copy. The bundle's LAZY
+      // chunks (a route's `import()`, a markdown page's components) evaluate
+      // later, while `getStaticPaths` runs and pages render, outside the
+      // entry import's silent window: without the allowance, a package the
+      // build process had loaded tripped the sentinel the first time a page
+      // reached a chunk carrying its bundled copy (#5003, every page with a
+      // callout when `content.config.ts` imports `@pyreon/zero-content`).
+      // Detection stays ARMED for those renders: a third copy of an allowed
+      // package, or a second copy of anything else (a lazy chunk carrying its
+      // own `@pyreon/core`), still fails the page. `rebind`: a process that
+      // builds again (programmatic builds, `--watch`) imports a NEW bundle,
+      // and the previous build's copy is no longer the one in use. Worker
+      // renders (`ssg.workers`) start in a fresh realm and need no allowance.
+      allowSecondCopyOfRegistered({ rebind: true })
       const handlerMod = (await withSilent(
         () => import(/* @vite-ignore */ `${pathToFileURL(handlerPath).href}?v=${handlerHash}`),
       )) as HandlerMod
-      // The bundle's LAZY chunks (a route's `import()`, a markdown page's
-      // components) are evaluated later, while `getStaticPaths` runs and pages
-      // render — the same dual load as the entry import above, so every call
-      // into the bundle runs inside the window too. Outside it, a package this
-      // process already loaded (a `content.config.ts` or `vite.config.ts`
-      // importing `@pyreon/zero-content`) tripped the sentinel the first time
-      // a page reached a chunk carrying its bundled copy (#5003): the failure
-      // looked content-dependent, because only pages that loaded that chunk
-      // failed. Worker renders (`ssg.workers`) start in a fresh realm with no
-      // markers of this process, so they keep full detection.
-      const inBundle = <T,>(fn: () => Promise<T>): Promise<T> => withSilent(fn)
       // `ssg.workers` — render on worker threads over the same built entry
       // (see `ssg-worker-pool.ts`). Started right before the render loop and
       // closed in its `finally`, so nothing in between can leak live threads.
       const workerCount = Math.floor(config.ssg?.workers ?? 1)
       let pool = null as SsgWorkerPool | null
       const renderPath = (path: string): ReturnType<typeof handlerMod.default> =>
-        pool
-          ? (pool.render(path) as ReturnType<typeof handlerMod.default>)
-          : inBundle(() => handlerMod.default(path))
+        pool ? (pool.render(path) as ReturnType<typeof handlerMod.default>) : handlerMod.default(path)
       const registry = handlerMod.__getStaticPathsRegistry
 
       // Read the user's built index.html template. Vite has just produced it
@@ -1767,7 +1770,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       // Resolve paths and render.
       const routesDir = join(root, 'src', 'routes')
-      const paths = await inBundle(() => resolvePaths(config, routesDir, registry, errors))
+      const paths = await resolvePaths(config, routesDir, registry, errors)
 
       if (paths.length === 0) {
         // oxlint-disable-next-line no-console
@@ -2278,8 +2281,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       let emitted404Count = 0
       // Phase 2 — hybrid builds skip 404 emission: the SERVER owns 404s at
       // request time (router-driven notFoundComponent chain, HTTP 404).
-      const renderNotFound = handlerMod.__renderNotFound
-      if (appMode === 'ssg' && config.ssg?.emit404 !== false && renderNotFound) {
+      if (appMode === 'ssg' && config.ssg?.emit404 !== false && handlerMod.__renderNotFound) {
         // Back-compat: old SSG entries (pre-PR-K) expose only the singular
         // `__notFoundComponent`; new entries expose the Map. Build a synthetic
         // single-entry iterator from the singular when the Map isn't there
@@ -2300,7 +2302,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           let timeoutId: ReturnType<typeof setTimeout> | undefined
           try {
             const result = await Promise.race([
-              inBundle(() => renderNotFound(locale)),
+              handlerMod.__renderNotFound(locale),
               new Promise<never>((_, reject) => {
                 timeoutId = setTimeout(
                   () =>

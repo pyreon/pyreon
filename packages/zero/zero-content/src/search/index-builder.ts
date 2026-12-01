@@ -129,7 +129,8 @@ export function makeSearchDoc(
     title: entry.title,
     headings: entry.headings.join(' '),
     body: entry.body,
-    url: entry.url ?? `/${collection}/${entry.slug}`,
+    // The collection name is one path segment, encoded as everywhere else.
+    url: entry.url ?? `/${encodeURIComponent(collection)}/${entry.slug}`,
   }
   if (entry.description !== undefined) doc.description = entry.description
   if (entry.anchors !== undefined && entry.anchors.length > 0)

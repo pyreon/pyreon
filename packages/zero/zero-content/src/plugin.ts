@@ -404,6 +404,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
       resolve
         ? { alias: resolve.alias, preserveSymlinks: resolve.preserveSymlinks, tsconfigPaths: resolve.tsconfigPaths }
         : {},
+      (message) => config.logger.warn(message),
     )
   }
 

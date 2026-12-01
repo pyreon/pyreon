@@ -3562,7 +3562,7 @@
         "@pyreon/core": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
-        "@pyreon/zero": "workspace:*",
+        "@pyreon/zero": "workspace:^",
         "vite": "^8.3.8",
       },
     },

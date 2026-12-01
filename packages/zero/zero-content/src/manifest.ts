@@ -84,9 +84,9 @@ const docs = await getCollection('docs')
     {
       name: 'defineConfig',
       kind: 'function',
-      signature: 'defineConfig(config: ContentConfig): ContentConfig',
+      signature: "defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig",
       summary:
-        "Top-level configuration helper. Pass-through factory that preserves the literal type of `collections` so downstream type inference works. Lives in `content.config.ts` at the project root; the plugin auto-discovers it.",
+        "Top-level configuration helper. Pass-through factory that preserves the literal type of `collections` so downstream type inference works. Lives in `content.config.ts` at the project root; the plugin auto-discovers it. `collections` may be omitted (a config that only sets `components` / `mdxDir` for markdown rendering); it then defaults to `{}`. A config that fails to load stops a build with a `[Pyreon] zero-content: Failed to load content config …` error carrying the original error's message and stack.",
       example: `// content.config.ts — BYO validator (zod / valibot / arktype / typia)
 import { defineConfig, defineCollection } from '@pyreon/zero-content'
 import { z } from 'zod'

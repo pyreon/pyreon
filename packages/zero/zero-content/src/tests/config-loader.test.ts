@@ -12,7 +12,9 @@ import {
   findConfigFile,
   loadConfig,
   validateConfigShape,
+  viteRunnerLoader,
 } from '../config-loader'
+import { defineConfig } from '../config'
 
 describe('findConfigFile', () => {
   let tmpDir: string
@@ -67,10 +69,8 @@ describe('validateConfigShape', () => {
     ).toThrow('defineConfig must return an object')
   })
 
-  it('throws when collections is missing', () => {
-    expect(() =>
-      validateConfigShape({}, '/abs/content.config.ts', '/abs'),
-    ).toThrow('defineConfig must include a "collections" map')
+  it('accepts a config without collections (components / mdxDir only)', () => {
+    expect(() => validateConfigShape({}, '/abs/content.config.ts', '/abs')).not.toThrow()
   })
 
   it('throws when collections is an array', () => {
@@ -192,8 +192,14 @@ describe('loadConfig — a failure names the file and the cause', () => {
       const err = await loadConfig(dir, async () => {
         throw cause
       }).catch((e: Error) => e)
-      expect((err as Error).message).toBe(
-        '[Pyreon] zero-content: Failed to load content config content.config.ts: Cannot find module ./lib/schema\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.',
+      // The original error's message, then its stack frames, then the fix.
+      const [frames] = (cause.stack ?? '').split('\n').slice(1, 2)
+      expect((err as Error).message).toMatch(
+        /^\[Pyreon\] zero-content: Failed to load content config content\.config\.ts: Cannot find module \.\/lib\/schema\n {4}at /,
+      )
+      expect((err as Error).message).toContain(frames!)
+      expect((err as Error).message).toMatch(
+        /\nFix the error above \(or the module it names\); until the config loads, every collection is empty and getCollection\(\) \/ getEntry\(\) find nothing\.$/,
       )
       expect((err as Error).cause).toBe(cause)
       const nonError = await loadConfig(dir, async () => {
@@ -221,7 +227,7 @@ describe('collection names', () => {
 })
 
 describe('emptyConfigWarning', () => {
-  it('warns only for a config with no collections', () => {
+  it('warns only for a config that declares nothing', () => {
     const configFile = '/abs/content.config.ts'
     expect(emptyConfigWarning({ config: { collections: {} }, configFile }, '/abs')).toContain(
       'content.config.ts declares no collections',
@@ -229,5 +235,64 @@ describe('emptyConfigWarning', () => {
     expect(
       emptyConfigWarning({ config: { collections: { docs: { type: 'pages', schema: {} } } }, configFile }, '/abs'),
     ).toBeNull()
+    // A config for markdown rendering only says what it is for.
+    expect(emptyConfigWarning({ config: { collections: {}, components: {} as never }, configFile }, '/abs')).toBeNull()
+    expect(emptyConfigWarning({ config: { collections: {}, mdxDir: 'src/widgets' }, configFile }, '/abs')).toBeNull()
   })
+})
+
+describe('a config without collections', () => {
+  it('loads with collections: {} (a markdown-components-only site)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zero-content-nocoll-'))
+    try {
+      await fs.writeFile(path.join(dir, 'content.config.js'), '')
+      const loaded = await loadConfig(dir, async () => ({ default: { mdxDir: 'src/widgets' } }))
+      expect(loaded?.config.collections).toEqual({})
+      expect(loaded?.config.mdxDir).toBe('src/widgets')
+      expect(defineConfig({ mdxDir: 'src/widgets' }).collections).toEqual({})
+      const withCollections = { collections: { docs: { type: 'pages' as const, schema: {} } } }
+      expect(defineConfig(withCollections)).toBe(withCollections)
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('viteRunnerLoader — a config Node loads but the Vite runner cannot', () => {
+  it('falls back to Node import() and warns with the runner error', async () => {
+    // Inside the workspace: vitest's own import() refuses a file under the OS
+    // tmpdir (a real Node process does not).
+    await fs.mkdir(path.join(process.cwd(), 'src', 'tests', '__tmp__'), { recursive: true })
+    const dir = await fs.mkdtemp(path.join(process.cwd(), 'src', 'tests', '__tmp__', 'zero-content-fallback-'))
+    try {
+      const file = path.join(dir, 'content.config.mjs')
+      await fs.writeFile(file, "export default { collections: {}, mdxDir: 'from-node' }\n")
+      // An alias the runner cannot satisfy makes ITS load fail; Node's
+      // import() of the same plain .mjs file still works.
+      const warnings: string[] = []
+      const loader = viteRunnerLoader(dir, { alias: [{ find: /^/, replacement: '/nonexistent-runner-root/' }] }, (m) =>
+        warnings.push(m),
+      )
+      const mod = await loader(file)
+      expect((mod.default as { mdxDir: string }).mdxDir).toBe('from-node')
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toMatch(/^\[Pyreon\] zero-content: Vite could not load the content config content\.config\.mjs, so it was loaded with Node's import\(\) instead/)
+      expect(warnings[0]).toContain("Vite's error: ")
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('reports the runner error when Node cannot load the config either', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zero-content-bothfail-'))
+    try {
+      await fs.writeFile(path.join(dir, 'content.config.ts'), "import { x } from './lib/nope'\nexport default { collections: x }\n")
+      const warnings: string[] = []
+      const err = await loadConfig(dir, viteRunnerLoader(dir, {}, (m) => warnings.push(m))).catch((e: Error) => e)
+      expect((err as Error).message).toMatch(/Failed to load content config content\.config\.ts: .*lib\/nope/)
+      expect(warnings).toEqual([])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
 })

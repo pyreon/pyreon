@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { identifierPart, jsIdentifier, jsStringLiteral } from '@pyreon/zero/internal'
+import { identifierPart, jsIdentifier, jsStringLiteral } from './_shared/codegen-identifier'
 import { emitRuntimeSlugHelper } from './_shared/derive-slug'
 import { toJsExpression } from './pipeline/serialize'
 import type { ContentConfig } from './types'

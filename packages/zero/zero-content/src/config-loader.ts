@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { InlineConfig, ResolvedConfig } from 'vite'
 import { isBrandedComponentsRegistry } from './config'
 import type { ContentConfig } from './types'
@@ -67,12 +68,14 @@ export async function findConfigFile(root: string): Promise<string | null> {
  * Load + validate the user's `content.config.{ts,...}`. Returns the
  * config object PLUS the resolved file path (for HMR).
  *
- * For `.ts` / `.mts` files we route through Vite's `ssrLoadModule` to
- * apply the user's transforms (TypeScript, esbuild, etc.). For `.js` /
- * `.mjs` files we use direct dynamic `import()`.
+ * The plugin passes the loader: the dev server's `ssrLoadModule`, or
+ * `viteRunnerLoader` where there is no dev server.
  *
- * Throws when the config file exists but has no default export, or
- * when the default export is missing a `collections` map.
+ * Throws when the loader fails (a `[Pyreon]` error with the original error's
+ * message AND stack, and the error itself as `cause`), when the config file
+ * has no default export, or when its shape is wrong. A config without a
+ * `collections` map (one that only sets `components` / `mdxDir`) loads with
+ * `collections: {}`.
  */
 export async function loadConfig(
   root: string,
@@ -88,9 +91,8 @@ export async function loadConfig(
   try {
     mod = await loader(configFile)
   } catch (err) {
-    const cause = err instanceof Error ? err.message : String(err)
     throw new Error(
-      `[Pyreon] zero-content: Failed to load content config ${path.relative(root, configFile)}: ${cause}\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.`,
+      `[Pyreon] zero-content: Failed to load content config ${path.relative(root, configFile)}: ${describeLoadError(err)}\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.`,
       { cause: err },
     )
   }
@@ -102,7 +104,23 @@ export async function loadConfig(
   const config = mod.default
   validateConfigShape(config, configFile, root)
 
-  return { config: config as ContentConfig, configFile }
+  return {
+    config: config.collections === undefined ? { ...config, collections: {} } : (config as ContentConfig),
+    configFile,
+  }
+}
+
+/**
+ * The original error's message followed by its stack frames (the frames
+ * name the module that failed, which the message alone often does not).
+ */
+function describeLoadError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err)
+  const stack = err.stack ?? ''
+  const head = `${err.name}: ${err.message}`
+  const frames = stack.startsWith(head) ? stack.slice(head.length) : stack === '' ? '' : `\n${stack}`
+
+  return `${err.message}${frames}`
 }
 
 /**
@@ -115,14 +133,17 @@ export function validateConfigShape(
   config: unknown,
   configFile: string,
   root: string,
-): asserts config is ContentConfig {
+): asserts config is Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] } {
   const where = path.relative(root, configFile)
   if (config === null || typeof config !== 'object') {
     throw new Error(
       `[@pyreon/zero-content] ${where}: defineConfig must return an object.`,
     )
   }
-  const collections = (config as { collections?: unknown }).collections
+  // No `collections` at all is a config that only sets `components` /
+  // `mdxDir` (a site that renders markdown but never queries a collection):
+  // it loads with no collections. Any other non-map value is a mistake.
+  const collections = (config as { collections?: unknown }).collections ?? {}
   if (
     collections === null ||
     typeof collections !== 'object' ||
@@ -181,14 +202,17 @@ export function validateConfigShape(
 }
 
 /**
- * A warning for a config that loaded but declares no collections, or `null`.
- * Not an error — a project may keep the file while it has no content yet —
- * but never silent, since every `getCollection()` then finds nothing.
+ * A warning for a config that loaded but declares nothing (no collections,
+ * no `components`, no `mdxDir`), or `null`. Not an error — a project may keep
+ * the file while it has no content yet — but never silent, since every
+ * `getCollection()` then finds nothing. A config that sets only `components`
+ * or `mdxDir` declares what it is for, and gets no warning.
  *
  * @internal exported for the plugin + tests
  */
 export function emptyConfigWarning(loaded: LoadedConfig, root: string): string | null {
-  if (Object.keys(loaded.config.collections).length > 0) return null
+  const { collections, components, mdxDir } = loaded.config
+  if (Object.keys(collections).length > 0 || components !== undefined || mdxDir !== undefined) return null
   return `[Pyreon] zero-content: ${path.relative(root, loaded.configFile)} declares no collections, so getCollection() / getEntry() find nothing. Add one with defineCollection({ type: 'pages', path: 'src/content/docs', schema }), or delete the file.`
 }
 
@@ -212,22 +236,51 @@ export type ConfigResolveOptions = Pick<
 export function viteRunnerLoader(
   root: string,
   resolve: Partial<ConfigResolveOptions> = {},
+  onNodeFallback?: (message: string) => void,
 ): (file: string) => Promise<{ default?: unknown }> {
   return async (file) => {
-    const { runnerImport } = await import('vite')
-    const inline: InlineConfig = {
-      root,
-      logLevel: 'error',
-      resolve: {
-        ...(resolve.alias !== undefined ? { alias: resolve.alias } : {}),
-        ...(resolve.preserveSymlinks !== undefined ? { preserveSymlinks: resolve.preserveSymlinks } : {}),
-        ...(resolve.tsconfigPaths !== undefined ? { tsconfigPaths: resolve.tsconfigPaths } : {}),
-      },
-    }
-    const { module } = await runnerImport<{ default?: unknown }>(file, inline)
+    try {
+      return await runnerImport(root, resolve, file)
+    } catch (runnerError) {
+      // A build used to load the config with Node's own `import()`. A
+      // config that Node loads but the Vite runner cannot (a runner-specific
+      // transform or resolution failure) keeps loading that way, with the
+      // runner's error as a warning; when Node fails too, the RUNNER's error
+      // is the one reported (it resolves like the app, so its message is the
+      // relevant one).
+      let mod: { default?: unknown }
+      try {
+        mod = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as { default?: unknown }
+      } catch {
+        throw runnerError
+      }
+      onNodeFallback?.(
+        `[Pyreon] zero-content: Vite could not load the content config ${path.relative(root, file)}, so it was loaded with Node's import() instead (imports resolve without the app's aliases or extensionless paths there). Vite's error: ${describeLoadError(runnerError)}`,
+      )
 
-    return module
+      return mod
+    }
   }
+}
+
+async function runnerImport(
+  root: string,
+  resolve: Partial<ConfigResolveOptions>,
+  file: string,
+): Promise<{ default?: unknown }> {
+  const { runnerImport: viteRunnerImport } = await import('vite')
+  const inline: InlineConfig = {
+    root,
+    logLevel: 'error',
+    resolve: {
+      ...(resolve.alias !== undefined ? { alias: resolve.alias } : {}),
+      ...(resolve.preserveSymlinks !== undefined ? { preserveSymlinks: resolve.preserveSymlinks } : {}),
+      ...(resolve.tsconfigPaths !== undefined ? { tsconfigPaths: resolve.tsconfigPaths } : {}),
+    },
+  }
+  const { module } = await viteRunnerImport<{ default?: unknown }>(file, inline)
+
+  return module
 }
 
 /**
