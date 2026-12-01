@@ -31,6 +31,7 @@ const swiftWarnings = (src: string): string[] => nested(transform(HEADER + src, 
 const FOR = `<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>`
 const CAROUSEL = `<Scroll axis="horizontal"><Text>a</Text><Text>b</Text></Scroll>`
 const INNER_SCROLL = `<Scroll><Text>inner</Text><Text>more</Text></Scroll>`
+
 const screen = (body: string, extra = ''): string => `${extra}
 export function S() {
   const show = signal(true)
@@ -38,8 +39,10 @@ export function S() {
     ${body}
   )
 }`
+
 /** `S` renders `body` inside a kept vertical <Scroll> (it has a header, so it keeps its verticalScroll). */
 const inScroll = (child: string, extra = ''): string => screen(`<Scroll><Text>header</Text>${child}</Scroll>`, extra)
+
 /** `S` renders `child` inside a <For> row (a LazyColumn item). */
 const inRow = (child: string, extra = ''): string =>
   screen(`<For each={rows} by={(g) => g.id}>{(g) => <Stack><Text>{g.id}</Text>${child}</Stack>}</For>`, extra)
@@ -47,9 +50,11 @@ const inRow = (child: string, extra = ''): string =>
 const RENDER_PROP = `function RowsData(props: { children: (list: Row[] | undefined) => VNodeChild }) {
   return props.children([{ id: 'a' }])
 }`
+
 const SLOT = `function Slot(props: { render: (xs: Row[]) => VNodeChild }) {
   return <Stack>{props.render([])}</Stack>
 }`
+
 const comp = (name: string, view: string): string => `function ${name}() {
   return ${view}
 }`
