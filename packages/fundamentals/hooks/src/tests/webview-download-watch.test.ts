@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const dir = new URL('../../native/kotlin/com/pyreon/runtime/', import.meta.url)
+
 /** The source with comments removed: comments name the calls they forbid. */
 const code = (file: string): string =>
   readFileSync(new URL(file, dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
