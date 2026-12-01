@@ -143,6 +143,7 @@ export function liftBlockAccessors(decls: DeclIR[], returnExpr: ExprIR): ExprIR 
           const replaced = values ? liftValue(c.expr) : undefined
           return replaced === undefined ? { ...c, expr: walk(c.expr) } : { ...c, expr: replaced }
         })
+
         return { ...e, attrs, children }
       }
       case 'jsx-fragment':
