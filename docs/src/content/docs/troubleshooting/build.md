@@ -305,12 +305,6 @@ Struct synthesis needs a type for every field. A tuple fallback is invalid Kotli
 
 ---
 
-### PMTC: an IR sentinel read as a value.
-
-A multi-statement arrow keeps its statements in `stmts` and an empty-literal `body` sentinel; every accessor position unwrapped a zero-parameter arrow to `body`, so a block-bodied accessor (`each={() => { const kept = …; return kept }}`, `when`, a text child) lowered to `""` on both targets with no warning (#4950). A sentinel field must never reach an emitter as data: read the real field, or name the shape. Fix: `block-accessor-lift.ts` lifts a component-scope block accessor into a synthetic `computed`; the accessor unwrap in both emitters names any block that is left. Lock: `native-block-accessor.test.ts`.
-
----
-
 ### A recognizer with a nominal target type must warn on its own fall-through.
 
 PMTC lowers `db.insert(collection, { id, fields: {…} })` to a `PyreonRecord`. A flat literal like `{ id, description, amount }` falls through to generic struct synthesis, which succeeds (every field is typeable) and produces `__Obj0`. Swift and Kotlin are nominally typed, so the call fails to compile on both targets while `warnUntypeableObjectLiteral` stays silent. "No struct could be synthesized" and "the synthesized struct is not the required type" are separate failure classes. Reference: `warnDatabaseInsertShape` in `emit-swift.ts` and `emit-kotlin.ts`; lock `native/compiler/src/tests/native-database-insert-record.test.ts`.

@@ -412,6 +412,12 @@ Both emitters dispatch member calls through a `switch (prop)` with no `default:`
 
 ---
 
+### PMTC: an IR sentinel read as a value.
+
+A multi-statement arrow keeps its statements in `stmts` and an empty-literal `body` sentinel; every accessor position unwrapped a zero-parameter arrow to `body`, so a block-bodied accessor (`each={() => { const kept = …; return kept }}`, `when`, a text child) lowered to `""` on both targets with no warning (#4950). A sentinel field must never reach an emitter as data: read the real field, or name the shape. Fix: `block-accessor-lift.ts` lifts a component-scope block accessor into a synthetic `computed`; the accessor unwrap in both emitters names any block that is left. Lock: `native-block-accessor.test.ts`.
+
+---
+
 ### PMTC: a same-named native primitive with a narrower or different contract
 
 A lowering inherits the native primitive's rounding, units, locale and nullability, and the result compiles and silently differs on one target. Look up the primitive's contract; do not infer from the name. Instances: Kotlin's `String.substring` throws for a bound past the end or `start > end` where JS clamps and swaps (`title.substring(0, 10)` crashed Android; the generated chart engine's date formatter threw near the end of every pattern) — `pyreonSubstring`; Swift's `map`/`filter`/`reduce` are `rethrows`, so a throwing callback propagates, and lowering it to `fatalError` made iOS alone terminate (`RETHROWING_ARRAY_METHODS`).
