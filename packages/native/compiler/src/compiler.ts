@@ -8,7 +8,7 @@ import { inferType, buildInferenceCtx, buildModuleConstTypes } from './infer-typ
 import { createRegistries, withRegistries, type CompilerRegistries } from './active-registries'
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
-import { moduleTag, withSynthStructSuffix } from './expr-utils'
+import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
 import { parseSync } from 'oxc-parser'
 import { parsePyreon, prepareForInlining } from './parse'
 import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
@@ -307,6 +307,30 @@ function withSwiftRenames(swift: SwiftNames, result: TransformResult, merged: Re
   }
 }
 
+
+/**
+ * One line per distinct untypeable-object-literal message, in first-seen order: the same literal shape reached N times
+ * is one thing to fix, and N identical lines buried the other warnings (#4961 review: one Kotlin file went from 7
+ * warnings to 29). Every OTHER warning is kept as is, one per site: a plugin's decline text is the same for each call
+ * it refuses, and a repeated line is how "every unlowerable entry is named, not just the first" is reported.
+ */
+function distinctUntypeableLiterals(warnings: readonly string[]): string[] {
+  const seen = new Set<string>()
+
+  return warnings.filter((w) => {
+    if (!isUntypeableLiteralWarning(w)) return true
+    if (seen.has(w)) return false
+    seen.add(w)
+
+    return true
+  })
+}
+
+/** `warnings` without an untypeable-literal warning whose tuple is not in `code` (`untypeableLiteralSurvives`). */
+function survivingWarnings(warnings: readonly string[], code: string, target: string): string[] {
+  return warnings.filter((w) => untypeableLiteralSurvives(w, code, target))
+}
+
 /**
  * Registrations are snapshotted once and never grow during compilation.
  * Every invocation owns its IR and warning buffers; no global plugin registry.
@@ -560,16 +584,17 @@ export function createCompiler<Target extends string = never>(
         return result
       }),
     )
-    const known = [...module.warnings, ...warnings, ...emitted.warnings]
+    // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
+    const known = survivingWarnings([...module.warnings, ...warnings, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
     return withSwiftRenames(swift, {
       code: emitted.code,
-      warnings: [
+      warnings: distinctUntypeableLiterals([
         ...known,
         ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
         ...verbatimPlatformWarnings(swift.source, emitted.code, resolvedOptions.target, known),
-      ],
+      ]),
     }, merged, suffix)
   }
 }

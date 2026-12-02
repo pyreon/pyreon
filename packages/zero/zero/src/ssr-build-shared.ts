@@ -26,6 +26,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { applyDocumentAttrs } from '@pyreon/head/ssr'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
@@ -834,7 +835,15 @@ export async function writeFileAtomic(target: string, content: string | Uint8Arr
  */
 export function injectIntoTemplate(
   template: string,
-  result: { appHtml: string; head: string; loaderScript: string },
+  result: {
+    appHtml: string
+    head: string
+    loaderScript: string
+    /** `useHead({ htmlAttrs })` — written into the template's `<html>` tag. */
+    htmlAttrs?: Record<string, string> | undefined
+    /** `useHead({ bodyAttrs })` — written into the template's `<body>` tag. */
+    bodyAttrs?: Record<string, string> | undefined
+  },
 ): string {
   // Every insertion below is a FUNCTION replacement (or string slicing),
   // never a string replacement: `String.prototype.replace` interprets
@@ -843,7 +852,11 @@ export function injectIntoTemplate(
   // routinely contain them (prices, code samples, regexes) — `<p>$$5</p>`
   // rendered `$5`, and `$'` spliced the rest of the template into the page.
   // Same rule `@pyreon/server`'s `processTemplate` follows.
-  let html = template
+  // The page's `useHead({ htmlAttrs, bodyAttrs })` goes into the TEMPLATE's
+  // own `<html>` / `<body>` tags before anything is inserted, so rendered
+  // markup can never be mistaken for them (#5002: SSG kept the template's
+  // `<html lang>` for every page and locale).
+  let html = applyDocumentAttrs(template, result.htmlAttrs, result.bodyAttrs)
   if (html.includes('<!--pyreon-head-->')) {
     html = html.replace('<!--pyreon-head-->', () => result.head)
   } else if (result.head) {
