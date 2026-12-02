@@ -65,6 +65,14 @@ enum PyreonWebViewTests {
     /// Downloads (#4828): which responses become downloads, and the name a
     /// download is saved under. Mirrored by `PyreonWebChromePolicyTest.kt`.
     static func downloads() {
+        // A failed download is never silent (#4945): the onError description, same text as Kotlin.
+        check(
+            pyreonWebViewDownloadFailure(filename: "export.csv", reason: "Failed to fetch.") == "the download \"export.csv\" was not saved: Failed to fetch.",
+            "failure text: \(pyreonWebViewDownloadFailure(filename: "export.csv", reason: "Failed to fetch."))"
+        )
+        check(pyreonDownloadFailedReasons == ["csp", "unreadable", "too-large", "fetch", "storage", "save", "navigated"], "the reason set, same as Kotlin and TS")
+        let e = PyreonWebViewDownloadError(url: "blob:x", filename: "a.csv", message: "m", reason: "fetch")
+        check(e.reason == "fetch" && e.filename == "a.csv", "onDownloadError carries the reason and the name")
         // Attachment wins over a displayable type; inline / absent follow the type.
         check(pyreonWebViewResponseIsDownload(canShowMIMEType: true, contentDisposition: "attachment; filename=\"a.csv\""), "attachment is a download")
         check(pyreonWebViewResponseIsDownload(canShowMIMEType: true, contentDisposition: " ATTACHMENT "), "bare attachment, any case")

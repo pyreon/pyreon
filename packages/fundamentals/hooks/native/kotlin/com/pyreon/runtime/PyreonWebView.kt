@@ -64,7 +64,9 @@
 // `PyreonWebViewError` when a main-frame load fails: `"load"` (offline, DNS,
 // refused, TLS: `onReceivedError`), `"http"` (a status of 400 or more:
 // `onReceivedHttpError`) or `"crash"` (the renderer kept dying and the host
-// stopped reloading, see `rendererGone`). A failed image or XHR is the page's
+// stopped reloading, see `rendererGone`). A download that could not be saved is
+// NOT an `onError` (the page is fine): it goes to `onDownloadError` (see
+// "Downloads"). A failed image or XHR is the page's
 // business, and a cancellation (`net::ERR_ABORTED`) is not an error. Android
 // still shows its own error page underneath; the app puts its screen over it.
 // A changed `reloadKey` loads `html` / `src` again (the way to retry: setting
@@ -116,7 +118,7 @@
 //   `allowContentAccess` all false), and a bundled `src` with a `..` segment,
 //   a scheme or a backslash is refused.
 //
-// ## Downloads (`onDownload` / `saveDownloads`)
+// ## Downloads (`onDownload` / `onDownloadError` / `saveDownloads`)
 //
 // An Android WebView with no `DownloadListener` drops every download: an
 // `<a download>` link, a `Content-Disposition: attachment` response and a type
@@ -140,15 +142,29 @@
 // - Otherwise saved, and reported only once that can happen: an `http(s)` URL
 //   when `DownloadManager` has queued it (public Downloads from API 29, the
 //   app's own Downloads directory before that without WRITE_EXTERNAL_STORAGE;
-//   a notification either way). The page's cookies go only to its own exact
+//   a notification either way). A queued download can still fail (a 404, the
+//   network, a full disk): the host watches `ACTION_DOWNLOAD_COMPLETE` for the
+//   downloads it queued, only while one is pending and the host composable
+//   exists (across a renderer swap, which replaces only the WebView), and
+//   reports a failed one (`pyreonDownloadManagerOutcome`) to `onDownloadError`. The page's cookies go only to its own exact
 //   origin: the host follows redirects itself first, because `DownloadManager`
-//   repeats a request's headers on every redirect. A `blob:` / `data:` URL
-//   exists only inside the page: the shim starts reading a `blob:` link AT THE
-//   CLICK (the common snippet revokes it right after `a.click()`), the page
-//   streams it over the bridge in 1 MB chunks into a cache file (memory stays
-//   at one chunk; 256 MB cap), and the system "save as" picker
-//   (`ACTION_CREATE_DOCUMENT`) lets the user choose where it goes. A read that
-//   fails is not reported.
+//   repeats a request's headers on every redirect. A `blob:` URL exists only
+//   inside the page: the shim keeps the Blob behind every URL the page mints
+//   (`URL.createObjectURL`) and takes it AT THE CLICK (the common snippet
+//   revokes the URL right after `a.click()`), the page streams it over the
+//   bridge in 1 MB chunks into a cache file (memory stays at one chunk; 256 MB
+//   cap), and the system "save as" picker (`ACTION_CREATE_DOCUMENT`) lets the
+//   user choose where it goes. The Blob is read with `FileReader`, not
+//   `fetch`, so a page CSP of `connect-src 'self'` does not block it (#4945;
+//   see "The page side of a blob: download" in PyreonWebChromePolicy.kt). A
+//   `data:` URL carries its bytes and is decoded by the host
+//   (`pyreonDecodeDataUrl`), then goes to the same picker.
+//   An allowed download that cannot be saved (an unreadable or CSP-blocked
+//   blob, too large, no cache space, DownloadManager refusing it or failing it
+//   after queueing, the chosen location not writable) is logged, and reported
+//   to `onDownloadError` (a `PyreonWebViewDownloadError` with a reason code)
+//   when the app passed one; it is never silent. The user cancelling the
+//   picker or the system download is not an error.
 //   Nothing is written where the user can see it without the user choosing it
 //   (the picker) or the system showing it (the DownloadManager notification).
 //
@@ -229,7 +245,8 @@ object PyreonWebViewRendering {
  * `sessionStorage` work in the hosted page; `false` opts out. [onDownload] is
  * called for each download the page starts, which the host then saves for the
  * user unless [saveDownloads] is `false` (read once at creation; see
- * "Downloads" in the file header). [onLoad] / [onError] report the main
+ * "Downloads" in the file header); [onDownloadError] gets each allowed
+ * download that could not be saved. [onLoad] / [onError] report the main
  * frame's load outcome, a changed [reloadKey] loads the page again, and
  * [backNavigation] sends system Back into the page's history (see the file
  * header).
@@ -248,6 +265,7 @@ fun PyreonWebView(
     onError: ((PyreonWebViewError) -> Unit)? = null,
     reloadKey: String? = null,
     backNavigation: Boolean = false,
+    onDownloadError: ((PyreonWebViewDownloadError) -> Unit)? = null,
 ) {
     // Per-view bridge state survives recomposition; the WebViewClient +
     // JS bridge (set once in `factory`) close over it, reading the latest
@@ -266,6 +284,10 @@ fun PyreonWebView(
     val chrome = rememberPyreonWebChrome()
     // A delayed reload after a renderer loss must not outlive the host.
     DisposableEffect(state) { onDispose { pyreonWebViewMainHandler.removeCallbacksAndMessages(state) } }
+    // Queued system downloads are watched for the host's whole life, across a
+    // renderer swap (whose onRelease only releases the old view); they stop
+    // being watched when the host itself leaves the composition (#4957).
+    DisposableEffect(chrome) { onDispose { chrome.dispose() } }
     // A new WebView after the renderer process is gone (see `rendererGone`).
     key(state.generation.intValue) {
         AndroidView(
@@ -341,6 +363,7 @@ fun PyreonWebView(
                 state.onDownload = onDownload
                 state.onLoad = onLoad
                 state.onError = onError
+                state.onDownloadError = onDownloadError
                 val key = pyreonWebViewLoadKey(html, src, reloadKey)
                 if (state.loadedKey != key) {
                     // html/src changed → (re)load; onPageFinished pushes data. The
@@ -631,6 +654,24 @@ private class PyreonWebViewState {
         downloadIntents.clear()
         downloadBusySinceMs = null
     }
+
+    var onDownloadError: ((PyreonWebViewDownloadError) -> Unit)? = null
+
+    /**
+     * An allowed download could not be saved: never silent (#4945). Always one
+     * `[Pyreon] <WebView>` log line (the runtime's logging convention), and
+     * `onDownloadError` when the app passed one. Never `onError`: that is the
+     * page's own load outcome, and the page is fine. Main thread only.
+     */
+    fun downloadFailed(download: PyreonWebViewDownload, problem: PyreonDownloadProblem) {
+        val message = pyreonWebViewDownloadFailure(download.filename, problem.why)
+        val handler = onDownloadError
+        android.util.Log.w(
+            "PyreonWebView",
+            "[Pyreon] <WebView>: $message" + (if (handler == null) " Pass onDownloadError to handle it." else ""),
+        )
+        handler?.invoke(PyreonWebViewDownloadError(download.url, download.filename, message, problem.reason))
+    }
     /** The hosted WebView — a sibling relay evaluates into it. */
     var webView: WeakReference<WebView>? = null
     /** The host group this page joined (null = none). */
@@ -752,15 +793,18 @@ private class PyreonJsBridge(private val state: PyreonWebViewState, private val 
         val bytes = try {
             android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
         } catch (e: IllegalArgumentException) {
-            download.fail("not base64")
+            download.fail(PYREON_DOWNLOAD_FAILED_UNREADABLE, "the page sent a chunk that is not base64")
             return false
         }
         return download.append(bytes)
     }
 
-    /** The page finished a download's transfer (error null) or gave up (error set). */
+    /**
+     * The page finished a download's transfer (error null) or gave up (error
+     * set, with its `onDownloadError` reason code).
+     */
     @JavascriptInterface
-    fun downloadDone(token: String?, id: String?, mimeType: String?, error: String?) {
+    fun downloadDone(token: String?, id: String?, mimeType: String?, error: String?, reason: String?) {
         if (!pyreonWebViewTokenMatches(state.bridgeToken, token) || id == null) return
         mainHandler.post {
             val download = state.pageDownloads.remove(id) ?: return@post
@@ -769,15 +813,19 @@ private class PyreonJsBridge(private val state: PyreonWebViewState, private val 
             if (!complete || error != null || !state.mainFrameAllowed()) {
                 download.discard()
                 state.downloadBusySinceMs = null
-                android.util.Log.w(
-                    "PyreonWebView",
-                    "[Pyreon] <WebView>: the page could not hand over the download \"${download.info.filename}\" (${error ?: download.failure ?: "the page left its origin"}), so it was not saved or reported.",
-                )
+                // The host's own failure (it stopped the transfer) is the precise one.
+                val problem = download.failure
+                    ?: error?.let { PyreonDownloadProblem(pyreonDownloadFailedReason(reason), it) }
+                    ?: PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_NAVIGATED, "the page left its origin before the transfer ended")
+                state.downloadFailed(download.info, problem)
                 return@post
             }
             val info = if (download.info.mimeType.isEmpty() && !mimeType.isNullOrEmpty()) download.info.copy(mimeType = mimeType) else download.info
             state.onDownload?.invoke(info)
-            chrome.saveDownloadFile(info, download.file) { state.downloadBusySinceMs = null }
+            chrome.saveDownloadFile(info, download.file) { problem ->
+                state.downloadBusySinceMs = null
+                if (problem != null) state.downloadFailed(info, problem)
+            }
         }
     }
 
@@ -807,19 +855,19 @@ internal class PyreonPageDownload(val info: PyreonWebViewDownload, val file: jav
     private var bytes = 0L
     /** Why the transfer failed, once it has. */
     @Volatile
-    var failure: String? = null
+    var failure: PyreonDownloadProblem? = null
         private set
 
     @Synchronized
-    fun fail(reason: String) {
-        if (failure == null) failure = reason
+    fun fail(reason: String, why: String) {
+        if (failure == null) failure = PyreonDownloadProblem(reason, why)
     }
 
     @Synchronized
     fun append(chunk: ByteArray): Boolean {
         if (failure != null) return false
         if (bytes + chunk.size > PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES) {
-            failure = "larger than $PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES bytes"
+            fail(PYREON_DOWNLOAD_FAILED_TOO_LARGE, "larger than $PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES bytes")
             return false
         }
         return try {
@@ -827,7 +875,7 @@ internal class PyreonPageDownload(val info: PyreonWebViewDownload, val file: jav
             bytes += chunk.size
             true
         } catch (e: java.io.IOException) {
-            failure = "the cache file cannot be written: ${e.message}"
+            fail(PYREON_DOWNLOAD_FAILED_STORAGE, "the cache file cannot be written: ${e.message}")
             false
         }
     }
@@ -838,7 +886,7 @@ internal class PyreonPageDownload(val info: PyreonWebViewDownload, val file: jav
         try {
             out.close()
         } catch (e: java.io.IOException) {
-            fail("the cache file cannot be closed: ${e.message}")
+            fail(PYREON_DOWNLOAD_FAILED_STORAGE, "the cache file cannot be closed: ${e.message}")
         }
         return failure == null
     }
@@ -908,17 +956,24 @@ private fun pyreonWebViewDownloadStart(
     }
     state.downloadBusySinceMs = now
     when (route) {
-        PyreonDownloadRoute.SYSTEM -> chrome.systemDownload(download, userAgent, state.allowedOrigin) { queued ->
-            state.downloadBusySinceMs = null
-            if (queued) state.onDownload?.invoke(download)
-        }
+        PyreonDownloadRoute.SYSTEM -> chrome.systemDownload(
+            download,
+            userAgent,
+            state.allowedOrigin,
+            queued = { problem ->
+                state.downloadBusySinceMs = null
+                if (problem == null) state.onDownload?.invoke(download) else state.downloadFailed(download, problem)
+            },
+            // Reported once queued; a queued download can still fail (a 404, the
+            // network, a full disk): DownloadManager says so when it ends.
+            finished = { problem -> if (problem != null) state.downloadFailed(download, problem) },
+        )
         PyreonDownloadRoute.PAGE -> {
             val pending = try {
-                val dir = java.io.File(view.context.cacheDir, "pyreon-downloads").apply { mkdirs() }
-                PyreonPageDownload(download, java.io.File.createTempFile("download-", ".part", dir))
+                PyreonPageDownload(download, pyreonDownloadCacheFile(view.context))
             } catch (e: java.io.IOException) {
                 state.downloadBusySinceMs = null
-                android.util.Log.w("PyreonWebView", "[Pyreon] <WebView>: cannot stage the download \"${download.filename}\": ${e.message}")
+                state.downloadFailed(download, PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_STORAGE, "the cache file cannot be created: ${e.message}"))
                 return
             }
             val id = state.newDownloadId()
@@ -926,8 +981,72 @@ private fun pyreonWebViewDownloadStart(
             // The token goes only into the main frame of the allowed origin (checked above).
             view.evaluateJavascript(pyreonWebViewDownloadFetchScript(url, state.bridgeToken, id), null)
         }
+        PyreonDownloadRoute.INLINE -> {
+            // A `data:` URL carries its bytes: decoded here, never fetched by the
+            // page (a page fetch is subject to its CSP connect-src). Off the main
+            // thread: the URL can be large.
+            val context = view.context
+            Thread {
+                var file: java.io.File? = null
+                var type = ""
+                val problem: PyreonDownloadProblem? = try {
+                    val decoded = pyreonDecodeDataUrl(url)
+                    type = decoded.mimeType
+                    val bytes = decoded.bytes
+                    if (bytes == null) {
+                        PyreonDownloadProblem(decoded.reason, decoded.failure ?: "the data: URL could not be decoded")
+                    } else {
+                        val target = pyreonDownloadCacheFile(context)
+                        // Assigned BEFORE writing: a failed write must still delete it.
+                        file = target
+                        target.writeBytes(bytes)
+                        null
+                    }
+                } catch (e: Throwable) {
+                    // Anything, an OutOfMemoryError on a huge data: URL included:
+                    // uncaught on this thread it would end the app and leave the
+                    // host "busy" (no download until the stale timeout).
+                    file?.delete()
+                    file = null
+                    PyreonDownloadProblem(
+                        when (e) {
+                            is java.io.IOException -> PYREON_DOWNLOAD_FAILED_STORAGE
+                            is OutOfMemoryError -> PYREON_DOWNLOAD_FAILED_TOO_LARGE
+                            else -> PYREON_DOWNLOAD_FAILED_UNREADABLE
+                        },
+                        "the data: URL could not be decoded or written: ${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
+                val saved = file
+                val mime = type
+                // Always reached (every throwable is caught above): the busy flag is reset on every path.
+                pyreonWebViewMainHandler.post {
+                    if (problem != null || saved == null || !state.mainFrameAllowed()) {
+                        saved?.delete()
+                        state.downloadBusySinceMs = null
+                        state.downloadFailed(
+                            download,
+                            problem ?: PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_NAVIGATED, "the page left its origin before the file was ready"),
+                        )
+                        return@post
+                    }
+                    val info = if (download.mimeType.isEmpty()) download.copy(mimeType = mime) else download
+                    state.onDownload?.invoke(info)
+                    chrome.saveDownloadFile(info, saved) { saveProblem ->
+                        state.downloadBusySinceMs = null
+                        if (saveProblem != null) state.downloadFailed(info, saveProblem)
+                    }
+                }
+            }.start()
+        }
         PyreonDownloadRoute.UNSUPPORTED -> {}
     }
+}
+
+/** A fresh cache file for a download the user has not placed yet. */
+private fun pyreonDownloadCacheFile(context: Context): java.io.File {
+    val dir = java.io.File(context.cacheDir, "pyreon-downloads").apply { mkdirs() }
+    return java.io.File.createTempFile("download-", ".part", dir)
 }
 
 /** Push the latest JSON into `window.__pyreonData` + fire `pyreondata`. */

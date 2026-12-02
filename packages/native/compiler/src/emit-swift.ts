@@ -26,6 +26,7 @@ import {
   lowerWebViewReloadKey,
   lowerWebViewSaveDownloads,
   WEBVIEW_DOWNLOAD_PARAM_TYPE,
+  webViewDownloadErrorParamType,
   webViewErrorParamType,
   type WebViewOptionEmit,
 } from './webview-options'
@@ -9973,6 +9974,7 @@ function emitSwiftWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
   const onLoad = e.attrs.find((a) => a.kind === 'event' && a.name === 'load')
   const onLoadArg = onLoad?.kind === 'event' ? `onLoad: ${emitSwiftAction(onLoad.handler, 0)}` : undefined
   const onError = e.attrs.find((a) => a.kind === 'event' && a.name === 'error')
+  const onDlError = e.attrs.find((a) => a.kind === 'event' && a.name === 'downloaderror')
   const onErrorArg =
     onError?.kind === 'event'
       ? `onError: ${emitSwiftMessageHandler(onError.handler, webViewErrorParamType(onError.handler.kind === 'arrow' ? onError.handler.paramTypes?.[0] : undefined))}`
@@ -9997,6 +9999,10 @@ function emitSwiftWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
     onErrorArg,
     lowerWebViewReloadKey(e, options),
     lowerWebViewBackNavigation(e, options, growArg !== undefined),
+    // A download the host could not save (#4957): last in the initializer.
+    onDlError?.kind === 'event'
+      ? `onDownloadError: ${emitSwiftMessageHandler(onDlError.handler, webViewDownloadErrorParamType(onDlError.handler.kind === 'arrow' ? onDlError.handler.paramTypes?.[0] : undefined))}`
+      : undefined,
   ]
     .filter((a) => a !== undefined)
     .join(', ')

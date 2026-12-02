@@ -191,7 +191,8 @@
 }
 
 .pcmd-empty,
-.pcmd-loading {
+.pcmd-loading,
+.pcmd-error {
   padding: 16px;
   color: var(--pcmd-muted);
   text-align: center;

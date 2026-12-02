@@ -37,6 +37,7 @@ import {
   lowerWebViewReloadKey,
   lowerWebViewSaveDownloads,
   WEBVIEW_DOWNLOAD_PARAM_TYPE,
+  webViewDownloadErrorParamType,
   webViewErrorParamType,
   type WebViewOptionEmit,
 } from './webview-options'
@@ -8243,6 +8244,7 @@ function emitKotlinWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string 
   // Load outcome + retry + back navigation (#4827, #4829).
   const onLoad = e.attrs.find((a) => a.kind === 'event' && a.name === 'load')
   const onError = e.attrs.find((a) => a.kind === 'event' && a.name === 'error')
+  const onDlError = e.attrs.find((a) => a.kind === 'event' && a.name === 'downloaderror')
   const options: WebViewOptionEmit = {
     readStatic: readStaticAttrKotlin,
     dynamicAttr: dynamicWebViewAttrKotlin,
@@ -8262,6 +8264,10 @@ function emitKotlinWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string 
       : undefined,
     lowerWebViewReloadKey(e, options),
     lowerWebViewBackNavigation(e, options, grows),
+    // A download the host could not save (#4957): last in the runtime signature.
+    onDlError?.kind === 'event'
+      ? `onDownloadError = ${emitKotlinMessageHandler(onDlError.handler, webViewDownloadErrorParamType(onDlError.handler.kind === 'arrow' ? onDlError.handler.paramTypes?.[0] : undefined))}`
+      : undefined,
   ].filter((a) => a !== undefined)
   return `PyreonWebView(${args}${modifierArg}${trailing.map((a) => `, ${a}`).join('')})`
 }
