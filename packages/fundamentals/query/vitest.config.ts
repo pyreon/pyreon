@@ -3,6 +3,8 @@ import { defineNodeConfig } from '@pyreon/vitest-config'
 export default defineNodeConfig({
   category: 'fundamentals',
   environment: 'happy-dom',
+  // `query.browser.test.tsx` runs in real Chromium (`bun run test:browser`).
+  excludeBrowserTests: true,
   // The native-compiler plugin (`src/native-plugin/`) is tooling that runs in Node, not library code. It has no
   // unit tests in this package on purpose: its emit is verified by behaviour in the @pyreon/native-compiler suite
   // (the golden corpus plus the native-http / native-usequery / native-use-stream specs), which owns the swiftc

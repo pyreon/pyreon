@@ -81,9 +81,10 @@ import { injectIslandNames, islandNameEdits } from './island-auto-name'
 import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { AS_SPLIT_RE, plainMarkerLocalNames } from './plain-markers'
 import { isPyreonPackageFile } from './pyreon-package-file'
+import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type TextEdit } from './source-map-chain'
 import type { CollapseResolver } from './rocketstyle-collapse'
-import { createFilter } from 'vite'
+import { createFilter, defaultClientConditions } from 'vite'
 import type { FilterPattern, Plugin, ViteDevServer } from 'vite'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -746,6 +747,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
      */
     api: { pyreonOptions: options ?? {} } satisfies PyreonPluginApi,
 
+    // Server environments (and test runs) resolve `pyreon-server` before a
+    // package's `browser` build: see `./server-condition`.
+    configEnvironment(name, config, env) {
+      return serverConditionFor(name, config, env)
+    },
+
     configResolved(resolved) {
       isProductionBuild = resolved.command === 'build' && resolved.isProduction
       configOutputDirs = configuredOutputDirs(resolved)
@@ -824,8 +831,16 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // Use "bun" condition for workspace resolution — source .ts/.tsx files
         // for HMR, fast refresh, and type-safe imports. `dedupe` forces every
         // @pyreon/* import to resolve to ONE copy across the module graph.
+        //
+        // Vite's own client conditions (`module`, `browser`,
+        // `development|production`) are kept: setting `resolve.conditions`
+        // REPLACES Vite's default, so `['bun']` alone made every client
+        // bundle resolve a package's server build (its `import` target)
+        // instead of its `browser` one, e.g. `@pyreon/query`'s server request
+        // scoping (#5019). This is the client environment only; SSR keeps
+        // Vite's server conditions, which never include `browser`.
         resolve: {
-          conditions: ['bun'],
+          conditions: ['bun', ...defaultClientConditions],
           ...(dedupeList.length > 0 ? { dedupe: dedupeList } : {}),
         },
         // Force every `@pyreon/*` package through Vite's transform pipeline
