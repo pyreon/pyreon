@@ -5,7 +5,7 @@ description: "A command palette for Pyreon: a fuzzy matcher, a registry of comma
 
 > **Generated** from `command`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [command](/docs/command).
 
-Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
+Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load and dropped when it fails; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
 
 ## Multiplatform
 
@@ -64,6 +64,7 @@ commands.search('np')[0]!.ranges   // => [[0, 1], [4, 5]]
 | [`CommandShortcut`](#commandshortcut-component-experimental) | component | A `<kbd>` for a shortcut. |
 | [`CommandEmpty`](#commandempty-component-experimental) | component | Shown when a query or a page has no rows (and nothing is loading). |
 | [`CommandLoading`](#commandloading-component-experimental) | component | Shown while an async source or a run is pending (hidden from assistive technology: the live region says it). |
+| [`CommandError`](#commanderror-component-experimental) | component | Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the… |
 | [`usePalette`](#usepalette-function-experimental) | function | The palette of the nearest `<CommandPalette>`, for parts of your own. |
 | [`routeCommands`](#routecommands-function-experimental) | function | Navigation commands from the routes you gave `createRouter` (import `@pyreon/command/router`): one per route you can go… |
 | [`useCommands`](#usecommands-function-experimental) | function | The registry provided by the nearest `provideCommands`, or the app-wide default registry. |
@@ -437,6 +438,24 @@ Shown while an async source or a run is pending (hidden from assistive technolog
 import { CommandLoading } from '@pyreon/command/components'
 
 export const Busy = () => <CommandLoading />
+```
+
+---
+
+### `CommandError` `component` — **experimental**
+
+```ts
+(props: { class?, children? }) => VNode
+```
+
+Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile.
+
+**Example**
+
+```tsx
+import { CommandError } from '@pyreon/command/components'
+
+export const Failed = () => <CommandError />
 ```
 
 ---

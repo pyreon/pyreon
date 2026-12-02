@@ -10,6 +10,7 @@ import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebView } from '../index'
+import { webViewSrcdoc } from '../web-host-bridge'
 
 const cleanups: Array<() => void> = []
 
@@ -57,16 +58,16 @@ describe('<WebView> reloadKey (web host)', () => {
     expect(writes).toEqual([])
 
     attempt.set(1)
-    expect(writes).toEqual([['srcdoc', '<p>a</p>']])
+    expect(writes).toEqual([['srcdoc', webViewSrcdoc('<p>a</p>')]])
 
     // Writing the same key again is not a change.
     attempt.set(1)
-    expect(writes).toEqual([['srcdoc', '<p>a</p>']])
+    expect(writes).toEqual([['srcdoc', webViewSrcdoc('<p>a</p>')]])
 
     attempt.set(2)
     expect(writes).toEqual([
-      ['srcdoc', '<p>a</p>'],
-      ['srcdoc', '<p>a</p>'],
+      ['srcdoc', webViewSrcdoc('<p>a</p>')],
+      ['srcdoc', webViewSrcdoc('<p>a</p>')],
     ])
   })
 
@@ -81,7 +82,7 @@ describe('<WebView> reloadKey (web host)', () => {
     const attempt = signal(0)
     const { writes } = mountView({ html: '<p>h</p>', src: 'https://example.test/page' }, () => attempt())
     attempt.set(1)
-    expect(writes).toEqual([['srcdoc', '<p>h</p>']])
+    expect(writes).toEqual([['srcdoc', webViewSrcdoc('<p>h</p>')]])
   })
 
   it('a reload loads the html current at the time of the key change', () => {
@@ -93,7 +94,7 @@ describe('<WebView> reloadKey (web host)', () => {
     html.set('<p>two</p>')
     const before = writes.length
     attempt.set(1)
-    expect(writes.slice(before)).toEqual([['srcdoc', '<p>two</p>']])
+    expect(writes.slice(before)).toEqual([['srcdoc', webViewSrcdoc('<p>two</p>')]])
   })
 
   it('a key on a view with neither html nor src reloads nothing', () => {

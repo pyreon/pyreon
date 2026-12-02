@@ -12,7 +12,7 @@ const pkgDir = join(import.meta.dirname, '..', '..')
 
 const native = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).pyreon.native as {
   kotlin: string
-  kotlinOptIn: { dir: string; whenUses: string[]; gradle: string[]; proguard?: string }[]
+  kotlinOptIn: { dir: string; whenUses: string[]; gradle: string[]; proguard?: string; degradable?: boolean }[]
 }
 
 const files: string[] = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).files
@@ -33,6 +33,24 @@ describe('use-gated native capabilities stay out of the always-wired Kotlin dir'
     expect(bg?.gradle).toEqual(['androidx.work:work-runtime:2.10.1'])
     expect(existsSync(join(pkgDir, bg!.dir, 'com/pyreon/runtime/PyreonBackgroundTasksAndroid.kt'))).toBe(true)
     expect(readFileSync(join(pkgDir, bg!.proguard!), 'utf8')).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
+  })
+
+  it('declares the androidx.webkit edge as an opt-in on WebView and every component lowering to it (#4958)', () => {
+    const web = native.kotlinOptIn.find((o) => o.whenUses.includes('WebView'))
+    expect(web?.gradle).toEqual(['androidx.webkit:webkit:1.18.0'])
+    expect(web?.whenUses).toEqual(['WebView', 'FlowWebView', 'CodeWebView', 'RichTextWebView'])
+    // DEGRADABLE: an app module that cannot take the artifact gets the late bridge and a warning, not a broken build
+    // (the host finds the class by name and falls back). WorkManager is not: useBackgroundTasks needs its sources.
+    expect(web?.degradable).toBe(true)
+    expect(native.kotlinOptIn.find((o) => o.whenUses.includes('useBackgroundTasks'))?.degradable).toBeUndefined()
+    const impl = join(pkgDir, web!.dir, 'com/pyreon/runtime/PyreonWebViewDocumentStartWebkit.kt')
+    expect(readFileSync(impl, 'utf8')).toMatch(/^import androidx\.webkit\.WebViewCompat$/m)
+    // The always-compiled seam finds the class by this name; R8 must keep exactly it, or a release falls back silently.
+    const seam = readFileSync(join(pkgDir, native.kotlin, 'com/pyreon/runtime/PyreonWebViewDocumentStart.kt'), 'utf8')
+    const name = /PYREON_WEBVIEW_DOCUMENT_START_IMPL = "([^"]+)"/.exec(seam)?.[1]
+    expect(name).toBe('com.pyreon.runtime.PyreonWebViewDocumentStartWebkit')
+    expect(readFileSync(join(pkgDir, web!.proguard!), 'utf8')).toContain(`-keep class ${name} { <init>(); }`)
+    expect(readFileSync(impl, 'utf8')).toContain('class PyreonWebViewDocumentStartWebkit : PyreonWebViewDocumentStartScripts')
   })
 
   it.each(native.kotlinOptIn.map((o) => [o.dir, o] as const))('%s is published and its artifacts are imported only there', (_dir, optIn) => {
