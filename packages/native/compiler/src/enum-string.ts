@@ -44,6 +44,38 @@ export function enumFromRawValue(
 }
 
 /**
+ * The string `value` is known to hold at compile time (a string literal, through parens and `as` casts the IR has
+ * already dropped, or a module `const` initialised with one) when it is NO member of the union `enumName`. Such a
+ * value reaches an enum-typed position only through a cast (`'tiles' as Mode`), and natively becomes the union's
+ * first member there (`enumFromRawValue`) while the web keeps the string: the emitters name it
+ * (`nonMemberEnumWarning`). Undefined for a member, and for a String not known until run time.
+ */
+export function knownNonMemberString(value: ExprIR, enumName: string, ctx: InferenceCtx): string | undefined {
+  const cases = ctx.enums?.cases.get(enumName)
+  if (cases === undefined) return undefined
+  if (value.kind === 'paren') return knownNonMemberString(value.inner, enumName, ctx)
+  const e = value
+  const known =
+    e.kind === 'literal' && typeof e.value === 'string'
+      ? e.value
+      : e.kind === 'identifier' && !ctx.locals.has(e.name) && !ctx.signals.has(e.name)
+        ? ctx.enums?.constStrings.get(e.name)
+        : undefined
+
+  return known !== undefined && !cases.has(known) ? known : undefined
+}
+
+/** The warning for `knownNonMemberString`: which union, which value, what each platform does, and the fix. */
+export function nonMemberEnumWarning(enumName: string, value: string, cases: Iterable<string>): string {
+  const members = [...cases]
+  const union = members.map((c) => JSON.stringify(c)).join(' | ')
+  const first = JSON.stringify(members[0] ?? '')
+  const v = JSON.stringify(value)
+
+  return `${v} is not a member of the union ${enumName} (${union}) but reaches a position typed ${enumName} (through a cast, \`${v} as ${enumName}\`, or a fallback, \`m ?? ${v}\`). Natively ${enumName} is an enum with no case for ${v}, so iOS and Android use its first member ${first} there, while the web keeps ${v}. Add ${v} to ${enumName}, or map it to a member explicitly before it reaches the ${enumName}.`
+}
+
+/**
  * The raw value of an enum value that the target spells `emitted`: `.rawValue` on both (Swift's `RawRepresentable`;
  * the property Kotlin's `enum class X(val rawValue: String)` declares, never `.name`, which is the entry's mangled
  * name).
@@ -75,6 +107,18 @@ export function enumBranchesAsString(e: ExprIR, enumOf: (x: ExprIR) => string | 
   const otherwise = branch(e.otherwise)
 
   return then === undefined && otherwise === undefined ? undefined : { ...e, then: then ?? e.then, otherwise: otherwise ?? e.otherwise }
+}
+
+/**
+ * `m ?? 'none'` (through parens) with an optional enum `m` and a string-literal fallback, read as a String: TypeScript
+ * types it `Mode | 'none'`, a String on the web. Emitted against the enum it spelled a case the enum may not have
+ * (`m ?? .none`), which did not compile; read as a String it is `m?.rawValue ?? "none"`. The parts, else undefined.
+ */
+export function enumWithStringFallback(e: ExprIR, enumOf: (x: ExprIR) => string | undefined): { left: ExprIR; text: string } | undefined {
+  if (e.kind === 'paren') return enumWithStringFallback(e.inner, enumOf)
+  if (e.kind !== 'logical' || e.op !== '??' || e.right.kind !== 'literal' || typeof e.right.value !== 'string') return undefined
+
+  return enumOf(e.left) === undefined ? undefined : { left: e.left, text: e.right.value }
 }
 
 /**

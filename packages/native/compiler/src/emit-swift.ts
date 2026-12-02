@@ -180,7 +180,17 @@ import {
   spellsEnumCase,
 } from './infer-type'
 import type { EnumTyping } from './infer-type'
-import { enumBranchesAsString, enumFromRawValue, enumRawValue, isSignalRef, isStringKeyedIndex, stringMemberOfEnum } from './enum-string'
+import {
+  enumBranchesAsString,
+  enumFromRawValue,
+  enumRawValue,
+  enumWithStringFallback,
+  isSignalRef,
+  isStringKeyedIndex,
+  knownNonMemberString,
+  nonMemberEnumWarning,
+  stringMemberOfEnum,
+} from './enum-string'
 import {
   safeIdent,
   swiftArgLabel,
@@ -632,12 +642,31 @@ function emitSwiftAgainst(expected: TypeIR | undefined, value: ExprIR, indent: n
   return swiftIntoEnum(expected, value, indent) ?? withExpectedType(expected, () => emitSwiftExpr(value, indent))
 }
 
+/**
+ * An optional enum with a String fallback (`m ?? 'none'`, `m ?? s`) in an enum-typed position: the fallback goes
+ * through the String → enum funnel on its own (a non-member literal is the first member, named by a warning), where
+ * emitting it against the enum spelled a case the enum does not have (`.none`) and failed to compile.
+ */
+function swiftIntoEnumFallback(expected: TypeIR, name: string, value: ExprIR, indent: number): string | undefined {
+  if (value.kind !== 'logical' || value.op !== '??' || spellsEnumCase(value.right, name, _activeInferCtx)) return undefined
+  if (unwrapOptionalType(inferType(value.right, _activeInferCtx)).kind !== 'string') return undefined
+  if (namedEnum(inferType(value.left, _activeInferCtx), _enumTyping) !== name) return undefined
+  const left = withExpectedType(expected, () => emitSwiftExpr(value.left, indent))
+
+  return `(${left} ?? ${emitSwiftAgainst(unwrapOptionalType(expected), value.right, indent)})`
+}
+
 /** The raw-value lookup of `emitSwiftAgainst`, or undefined when `value` is not a String reaching an enum position. */
 function swiftIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: number): string | undefined {
   const name = namedEnum(expected, _enumTyping)
   if (name === undefined || spellsEnumCase(value, name, _activeInferCtx)) return undefined
+  const fallback = swiftIntoEnumFallback(expected!, name, value, indent)
+  if (fallback !== undefined) return fallback
   const t = inferType(value, _activeInferCtx)
   if (unwrapOptionalType(t).kind !== 'string') return undefined
+  const known = knownNonMemberString(value, name, _activeInferCtx)
+  const w = known === undefined ? undefined : nonMemberEnumWarning(name, known, _enumCases.get(name) ?? [])
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
   const prevExpected = _expectedType
   const prevEnum = _activeEnumType
   _expectedType = undefined
@@ -660,6 +689,8 @@ function swiftIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: numb
  * Undefined when `sub` is not an enum.
  */
 function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
+  const fallback = enumWithStringFallback(sub, enumTypeOfExpr)
+  if (fallback !== undefined) return `(${enumRawValue(emitSwiftExpr(fallback.left, 0), true)} ?? ${swiftStr(fallback.text)})`
   if (enumTypeOfExpr(sub) === undefined) {
     const branches = enumBranchesAsString(sub, enumTypeOfExpr)
     return branches === undefined ? undefined : emitSwiftExpr(branches, 0)

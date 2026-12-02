@@ -170,7 +170,17 @@ import {
   spellsEnumCase,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
-import { enumBranchesAsString, enumFromRawValue, enumRawValue, isSignalRef, isStringKeyedIndex, stringMemberOfEnum } from './enum-string'
+import {
+  enumBranchesAsString,
+  enumFromRawValue,
+  enumRawValue,
+  enumWithStringFallback,
+  isSignalRef,
+  isStringKeyedIndex,
+  knownNonMemberString,
+  nonMemberEnumWarning,
+  stringMemberOfEnum,
+} from './enum-string'
 import { enumCaseNames, kotlinEnumEntryDeclaration, kotlinIdent, kotlinLegacyEntryName, kotlinMember, safeIdent } from './identifier-safety'
 import { KOTLIN_INT } from './spelling'
 import { lowerMathCall, lowerMathConstant } from './math-lowering'
@@ -294,6 +304,9 @@ function constEnumCaseKotlin(name: string): string | undefined {
  * Double as `7.0` where JavaScript's `String(number)` prints `7`.
  */
 function kotlinTemplatePart(expr: ExprIR, indent: number): string {
+  // `${m ?? 'none'}` over an optional enum: its raw-value form (`kotlinEnumRaw`), never `m ?: Mode.none`.
+  const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
+  if (fallback !== undefined) return fallback
   const emitted = emitKotlinExpr(expr, indent)
   // An optional interpoland prints `null` under Kotlin interpolation where the web prints `undefined`.
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _kotlinExprInferCtx))
@@ -680,12 +693,31 @@ function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: 
   return kotlinIntoEnum(expected, value, indent) ?? withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent))
 }
 
+/**
+ * An optional enum with a String fallback (`m ?? 'none'`, `m ?? s`) in an enum-typed position: the fallback goes
+ * through the String → enum funnel on its own (a non-member literal is the first member, named by a warning), where
+ * emitting it against the enum spelled a case the enum does not have (`.none`) and failed to compile.
+ */
+function kotlinIntoEnumFallback(expected: TypeIR, name: string, value: ExprIR, indent: number): string | undefined {
+  if (value.kind !== 'logical' || value.op !== '??' || spellsEnumCase(value.right, name, _kotlinExprInferCtx)) return undefined
+  if (unwrapOptionalType(inferType(value.right, _kotlinExprInferCtx)).kind !== 'string') return undefined
+  if (namedEnum(inferType(value.left, _kotlinExprInferCtx), _enumTypingKotlin) !== name) return undefined
+  const left = withExpectedTypeKotlin(expected, () => emitKotlinExpr(value.left, indent))
+
+  return `(${left} ?: ${emitKotlinAgainst(unwrapOptionalType(expected), value.right, indent)})`
+}
+
 /** Mirror of emit-swift's `swiftIntoEnum`: a String reaching an enum position, looked up by its raw value. */
 function kotlinIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: number): string | undefined {
   const name = namedEnum(expected, _enumTypingKotlin)
   if (name === undefined || spellsEnumCase(value, name, _kotlinExprInferCtx)) return undefined
+  const fallback = kotlinIntoEnumFallback(expected!, name, value, indent)
+  if (fallback !== undefined) return fallback
   const t = inferType(value, _kotlinExprInferCtx)
   if (unwrapOptionalType(t).kind !== 'string') return undefined
+  const known = knownNonMemberString(value, name, _kotlinExprInferCtx)
+  const w = known === undefined ? undefined : nonMemberEnumWarning(name, known, _enumCasesKotlin.get(name) ?? [])
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
   const prevExpected = _expectedTypeKotlin
   const prevEnum = _activeEnumType
   _expectedTypeKotlin = undefined
@@ -704,6 +736,8 @@ function kotlinIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: num
 
 /** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.rawValue` (enum-string.ts). */
 function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
+  const fallback = enumWithStringFallback(sub, enumTypeOfExpr)
+  if (fallback !== undefined) return `(${enumRawValue(emitKotlinExpr(fallback.left, 0), true)} ?: ${kotlinStr(fallback.text)})`
   if (enumTypeOfExpr(sub) === undefined) {
     const branches = enumBranchesAsString(sub, enumTypeOfExpr)
     return branches === undefined ? undefined : emitKotlinExpr(branches, 0)
