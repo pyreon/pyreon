@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
-import { isKotlincAvailable } from '../validate'
+import { canRunKotlin, kotlinToolchain } from './differential-harness'
 import { resolveJava } from '../../../runtime-kotlin/scripts/java-runtime'
 
 /** The `java` that runs jars here (never a bare `java` — see `resolveJava`). */
@@ -22,54 +22,16 @@ const JAVA = resolveJava() ?? 'java'
  * REAL emitted `@Serializable` class with the real kotlinx.serialization
  * compiler plugin and runs it on the JVM.
  *
- * Needs kotlinc + a JVM + kotlinx-serialization jars (found in the Gradle
- * cache, which any Android build populates). Without them the spec is skipped
- * LOUDLY-by-name (`skipped: no serialization jars`) — a machine that cannot run
- * it is not evidence, so the sibling string-level spec (which always runs)
- * pins the same contract on the emit itself.
+ * Needs kotlinc + a JVM + the kotlinx-serialization jars (the differential
+ * harness's `kotlinToolchain`). Without them the spec skips by name, except
+ * under PYREON_REQUIRE_NATIVE_VALIDATE=1, where it fails; the sibling
+ * string-level spec pins the same contract on the emit itself.
  */
 
-/** Newest version present for BOTH artifacts, so json and core never mismatch. */
-function findJars(): { json: string; core: string } | undefined {
-  const root = join(homedir(), '.gradle', 'caches', 'modules-2', 'files-2.1', 'org.jetbrains.kotlinx')
-  const jarIn = (artifact: string, version: string): string | undefined => {
-    const dir = join(root, artifact, version)
-    if (!existsSync(dir)) return undefined
-    for (const h of readdirSync(dir)) {
-      for (const f of readdirSync(join(dir, h))) if (f === `${artifact}-${version}.jar`) return join(dir, h, f)
-    }
-    return undefined
-  }
-  const vdir = join(root, 'kotlinx-serialization-json-jvm')
-  if (!existsSync(vdir)) return undefined
-  for (const v of readdirSync(vdir).sort().reverse()) {
-    const json = jarIn('kotlinx-serialization-json-jvm', v)
-    const core = jarIn('kotlinx-serialization-core-jvm', v)
-    if (json && core) return { json, core }
-  }
-  return undefined
-}
-
-const PLUGIN = (() => {
-  try {
-    const bin = realpathSync(execFileSync('which', ['kotlinc'], { encoding: 'utf8' }).trim())
-    for (const base of [join(bin, '..', '..', 'lib'), join(bin, '..', '..', 'libexec', 'lib')]) {
-      const p = join(base, 'kotlin-serialization-compiler-plugin.jar')
-      if (existsSync(p)) return p
-    }
-  } catch {}
-  return undefined
-})()
-const JARS = findJars()
-function javaOk(): boolean {
-  try {
-    execFileSync(JAVA, ['-version'], { stdio: 'ignore' })
-    return true
-  } catch {
-    return false
-  }
-}
-const canRun = isKotlincAvailable() && javaOk() && PLUGIN !== undefined && JARS !== undefined
+// The real kotlinx-serialization and its compiler plugin: the harness's one lookup (CI's pinned download, or a Gradle
+// cache). Under PYREON_REQUIRE_NATIVE_VALIDATE=1 a missing toolchain fails instead of skipping.
+const TOOLCHAIN = kotlinToolchain()
+const canRun = canRunKotlin()
 
 const SRC = `
   type Event = { id: number; createdAt: number; name: string }
@@ -107,8 +69,8 @@ describe('a TS integer is a 64-bit Long on Kotlin (Swift Int parity)', () => {
         '}',
       ].join('\n'),
     )
-    const cp = [JARS!.json, JARS!.core].join(':')
-    execFileSync('kotlinc', [file, '-cp', cp, `-Xplugin=${PLUGIN}`, '-include-runtime', '-d', jar], { stdio: 'pipe' })
+    const cp = TOOLCHAIN!.classpath
+    execFileSync('kotlinc', [file, '-cp', cp, `-Xplugin=${TOOLCHAIN!.plugin}`, '-include-runtime', '-d', jar], { stdio: 'pipe' })
     const out = execFileSync(JAVA, ['-cp', `${jar}:${cp}`, 'MainKt'], { encoding: 'utf8' }).trim().split('\n')
     expect(out).toEqual(['3000000000', '1729000000000'])
   })

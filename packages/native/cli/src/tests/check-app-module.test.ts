@@ -99,10 +99,10 @@ export function App() { return <Stack><Text>{first([])}</Text></Stack> }
         'App.tsx': FETCH,
         'Bad.tsx': `import { Stack, Text } from '@pyreon/primitives'
 export type Mode = 'on' | 'off'
-const show = (m: Mode): string => (m === 'on' ? 'yes' : 'no')
+const costs: Record<Mode, number> = { on: 1, off: 2 }
 export function Bad() {
   const m: Mode = 'off'
-  return <Stack><Text>{show(m)}</Text></Stack>
+  return <Stack><Text>{String(costs[m])}</Text></Stack>
 }
 `,
       }),
@@ -110,7 +110,9 @@ export function Bad() {
     )
     const errors = res.findings.filter((f) => f.kind === 'typecheck-error')
     expect(errors.map((f) => f.file.split('/').pop())).toEqual(['Bad.tsx'])
-    expect(errors[0]!.message).toContain("cannot convert value of type 'String' to expected argument type 'Mode'")
+    // #4989 made the previous fixture (`show(m)` with `const m: Mode = 'off'`) compile, so it is no longer an error.
+    // `Record<Mode, number>` on Swift is a documented gap that fails on main and after #4989 alike (its literal is `[Any]`).
+    expect(errors[0]!.message).toContain("cannot convert value of type '[Any]'")
   }, 300_000)
 
   const use = (name: string): string => `import { Text } from '@pyreon/primitives'

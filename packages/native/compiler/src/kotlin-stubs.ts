@@ -453,6 +453,23 @@ fun Switch(
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>> = KSerializer::class)
 
+// An enum entry whose name is not its union value carries its wire name (emitKotlinEnum). The real annotation's
+// targets exactly: a stub that accepts more would pass code the real one rejects.
+@Target(AnnotationTarget.PROPERTY, AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.BINARY)
+annotation class SerialName(val value: String)
+
+// kotlinx's opt-in marker for its experimental API, which \`@JsonNames\` is.
+@RequiresOptIn(level = RequiresOptIn.Level.WARNING)
+@Retention(AnnotationRetention.BINARY)
+annotation class ExperimentalSerializationApi
+
+// An enum entry whose 0.55 entry name differs from its wire name still reads the old name (emitKotlinEnum). Same
+// target as the real \`kotlinx.serialization.json.JsonNames\`.
+@ExperimentalSerializationApi
+@Target(AnnotationTarget.PROPERTY)
+annotation class JsonNames(vararg val names: String)
+
 // kotlinx's serializer interface, as far as an annotation names it.
 interface KSerializer<T>
 

@@ -431,11 +431,13 @@ export function synthLiteralStructName(
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  /** Names a file's enum (a string-literal union): a field holding one is typed as it (a `Codable` / serializable enum). */
+  isEnum?: (name: string) => boolean,
 ): string | null {
   if (fields.length === 0) return null
   const typed: { name: string; type: TypeIR }[] = []
   for (const f of fields) {
-    const t = synthFieldType(f.value, structs, keys, inferField)
+    const t = synthFieldType(f.value, structs, keys, inferField, isEnum)
     if (t === null) return null
     typed.push({ name: f.name, type: t })
   }
@@ -567,14 +569,21 @@ function synthFieldType(
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
 ): TypeIR | null {
   const scalar = scalarLiteralType(value)
   if (scalar !== null) return scalar
-  const inferred = inferField === undefined ? null : inferredFieldType(value, inferField(value))
-  if (inferred !== null) return inferred
+  if (inferField !== undefined) {
+    const t = inferField(value)
+    const inferred = inferredFieldType(value, t)
+    if (inferred !== null) return inferred
+    // A value of a string-literal union (`{ mode: m }`): the field is that enum, which encodes as its raw string on
+    // both targets — the JSON the web sends (#4972). Without it the literal fell back to a tuple, which is no payload.
+    if (t.kind === 'typeRef' && t.args.length === 0 && isEnum?.(t.name) === true) return t
+  }
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
-    const nested = synthLiteralStructName(value.fields, structs, keys, inferField)
+    const nested = synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
     return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
   }
   // Array literal → array of the (homogeneous) element type — nested objects
@@ -585,16 +594,16 @@ function synthFieldType(
     if (value.elements.length === 0 && value.elementType !== undefined && value.elementType.kind !== 'unknown') {
       return { kind: 'array', element: value.elementType }
     }
-    const el = synthArrayElementType(value.elements, structs, keys, inferField)
+    const el = synthArrayElementType(value.elements, structs, keys, inferField, isEnum)
     return el === null ? null : { kind: 'array', element: el }
   }
-  if (value.kind === 'paren') return synthFieldType(value.inner, structs, keys, inferField)
+  if (value.kind === 'paren') return synthFieldType(value.inner, structs, keys, inferField, isEnum)
   // A CONDITIONAL field (`flag ? ['a'] : ['b']`, `on ? { a: 1 } : { a: 2 }`) has
   // the type its branches share (#4956). An untyped empty array branch
   // (`flag ? ['a'] : []`) takes the other branch's array type, as TypeScript
   // does. Branches of different types have no one field type: null, and the
   // bail site names it.
-  if (value.kind === 'ternary') return conditionalFieldType(value.then, value.otherwise, structs, keys, inferField)
+  if (value.kind === 'ternary') return conditionalFieldType(value, structs, keys, inferField, isEnum)
 
   return null
 }
@@ -617,15 +626,15 @@ function widenedNumbers(a: TypeIR, b: TypeIR): TypeIR | null {
 }
 
 function conditionalFieldType(
-  a: ExprIR,
-  b: ExprIR,
+  { then: a, otherwise: b }: Extract<ExprIR, { kind: 'ternary' }>,
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
 ): TypeIR | null {
   if (isUntypedEmptyArray(a) && isUntypedEmptyArray(b)) return null
-  const ta = isUntypedEmptyArray(a) ? null : synthFieldType(a, structs, keys, inferField)
-  const tb = isUntypedEmptyArray(b) ? null : synthFieldType(b, structs, keys, inferField)
+  const ta = isUntypedEmptyArray(a) ? null : synthFieldType(a, structs, keys, inferField, isEnum)
+  const tb = isUntypedEmptyArray(b) ? null : synthFieldType(b, structs, keys, inferField, isEnum)
   if (isUntypedEmptyArray(a)) return tb?.kind === 'array' ? tb : null
   if (isUntypedEmptyArray(b)) return ta?.kind === 'array' ? ta : null
   if (ta === null || tb === null) return null
@@ -646,14 +655,15 @@ export function untypeableFieldReason(
   structs: readonly StructIR[],
   keys: ReadonlyMap<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
 ): string | null {
-  const typeable = (e: ExprIR): boolean => synthFieldType(e, [...structs], new Map(keys), inferField) !== null
+  const typeable = (e: ExprIR): boolean => synthFieldType(e, [...structs], new Map(keys), inferField, isEnum) !== null
   if (typeable(value)) return null
   const x = value.kind === 'paren' ? value.inner : value
   if (x.kind === 'ternary') {
     for (const branch of [x.then, x.otherwise]) {
       if (isUntypedEmptyArray(branch) || typeable(branch)) continue
-      const why = untypeableFieldReason(branch, structs, keys, inferField)
+      const why = untypeableFieldReason(branch, structs, keys, inferField, isEnum)
       if (why !== null) return `a branch of the conditional is untypeable: ${why}`
     }
 
@@ -735,6 +745,7 @@ function synthArrayElementType(
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
 ): TypeIR | null {
   if (elements.length === 0) return null
   // Array of object literals → element struct (first-element shape convention;
@@ -742,7 +753,7 @@ function synthArrayElementType(
   // require EVERY element to be an object literal).
   if (elements.every((e) => e.kind === 'object')) {
     const first = elements[0] as Extract<ExprIR, { kind: 'object' }>
-    const nested = synthLiteralStructName(first.fields, structs, keys, inferField)
+    const nested = synthLiteralStructName(first.fields, structs, keys, inferField, isEnum)
     return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
   }
   // Array of scalar literals → scalar element (require homogeneous kind).

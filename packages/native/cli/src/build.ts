@@ -199,6 +199,10 @@ export function conditionalKotlinImports(emitted: string): string {
   // CoroutineScope, outside any star-import — same class as withContext.
   if (emitted.includes('.launch {')) imports.push('import kotlinx.coroutines.launch')
   if (emitted.includes('Json.')) imports.push('import kotlinx.serialization.json.Json')
+  // An enum entry 0.55 stored under a mangled name still reads it (`@JsonNames`, emitKotlinEnum): -json artifact, opt-in.
+  if (emitted.includes('@JsonNames(')) {
+    imports.push('import kotlinx.serialization.ExperimentalSerializationApi', 'import kotlinx.serialization.json.JsonNames')
+  }
   // `Json.encodeToString(x)` is a reified EXTENSION on StringFormat — it needs
   // its own import on the real device build (the kotlinc stub fakes it as a
   // Json member, so the validate gate passes WITHOUT this, the classic
@@ -590,6 +594,7 @@ export function importHeader(target: TargetLanguage): string {
     'import androidx.compose.ui.unit.*',
     'import androidx.compose.ui.text.input.ImeAction',
     'import kotlinx.serialization.Serializable',
+    'import kotlinx.serialization.SerialName',
     'import com.pyreon.runtime.*',
     'import com.pyreon.router.*',
     '',
