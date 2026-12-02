@@ -347,9 +347,11 @@ export function moduleTag(parsed: ParseResult): string {
   // A plugin item whose emitter names a `legacyList` hashes as the entries of the closed array it replaced,
   // at that array's position and with the payload as the array element, so no emitted name moves with the
   // move. Any other plugin item is appended AFTER everything, and only when there is one.
+  // An item imported from a sibling (`external`) is not this module's, so it does not move this module's names.
+  const own = parsed.moduleItems.filter((item) => item.external !== true)
   const lane = (name: string): unknown[] =>
-    parsed.moduleItems.filter((item) => itemLegacyList(item) === name).map((item) => item.payload)
-  const foreign = parsed.moduleItems.filter((item) => itemLegacyList(item) === undefined)
+    own.filter((item) => itemLegacyList(item) === name).map((item) => item.payload)
+  const foreign = own.filter((item) => itemLegacyList(item) === undefined)
   const key = JSON.stringify(
     [
       parsed.components,

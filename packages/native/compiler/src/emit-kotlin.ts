@@ -14,6 +14,7 @@ import { dateFieldWarning, kotlinDateSerializer } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectReadCandidates, effectTriggerPaths, isComponentStateName } from './effect-deps'
 import {
@@ -294,6 +295,7 @@ import type {
   EnumIR,
   ExprIR,
   ModuleDeclIR,
+  CrossFileFacts,
   StatementIR,
   StructIR,
   TypeIR,
@@ -437,6 +439,15 @@ function canAliasIntercept(tag: string, expectedPkg: string, expectedImport = ta
 let _componentPropsMapKotlin: Map<string, { name: string; type: TypeIR }[]> = new Map()
 /** Kotlin twin of emit-swift's `_componentSlotsMap` — see its doc comment. */
 let _componentSlotsMapKotlin: Map<string, SlotProp[]> = new Map()
+/** Mirror of emit-swift's `_importedComponentNames` — components a sibling declares, typed at the call site here. */
+let _importedComponentNames: Set<string> = new Set()
+/** Mirror of emit-swift's `_exportedNames` — exported bindings are declared `internal`, not file-private. */
+let _exportedNames: ReadonlySet<string> = new Set()
+
+/** A component of this app the call site can type: declared in this file, or in the sibling it is imported from. */
+function isAppComponentKotlin(tag: string): boolean {
+  return _componentNames.has(tag) || _importedComponentNames.has(tag)
+}
 /**
  * Each component's data classes from its PROP types, rendered before any component is emitted — emit-swift's
  * `_componentSynth` twin. The component's own emit starts from this list, so the classes are still declared with it.
@@ -444,6 +455,11 @@ let _componentSlotsMapKotlin: Map<string, SlotProp[]> = new Map()
 let _componentPropClassesKotlin: Map<string, KotlinCtx['synthesizedDataClasses']> = new Map()
 let _activeSlotsKotlin: Map<string, SlotProp> = new Map()
 let _moduleViewHelpersKotlin: Map<string, ViewHelper> = new Map()
+/**
+ * File-scope consts (this file's, or a sibling's it imports) holding a CLOSURE (`const stamp = (): string => …`): a
+ * call of one is a call (`stamp()`), never the bare value a zero-argument signal read lowers to.
+ */
+let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
 
@@ -899,7 +915,99 @@ let _helperFnNames: Set<string> = new Set()
 
 /** The names a call at module scope resolves as a function call (not a signal read). */
 function moduleFunctionNamesKotlin(): Set<string> {
-  return new Set([..._helperFnNames, ..._moduleViewHelpersKotlin.keys()])
+  return new Set([..._helperFnNames, ..._moduleViewHelpersKotlin.keys(), ..._moduleClosureNames])
+}
+
+/** The module-level callables (helpers, view helpers, closure consts) of the component being emitted; empty outside one. */
+let _scopeModuleFunctions: ReadonlySet<string> = new Set()
+/** What each name means where the active component writes it (scope-resolve.ts). */
+let _componentScopes: ComponentScopes | undefined
+/**
+ * The active component's FUNCTION-typed props (name → parameter count) when it reads them as `props.x`. Natively each
+ * is a parameter of the composable, and Kotlin resolves `fmt()` to an applicable invocable local before a top-level
+ * function, so a module function of the same name is reached through its file-scope alias there
+ * (`kotlinModuleCallableRef`). A prop that is not invocable with those arguments does not capture the call: Kotlin
+ * goes on to the top-level function.
+ */
+let _activeFunctionProps: ReadonlyMap<string, number> = new Map()
+/** Module callables referenced through their alias in this file: each gets one `private val` at file scope. */
+let _kotlinModuleAliases: Set<string> = new Set()
+
+/**
+ * Whether `name` is CALLED where it is read (`ref`, the identifier node, says where): a function in scope, unless the
+ * innermost binding of that name there (scope-resolve.ts) is a component binding, a handler's local, a callback
+ * parameter or a loop variable that is not itself callable.
+ */
+function isFunctionInScope(name: string, ref?: object): boolean {
+  if (!_functionNames.has(name)) return false
+  if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
+  const binding = _componentScopes.resolve(name, ref)
+
+  return binding.kind === 'module' || binding.callable
+}
+
+/** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
+const moduleAliasName = (name: string): string => `__pyreonFn_${name}`
+
+/**
+ * Whether `x` names a view helper where it is written: a component's own, or a module one no closer binding shadows
+ * there (a signal, a handler's local, a callback parameter of the same name is read instead).
+ */
+function isViewHelperRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
+  if (x.kind !== 'identifier' || !_viewHelpersKotlin.has(x.name)) return false
+
+  return !_scopeModuleFunctions.has(x.name) || isFunctionInScope(x.name, x)
+}
+
+/**
+ * How a reference to a module callable is spelled at `ref`: its own name, or its file-scope alias when a
+ * function-typed prop of the component taking as many arguments has the same name (`props.fmt() + fmt()` would
+ * otherwise call the prop twice).
+ */
+function kotlinModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
+  const propArity = _activeFunctionProps.get(ref.name)
+  const arity = _componentScopes?.arity(ref)
+  if (
+    propArity !== undefined &&
+    (arity === undefined || arity === propArity) &&
+    _scopeModuleFunctions.has(ref.name) &&
+    _componentScopes?.resolve(ref.name, ref).kind === 'module'
+  ) {
+    _kotlinModuleAliases.add(ref.name)
+
+    return moduleAliasName(ref.name)
+  }
+
+  return kotlinIdent(ref.name)
+}
+
+/**
+ * Whether `x` names a top-level helper FUNCTION where it is written (a value position takes `::name` in Kotlin). In a
+ * component, by lexical scope (a `catch (stamp)` or a handler's `const stamp` is that binding, not the helper); in a
+ * module-level body, unless a local of the body has the name.
+ */
+function isHelperFunctionRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
+  if (x.kind !== 'identifier' || !_helperFnNames.has(x.name)) return false
+  if (_componentScopes === undefined || !_scopeModuleFunctions.has(x.name)) return !_kotlinExprInferCtx.locals.has(x.name)
+
+  return _componentScopes.resolve(x.name, x).kind === 'module'
+}
+
+/**
+ * The file-scope alias declaration: a function by reference, a closure const by value, and a composable view helper
+ * (which has no function reference) through a forwarding composable.
+ */
+function kotlinModuleAlias(name: string): string {
+  const vh = _moduleViewHelpersKotlin.get(name)
+  if (vh !== undefined) {
+    const params = vh.params.map((p, i) => `a${i}: ${kotlinParamType(p.type, undefined, p.name)}`).join(', ')
+    const args = vh.params.map((_, i) => `a${i}`).join(', ')
+
+    return `@Composable\nprivate fun ${moduleAliasName(name)}(${params}) { ${kotlinIdent(name)}(${args}) }`
+  }
+  const target = _moduleClosureNames.has(name) ? kotlinIdent(name) : `::${kotlinIdent(name)}`
+
+  return `private val ${moduleAliasName(name)} = ${target}`
 }
 
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
@@ -1050,7 +1158,7 @@ export function _pushKotlinEmitWarning(msg: string): void {
 function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: number): string {
   // A top-level helper passed as a VALUE (`renderChart(spec, measureText)`) is a function reference in Kotlin:
   // the bare name is "function invocation expected". Swift takes the bare name.
-  if (arg.kind === 'identifier' && _helperFnNames.has(arg.name) && !_kotlinExprInferCtx.locals.has(arg.name)) {
+  if (isHelperFunctionRefKotlin(arg)) {
     return `::${kotlinIdent(arg.name)}`
   }
   // Through the parameter's type (mirror of the Swift twin): a string literal into an enum parameter is a case.
@@ -1094,7 +1202,11 @@ export function emitKotlin(
   _fonts: Record<string, string> = {},
   helperFns: Extract<DeclIR, { kind: 'function' }>[] = [],
   aliasImports: Map<string, { source: string; imported: string }> = new Map(),
+  crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
+  const typedHelpers = [...helperFns, ...(crossFile?.helperFns ?? [])]
+  _exportedNames = new Set(crossFile?.exported ?? [])
+  _kotlinModuleAliases = new Set()
   _emitWarnings = []
   _kotlinLayout.reset()
   // Module-scope signals / computeds are the file's shared state (module-state.ts).
@@ -1116,7 +1228,7 @@ export function emitKotlin(
   // Kotlin exceptions are unchecked, so no signature changes — the set only names the calls that can fail where
   // nothing catches them (the warning the Swift twin also gives). See throw-lowering.ts.
   _kotlinThrowingFns = computeThrowingFunctions(
-    [...helperFns, ...components.flatMap((c) => c.decls)].filter(
+    [...typedHelpers, ...components.flatMap((c) => c.decls)].filter(
       (d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true,
     ),
   )
@@ -1125,11 +1237,11 @@ export function emitKotlin(
   // File-scope pure-logic helper names — seeded into every component's
   // per-component `_functionNames` reset so a `dbl(21)` call resolves as a
   // free-function call in ANY component.
-  _helperFnNames = new Set(helperFns.map((h) => h.name))
-  _helperReturns = new Map(helperFns.map((h) => [h.name, h.returnType]))
-  _helperParamTypesKotlin = new Map(helperFns.map((h) => [h.name, h.params.map((p) => p.type)]))
-  _zeroArgHelperNames = new Set(helperFns.filter((h) => h.params.length === 0).map((h) => h.name))
-  _valueArgHelperNames = namesTakingAValue(helperFns)
+  _helperFnNames = new Set(typedHelpers.map((h) => h.name))
+  _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperParamTypesKotlin = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
+  _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
+  _valueArgHelperNames = namesTakingAValue(typedHelpers)
   _constStringMapKotlin = new Map()
   _enumTypingKotlin = enumTyping(enums, moduleDecls)
   // Declared structs for per-component inference (typed object-array
@@ -1145,7 +1257,8 @@ export function emitKotlin(
   // Overwritten per component, so a component-bearing file is unaffected.
   // File-scope bindings, typed once: a component (or helper) reading
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
-  _moduleConstTypes = buildModuleConstTypes(moduleDecls, structs, _helperReturns)
+  // A const a sibling exports types this file's reads of it exactly as a same-file one does.
+  _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
   _kotlinExprInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -1193,18 +1306,30 @@ export function emitKotlin(
   // Build the user-component name set — mirror of emit-swift's logic.
   _componentNames = new Set(components.map((c) => c.name))
   _jsxFnNames = collectJsxFnNames(components, [], moduleDecls)
-  _componentPropsMapKotlin = new Map(components.map((c) => [c.name, c.props]))
-  _componentSlotsMapKotlin = new Map(components.map((c) => [c.name, slotPropsOf(c)]))
-  _moduleViewHelpersKotlin = moduleViewHelpers(moduleDecls)
+  // A same-file component of the same name shadows an imported one (TS would reject the clash anyway).
+  const importedComponents = (crossFile?.components ?? []).filter((c) => !_componentNames.has(c.name))
+  _importedComponentNames = new Set(importedComponents.map((c) => c.name))
+  _componentPropsMapKotlin = new Map([...importedComponents, ...components].map((c) => [c.name, c.props]))
+  _componentSlotsMapKotlin = new Map([...importedComponents, ...components].map((c) => [c.name, slotPropsOf(c)]))
+  // A view helper a sibling exports is called here exactly like a same-file one (it is declared there).
+  _moduleViewHelpersKotlin = moduleViewHelpers([...moduleDecls, ...(crossFile?.moduleDecls ?? [])])
+  _moduleClosureNames = new Set(
+    [...moduleDecls, ...(crossFile?.moduleDecls ?? [])]
+      .filter((md) => md.reactive === undefined && !_moduleViewHelpersKotlin.has(md.name) && isClosureInit(md.initial))
+      .map((md) => md.name),
+  )
   _scrollFrames = []
-  _slotScrollFrames = collectSlotScrollFrames(components)
-  _scrollRenderers = collectScrollRenderers(components, _moduleViewHelpersKotlin, _slotScrollFrames)
+  // A component imported from a sibling is judged by its real frames, exactly like a same-file one (#4970).
+  const scrollComponents = [...importedComponents, ...components]
+  _slotScrollFrames = collectSlotScrollFrames(scrollComponents)
+  _scrollRenderers = collectScrollRenderers(scrollComponents, _moduleViewHelpersKotlin, _slotScrollFrames)
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
   // fell through to the signal-read branch and emitted the bare reference
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesKotlin()
+  _scopeModuleFunctions = new Set()
   _viewHelpersKotlin = new Map(_moduleViewHelpersKotlin)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -1234,6 +1359,17 @@ export function emitKotlin(
   // site (`<Card user={{ name: 'a' }} />`) resolves to `CardUser` whichever of caller and callee comes first. Only the
   // typed index: a name-only entry would let a literal of a different field TYPE claim the class.
   _componentPropClassesKotlin = new Map()
+  // An imported component's inline prop shapes take the names ITS file declares them under (`CardUser`), first, so a
+  // literal passed here constructs the sibling's class; nothing is declared for them here (#4969).
+  for (const c of importedComponents) {
+    const propCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: c.name }
+    const slotNames = new Set((_componentSlotsMapKotlin.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
+    for (const p of c.props) if (!slotNames.has(p.name)) kotlinType(p.type, propCtx, p.name)
+    for (const cls of propCtx.synthesizedDataClasses) {
+      const key = structShapeKey(cls.fields)
+      if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, cls.name)
+    }
+  }
   for (const c of components) {
     const propCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: c.name }
     const slotNames = new Set((_componentSlotsMapKotlin.get(c.name) ?? slotPropsOf(c)).map((sl) => sl.name))
@@ -1295,7 +1431,7 @@ export function emitKotlin(
   // Gap 3 PR-3.3 — reset ErrorBoundary-wrapper flag per transform.
   // Gap 3 PR-3.4 — reset KeepAlive-wrapper flag.
   _needsKotlinKeepAliveWrapper = false
-  for (const e of enums) parts.push(emitKotlinEnum(e))
+  for (const e of enums) if (!e.external) parts.push(emitKotlinEnum(e))
   for (const s of structs) if (!s.external) parts.push(emitKotlinStruct(s))
   _signalNames = new Set(_moduleStateNamesKt)
   if (moduleState.length > 0) parts.push(emitKotlinModuleState(moduleState))
@@ -1348,6 +1484,9 @@ export function emitKotlin(
   // Gap 3 PR-3.2/3.3/3.4 — prepend wrapper composables if needed.
   if (_needsKotlinKeepAliveWrapper) parts.push(KOTLIN_KEEP_ALIVE_WRAPPER)
   for (const cp of componentParts) parts.push(cp)
+  // A module function a function prop hides inside a component is called there through its file-scope alias.
+  for (const name of _kotlinModuleAliases) parts.push(kotlinModuleAlias(name))
+  _kotlinModuleAliases = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
   _structFieldsToName = new Map()
@@ -1355,9 +1494,12 @@ export function emitKotlin(
   _synthExprStructKeys = new Map()
   _synthStateClassesKotlin = new Map()
   _componentNames = new Set()
+  _importedComponentNames = new Set()
+  _exportedNames = new Set()
   _componentSlotsMapKotlin = new Map()
   _activeSlotsKotlin = new Map()
   _moduleViewHelpersKotlin = new Map()
+  _moduleClosureNames = new Set()
   _scrollRenderers = new Map()
   _slotScrollFrames = new Map()
   _scrollFrames = []
@@ -1566,18 +1708,21 @@ function kotlinDateField(struct: string, f: { name: string; type: TypeIR }, seri
  *   source: const APP = '1.0'  →  private val APP: String = "1.0"
  */
 function emitKotlinModuleDecl(md: ModuleDeclIR): string {
+  // An EXPORTED binding is `internal`: the app's files compile into one Kotlin package, and a file that imports it
+  // must reach it (#4968). Anything else stays file-private, as the TS module keeps it.
+  const visibility = _exportedNames.has(md.name) ? 'internal ' : 'private '
   // A file-scope `const renderRow = (r: Row) => <…/>` is a composable, not a
   // lambda value — a plain lambda cannot call `Text`, and a composable
   // function REFERENCE is not supported by the Compose compiler.
   const vh = viewHelperFromModuleDecl(md)
-  if (vh !== null) return emitKotlinViewHelper(vh, 'private ', 0)
+  if (vh !== null) return emitKotlinViewHelper(vh, visibility, 0)
   const kw = md.mutable ? 'var' : 'val'
   const initial = emitKotlinAgainst(md.type, md.initial, 0)
   if (md.type.kind === 'unknown') {
-    return `private ${kw} ${kotlinIdent(md.name)} = ${initial}`
+    return `${visibility}${kw} ${kotlinIdent(md.name)} = ${initial}`
   }
 
-  return `private ${kw} ${kotlinIdent(md.name)}: ${kotlinType(md.type)} = ${initial}`
+  return `${visibility}${kw} ${kotlinIdent(md.name)}: ${kotlinType(md.type)} = ${initial}`
 }
 
 /** The component being emitted's `KotlinCtx` — what `EmitContext.statements` emits statements against. */
@@ -1717,7 +1862,15 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Seed with file-scope helper names so a `dbl(21)` call in this component
   // resolves as a free function.
   // File-scope view helpers are CALLED (`row()`), never read like a signal.
+  // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesKotlin()
+  _scopeModuleFunctions = new Set(_functionNames)
+  _componentScopes = resolveComponentScopes(c, _scopeModuleFunctions, pluginDeclIsCallable)
+  _activeFunctionProps = new Map(
+    c.propsParamName === undefined
+      ? []
+      : c.props.flatMap((p) => (p.type.kind === 'function' ? [[p.name, p.type.params.length] as const] : [])),
+  )
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _valueArgFnNames = componentNamesTakingAValue(c, _valueArgHelperNames)
   _serviceBindingsKotlin = bindServices(c.decls)
@@ -2003,6 +2156,9 @@ function emitKotlinComponent(c: ComponentIR): string {
   _activePropsParamName = undefined
   _signalNames = new Set()
   _functionNames = moduleFunctionNamesKotlin()
+  _scopeModuleFunctions = new Set()
+  _componentScopes = undefined
+  _activeFunctionProps = new Map()
   _serviceBindingsKotlin = new Map()
   _asyncDeclsKotlin = []
   _routerRoutes = new Map()
@@ -2763,7 +2919,7 @@ function kotlinCallRendersView(e: ExprIR): boolean {
   const slot = activeSlotRefKotlin(x.callee)
   if (slot !== undefined && !slot.bare) return true
 
-  return x.callee.kind === 'identifier' && _viewHelpersKotlin.has(x.callee.name)
+  return isViewHelperRefKotlin(x.callee)
 }
 
 /**
@@ -2825,7 +2981,7 @@ function emitKotlinSlotArg(
   }
   const forwarded = activeSlotRefKotlin(x)
   if (forwarded !== undefined) return kotlinIdent(forwarded.name)
-  if (x.kind === 'identifier' && _viewHelpersKotlin.has(x.name)) {
+  if (isViewHelperRefKotlin(x)) {
     // Passed by reference (`render={rowsView}`), the helper renders where the slot does: checked here, inside the
     // frames the component puts around that slot (`withSlotScrollFrames`).
     viewHelperScrollHazards(x.name)
@@ -2856,7 +3012,7 @@ function emitKotlinSlotArg(
 function isKotlinSlotValue(value: ExprIR): boolean {
   const x = value.kind === 'paren' ? value.inner : value
   if (isRenderArrow(x) || isViewShaped(x)) return true
-  return x.kind === 'identifier' && _viewHelpersKotlin.has(x.name)
+  return isViewHelperRefKotlin(x)
 }
 
 /**
@@ -4153,7 +4309,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (numberGlobal !== undefined) return numberGlobal
       if (isModuleStateReadKt(e.name)) return `${moduleStateClassName()}.${kotlinIdent(e.name)}`
 
-      return kotlinIdent(e.name)
+      return kotlinModuleCallableRef(e)
     }
     case 'await':
       // M4.5: a Kotlin suspend call carries NO `await` keyword — the enclosing
@@ -4310,17 +4466,20 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // An OPTIONAL arg prints the web's `undefined`, not Kotlin's `null` (optional-text.ts).
         const sSpelling = interpolandAbsentSpelling(e.args[0]!, (x) => inferType(x, _kotlinExprInferCtx))
         // An enum is its raw value, `.rawValue` (enum-string.ts).
-        const sRaw = kotlinEnumRaw(e.args[0]!, emitKotlinExpr(e.args[0]!, indent))
+        // The argument is emitted ONCE and every spelling below reuses it: emitting records warnings (an uncaught
+        // throwing call), so a second emission named the same call twice.
+        const sText = emitKotlinExpr(e.args[0]!, indent)
+        const sRaw = kotlinEnumRaw(e.args[0]!, sText)
         if (sRaw !== undefined) return sSpelling !== null ? optionalTextCall(sRaw, sSpelling) : sRaw
-        if (sSpelling !== null) return optionalTextCall(emitKotlinExpr(e.args[0]!, indent), sSpelling)
+        if (sSpelling !== null) return optionalTextCall(sText, sSpelling)
         if (
           (sArgT.kind === 'number' && sArgT.float === true) ||
           (sArgT.kind === 'typeRef' && (sArgT.name === 'Double' || sArgT.name === 'Float'))
         ) {
-          return `pyreonNumberString(${emitKotlinExpr(e.args[0]!, indent)})`
+          return `pyreonNumberString(${sText})`
         }
 
-        return `(${emitKotlinExpr(e.args[0]!, indent)}).toString()`
+        return `(${sText}).toString()`
       }
       // Timers → the runtime's `PyreonTimers` (`PyreonTimers.kt`) — the mirror of the Swift lowering.
       {
@@ -4759,8 +4918,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // identifiers continue to round-trip via Kotlin's auto-read
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (_functionNames.has(e.callee.name)) {
-          return `${kotlinIdent(e.callee.name)}()`
+        if (isFunctionInScope(e.callee.name, e.callee)) {
+          return `${kotlinModuleCallableRef(e.callee)}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`);
         // natively the container exposes the value as a property (services.ts
@@ -5758,7 +5917,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           const raw = emitKotlinExpr(x, indent)
           // A top-level fn used as a VALUE needs the reference operator —
           // `format ?: plainF` is "function invocation expected" without it.
-          return x.kind === 'identifier' && _helperFnNames.has(x.name) ? `::${x.name}` : raw
+          return isHelperFunctionRefKotlin(x) ? `::${x.name}` : raw
         }
         // Mirror of the Swift branch: an enum-typed optional's DEFAULT is
         // written as the literal the union declares, and Kotlin rejects the
@@ -6340,7 +6499,7 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
         }
       },
       component: () => kotlinComponentInfo,
-      isFunctionName: (name) => _functionNames.has(name),
+      isFunctionName: (name) => isFunctionInScope(name),
       child: emitKotlinChild,
       generic: emitKotlinGeneric,
       // Against the component's own `KotlinCtx`: an inline object type (a query's `{ data: { id: string } }`) synthesizes a named data class there.
@@ -6461,7 +6620,7 @@ function warnUnreadKotlinAttrs(e: Extract<ExprIR, { kind: 'jsx-element' }>): voi
   // fixed layout args, not a runtime prop-bag, so the spread's props
   // would be SILENTLY DROPPED. Warn loudly. One guard here covers every
   // dedicated emitter AND the emitKotlinGeneric fallthrough.
-  if (!_componentNames.has(tag) && e.attrs.some((a) => a.kind === 'spread')) {
+  if (!isAppComponentKotlin(tag) && e.attrs.some((a) => a.kind === 'spread')) {
     _emitWarnings.push(
       `<${tag} {...}> spread is not lowered to native — its props are DROPPED (a runtime prop-bag can't apply to a static Compose composable). Pass props explicitly, e.g. <${tag} gap="md" padding={4}>.`,
     )
@@ -7043,7 +7202,7 @@ function kotlinEnabledArg(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
  */
 function kotlinValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | undefined>(attr: A): A {
   return withValueArgument(attr, {
-    takesValue: (n) => _valueArgFnNames.has(n) && _functionNames.has(n),
+    takesValue: (n) => _valueArgFnNames.has(n) && isFunctionInScope(n),
     isSignal: (n) => _signalNames.has(n),
     propsParam: _activePropsParamName,
   })
@@ -7148,18 +7307,18 @@ function emitKotlinActionBody(handler: ExprIR, indent: number): string {
   // Resolve to a function-typed identifier (bare OR props-member),
   // mirroring emit-swift.ts:resolveFunctionHandler. Closes the
   // `Button { onRemove }` no-op trap for both handler shapes.
-  if (handler.kind === 'identifier' && _functionNames.has(handler.name)) {
+  if (handler.kind === 'identifier' && isFunctionInScope(handler.name, handler)) {
     if (_kotlinThrowingFns.has(handler.name))
       _pushKotlinEmitWarning(uncaughtThrowWarning(`The handler \`${handler.name}\`, which can throw,`))
 
-    return `{ ${kotlinIdent(handler.name)}() }`
+    return `{ ${kotlinModuleCallableRef(handler)}() }`
   }
   if (
     handler.kind === 'member' &&
     _activePropsParamName !== undefined &&
     handler.object.kind === 'identifier' &&
     handler.object.name === _activePropsParamName &&
-    _functionNames.has(handler.property)
+    isFunctionInScope(handler.property)
   ) {
     return `{ ${kotlinIdent(handler.property)}() }`
   }
@@ -7418,7 +7577,7 @@ function pushEmitWarning(w: string): void {
 
 /** A tag the user (or a styled/rocketstyle/attrs factory) defined — its view-typed props lower as slot parameters. */
 function isUserComponentTagKotlin(tag: string): boolean {
-  return _componentNames.has(tag) || isPluginElement(tag, _pluginScope)
+  return isAppComponentKotlin(tag) || isPluginElement(tag, _pluginScope)
 }
 
 function emitKotlinShow(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -9049,7 +9208,7 @@ type ScrollRole =
    * unless its own size caps its content again (`contentBounds`, a kept `<Scroll>`'s `style` size: see `scrollRole`).
    */
   | { kind: 'scroller'; axis: ScrollAxis; frame: 'scroll' | 'for'; inner: InnerScroller; contentBounds: readonly ScrollAxis[] }
-  /** A same-file component whose view holds scrollers that nothing inside it bounds. */
+  /** An app component (same-file, or a compiled sibling's) whose view holds scrollers that nothing inside it bounds. */
   | { kind: 'renders'; exposed: ExposedScrollers }
   /** A layout primitive with a definite maximum size along `axes`. */
   | { kind: 'bound'; axes: readonly ScrollAxis[] }
@@ -9062,14 +9221,14 @@ const NO_SCROLL_ROLE: ScrollRole = { kind: 'none' }
  * element that opened it has been emitted.
  */
 let _scrollFrames: { axis: ScrollAxis; kind: FrameKind; warned: boolean; via?: string }[] = []
-/** Same-file components and view helpers whose view renders scrollers nothing inside it bounds (transitively). */
+/** App components and view helpers whose view renders scrollers nothing inside it bounds (transitively). */
 let _scrollRenderers: ReadonlyMap<string, ExposedScrollers> = new Map()
-/** Per same-file component, per slot (`children`, a named slot, a render prop), the frames it puts around that slot. */
+/** Per app component, per slot (`children`, a named slot, a render prop), the frames it puts around that slot. */
 let _slotScrollFrames: ReadonlyMap<string, ReadonlyMap<string, SlotFrames>> = new Map()
 
 /**
  * What a frame does to the maximum along its axis: unbounded by a scroller (`scroll`, `for`), capped (`bounded`), or
- * decided by a component this file cannot see (`unknown`: an imported or plugin component, whose own frames around
+ * decided by a component this file cannot see (`unknown`: a package or plugin component, whose own frames around
  * the content it is given are not known here). `unknown` never warns: it is not evidence of an unbounded maximum,
  * and such content was never judged before #4970 either.
  */
@@ -9097,7 +9256,7 @@ function scrollUnwrapsToLazyList(e: Extract<ExprIR, { kind: 'jsx-element' }>): b
 }
 
 function scrollRole(e: Extract<ExprIR, { kind: 'jsx-element' }>, renderers: ReadonlyMap<string, ExposedScrollers>): ScrollRole {
-  if (_componentNames.has(e.tag)) {
+  if (isAppComponentKotlin(e.tag)) {
     const exposed = renderers.get(e.tag)
     return exposed === undefined ? NO_SCROLL_ROLE : { kind: 'renders', exposed }
   }
@@ -9165,7 +9324,7 @@ function renderedScrollHazards(exposed: ExposedScrollers, what: string): void {
 }
 
 /**
- * Emit the content a call site passes into `slot` of the same-file component `tag` inside the frames that component
+ * Emit the content a call site passes into `slot` of the app component `tag` inside the frames that component
  * puts around that slot — so `<For>{() => <Clamp><For/></Clamp>}</For>`, with `Clamp` capping its children's height,
  * is judged bounded, and a list passed into a component's own kept `<Scroll>` is named.
  */
@@ -9179,11 +9338,12 @@ function withSlotScrollFrames<T>(tag: string, slot: string, run: () => T): T {
 }
 
 /**
- * A component this file cannot see: an imported one (its IR is another file's) or one a plugin lowers. Its frames
- * around the content it is given are unknown, so that content is judged as before #4970: not at all.
+ * A component this file cannot see: one from a package or a module the build does not compile, or one a plugin lowers
+ * (a component a compiled sibling declares is an app component: its IR reaches this file through the module index).
+ * Its frames around the content it is given are unknown, so that content is judged as before #4970: not at all.
  */
 function isUnseenComponent(tag: string): boolean {
-  return /^[A-Z]/.test(tag) && !_componentNames.has(tag) && !isCanonicalPrimitive(tag) && !TRANSPARENT_BUILTIN_TAGS.has(tag)
+  return /^[A-Z]/.test(tag) && !isAppComponentKotlin(tag) && !isCanonicalPrimitive(tag) && !TRANSPARENT_BUILTIN_TAGS.has(tag)
 }
 
 /**
@@ -9243,11 +9403,11 @@ function nestedScrollWarning(axis: ScrollAxis, inner: InnerScroller, outer: 'scr
 }
 
 /**
- * Per same-file component and view helper (module-level, or a component's own local view function), the scrollers its
+ * Per app component (same-file, or one a compiled sibling declares) and view helper (module-level, or a component's own local view function), the scrollers its
  * view renders that nothing inside it bounds, by axis — `scrollRole` walked over the IR with the frames simulated, to
  * a fixed point so a component rendering a component that renders a list counts. A scroller with a frame of its own
  * axis above it inside the same view is decided there (warned or bounded) by the emit, so it is not exposed. Content
- * passed into a same-file component's slot is walked inside the frames that component puts around the slot
+ * passed into an app component's slot is walked inside the frames that component puts around the slot
  * (`collectSlotScrollFrames`, computed first), exactly as the emit opens them.
  */
 function collectScrollRenderers(
@@ -9279,7 +9439,7 @@ function collectScrollRenderers(
 }
 
 /**
- * Per same-file component, per slot prop (`children`, a named view slot, a render prop), the frames its view puts
+ * Per app component, per slot prop (`children`, a named view slot, a render prop), the frames its view puts
  * around every place it renders that slot, merged (`mergeSlotFrames`). A component's own local view functions are
  * followed, and a slot forwarded into another component's slot takes that component's frames too, to a fixed point
  * (bounded: a summary that has not settled after one round per component is left as it stands).
@@ -9406,7 +9566,7 @@ function walkScrollFrames(node: unknown, frames: SlotFrames, w: ScrollWalk): voi
   let inside = frames
   if (n.kind === 'jsx-element') {
     inside = elementScrollFrames(n, frames, w)
-    if (_componentNames.has(n.tag)) {
+    if (isAppComponentKotlin(n.tag)) {
       walkComponentSlots(n, inside, w)
       return
     }
@@ -9541,7 +9701,8 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
  * Content passed into a component this file cannot see is emitted in `unknown` frames (`withUnseenComponentFrames`),
  * so the emit-time rule never names a list in it. Inside a kept vertical `<Scroll>` it is judged as before #4970
  * instead: main's direct walk of the `<Scroll>`'s JSX children (`lazyListInUnseenContent`) — no warning main gave
- * there is lost, and none is added (main's `Clamp`-in-`<Scroll>` false positive included). One per `<Scroll>`.
+ * there is lost. One per `<Scroll>`. Only a package or plugin component is unseen: a compiled sibling's component is
+ * judged by its real frames like a same-file one, so an imported bounding wrapper (`Clamp`) is silent.
  */
 function unseenContentScrollHazard(children: readonly ChildIR[]): void {
   const unseen = lazyListInUnseenContent(children, undefined)
@@ -11105,7 +11266,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
     if (!_emitWarnings.includes(note)) _emitWarnings.push(note)
   }
   const pad = ' '.repeat(indent + 2)
-  const isUserComponent = _componentNames.has(e.tag)
+  const isUserComponent = isAppComponentKotlin(e.tag)
   // Phase 2 follow-up: include event handlers as constructor args for
   // user-defined Composables. Mirror of emit-swift.ts:emitSwiftGeneric.
   // Explicit attrs win over a spread's props (React override rule).
@@ -11178,7 +11339,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
     lone !== undefined &&
     (isRenderArrow(lone) ||
       activeSlotRefKotlin(lone) !== undefined ||
-      (lone.kind === 'identifier' && _viewHelpersKotlin.has(lone.name)))
+      isViewHelperRefKotlin(lone))
   if (loneIsCallback && (calleeSlots === undefined || childrenSlot !== undefined)) {
     const arg = withSlotScrollFrames(e.tag, 'children', () =>
       emitKotlinSlotArg(lone!, childrenSlot, `<${e.tag}>{…}</${e.tag}>`, indent),

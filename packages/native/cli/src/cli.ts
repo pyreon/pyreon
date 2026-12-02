@@ -221,7 +221,7 @@ function printUsage(stream: 'out' | 'err' = 'err'): void {
 
 Usage:
   pyreon-native build  --target=<ios|android|all> --source=<dir> --out=<dir>
-  pyreon-native check  [--target=<ios|android>] [--typecheck] [--watch] [--json] --source=<file|dir>
+  pyreon-native check  [--target=<ios|android>] [--typecheck] [--watch] [--json] [--app-source=<dir>] --source=<file|dir>
   pyreon-native check  --lsp   (stdio LSP server — editor diagnostics)
   pyreon-native assets --target=<ios|android|web> --source=<dir> --out=<dir> [--app=<dir>] [--app-source=<dir>] [--no-plugins]
   pyreon-native stage-web --target=<ios|android> --source=<dir> --out=<dir>
@@ -246,7 +246,10 @@ reports per file — transform errors + unsupported-TS-subset warnings.
 --typecheck to ALSO run 'swiftc -typecheck' against the real SwiftUI SDK
 (macOS-only; skips elsewhere), catching type-corruption that the subset
 warnings + a -parse check miss. --watch re-checks on every source change
-(mtime poll). --json emits machine-readable findings (editor/CI). --lsp
+(mtime poll). --json emits machine-readable findings (editor/CI). A single
+file or a subdirectory is checked against the app's whole source tree, the
+one build compiles: --app-source when given, else the package's src/ or the
+top-level folder holding --source (app/ for app/screens). --lsp
 runs a stdio LSP server that publishes those findings as live editor
 diagnostics on open/change (no --source needed — documents arrive over
 JSON-RPC). Exit 0 on clean-or-warnings, 2 on errors.
@@ -884,6 +887,7 @@ function runCheck(parsed: ParsedArgs): number {
     compiler: parsed.compiler,
     targets,
     ...(parsed.typecheck ? { typecheck: true } : {}),
+    ...(parsed.appSource !== undefined ? { appSource: parsed.appSource } : {}),
   }
   try {
     if (!parsed.json) {

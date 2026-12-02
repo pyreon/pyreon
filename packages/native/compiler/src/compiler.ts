@@ -1,14 +1,18 @@
+import { isAbsolute, resolve } from 'node:path'
 import {
   verbatimPlatformWarnings,
   verbatimPyreonCallWarnings,
   verbatimPyreonTypeWarnings,
 } from './verbatim-call-warning'
 import { inferType, buildInferenceCtx, buildModuleConstTypes } from './infer-type'
-import { createRegistries, withRegistries } from './active-registries'
+import { createRegistries, withRegistries, type CompilerRegistries } from './active-registries'
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
-import { parsePyreon } from './parse'
+import { parseSync } from 'oxc-parser'
+import { parsePyreon, prepareForInlining } from './parse'
+import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
+import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
 import {
   renameSwiftReservedNames,
   sourceSpelling,
@@ -103,13 +107,175 @@ interface SwiftNames {
 
 /**
  * Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target, so it is
- * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source.
+ * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source. An import of
+ * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves.
  */
-function swiftNames(source: string, target: string, filename: string | undefined, runtimeSource: boolean | undefined): SwiftNames {
+function swiftNames(
+  source: string,
+  target: string,
+  filename: string | undefined,
+  runtimeSource: boolean | undefined,
+  index: ModuleIndex | undefined,
+): SwiftNames {
   const enabled = target === 'swift' && runtimeSource !== true
-  const reserved = enabled ? renameSwiftReservedNames(source, filename) : undefined
+  const isAppImport = index === undefined || filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
+  const reserved = enabled ? renameSwiftReservedNames(source, filename, isAppImport) : undefined
 
   return { enabled, source: reserved?.code ?? source, reserved }
+}
+
+/**
+ * How a compile reads its siblings: through the build's ONE module index (or its own, for a lone `transform`), as
+ * this target spells them. A sibling is parsed exactly as this file is (the same resolution), with no imported items
+ * of this file's leaking into it.
+ */
+function siblingResolution(
+  read: { target: string; runtimeSource: boolean | undefined; index: ModuleIndex },
+  registries: CompilerRegistries,
+): ImportResolution {
+  const { target, runtimeSource, index } = read
+  const resolution: ImportResolution = {
+    index,
+    view: {
+      key: `${target}${runtimeSource === true ? ':runtime' : ''}`,
+      rewrite: (source, path) => swiftNames(source, target, path, runtimeSource, index).source,
+    },
+    parse: (source, path) => withImportedItems([], () => parsePyreon(source, path, { resolution })),
+    isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
+  }
+
+  return resolution
+}
+
+/**
+ * Parse `source` with what its imports bind in its compiled siblings (module-index.ts): resolved BEFORE the parse,
+ * which must not mistake a sibling's store for an unknown import, then recorded on the module for the emitters.
+ */
+function parseWithSiblings(source: string, filename: string | undefined, resolution: ImportResolution): CompilerModule {
+  const imported = importedDeclarationsAfterInlining(source, filename, resolution)
+  const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
+  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere }))
+  module.moduleItems.push(...imported.moduleItems)
+  module.warnings.push(...imported.warnings)
+  // A sibling's type this file already has (copied in with an imported type) is not added twice.
+  const ownTypes = new Set([...module.structs.map((st) => st.name), ...module.enums.map((e) => e.name)])
+  module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
+  module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
+  module.crossFile = {
+    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => md.name)))],
+    components: imported.components,
+    moduleDecls: imported.moduleDecls,
+    helperFns: imported.helperFns,
+  }
+
+  return module
+}
+
+/**
+ * Whether `source` imports a `use*` binding from an APP module (relative or an alias the index resolves): the only
+ * import whose inlining can bring further imports into the file. A framework hook (`useNavigate` from
+ * `@pyreon/router`) never does, so most files skip the extra inlining pass.
+ */
+function importsAppHook(source: string, filename: string, index: ModuleIndex): boolean {
+  // An imported hook's name is in the text: without one there is nothing to parse for.
+  if (!/\buse[A-Z0-9]/.test(source)) return false
+  for (const imp of valueImports(source, filename)) {
+    if (!imp.names.some((l) => /^use[A-Z0-9]/.test(l)) || !index.isAppImport(filename, imp.spec)) continue
+    // The hook's module must itself import a VALUE from an app module for its inlining to bring one along.
+    const home = index.resolve(filename, imp.spec)
+    if (home === undefined) continue
+    if (valueImports(home.source, home.path).some((h) => index.isAppImport(home.path, h.spec))) return true
+  }
+
+  return false
+}
+
+/**
+ * The value `import` declarations of `source` (a whole `import type` left out), read from its AST: a regex over the
+ * raw text read imports inside comments and, lazy up to the next `;`, rescanned to the end of the file from every
+ * `import` without a `from` — quadratic on hostile input (60k unclosed `import {` took 25 s).
+ */
+function valueImports(source: string, filename: string): { readonly spec: string; readonly names: readonly string[] }[] {
+  if (!/\bimport\b/.test(source)) return []
+  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const out: { spec: string; names: string[] }[] = []
+  type Specifier = { local: { name: string }; imported?: { name?: string; value?: string } }
+  for (const stmt of parsed.program.body as { type: string; importKind?: string; source?: { value: string }; specifiers?: Specifier[] }[]) {
+    if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type' || stmt.source === undefined) continue
+    // Both spellings of a renamed import (`useCart as cart`) count, as the clause text did.
+    const names = (stmt.specifiers ?? []).flatMap((sp) => [sp.local.name, sp.imported?.name ?? sp.imported?.value ?? sp.local.name])
+    out.push({ spec: stmt.source.value, names })
+  }
+
+  return out
+}
+
+/**
+ * What `source`'s imports bind, read from the source as hook inlining leaves it: a hook from another module brings
+ * that module's imports along (`const n = signal(LIMIT)` with `LIMIT` from `config.tsx`), and those must be typed here
+ * too. The inlining runs in record mode over THIS source (an unsaved buffer included), with its own imported items.
+ */
+function importedDeclarationsAfterInlining(source: string, filename: string | undefined, resolution: ImportResolution) {
+  const first = importedDeclarations(source, filename, resolution)
+  // Only an inlined hook IMPORTED from another module brings imports along; without one there is nothing to add.
+  if (filename === undefined || !importsAppHook(source, filename, resolution.index)) return first
+  // The file as written on disk is the build's case: its record-mode inlining is the one the index already keeps for the
+  // import graph and type ownership. An unsaved buffer (the LSP) is inlined here, as it is.
+  const onDisk = resolution.index.source(isAbsolute(filename) ? filename : resolve(filename), resolution.view) === source
+  const code = onDisk
+    ? inlinedSibling(isAbsolute(filename) ? filename : resolve(filename), resolution.index, { resolution, prepare: prepareForInlining }).code
+    : withImportedItems(first.moduleItems, () =>
+        inlineCustomHooks(prepareForInlining(source, filename), filename, { resolution, prepare: prepareForInlining, recordOutsideType: () => {} }),
+      )?.code
+
+  return code === undefined || code === source ? first : importedDeclarations(code, filename, resolution)
+}
+
+/**
+ * The names another compiled file of this build imports from `filename`, each compiled file read as hook inlining
+ * leaves it (an import a hook from another module brings in counts). The one reading of the import graph: module
+ * visibility and the "hook not inlined" warning (`parse.ts`) must agree on it.
+ */
+function importedByBuild(filename: string | undefined, resolution: ImportResolution): ReadonlySet<string> {
+  if (filename === undefined) return new Set()
+  const { index } = resolution
+  const inlined = (file: string): string | undefined => {
+    const text = index.source(file, resolution.view)
+
+    return text === undefined || !importsAppHook(text, file, index) ? undefined : inlinedSibling(file, index, { resolution, prepare: prepareForInlining }).code
+  }
+
+  return index.importedNames(isAbsolute(filename) ? filename : resolve(filename), resolution.view, inlined)
+}
+
+/**
+ * The exported values of `source` that must be module-visible natively: those another file of THIS build imports
+ * (`ModuleIndex.importedNames`). Every other export stays file-private exactly as before, so two files exporting a
+ * common name (`styles`, `config`, `TITLE`) that no one imports never clash in the one Swift module / Kotlin package;
+ * a lone `transform` (no input set) makes nothing visible.
+ */
+function moduleVisibleNames(source: string, filename: string | undefined, resolution: ImportResolution, moduleDecls: ReadonlySet<string>): Set<string> {
+  // Visibility is a property of module BINDINGS (`let` / `val`); a file that exports none (only components, helpers,
+  // types) needs no import graph.
+  if (filename === undefined || moduleDecls.size === 0 || !/\bexport\b/.test(source)) return new Set()
+  const imported = importedByBuild(filename, resolution)
+  if (imported.size === 0) return new Set()
+  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  if (parsed.errors.length > 0) return new Set()
+
+  return new Set([...exportedValueNames(parsed.program)].filter((name) => moduleDecls.has(name) && imported.has(name)))
+}
+
+/** The transform options read once (class / prototype getters included) and frozen. */
+function resolveOptions<T extends string>(options: CompilerOptions<T>) {
+  const { target, filename, fonts, compiledModules } = options
+
+  return Object.freeze({
+    target,
+    ...(filename !== undefined ? { filename } : {}),
+    ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
+    ...(compiledModules !== undefined ? { compiledModules: Object.freeze([...compiledModules]) } : {}),
+  })
 }
 
 /** The type names a module declares. */
@@ -327,20 +493,20 @@ export function createCompiler<Target extends string = never>(
 
   function run(original: string, options: CompilerOptions<TargetLanguage | Target>): TransformResult {
     // Capture declared values once, including class/prototype getters.
-    const { target, filename, fonts, runtimeSource } = options
-    const resolvedOptions = Object.freeze({
-      target,
-      ...(filename !== undefined ? { filename } : {}),
-      ...(fonts ? { fonts: Object.freeze({ ...fonts }) } : {}),
-    })
+    const { runtimeSource, moduleIndex } = options
+    const resolvedOptions = resolveOptions(options)
+    // The build's index carries its input set; a lone transform makes one for the call (from `compiledModules`).
+    const index =
+      moduleIndex ??
+      createModuleIndex(resolvedOptions.compiledModules === undefined ? {} : { compiledModules: resolvedOptions.compiledModules })
     const backend = backends.get(resolvedOptions.target)
     if (!backend) {
       throw new Error(
         `[Pyreon] Unknown native compiler target "${resolvedOptions.target}". Available targets: ${targets.join(', ')}. Register a backend plugin or choose an available target.`,
       )
     }
-    const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource)
-    let module = parsePyreon(swift.source, resolvedOptions.filename)
+    const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource, index)
+    let module = parseWithSiblings(swift.source, resolvedOptions.filename, siblingResolution({ target: resolvedOptions.target, runtimeSource, index }, registries))
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({

@@ -7,10 +7,10 @@
  * targets, and the result is checked.
  *
  * The check is deliberately POSITIVE. `warnings.length === 0` is not evidence —
- * a standalone hook function wrapping `useQuery` produces zero warnings and
- * emits Swift that references `useQuery`, a symbol that does not exist on the
- * target, so the native build fails later with `cannot find 'useQuery' in
- * scope`. Absence of a complaint is not presence of a lowering. So the verifier
+ * PMTC has shipped shapes that lowered nothing with zero warnings (a standalone
+ * hook wrapping `useQuery` once emitted Swift that referenced `useQuery`, a
+ * symbol that does not exist on the target, and later emitted nothing at all
+ * for it). Absence of a complaint is not presence of a lowering. So the verifier
  * asserts the MARKER — `PyreonQuery<` / `PyreonMutation<` / `PyreonFetch<` / a generated schema
  * struct — and separately asserts that no un-lowered framework symbol survived
  * into the output.

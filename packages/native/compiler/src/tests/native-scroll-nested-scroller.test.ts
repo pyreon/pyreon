@@ -205,14 +205,15 @@ describe('#4970: a scroller nested in an unbounded scroller of its axis is named
   })
 })
 
-// A component imported from another file: its frames around the content it is given are not known here (#4994
-// resolves imported components; until then, and for any component this file cannot see). That content is judged
-// exactly as before #4970: by main's direct walk inside a kept <Scroll> (main's false positive on a capping wrapper
-// included), and not at all elsewhere, where the same-file twin is judged by its frames.
-describe('#4970: content passed into a component from another file is judged as on main', () => {
+// A component imported from another compiled file: the module index hands this file its IR, so the frames it puts
+// around the content it is given are known and judged exactly like a same-file twin's. Main's direct walk named a
+// <For> inside an imported capping wrapper in a kept <Scroll> (a false positive) and missed every other position.
+describe('#4970: content passed into a component from another file is judged by its real frames', () => {
   const CLAMP_FILE = `import { Stack } from '@pyreon/primitives'
 import type { VNodeChild } from '@pyreon/core'
 export function Clamp(props: { children?: VNodeChild }) { return <Stack style={{ maxHeight: 200 }}>{props.children}</Stack> }
+export function Card(props: { children?: VNodeChild }) { return <Stack>{props.children}</Stack> }
+export function RowsData(props: { children: (list: { id: string }[]) => VNodeChild }) { return <Stack>{props.children([{ id: 'a' }])}</Stack> }
 `
   const project = (app: string): string[] => {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-4970-'))
@@ -224,7 +225,7 @@ export function Clamp(props: { children?: VNodeChild }) { return <Stack style={{
       rmSync(dir, { recursive: true, force: true })
     }
   }
-  const app = (body: string, extra = ''): string => `${HEADER}import { Clamp } from './Clamp'
+  const app = (body: string, extra = ''): string => `${HEADER}import { Card, Clamp, RowsData } from './Clamp'
 ${extra}
 export function App() {
   return (
@@ -246,10 +247,19 @@ export function App() {
     expect(project(app(`<For each={rows} by={(g) => g.id}>{(g) => <Stack><Clamp><Text>c</Text></Clamp>${FOR}</Stack>}</For>`))).toHaveLength(1)
   })
 
-  it('inside a kept <Scroll>, a <For> in the imported Clamp is named as main named it', () => {
-    const w = project(app(`<Scroll><Text>h</Text><Clamp>${FOR}</Clamp></Scroll>`))
+  it('inside a kept <Scroll>, a <For> in the imported Clamp is silent (main named it: a false positive)', () => {
+    expect(project(app(`<Scroll><Text>h</Text><Clamp>${FOR}</Clamp></Scroll>`))).toEqual([])
+  })
+
+  it.each<[string, string]>([
+    ['a <For> in the imported Card (no bound) in a kept <Scroll>', app(`<Scroll><Text>h</Text><Card>${FOR}</Card></Scroll>`)],
+    ['a <For> in the imported Card behind a conditional in a kept <Scroll>', app(`<Scroll><Text>h</Text>{rows.length > 0 && <Card>${FOR}</Card>}</Scroll>`)],
+    ['a <For> returned by the imported RowsData render prop in a kept <Scroll> (the issue screen)', app(`<Scroll><Stack><RowsData>{(list: { id: string }[]) => ${FOR}}</RowsData></Stack></Scroll>`)],
+    ['a <For> in the imported Card in a <For> row', app(`<For each={rows} by={(g) => g.id}>{(g) => <Card>${FOR}</Card>}</For>`)],
+  ])('%s: named, as its same-file twin is', (_label, src) => {
+    const w = project(src)
     expect(w).toHaveLength(1)
-    expect(w[0]).toContain('A <For> (a LazyColumn) passed into <Clamp>')
+    expect(w[0]).toContain('A <For> (a LazyColumn) is rendered inside')
   })
 })
 

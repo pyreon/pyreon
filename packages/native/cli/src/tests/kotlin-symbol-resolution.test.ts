@@ -36,7 +36,8 @@ import { join } from 'node:path'
 // compiler here as well, so relocated hosts cannot become phantom symbols.
 import { transform } from '../../../../../scripts/native-first-party-plugins'
 import { describe, expect, it } from 'vitest'
-import { conditionalKotlinImports, importHeader } from '../build'
+import { createModuleIndex } from '@pyreon/native-compiler'
+import { conditionalKotlinImports, importHeader, isWebOnlyEntry } from '../build'
 
 const REPO = join(__dirname, '../../../../..')
 
@@ -110,6 +111,7 @@ const TOP_LEVEL: Record<string, string[]> = {
   'androidx.compose.animation': ['fadeIn', 'fadeOut'],
   'kotlinx.coroutines': ['withContext', 'delay'],
 }
+
 const EXTENSION_CALLS: Record<string, string[]> = {
   'kotlinx.coroutines': ['launch'],
   'kotlinx.serialization': ['encodeToString'],
@@ -132,10 +134,12 @@ function walk(dir: string, ext: string, out: string[] = []): string[] {
     if (statSync(p).isDirectory()) walk(p, ext, out)
     else if (p.endsWith(ext) && !p.endsWith(`.test${ext}`)) out.push(p)
   }
+
   return out
 }
 
 const DECL = /\b(?:class|object|interface|typealias|fun|val|var)\s+(?:<[^>]*>\s*)?(?:[\w.<>?,\s]*\.)?([A-Za-z_]\w*)/g
+
 function declaredNames(code: string): Set<string> {
   const out = new Set<string>()
   for (const m of code.matchAll(DECL)) out.add(m[1]!)
@@ -143,6 +147,7 @@ function declaredNames(code: string): Set<string> {
 }
 
 const runtimeDecls = new Set<string>()
+
 for (const root of ['packages/native', 'packages/fundamentals', 'packages/core']) {
   for (const f of walk(join(REPO, root), '.kt')) {
     if (!/\/(?:runtime-kotlin|router-kotlin)\/|\/native\/kotlin\//.test(f)) continue
@@ -171,6 +176,7 @@ function sourceGroups(): Group[] {
       // not every native example has a src/ (the *-ios/*-android hosts)
     }
   }
+
   return groups
 }
 
@@ -180,6 +186,7 @@ function typeAliases(text: string): Map<string, string[]> {
   for (const m of text.matchAll(/export type (\w+) =((?:\s*\|?\s*(?:'[^']*'|\d+))+)\s*(?:\n\n|\n\/|\n(?:export|\/\*\*))/g)) {
     out.set(m[1]!, [...m[2]!.matchAll(/'[^']*'|\d+/g)].map((x) => x[0]))
   }
+
   return out
 }
 
@@ -217,6 +224,7 @@ function primitiveMatrix(): Group {
       }
       if (values.length) found.push([m[1]!, values])
     }
+
     return found
   }
 
@@ -317,6 +325,7 @@ function stripLiteralsAndComments(code: string): string {
       i++
     }
   }
+
   return out
 }
 
@@ -336,9 +345,14 @@ function analyse(group: Group): { findings: Finding[]; compiled: number; symbols
   const findings: Finding[] = []
   const symbols = new Set<string>()
   const emitted: { file: string; code: string }[] = []
-  for (const s of group.sources) {
+  // Compiled the way `build()` compiles a source tree: web entries skipped, and ONE module index for the group with its
+  // real input set, so each imported sibling is parsed once per group rather than once per importing file.
+  const sources = group.sources.filter((s) => !isWebOnlyEntry(s.code))
+  const compiledModules = sources.map((s) => s.file)
+  const moduleIndex = createModuleIndex({ compiledModules })
+  for (const s of sources) {
     try {
-      emitted.push({ file: s.file, code: transform(s.code, { target: 'kotlin', filename: s.file }).code })
+      emitted.push({ file: s.file, code: transform(s.code, { target: 'kotlin', filename: s.file, moduleIndex, compiledModules }).code })
     } catch {
       // A source the compiler rejects emits nothing; nothing to resolve.
     }
@@ -399,7 +413,18 @@ function analyse(group: Group): { findings: Finding[]; compiled: number; symbols
       }
     }
   }
+
   return { findings, compiled: emitted.length, symbols }
+}
+
+/** Each group compiled and analysed once for the file: the coverage test and the group's own test read the same result. */
+const analysed = new Map<Group, ReturnType<typeof analyse>>()
+
+function analyseOnce(group: Group): ReturnType<typeof analyse> {
+  let result = analysed.get(group)
+  if (result === undefined) analysed.set(group, (result = analyse(group)))
+
+  return result
 }
 
 describe('Kotlin emit — every androidx symbol resolves to an import', () => {
@@ -413,20 +438,22 @@ describe('Kotlin emit — every androidx symbol resolves to an import', () => {
     expect(matrix.sources.some((s) => s.code.includes('kind="url"'))).toBe(true)
   })
 
-  it('the corpus exercises the symbols this gate exists to guard', () => {
-    const seen = new Set<string>()
-    for (const g of groups) for (const s of analyse(g).symbols) seen.add(s)
-    for (const must of ['KeyboardType', 'KeyboardOptions', 'ImeAction', 'Color', 'FontWeight', 'TextAlign', '.clickable', 'ContentScale', 'RoundedCornerShape']) {
-      expect(seen, `corpus never produced ${must}`).toContain(must)
-    }
-  })
-
   for (const group of groups) {
     it(`${group.name}`, () => {
-      const { findings, compiled } = analyse(group)
+      const { findings, compiled } = analyseOnce(group)
       expect(compiled).toBeGreaterThan(0)
       const text = [...new Map(findings.map((f) => [`${f.symbol}|${f.problem}`, `${f.symbol}: ${f.problem} (e.g. ${f.where})`])).values()]
       expect(text).toEqual([])
     })
   }
+
+  // After the groups, so each group's compile is paid inside its own test (one test compiling the whole corpus came
+  // within reach of the timeout under coverage). Run alone (`-t`), it compiles what it needs itself.
+  it('the corpus exercises the symbols this gate exists to guard', () => {
+    const seen = new Set<string>()
+    for (const g of groups) for (const s of analyseOnce(g).symbols) seen.add(s)
+    for (const must of ['KeyboardType', 'KeyboardOptions', 'ImeAction', 'Color', 'FontWeight', 'TextAlign', '.clickable', 'ContentScale', 'RoundedCornerShape']) {
+      expect(seen, `corpus never produced ${must}`).toContain(must)
+    }
+  })
 })
