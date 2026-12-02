@@ -27,6 +27,12 @@
 //   base64(iv):base64(ciphertext). The IV is the cipher's own random
 //   12-byte GCM nonce, stored alongside — standard GCM practice; never
 //   reuse an IV, never derive it.
+// - Backups: the Keystore key is never in a backup or a device-to-device
+//   transfer, so a restored copy of the preferences file cannot be decrypted
+//   and reads as absent — a secret never moves to a new device. The scaffold
+//   and the example apps still exclude `pyreon_secure.xml` from backup and
+//   transfer (`res/xml/backup_rules.xml`, `data_extraction_rules.xml`), so
+//   the undecryptable ciphertext is not copied either.
 // - read() returns null on ANY failure (absent key, tampered ciphertext →
 //   AEADBadTagException, Keystore key rotated away) — the contract's
 //   "absent / unreadable" clause. A secret store must fail CLOSED.
@@ -52,10 +58,16 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Keystore-backed secret store rooted in the app's private storage — what
  * `useSecureStorage()` lowers to, so a scaffolded app stores secrets
- * encrypted-at-rest without the author wiring a backend. */
+ * encrypted-at-rest without the author wiring a backend.
+ * `useSecureStorage({ accessibility })` lowers to the two-argument form; on
+ * Android the class is recorded but every entry behaves as
+ * `afterFirstUnlockThisDeviceOnly` (see [PyreonSecureAccessibility]). */
 @Suppress("FunctionName")
-public fun PyreonSecureStorage(context: Context): PyreonSecureStorage =
-    PyreonSecureStorage(KeystoreSecureBackend(context))
+public fun PyreonSecureStorage(
+    context: Context,
+    accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
+): PyreonSecureStorage =
+    PyreonSecureStorage(KeystoreSecureBackend(context, accessibility = accessibility))
 
 /**
  * AES-256-GCM over app-private SharedPreferences, key held in
@@ -64,6 +76,12 @@ public fun PyreonSecureStorage(context: Context): PyreonSecureStorage =
 public class KeystoreSecureBackend(
     context: Context,
     private val keyAlias: String = "pyreon.secure",
+    /**
+     * The class the app asked for. Recorded, not enforced: every entry here already stays on the
+     * device (the Keystore key is never backed up or transferred) and is readable after the first
+     * unlock — see [PyreonSecureAccessibility].
+     */
+    public val accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
 ) : PyreonSecureBackend {
     private val prefs =
         context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)

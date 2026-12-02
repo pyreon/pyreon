@@ -63,6 +63,28 @@
 package com.pyreon.runtime
 
 /**
+ * When a secret can be read and whether it may leave the device — the `accessibility` option of
+ * `useSecureStorage`, entry for entry (the names are the TS values, and the Swift
+ * `PyreonSecureAccessibility` cases). The classes are iOS Keychain classes; see the Swift runtime
+ * for each one's meaning there.
+ *
+ * On Android every entry behaves as [afterFirstUnlockThisDeviceOnly], whatever is passed: the
+ * values are encrypted with an AndroidKeyStore key, which never leaves the device (it is not in a
+ * backup and not in a device-to-device transfer, so a restored copy of the encrypted file cannot be
+ * decrypted and reads as absent), and app-private storage is credential-encrypted, so it is
+ * readable from the first unlock after a boot. The `whenUnlocked…` / `whenPasscodeSet…` locks are
+ * not enforced on Android, and the backup-migratable classes cannot move a secret to a new device.
+ */
+@Suppress("EnumEntryName")
+public enum class PyreonSecureAccessibility {
+    afterFirstUnlock,
+    afterFirstUnlockThisDeviceOnly,
+    whenUnlocked,
+    whenUnlockedThisDeviceOnly,
+    whenPasscodeSetThisDeviceOnly,
+}
+
+/**
  * Pluggable secret backend. The `PyreonSecureStorage(context)` factory
  * (PyreonSecureStorageAndroid.kt) wires the real [KeystoreSecureBackend];
  * tests pass [InMemorySecureBackend]. Tiny + synchronous, mirroring the

@@ -124,7 +124,37 @@ fun testKeystoreLocationIsTheSharedFile() {
     check(prefs.map["k"] == null) { "one alias removed the entry the other wrote" }
 }
 
+/**
+ * #4981: the accessibility classes are the TS option values one for one (the emit writes
+ * `PyreonSecureAccessibility.<value>`), and the Keystore store records the class it was given,
+ * defaulting to the one Android provides anyway.
+ */
+fun testAccessibilityOption() {
+    val names = PyreonSecureAccessibility.values().map { it.name }
+    check(
+        names == listOf(
+            "afterFirstUnlock",
+            "afterFirstUnlockThisDeviceOnly",
+            "whenUnlocked",
+            "whenUnlockedThisDeviceOnly",
+            "whenPasscodeSetThisDeviceOnly",
+        ),
+    ) { "the classes are the useSecureStorage option values: $names" }
+    val ctx = object : android.content.Context() {
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences = MapPrefs()
+    }
+    check(KeystoreSecureBackend(ctx).accessibility == PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly) {
+        "the default class is afterFirstUnlockThisDeviceOnly"
+    }
+    val strict = KeystoreSecureBackend(ctx, accessibility = PyreonSecureAccessibility.whenUnlockedThisDeviceOnly)
+    check(strict.accessibility == PyreonSecureAccessibility.whenUnlockedThisDeviceOnly) { "an explicit class is recorded" }
+    // The factory the emit calls takes the class as its second argument.
+    PyreonSecureStorage(ctx, PyreonSecureAccessibility.whenUnlockedThisDeviceOnly)
+    PyreonSecureStorage(ctx)
+}
+
 fun main() {
+    testAccessibilityOption()
     testKeystoreLocationIsTheSharedFile()
     testSecureWriteReadRoundTrip()
     testSecureOverwrite()
