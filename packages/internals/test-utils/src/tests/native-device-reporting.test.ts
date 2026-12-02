@@ -321,7 +321,7 @@ describe('native-gradle.sh', () => {
   const SCRIPT = resolve(import.meta.dirname, '../../../../../scripts/native-gradle.sh')
 
   /** Put a fake `gradle` first on PATH: attempt N prints `outputs[N-1]` and exits `codes[N-1]`. */
-  function runWithFakeGradle(outputs: string[], codes: number[]) {
+  function runWithFakeGradle(outputs: string[], codes: number[], env: Record<string, string> = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-gradle-'))
     const counter = join(dir, 'count')
     writeFileSync(counter, '0')
@@ -335,7 +335,7 @@ describe('native-gradle.sh', () => {
       encoding: 'utf8',
       // spawnSync blocks the event loop, so vitest's own timeout cannot fire.
       timeout: 15_000,
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0' },
+      env: { ...process.env, PYREON_ALLOW_KOTLIN_WARNINGS: '', PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0', ...env },
     })
     return { status: r.status, stdout: r.stdout, calls: Number(readFileSync(counter, 'utf8')) }
   }
@@ -364,6 +364,82 @@ describe('native-gradle.sh', () => {
     const r = runWithFakeGradle(["e: Foo.kt:3:1 Unresolved reference 'bar'.\n> Task :app:compileDebugKotlin FAILED"], [1])
     expect(r).toMatchObject({ status: 1, calls: 1 })
     expect(r.stdout).not.toContain('::warning::')
+  })
+
+  // #4946: a fresh app's build printed six Kotlin warnings (deprecated srcDir in
+  // the build script, three in the runtime sources every app compiles).
+  it('fails a successful build that printed a compiler warning, naming each', () => {
+    const r = runWithFakeGradle(
+      [
+        [
+          "w: file:///w/packages/native/runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonHttpOkHttp.kt:136:37 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.",
+          "w: file:///w/examples/native-tasks/android/app/build.gradle.kts:83:17: 'fun srcDir(srcDir: Any): Any' is deprecated. Use `directories` mutable set instead.",
+          'BUILD SUCCESSFUL in 2s',
+        ].join('\n'),
+      ],
+      [0],
+    )
+    expect(r).toMatchObject({ status: 1, calls: 1 })
+    expect(r.stdout).toContain(
+      "::error::Kotlin compiler warning: file:///w/packages/native/runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonHttpOkHttp.kt:136:37 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.",
+    )
+    expect(r.stdout).toContain('::error::Kotlin compiler warning: file:///w/examples/native-tasks/android/app/build.gradle.kts:83:17:')
+    expect(r.stdout).toContain('::error::gradle assembleDebug --stacktrace: the build succeeded with 2 compiler warning(s)')
+  })
+
+  it('does not fail on the generated PMTC code, which the compiler emit owns', () => {
+    const r = runWithFakeGradle(
+      ['w: file:///w/examples/native-counter/android/app/src/main/kotlin/com/pyreon/generated/Counter.kt:9:3 Redundant call of conversion method.\nBUILD SUCCESSFUL in 2s'],
+      [0],
+    )
+    expect(r).toMatchObject({ status: 0, calls: 1 })
+    expect(r.stdout).not.toContain('::error::')
+  })
+
+  it('never fails on a w: line that is not a compiler warning about a source file', () => {
+    const r = runWithFakeGradle(['w: Kotlin daemon fell back to in-process compilation\nBUILD SUCCESSFUL in 2s'], [0])
+    expect(r).toMatchObject({ status: 0, calls: 1 })
+    expect(r.stdout).toContain('::warning::gradle assembleDebug --stacktrace: a w: line that is not a compiler warning about a source file')
+    expect(r.stdout).not.toContain('::error::')
+  })
+
+  it('fails under CI when a Kotlin compile did not run, so the check cannot pass on silence', () => {
+    const out = '> Task :app:compileDebugKotlin FROM-CACHE\nBUILD SUCCESSFUL in 2s'
+    const r = runWithFakeGradle([out], [0], { CI: 'true' })
+    expect(r).toMatchObject({ status: 1, calls: 1 })
+    expect(r.stdout).toContain('::error::gradle assembleDebug --stacktrace: a Kotlin compile did not run (> Task :app:compileDebugKotlin FROM-CACHE)')
+    // Locally an incremental build is normal.
+    expect(runWithFakeGradle([out], [0], { CI: '' })).toMatchObject({ status: 0 })
+  })
+
+  // A retry after a download failure finds the compile attempt 1 ran UP-TO-DATE: not a cache restore, and the
+  // warnings attempt 1 printed still count.
+  it('a retry whose compile is up to date because attempt 1 ran it is not a stale compile', () => {
+    const first = `> Task :app:compileDebugKotlin\n${RESOLVE_FAILURE}`
+    const second = '> Task :app:compileDebugKotlin UP-TO-DATE\nBUILD SUCCESSFUL in 2s'
+    const r = runWithFakeGradle([first, second], [1, 0], { CI: 'true' })
+    expect(r).toMatchObject({ status: 0, calls: 2 })
+    expect(r.stdout).not.toContain('did not run')
+  })
+
+  it('keeps the warnings of the attempt that compiled when a retry succeeds', () => {
+    const first = `> Task :app:compileDebugKotlin\nw: file:///w/packages/a/X.kt:3:4 Redundant call of conversion method.\n${RESOLVE_FAILURE}`
+    const second = '> Task :app:compileDebugKotlin UP-TO-DATE\nBUILD SUCCESSFUL in 2s'
+    const r = runWithFakeGradle([first, second], [1, 0], { CI: 'true' })
+    expect(r).toMatchObject({ status: 1, calls: 2 })
+    expect(r.stdout).toContain('::error::Kotlin compiler warning: file:///w/packages/a/X.kt:3:4 Redundant call of conversion method.')
+    expect(r.stdout).not.toContain('did not run')
+  })
+
+  it('PYREON_ALLOW_KOTLIN_WARNINGS=1 (a Kotlin/AGP bump) reports the warnings and passes', () => {
+    const r = runWithFakeGradle(
+      ["w: file:///w/packages/a/X.kt:1:2 'foo' is deprecated.\nBUILD SUCCESSFUL in 2s"],
+      [0],
+      { PYREON_ALLOW_KOTLIN_WARNINGS: '1' },
+    )
+    expect(r).toMatchObject({ status: 0, calls: 1 })
+    expect(r.stdout).toContain("::warning::Kotlin compiler warning: file:///w/packages/a/X.kt:1:2 'foo' is deprecated.")
+    expect(r.stdout).not.toContain('::error::')
   })
 
   it('gives up after three attempts with gradle\'s exit code', () => {
