@@ -109,9 +109,13 @@ export { SCENARIOS } from './import-budget-scenarios'
  * Build the temp-entry source for a scenario: re-export the chosen
  * symbols FROM the package's built `lib/index.js` (absolute path). The
  * re-export is what keeps those symbols (and only those) live, so the
- * bundler tree-shakes everything else away. Pure — unit-tested.
+ * bundler tree-shakes everything else away; `['*']` keeps the whole entry.
+ * Pure — unit-tested.
  */
 export function buildEntrySource(absLibPath: string, imports: string[]): string {
+  // `['*']`: the whole entry (a second barrel budget for a package whose
+  // bundle budget measures its `browser` build, e.g. `@pyreon/query::server`).
+  if (imports.length === 1 && imports[0] === '*') return `export * from ${JSON.stringify(absLibPath)}\n`
   const names = imports.join(', ')
   // JSON.stringify the path so a Windows backslash / odd char can't
   // break the string literal.

@@ -31,6 +31,10 @@ describe('buildEntrySource', () => {
     // The raw path must NOT appear unescaped; the JSON form must.
     expect(src).toContain(JSON.stringify('/weird\\path"x/index.js'))
   })
+
+  it("['*'] re-exports the whole entry (a barrel budget)", () => {
+    expect(buildEntrySource('/x.js', ['*'])).toBe('export * from "/x.js"\n')
+  })
 })
 
 describe('compareToBudgets', () => {

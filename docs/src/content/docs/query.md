@@ -253,6 +253,25 @@ Outside a request the client is the instance itself: one cache for every caller 
 - **A cache from `@tanstack/query-core` passed to the client** (or a subclass of it): each request gets its own cache built from it, but a reference to the object kept at module scope and used directly reads and writes one cache shared by every request, and a subclass's overrides other than `notify` do not run per request. Dev mode warns once on a server. Import (or extend) `QueryCache` / `MutationCache` from `@pyreon/query`.
 - **Subclass state you share yourself**: an override runs on your one instance, so a mutable object in a field (a `Map` you write to) is shared by every request, as it would be anywhere.
 
+#### How the protection reaches the server, and stays out of browsers
+
+The request scoping is server-only code. `@pyreon/query` ships it in its **default entry**, which installs it on `QueryClient`, `QueryCache` and `MutationCache` when the module loads, so a custom server needs no extra import. Browser bundles resolve the package's `browser` export condition and get the same classes, hooks and types without it (about 1.1 KB gzipped less), because no request is ever active in a browser. The package lists its server conditions before `browser`, starting with `pyreon-server`, a condition Pyreon's own tooling sets for code that renders on a server:
+
+| Where `@pyreon/query` is resolved | Entry |
+| --- | --- |
+| Node and Bun (a custom server with `renderToString`), Deno | default (request-scoped) |
+| Vite SSR with `@pyreon/vite-plugin`, dev and build, node and `ssr.target: 'webworker'` targets (the plugin sets `pyreon-server`), including Zero's SSR, SSG, ISR and edge builds | default |
+| Vitest with `@pyreon/vite-plugin`, every environment, happy-dom and jsdom included (the plugin sets `pyreon-server` whenever Vitest runs Vite, whatever `--mode`, because a DOM suite may also render on the server; a production build never gets it) | default |
+| Cloudflare Workers / Wrangler (`workerd`, `worker`), Vercel Edge (`edge-light`), Netlify Edge (`deno`) | default |
+| Vite client builds, esbuild or Bun with a browser target | `browser` |
+| A bundler or runner Pyreon does not configure that resolves only browser conditions for server code: Vite SSR `webworker` without `@pyreon/vite-plugin`, esbuild `platform: 'browser'` for a Worker, Rollup with `browser: true`, Jest with `jsdom` | `browser`: fails loudly, see below |
+
+Both entries export the same objects, so `instanceof` holds even if one process loads both.
+
+**If the browser build ends up on a server**, it does not run unprotected. As soon as the process has both the browser build and the server renderer (`@pyreon/runtime-server`), in either load order, every `QueryClient` / `QueryCache` / `MutationCache` method, every hook, `useQueryClient`, `dehydrate`, a `defineQueryClient` getter and the constructor throw `[Pyreon] @pyreon/query's browser build is running on a server…`, inside and outside requests. So every request that uses a client fails, visibly, instead of sharing data. If the default entry is loaded later in the same process, it takes over and everything works, request-scoped. Fix it by adding the `pyreon-server` condition where server code (or a test suite that renders on the server) is bundled: esbuild `conditions: ['pyreon-server', …]`, Rollup `exportConditions: ['pyreon-server']`, Jest `testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] }`, webpack `resolve.conditionNames`. `diagnoseError` (`@pyreon/compiler`) prints the same advice.
+
+What the backstop does not cover (the same objects the default entry does not cover; see the list above): a plain `@tanstack/query-core` cache, `Query`, `Mutation` or observer that your code holds directly and uses without going through a Pyreon client, and a `QueryClient` constructed from `@tanstack/query-core`. The browser build runs TanStack's code on those, shared by every request, without an error.
+
 #### `shareAcrossRequests`: sharing a whole client on purpose
 
 ```ts
