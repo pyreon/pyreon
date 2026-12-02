@@ -86,6 +86,9 @@ export function _installRequestScoping(scoping: RequestScoping): void {
 /** @internal Request-scoped objects: Pyreon clients (unless `shareAcrossRequests`) and Pyreon caches (unless a shared client uses them). */
 export const _scoped = new WeakSet<object>()
 
+/** @internal Pyreon caches already given to a client: their scoping is fixed by it. */
+export const _claimed = new WeakSet<object>()
+
 /**
  * The browser build in a process that serves requests (see the header).
  * Throws rather than share. Costs a browser one null check.
@@ -128,12 +131,19 @@ export class QueryClient extends CoreQueryClient {
     if (_scoping !== null) {
       _scoping.claim(queryCache, shared)
       _scoping.claim(mutationCache, shared)
-    } else if (shared) {
-      // No scoping installed yet: record the one thing it needs from a shared
-      // client (its Pyreon caches are not request-scoped), so a default entry
-      // installed later in the process keeps it shared.
-      _scoped.delete(queryCache)
-      _scoped.delete(mutationCache)
+    } else {
+      // No scoping installed yet (the browser build, or before the default
+      // entry loads): record the claim the install would have made, so a
+      // default entry installed later keeps a shared client's caches shared
+      // and its `claim` throws when a client with the other setting reuses
+      // one of these caches. (Two conflicting clients built BEFORE the
+      // install are not detected: no request is served then.)
+      for (const cache of [queryCache, mutationCache]) {
+        if (cache instanceof QueryCache || cache instanceof MutationCache) {
+          _claimed.add(cache)
+          if (shared) _scoped.delete(cache)
+        }
+      }
     }
     super({ ...core, queryCache, mutationCache })
     if (!shared) _scoped.add(this)

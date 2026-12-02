@@ -44,4 +44,11 @@ describe('check-export-entries: condition order', () => {
     const { bun, workerd, ...others } = ok
     expect(kinds({ bun, workerd, ...others }).join('\n')).toMatch(/`pyreon-server` must be its first/)
   })
+
+  it('refuses a server condition aimed at the browser build', () => {
+    expect(kinds({ ...ok, workerd: './lib/browser.js' }).join('\n')).toMatch(
+      /`workerd` must point at the same file as `import`/,
+    )
+    expect(kinds({ ...ok, 'pyreon-server': './lib/other.js' }).join('\n')).toMatch(/`pyreon-server` must point at the same file/)
+  })
 })

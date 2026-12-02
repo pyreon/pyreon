@@ -3,6 +3,7 @@
   "bundle": 5294,
   "imports": {
     "browser": 1916,
-    "server": 3662
+    "server": 3662,
+    "server-barrel": 7143
   }
 }

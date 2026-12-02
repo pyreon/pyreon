@@ -14,6 +14,12 @@ const MISRESOLVED = /\[Pyreon\] @pyreon\/query's browser build is running on a s
 
 const pub = new B.QueryClient({ shareAcrossRequests: true })
 const priv = new B.QueryClient()
+// Review r5021b `mixcache.mjs`: a shared client's cache, built before the install.
+const sharedCache = new B.QueryCache()
+new B.QueryClient({ shareAcrossRequests: true, queryCache: sharedCache })
+// And the reverse: a request-scoped client's cache, built before the install.
+const scopedCache = new B.QueryCache()
+new B.QueryClient({ queryCache: scopedCache })
 
 const { runWithRequestContext } = await import('@pyreon/runtime-server')
 
@@ -34,5 +40,17 @@ describe('both entries in one process', () => {
     })
     expect(await runWithRequestContext(async () => pub.getQueryData(['p'])), 'shareAcrossRequests').toBe('public')
     expect(await runWithRequestContext(async () => priv.getQueryData(['s'])), 'request-scoped').toBeUndefined()
+  })
+
+  it("a cache claimed before the install keeps main's mixing error after it", async () => {
+    const F = await import('../index')
+    expect(() => new F.QueryClient({ queryCache: sharedCache })).toThrow(/different `shareAcrossRequests` setting/)
+    expect(() => new F.QueryClient({ shareAcrossRequests: true, queryCache: scopedCache })).toThrow(
+      /different `shareAcrossRequests` setting/,
+    )
+    // Control: the same order, all after the install.
+    const cache = new F.QueryCache()
+    new F.QueryClient({ shareAcrossRequests: true, queryCache: cache })
+    expect(() => new F.QueryClient({ queryCache: cache })).toThrow(/different `shareAcrossRequests` setting/)
   })
 })

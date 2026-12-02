@@ -46,8 +46,8 @@
  *      an export with a `browser` condition, `pyreon-server` (the condition
  *      Pyreon's tooling sets for server code) is present and the first key
  *      after `bun`, every other server condition (`workerd`, `worker`,
- *      `edge-light`, `deno`) comes before `browser`, and `browser` comes
- *      before `import` / `default`. Wrangler resolves `workerd, worker,
+ *      `edge-light`, `deno`) comes before `browser` AND points at the same
+ *      file as `import`, and `browser` comes before `import` / `default`. Wrangler resolves `workerd, worker,
  *      browser`; a server key after `browser` would hand it the browser build.
  *
  * String-valued passthrough exports (e.g. `"./package.json"`) are skipped,
@@ -111,7 +111,7 @@ function collectPackageDirs(): string[] {
 /** Server conditions, in the order a split export lists them (all before `browser`). */
 const SERVER_CONDITIONS = ['pyreon-server', 'workerd', 'worker', 'edge-light', 'deno'] as const
 
-/** Invariant 6 for one key: server conditions before `browser`, `browser` before the fallbacks. */
+/** Invariant 6 for one key: server conditions before `browser` and aimed at the `import` build, `browser` before the fallbacks. */
 export function conditionOrderViolations(pkg: string, exportKey: string, cond: Record<string, unknown>): Violation[] {
   const keys = Object.keys(cond).filter((k) => k !== 'bun' && k !== 'types')
   const browser = keys.indexOf('browser')
@@ -121,6 +121,9 @@ export function conditionOrderViolations(pkg: string, exportKey: string, cond: R
   for (const server of SERVER_CONDITIONS) {
     const at = keys.indexOf(server)
     if (at > browser) problems.push(`\`${server}\` must come before \`browser\``)
+    if (at !== -1 && cond[server] !== cond.import) {
+      problems.push(`\`${server}\` must point at the same file as \`import\` (the server build), not "${String(cond[server])}"`)
+    }
   }
   for (const fallback of ['import', 'default']) {
     const at = keys.indexOf(fallback)

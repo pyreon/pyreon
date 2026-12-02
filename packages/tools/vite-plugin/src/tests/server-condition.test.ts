@@ -9,39 +9,79 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build, defaultClientConditions, defaultServerConditions } from 'vite'
 import type { Rollup } from 'vite'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import pyreon from '../index'
-import { serverConditionFor } from '../server-condition'
+import { isTestRunner, serverConditionFor } from '../server-condition'
 
 describe('serverConditionFor', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
   it('leaves a browser client alone outside tests', () => {
-    expect(serverConditionFor('client', {}, { mode: 'production' })).toBeUndefined()
-    expect(serverConditionFor('client', {}, { mode: 'development' })).toBeUndefined()
+    vi.stubEnv('VITEST', undefined)
+    expect(serverConditionFor('client', {}, { command: 'build', mode: 'production' })).toBeUndefined()
+    expect(serverConditionFor('client', {}, { command: 'serve', mode: 'development' })).toBeUndefined()
   })
 
   it('a node SSR environment: pyreon-server plus Vite server defaults', () => {
-    expect(serverConditionFor('ssr', {}, { mode: 'production' })).toEqual({
+    expect(serverConditionFor('ssr', {}, { command: 'build', mode: 'production' })).toEqual({
       resolve: { conditions: ['pyreon-server', ...defaultServerConditions] },
     })
   })
 
   it('a webworker SSR target: pyreon-server plus the browser defaults it would have had', () => {
-    expect(serverConditionFor('ssr', {}, { mode: 'production', isSsrTargetWebworker: true })).toEqual({
+    expect(serverConditionFor('ssr', {}, { command: 'build', mode: 'production', isSsrTargetWebworker: true })).toEqual({
       resolve: { conditions: ['pyreon-server', ...defaultClientConditions] },
     })
   })
 
   it('conditions already set: appends only pyreon-server, and never twice', () => {
-    expect(serverConditionFor('ssr', { resolve: { conditions: ['bun'] } }, { mode: 'production' })).toEqual({
+    expect(serverConditionFor('ssr', { resolve: { conditions: ['bun'] } }, { command: 'build', mode: 'production' })).toEqual({
       resolve: { conditions: ['pyreon-server'] },
     })
-    expect(serverConditionFor('ssr', { resolve: { conditions: ['pyreon-server'] } }, { mode: 'production' })).toBeUndefined()
+    expect(serverConditionFor('ssr', { resolve: { conditions: ['pyreon-server'] } }, { command: 'build', mode: 'production' })).toBeUndefined()
   })
 
   it('a test run: the client environment (happy-dom, jsdom) gets it too', () => {
-    expect(serverConditionFor('client', {}, { mode: 'test' })).toEqual({
+    expect(serverConditionFor('client', {}, { command: 'serve', mode: 'test' })).toEqual({
       resolve: { conditions: ['pyreon-server', ...defaultClientConditions] },
     })
+  })
+})
+
+// Keyed on the RUNNER, not the mode (review r5021b): Vitest sets VITEST and
+// runs Vite as a dev server whatever `--mode` it gets; a build is never a test run.
+describe('isTestRunner', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('vitest, default mode', () => {
+    vi.stubEnv('VITEST', 'true')
+    expect(isTestRunner({ command: 'serve', mode: 'test' })).toBe(true)
+  })
+
+  it('vitest --mode staging', () => {
+    vi.stubEnv('VITEST', 'true')
+    expect(isTestRunner({ command: 'serve', mode: 'staging' })).toBe(true)
+    expect(serverConditionFor('client', {}, { command: 'serve', mode: 'staging' })?.resolve?.conditions?.[0]).toBe(
+      'pyreon-server',
+    )
+  })
+
+  it('vite build --mode test (a client bundle): never', () => {
+    vi.stubEnv('VITEST', undefined)
+    expect(isTestRunner({ command: 'build', mode: 'test' })).toBe(false)
+    expect(serverConditionFor('client', {}, { command: 'build', mode: 'test' })).toBeUndefined()
+  })
+
+  it('a build with NODE_ENV=test, even with VITEST set: never', () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('VITEST', 'true')
+    expect(isTestRunner({ command: 'build', mode: 'production' })).toBe(false)
+    expect(serverConditionFor('client', {}, { command: 'build', mode: 'production' })).toBeUndefined()
+  })
+
+  it('a plain dev server is not a test run', () => {
+    vi.stubEnv('VITEST', undefined)
+    expect(isTestRunner({ command: 'serve', mode: 'development' })).toBe(false)
   })
 })
 
@@ -97,7 +137,7 @@ describe('resolution through a real Vite build', () => {
     expect(await entryOf({ ssr: 'webworker' })).toBe('server')
   })
 
-  it('a test-mode client environment (a DOM test suite that also renders on the server): server', async () => {
-    expect(await entryOf({ mode: 'test' })).toBe('server')
+  it('a client BUILD with --mode test stays browser (only a test runner gets the server build)', async () => {
+    expect(await entryOf({ mode: 'test' })).toBe('browser')
   })
 })

@@ -284,7 +284,18 @@ const _readerWaiters: Array<() => void> = []
 export function _setRequestOwnerReader(fn: (() => EffectScope | undefined) | null): void {
   _sc.r = fn
   if (fn !== null && _readerWaiters.length > 0) {
-    for (const waiter of _readerWaiters.splice(0)) waiter()
+    // Every waiter runs even if one throws (a waiter is a safety hook: one
+    // package's failure must not skip another's); the first error is then
+    // rethrown, so the renderer's load fails loudly rather than silently.
+    let failed: { error: unknown } | undefined
+    for (const waiter of _readerWaiters.splice(0)) {
+      try {
+        waiter()
+      } catch (error) {
+        failed ??= { error }
+      }
+    }
+    if (failed !== undefined) throw failed.error
   }
 }
 

@@ -261,7 +261,7 @@ The request scoping is server-only code. `@pyreon/query` ships it in its **defau
 | --- | --- |
 | Node and Bun (a custom server with `renderToString`), Deno | default (request-scoped) |
 | Vite SSR with `@pyreon/vite-plugin`, dev and build, node and `ssr.target: 'webworker'` targets (the plugin sets `pyreon-server`), including Zero's SSR, SSG, ISR and edge builds | default |
-| Vitest with `@pyreon/vite-plugin`, every environment, happy-dom and jsdom included (the plugin sets `pyreon-server` in test mode, because a DOM suite may also render on the server) | default |
+| Vitest with `@pyreon/vite-plugin`, every environment, happy-dom and jsdom included (the plugin sets `pyreon-server` whenever Vitest runs Vite, whatever `--mode`, because a DOM suite may also render on the server; a production build never gets it) | default |
 | Cloudflare Workers / Wrangler (`workerd`, `worker`), Vercel Edge (`edge-light`), Netlify Edge (`deno`) | default |
 | Vite client builds, esbuild or Bun with a browser target | `browser` |
 | A bundler or runner Pyreon does not configure that resolves only browser conditions for server code: Vite SSR `webworker` without `@pyreon/vite-plugin`, esbuild `platform: 'browser'` for a Worker, Rollup with `browser: true`, Jest with `jsdom` | `browser`: fails loudly, see below |

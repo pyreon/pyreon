@@ -6,10 +6,7 @@ import {
   QueryCache as CoreQueryCache,
   QueryClient as CoreQueryClient,
 } from '@tanstack/query-core'
-import { _installRequestScoping, _scoped, MutationCache, QueryCache, QueryClient } from './client'
-
-/** Pyreon caches already given to a client: their scoping is fixed by it. */
-const _claimed = new WeakSet<object>()
+import { _claimed, _installRequestScoping, _scoped, MutationCache, QueryCache, QueryClient } from './client'
 
 export type { QueryClientConfig } from './client'
 export { _hookClient, _requestClient, defineQueryClient, dehydrate, MutationCache, QueryCache, QueryClient } from './client'

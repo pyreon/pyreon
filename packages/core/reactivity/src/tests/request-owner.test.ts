@@ -122,4 +122,21 @@ describe('_onRequestOwnerReader', () => {
     _setRequestOwnerReader(() => request)
     expect(ran).toBe(1)
   })
+
+  test('a throwing waiter does not skip the others; the first error is rethrown', () => {
+    const calls: string[] = []
+    _onRequestOwnerReader(() => {
+      calls.push('a')
+      throw new Error('first')
+    })
+    _onRequestOwnerReader(() => {
+      calls.push('b')
+      throw new Error('second')
+    })
+    _onRequestOwnerReader(() => calls.push('c'))
+    const request = effectScope()
+    expect(() => _setRequestOwnerReader(() => request)).toThrow('first')
+    expect(calls).toEqual(['a', 'b', 'c'])
+    expect(_hasRequestOwnerReader(), 'the reader is installed regardless').toBe(true)
+  })
 })
