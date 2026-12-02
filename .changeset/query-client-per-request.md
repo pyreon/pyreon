@@ -26,7 +26,7 @@
 - A client that deliberately caches only public data for everyone can still opt out entirely with `new QueryClient({ shareAcrossRequests: true })`.
 - Outside a server request (a browser, a script, a test) the client behaves exactly as before.
 - New: `defineQueryClient(create)`, a convenience that returns a getter for one lazily created client (the scaffold uses it).
-- Size: the request-scoping code ships to browsers too (the package has no server-only entry): `@pyreon/query` grows from 4295 B to 6153 B gzipped.
+- Size: the request-scoping code ships to browsers too (the package has no server-only entry): `@pyreon/query` grows from 4295 B to 6162 B gzipped.
 
 **What is still not covered, and what to do.**
 

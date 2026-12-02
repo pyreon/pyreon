@@ -87,11 +87,15 @@ describe('query-core re-export parity', () => {
   })
 
   // Same for the caches, so a cache subclass's overrides run per server request.
-  for (const name of ['QueryCache', 'MutationCache'] as const) {
+  const caches = [
+    ['QueryCache', PyreonQuery.QueryCache, QueryCore.QueryCache],
+    ['MutationCache', PyreonQuery.MutationCache, QueryCore.MutationCache],
+  ] as const
+  for (const [name, ours, theirs] of caches) {
     it(`${name} is a subclass of query-core's ${name}`, () => {
-      expect(PyreonQuery[name]).not.toBe(QueryCore[name])
-      expect(new PyreonQuery[name]()).toBeInstanceOf(QueryCore[name])
-      expect(Object.getPrototypeOf(PyreonQuery[name])).toBe(QueryCore[name])
+      expect(ours).not.toBe(theirs)
+      expect(new ours()).toBeInstanceOf(theirs)
+      expect(Object.getPrototypeOf(ours)).toBe(theirs)
     })
   }
 

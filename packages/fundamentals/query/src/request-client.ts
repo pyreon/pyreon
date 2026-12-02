@@ -87,6 +87,7 @@ interface SeedState {
   cleared: boolean
   copying: boolean
 }
+
 const _seedState = new WeakMap<object, SeedState>()
 
 /** Dev only: per object, the warnings already given. */
@@ -386,13 +387,14 @@ const FIXES =
 /** A request missed a query the user's client holds (written outside any request). */
 function devWarnNotSeeded(base: CoreQueryClient, queryHash: string): void {
   const held = queryCacheProto.get.call(clientProto.getQueryCache.call(base), queryHash)
-  if (held?.state.status !== 'success' || !devOnce(base, 'not-seeded')) return
-  // oxlint-disable-next-line no-console
-  console.warn(
-    `[Pyreon] A server request did not get the data this QueryClient holds for ${queryHash}: it was written ` +
-      'OUTSIDE any request (startup code, an API route, a server action, middleware), and nothing written there ' +
-      `reaches a page, because one visitor's data could reach another. ${FIXES}`,
-  )
+  if (process.env.NODE_ENV !== 'production' && held?.state.status === 'success' && devOnce(base, 'not-seeded')) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] A server request did not get the data this QueryClient holds for ${queryHash}: it was written ` +
+        'OUTSIDE any request (startup code, an API route, a server action, middleware), and nothing written there ' +
+        `reaches a page, because one visitor's data could reach another. ${FIXES}`,
+    )
+  }
 }
 
 /** Configuration and plumbing: not data, never reported outside a request. */
@@ -416,7 +418,7 @@ function devOutside(obj: object, name: string, impl: Fn, args: unknown[]): unkno
   if (_devNested || QUIET.has(name) || !(obj instanceof QueryClient) || !_perRequest.has(obj) || !_hasRequestOwnerReader()) {
     return impl.apply(obj, args)
   }
-  if (devOnce(obj, name)) {
+  if (process.env.NODE_ENV !== 'production' && devOnce(obj, name)) {
     // oxlint-disable-next-line no-console
     console.warn(
       `[Pyreon] QueryClient.${name}() ran on the server OUTSIDE a request (startup code, an API route, a server ` +
@@ -564,6 +566,7 @@ export class QueryClient extends CoreQueryClient {
         `[Pyreon] prefetchForEveryRequest(${queryHash}): the data cannot be copied for each request ` +
           `(structuredClone: ${(error as Error).message}). Return plain data (objects, arrays, strings, numbers, ` +
           'Dates, Maps, Sets), not functions or values that need their prototype.',
+        { cause: error },
       )
     }
     let seed = _seeds.get(this)
