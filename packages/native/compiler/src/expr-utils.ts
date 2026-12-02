@@ -601,7 +601,7 @@ function synthFieldType(
   // (`flag ? ['a'] : []`) takes the other branch's array type, as TypeScript
   // does. Branches of different types have no one field type: null, and the
   // bail site names it.
-  if (value.kind === 'ternary') return conditionalFieldType(value.then, value.otherwise, structs, keys, inferField, isEnum)
+  if (value.kind === 'ternary') return conditionalFieldType(value, structs, keys, inferField, isEnum)
 
   return null
 }
@@ -624,8 +624,7 @@ function widenedNumbers(a: TypeIR, b: TypeIR): TypeIR | null {
 }
 
 function conditionalFieldType(
-  a: ExprIR,
-  b: ExprIR,
+  { then: a, otherwise: b }: Extract<ExprIR, { kind: 'ternary' }>,
   structs: StructIR[],
   keys: Map<string, string>,
   inferField?: (e: ExprIR) => TypeIR,
