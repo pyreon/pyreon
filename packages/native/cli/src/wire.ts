@@ -28,7 +28,9 @@
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { parseSync } from 'oxc-parser'
 import {
+  type KotlinOptInSource,
   type NativeSourceResolution,
   findPackageDir,
   resolveNativeSources,
@@ -57,6 +59,17 @@ export interface NativeWiring {
   androidDependencies: string[]
   /** Absolute R8 rules files the release build must apply (from used opt-in capabilities). */
   androidProguardFiles: string[]
+  /**
+   * The subset of `androidProguardFiles` from DEGRADABLE opt-ins: without them a minified release only loses the
+   * capability's better form (the base code falls back), so a module that does not apply them is warned, not failed.
+   */
+  androidOptionalProguardFiles?: string[]
+  /**
+   * Degradable opt-ins the app uses but did NOT get, because its app module cannot take their Gradle artifacts
+   * automatically (it predates `pyreon-native.dependencies`). The app builds with the fallback; `degradedWarning`
+   * names the lines that bring the capability in.
+   */
+  degradedOptIns?: KotlinOptInSource[]
   /** SwiftPM local packages (base runtime/router), resolved absolute paths. */
   iosSpmPackages: IosSpmPackage[]
   /** Co-located Swift source dirs grouped by module (feature packages). */
@@ -86,7 +99,48 @@ function packageRootOf(sourceDir: string): string | null {
  * Compute the concrete build wiring from a resolved native-source set. `used` holds the names the app's source
  * mentions: a use-gated Kotlin dir (and its Gradle artifacts and R8 rules) is wired only when it names one of them.
  */
-export function computeWiring(res: NativeSourceResolution, used: ReadonlySet<string> = new Set()): NativeWiring {
+/**
+ * Wire the USED opt-in dirs into `out`, with their artifacts and R8 rules. A degradable one the app module cannot
+ * take (see `WiringOptions.moduleTakes`) is left out and returned in `degraded`.
+ */
+function wireOptIns(
+  optIns: KotlinOptInSource[],
+  used: ReadonlySet<string>,
+  options: WiringOptions,
+  seenKotlin: Set<string>,
+  out: { androidSrcDirs: string[]; androidDependencies: string[]; androidProguardFiles: string[] },
+): { optionalProguard: string[]; degraded: KotlinOptInSource[] } {
+  const optionalProguard: string[] = []
+  const degraded: KotlinOptInSource[] = []
+  for (const k of optIns) {
+    if (!k.whenUses.some((name) => used.has(name)) || seenKotlin.has(k.dir)) continue
+    if (k.degradable === true && k.gradle.length > 0 && options.moduleTakes !== undefined && !options.moduleTakes(k.gradle)) {
+      degraded.push(k)
+      continue
+    }
+    seenKotlin.add(k.dir)
+    out.androidSrcDirs.push(k.dir)
+    for (const g of k.gradle) if (!out.androidDependencies.includes(g)) out.androidDependencies.push(g)
+    if (k.proguard !== undefined && !out.androidProguardFiles.includes(k.proguard)) {
+      out.androidProguardFiles.push(k.proguard)
+      if (k.degradable === true) optionalProguard.push(k.proguard)
+    }
+  }
+
+  return { optionalProguard, degraded }
+}
+
+export interface WiringOptions {
+  /**
+   * Whether the app module will have these Maven artifacts on its classpath: it reads `pyreon-native.dependencies`,
+   * or declares them itself (see `gradleModuleTakes`). Absent: assume it does. When it does not, a used DEGRADABLE
+   * opt-in is left out (recorded in `degradedOptIns`) and a required one is still wired, so `gradleModuleProblem`
+   * fails the run.
+   */
+  moduleTakes?: (coordinates: string[]) => boolean
+}
+
+export function computeWiring(res: NativeSourceResolution, used: ReadonlySet<string> = new Set(), options: WiringOptions = {}): NativeWiring {
   // Android: every kotlin dir is a srcDir. Dedupe preserving order.
   const seenKotlin = new Set<string>()
   const androidSrcDirs: string[] = []
@@ -98,13 +152,7 @@ export function computeWiring(res: NativeSourceResolution, used: ReadonlySet<str
       androidSrcDirs.push(k.dir)
     }
   }
-  for (const k of res.kotlinOptIn ?? []) {
-    if (!k.whenUses.some((name) => used.has(name)) || seenKotlin.has(k.dir)) continue
-    seenKotlin.add(k.dir)
-    androidSrcDirs.push(k.dir)
-    for (const g of k.gradle) if (!androidDependencies.includes(g)) androidDependencies.push(g)
-    if (k.proguard !== undefined && !androidProguardFiles.includes(k.proguard)) androidProguardFiles.push(k.proguard)
-  }
+  const optIn = wireOptIns(res.kotlinOptIn ?? [], used, options, seenKotlin, { androidSrcDirs, androidDependencies, androidProguardFiles })
 
   // iOS: split each swift source into SPM-package (has Package.swift) vs
   // co-located target sources (does not). Group target sources by module.
@@ -137,6 +185,9 @@ export function computeWiring(res: NativeSourceResolution, used: ReadonlySet<str
     androidSrcDirs,
     androidDependencies,
     androidProguardFiles,
+    // Only when there is something to say, so `wire --json` stays byte-identical for every app without them.
+    ...(optIn.optionalProguard.length > 0 ? { androidOptionalProguardFiles: optIn.optionalProguard } : {}),
+    ...(optIn.degraded.length > 0 ? { degradedOptIns: optIn.degraded } : {}),
     iosSpmPackages,
     iosTargetSources,
     brokenDeclarations: res.brokenDeclarations,
@@ -158,9 +209,44 @@ function sourceFiles(dir: string): string[] {
 }
 
 /**
- * The opt-in names (`whenUses`) the app's source mentions, as whole words. A mention, not a resolved import: a
- * false positive wires a capability the app does not need (more code, never a broken build), while a false negative
- * would leave a used capability unwired — so the check errs toward wiring.
+ * The names a source file USES: identifiers in code (an import, a call, a JSX element, a reference), never words
+ * inside comments, strings or JSX text. Parsed with oxc; a file that does not parse falls back to a whole-word match
+ * on the raw text, which errs toward wiring.
+ */
+export function usedIdentifiers(file: string, text: string, names: ReadonlySet<string>): Set<string> {
+  const found = new Set<string>()
+  let program: unknown
+  try {
+    const parsed = parseSync(file, text, { sourceType: 'module', lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
+    if (parsed.errors.length > 0) throw new Error('[Pyreon] parse')
+    program = parsed.program
+  } catch {
+    for (const name of names) if (new RegExp(`\\b${name}\\b`).test(text)) found.add(name)
+
+    return found
+  }
+  const stack: unknown[] = [program]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node === null || typeof node !== 'object') continue
+    if (Array.isArray(node)) {
+      for (const child of node) stack.push(child)
+      continue
+    }
+    const n = node as { type?: unknown; name?: unknown }
+    if ((n.type === 'Identifier' || n.type === 'JSXIdentifier') && typeof n.name === 'string' && names.has(n.name)) {
+      found.add(n.name)
+    }
+    for (const value of Object.values(node)) if (value !== null && typeof value === 'object') stack.push(value)
+  }
+
+  return found
+}
+
+/**
+ * The opt-in names (`whenUses`) the app's source USES (see `usedIdentifiers`): an import, a call or a JSX element,
+ * not a mention in a comment or a string. A false positive wires a capability the app does not need (more code,
+ * never a broken build), while a false negative would leave a used capability unwired.
  */
 export function usedOptInNames(res: NativeSourceResolution, appSource: string): Set<string> {
   const names = new Set((res.kotlinOptIn ?? []).flatMap((k) => k.whenUses))
@@ -168,14 +254,15 @@ export function usedOptInNames(res: NativeSourceResolution, appSource: string): 
   if (names.size === 0) return used
   for (const file of sourceFiles(appSource)) {
     const text = readFileSync(file, 'utf8')
-    for (const name of names) if (!used.has(name) && new RegExp(`\\b${name}\\b`).test(text)) used.add(name)
+    if (![...names].some((name) => text.includes(name))) continue
+    for (const name of usedIdentifiers(file, text, names)) used.add(name)
   }
 
   return used
 }
 
 /** Resolve + compute wiring for an app directory in one call. `appSource` defaults to `<appDir>/src`. */
-export function wireApp(appDir: string, appSource: string = join(appDir, 'src')): NativeWiring {
+export function wireApp(appDir: string, appSource: string = join(appDir, 'src'), options: WiringOptions = {}): NativeWiring {
   // `transitiveScope: 'first-party'` is what makes a RE-EXPORT CHAIN aggregate,
   // and nothing ever passed it — the option was declared, documented for
   // exactly this, and dead. The consequence is a consumer-facing build failure:
@@ -188,7 +275,7 @@ export function wireApp(appDir: string, appSource: string = join(appDir, 'src'))
   // general rather than special-casing this one pair.
   const res = resolveNativeSources(appDir, { transitiveScope: 'first-party' })
 
-  return computeWiring(res, usedOptInNames(res, appSource))
+  return computeWiring(res, usedOptInNames(res, appSource), options)
 }
 
 /**
@@ -211,25 +298,75 @@ export function renderAndroidSrcDirsFile(wiring: NativeWiring): string {
 export const ANDROID_DEPENDENCIES_FILE = 'pyreon-native.dependencies'
 export const ANDROID_PROGUARD_FILE = 'pyreon-native-rules.pro'
 
+/** `group:artifact` of a Maven coordinate, so a hand-declared artifact counts at any version. */
+const artifactOf = (coordinate: string): string => coordinate.split(':').slice(0, 2).join(':')
+
+/** Whether `gradle` (a module's build file) declares `coordinate` itself, at any version. */
+function declaresArtifact(gradle: string, coordinate: string): boolean {
+  return gradle.includes(`"${artifactOf(coordinate)}:`)
+}
+
 /**
- * An app module written before `wire` emitted dependencies and R8 rules reads neither file. When the app uses an
- * opt-in capability that needs them, its build would fail later on an unresolved import (no artifact), or a minified
- * release would crash at launch (no keep rule). Name it here instead, before Gradle runs.
+ * For the app module at `moduleDir`: whether a set of Maven artifacts will be on its classpath, because it reads
+ * `pyreon-native.dependencies` (a module from create-multiplatform 0.55 on) or declares each one itself. Undefined
+ * when there is no `build.gradle.kts` to read (nothing to judge).
  */
-export function gradleModuleProblem(wiring: { androidDependencies: string[]; androidProguardFiles: string[] }, moduleDir: string): string | undefined {
+export function gradleModuleTakes(moduleDir: string): ((coordinates: string[]) => boolean) | undefined {
   const gradleFile = join(moduleDir, 'build.gradle.kts')
   if (!existsSync(gradleFile)) return undefined
   const gradle = readFileSync(gradleFile, 'utf8')
+  if (gradle.includes(ANDROID_DEPENDENCIES_FILE)) return () => true
+
+  return (coordinates) => coordinates.every((c) => declaresArtifact(gradle, c))
+}
+
+/**
+ * An app module written before `wire` emitted dependencies and R8 rules reads neither file. When the app uses an
+ * opt-in capability that NEEDS them, its build would fail later on an unresolved import (no artifact), or a minified
+ * release would crash at launch (no keep rule). Name it here instead, before Gradle runs. A DEGRADABLE opt-in never
+ * lands here for its artifacts (it is left out, see `degradedWarning`), and its R8 rules are only recommended.
+ */
+export function gradleModuleProblem(
+  wiring: { androidDependencies: string[]; androidProguardFiles: string[]; androidOptionalProguardFiles?: string[] },
+  moduleDir: string,
+): string | undefined {
+  const gradleFile = join(moduleDir, 'build.gradle.kts')
+  if (!existsSync(gradleFile)) return undefined
+  const gradle = readFileSync(gradleFile, 'utf8')
+  const requiredProguard = wiring.androidProguardFiles.filter((f) => !(wiring.androidOptionalProguardFiles ?? []).includes(f))
   const missing: string[] = []
-  if (wiring.androidDependencies.length > 0 && !gradle.includes(ANDROID_DEPENDENCIES_FILE)) {
-    missing.push(`the artifacts in ${ANDROID_DEPENDENCIES_FILE} (${wiring.androidDependencies.join(', ')})`)
+  const lines: string[] = []
+  // An artifact the module declares itself is there, whether or not it reads the file.
+  const undeclared = gradle.includes(ANDROID_DEPENDENCIES_FILE) ? [] : wiring.androidDependencies.filter((d) => !declaresArtifact(gradle, d))
+  if (undeclared.length > 0) {
+    missing.push(`the artifacts in ${ANDROID_DEPENDENCIES_FILE} (${undeclared.join(', ')})`)
+    lines.push(`in dependencies { }: ${undeclared.map((d) => `implementation("${d}")`).join(' ')}`)
   }
-  if (wiring.androidProguardFiles.length > 0 && !gradle.includes(ANDROID_PROGUARD_FILE)) {
+  if (requiredProguard.length > 0 && !gradle.includes(ANDROID_PROGUARD_FILE)) {
     missing.push(`the R8 rules in ${ANDROID_PROGUARD_FILE}`)
+    lines.push(`in the release build type: proguardFile("${ANDROID_PROGUARD_FILE}")`)
   }
   if (missing.length === 0) return undefined
 
-  return `[Pyreon] ${gradleFile} does not read ${missing.join(' or ')}, which a Pyreon capability this app uses needs (useBackgroundTasks needs WorkManager and a Room keep rule). Add the two blocks a new app gets from create-multiplatform: in dependencies { }, read ${ANDROID_DEPENDENCIES_FILE} and call implementation(...) for each line; in the release build type, proguardFile("${ANDROID_PROGUARD_FILE}") when it exists.`
+  return `[Pyreon] ${gradleFile} does not read ${missing.join(' or ')}, which a Pyreon capability this app uses needs (useBackgroundTasks needs WorkManager and a Room keep rule). Add these lines: ${lines.join('; ')}. Or add the two blocks a new app gets from create-multiplatform, which follow the app's capabilities from then on: in dependencies { }, read ${ANDROID_DEPENDENCIES_FILE} and call implementation(...) for each line; in the release build type, proguardFile("${ANDROID_PROGUARD_FILE}") when it exists.`
+}
+
+/**
+ * The warning for degradable opt-ins left out (`degradedOptIns`): the app builds and uses the fallback; these
+ * lines bring the full capability in. Undefined when nothing was left out.
+ */
+export function degradedWarning(wiring: { degradedOptIns?: KotlinOptInSource[] }, moduleDir: string): string | undefined {
+  const degraded = wiring.degradedOptIns ?? []
+  if (degraded.length === 0) return undefined
+  const gradleFile = join(moduleDir, 'build.gradle.kts')
+  const artifacts = [...new Set(degraded.flatMap((k) => k.gradle))]
+  const what = degraded.map((k) => `${k.whenUses[0] ?? basename(k.dir)} (${k.package})`).join(', ')
+
+  return (
+    `[Pyreon] ${gradleFile} predates ${ANDROID_DEPENDENCIES_FILE}, so ${what} use their fallback: for <WebView>, the page bridge is defined after the page starts and announced with the pyreonready event instead of existing before the page's first script. ` +
+    `The app builds either way. To get the full capability, add to ${gradleFile}: in dependencies { }: ${artifacts.map((d) => `implementation("${d}")`).join(' ')}; in the release build type: proguardFile("${ANDROID_PROGUARD_FILE}"); then run wire again ` +
+    `(or add the two blocks a new create-multiplatform app has, which read ${ANDROID_DEPENDENCIES_FILE} and ${ANDROID_PROGUARD_FILE}). androidx.webkit 1.18 needs compileSdk 33 or higher and minSdk 24 or higher.`
+  )
 }
 
 /**

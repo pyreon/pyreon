@@ -225,14 +225,20 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     // The monorepo-safe path: prefer the resolved pyreon-native.srcdirs file
     // (written by `pyreon-native wire`, hoisting/pnpm-safe)…
     expect(g).toContain('file("pyreon-native.srcdirs")')
-    expect(g).toContain('resolved.forEach { srcDir(it) }')
+    expect(g).toContain('directories.addAll(resolved)')
     // …falling back to the legacy fixed node_modules paths (flat layout).
     expect(g).toContain(
-      'srcDir("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")',
+      'directories.add("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")',
     )
     expect(g).toContain(
-      'srcDir("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")',
+      'directories.add("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")',
     )
+    // #4946: AGP 9 deprecates `srcDir(…)` ("Use `directories` mutable set
+    // instead"), so a fresh app's Gradle build warned. No scaffolded Gradle
+    // file may call it.
+    for (const f of files) {
+      if (f.path.endsWith('.gradle.kts')) expect(f.content, f.path).not.toMatch(/\bsrcDir\s*\(/)
+    }
     // Runtime-source deps (useFetch/loader @Serializable + coroutines).
     expect(g).toContain('kotlinx-serialization-json')
     expect(g).toContain('kotlinx-coroutines-android')

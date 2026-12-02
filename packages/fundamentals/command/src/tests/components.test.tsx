@@ -550,8 +550,11 @@ describe('async states', () => {
     expect(p.status()).toBe('error')
     expect(live()).toBe('Failed: offline')
     expect(document.querySelector('.pcmd-loading')).toBeNull()
-    // The last rows stay on screen with the error; the empty state is not shown for an error.
-    expect(titles()).toEqual(['found'])
+    // The rows answered an older query, so they go (#4932); the error is shown instead of the empty state.
+    expect(titles()).toEqual([])
+    expect(document.querySelector('.pcmd-empty')).toBeNull()
+    expect(document.querySelector('.pcmd-error')?.textContent).toBe('Failed: offline')
+    expect(document.querySelector('.pcmd-error')?.getAttribute('aria-hidden')).toBe('true')
     answer([])
     await type('again')
     await tick()
@@ -559,6 +562,7 @@ describe('async states', () => {
     await tick()
     expect(p.status()).toBe('idle')
     expect(document.querySelector('.pcmd-empty')?.textContent).toBe('No results')
+    expect(document.querySelector('.pcmd-error')).toBeNull()
   })
 })
 

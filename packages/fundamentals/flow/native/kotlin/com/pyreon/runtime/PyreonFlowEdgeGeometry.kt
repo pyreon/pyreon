@@ -290,7 +290,7 @@ internal fun pyreonFlowEdgePath(segments: List<PyreonFlowEdgeSegment>): Path {
                 val cx = seg.cx
                 val cy = seg.cy
                 if (cx == null || cy == null) continue
-                p.quadraticBezierTo(cx.toFloat(), cy.toFloat(), seg.x.toFloat(), seg.y.toFloat())
+                p.quadraticTo(cx.toFloat(), cy.toFloat(), seg.x.toFloat(), seg.y.toFloat())
             }
         }
     }
@@ -444,13 +444,15 @@ fun pyreonFlowParseSvgPath(d: String): List<PyreonFlowEdgeSegment> {
     while (true) {
         skipSeparators()
         if (i >= d.length) break
+        // A command letter, or an implicit repeat of the last one (none yet: stop).
+        val cmd: Char
         if (d[i] in commands) {
-            command = d[i]
+            cmd = d[i]
             i++
-        } else if (command == null) {
-            break
+        } else {
+            cmd = command ?: break
         }
-        val cmd = command ?: break
+        command = cmd
         val relative = cmd.isLowerCase()
         val ox = if (relative) cx else 0.0
         val oy = if (relative) cy else 0.0

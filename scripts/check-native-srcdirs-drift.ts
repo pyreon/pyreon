@@ -28,10 +28,14 @@ import { join, resolve } from 'node:path'
 
 const REPO = resolve(new URL('..', import.meta.url).pathname)
 
-/** `srcDir("…/@pyreon/x/native/kotlin")` / `…/packages/<cat>/x/native/kotlin` → `x`. */
+/**
+ * `directories.add("…/@pyreon/x/native/kotlin")` / `…/packages/<cat>/x/native/kotlin` → `x`.
+ * The examples add source roots with `directories.add` (AGP 9 deprecates `srcDir`, #4946);
+ * a `srcDir("…")` is still read so the gate never goes blind to an older file.
+ */
 export function packagesInGradle(gradle: string): Set<string> {
   const out = new Set<string>()
-  for (const m of gradle.matchAll(/srcDir\("([^"]+)"\)/g)) {
+  for (const m of gradle.matchAll(/(?:\bsrcDir|\bdirectories\.add)\("([^"]+)"\)/g)) {
     const p = m[1] ?? ''
     // The two base runtimes are wired by path shape, not as feature packages.
     if (p.includes('native/runtime-kotlin') || p.includes('native/router-kotlin')) continue
