@@ -4,7 +4,10 @@
  * over real sockets.
  */
 import { execSync, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
+import { dirname, join } from 'node:path'
 
 export function which(bin: string): string | null {
   try {
@@ -23,16 +26,52 @@ const LISTENING = /running on http:\/\/localhost:(\d+)/
 /**
  * Spawn a runner on an OS-assigned port (`PORT=0` unless `env.PORT` says
  * otherwise) and resolve with the port it printed once listening. No port is
- * picked here and released for the child to take later, and readiness is that
- * child's own line, never "something answers on this port": two test files
- * spawning runners in parallel cannot take or answer for each other's port.
- * Rejects (with the runner's output) if it exits first or prints nothing for
- * 10 s. Stopped by PID, never pkill.
+ * picked here and released for the child to take later.
+ *
+ * The port alone does not identify the runner on a shared machine: a runner
+ * bound to the IPv6 wildcard (`::`, node's default) can share its port number
+ * with another process's `127.0.0.1` listener, and a request to
+ * `127.0.0.1:<port>` then reaches THAT process (macOS allows the overlap;
+ * reproduced). So readiness also asks `127.0.0.1:<port>` for a per-run token
+ * file placed in the runner's client dir (`<entry dir>/client`); only this
+ * runner returns it. On a mismatch the runner is stopped and started again on
+ * a fresh port. Rejects (with the runner's output) if it exits first or
+ * prints nothing for 10 s. Stopped by PID, never pkill.
  */
 export async function startRunner(
   bin: string,
   args: string[],
   env: Record<string, string> = {},
+): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
+  const entry = args[args.length - 1] as string
+  const token = `__pyreon-harness-${randomBytes(8).toString('hex')}.txt`
+  const tokenFile = join(dirname(entry), 'client', token)
+  await mkdir(dirname(tokenFile), { recursive: true })
+  await writeFile(tokenFile, token)
+  try {
+    const attempts: string[] = []
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const runner = await spawnRunner(bin, args, env)
+      const answer = await raw(runner.port, `/${token}`).then(
+        (r) => r.body.toString(),
+        (err: Error) => `request failed: ${err.message}`,
+      )
+      if (answer === token) return runner
+      attempts.push(`port ${runner.port}: ${answer.slice(0, 80)}`)
+      await runner.stop()
+    }
+    throw new Error(
+      `[harness] another process answered on every port the runner got:\n${attempts.join('\n')}`,
+    )
+  } finally {
+    await rm(tokenFile, { force: true })
+  }
+}
+
+async function spawnRunner(
+  bin: string,
+  args: string[],
+  env: Record<string, string>,
 ): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
   const proc = spawn(bin, args, {
     env: { ...process.env, NODE_ENV: 'production', PORT: '0', ...env },
@@ -53,7 +92,10 @@ export async function startRunner(
       onExit = () => reject(new Error(`runner exited (${proc.exitCode}) before listening:\n${log}`))
       proc.once('exit', onExit)
       proc.once('error', reject)
-      startTimer = setTimeout(() => reject(new Error(`runner did not start within 10s:\n${log}`)), 10000)
+      startTimer = setTimeout(
+        () => reject(new Error(`runner did not start within 10s:\n${log}`)),
+        10000,
+      )
     })
   } catch (err) {
     if (proc.exitCode === null) proc.kill('SIGKILL')

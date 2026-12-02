@@ -344,14 +344,15 @@ function drainedOrClosed(engine: { once(e: string, f: () => void): unknown; off(
 }
 
 /**
- * Run `fn` once when `signal` aborts (now, if it already has). Returns the
+ * Run `fn` once when `signal` aborts (synchronously, if it already has: callers
+ * subscribe before they start reading, so a gone request reads nothing). Returns the
  * unsubscribe, which every path that settles the stream calls, so a
  * long-lived signal keeps no listener.
  */
 function onAbort(signal: AbortSignal | undefined, fn: (reason: unknown) => void): () => void {
   if (!signal) return () => {}
   if (signal.aborted) {
-    queueMicrotask(() => fn(signal.reason))
+    fn(signal.reason)
     return () => {}
   }
   const listener = (): void => fn(signal.reason)
@@ -381,9 +382,10 @@ function compressWithCompressionStream(
   const input = source.getReader()
   let stopped = false
   let unlinkAbort: () => void = () => {}
+  // Reached once: the abort listener is unlinked here, and a stream that
+  // was cancelled or errored never calls `cancel` again.
   const stop = (reason: unknown): Promise<void> => {
     unlinkAbort()
-    if (stopped) return Promise.resolve()
     stopped = true
     void writer.abort(reason).catch(() => {})
     void output.cancel(reason).catch(() => {})
@@ -401,7 +403,7 @@ function compressWithCompressionStream(
         try {
           for (;;) {
             await writer.ready
-            if (stopped) return
+            // A stop cancels `input`: this read then resolves done.
             const { done, value } = await input.read()
             if (stopped) return
             if (done) {

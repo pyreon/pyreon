@@ -79,7 +79,7 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       const { stop, port } = await startRunner(bin as string, args(join(outDir, entry)))
       try {
         const br = await raw(port, '/assets/app-abc12345.js', 'gzip, deflate, br')
-        expect(br.headers['content-encoding']).toBe('br')
+        expect(br.headers['content-encoding'], `${name}: ${JSON.stringify(br.headers)} ${br.body.subarray(0, 60).toString()}`).toBe('br')
         expect(br.headers.vary).toBe('Accept-Encoding')
         expect(String(br.headers['content-type'])).toContain('javascript')
         expect(br.headers['cache-control']).toBe('public, max-age=31536000, immutable')
