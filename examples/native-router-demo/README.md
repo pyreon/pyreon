@@ -91,8 +91,8 @@ examples/native-router-demo/android/app/src/main/kotlin/com/pyreon/generated/Rou
 `@pyreon/native-router-kotlin` (`packages/native/router-kotlin/`) ships **source-only** — no Gradle module, no AAR. This Android example pulls its sources directly via an additional source-set:
 
 ```kotlin
-android.sourceSets.getByName("main").kotlin.srcDir(
-    "../../../packages/native/router-kotlin/src/main/kotlin"
+android.sourceSets.getByName("main").kotlin.directories.add(
+    "../../../../packages/native/router-kotlin/src/main/kotlin"
 )
 ```
 

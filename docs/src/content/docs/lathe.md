@@ -353,7 +353,7 @@ For an iOS or Android app that already has its own networking and views, the
 Swift `Codable` types in `swift/Models.swift` and kotlinx.serialization
 `@Serializable` types in `kotlin/Models.kt`, under the output directory. They
 use no Pyreon runtime. Point Xcode at the Swift file and Gradle at the Kotlin
-one (`sourceSets.main.kotlin.srcDir(...)`). The files are ordinary output:
+one (`sourceSets.main.kotlin.directories.add(...)`; AGP 9 deprecates `srcDir`). The files are ordinary output:
 `lathe check` reports them stale, and the next run prunes one you stop
 generating.
 

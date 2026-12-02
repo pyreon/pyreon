@@ -16,9 +16,17 @@
   "Download CSV" builds a file in the page (a blob: URL behind
   <a download="pyreon-tasks.csv">, the shape every "export" button has); the
   host's onDownload reports it in a separate native Text (#4828).
+
+  The page sends a common Content-Security-Policy, connect-src 'self' (#4945):
+  it refuses fetch(blob:), which is how the Android host used to read the
+  export, and the download was dropped. The host must save it anyway. Inline
+  script and style stay allowed because this page is one inline file; the
+  host's own scripts are evaluated by the WebView and no script-src applies
+  to them either way.
 -->
 <html>
 <head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; }

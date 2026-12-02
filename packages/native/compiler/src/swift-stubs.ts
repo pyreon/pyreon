@@ -1223,7 +1223,7 @@ public struct PyreonWebViewDownload: Sendable, Equatable {
   public init(url: String, filename: String, mimeType: String) { self.url = url; self.filename = filename; self.mimeType = mimeType }
 }
 public struct PyreonWebView: View {
-  public init(html: String? = nil, src: String? = nil, data: String? = nil, onMessage: ((String) -> Void)? = nil, domStorage: Bool = true, grow: PyreonWebViewGrow? = nil, onDownload: ((PyreonWebViewDownload) -> Void)? = nil, saveDownloads: Bool = true, onLoad: (() -> Void)? = nil, onError: ((PyreonWebViewError) -> Void)? = nil, reloadKey: String? = nil, backNavigation: Bool = false) {}
+  public init(html: String? = nil, src: String? = nil, data: String? = nil, onMessage: ((String) -> Void)? = nil, domStorage: Bool = true, grow: PyreonWebViewGrow? = nil, onDownload: ((PyreonWebViewDownload) -> Void)? = nil, saveDownloads: Bool = true, onLoad: (() -> Void)? = nil, onError: ((PyreonWebViewError) -> Void)? = nil, reloadKey: String? = nil, backNavigation: Bool = false, onDownloadError: ((PyreonWebViewDownloadError) -> Void)? = nil) {}
   public typealias Body = Never
 }
 public struct PyreonWebViewError: Equatable, Sendable {
@@ -1234,6 +1234,14 @@ public struct PyreonWebViewError: Equatable, Sendable {
   public init(kind: String, code: Int, description: String, url: String) { self.kind = kind; self.code = code; self.description = description; self.url = url }
 }
 public typealias WebViewError = PyreonWebViewError
+public struct PyreonWebViewDownloadError: Equatable, Sendable {
+  public let url: String
+  public let filename: String
+  public let message: String
+  public let reason: String
+  public init(url: String, filename: String, message: String, reason: String) { self.url = url; self.filename = filename; self.message = message; self.reason = reason }
+}
+public typealias WebViewDownloadError = PyreonWebViewDownloadError
 
 // ---- PyreonRouter (the router-swift module surface the emit imports) ----
 // router-hooks emit: @Environment(\\.pyreonRouter) var pyreonRouter: PyreonRouter?

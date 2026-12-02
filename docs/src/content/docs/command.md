@@ -348,7 +348,7 @@ commands.register({
 - **Cancellable.** The `AbortSignal` is aborted when a newer query supersedes the request and when the palette closes. Pass it to `fetch`; an aborted request is never reported as an error.
 - **The latest answer wins.** Each request takes a ticket, and an answer is used only if its ticket is still the newest: a slow earlier response can never overwrite a newer one, whatever order they arrive in.
 - **No flicker.** The previous rows stay on screen while the next request is pending, and are replaced when it answers. `status()` is `'loading'` meanwhile, and the default components show it and the live region says "Loading…".
-- **Errors.** A rejected request (or one that throws, or returns something that is not an array) sets `status()` to `'error'` and `error()`; the rows stay, the live region announces `Failed: …`, and the next query tries again.
+- **Errors.** A rejected request (or one that throws, returns `undefined`/`null` or anything else that is not an array, or returns a thenable whose `then` throws) sets `status()` to `'error'` and `error()`, and the source's rows go: they answered an older query, so they are not listed, active or runnable next to the error. The live region announces `Failed: …`, the default dialog shows it (`<CommandError>`; a custom layout, with its own children inside `<CommandPalette>`, should add `<CommandError />`, or it shows an empty list on error), and the next query tries again (its pending state lists nothing until it answers). An aborted request is not an error and drops nothing, and a superseded request that fails late is ignored.
 - The rows are highlighted for the query locally. A row can itself have `children` (a page of its own, three deep and more) and is run like any other command; rows are not registered, so they have no shortcuts.
 
 A synchronous function works too (it answers at once, with no loading state).
@@ -371,7 +371,7 @@ commands.register({
 })
 ```
 
-The matching commands are listed at once and **stay on screen while the source loads** (no flicker); the source's rows are appended in a group headed by the command's title, with the same rules as a page: the first request is immediate, the next ones are debounced, the latest answer wins, a superseded request and closing abort the signal, an error is announced and the commands stay, and a row that is already listed is not repeated. Not asked for an empty query. Every inline source is asked on every keystroke (after the debounce), so use it for a few, cheap sources; the others stay in their page.
+The matching commands are listed at once and **stay on screen while the source loads** (no flicker); the source's rows are appended in a group headed by the command's title, with the same rules as a page: the first request is immediate, the next ones are debounced, the latest answer wins, a superseded request and closing abort the signal, an error is announced and drops that source's rows while the commands and the other sources' rows stay, and a row that is already listed is not repeated. Not asked for an empty query. Every inline source is asked on every keystroke (after the debounce), so use it for a few, cheap sources; the others stay in their page.
 
 ### Running
 
@@ -427,7 +427,7 @@ Beyond 300 rows (`virtualizeAfter`) only the rows in view are in the DOM, with a
 For a layout of your own, give `<CommandPalette>` children and build from the parts; each reads the palette through `usePalette()`.
 
 ```tsx
-import { CommandEmpty, CommandInput, CommandList, CommandPalette, CommandLoading } from '@pyreon/command/components'
+import { CommandEmpty, CommandError, CommandInput, CommandList, CommandPalette, CommandLoading } from '@pyreon/command/components'
 
 export function MyPalette() {
   return (
@@ -436,6 +436,7 @@ export function MyPalette() {
       <CommandList class="my-list" />
       <CommandEmpty>Nothing matches.</CommandEmpty>
       <CommandLoading />
+      <CommandError />
     </CommandPalette>
   )
 }

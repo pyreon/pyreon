@@ -79,6 +79,29 @@ export const WEBVIEW_DOWNLOAD_PARAM_TYPE: TypeIR = {
   ],
 }
 
+/**
+ * The type of `<WebView onDownloadError={(e) => …}>`'s parameter: the runtime's
+ * `PyreonWebViewDownloadError` (four string fields on both targets), bound so
+ * `e.reason === 'csp'` / `e.filename.endsWith(…)` lower with known field types.
+ */
+export const WEBVIEW_DOWNLOAD_ERROR_PARAM_TYPE: TypeIR = {
+  kind: 'object',
+  fields: [
+    { name: 'url', type: { kind: 'string' } },
+    { name: 'filename', type: { kind: 'string' } },
+    { name: 'message', type: { kind: 'string' } },
+    { name: 'reason', type: { kind: 'string' } },
+  ],
+}
+
+/** The `onDownloadError` parameter type to bind: the error type unless annotated with something else. */
+export function webViewDownloadErrorParamType(annotated: TypeIR | undefined): TypeIR {
+  if (annotated === undefined) return WEBVIEW_DOWNLOAD_ERROR_PARAM_TYPE
+  if (annotated.kind === 'typeRef' && annotated.name === 'WebViewDownloadError') return WEBVIEW_DOWNLOAD_ERROR_PARAM_TYPE
+
+  return annotated
+}
+
 // ---------------------------------------------------------------------------
 // `<WebView onLoad onError reloadKey backNavigation>` (#4827, #4829).
 
