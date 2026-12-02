@@ -5,6 +5,9 @@ export default defineNodeConfig({
   excludeBrowserTests: true,
   // Logic in src/index.ts (zero's main re-export + setup). Keep measured.
   includeIndexInCoverage: true,
+  // Font tests must not inherit PYREON_FONT_CACHE_DIR / PYREON_FONT_FETCH_ERROR
+  // from the shell or CI job (src/tests/font-env.setup.ts).
+  setupFiles: ['./src/tests/font-env.setup.ts'],
   // Integration-tier: Vite build-time plugins, server-runtime
   // infrastructure, and JSX-component browser surfaces. These
   // run in real Vite builds / real Node servers / real browser

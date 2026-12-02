@@ -1,7 +1,7 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
 import { createContext, nativeCompat, onMount, provide, useContext } from '@pyreon/core'
 import type { QueryClient } from '@tanstack/query-core'
-import { _hookClient, _requestClient } from './request-client'
+import { _hookClient, _requestClient } from './client'
 
 export interface QueryClientProviderProps extends Props {
   client: QueryClient

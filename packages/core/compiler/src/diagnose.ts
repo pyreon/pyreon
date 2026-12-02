@@ -2852,6 +2852,19 @@ export const collections = {
       fixCode: "useHead({\n  titleTemplate: (title) => (title ? `${title} | Site` : 'Site'),\n})",
     }),
   },
+  {
+    // @pyreon/query `./client` backstop (#5019): the `browser` build (no
+    // request scoping) in a process that serves requests, because a server
+    // build or a test runner resolved the `browser` export condition.
+    pattern: /@pyreon\/query's browser build is running on a server/,
+    diagnose: () => ({
+      cause:
+        "This process loaded the `browser` build of @pyreon/query AND the server renderer (@pyreon/runtime-server). The browser build has no request scoping, so a module-level `QueryClient` would be one cache for every visitor; instead every client, cache, hook and `dehydrate` throws, inside and outside requests. A bundler, runtime or test runner resolved the `browser` export condition for code that renders on the server. The default entry (Node, Bun, Deno, Vite SSR with @pyreon/vite-plugin on node and webworker targets, Wrangler's `workerd` / `worker`, Vercel Edge's `edge-light`) is request-scoped.",
+      fix: "Resolve the default entry there by adding the `pyreon-server` export condition, which @pyreon/query lists before `browser`. @pyreon/vite-plugin sets it for every SSR environment and, when Vitest runs Vite (any `--mode`), for the client environment too; a production client build never gets it. Elsewhere: esbuild `conditions: ['pyreon-server', ...]` (or `platform: 'node'`); Rollup `@rollup/plugin-node-resolve` `exportConditions: ['pyreon-server']`; Jest `testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] }`; webpack `resolve.conditionNames`. The client build keeps `browser`.",
+      fixCode:
+        "// jest.config.js: a jsdom suite that also renders on the server\nexport default {\n  testEnvironment: 'jsdom',\n  testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] },\n}\n\n// esbuild server bundle for a Worker\nawait build({ platform: 'browser', conditions: ['pyreon-server', 'worker'] })",
+    }),
+  },
 ]
 
 /** Diagnose an error message and return structured fix information */
