@@ -59,11 +59,10 @@ const OUTER_SPACE = /^[ \t\n\r]+|[ \t\n\r]+$/g
  * subtags after the first, so a malformed header entry such as `en-` or
  * `en--US` still reads as its language.
  */
-function parseTag(raw: string, lenient = false): ParsedTag | undefined {
+function parseTag(raw: string, lenient: boolean): ParsedTag | undefined {
   const trimmed = raw.replace(OUTER_SPACE, '')
   if (!TAG_CHARS.test(trimmed)) return undefined
-  const split = trimmed.toLowerCase().split(/[-_]/)
-  const parts = lenient ? split.filter((part, i) => i === 0 || part !== '') : split
+  const parts = lowerParts(trimmed, lenient)
   const subtags: string[] = []
   let region = ''
   let explicitScript = ''
@@ -105,6 +104,13 @@ function parseTag(raw: string, lenient = false): ParsedTag | undefined {
     region,
     variants: subtags.slice(variantsFrom).join('-'),
   }
+}
+
+/** The lowercased subtags; `lenient` drops empty ones after the first (`en-`, `en--US`). */
+function lowerParts(tag: string, lenient: boolean): string[] {
+  const parts = tag.toLowerCase().split(/[-_]/)
+
+  return lenient ? parts.filter((part, i) => i === 0 || part !== '') : parts
 }
 
 /** 2–8 letters and digits; the first (language) subtag is letters only. */
@@ -204,6 +210,26 @@ function distance(want: ParsedTag, offer: ParsedTag): number {
   return base + tier * 2 + (offer.variants !== '' && offer.variants !== want.variants ? 1 : 0)
 }
 
+/** The closest parseable `offered` entry to `want` (ties: the first), within its script when `sameScript`. */
+function closest<T extends string>(
+  want: ParsedTag,
+  offered: ReadonlyArray<{ readonly value: T; readonly tag: ParsedTag | undefined }>,
+  sameScript: boolean,
+): T | undefined {
+  let best: T | undefined
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (const offer of offered) {
+    if (offer.tag === undefined || (sameScript && !scriptsAgree(offer.tag, want))) continue
+    const d = distance(want, offer.tag)
+    if (d >= 0 && d < bestDistance) {
+      best = offer.value
+      bestDistance = d
+    }
+  }
+
+  return best
+}
+
 /**
  * The best of the app's `supported` locales for the user's `requested` list
  * (most preferred first), or `defaultLocale` when none is close enough.
@@ -252,28 +278,15 @@ export function matchLocale<T extends string>(
   defaultLocale: T,
 ): T {
   const wanted = requested.map((raw) => ({ key: rawKey(raw), tag: parseTag(raw, true) }))
-  const offered = supported.map((value) => ({ value, key: rawKey(value), tag: parseTag(value) }))
+  const offered = supported.map((value) => ({ value, key: rawKey(value), tag: parseTag(value, false) }))
   // Pass 1 keeps each preference in its own script; pass 2 accepts another script of its language.
   for (const sameScript of [true, false]) {
     for (const want of wanted) {
       // The raw strings first: a configured identifier that is no BCP 47 tag (`x-pirate`, `pt-br.v2`) still
       // matches itself exactly, and takes no part in the fallback below.
-      if (sameScript && want.key !== '') {
-        const exact = offered.find((offer) => offer.key === want.key)
-        if (exact !== undefined) return exact.value
-      }
-      const wantTag = want.tag
-      if (wantTag === undefined) continue
-      let best: T | undefined
-      let bestDistance = Number.POSITIVE_INFINITY
-      for (const offer of offered) {
-        if (offer.tag === undefined || (sameScript && !scriptsAgree(offer.tag, wantTag))) continue
-        const d = distance(wantTag, offer.tag)
-        if (d >= 0 && d < bestDistance) {
-          best = offer.value
-          bestDistance = d
-        }
-      }
+      const exact = sameScript && want.key !== '' ? offered.find((offer) => offer.key === want.key) : undefined
+      if (exact !== undefined) return exact.value
+      const best = want.tag === undefined ? undefined : closest(want.tag, offered, sameScript)
       if (best !== undefined) return best
     }
   }
@@ -288,7 +301,7 @@ export function matchLocale<T extends string>(
 export function normalizePreferredLocales(raw: readonly string[]): string[] {
   const out: string[] = []
   for (const entry of raw) {
-    const tag = parseTag(entry)?.tag
+    const tag = parseTag(entry, false)?.tag
     if (tag !== undefined && !out.includes(tag)) out.push(tag)
   }
 
