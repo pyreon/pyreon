@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { build, conditionalKotlinImports, findTsxFiles } from '../build'
+import { build, conditionalKotlinImports, findTsxFiles, importHeader } from '../build'
 import { parseAssetFilename, scanAssetDir } from '../assets'
 import { parseFontFilename, sanitizeFontResourceName, scanFontDir } from '../fonts'
 import { scanWebHostDir } from '../web-assets'
@@ -56,6 +56,14 @@ describe('conditionalKotlinImports — one arm per sub-package symbol', () => {
       expect(conditionalKotlinImports(PLAIN), 'absent for a plain emit').not.toContain(`import ${imp}`)
     })
   }
+
+  it('SerialName (a rewritten struct property keeps its JSON key) comes from the header, exactly once', () => {
+    // `importHeader('kotlin')` imports it unconditionally (enum entries and rewritten struct properties both use
+    // it), so no conditional arm may add a second copy.
+    const struct = '@Serializable\ndata class T(@SerialName("") var _empty: String)'
+    const all = importHeader('kotlin') + conditionalKotlinImports(struct)
+    expect(all.split('\n').filter((l) => l === 'import kotlinx.serialization.SerialName')).toHaveLength(1)
+  })
 
   it('the trailing-lambda AND paren forms both key the focus/key arms', () => {
     // The `.clickable(` vs `.clickable {` trap, applied to the arms that
