@@ -2,15 +2,14 @@
 //
 // What a per-request client keeps from the module client it stands in for
 // (#4998): the user's `QueryClient` subclass, the user's cache objects (their
-// subclasses, config callbacks and subscribers), and data put into the client
-// OUTSIDE any request (the custom-server prefetch recipe). And the dev warning
-// for a client used on the server outside a request.
+// subclasses, config callbacks and subscribers). And the dev warning for a
+// client used on the server outside a request.
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { RouterView } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { createHandler, useRequestLocals } from '@pyreon/server'
-import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+import { runWithRequestContext } from '@pyreon/runtime-server'
 import type {
   DefaultedQueryObserverOptions,
   MutationCacheNotifyEvent,
@@ -23,7 +22,6 @@ import type { MockInstance } from 'vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DefaultError, FetchQueryOptions, QueryKey } from '../index'
 import {
-  dehydrate,
   MutationCache as PyreonMutationCache,
   QueryCache as PyreonQueryCache,
   QueryClient,
@@ -274,6 +272,30 @@ describe('a QueryClient subclass with #private fields (they live on the user’s
   })
 })
 
+describe('a method overridden on the instance itself', () => {
+  it('is forwarded too: TanStack’s calls inside a request reach it, on the user’s instance', async () => {
+    const shared = new QueryClient()
+    const seen: unknown[] = []
+    const own = shared.defaultQueryOptions.bind(shared)
+    Object.defineProperty(shared, 'defaultQueryOptions', {
+      configurable: true,
+      value(this: QueryClient, options: Parameters<QueryClient['defaultQueryOptions']>[0]) {
+        seen.push(this)
+
+        return { ...own(options), meta: { from: 'instance-override' } }
+      },
+    })
+    const meta = await runWithRequestContext(async () => {
+      await shared.fetchQuery({ queryKey: ['x'], queryFn: async () => 1 })
+
+      return shared.getQueryCache().find({ queryKey: ['x'] })?.meta
+    })
+    expect(meta).toEqual({ from: 'instance-override' })
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((t) => t === shared)).toBe(true)
+  })
+})
+
 describe('a QueryCache / MutationCache subclass from @pyreon/query', () => {
   it('#private fields and overrides work in a request; super calls reach the request’s cache; notify runs once per event', async () => {
     const notified: string[] = []
@@ -444,52 +466,17 @@ describe('a cache passed to the constructor', () => {
   })
 })
 
-// ─── Public data every request starts from (prefetchForEveryRequest) ─────────
+// ─── Requests and the instance ───────────────────────────────────────────────
 // The deny-by-default cases, the custom-server recipe and the dev warnings are
 // in `ssr-request-client-isolation.ssr.test.ts`.
 
-describe('data seeded with prefetchForEveryRequest', () => {
-  it('with the default staleTime 0 the render shows the seed and refetches with the request’s own queryFn', async () => {
-    const client = new QueryClient()
-    let seeded = 0
-    await client.prefetchForEveryRequest({
-      queryKey: ['posts'],
-      queryFn: async () => {
-        seeded++
-
-        return 'seeded-posts'
-      },
-    })
-    let fetched = 0
-    const Page: ComponentFn = () => {
-      const q = useQuery(() => ({
-        queryKey: ['posts'],
-        queryFn: async () => {
-          fetched++
-
-          return 'fetched-in-render'
-        },
-      }))
-
-      return h('p', null, () => q.data() ?? 'loading')
-    }
-    const html = await renderToString(h(QueryClientProvider, { client }, h(Page, null)))
-    await tick()
-    expect(html).toBe('<p>seeded-posts</p>')
-    expect(fetched, 'stale data refetches on mount, with the request’s queryFn').toBe(1)
-    expect(seeded, 'never the seeder’s').toBe(1)
-    // The background refetch belonged to the request.
-    expect(dehydrate(client).queries.map((q) => q.state.data)).toEqual(['seeded-posts'])
-  })
-
-
-  it('two requests read the seed, and stay isolated from each other’s writes', async () => {
+describe('requests through createHandler', () => {
+  it('two requests write the same key: each sees only its own write, the module client none', async () => {
     const shared = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })
-    await shared.prefetchForEveryRequest({ queryKey: ['posts'], queryFn: async () => ['public'] })
     const Page: ComponentFn = () => {
       const user = useRequestLocals().user as string
       const client = useQueryClient()
-      const before = JSON.stringify(client.getQueryData(['posts']))
+      const before = JSON.stringify(client.getQueryData(['posts']) ?? null)
       client.setQueryData(['posts'], (old: string[] | undefined) => [...(old ?? []), `by-${user}`])
       const q = useQuery(() => ({ queryKey: ['posts'], queryFn: async () => ['refetched'] }))
 
@@ -499,11 +486,9 @@ describe('data seeded with prefetchForEveryRequest', () => {
     const unescape = (html: string) => html.replaceAll('&quot;', '"')
     const a = unescape(await get(handler, 'alice'))
     const b = unescape(await get(handler, 'bob'))
-    expect(a).toContain('["public"]|["public","by-alice"]')
-    expect(b).toContain('["public"]|["public","by-bob"]')
-    expect(shared.getQueryData(['posts']), 'writes inside a request never reach the module client').toEqual([
-      'public',
-    ])
+    expect(a).toContain('null|["by-alice"]')
+    expect(b).toContain('null|["by-bob"]')
+    expect(shared.getQueryData(['posts']), 'writes inside a request never reach the module client').toBeUndefined()
   })
 
   it('an entry still being fetched outside a request is not read through half-done', async () => {

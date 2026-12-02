@@ -161,8 +161,7 @@ describe('gen-docs — query snapshot', () => {
     expect(keys).toContain('query/QueryDevtools')
     expect(keys).toContain('query/Persistence subpath re-exports')
     expect(keys).toContain('query/TanStack core re-exports')
-    expect(keys).toContain('query/QueryClient.prefetchForEveryRequest')
-    expect(keys.length).toBe(32)
+    expect(keys.length).toBe(31)
 
     // Spot-check flagship entry density
     const useQuery = record['query/useQuery']!

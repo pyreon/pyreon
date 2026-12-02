@@ -5,6 +5,7 @@
  * many times it is mounted, remounted or read.
  */
 import { mount } from '@pyreon/runtime-dom'
+import { QueryCache as CoreQueryCache, QueryClient as CoreQueryClient } from '@tanstack/query-core'
 import type { MockInstance } from 'vitest'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { defineQueryClient, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '../index'
@@ -112,9 +113,18 @@ it('(8) hydration round trip in the browser: dehydrated state renders without a 
   el.remove()
 })
 
-it('in the browser prefetchForEveryRequest is an ordinary prefetch into the client, with no warning', async () => {
-  const client = new QueryClient()
-  await client.prefetchForEveryRequest({ queryKey: ['public'], queryFn: async () => ({ title: 'public' }) })
-  expect(client.getQueryData(['public'])).toEqual({ title: 'public' })
-  expect(warn.mock.calls.filter((c) => String(c[0]).includes('QueryClient'))).toEqual([])
+it('in the browser a plain @tanstack/query-core cache is used as is, with no warning', () => {
+  const queryCache = new CoreQueryCache()
+  const client = new QueryClient({ queryCache })
+  client.setQueryData(['k'], 'v')
+  expect(client.getQueryCache()).toBe(queryCache)
+  expect(queryCache.find({ queryKey: ['k'] })?.state.data).toBe('v')
+  expect(warn).not.toHaveBeenCalled()
+})
+
+it('defineQueryClient warns when create returns a client from @tanstack/query-core', () => {
+  const getQueryClient = defineQueryClient(() => new CoreQueryClient() as QueryClient)
+  getQueryClient()
+  getQueryClient()
+  expect(warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('defineQueryClient'))).toHaveLength(1)
 })

@@ -141,3 +141,11 @@ describe('accessors are routed too (if TanStack ever adds one)', () => {
     }
   })
 })
+
+describe('plain data fields are not wrapped', () => {
+  it('a data field on the source is left off the target (state never lives on a prototype)', () => {
+    const onto = {}
+    _wrapMembers({ count: 1, read() {} }, onto)
+    expect(Object.getOwnPropertyNames(onto)).toEqual(['read'])
+  })
+})
