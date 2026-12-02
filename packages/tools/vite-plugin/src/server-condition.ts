@@ -31,6 +31,7 @@ export const PYREON_SERVER_CONDITION = 'pyreon-server'
  * `--mode` or `NODE_ENV`.
  */
 export function isTestRunner(env: Pick<ConfigEnv, 'command' | 'mode'>): boolean {
+  // pyreon-lint-disable-next-line pyreon/no-secret-in-shared-module -- a Vite plugin runs only in Node; this file is never bundled for a client
   return env.command === 'serve' && (process.env.VITEST !== undefined || env.mode === 'test')
 }
 

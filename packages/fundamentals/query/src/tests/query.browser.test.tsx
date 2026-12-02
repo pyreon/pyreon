@@ -39,6 +39,7 @@ describe('@pyreon/query browser build in real Chromium', () => {
         },
         onSuccess: () => client.invalidateQueries({ queryKey: ['post'] }),
       })
+
       return h('div', null, h('p', { id: 'v' }, () => q.data() ?? 'loading'), h('button', { onClick: () => m.mutate('second') }, 'go'))
     }
     const el = document.createElement('div')
