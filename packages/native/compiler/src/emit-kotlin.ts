@@ -1018,7 +1018,13 @@ function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: 
   // Through the parameter's type (mirror of the Swift twin): a string literal into an enum parameter is a case.
   const text = withExpectedTypeKotlin(expected, () => emitKotlinExpr(arg, indent))
   if (expected === undefined) return text
-  const actual = inferType(arg, _kotlinExprInferCtx)
+  // Typed as EMITTED: under a `List<Double>` an integer literal element is already spelled `2.0` (`asFloatLiteral`),
+  // so the un-adapted IR's `List<Long>` would add a redundant `.map { it.toDouble() }`.
+  const emitted =
+    arg.kind === 'array' && expected.kind === 'array'
+      ? { ...arg, elements: arg.elements.map((el) => asFloatLiteral(el, expected.element)) }
+      : arg
+  const actual = inferType(emitted, _kotlinExprInferCtx)
   if (
     expected.kind === 'number' &&
     expected.float === true &&
