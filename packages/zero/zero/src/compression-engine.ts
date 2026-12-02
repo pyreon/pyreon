@@ -223,17 +223,12 @@ const schedule: (fn: () => void) => () => void =
 export async function compressStream(
   source: ReadableStream<Uint8Array | string>,
   encoding: CompressionEncoding,
+  signal?: AbortSignal,
 ): Promise<ReadableStream<Uint8Array> | null> {
   const rt = await loadRuntime()
   if (!rt.zlib) {
     if ((encoding === 'gzip' || encoding === 'deflate') && hasCompressionStream()) {
-      return source
-        .pipeThrough(
-          new TransformStream<Uint8Array | string, Uint8Array>({
-            transform: (chunk, controller) => controller.enqueue(toBytes(chunk)),
-          }),
-        )
-        .pipeThrough(new CompressionStream(encoding) as unknown as TransformStream<Uint8Array, Uint8Array>)
+      return compressWithCompressionStream(source, encoding, signal)
     }
 
     return null
@@ -256,21 +251,30 @@ export async function compressStream(
       if (!finished) engine.flush(flushKind, () => {})
     })
   }
-  /** Resolves on `drain`, or when the engine is gone (never hangs past a cancel). */
-  const drained = (): Promise<void> =>
-    new Promise((resolve) => {
-      const done = (): void => {
-        engine.off('drain', done)
-        engine.off('close', done)
-        resolve()
-      }
-      engine.once('drain', done)
-      engine.once('close', done)
-    })
+  const drained = (): Promise<void> => drainedOrClosed(engine)
+
+  // Stop everything once: the engine, the flush timer and the SOURCE, cancelled
+  // directly (never left to a transform to propagate).
+  let unlinkAbort: () => void = () => {}
+  const stop = (reason: unknown): Promise<void> => {
+    unlinkAbort()
+    if (finished) return Promise.resolve()
+    finished = true
+    stopFlush()
+    engine.destroy()
+
+    return reader.cancel(reason).catch(() => {})
+  }
 
   return new ReadableStream<Uint8Array>(
     {
       start(controller) {
+        // The request went away (its signal aborted): stop even if nobody
+        // cancels this output (a runtime that drops an unread body).
+        unlinkAbort = onAbort(signal, (reason) => {
+          void stop(reason)
+          controller.error(reason)
+        })
         engine.pause()
         engine.on('data', (data: Uint8Array) => {
           if (finished) return
@@ -279,12 +283,14 @@ export async function compressStream(
         })
         engine.on('end', () => {
           stopFlush()
+          unlinkAbort()
           if (finished) return
           finished = true
           controller.close()
         })
         engine.on('error', (err) => {
           stopFlush()
+          unlinkAbort()
           if (finished) return
           finished = true
           controller.error(err)
@@ -317,13 +323,114 @@ export async function compressStream(
         if (!finished) engine.resume()
       },
       cancel(reason) {
-        finished = true
-        stopFlush()
-        engine.destroy()
-
-        return reader.cancel(reason).catch(() => {})
+        return stop(reason)
       },
     },
     { highWaterMark: 1 },
   )
+}
+
+/** Resolves on `drain`, or when the engine is gone (never hangs past a cancel). */
+function drainedOrClosed(engine: { once(e: string, f: () => void): unknown; off(e: string, f: () => void): unknown }): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      engine.off('drain', done)
+      engine.off('close', done)
+      resolve()
+    }
+    engine.once('drain', done)
+    engine.once('close', done)
+  })
+}
+
+/**
+ * Run `fn` once when `signal` aborts (now, if it already has). Returns the
+ * unsubscribe, which every path that settles the stream calls, so a
+ * long-lived signal keeps no listener.
+ */
+function onAbort(signal: AbortSignal | undefined, fn: (reason: unknown) => void): () => void {
+  if (!signal) return () => {}
+  if (signal.aborted) {
+    queueMicrotask(() => fn(signal.reason))
+    return () => {}
+  }
+  const listener = (): void => fn(signal.reason)
+  signal.addEventListener('abort', listener, { once: true })
+
+  return () => signal.removeEventListener('abort', listener)
+}
+
+/**
+ * gzip/deflate through `CompressionStream` (no zlib). The source is NOT piped
+ * into the transform: this function holds the source's reader itself, so a
+ * cancel of the output, or the request's signal aborting, cancels the SOURCE
+ * directly. (A pipe's own abort waits for its pending write, which a
+ * compressor with an unread output never finishes, so the source behind a
+ * pipe could stay open; nothing here relies on how a runtime propagates
+ * cancel through a transform.) Writes wait on the writer's `ready`, so an
+ * unread output stops the source being read.
+ */
+function compressWithCompressionStream(
+  source: ReadableStream<Uint8Array | string>,
+  encoding: 'gzip' | 'deflate',
+  signal?: AbortSignal,
+): ReadableStream<Uint8Array> {
+  const transform = new CompressionStream(encoding) as unknown as TransformStream<Uint8Array, Uint8Array>
+  const writer = transform.writable.getWriter()
+  const output = transform.readable.getReader()
+  const input = source.getReader()
+  let stopped = false
+  let unlinkAbort: () => void = () => {}
+  const stop = (reason: unknown): Promise<void> => {
+    unlinkAbort()
+    if (stopped) return Promise.resolve()
+    stopped = true
+    void writer.abort(reason).catch(() => {})
+    void output.cancel(reason).catch(() => {})
+
+    return input.cancel(reason).catch(() => {})
+  }
+
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      unlinkAbort = onAbort(signal, (reason) => {
+        void stop(reason)
+        controller.error(reason)
+      })
+      void (async () => {
+        try {
+          for (;;) {
+            await writer.ready
+            if (stopped) return
+            const { done, value } = await input.read()
+            if (stopped) return
+            if (done) {
+              await writer.close()
+              return
+            }
+            void writer.write(toBytes(value)).catch(() => {})
+          }
+        } catch (err) {
+          // A source error errors the compressed output (never a clean end).
+          if (!stopped) void writer.abort(err).catch(() => {})
+        }
+      })()
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await output.read()
+        if (stopped) return
+        if (done) {
+          unlinkAbort()
+          controller.close()
+        } else controller.enqueue(value)
+      } catch (err) {
+        unlinkAbort()
+        if (!stopped) controller.error(err)
+      }
+    },
+    cancel(reason) {
+      return stop(reason)
+    },
+  })
 }

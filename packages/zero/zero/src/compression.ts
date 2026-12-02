@@ -96,7 +96,7 @@ export function compressionMiddleware(config: CompressionConfig = {}): Middlewar
       const supported = await availableEncodings(encodings)
       const choice = negotiateEncoding(request.headers.get('accept-encoding'), supported)
 
-      return encodeEligible(response, choice.encoding, choice.identityAcceptable ? threshold : 0)
+      return encodeEligible(response, choice.encoding, choice.identityAcceptable ? threshold : 0, request.signal)
     })
   }
 }
@@ -181,6 +181,16 @@ async function readIfReady<T>(
 }
 
 /**
+ * The client already left (the render outlived it): no work for nobody.
+ * Cancel the source directly and hand back an empty body.
+ */
+function abandon(response: Response, headers: Headers, reason: unknown): Response {
+  if (response.body && !response.body.locked) void response.body.cancel(reason).catch(() => {})
+
+  return withHeaders(response, headers, null)
+}
+
+/**
  * Encode an eligible response. Contract (see `response-hooks.ts`): this
  * never throws once it has touched the body. A source error while
  * measuring becomes an error of the returned body, after the bytes already
@@ -190,8 +200,10 @@ async function encodeEligible(
   response: Response,
   encoding: CompressionEncoding | null,
   threshold: number,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const headers = varyOn(response.headers)
+  if (signal?.aborted) return abandon(response, headers, signal.reason)
   const length = response.headers.get('content-length')
   if (encoding === null || (length !== null && Number(length) < threshold)) {
     return withHeaders(response, headers)
@@ -252,7 +264,7 @@ async function encodeEligible(
 
   let compressed: ReadableStream<Uint8Array> | null = null
   try {
-    compressed = await compressStream(replay, encoding)
+    compressed = await compressStream(replay, encoding, signal)
   } catch {
     compressed = null
   }

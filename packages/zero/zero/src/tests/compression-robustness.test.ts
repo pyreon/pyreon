@@ -240,3 +240,64 @@ describe('runtimes without a flushing zlib', () => {
     expect(await res.text()).toBe(TEXT)
   })
 })
+
+// #4995 CI (ubuntu, Node 26.13): with compression attached, a client that left
+// during the render left the source uncancelled (the engine had already read a
+// short body to its end; whether a cancel reached it depended on timing and on
+// how the platform propagates cancel through a transform). The middleware now
+// wires the request's signal itself: an already-gone request gets no work, and
+// an abort while compressing cancels the SOURCE directly, whether or not
+// anyone cancels the output.
+describe('the request signal reaches the source directly', () => {
+  function endless(): { stream: ReadableStream<Uint8Array>; pulls: () => number; cancelled: () => number } {
+    let pulls = 0
+    let cancelled = 0
+    return {
+      stream: new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pulls++
+            controller.enqueue(enc.encode(TEXT))
+          },
+          cancel() {
+            cancelled++
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      pulls: () => pulls,
+      cancelled: () => cancelled,
+    }
+  }
+
+  it('a request whose signal already aborted: the source is cancelled unread, no compression', async () => {
+    const src = endless()
+    const gone = new AbortController()
+    gone.abort(new Error('client left'))
+    const request = new Request('http://h/x', { headers: { 'Accept-Encoding': 'gzip' }, signal: gone.signal })
+    const res = await server(() => new Response(src.stream, { headers: { 'Content-Type': 'text/plain' } }))(request)
+    expect(res.headers.get('content-encoding')).toBeNull()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(src.cancelled()).toBe(1)
+    expect(src.pulls()).toBe(0)
+  })
+
+  it.each([
+    ['node:zlib', undefined],
+    ['CompressionStream', () => Promise.reject(new Error('no zlib'))],
+  ])('%s: an abort mid-stream cancels the source once, with nobody cancelling the output', async (_n, loader) => {
+    if (loader) _setZlibLoaderForTests(loader as () => Promise<unknown>)
+    const src = endless()
+    const signal = new AbortController()
+    const out = (await compressStream(src.stream, 'gzip', signal.signal)) as ReadableStream<Uint8Array>
+    const reader = out.getReader()
+    await reader.read()
+    signal.abort(new Error('client left'))
+    await expect(reader.read()).rejects.toThrow('client left')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(src.cancelled()).toBe(1)
+    const after = src.pulls()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(src.pulls()).toBe(after)
+  })
+})

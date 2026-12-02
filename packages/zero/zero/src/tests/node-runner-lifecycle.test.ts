@@ -271,6 +271,10 @@ describe.skipIf(node === null)('node runner: client disconnect settles the reque
     )
     expectClean(s, 'c-render-slow')
     expect(s.sources['c-render-slow']?.abortSeen).toBe(true)
+    // Deterministic (the client left 300 ms before the handler returned): the
+    // hook sees the aborted signal and never reads the body, whatever the
+    // platform does with a cancel through the compressor.
+    expect(s.sources['c-render-slow']?.pulls, 'no compression work for a client that left').toBe(0)
   })
 
   it('between the head and the first body chunk', async () => {
