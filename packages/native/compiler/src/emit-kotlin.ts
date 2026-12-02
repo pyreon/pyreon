@@ -188,7 +188,17 @@ import {
   nonMemberEnumWarning,
   stringMemberOfEnum,
 } from './enum-string'
-import { enumCaseNames, kotlinEnumEntryDeclaration, kotlinIdent, kotlinLegacyEntryName, kotlinMember, safeIdent } from './identifier-safety'
+import {
+  enumCaseNames,
+  kotlinEnumEntryDeclaration,
+  kotlinGetterKey,
+  kotlinIdent,
+  kotlinLegacyEntryName,
+  kotlinMember,
+  kotlinSerialName,
+  memberCollisions,
+  safeIdent,
+} from './identifier-safety'
 import { KOTLIN_INT } from './spelling'
 import { lowerMathCall, lowerMathConstant } from './math-lowering'
 import {
@@ -1599,10 +1609,39 @@ function emitKotlinStruct(s: StructIR): string {
   // to the default for defaulted properties. Mirrors emit-swift's
   // `var label: String? = nil`.
   const serializable = !s.fields.some((f) => typeContainsFunction(f.type))
+  // Two properties with one JVM getter (`a` / `A` → `getA`) cannot both be declared: name the keys (twin of the
+  // Swift struct's redeclaration warning) rather than leave kotlinc's "platform declaration clash".
+  for (const group of memberCollisions(s.fields.map((f) => f.name), kotlinGetterKey)) {
+    const w =
+      `struct \`${s.name}\`: the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Kotlin property ` +
+      `getter \`${kotlinGetterKey(group[0] as string)}()\`, so the generated Kotlin does NOT compile (platform declaration ` +
+      `clash). Rename one of the keys in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+  // Kotlin reserves every all-underscore name (twin of the Swift struct's `_` warning).
+  for (const f of s.fields.filter((field) => /^_+$/.test(field.name))) {
+    const w =
+      `struct \`${s.name}\`: the key ${JSON.stringify(f.name)} is a name Kotlin reserves, so the generated Kotlin does NOT ` +
+      `compile. Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+  // kotlinx-serialization gives a `@Serializable` class a `companion object` (the nested class `Companion`, holding
+  // `serializer()`); a property of that name conflicts with it on the real build. The kotlinc stubs run no plugin, so
+  // only this warning says so.
+  if (serializable && s.fields.some((f) => f.name === 'Companion')) {
+    const w =
+      `struct \`${s.name}\`: the key "Companion" is the name of the companion object kotlinx-serialization generates for a ` +
+      `@Serializable class, so the generated Kotlin does NOT compile on the real build (conflicting declarations). ` +
+      `Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   const params = s.fields
     .map((f) => {
       const suffix = typeIsOptional(f.type) ? ' = null' : ''
-      return `${kotlinDateField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
+      // A rewritten name (the empty key, an unquotable one) keeps its JSON key.
+      const key = serializable ? kotlinSerialName(f.name) : undefined
+      const serialName = key === undefined ? '' : `@SerialName(${kotlinStr(key)}) `
+      return `${serialName}${kotlinDateField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
     })
     .join(', ')
   // A FUNCTION-typed property can't be @Serializable — the kotlinx
@@ -4013,9 +4052,7 @@ function emitKotlinMapFromPairs(
     const k = withExpectedTypeKotlin(mt.kind === 'map' ? mt.key : undefined, () =>
       emitKotlinExpr(pairs.key, indent),
     )
-    const v = withExpectedTypeKotlin(mt.kind === 'map' ? mt.value : undefined, () =>
-      emitKotlinExpr(pairs.value, indent),
-    )
+    const v = emitKotlinAgainst(mt.kind === 'map' ? mt.value : undefined, pairs.value, indent)
 
     return `${src}.associate { ${kotlinIdent(p)} -> ${k} to ${v} }.toMutableMap()`
   } finally {
@@ -5518,6 +5555,18 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       return `${callee}(${args})`
     }
     case 'index': {
+      // The subscript of an enum-typed read (`box.tags['k'] === 'plain'`, a map of union values) sits inside a
+      // comparison / funnel that set the ENUM context for its literal side; the container and its key are not that
+      // enum (`'k'` is a String key, never `.k`). Emit them outside it.
+      if (_activeEnumType !== undefined) {
+        const prevEnum = _activeEnumType
+        _activeEnumType = undefined
+        try {
+          return emitKotlinExpr(e, indent)
+        } finally {
+          _activeEnumType = prevEnum
+        }
+      }
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -5992,7 +6041,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // Seeded `new Map([[k,v],…])` → `mutableMapOf(k to v, …)`.
         if (e.entries && e.entries.length > 0) {
           const body = e.entries
-            .map(([k, v]) => `${emitKotlinExpr(k, indent)} to ${emitKotlinExpr(v, indent)}`)
+            .map(([k, v]) => `${emitKotlinExpr(k, indent)} to ${emitKotlinAgainst(_expectedTypeKotlin?.kind === 'map' ? _expectedTypeKotlin.value : undefined, v, indent)}`)
             .join(', ')
 
           return `mutableMapOf(${body})`
@@ -6079,7 +6128,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const entries = e.fields
           .map(
             (f) =>
-              `${kotlinStr(f.name)} to ${withExpectedTypeKotlin(vT, () => emitKotlinExpr(asFloatLiteral(f.value, vT), indent))}`,
+              // Through the enum funnel: a String value of a `Record<string, Mode>` is looked up by its raw value.
+              `${kotlinStr(f.name)} to ${emitKotlinAgainst(vT, asFloatLiteral(f.value, vT), indent)}`,
           )
           .join(', ')
 

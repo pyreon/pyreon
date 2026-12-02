@@ -55,7 +55,10 @@ export const COMPILERS: readonly CompilerSpec[] = [
     id: 'native-compiler',
     dir: 'packages/native/compiler/src',
     // primitives is the cross-target authoring API PMTC exists to lower; core/compiler are the substrate.
-    contract: ['primitives', 'core', 'compiler', 'reactivity', 'native-compiler'],
+    // native-runtime-swift is the runtime the emitted Swift links against (the Swift typecheck links its real
+    // sources and has to find the INSTALLED package by name) — the target's contract, like runtime-dom is the web
+    // compiler's.
+    contract: ['primitives', 'core', 'compiler', 'reactivity', 'native-compiler', 'native-runtime-swift'],
     generated: [
       // The web-only package list: DERIVED from every package manifest's `multiplatform` declaration (tier
       // 'web-only' and no `nativeFrontend`) by `check-multiplatform-tier --write-table`, which also gates that it

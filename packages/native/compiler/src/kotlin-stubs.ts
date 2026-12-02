@@ -453,8 +453,9 @@ fun Switch(
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>> = KSerializer::class)
 
-// An enum entry whose name is not its union value carries its wire name (emitKotlinEnum). The real annotation's
-// targets exactly: a stub that accepts more would pass code the real one rejects.
+// An enum entry whose name is not its union value carries its wire name (emitKotlinEnum), and so does a
+// @Serializable property whose Kotlin name was rewritten (the empty key, an unquotable one; emitKotlinStruct). The
+// real annotation's targets exactly: a stub that accepts more would pass code the real one rejects.
 @Target(AnnotationTarget.PROPERTY, AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.BINARY)
 annotation class SerialName(val value: String)

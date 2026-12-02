@@ -198,9 +198,11 @@ import {
   stringMemberOfEnum,
 } from './enum-string'
 import {
+  memberCollisions,
   safeIdent,
   swiftArgLabel,
   swiftIdent,
+  swiftMemberKey,
   enumCaseNames,
   swiftObservableIdent,
   withObservableMembers,
@@ -1960,6 +1962,31 @@ function emitSwiftStruct(s: StructIR): string {
   // except JSON decode — which a type carrying functions can't do in ANY
   // language. Function-free structs keep Codable byte-identically.
   const codable = s.fields.some((f) => typeContainsFunction(f.type)) ? '' : ': Codable'
+  // Two keys one Swift property spells (`'x-m'` and `xM`) cannot both be declared, and a struct is a public shape —
+  // renaming one would change what code reads. Say which keys, rather than leave swiftc's "invalid redeclaration".
+  for (const group of memberCollisions(s.fields.map((f) => f.name), swiftMemberKey)) {
+    const w =
+      `struct \`${s.name}\`: the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Swift property ` +
+      `\`${swiftMemberKey(group[0] as string)}\`, so the generated Swift does NOT compile (invalid redeclaration). ` +
+      `Rename one of the keys in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+  // `_` is the wildcard in every position that reads a member (`x._`, a memberwise label), so it cannot be renamed
+  // here alone: name it instead of leaving "property declaration does not bind any variables".
+  for (const f of s.fields.filter((field) => /^_+$/.test(field.name))) {
+    const w =
+      `struct \`${s.name}\`: the key ${JSON.stringify(f.name)} is no Swift property name (\`var ${f.name}\` binds nothing), so ` +
+      `the generated Swift does NOT compile. Rename the key in the source type (for a generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+  // A Codable struct's synthesized conformance looks up the nested `CodingKeys`; a property of that name breaks it.
+  if (codable !== '' && s.fields.some((f) => f.name === 'CodingKeys')) {
+    const w =
+      `struct \`${s.name}\`: the key "CodingKeys" is the name of the nested enum \`Codable\` synthesizes, so the generated ` +
+      `Swift does NOT compile (the struct no longer conforms to Decodable). Rename the key in the source type (for a ` +
+      `generated client, in the spec).`
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
   lines.push(`struct ${swiftIdent(s.name)}${codable} {`)
   for (const f of s.fields) {
     // Optional field (`label?: string` → union-with-undefined) gets an
@@ -4998,9 +5025,7 @@ function emitSwiftMapFromPairs(
     const k = withExpectedType(mt.kind === 'map' ? mt.key : undefined, () =>
       emitSwiftExpr(pairs.key, indent),
     )
-    const v = withExpectedType(mt.kind === 'map' ? mt.value : undefined, () =>
-      emitSwiftExpr(pairs.value, indent),
-    )
+    const v = emitSwiftAgainst(mt.kind === 'map' ? mt.value : undefined, pairs.value, indent)
 
     return `PyreonMap(${src}.map { ${swiftIdent(p)} in (${k}, ${v}) })`
   } finally {
@@ -6672,6 +6697,18 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       return `${callee}(${args})`
     }
     case 'index': {
+      // The subscript of an enum-typed read (`box.tags['k'] === 'plain'`, a map of union values) sits inside a
+      // comparison / funnel that set the ENUM context for its literal side; the container and its key are not that
+      // enum (`'k'` is a String key, never `.k`). Emit them outside it.
+      if (_activeEnumType !== undefined) {
+        const prevEnum = _activeEnumType
+        _activeEnumType = undefined
+        try {
+          return emitSwiftExpr(e, indent)
+        } finally {
+          _activeEnumType = prevEnum
+        }
+      }
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -7283,7 +7320,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           return swiftMapLiteral(
             e.entries.map(([k, v]) => [
               withExpectedType(mt?.key, () => emitSwiftExpr(k, indent)),
-              withExpectedType(mt?.value, () => emitSwiftExpr(mt ? asFloatLiteral(v, mt.value) : v, indent)),
+              emitSwiftAgainst(mt?.value, mt ? asFloatLiteral(v, mt.value) : v, indent),
             ]),
             mt,
           )
@@ -7373,7 +7410,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         return swiftMapLiteral(
           e.fields.map((f) => [
             swiftStr(f.name),
-            withExpectedType(vT, () => emitSwiftExpr(asFloatLiteral(f.value, vT), indent)),
+            // Through the enum funnel: a String value of a `Record<string, Mode>` is looked up by its raw value.
+            emitSwiftAgainst(vT, asFloatLiteral(f.value, vT), indent),
           ]),
           mt,
         )

@@ -2081,6 +2081,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
         return idxObj.element
       }
+      // `r[k]` on a map (`Record<string, V>`) → `V | undefined`: both targets' subscript returns an optional
+      // (`[String: V]` / `Map<String, V>`), and a missing key is `undefined` on the web. Typed, an enum value read
+      // back from a map reaches the enum String positions (its raw value, the `??` fallback, the comparison) like
+      // any other optional enum; untyped it was a bare `V?` that compiled nowhere it met a String.
+      if (idxObj.kind === 'map') return { kind: 'union', branches: [idxObj.value, { kind: 'undefined' }] }
 
       return { kind: 'unknown' }
     }

@@ -19,6 +19,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 type Target = 'swift' | 'kotlin'
 
+let seq = 0
+
 const FILES: Record<string, string> = {
   'Types.tsx': `export type Mode = 'grid' | 'list-view'
 
@@ -70,19 +72,19 @@ export function Screen() {
 `,
 }
 
-function build(): { code: Record<string, Record<Target, string>>; warnings: Record<string, Record<Target, string[]>> } {
-  const dir = join(root, 'app')
-  for (const [name, text] of Object.entries(FILES)) {
+function build(files: Record<string, string>): { code: Record<string, Record<Target, string>>; warnings: Record<string, Record<Target, string[]>> } {
+  const dir = join(root, `app${seq++}`)
+  for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true })
     writeFileSync(join(dir, name), text)
   }
-  const compiled = Object.keys(FILES).map((n) => join(dir, n))
+  const compiled = Object.keys(files).map((n) => join(dir, n))
   const code: Record<string, Record<Target, string>> = {}
   const warnings: Record<string, Record<Target, string[]>> = {}
   for (const target of ['swift', 'kotlin'] as const) {
     const moduleIndex = createModuleIndex({ compiledModules: compiled })
-    for (const name of Object.keys(FILES)) {
-      const r = transform(FILES[name]!, { target, filename: join(dir, name), moduleIndex, compiledModules: compiled })
+    for (const name of Object.keys(files)) {
+      const r = transform(files[name]!, { target, filename: join(dir, name), moduleIndex, compiledModules: compiled })
       code[name] ??= { swift: '', kotlin: '' }
       warnings[name] ??= { swift: [], kotlin: [] }
       code[name]![target] = r.code
@@ -94,7 +96,7 @@ function build(): { code: Record<string, Record<Target, string>>; warnings: Reco
 }
 
 describe('a union imported from another file, at enum-typed positions', () => {
-  const built = build()
+  const built = build(FILES)
   const all = (target: Target): string => Object.values(built.code).map((c) => c[target]).join('\n')
 
   it('is declared once, by the file that owns it', () => {
@@ -123,6 +125,58 @@ describe('a union imported from another file, at enum-typed positions', () => {
       expect(w.swift, `${name} swift`).toEqual([])
       expect(w.kotlin, `${name} kotlin`).toEqual([])
     }
+  })
+
+  it('compiles as one module with swiftc and kotlinc', () => {
+    const swift = validateSwiftFilesWithStubs(Object.values(built.code).map((c) => c.swift))
+    expect(swift.ok, swift.error).toBe(true)
+    const kotlin = validateKotlinFiles(Object.values(built.code).map((c) => c.kotlin))
+    expect(kotlin.ok, kotlin.error).toBe(true)
+  }, 240_000)
+})
+
+// A map-valued and a nullable object field whose types another file declares (#4938's map reads, typed `V | undefined`).
+const MAP_FILES: Record<string, string> = {
+  'Models.tsx': `export interface Owner {
+  name: string
+}
+
+export interface Item {
+  title: string
+  scores: Record<string, number>
+  owner: Owner | null
+}
+`,
+  'List.tsx': `import { Stack, Text } from '@pyreon/primitives'
+import type { Item } from './Models'
+
+const item: Item = { title: 'a', scores: { x: 1 }, owner: { name: 'Ann' } }
+
+function score(it: Item, key: string): number {
+  return it.scores[key] ?? 0
+}
+
+export function List() {
+  return (
+    <Stack>
+      <Text>{item.title + ': ' + String(score(item, 'x'))}</Text>
+      <Text>{item.owner?.name ?? 'nobody'}</Text>
+    </Stack>
+  )
+}
+`,
+}
+
+describe('map-valued and nullable fields of a type imported from another file', () => {
+  const built = build(MAP_FILES)
+
+  it('the type is declared once, by its owner, and the importer reads the map as optional', () => {
+    const swift = Object.values(built.code).map((c) => c.swift).join('\n')
+    const kotlin = Object.values(built.code).map((c) => c.kotlin).join('\n')
+    expect(swift.match(/\bstruct Item\b/g)?.length).toBe(1)
+    expect(kotlin.match(/\bclass Item\b/g)?.length).toBe(1)
+    expect(built.code['List.tsx']!.swift).toContain('?? 0')
+    for (const [name, w] of Object.entries(built.warnings)) expect([...w.swift, ...w.kotlin], name).toEqual([])
   })
 
   it('compiles as one module with swiftc and kotlinc', () => {

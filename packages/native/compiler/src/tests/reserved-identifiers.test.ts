@@ -102,9 +102,15 @@ describe('reserved identifiers — helper policy', () => {
   })
 
   it('leaves contextual words that parse as identifiers alone', () => {
-    for (const w of ['some', 'any', 'Type', 'get', 'set', 'lazy', 'left']) {
+    for (const w of ['some', 'any', 'get', 'set', 'lazy', 'left']) {
       expect(swiftIdent(w)).toBe(w)
     }
+  })
+
+  it('escapes `Type` / `Protocol`: legal as a local, but "type member must not be named \'Type\'" as a property', () => {
+    // Backticked, both are legal in every position (member, local, label, type name) — verified with swiftc.
+    expect(swiftIdent('Type')).toBe('`Type`')
+    expect(swiftIdent('Protocol')).toBe('`Protocol`')
   })
 
   it('kotlinMember escapes hard keywords but not Kotlin soft keywords', () => {

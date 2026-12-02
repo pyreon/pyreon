@@ -2,10 +2,11 @@
 // `parse` / `safeParse`, per-field constraint checks, and the `validateField` a native form delegates to.
 // Plugin-owned: the compiler core only calls `emitSwiftSchemaItem` through the item emitter.
 
-import { localBase, swiftCodingKeysLines, swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
+import { swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
 import type { EmailRule, ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
 import { EMAIL_RFC5322_MAX_LENGTH, emailPattern } from './email-rule'
 import { HTTP_URL_PATTERN, URI_PATTERN } from './url-rule'
+import { fieldNames, type FieldNames } from './synth-names'
 
 /** zod's `.email()` rule, case-insensitive (see the options at the use site). */
 const EMAIL_PATTERN = String.raw`^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$`
@@ -49,6 +50,7 @@ function swiftFieldType(t: ZodFieldType, integer = true): string {
     // Gap 4 v3.2 — nested object reference. Emit the synthesized struct name.
     return `PyreonZodSchema_${t.schemaName}`
   }
+  if (t.kind === 'record') return `[String: ${swiftRecordValueType(t)}${t.valueNullable === true ? '?' : ''}]`
   // v2.2 array — element may now be a nested object (v3.2).
   let elem: string
   if (typeof t.element === 'string') {
@@ -75,6 +77,14 @@ function swiftRead(expr: string, t: string): string {
   return `${expr} as? ${t}`
 }
 
+/** A record's value type: a `number()` value is a `Double` unless `.int()`, exactly as for a scalar field. */
+function swiftRecordValueType(t: Extract<ZodFieldType, { kind: 'record' }>): string {
+  if (typeof t.value !== 'string') return `PyreonZodSchema_${t.value.schemaName}`
+  if (t.value === 'number') return t.valueInteger === true ? 'Int' : 'Double'
+
+  return t.value === 'string' ? 'String' : 'Bool'
+}
+
 function swiftFieldInitial(t: ZodFieldType): string {
   if (typeof t === 'string') {
     return t === 'string' ? '""' : t === 'boolean' ? 'false' : '0'
@@ -83,6 +93,7 @@ function swiftFieldInitial(t: ZodFieldType): string {
     // Initialize nested object with its own default constructor
     return `PyreonZodSchema_${t.schemaName}()`
   }
+  if (t.kind === 'record') return '[:]'
 
   return '[]'
 }
@@ -216,9 +227,10 @@ function emitSwiftArrayElementConstraints(
   lines: string[],
   targetName: string,
   t: ZodFieldType,
-  fieldName: string,
+  field: FieldNames,
   indent: number,
 ): void {
+  const fieldName = field.key
   if (typeof t === 'string') return
   if (t.kind !== 'array') return
   // v3.2 — object-element arrays don't have primitive elementConstraints;
@@ -227,7 +239,7 @@ function emitSwiftArrayElementConstraints(
   if (!t.elementConstraints) return
   if (Object.keys(t.elementConstraints).length === 0) return
   const ind = ' '.repeat(indent)
-  const elementVar = `${fieldName}Element`
+  const elementVar = `${field.local}Element`
   lines.push(`${ind}for ${elementVar} in ${targetName} {`)
   emitSwiftScalarConstraints(
     lines,
@@ -298,6 +310,100 @@ function camelCase(s: string): string {
   return s[0]!.toLowerCase() + s.slice(1)
 }
 
+/**
+ * `parse()` for a `record` field: the input must be a `[String: Any]`, and EVERY value is read as the value type
+ * (a nested object through its own `parse()`), with the value constraints applied per value. A missing optional
+ * field stays nil; a present one of the wrong shape throws, as for every other field.
+ */
+function emitSwiftRecordParse(
+  lines: string[],
+  field: FieldNames,
+  t: Extract<ZodFieldType, { kind: 'record' }>,
+  optional: boolean,
+): void {
+  const name = field.key
+  const b = field.local
+  const mapType = swiftFieldType(t)
+  const valueType = swiftRecordValueType(t)
+  const ind = optional ? '            ' : '        '
+  if (optional) lines.push(`        if let raw = input[${swiftStr(name)}] {`)
+  lines.push(`${ind}guard let ${b}Raw = ${optional ? 'raw' : `input[${swiftStr(name)}]`} as? [String: Any] else {`)
+  lines.push(`${ind}    throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(mapType)})`)
+  lines.push(`${ind}}`)
+  lines.push(`${ind}var ${b}Val: ${mapType} = [:]`)
+  lines.push(`${ind}for (${b}Key, ${b}Entry) in ${b}Raw {`)
+  if (t.valueNullable === true) {
+    // A JSON `null` value (NSNull once decoded) is KEPT as nil. `updateValue`, because assigning nil through the
+    // subscript would remove the key instead.
+    lines.push(`${ind}    if ${b}Entry is NSNull {`)
+    lines.push(`${ind}        ${b}Val.updateValue(nil, forKey: ${b}Key)`)
+    lines.push(`${ind}        continue`)
+    lines.push(`${ind}    }`)
+  }
+  if (typeof t.value !== 'string') {
+    lines.push(`${ind}    guard let ${b}Item = ${b}Entry as? [String: Any] else {`)
+    lines.push(`${ind}        throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(valueType)})`)
+    lines.push(`${ind}    }`)
+    lines.push(`${ind}    ${b}Val[${b}Key] = try ${valueType}.parse(${b}Item)`)
+  } else {
+    lines.push(`${ind}    guard let ${b}Item = ${swiftRead(`${b}Entry`, valueType)} else {`)
+    lines.push(`${ind}        throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(valueType)})`)
+    lines.push(`${ind}    }`)
+    emitSwiftScalarConstraints(lines, `${b}Item`, t.value, t.valueConstraints, name, ind.length + 4, ' (value)')
+    lines.push(`${ind}    ${b}Val[${b}Key] = ${b}Item`)
+  }
+  lines.push(`${ind}}`)
+  lines.push(`${ind}result.${field.swift} = ${b}Val`)
+  if (optional) lines.push(`        }`)
+}
+
+/** `parse()` for a nested object field: through the nested schema's own `parse()`. */
+function emitSwiftNestedObjectParse(lines: string[], field: FieldNames, schemaName: string, optional: boolean): void {
+  const name = field.key
+  const nestedType = `PyreonZodSchema_${schemaName}`
+  if (optional) {
+    lines.push(`        if let raw = input[${swiftStr(name)}] {`)
+    lines.push(
+      `            guard let ${field.local}Raw = raw as? [String: Any] else {`,
+    )
+    lines.push(
+      `                throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(nestedType)})`,
+    )
+    lines.push(`            }`)
+    lines.push(
+      `            result.${field.swift} = try ${nestedType}.parse(${field.local}Raw)`,
+    )
+    lines.push(`        }`)
+  } else {
+    lines.push(
+      `        guard let ${field.local}Raw = input[${swiftStr(name)}] as? [String: Any] else {`,
+    )
+    lines.push(
+      `            throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(nestedType)})`,
+    )
+    lines.push(`        }`)
+    lines.push(
+      `        result.${field.swift} = try ${nestedType}.parse(${field.local}Raw)`,
+    )
+  }
+}
+
+/**
+ * The struct's `CodingKeys`, when any property is not spelled as its key (a rewritten `'x-m'` → `xM`, a collision
+ * suffix `xM_2`), so `Codable` reads and writes the KEYS; `[]` when every property is its key (a backticked keyword
+ * is: the backticks are not part of the name).
+ */
+function swiftSchemaCodingKeys(names: readonly FieldNames[], pad: string): string[] {
+  const bare = (ident: string): string => (ident.startsWith('`') ? ident.slice(1, -1) : ident)
+  if (names.every((n) => bare(n.swift) === n.key)) return []
+
+  return [
+    `${pad}enum CodingKeys: String, CodingKey {`,
+    ...names.map((n) => `${pad}  case ${n.swift}${bare(n.swift) === n.key ? '' : ` = ${swiftStr(n.key)}`}`),
+    `${pad}}`,
+  ]
+}
+
 export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: emit as a Swift enum with
   // associated values. Each variant case wraps the variant's struct
@@ -305,53 +411,36 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   if (zs.discriminator) return emitSwiftDiscriminatedUnion(zs)
   const lines: string[] = []
   lines.push(`struct PyreonZodSchema_${zs.bindingName}: Codable {`)
-  for (const f of zs.fields) {
+  // One spelling per key, unique in the struct (`'x-m'` and `xM` are not both `xM`); the KEY is what is read.
+  const names = fieldNames(zs.fields.map((f) => f.name))
+  for (const [i, f] of zs.fields.entries()) {
+    const n = names[i]!
     const t = swiftFieldType(f.type, f.integer === true)
     if (f.optional) {
-      lines.push(`    var ${swiftIdent(f.name)}: ${t}? = nil`)
+      lines.push(`    var ${n.swift}: ${t}? = nil`)
     } else {
       const initial = swiftFieldInitial(f.type)
-      lines.push(`    var ${swiftIdent(f.name)}: ${t} = ${initial}`)
+      lines.push(`    var ${n.swift}: ${t} = ${initial}`)
     }
   }
-  lines.push(...swiftCodingKeysLines(zs.fields.map((f) => f.name), '    '))
+  lines.push(...swiftSchemaCodingKeys(names, '    '))
   lines.push(``)
   // Gap 4 v2 — runtime .parse() / .safeParse() methods. Take a
   // `[String: Any]` (decoded JSON map), type-check each field,
   // return the validated struct or throw PyreonSchemaError.
   lines.push(`    static func parse(_ input: [String: Any]) throws -> Self {`)
   lines.push(`        var result = Self()`)
-  for (const f of zs.fields) {
+  for (const [i, f] of zs.fields.entries()) {
+    const n = names[i]!
     const t = swiftFieldType(f.type, f.integer === true)
     // Gap 4 v3.2 — nested object field: route via the nested schema's
     // own parse() method.
     if (typeof f.type !== 'string' && f.type.kind === 'object') {
-      const nestedType = `PyreonZodSchema_${f.type.schemaName}`
-      if (f.optional) {
-        lines.push(`        if let raw = input[${swiftStr(f.name)}] {`)
-        lines.push(
-          `            guard let ${localBase(f.name)}Raw = raw as? [String: Any] else {`,
-        )
-        lines.push(
-          `                throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(nestedType)})`,
-        )
-        lines.push(`            }`)
-        lines.push(
-          `            result.${swiftIdent(f.name)} = try ${nestedType}.parse(${localBase(f.name)}Raw)`,
-        )
-        lines.push(`        }`)
-      } else {
-        lines.push(
-          `        guard let ${localBase(f.name)}Raw = input[${swiftStr(f.name)}] as? [String: Any] else {`,
-        )
-        lines.push(
-          `            throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(nestedType)})`,
-        )
-        lines.push(`        }`)
-        lines.push(
-          `        result.${swiftIdent(f.name)} = try ${nestedType}.parse(${localBase(f.name)}Raw)`,
-        )
-      }
+      emitSwiftNestedObjectParse(lines, n, f.type.schemaName, f.optional === true)
+      continue
+    }
+    if (typeof f.type !== 'string' && f.type.kind === 'record') {
+      emitSwiftRecordParse(lines, n, f.type, f.optional === true)
       continue
     }
     // Gap 4 v3.2 — array of objects field: route via per-element parse().
@@ -366,26 +455,26 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
       if (f.optional) {
         lines.push(`        if let raw = input[${swiftStr(f.name)}] {`)
         lines.push(
-          `            guard let ${localBase(f.name)}Raw = raw as? [[String: Any]] else {`,
+          `            guard let ${n.local}Raw = raw as? [[String: Any]] else {`,
         )
         lines.push(
           `                throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(arrayType)})`,
         )
         lines.push(`            }`)
         lines.push(
-          `            result.${swiftIdent(f.name)} = try ${localBase(f.name)}Raw.map { try ${nestedType}.parse($0) }`,
+          `            result.${n.swift} = try ${n.local}Raw.map { try ${nestedType}.parse($0) }`,
         )
         lines.push(`        }`)
       } else {
         lines.push(
-          `        guard let ${localBase(f.name)}Raw = input[${swiftStr(f.name)}] as? [[String: Any]] else {`,
+          `        guard let ${n.local}Raw = input[${swiftStr(f.name)}] as? [[String: Any]] else {`,
         )
         lines.push(
           `            throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(arrayType)})`,
         )
         lines.push(`        }`)
         lines.push(
-          `        result.${swiftIdent(f.name)} = try ${localBase(f.name)}Raw.map { try ${nestedType}.parse($0) }`,
+          `        result.${n.swift} = try ${n.local}Raw.map { try ${nestedType}.parse($0) }`,
         )
       }
       continue
@@ -393,7 +482,7 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
     if (f.optional) {
       // Optional field — missing → leave nil, present-but-wrong-type → throw
       lines.push(`        if let raw = input[${swiftStr(f.name)}] {`)
-      lines.push(`            guard let ${localBase(f.name)}Val = ${swiftRead('raw', t)} else {`)
+      lines.push(`            guard let ${n.local}Val = ${swiftRead('raw', t)} else {`)
       lines.push(
         `                throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(t)})`,
       )
@@ -402,20 +491,20 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
       // field is present (the missing-case left nil above).
       emitSwiftScalarConstraints(
         lines,
-        `${localBase(f.name)}Val`,
+        `${n.local}Val`,
         f.type,
         f.constraints,
         f.name,
         12,
       )
       // Gap 4 v3 — element constraints for optional arrays apply per-element.
-      emitSwiftArrayElementConstraints(lines, `${localBase(f.name)}Val`, f.type, f.name, 12)
-      lines.push(`            result.${swiftIdent(f.name)} = ${localBase(f.name)}Val`)
+      emitSwiftArrayElementConstraints(lines, `${n.local}Val`, f.type, n, 12)
+      lines.push(`            result.${n.swift} = ${n.local}Val`)
       lines.push(`        }`)
       continue
     }
     lines.push(
-      `        guard let ${localBase(f.name)}Val = ${swiftRead(`input[${swiftStr(f.name)}]`, t)} else {`,
+      `        guard let ${n.local}Val = ${swiftRead(`input[${swiftStr(f.name)}]`, t)} else {`,
     )
     lines.push(
       `            throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(t)})`,
@@ -424,15 +513,15 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
     // Gap 4 v2.1 — enforce scalar constraints from the modifier chain.
     emitSwiftScalarConstraints(
       lines,
-      `${localBase(f.name)}Val`,
+      `${n.local}Val`,
       f.type,
       f.constraints,
       f.name,
       8,
     )
     // Gap 4 v3 — enforce per-element constraints for array fields.
-    emitSwiftArrayElementConstraints(lines, `${localBase(f.name)}Val`, f.type, f.name, 8)
-    lines.push(`        result.${swiftIdent(f.name)} = ${localBase(f.name)}Val`)
+    emitSwiftArrayElementConstraints(lines, `${n.local}Val`, f.type, n, 8)
+    lines.push(`        result.${n.swift} = ${n.local}Val`)
   }
   lines.push(`        return result`)
   lines.push(`    }`)
