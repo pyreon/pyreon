@@ -35,6 +35,32 @@ function asList(value: unknown): readonly Command[] {
   return value as readonly Command[]
 }
 
+type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown }
+
+/**
+ * Call a source and report its outcome exactly once, with whether it was reached synchronously. Never throws: a synchronous
+ * throw, a `null`/`undefined` or other non-thenable answer (checked by the caller), a thenable whose `then` throws and a
+ * rejection are all reported. The first outcome wins, as with a promise.
+ */
+function ask(load: SourceFn, query: string, signal: AbortSignal, report: (outcome: Outcome, synchronous: boolean) => void): void {
+  let done = false
+  let synchronous = true
+  const once = (outcome: Outcome): void => {
+    if (done) return
+    done = true
+    report(outcome, synchronous)
+  }
+  try {
+    const answer: unknown = load(query, signal)
+    const then = answer == null ? undefined : (answer as { then?: unknown }).then
+    if (typeof then !== 'function') once({ ok: true, value: answer })
+    else (then as PromiseLike<unknown>['then']).call(answer, (value: unknown) => once({ ok: true, value }), (error: unknown) => once({ ok: false, error }))
+  } catch (error) {
+    once({ ok: false, error })
+  }
+  synchronous = false
+}
+
 /**
  * Latest wins: every request takes a ticket; an answer is used only if its ticket is still the newest and its signal was not
  * aborted, so a slow earlier response can never overwrite a newer one. The previous request is aborted when a newer one
@@ -80,51 +106,29 @@ export function createSource(debounceMs: number): Source {
   }
 
   /**
-   * Never throws and always ends in exactly one settle (or stays loading only while a real thenable is pending): a synchronous
-   * throw, a `null`/`undefined` or other non-array answer, a thenable whose `then` throws, a rejection and a resolved non-array
-   * all clear the rows and set `error`. The first outcome wins, as with a promise.
-   *
-   * `deferSync` (a retry): an outcome reached synchronously settles one task later, through the timer that `stop` clears, so
-   * the loading state is observable in between and a repeated failure is announced again instead of collapsing into the
-   * unchanged "Failed" it replaced.
+   * Never throws and always ends in exactly one settle (or stays loading only while a real thenable is pending): every
+   * failure `ask` reports clears the rows and sets `error`. `deferSync` (a retry): an outcome reached synchronously settles
+   * one task later, through the timer that `stop` clears, so the loading state is observable in between and a repeated
+   * failure is announced again instead of collapsing into the unchanged "Failed" it replaced.
    */
   function start(load: SourceFn, query: string, mine: number, deferSync: boolean): void {
     timer = null
     const own = new AbortController()
     controller = own
-    let done = false
-    let synchronous = true
-    const later = (outcome: () => void): void => {
-      if (!(synchronous && deferSync)) return outcome()
+    ask(load, query, own.signal, (outcome, synchronous) => {
+      if (!outcome.ok && own.signal.aborted) return
+      const apply = (): void =>
+        settle(mine, () => {
+          if (!outcome.ok) return fail(outcome.error)
+          results.set(asList(outcome.value))
+          error.set(undefined)
+        })
+      if (!(synchronous && deferSync)) return apply()
       timer = setTimeout(() => {
         timer = null
-        outcome()
+        apply()
       }, 0)
-    }
-    const succeed = (value: unknown): void => {
-      if (done) return
-      done = true
-      later(() =>
-        settle(mine, () => {
-          results.set(asList(value))
-          error.set(undefined)
-        }),
-      )
-    }
-    const reject = (thrown: unknown): void => {
-      if (done) return
-      done = true
-      if (!own.signal.aborted) later(() => settle(mine, () => fail(thrown)))
-    }
-    try {
-      const answer: unknown = load(query, own.signal)
-      const then = answer == null ? undefined : (answer as { then?: unknown }).then
-      if (typeof then !== 'function') succeed(answer)
-      else (then as PromiseLike<unknown>['then']).call(answer, succeed, reject)
-    } catch (thrown) {
-      reject(thrown)
-    }
-    synchronous = false
+    })
   }
 
   function request(load: SourceFn, query: string, immediate: boolean, retrying = false): void {
