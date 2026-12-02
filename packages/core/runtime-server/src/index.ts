@@ -1511,6 +1511,31 @@ const SUSPENSE_SWAP_BODY =
   'if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}'
 
 /**
+ * A boundary's slot, taken where it sits in the tree: its fallback renders
+ * (here) under `[...slot, 0]`, its content (later) under `[...slot, 1]`, each in
+ * its own scope, so what each registered (`useHead()`) can be dropped once that
+ * subtree leaves the document (`_renderPosition`).
+ */
+async function streamScopedFallback(
+  req: RequestCtx,
+  fallback: VNodeChild,
+  enqueue: (s: string) => void,
+): Promise<{ fallbackScope: PositionScope; contentScope: PositionScope; contentPosition: RenderPosition }> {
+  const slot = takePosition(req)
+  const outer = req.position
+  const fallbackScope: PositionScope = { dead: false, fallback: true, parent: outer.scope }
+  const contentScope: PositionScope = { dead: false, fallback: false, parent: outer.scope }
+  req.position = { path: [...slot, 0], next: 0, scope: fallbackScope }
+  try {
+    await streamNode(fallback ?? null, enqueue)
+  } finally {
+    req.position = outer
+  }
+
+  return { fallbackScope, contentScope, contentPosition: { path: [...slot, 1], next: 0, scope: contentScope } }
+}
+
+/**
  * Stream a Suspense boundary: emit fallback immediately, then resolve children
  * asynchronously and emit them as a `<template>` + client-side swap.
  *
@@ -1563,23 +1588,10 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // inside an active `_contextAls` run, so `getStore()` is defined here.
   /* v8 ignore next */
   const req = _contextAls.getStore() ?? newRequestCtx()
-  // The boundary's slot, taken where it sits in the tree: its fallback renders
-  // under `[...slot, 0]`, its content under `[...slot, 1]`, each in its own
-  // scope, so what each registered (`useHead()`) can be dropped once that
-  // subtree leaves the document (`_renderPosition`).
-  const slot = takePosition(req)
-  const outer = req.position
-  const fallbackScope: PositionScope = { dead: false, fallback: true, parent: outer.scope }
-  const contentScope: PositionScope = { dead: false, fallback: false, parent: outer.scope }
 
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)
-  req.position = { path: [...slot, 0], next: 0, scope: fallbackScope }
-  try {
-    await streamNode(fallback ?? null, enqueue)
-  } finally {
-    req.position = outer
-  }
+  const { fallbackScope, contentScope, contentPosition } = await streamScopedFallback(req, fallback, enqueue)
   enqueue('</div>')
 
   // The async resolution runs AFTER the shell: by then every ancestor
@@ -1588,7 +1600,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // copy of the stack as it is NOW, so a late child reads the providers of its
   // ancestors (router, head, theme, i18n), as it does in string mode and on
   // the client. Holds, owner scope and registries stay the request's own.
-  const ctxStore = forkRequestCtx(req, { path: [...slot, 1], next: 0, scope: contentScope })
+  const ctxStore = forkRequestCtx(req, contentPosition)
 
   // Queue async resolution — runs in parallel, emits to the main stream when done.
   // Errors are caught per-boundary so one failing Suspense doesn't abort the

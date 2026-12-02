@@ -116,6 +116,7 @@ const STREAM_FUNCTIONS = [
   'streamNode',
   'streamPart',
   'streamSuspenseBoundary',
+  'streamScopedFallback',
 ]
 
 const RECURSION: Array<[prefix: string, reason: string]> = [
@@ -125,6 +126,7 @@ const RECURSION: Array<[prefix: string, reason: string]> = [
   ['streamElementNode(', 'recursion'],
   ['streamVNode(', 'recursion'],
   ['streamSuspenseBoundary(', 'recursion: only the fallback is awaited on the shell path'],
+  ['streamScopedFallback(', 'recursion: the boundary\'s fallback, in its own position scope'],
   ['_bufferFrameAls.run(', 'recursion inside an ALS frame (a <For> row buffer, a boundary\'s own children)'],
   ['_selectValueAls.run(', 'recursion inside the <select value> frame'],
   ['(code === undefined ? streamChildren()', 'recursion, optionally inside a namespace frame'],
@@ -138,6 +140,7 @@ const RECURSION: Array<[prefix: string, reason: string]> = [
  * still fails.
  */
 const MARKER = '// shell-wait-scan: boundary-only'
+
 const BOUNDARY_ONLY: Array<[fn: string, prefix: string, reason: string]> = [
   ['streamSuspenseBoundary', 'Promise.race([', 'the boundary\'s own resolution against its timeout: runs after the shell, never on it'],
   ['streamSuspenseBoundary', 'untilInDocument(', 'a resolved boundary waiting for its target to land: boundary resolution only'],

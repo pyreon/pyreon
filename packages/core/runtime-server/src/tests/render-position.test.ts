@@ -62,6 +62,7 @@ describe('_renderPosition liveness', () => {
     const promise = new Promise<void>((r) => {
       resolve = r
     })
+
     return { promise, resolve }
   }
 
@@ -138,6 +139,7 @@ describe('_renderPosition liveness', () => {
         await gate.promise
         return null
       }) as unknown as ComponentFn, null))
+
       return node
     }) as unknown as ComponentFn
     const ac = new AbortController()
