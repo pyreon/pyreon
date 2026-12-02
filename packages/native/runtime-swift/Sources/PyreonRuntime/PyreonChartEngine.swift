@@ -6618,7 +6618,7 @@ public func layoutChart(_ raw: ChartSpec, _ measure: (String, Double) -> Double)
     let n = seriesMaxLength(spec.series)
     let isLog = raw.yScale == "log"
     let lb = isLog ? logBounds(raw) : Domain(min: 1.0, max: 10.0)
-    let cfg = LayoutConfig(width: spec.width, height: spec.height, xDomain: ((spec.xValues ?? [])).count > 0 ? numericXDomain(spec, barBand(spec)) : Domain(min: 0.0, max: n > 1 ? Double(pyreonSub(n, 1)) : 1.0), yDomain: resolveYDomain(spec), categories: spec.categories, fontSize: spec.theme.fontSize, xTickCount: (spec.xTicks ?? 0.0), yTickCount: valueTicks(spec), showXAxis: spec.showXAxis, showYAxis: spec.showYAxis, rightReserve: endLabelReserve(spec, measure), yFormat: (spec.yFormat ?? (raw.stackNormalize == true ? percent(0) : nil)), xFormat: spec.xFormat, xTime: spec.xTime == true, y2Domain: hasRightAxis(spec) ? resolveY2Domain(spec) : nil, y2Format: spec.y2Format, horizontal: spec.horizontal == true, xTitle: spec.xTitle, yTitle: spec.yTitle, y2Title: spec.y2Title, yLog: isLog, yLogMin: lb.min, yLogMax: lb.max, yViewTicks: spec.yView?.ticks, yViewReal: spec.yReal, xViewTicks: spec.xView?.ticks, xViewReal: spec.xReal, xNumeric: ((spec.xValues ?? [])).count > 0, yTime: spec.yTime == true, xLabels: spec.xLabels)
+    let cfg = { let __field0 = spec.width; let __field1 = spec.height; let __field2 = ((spec.xValues ?? [])).count > 0 ? numericXDomain(spec, barBand(spec)) : Domain(min: 0.0, max: n > 1 ? Double(pyreonSub(n, 1)) : 1.0); let __field3 = ((spec.xValues ?? [])).count > 0; let __field4 = resolveYDomain(spec); let __field5 = spec.categories; let __field6 = spec.theme.fontSize; let __field7 = (spec.xTicks ?? 0.0); let __field8 = valueTicks(spec); let __field9 = spec.showXAxis; let __field10 = spec.showYAxis; let __field11 = (spec.yFormat ?? (raw.stackNormalize == true ? percent(0) : nil)); let __field12 = spec.xFormat; let __field13 = hasRightAxis(spec) ? resolveY2Domain(spec) : nil; let __field14 = spec.y2Format; let __field15 = spec.xTime == true; let __field16 = spec.horizontal == true; let __field17 = spec.xTitle; let __field18 = spec.yTitle; let __field19 = spec.y2Title; let __field20 = isLog; let __field21 = lb.min; let __field22 = lb.max; let __field23 = spec.yView?.ticks; let __field24 = spec.yReal; let __field25 = spec.xView?.ticks; let __field26 = spec.xReal; let __field27 = spec.yTime == true; let __field28 = spec.xLabels; let __field29 = endLabelReserve(spec, measure); return LayoutConfig(width: __field0, height: __field1, xDomain: __field2, yDomain: __field4, categories: __field5, fontSize: __field6, xTickCount: __field7, yTickCount: __field8, showXAxis: __field9, showYAxis: __field10, rightReserve: __field29, yFormat: __field11, xFormat: __field12, xTime: __field15, y2Domain: __field13, y2Format: __field14, horizontal: __field16, xTitle: __field17, yTitle: __field18, y2Title: __field19, yLog: __field20, yLogMin: __field21, yLogMax: __field22, yViewTicks: __field23, yViewReal: __field24, xViewTicks: __field25, xViewReal: __field26, xNumeric: __field3, yTime: __field27, xLabels: __field28) }()
     return computeLayout(cfg, measure)
   }
 
@@ -9564,7 +9564,7 @@ public func renderChord(_ layout: ChordLayout, _ options: ChordOptions? = nil, _
       return out
     }
     for r in layout.ribbons {
-      out.append(PyreonDrawCmd(kind: "polygon", fill: withAlpha(r.color, opacity), points: ribbonPolygon(layout, r, progress)))
+      out.append({ let __field0 = "polygon"; let __field1 = ribbonPolygon(layout, r, progress); let __field2 = withAlpha(r.color, opacity); return PyreonDrawCmd(kind: __field0, fill: __field2, points: __field1) }())
     }
     let c = layout.circle.center
     let inner = max(0.0, layout.circle.radius - layout.thickness)
@@ -10339,7 +10339,7 @@ public func renderSankey(_ layout: SankeyLayout, _ options: SankeyOptions? = nil
       if l.width <= 0.0 {
         continue
       }
-      out.append(PyreonDrawCmd(kind: "polygon", fill: sankeyRgba(layout.nodes[l.source].color, opacity), points: ribbonPoints(layout, l, progress)))
+      out.append({ let __field0 = "polygon"; let __field1 = ribbonPoints(layout, l, progress); let __field2 = sankeyRgba(layout.nodes[l.source].color, opacity); return PyreonDrawCmd(kind: __field0, fill: __field2, points: __field1) }())
     }
     for nd in layout.nodes {
       if nd.rect.h <= 0.0 {
@@ -12051,7 +12051,7 @@ public func renderGeoTrails(_ layout: GeoLayout, _ paths: [GeoOverlayPath], _ tr
       let head = phase * total
       let tail = head - share * total > 0.0 ? head - share * total : 0.0
       if share > 0.0 && head > tail {
-        out.append(PyreonDrawCmd(kind: "polyline", stroke: withAlpha(color, 0.85), width: ((path.width ?? 1.5)) + 1.0, points: subPath(pts, tail, head)))
+        out.append({ let __field0 = "polyline"; let __field1 = subPath(pts, tail, head); let __field2 = withAlpha(color, 0.85); let __field3 = ((path.width ?? 1.5)) + 1.0; return PyreonDrawCmd(kind: __field0, stroke: __field2, width: __field3, points: __field1) }())
       }
       out.append(PyreonDrawCmd(kind: "circle", fill: color, center: pointAlong(pts, head), radius: trail.symbolSize / 2.0))
     }

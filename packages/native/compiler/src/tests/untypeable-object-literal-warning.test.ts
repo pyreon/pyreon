@@ -9,11 +9,12 @@ import { transform } from './first-party-plugins'
  *
  *   Kotlin  `(id = "a", parent = null)` — named arguments with no constructor.
  *           Not valid Kotlin; the Gradle build dies on it.
- *   Swift   `(id: "a", parent: nil)` typed `Any` — a labelled tuple, which
+ *   Swift   `(id: "a", tags: [1, "x"])` typed `Any` — a labelled tuple, which
  *           COMPILES. Tuples are not `Codable`, so `PyreonJSON.encode` and a
  *           `<WebView data=>` push silently produce the wrong bytes at runtime.
  *           (A SINGLE-field labelled tuple does not even compile —
- *           "cannot create a single-element tuple with an element label".)
+ *           "cannot create a single-element tuple with an element label" —
+ *           and neither does a `nil` field: "'nil' requires a contextual type".)
  *
  * The warning lives at the BAIL SITE, not in a parser pattern-match. The first
  * cut enumerated the one shape that had been observed — an un-annotated empty
@@ -75,13 +76,16 @@ describe('object literal with no synthesizable struct', () => {
   })
 
   it('warns on BOTH targets — the shape is broken on both, in different ways', () => {
-    const decl = `const g = signal({ id: 'a', parent: null })`
+    const decl = `const g = signal({ id: 'a', tags: [1, 'x'] })`
     // Same cause, target-specific consequence: Kotlin does not build, Swift
     // builds and encodes wrongly. Saying "invalid Kotlin" on the Swift emit
     // would send someone looking for a build error that never comes.
     expect(warnsFor('', decl, 'kotlin')[0]).toContain('INVALID Kotlin')
     expect(warnsFor('', decl, 'swift')[0]).toContain('COMPILES')
     expect(warnsFor('', decl, 'swift')[0]).toContain('Codable')
+    // A `nil` field has no type of its own, so that Swift tuple does not build either (#4961 review).
+    const nil = `const g = signal({ id: 'a', parent: null })`
+    expect(warnsFor('', nil, 'swift')[0]).toContain('with a `nil` field, which does NOT compile')
   })
 
   // Shapes that lower CORRECTLY must stay silent. A warning that fires on
