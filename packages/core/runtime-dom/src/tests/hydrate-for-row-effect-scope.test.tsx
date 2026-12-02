@@ -9,12 +9,13 @@
 import { For, h } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hydrateRoot } from '../index'
 
 const g = globalThis as { __pyreon_count__?: ((name: string, n?: number) => void) | undefined }
 let counts: Record<string, number>
 let prevSink: typeof g.__pyreon_count__
+
 beforeEach(() => {
   counts = {}
   prevSink = g.__pyreon_count__
@@ -22,6 +23,7 @@ beforeEach(() => {
     counts[name] = (counts[name] ?? 0) + n
   }
 })
+
 afterEach(() => {
   g.__pyreon_count__ = prevSink
   document.body.innerHTML = ''
@@ -46,6 +48,7 @@ describe('hydrated <For> rows own their callback effects', () => {
                 tick()
                 runs++
               })
+
             return h('li', null, String(x))
           },
         }),
@@ -71,5 +74,51 @@ describe('hydrated <For> rows own their callback effects', () => {
     runs = 0
     tick.set(2)
     expect(runs).toBe(0)
+  })
+
+  it('an adopted row callback that throws stops its own effects; the rows before it keep theirs', async () => {
+    const tick = signal(0)
+    let runs = 0
+    const app = (each: () => number[], live: boolean) =>
+      h(
+        'ul',
+        null,
+        h(For, {
+          each,
+          by: (x: number) => x,
+          children: (x: number) => {
+            if (live) {
+              effect(() => {
+                tick()
+                runs++
+              })
+              if (x === 2) throw new Error('row 2 fails')
+            }
+
+            return h('li', null, String(x))
+          },
+        }),
+      )
+    const html = await renderToString(app(() => [1, 2], false) as never)
+    const host = document.createElement('div')
+    host.innerHTML = html
+    document.body.appendChild(host)
+
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let dispose: (() => void) | undefined
+    try {
+      dispose = hydrateRoot(host, app(() => [1, 2], true))
+    } catch {
+      // the failing row's own error, if the list rethrows it
+    } finally {
+      quiet.mockRestore()
+    }
+
+    runs = 0
+    tick.set(1)
+    // Row 1 was adopted and keeps its effect; row 2's half-filled collector was
+    // stopped with the throw, so its effect never runs again.
+    expect(runs).toBe(1)
+    dispose?.()
   })
 })
