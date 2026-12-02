@@ -432,6 +432,7 @@ describe('cross-file compatibility: what compiled on main still compiles (both t
 // so the call site referenced nothing (swiftc "cannot find 'useBanner' in scope", kotlinc unresolved reference) and
 // nothing was said.
 const JSX_HELPER_CALL = 'calls a JSX-returning helper as a FUNCTION'
+
 const USE_VIEW: Record<string, { body: string; call: string; compiles: boolean }> = {
   'a zero-parameter `useBanner()` returning JSX [main: compiles, named]': {
     body: `function useBanner() {\n  return <Text>hi</Text>\n}\n`,
