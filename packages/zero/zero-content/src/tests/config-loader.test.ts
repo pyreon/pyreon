@@ -287,6 +287,7 @@ describe('a config without collections', () => {
 
 /** One `ConfigLoadSession` per config directory, as one plugin instance has. */
 const sessions = new Map<string, ConfigLoadSession>()
+
 async function sessionLoad(dir: string) {
   let session = sessions.get(dir)
   if (!session) sessions.set(dir, (session = new ConfigLoadSession()))
@@ -432,6 +433,7 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
       order.push(`start ${name}`)
       await new Promise((r) => setTimeout(r, ms))
       order.push(`end ${name}`)
+
       return name
     }
     const deps: string[][] = []
