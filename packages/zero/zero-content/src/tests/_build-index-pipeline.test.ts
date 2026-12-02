@@ -25,10 +25,18 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 
 const TMP = path.join(process.cwd(), 'src', 'tests', '__buildidx_tmp__')
 let root: string
+
+/** Write the config the plugin loads from disk, through its one loader (`null`: no config file). */
+const writeConfig = (config: unknown) =>
+  config === null
+    ? fs.rm(path.join(root, 'content.config.ts'), { force: true })
+    : fs.writeFile(path.join(root, 'content.config.ts'), `export default ${JSON.stringify(config)}\n`)
+
 let savedInner: string | undefined
 
 const CONFIG = {
@@ -47,6 +55,7 @@ beforeEach(async () => {
   await fs.mkdir(path.join(root, 'src', 'content', 'docs'), { recursive: true })
   await fs.writeFile(path.join(root, 'content.config.ts'), 'export default {}')
 })
+
 afterEach(async () => {
   if (savedInner === undefined) delete process.env.PYREON_ZERO_SSG_INNER_BUILD
   else process.env.PYREON_ZERO_SSG_INNER_BUILD = savedInner
@@ -56,11 +65,12 @@ afterEach(async () => {
 /**
  * Drive the REAL plugin's build hooks.
  *
- * `content.config.ts` is loaded through `ssrLoadModule`, which only
- * `configureServer` supplies — so a build-mode run needs the config
- * threaded in the same way a dev server would. Without it `loadedConfig`
- * is null, `closeBundle` returns immediately, and every assertion below
- * passes against a plugin that did nothing.
+ * The config is a real `content.config.ts` (`writeConfig`), loaded by the
+ * plugin's one loader. A build loads it at `buildStart`; this harness also
+ * calls `configureServer`, which loads it when nothing has yet, so a test
+ * may transform before calling `buildStart`. Without a loaded config
+ * `closeBundle` returns immediately, and every assertion below passes
+ * against a plugin that did nothing.
  */
 async function harness(opts: Record<string, unknown> = {}, config: unknown = CONFIG) {
   const plugin = content(opts as never)
@@ -68,13 +78,15 @@ async function harness(opts: Record<string, unknown> = {}, config: unknown = CON
   const errors: string[] = []
   const outDir = 'dist'
 
+  await writeConfig(config)
   await (plugin.configResolved as (c: unknown) => Promise<void>)({
     root, command: 'build', base: '/', build: { outDir },
   } as never)
   await (plugin.configureServer as (s: unknown) => Promise<void>)({
     middlewares: { use: () => {} },
-    ssrLoadModule: async (f: string) =>
-      /content\.config\./.test(f) ? { default: config } : {},
+    // Dev loads the config through the server's SSR graph; this stand-in
+    // loads the real file with a standalone Vite runner.
+    ssrLoadModule: (f: string) => defaultLoader(f),
     config: { logger: { warn: (m: string) => warnings.push(m) } },
   } as never)
 
@@ -82,6 +94,7 @@ async function harness(opts: Record<string, unknown> = {}, config: unknown = CON
     warn: (m: unknown) => warnings.push(String(m)),
     error: (m: unknown) => { errors.push(String(m)); throw new Error(String(m)) },
   }
+
   return {
     warnings,
     errors,
@@ -90,6 +103,7 @@ async function harness(opts: Record<string, unknown> = {}, config: unknown = CON
       const abs = path.join(root, relPath)
       await fs.mkdir(path.dirname(abs), { recursive: true })
       await fs.writeFile(abs, body)
+
       return (plugin.transform as never as (
         this: unknown, code: string, id: string,
       ) => Promise<unknown>).call(ctx, body, abs)
@@ -216,13 +230,15 @@ describe('the deploy base reaches the catalog URLs', () => {
     // Without it the runtime fetches `/search-index-docs.json`, escapes
     // the subpath, and 404s on every subpath deploy — while dev works.
     const plugin = content()
+    await writeConfig(CONFIG)
     await (plugin.configResolved as (c: unknown) => Promise<void>)({
       root, command: 'build', base: '/pyreon/', build: { outDir: 'dist' },
     } as never)
     await (plugin.configureServer as (s: unknown) => Promise<void>)({
       middlewares: { use: () => {} },
-      ssrLoadModule: async (f: string) =>
-        /content\.config\./.test(f) ? { default: CONFIG } : {},
+      // Dev loads the config through the server's SSR graph; this stand-in
+      // loads the real file with a standalone Vite runner.
+      ssrLoadModule: (f: string) => defaultLoader(f),
       config: { logger: { warn: () => {} } },
     } as never)
     const ctx = { warn: () => {}, error: (m: unknown) => { throw new Error(String(m)) } }

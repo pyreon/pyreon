@@ -11,7 +11,7 @@ import type {
 } from '@tanstack/query-core'
 import { InfiniteQueryObserver } from '@tanstack/query-core'
 import { subscribeWhenRestored, useIsRestoring } from './is-restoring'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 import { observeOptions } from './observe-options'
 import { makeResultProto } from './result-proto'
 
@@ -117,7 +117,7 @@ export function useInfiniteQuery<
   // Mount-N baseline — pairs with useQuery / useSuspenseQuery on the same name.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
-  const client = useQueryClient()
+  const client = _useHookClient()
   const isRestoring = useIsRestoring()
   const observer = observeOptions(
     options,

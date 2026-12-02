@@ -2443,14 +2443,42 @@ const { html, head } = await renderWithHead(
     example: `import { renderWithHead } from '@pyreon/head/ssr'
 
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
-// htmlAttrs / bodyAttrs are Record<string, string> — serialize to attribute strings:
-const attrs = (r: Record<string, string>) =>
-  Object.entries(r).map(([k, v]) => \` \${k}="\${v}"\`).join('')
-const doc = \`<!doctype html><html\${attrs(htmlAttrs)}><head>\${head}</head><body\${attrs(bodyAttrs)}>\${html}</body></html>\``,
-    notes: 'SSR companion to `HeadProvider`, exported from the `@pyreon/head/ssr` subpath (kept out of the client entry). Renders the app to HTML via `renderToString` while collecting every `useHead()` call from the tree, then serializes the resolved tags into a single `head` string. `htmlAttrs` / `bodyAttrs` are returned as `Record<string, string>` objects (e.g. `{ lang: "en" }`) — serialize them into attribute strings yourself. Async components that call `useHead()` in their body work — the renderer awaits suspended subtrees before serialization. See also: useHead, HeadProvider.',
+const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--pyreon-head-->', () => head)
+  .replace('<!--pyreon-app-->', () => html)`,
+    notes: 'SSR companion to `HeadProvider`, exported from the `@pyreon/head/ssr` subpath (kept out of the client entry). Renders the app to HTML via `renderToString` while collecting every `useHead()` call from the tree, then serializes the resolved tags into a single `head` string. `htmlAttrs` / `bodyAttrs` are returned as `Record<string, string>` objects (e.g. `{ lang: "en" }`) — write them into your template with `applyDocumentAttrs` (`@pyreon/server` and `@pyreon/zero` do it for you). Async components that call `useHead()` in their body work — the renderer awaits suspended subtrees before serialization. See also: useHead, HeadProvider, applyDocumentAttrs.',
     mistakes: `- Importing \`renderWithHead\` from \`@pyreon/head\` — it lives in the \`@pyreon/head/ssr\` subpath so the base entry stays client-safe
 - Awaiting \`renderWithHead\` and then NOT splicing \`head\` into the \`<head>\` element — every \`useHead()\` call quietly disappears
-- Interpolating \`htmlAttrs\` / \`bodyAttrs\` directly (\`<html\${htmlAttrs}>\`) — they are \`Record<string, string>\` objects, not strings; interpolating them renders \`[object Object]\`. Serialize the entries first`,
+- Interpolating \`htmlAttrs\` / \`bodyAttrs\` directly (\`<html\${htmlAttrs}>\`) — they are \`Record<string, string>\` objects, not strings; interpolating them renders \`[object Object]\`. Use \`applyDocumentAttrs\`
+- Dropping \`htmlAttrs\` / \`bodyAttrs\` — \`head\` holds only the tags, so \`<html lang>\` stays the template's until hydration (crawlers, link previews and screen readers see the wrong language)`,
+  },
+
+  'head/applyDocumentAttrs': {
+    signature: 'applyDocumentAttrs(html: string, htmlAttrs: Record<string, unknown> | undefined, bodyAttrs: Record<string, unknown> | undefined): string',
+    example: `import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
+
+const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
+// template: '<html class="dark"><head><!--head--></head><body><!--app--></body></html>'
+const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
+// useHead({ htmlAttrs: { lang: 'cs', class: 'docs' } }) → <html class="dark docs" lang="cs">`,
+    notes: `Writes \`renderWithHead()\`'s \`htmlAttrs\` / \`bodyAttrs\` into the real \`<html …>\` / \`<body …>\` start tags of a document template (\`@pyreon/head/ssr\`); tags inside comments, \`<script>\`, \`<style>\`, \`<textarea>\`, \`<title>\` and \`<template>\` are skipped, and attribute names are lower-cased (\`Class\` is \`class\`). The page's value wins per attribute; \`class\` is merged (the template's tokens stay, the page's are appended once), the same rule the client applies on hydration and navigation, and the tag gets the ownership markers the client reads (\`data-pyreon-head-attrs\`, \`data-pyreon-head-class\`) so hydration removes only what the server's head added. \`null\` / \`undefined\` / \`false\` values are skipped, \`true\` is a bare attribute, anything else is \`String()\`-ed. Values are escaped; event-handler and malformed names are dropped by the same guard as head tags. Attributes the page does not set keep their source text, and with nothing to apply the input comes back unchanged. \`@pyreon/server\` (\`createHandler\`, \`processTemplate\`, \`processCompiledTemplate\`) and \`@pyreon/zero\` (SSG, dev SSR) call it for you. See also: renderWithHead, useHead, prepareDocumentAttrs. Added in v0.56.0.`,
+    mistakes: `- Applying it to the FINISHED page instead of the template — rendered content that contains an \`<html>\` or \`<body>\` string could then be mistaken for the document's tags. Apply it first, then insert head and app`,
+  },
+
+  'head/prepareDocumentAttrs': {
+    signature: 'prepareDocumentAttrs(template: string): PreparedDocumentAttrs',
+    example: `import { prepareDocumentAttrs } from '@pyreon/head/ssr'
+
+const doc = prepareDocumentAttrs(template) // once, at startup
+// per request:
+const tag = doc.html?.render(htmlAttrs)
+const page = doc.html && tag != null
+  ? template.slice(0, doc.html.start) + tag + template.slice(doc.html.end)
+  : template`,
+    notes: `The precompiled form of \`applyDocumentAttrs\` for a server that serves one template many times (\`@pyreon/head/ssr\`): it locates the template's real \`<html>\` / \`<body>\` start tags ONCE and returns \`{ html, body }\`, each \`null\` or a site \`{ start, end, render(attrs) }\`. Per request, \`render(attrs)\` returns the rewritten start tag (same rule and markers as \`applyDocumentAttrs\`) or \`null\` when nothing applies; splice it in at \`start\` / \`end\`. Tokenizing a large template per request cost ~140 µs at 200 KB; this keeps the per-request cost independent of the template size. \`@pyreon/server\`'s \`compileTemplate\` uses it. See also: applyDocumentAttrs. Added in v0.56.0.`,
+    mistakes: `- Splicing the earlier tag first when writing both — the later tag's \`start\` / \`end\` then point at the wrong place. Splice the one with the larger \`start\` first (normally \`body\`)`,
   },
 
   'head/createHeadContext': {
@@ -4542,7 +4570,7 @@ createUploader({ transport: { upload: async () => 'ok' } }).status()   // => 'id
   'upload/xhrHttpTransport': {
     signature: '() => (request) => Promise<response>',
     example: `typeof xhrHttpTransport()   // => 'function'`,
-    notes: '[EXPERIMENTAL] The XHR transport as an `@pyreon/http` transport: it reports upload progress through `request.meta.onUploadProgress`. `xhrTransport({ client })` uses it; use it directly to send your own requests with progress. Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] The XHR transport as an \`@pyreon/http\` transport: it reports upload progress through \`request.meta.onUploadProgress\`. \`xhrTransport({ client })\` uses it; use it directly to send your own requests with progress. An abort rejects the way \`@pyreon/http\`'s fetch transport classifies it: a timeout (a signal reason named \`TimeoutError\`: the client's own \`TimeoutError\`, or \`AbortSignal.timeout()\`) rejects with that reason, so a middleware above sees a timeout as a timeout; any other reason (the upload queue's cancel included) rejects with a \`DOMException\` named \`AbortError\`, so \`isAbortError(e)\` holds. The reason stays on \`signal.reason\`. Added in v0.53.0.`,
   },
 
   'upload/useFilePicker': {
@@ -4709,7 +4737,7 @@ errorFromStatus(422).retryable   // => false`,
   'upload/toUploadError': {
     signature: '(error: unknown) => UploadError',
     example: `toUploadError(new Error('bug')).retryable   // => false`,
-    notes: '[EXPERIMENTAL] Any thrown value as an `UploadError`: an `AbortError` is `aborted`; an object with an HTTP `status` is a server error; an unknown error is not retried (a bug is not weather). Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] Any thrown value as an \`UploadError\`: an \`AbortError\` is \`aborted\`; a \`TimeoutError\` (\`@pyreon/http\`'s, or \`AbortSignal.timeout()\`'s) is a retryable \`timeout\`; an object with an HTTP \`status\` is a server error; an unknown error is not retried (a bug is not weather). Added in v0.53.0.`,
   },
 
   'upload/defaultBackoff': {
@@ -5553,14 +5581,50 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
 
   'query/QueryClientProvider': {
     signature: '(props: { client: QueryClient; children: VNodeChild }) => VNode',
-    example: `const client = new QueryClient()
-<QueryClientProvider client={client}>
-  <App />
-</QueryClientProvider>`,
+    example: `export const getQueryClient = defineQueryClient(() => new QueryClient())
+
+export function layout() {
+  return (
+    <QueryClientProvider client={getQueryClient()}>
+      <RouterView />
+    </QueryClientProvider>
+  )
+}`,
     notes: 'Mounts a `QueryClient` at the root of the component tree via context so every descendant hook (`useQuery`, `useMutation`, `useSubscription`, `useSSE`, etc.) can reach it via `useQueryClient()`. Must wrap the app — omitting it causes a runtime throw on the first hook call. One provider per app; nested providers are not supported (the deepest one wins, silently shadowing the outer). See also: useQueryClient, QueryClient.',
     mistakes: `- Forgetting to wrap the app — every query/mutation hook throws "No QueryClient set" at runtime
-- Creating the \`QueryClient\` inside a component body — it re-creates on every render. Hoist to module scope or use \`useMemo\`-equivalent (\`const client = useMemo(() => new QueryClient())\`)
+- Providing a client constructed with \`QueryClient\` from \`@tanstack/query-core\` in an app the server renders — only \`@pyreon/query\`'s \`QueryClient\` is request-scoped. Hooks still get a per-request copy (dev warns), but loaders and \`dehydrate(client)\` read and write one cache shared by every request
+- Creating the client with \`new QueryClient()\` in a layout body and expecting it to live for the app — a layout re-runs when its loader key changes, when its \`errorComponent\` replaces it, and under compat runtimes, dropping the cache each time. \`defineQueryClient\` keeps one per app in the browser
+- Passing \`shareAcrossRequests: true\` to a client whose queries depend on the visitor (a cookie, a session, an auth header) — that re-opens the cross-user leak, and behind ISR a cached one
 - Nesting providers expecting scoped caches — only one provider is supported; the deepest one wins silently`,
+  },
+
+  'query/QueryClient': {
+    signature: 'class QueryClient extends TanStackQueryClient { constructor(config?: QueryClientConfig & { shareAcrossRequests?: boolean }) }',
+    example: `// src/lib/query-client.ts — one client for the app (defineQueryClient = a lazy module const)
+export const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
+)
+
+// route loader: fills the cache THIS request's render reads
+export const loader = () => getQueryClient().ensureQueryData(postsQuery)
+
+// public data every request may read: a memoised queryFn (one network call per process)
+let siteConfig: Promise<SiteConfig> | undefined
+export const siteConfigQuery = { queryKey: ['site-config'], queryFn: () => (siteConfig ??= loadSiteConfig()) }
+
+// or a whole client shared by every visitor, on purpose, for public data only
+export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareAcrossRequests: true }))`,
+    notes: `TanStack's \`QueryClient\` (a subclass: \`instanceof\` the query-core class, same methods and options, plus \`shareAcrossRequests\`), request-scoped on a server. Outside a server request every call runs on the instance (its default caches are Pyreon's \`QueryCache\` / \`MutationCache\`, so \`getQueryCache()\` returns that class). While a server request is active (its render, its route loaders and everything they await, identified by the request's owner scope, not \`typeof document\`), every method runs on that request's own client, cleared when the request ends (rendered, thrown or aborted). That client is built from this one without re-running constructors and STARTS EMPTY: same default options, \`setQueryDefaults\` / \`setMutationDefaults\` read through, a subclass's overrides run on this instance (so \`#private\` fields work; inside them \`super.x()\` reaches the request's client), caches with the same \`config\` whose events reach this client's caches (listeners and \`notify\` overrides). \`getQueryCache()\` / \`getMutationCache()\` return the client's own Pyreon caches inside and outside a request (as in TanStack), and those route every call to the current request, so a cache kept at module scope or from a request is request-scoped; the \`client\` passed to a \`queryFn\` / \`mutationFn\` is this instance too; a plain query-core cache passed in is left untouched (each request gets a cache built from it; a reference to it used directly is not request-scoped, dev warns). What code outside a request (an API route, a server action, middleware, startup code) writes to this client is never rendered by a request, and \`dehydrate\` from \`@pyreon/query\` on a server outside a request returns an empty state. Writes inside a request stay in it. Public data every request may read: memoise the \`queryFn\` (a module-level cache of the public value), or use a second client created with \`shareAcrossRequests: true\` for that data only. Defaults (\`defaultOptions\`, \`setQueryDefaults\`) are shared configuration: set outside a request they apply in every request (dev warns when they carry \`initialData\` / \`placeholderData\`); set inside one they stay in it. So one client at module scope can serve hooks, loaders (\`client.ensureQueryData\`), \`dehydrate(client)\`, \`useContext(QueryClientContext)\` and devtools without one visitor's data reaching another, and a loader and the render of one request share its cache. \`shareAcrossRequests: true\` opts the whole client out: every request reads and writes its one cache (public data only). A Pyreon cache cannot be shared by a request-scoped and a \`shareAcrossRequests\` client (the constructor throws). See also: QueryClientProvider, defineQueryClient, useQueryClient.`,
+    mistakes: `- Importing \`QueryClient\` from \`@tanstack/query-core\` in a server-rendered app — that class is not request-scoped
+- Using the client in an API route, server action or middleware: those run outside a render request, so there it is ONE cache shared by every such caller (a request never renders it, but what that code reads and sends is shared; dev warns once per method). Create a client per call there, or wrap the code in \`runWithRequestContext\` from \`@pyreon/runtime-server\`
+- \`prefetchQuery\` outside any request, then \`renderToString\`, expecting the render to show it (TanStack's bare custom-server recipe): it renders loading, because a request never renders what was written outside it (dev warns). Run prefetch + render + \`dehydrate\` inside one \`runWithRequestContext\`; for public data, memoise the \`queryFn\` or use a \`shareAcrossRequests\` client
+- \`dehydrate(client)\` after \`renderToString\` returned (outside the request): on a server it returns an empty state (dev warns). Call it inside the same \`runWithRequestContext\` as the render
+- Keeping a \`QueryObserver\` (or a \`Query\`) at module scope on a server — observers and queries are request objects: one created outside a request carries that code's data into any request that reads it (dev warns when one is used inside a request), and one rebound inside a request carries that request's data into the next. Create them inside the request; the hooks do
+- Keeping an object a request handed out past that request (a \`Query\` from \`cache.find\`, a \`Mutation\`, an observer, the per-request copy of a plain query-core cache, \`useQueryClient()\` of a query-core client), including at the top level of a route module first loaded during a request — later requests reach what it wrote. Keep only the client and its Pyreon caches
+- Putting data in shared defaults (\`setQueryDefaults(key, { initialData })\`, a default \`queryFn\` closing over a token) outside a request — every request gets it
+- \`shareAcrossRequests: true\` on a client whose queries depend on the visitor — every later request renders and dehydrates them
+- Mutating the value a memoised \`queryFn\` returns — every request reads that one object; treat it as read-only or return a copy
+- Passing a cache from \`@tanstack/query-core\` and keeping a reference to it at module scope — the client builds a per-request cache from it, but the object itself is one cache for every request (dev warns at construction). Import \`QueryCache\` / \`MutationCache\` from \`@pyreon/query\``,
   },
 
   'query/HydrationBoundary': {
@@ -5833,12 +5897,27 @@ const feed = useStream((ctx) =>
     notes: `Imperative access to the nearest \`QueryErrorResetBoundary\`. Returns \`{ reset }\` — call \`reset()\` to clear errored queries in the subtree. Useful when an error fallback has its own retry button outside the render-prop form of \`QueryErrorResetBoundary\`, e.g. inside a standalone \`ErrorBoundary\` fallback component that isn't a direct child of the boundary. See also: QueryErrorResetBoundary.`,
   },
 
+  'query/defineQueryClient': {
+    signature: '(create: () => QueryClient) => () => QueryClient',
+    example: `// src/lib/query-client.ts
+export const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
+)
+
+// layout:  <QueryClientProvider client={getQueryClient()}>…</QueryClientProvider>
+// loader:  export const loader = async () => { await getQueryClient().ensureQueryData(postsQuery); return null }
+// browser: hydrate(getQueryClient(), window.__PYREON_QUERY_STATE__) before mount`,
+    notes: `A convenience: returns a getter for ONE \`QueryClient\`, created by \`create\` on the first call. It is the lazy form of \`export const queryClient = create()\` — the client is request-scoped on a server like any \`QueryClient\` from this package (each request's loaders and render share that request's cache), and one per app in the browser however often a layout remounts. Dev warns if \`create\` returns a \`@tanstack/query-core\` client, which is not request-scoped. See also: QueryClientProvider, useQueryClient, HydrationBoundary.`,
+    mistakes: `- Calling \`create\` (\`new QueryClient()\`) in a layout body instead — a layout re-runs when its loader key changes or its \`errorComponent\` replaces it, dropping the browser cache each time
+- Expecting \`dehydrate(getQueryClient())\` after a bare \`await renderToString(...)\` returned to carry what the render fetched — that was the request's cache, cleared when it ended, and outside a request it returns an empty state. Dehydrate inside the render, or run the sequence inside one \`runWithRequestContext\``,
+  },
+
   'query/useQueryClient': {
     signature: '() => QueryClient',
     example: `const client = useQueryClient()
 client.invalidateQueries({ queryKey: ['posts'] })
 await client.prefetchQuery({ queryKey: ['user', 1], queryFn: fetchUser })`,
-    notes: 'Access the nearest `QueryClient` from context. Used to invalidate queries (`client.invalidateQueries`), prefetch data (`client.prefetchQuery`), read/write cache (`getQueryData` / `setQueryData`), or cancel queries. Throws "[Pyreon] No QueryClient set" if no `QueryClientProvider` is mounted above the call site. Returns the same `QueryClient` instance that TanStack core exposes — all TanStack methods work. See also: QueryClientProvider.',
+    notes: `Access the nearest \`QueryClient\` from context. Used to invalidate queries (\`client.invalidateQueries\`), prefetch data (\`client.prefetchQuery\`), read/write cache (\`getQueryData\` / \`setQueryData\`), or cancel queries. Throws "[Pyreon] No QueryClient set" if no \`QueryClientProvider\` is mounted above the call site. Returns the provided client — all TanStack methods work. A \`QueryClient\` from \`@pyreon/query\` resolves to this request's cache by itself during a server render, so \`dehydrate(useQueryClient())\` serializes exactly this request's queries. A plain \`@tanstack/query-core\` client is replaced during a server request by a per-request copy (dev warns). See also: QueryClientProvider.`,
     mistakes: '- Calling `useQueryClient()` at module scope — hooks require an active component setup context; hoist into the component body or pass the client as a function parameter',
   },
 
@@ -5893,19 +5972,19 @@ await restored // cache is now hydrated from storage`,
 
   'query/TanStack core re-exports': {
     signature: `import { QueryClient, QueryCache, MutationCache, QueryObserver, InfiniteQueryObserver, MutationObserver, QueriesObserver, dehydrate, hydrate, skipToken, keepPreviousData, hashKey, matchQuery, matchMutation, replaceEqualDeep, focusManager, onlineManager, notifyManager, isServer, isCancelledError, CancelledError, defaultShouldDehydrateQuery, defaultShouldDehydrateMutation } from '@pyreon/query'`,
-    example: `// SSR dehydration round-trip:
-import { QueryClient, dehydrate, hydrate, skipToken } from '@pyreon/query'
+    example: `// SSR dehydration round-trip (getQueryClient from defineQueryClient):
+import { dehydrate, hydrate, skipToken } from '@pyreon/query'
 
-const server = new QueryClient()
-await server.prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
-const snapshot = dehydrate(server)
+// server, inside the request (loader / render):
+await getQueryClient().prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
+const snapshot = dehydrate(getQueryClient())
 
-const client = new QueryClient()
-hydrate(client, snapshot)
+// browser, before mount:
+hydrate(getQueryClient(), snapshot)
 
 // skipToken: type-safe conditional disabling
 useQuery(() => ({ queryKey: ['user', id()], queryFn: id() ? fetchUser : skipToken }))`,
-    notes: '`@pyreon/query` re-exports the full framework-agnostic TanStack surface (identity-equal to `@tanstack/query-core`) so consumers import every primitive from one entry: `QueryClient` / `QueryCache` / `MutationCache` (instance classes); all four observers (`QueryObserver` / `InfiniteQueryObserver` / `MutationObserver` / `QueriesObserver`) for advanced consumers driving query-core directly; `dehydrate` / `hydrate` (SSR serialization); `skipToken` (the v5 sentinel — `queryFn: skipToken` type-safely disables a query); `keepPreviousData`; the cache-key + structural-sharing utilities `hashKey` / `matchQuery` / `matchMutation` / `replaceEqualDeep`; the singleton managers `focusManager` / `onlineManager` / `notifyManager` (toggle focus/online refetch behaviour, batch notifications); `isServer`; `hashKey` / `isCancelledError` / `CancelledError`; and the `defaultShouldDehydrate*` predicates. Types (`QueryKey`, `QueryFilters`, `MutationFilters`, `Mutation`, `MutationState`, `QueryState`, `DehydratedState`, `HydrateOptions`, `InfiniteData`, `DefaultError`, `FetchQueryOptions`, `FetchInfiniteQueryOptions`, `InvalidateQueryFilters`, `InvalidateOptions`, `RefetchQueryFilters`, `RefetchOptions`, `QueryClientConfig`) re-export alongside the runtime values. See also: QueryClientProvider, useQueryClient, HydrationBoundary.',
+    notes: '`@pyreon/query` re-exports the full framework-agnostic TanStack surface so consumers import every primitive from one entry (all identity-equal except `QueryClient`, `QueryCache` and `MutationCache`, request-scoped subclasses — see the `QueryClient` entry; extend these cache classes, not the query-core ones, so the overrides of a cache subclass run per request — and `dehydrate`, which on a server outside any request returns an empty state for a request-scoped client, and is the query-core function everywhere else); all four observers (`QueryObserver` / `InfiniteQueryObserver` / `MutationObserver` / `QueriesObserver`) for advanced consumers driving query-core directly; `dehydrate` / `hydrate` (SSR serialization); `skipToken` (the v5 sentinel — `queryFn: skipToken` type-safely disables a query); `keepPreviousData`; the cache-key + structural-sharing utilities `hashKey` / `matchQuery` / `matchMutation` / `replaceEqualDeep`; the singleton managers `focusManager` / `onlineManager` / `notifyManager` (toggle focus/online refetch behaviour, batch notifications); `isServer`; `hashKey` / `isCancelledError` / `CancelledError`; and the `defaultShouldDehydrate*` predicates. Types (`QueryKey`, `QueryFilters`, `MutationFilters`, `Mutation`, `MutationState`, `QueryState`, `DehydratedState`, `HydrateOptions`, `InfiniteData`, `DefaultError`, `FetchQueryOptions`, `FetchInfiniteQueryOptions`, `InvalidateQueryFilters`, `InvalidateOptions`, `RefetchQueryFilters`, `RefetchOptions`; `QueryClientConfig` adds `shareAcrossRequests`) re-export alongside the runtime values. See also: QueryClientProvider, useQueryClient, HydrationBoundary.',
   },
 
   'query/QueryData': {
@@ -6001,7 +6080,7 @@ body.toString() // "amount=2000&metadata%5Border%5D=A1"`,
   'http/retry': {
     signature: '(options?: RetryOptions) => HttpMiddleware',
     example: 'const api = createHttp({ use: [retry({ limit: 3 })] })',
-    notes: 'Replay a failed request. OFF unless you add it, because @pyreon/query already retries and the two compound silently. Retries idempotent methods only (POST is excluded), on 408/413/429/5xx plus transport failures, with exponential backoff, equal jitter (a delay drawn from half to all of the exponential step) and `Retry-After` support. Never replays a cancellation, and stops replaying the moment the caller aborts — including mid-backoff.',
+    notes: `Replay a failed request. OFF unless you add it, because @pyreon/query already retries and the two compound silently. Retries idempotent methods only (POST is excluded), on 408/413/429/5xx plus transport failures, with exponential backoff, equal jitter (a delay drawn from half to all of the exponential step) and \`Retry-After\` support. Never replays a cancellation or a timeout (the client's \`timeout\`, or the caller's own \`AbortSignal.timeout()\`): the timeout covers the whole call, retries and backoff included. It stops the moment the signal aborts — mid-backoff it reports the timeout or the cancellation rather than the failure it was waiting out. Only the failure the abort itself caused is re-labelled; an error a middleware BELOW retry mapped it to (\`AppError('timeout')\`) is rethrown unchanged, without a replay. On iOS/Android the native \`retry\` never replays a timeout either, but the native deadline is per attempt (Swift: \`URLRequest.timeoutInterval\`, an idle timeout; Kotlin: OkHttp \`callTimeout\`), so earlier attempts and backoff waits do not count against it.`,
     mistakes: `- Enabling it alongside @pyreon/query’s own retry without lowering one of them — 3 × 3 is nine requests.
 - Adding \`POST\` to \`methods\` without making the endpoint idempotent. A replayed POST can double-charge.
 - Expecting an aborted request to be retried. Cancellation is the expected outcome of navigating away, not a failure.`,
@@ -6041,7 +6120,7 @@ for await (const ev of openEventStream((ctx) => tail({ signal: ctx.signal, heade
 })) {
   if (ev.data.level === 'fatal') break
 }`,
-    notes: `Server-Sent Events over any transport, from \`@pyreon/http/stream\`. \`connect(ctx)\` opens the body — an endpoint declared with \`responseType: 'stream'\`, a raw \`fetch\`, an axios/ky client — and receives an \`AbortSignal\`, the headers the stream needs (\`accept\`, \`last-event-id\` when resuming) and the attempt number. The result is an async iterable of \`{ type, data, id }\` with \`data\` JSON-parsed (or \`data: 'text'\`) and run through \`parse\`. A dropped connection, 408, 429 or 5xx is retried with exponential backoff resuming from the last id; a server \`retry:\` sets the delay even in a control-only block; blank-line-terminated id-only blocks update the resume id, and an empty id clears it; filtered valid events reset the failure budget; a no-body response (204) always ends the stream; other 4xx are final; \`reconnect: { onEnd: true }\` resumes after a clean end the way \`EventSource\` does. \`break\`, \`close()\` or \`options.signal\` cancel the owned body reader; close/abort settle pending iteration even when a transport or async parser ignores cancellation, cancel late response bodies, and release external listeners before iteration too. Wire line scanning is linear in decoded input length, including large rows split across chunks. \`openNdjsonStream\` is the NDJSON sibling (no reconnection — there is no resume id); \`readEventStream\` / \`readNdjson\` are the bare WHATWG-grammar parsers. Consumed through \`useStream\` with a same-file endpoint it also runs on iOS and Android (the native \`PyreonStream\` runtime); one disclosed native difference: URLSession reports a chunked body cut off by a graceful close as a clean end, so the Swift runtime reads an event left half-built at EOF as a dropped connection, and a cut landing exactly on an event boundary reads as a clean end there.`,
+    notes: `Server-Sent Events over any transport, from \`@pyreon/http/stream\`. \`connect(ctx)\` opens the body — an endpoint declared with \`responseType: 'stream'\`, a raw \`fetch\`, an axios/ky client — and receives an \`AbortSignal\`, the headers the stream needs (\`accept\`, \`last-event-id\` when resuming) and the attempt number. The result is an async iterable of \`{ type, data, id }\` with \`data\` JSON-parsed (or \`data: 'text'\`) and run through \`parse\`. A dropped connection, 408, 429 or 5xx is retried with exponential backoff resuming from the last id; a server \`retry:\` sets the delay even in a control-only block; blank-line-terminated id-only blocks update the resume id, and an empty id clears it; filtered valid events reset the failure budget; a no-body response (204) always ends the stream; other 4xx are final; \`reconnect: { onEnd: true }\` resumes after a clean end the way \`EventSource\` does. \`break\`, \`close()\` or \`options.signal\` cancel the owned body reader; close/abort settle pending iteration even when a transport or async parser ignores cancellation, cancel late response bodies, and release external listeners before iteration too. An \`options.signal\` that aborts with a TIMEOUT (\`AbortSignal.timeout()\`) is not a close: the stream ends in \`error\` and iteration throws a \`TimeoutError\` whose \`cause\` is that reason. Wire line scanning is linear in decoded input length, including large rows split across chunks. \`openNdjsonStream\` is the NDJSON sibling (no reconnection — there is no resume id); \`readEventStream\` / \`readNdjson\` are the bare WHATWG-grammar parsers. Consumed through \`useStream\` with a same-file endpoint it also runs on iOS and Android (the native \`PyreonStream\` runtime); one disclosed native difference: URLSession reports a chunked body cut off by a graceful close as a clean end, so the Swift runtime reads an event left half-built at EOF as a dropped connection, and a cut landing exactly on an event boundary reads as a clean end there.`,
     mistakes: `- Not merging \`ctx.headers\` into the request — without them the server gets no \`Last-Event-ID\` on a reconnect and replays from the start. \`streamHeaders(callHeaders, ctx.headers)\` merges any header shape.
 - Turning on \`reconnect: { onEnd: true }\` for a request/response stream (an LLM completion) — a clean end means "done", and resuming re-sends the request.
 - Expecting NDJSON to reconnect — it has no event id, so a retry would duplicate everything already received; a failure ends the stream with the error.
@@ -6071,11 +6150,13 @@ await api.post('/orders', { json: { id: 9007199254740993n } })`,
   if (e instanceof RequestError) reportError(e) // every other failure mode
   throw e
 }`,
-    notes: 'The common base of every error this package throws — `catch (e) { if (e instanceof RequestError) … }` covers the whole family in one check, without listing members. Every message is `[Pyreon]`-prefixed. The subclasses each name a distinct failure MODE, not just a status code: `HttpError` (and its `ClientError`/`ServerError` refinements for 4xx/5xx) is a non-2xx response — thrown by default because `@pyreon/query` needs a rejected promise to enter its error state; `TimeoutError` is the request exceeding its `timeout`; `NetworkError` is the transport failing before any response arrived (DNS, offline, CORS); `ParseError` is a body that did not decode as the requested type; `ResponseValidationError` is a body that decoded but failed schema validation (its `.value` carries the raw, unvalidated body for reporting). `AbortError` is the odd one out — see its own mistake below. See also: createHttp, standardSchema.',
+    notes: `The common base of every error this package throws — \`catch (e) { if (e instanceof RequestError) … }\` covers the whole family in one check, without listing members. Every message is \`[Pyreon]\`-prefixed. The subclasses each name a distinct failure MODE, not just a status code: \`HttpError\` (and its \`ClientError\`/\`ServerError\` refinements for 4xx/5xx) is a non-2xx response — thrown by default because \`@pyreon/query\` needs a rejected promise to enter its error state; \`TimeoutError\` is the request exceeding its deadline — the client's \`timeout\` aborts the request signal with that same \`TimeoutError\` object, so a middleware sees it as \`req.signal.reason\` and as the transport's rejection, and can map it before the caller does; a timeout on the caller's own signal (\`AbortSignal.timeout(ms)\`: any abort reason named \`TimeoutError\`) settles as a \`TimeoutError\` too, with \`timeout: undefined\` and the reason as \`cause\`, never as a silent \`AbortError\`; any other \`abort(reason)\` keeps \`reason\` on the signal and settles as an \`AbortError\`; \`NetworkError\` is the transport failing before any response arrived (DNS, offline, CORS); \`ParseError\` is a body that did not decode as the requested type; \`ResponseValidationError\` is a body that decoded but failed schema validation (its \`.value\` carries the raw, unvalidated body for reporting). \`AbortError\` is the odd one out — see its own mistake below. See also: createHttp, standardSchema.`,
     mistakes: `- Reporting \`AbortError\` as a failure — it is the EXPECTED outcome of navigating away mid-request or a newer call superseding an older one; check for it FIRST and return, never log it to an error tracker
 - Checking \`e instanceof AbortError\` alone to detect cancellation — \`fetch\` itself can reject with a plain \`DOMException{name:"AbortError"}\` (not this package's class); use the standalone \`isAbortError(e)\` function, which recognizes both
 - Assuming every non-2xx throws — a client created with \`throwHttpErrors: false\` returns the response instead; check \`response.ok\` in that mode
-- Reading \`ResponseValidationError.request\` for the parsed value — that field is the outgoing request; the raw (unvalidated) body is on \`.value\``,
+- Reading \`ResponseValidationError.request\` for the parsed value — that field is the outgoing request; the raw (unvalidated) body is on \`.value\`
+- Detecting a timeout inside a middleware with \`isAbortError(e)\` — a timeout reaches the middleware as the \`TimeoutError\` (also on \`req.signal.reason\`), not as an abort; check \`e instanceof TimeoutError\`
+- Putting an error-mapping middleware BELOW \`dedupe()\` — dedupe settles each caller itself, on that caller's own signal, so a mapper below it never sees a caller's timeout or cancellation; put mappers first in \`use\` (above \`dedupe()\`)`,
   },
 
   'http/buildUrl': {
@@ -6106,7 +6187,7 @@ const response = await dispatch(request)`,
     example: `import { createFetchTransport } from '@pyreon/http'
 
 const api = createHttp({ transport: createFetchTransport(myFetchImpl) })`,
-    notes: `Build a \`fetch\`-backed \`Transport\`. \`fetchTransport\` (a constant) is the default instance — \`createHttp()\` uses it when no custom transport is configured. \`createFetchTransport(fetchImpl)\` lets you inject a substitute \`fetch\` (tests, SSR, a future in-process dispatcher) — the same injectable-implementation seam \`@pyreon/zero-content\`'s search runtime uses. Its whole job beyond calling \`fetch\` is normalising the rejection channel: a network failure rejects with a bare \`TypeError\` and cancellation rejects with \`DOMException{name:"AbortError"}\`, and this transport turns those into \`NetworkError\`/\`AbortError\` respectively so they never get conflated downstream. See also: createHttp, RequestError.`,
+    notes: `Build a \`fetch\`-backed \`Transport\`. \`fetchTransport\` (a constant) is the default instance — \`createHttp()\` uses it when no custom transport is configured. \`createFetchTransport(fetchImpl)\` lets you inject a substitute \`fetch\` (tests, SSR, a future in-process dispatcher) — the same injectable-implementation seam \`@pyreon/zero-content\`'s search runtime uses. Its whole job beyond calling \`fetch\` is normalising the rejection channel: a network failure rejects with a bare \`TypeError\` and cancellation rejects with \`DOMException{name:"AbortError"}\`, and this transport turns those into \`NetworkError\`/\`AbortError\` respectively so they never get conflated downstream. A rejection while the request signal is aborted is classified by the SIGNAL, not its shape (\`fetch\` rejects with the abort reason): the client's timeout rethrows its \`TimeoutError\`, a caller's \`AbortSignal.timeout()\` (any reason named \`TimeoutError\`) becomes a \`TimeoutError\` whose \`cause\` is that reason, and any other reason (a string, an object) is an \`AbortError\` — this transport never reports an abort as a \`NetworkError\`. A CUSTOM transport that rejects with its own error while the signal is aborted (its own \`NetworkError\`, say) is passed through unchanged: the client re-labels only the failure the abort itself produced (the signal's reason, or an abort-shaped rejection). See also: createHttp, RequestError.`,
     mistakes: `- Expecting a raw \`TypeError\`/\`DOMException\` from a client built on this transport — both are already normalized to \`NetworkError\`/\`AbortError\`
 - Building this for every request instead of once at client-construction time — it is a factory, meant to be called once and reused`,
   },
@@ -6151,7 +6232,7 @@ await api.get('/users/1').json()`,
   // <gen-docs:api-reference:start @pyreon/hooks>
 
   'hooks/useSecureStorage': {
-    signature: '() => SecureStorage — { write(key, value): boolean; read(key): string | null; remove(key): boolean; contains(key): boolean }',
+    signature: `(options?: { accessibility?: 'afterFirstUnlock' | 'afterFirstUnlockThisDeviceOnly' | 'whenUnlocked' | 'whenUnlockedThisDeviceOnly' | 'whenPasscodeSetThisDeviceOnly' }) => SecureStorage — { write(key, value): boolean; read(key): string | null; remove(key): boolean; contains(key): boolean }`,
     example: `const secrets = useSecureStorage()
 const signIn = async () => {
   const token = await api.login()
@@ -6159,12 +6240,15 @@ const signIn = async () => {
 }
 const authed = () => fetch('/api/me', { headers: { Authorization: 'Bearer ' + (secrets.read('auth-token') ?? '') } })
 const signOut = () => secrets.remove('auth-token')`,
-    notes: 'The imperative secret store for auth tokens / API keys / PII — the cross-platform boundary secrets must go through instead of `useStorage` (localStorage is plaintext + same-origin-script-readable). KEY-FIRST: `write(key, value)`. Per-platform backing: iOS Keychain, Android AndroidKeyStore AES-GCM over app-private storage (both encrypted at rest, survive relaunch), web a MODULE-SCOPED in-memory store (the web has no OS secret store; persisting secrets to localStorage would be the exact bug this hook prevents — web secrets are process-lifetime only, fail closed). Imperative by design, NOT a reactive signal: a secret is fetched at an auth boundary, not rendered as live UI. The store is app-wide — every `useSecureStorage()` call sees the same secrets. On the SERVER it is INERT: reads return null, `write` returns false, nothing is stored. A module-scoped map is the right scope for a browser (one process, one user) and the wrong one for SSR (one process, everyone) — a secret written during a server render would otherwise be readable by every later request. See also: useStorage (in @pyreon/storage — for NON-secret app state), useDatabase, useFetch.',
+    notes: 'The imperative secret store for auth tokens / API keys / PII — the cross-platform boundary secrets must go through instead of `useStorage` (localStorage is plaintext + same-origin-script-readable). KEY-FIRST: `write(key, value)`. Per-platform backing: iOS Keychain, Android AndroidKeyStore AES-GCM over app-private storage (both encrypted at rest, survive relaunch), web a MODULE-SCOPED in-memory store (the web has no OS secret store; persisting secrets to localStorage would be the exact bug this hook prevents — web secrets are process-lifetime only, fail closed). Imperative by design, NOT a reactive signal: a secret is fetched at an auth boundary, not rendered as live UI. The store is app-wide — every `useSecureStorage()` call sees the same secrets. On the SERVER it is INERT: reads return null, `write` returns false, nothing is stored. A module-scoped map is the right scope for a browser (one process, one user) and the wrong one for SSR (one process, everyone) — a secret written during a server render would otherwise be readable by every later request. SECRETS STAY ON THE DEVICE: on iOS items default to `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (readable after the first unlock, so background refresh and push handlers can read a token while locked; never restored onto another device from a backup or a device-to-device transfer; never synced to iCloud Keychain). Items an earlier version stored as `AfterFirstUnlock` are re-protected in place (`SecItemUpdate`) the next time they are read or written — never deleted, so a refused upgrade leaves the secret readable. `{ accessibility }` (a string literal) picks another class: `afterFirstUnlock` restores the pre-0.56 behaviour (an encrypted backup moves the secret), `whenUnlocked…` / `whenPasscodeSetThisDeviceOnly` make it unreadable while locked. Android always behaves as `afterFirstUnlockThisDeviceOnly` (the AndroidKeyStore key is never backed up or transferred; the unlock classes are not enforced there) and the scaffold excludes the encrypted file from backup and transfer; the web ignores the option. A refused class change never reports a class it did not apply: `read` still returns the value, `write` returns false when the requested class is stricter than the item keeps (nothing written), and one `[Pyreon]` warning per key names both classes; `whenPasscodeSetThisDeviceOnly` writes fail on a device without a passcode (most simulators). See also: useStorage (in @pyreon/storage — for NON-secret app state), useDatabase, useFetch.',
     mistakes: `- Calling \`write(value, key)\` — the API is KEY-FIRST (\`write('auth-token', token)\`); the old value-first order was removed because a positional native lowering would compile with the arguments crossed
 - Storing a bearer/refresh token in \`useStorage\` or localStorage instead — plaintext on disk, readable by any same-origin script; that is the bug this hook exists to prevent
 - Expecting web secrets to survive a reload — the web store is deliberately in-memory (no OS secret store exists); persist web sessions via httpOnly cookies / your auth provider
 - Wrapping \`read()\` in a signal and rendering it as live UI — the store is imperative; fetch at the auth boundary, keep UI state in ordinary signals
 - Expecting \`remove()\` to report a missing key — delete is idempotent (true even when absent), matching Keychain semantics
+- Passing \`accessibility: 'whenUnlocked…'\` for a token that background refresh or a push handler reads — those run while the device is locked, where such an item is unreadable (\`read\` returns null). The default \`afterFirstUnlockThisDeviceOnly\` is readable there
+- An app that keeps an ENCRYPTION KEY for backed-up data (an encrypted database, end-to-end keys) here gets that data back after a restore or device transfer WITHOUT the key, and the data is permanently unreadable: choose deliberately — \`accessibility: 'afterFirstUnlock'\` so the key travels with the backup, or exclude the encrypted data from backup too.
+- Passing \`{ accessibility }\` through a variable — the native compiler reads only a string literal; anything else warns and keeps the default class
 - Writing a secret during SSR and expecting to read it back — the server arm is inert (\`write\` returns false) precisely so one request cannot read another's secret. Server-side secrets belong in the request context or the environment, not in a Keychain mirror`,
   },
 
@@ -7108,6 +7192,7 @@ function dispatch(e: EventOf<typeof light>) { light.send(e) }`,
 - Giving two providers the same \`nativeRedirectUri\` (one app scheme) — the compiler warns in one file and the native runtime refuses sign-in unless both send \`iss\`; use one path per provider (\`com.example.app:/oauth/google\`)
 - Building the options at runtime (a prop, a fetch result) — native bakes them at compile time; the call is reported and not emitted
 - Reading \`auth.status\` without calling it — every member is a call on the web
+- Expecting the native session to move to a new phone with a backup — since 0.56 it is stored \`afterFirstUnlockThisDeviceOnly\` (never restored elsewhere; the user signs in again there). \`sessionAccessibility: 'afterFirstUnlock'\` (a string literal) keeps the 0.55 behaviour on iOS; Android always keeps the session on the device; the web ignores it
 - Expecting a refresh token without \`offline_access\` in \`scope\` (and, for Google, \`authorizationParams: { access_type: "offline", prompt: "consent" }\`)
 - Forgetting the Android manifest entries for PyreonAuthActivity / PyreonAuthRedirectActivity — without them the redirect never returns to the app
 - Relying on a custom scheme on Android — another app can register it and receive the redirect; use a verified App Link (https nativeRedirectUri, \`android:autoVerify="true"\`, assetlinks.json)
@@ -9668,6 +9753,21 @@ palette.results().map((r) => r.id)   // => ['save']
     notes: '[EXPERIMENTAL] The state of a command palette with no markup. `open(page?)`, `close()`, `toggle()`, a query, a stack of nested pages (`back()`), `results()` (rows grouped and ranked, async rows as they arrive) and `groups()`, the active row and `move(...)`, `runActive()` (opens a page, or runs and closes unless `keepOpen`; an error stays on the palette), a polite `announcement()`, and `inputProps`, `listProps`, `itemProps(item)` and `groupProps(group)` for a renderer of your own. Registers `mod+k` through `@pyreon/hotkeys` (`hotkey: false` for none). `label`, `placeholder` and every text field of `messages` (`noResults`, `loading`, `recent`, `back`, `close`, ...) take a string or an accessor, resolved when rendered or announced, so a signal-backed locale (`() => i18n.t(...)`) updates open and closed palettes without remaking them; `palette.messages` resolves each field when read, so read it in an accessor (`aria-label={() => palette.messages.back}`). One palette is open at a time. Inert on the server. Added in v0.53.0.',
   },
 
+  'command/palette.retry': {
+    signature: '() => void',
+    example: `const commands = createCommands()
+let up = false
+const offline = () => { throw new Error('offline') }
+commands.register({ id: 'users', title: 'Users', children: () => (up ? [{ id: 'ada', title: 'Ada' }] : offline()) })
+const palette = createPalette({ commands, hotkey: false, debounce: 0 })
+palette.open('users')
+palette.status()   // => 'error'
+palette.canRetry()   // => true
+(up = true, palette.retry(), palette.status())   // => 'loading'
+(up = true, palette.retry(), palette.canRetry())   // => false`,
+    notes: `[EXPERIMENTAL] Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source and each failed \`inline\` source; the sources that answered are not asked and their rows stay. The retried source is \`'loading'\` again with its error cleared, and a newer query, leaving the page or closing supersedes it and aborts its signal, as with any request. A source that answers synchronously settles one task later, so the loading state shows and a repeated failure is announced again. Does nothing when no source failed. A failed run is never retried, and while it is the error on show (\`error()\` reports it first) \`canRetry()\` is false and \`retry()\` does nothing, so the button never sits under a run's message. \`palette.canRetry()\` says whether there is something to retry (\`<CommandError retry />\` shows its button by it). There is no per-source reload: the palette exposes no source handles, and the failed sources are exactly the ones worth asking again. Added in v0.56.0.`,
+  },
+
   'command/CommandPalette': {
     signature: '(props: CommandPaletteProps) => VNode',
     example: `import { CommandPalette } from '@pyreon/command/components'
@@ -9744,11 +9844,11 @@ export const Busy = () => <CommandLoading />`,
   },
 
   'command/CommandError': {
-    signature: '(props: { class?, children? }) => VNode',
+    signature: '(props: { class?, children?, retry?, retryClass? }) => VNode',
     example: `import { CommandError } from '@pyreon/command/components'
 
-export const Failed = () => <CommandError />`,
-    notes: '[EXPERIMENTAL] Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. Added in v0.56.0.',
+export const Failed = () => <CommandError retry />`,
+    notes: `[EXPERIMENTAL] Shown while the async source or the run has failed, with \`messages.failed(error)\` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. With \`retry\`, a native \`<button>\` labelled \`messages.retry\` (default "Retry") calls \`palette.retry()\` and moves focus back to the input; it is shown only while the failure on show is a source's (\`palette.canRetry()\`), never under a failed run's message, and is described by the message (\`aria-describedby\`). \`retry\` is reactive. The default dialog renders \`<CommandError retry />\`; in a layout of your own the button is off unless you pass \`retry\`. Added in v0.56.0.`,
   },
 
   'command/usePalette': {
@@ -9826,7 +9926,7 @@ routeCommands(routes, { navigate: () => {}, filter: (r) => r.path !== '/' }).map
   },
 
   'command/Palette': {
-    signature: 'interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); messages; label(); placeholder(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }',
+    signature: 'interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); retry(); canRetry(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); messages; label(); placeholder(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }',
     example: 'const palette: Palette = createPalette({ hotkey: false })',
     notes: '[EXPERIMENTAL] What `createPalette` returns. Added in v0.53.0.',
   },
@@ -14170,7 +14270,7 @@ const xml = generateRssFeed({
   // <gen-docs:api-reference:start @pyreon/zero-content>
 
   'zero-content/defineConfig': {
-    signature: 'defineConfig(config: ContentConfig): ContentConfig',
+    signature: `defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig`,
     example: `// content.config.ts — BYO validator (zod / valibot / arktype / typia)
 import { defineConfig, defineCollection } from '@pyreon/zero-content'
 import { z } from 'zod'
@@ -14183,11 +14283,12 @@ export default defineConfig({
     }),
   },
 })`,
-    notes: 'Top-level configuration helper. Pass-through factory that preserves the literal type of `collections` so downstream type inference works. Lives in `content.config.ts` at the project root; the plugin auto-discovers it.',
+    notes: `Top-level configuration helper. Pass-through factory that preserves the literal type of \`collections\` so downstream type inference works. Lives in \`content.config.ts\` at the project root; the plugin auto-discovers it. \`collections\` may be omitted (a config that only sets \`components\` / \`mdxDir\` for markdown rendering); it then defaults to \`{}\`. A config that fails to load stops a build with a \`[Pyreon] zero-content: Failed to load content config …\` error carrying the original error's message and stack.`,
     mistakes: `- Importing \`z\` from \`@pyreon/zero-content\` — the package does NOT re-export zod. Bring your own validator (zod, valibot, arktype, typia all duck-type onto Standard Schema). See @pyreon/validation for curated adapters.
 - Adding components in \`vite.config.ts\` instead of \`content.config.ts\`. The vite config is build orchestration; content components live in user space.
-- Forgetting the \`default export\`. The plugin reads \`content.config.ts\` via dynamic import and reads the default export.
-- Putting collections under a path that doesn't exist. Default \`path\` is \`src/content/<collection-name>\`; either create that directory or override with \`path:\`.`,
+- Forgetting the \`default export\`. The plugin loads \`content.config.ts\` through Vite (imports resolve like the app: extensionless, index files, aliases) and reads the default export. A config that fails to load fails the build with the file and the cause.
+- Putting collections under a path that doesn't exist. Default \`path\` is \`src/content/<collection-name>\`; either create that directory or override with \`path:\`.
+- Using \`/\`, \`\\\` or a control character in a collection name — the name becomes a file name (\`search-index-<name>.json\`). Any other string works (\`docs-en\`, \`2024\`), and it is the key \`getCollection()\` takes.`,
   },
 
   'zero-content/defineCollection': {

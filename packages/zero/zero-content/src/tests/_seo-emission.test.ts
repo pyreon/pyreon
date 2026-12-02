@@ -99,6 +99,19 @@ describe('the sitemap lists absolute URLs for every public page', () => {
     expect(r.sitemap).toContain('priority')
   })
 
+  it('encodes the collection segment of a default URL (a name with a space or non-ASCII)', async () => {
+    // Collection names are any string; the URL segment is encoded like the
+    // search-index URLs, and a plain name is unchanged.
+    const r = await emit(
+      { baseUrl: 'https://site.com', sitemap: true },
+      { 'docs en': [page('a')], 'über': [page('b')], docs: [page('c')] },
+    )
+    expect(r.sitemap).toContain('https://site.com/docs%20en/a')
+    expect(r.sitemap).toContain('https://site.com/%C3%BCber/b')
+    expect(r.sitemap).toContain('https://site.com/docs/c')
+    expect(r.sitemap).not.toContain('/docs en/')
+  })
+
   it('emits nothing when the sitemap is not enabled', async () => {
     expect((await emit({ baseUrl: 'https://site.com' })).sitemap).toBeNull()
   })

@@ -60,14 +60,10 @@ describe('query-core re-export parity', () => {
     'CancelledError',
     'defaultShouldDehydrateMutation',
     'defaultShouldDehydrateQuery',
-    'dehydrate',
     'hashKey',
     'hydrate',
     'isCancelledError',
     'keepPreviousData',
-    'MutationCache',
-    'QueryCache',
-    'QueryClient',
   ] as const
 
   const pyreon = PyreonQuery as unknown as Record<string, unknown>
@@ -77,6 +73,40 @@ describe('query-core re-export parity', () => {
     it(`re-exports ${name} === query-core's ${name}`, () => {
       expect(name in pyreon).toBe(true)
       expect(pyreon[name]).toBe(core[name])
+    })
+  }
+
+  // NOT a re-export on purpose: `@pyreon/query`'s `QueryClient` extends query-core's so it
+  // can be request-scoped on a server (#4998). Everything that takes a query-core client
+  // still accepts it.
+  it('QueryClient is a subclass of query-core\'s QueryClient', () => {
+    expect(PyreonQuery.QueryClient).not.toBe(QueryCore.QueryClient)
+    expect(new PyreonQuery.QueryClient()).toBeInstanceOf(QueryCore.QueryClient)
+    expect(Object.getPrototypeOf(PyreonQuery.QueryClient)).toBe(QueryCore.QueryClient)
+  })
+
+  // `dehydrate` wraps query-core's: outside a server request a request-scoped client is
+  // shared by every caller, so it returns only seeded data there. Everywhere else it is
+  // query-core's, same signature and result.
+  it('dehydrate wraps query-core\'s and returns the same state outside a server', () => {
+    expect(PyreonQuery.dehydrate).not.toBe(QueryCore.dehydrate)
+    const client = makeClient()
+    client.setQueryData(['d'], { v: 1 })
+    const ours = PyreonQuery.dehydrate(client)
+    const theirs = QueryCore.dehydrate(client)
+    expect(ours.queries.map((q) => [q.queryHash, q.state.data])).toEqual(theirs.queries.map((q) => [q.queryHash, q.state.data]))
+  })
+
+  // Same for the caches, so a cache subclass's overrides run per server request.
+  const caches = [
+    ['QueryCache', PyreonQuery.QueryCache, QueryCore.QueryCache],
+    ['MutationCache', PyreonQuery.MutationCache, QueryCore.MutationCache],
+  ] as const
+  for (const [name, ours, theirs] of caches) {
+    it(`${name} is a subclass of query-core's ${name}`, () => {
+      expect(ours).not.toBe(theirs)
+      expect(new ours()).toBeInstanceOf(theirs)
+      expect(Object.getPrototypeOf(ours)).toBe(theirs)
     })
   }
 

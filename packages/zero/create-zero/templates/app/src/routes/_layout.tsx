@@ -1,15 +1,13 @@
-import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { QueryClientProvider } from '@pyreon/query'
 import { RouterView } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 import { ThemeToggle } from '@pyreon/zero/theme'
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30000 } },
-})
+import { getQueryClient } from '../lib/query-client'
 
 export function layout() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={getQueryClient()}>
       <header class="app-header">
         <div class="app-header-inner">
           <Link

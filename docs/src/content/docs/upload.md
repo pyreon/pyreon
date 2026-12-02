@@ -231,6 +231,8 @@ const transport = xhrTransport({ client: api, url: '/photos' })
 typeof transport.upload // => 'function'
 ```
 
+A middleware in that chain sees a timeout and a cancellation the way it does with the fetch transport. The client's `timeout` (or an `AbortSignal.timeout()`) reaches it as a `TimeoutError`, and the upload fails with a retryable `timeout` error. Cancelling or removing the file reaches it as an abort (`isAbortError(e)` is true), and the upload is `aborted`, never retried and never a failure to report.
+
 ## Resumable uploads
 
 A big file over a flaky connection should not start over. The three resumable transports send the file in parts with `Blob.slice` (never reading it whole), report real progress for each part, and save a small resume state after every part (`saveResumeState`). A retry, a pause and a page reload (with the state persisted) continue from the parts the server already has. Each transport is its own entry, so only the one you use is bundled; they do not import each other.

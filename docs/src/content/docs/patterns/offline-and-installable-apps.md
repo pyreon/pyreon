@@ -119,10 +119,24 @@ function OfflineBanner() {
 import { QueryClient } from '@pyreon/query'
 import { createSyncStoragePersister, PersistQueryClientProvider } from '@pyreon/query/persist'
 
-const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, gcTime: 24 * 3_600_000 } } })
-const persister = createSyncStoragePersister({ storage: localStorage })
+const options = { defaultOptions: { queries: { staleTime: 60_000, gcTime: 24 * 3_600_000 } } }
+
+// One client per app in the browser; a fresh one per call on the server, where
+// this page's persister has no storage to restore from.
+let browserClient: QueryClient | undefined
+function queryClient(): QueryClient {
+  if (typeof window === 'undefined') return new QueryClient(options)
+  browserClient ??= new QueryClient(options)
+  return browserClient
+}
+// The server has no localStorage: a persister that stores nothing there.
+const persister =
+  typeof window === 'undefined'
+    ? { persistClient: () => undefined, restoreClient: () => undefined, removeClient: () => undefined }
+    : createSyncStoragePersister({ storage: localStorage })
 
 export function Root() {
+  const client = queryClient()
   return (
     <PersistQueryClientProvider client={client} persistOptions={{ persister, maxAge: 24 * 3_600_000 }}>
       <App />

@@ -8,7 +8,7 @@ import type {
   MutationObserverResult,
 } from '@tanstack/query-core'
 import { MutationObserver } from '@tanstack/query-core'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 import { makeResultProto } from './result-proto'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -107,7 +107,7 @@ export function useMutation<
   // Mount-N baseline. One emit per useMutation hook call.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useMutation')
 
-  const client = useQueryClient()
+  const client = _useHookClient()
   const { invalidates, ...coreOptions } = options
 
   // Wire auto-invalidation into onSuccess

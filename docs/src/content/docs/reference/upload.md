@@ -71,7 +71,7 @@ uploader.status()   // => 'idle'
 | [`isRetryableStatus`](#isretryablestatus-function-experimental) | function | Is this HTTP status worth another attempt? 408, 425, 429 and 5xx are; other 4xx (validation, auth, size) never are. |
 | [`parseRetryAfter`](#parseretryafter-function-experimental) | function | `Retry-After` as milliseconds: whole seconds or an HTTP date; a date in the past is 0; anything else is `undefined`. |
 | [`errorFromStatus`](#errorfromstatus-function-experimental) | function | The error for a failed HTTP response: retryable by `isRetryableStatus`, with `retryAfter` and the parsed `body`. |
-| [`toUploadError`](#touploaderror-function-experimental) | function | Any thrown value as an `UploadError`: an `AbortError` is `aborted`; an object with an HTTP `status` is a server error;… |
+| [`toUploadError`](#touploaderror-function-experimental) | function | Any thrown value as an `UploadError`: an `AbortError` is `aborted`; a `TimeoutError` (`@pyreon/http`'s, or… |
 | [`defaultBackoff`](#defaultbackoff-function-experimental) | function | The delay before the next try: 500 ms doubling to a minute, with jitter between half and all of it. |
 | [`collectDropped`](#collectdropped-function-experimental) | function | The files of a drop, with folders read and flattened when the browser supports `webkitGetAsEntry`. |
 | [`collectPasted`](#collectpasted-function-experimental) | function | The files on the clipboard (a pasted image); text is not touched. |
@@ -157,7 +157,7 @@ typeof xhrTransport({ url: '/upload' }).upload   // => 'function'
 () => (request) => Promise<response>
 ```
 
-The XHR transport as an `@pyreon/http` transport: it reports upload progress through `request.meta.onUploadProgress`. `xhrTransport({ client })` uses it; use it directly to send your own requests with progress.
+The XHR transport as an `@pyreon/http` transport: it reports upload progress through `request.meta.onUploadProgress`. `xhrTransport({ client })` uses it; use it directly to send your own requests with progress. An abort rejects the way `@pyreon/http`'s fetch transport classifies it: a timeout (a signal reason named `TimeoutError`: the client's own `TimeoutError`, or `AbortSignal.timeout()`) rejects with that reason, so a middleware above sees a timeout as a timeout; any other reason (the upload queue's cancel included) rejects with a `DOMException` named `AbortError`, so `isAbortError(e)` holds. The reason stays on `signal.reason`.
 
 **Example**
 
@@ -577,7 +577,7 @@ errorFromStatus(422).retryable   // => false
 (error: unknown) => UploadError
 ```
 
-Any thrown value as an `UploadError`: an `AbortError` is `aborted`; an object with an HTTP `status` is a server error; an unknown error is not retried (a bug is not weather).
+Any thrown value as an `UploadError`: an `AbortError` is `aborted`; a `TimeoutError` (`@pyreon/http`'s, or `AbortSignal.timeout()`'s) is a retryable `timeout`; an object with an HTTP `status` is a server error; an unknown error is not retried (a bug is not weather).
 
 **Example**
 

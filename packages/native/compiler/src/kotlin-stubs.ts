@@ -103,6 +103,19 @@ fun <T> derivedStateOf(block: () -> T): State<T> = MutableState(block())
 @Composable
 fun <T> remember(calculation: () -> T): T = calculation()
 
+// The keyed overloads (androidx.compose.runtime): a computed over props is remembered per key set.
+@Composable
+fun <T> remember(key1: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, key3: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(vararg keys: Any?, calculation: () -> T): T = calculation()
+
 // LaunchedEffect — used by PyreonSuspenseWrapper (PR-3.2). Stub
 // just invokes the block synchronously; runtime semantics are
 // irrelevant for stub-compilation.
@@ -2401,8 +2414,15 @@ class PyreonDatabase(backend: PyreonDatabaseBackend) {
 // PyreonSecureStorage — the secret store, mirrored key-first (the runtime's
 // write(key, value); value-first was removed as a crossed-positional hazard).
 interface PyreonSecureBackend
+@Suppress("EnumEntryName")
+enum class PyreonSecureAccessibility {
+  afterFirstUnlock, afterFirstUnlockThisDeviceOnly, whenUnlocked, whenUnlockedThisDeviceOnly, whenPasscodeSetThisDeviceOnly,
+}
 @Suppress("FunctionName")
-fun PyreonSecureStorage(context: Context): PyreonSecureStorage =
+fun PyreonSecureStorage(
+  context: Context,
+  accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
+): PyreonSecureStorage =
   PyreonSecureStorage(object : PyreonSecureBackend {})
 class PyreonSecureStorage(backend: PyreonSecureBackend) {
   fun write(key: String, value: String): Boolean = true

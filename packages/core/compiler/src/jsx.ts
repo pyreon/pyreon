@@ -2892,6 +2892,8 @@ export function transformJSX_JS(
         pushLit(lit)
         continue
       }
+      // `_fuse` runs inside an accessor: an awaited part keeps its own child.
+      if (containsSuspension(u)) return null
       let text: string
       let reactive: boolean
       if (u.type === 'ArrowFunctionExpression' && u.body?.type !== 'BlockStatement') {
@@ -3498,6 +3500,9 @@ export function transformJSX_JS(
     // client and unkeyed ones on the server (#4382). Nested elements are not
     // affected: no component receives them, and the server never reads their keys.
     if (!ssrComponentChildEligible(node)) return false
+    // `_ssrDeferred(() => …)` is a plain arrow: an `await`/`yield` anywhere in
+    // the tree keeps the h() path (see `containsSuspension`).
+    if (elementContainsSuspension(node, false)) return false
     // Self-closing roots are eligible. `ssrSerializeElement` already emits both
     // forms correctly (void → `<img …  />`, non-void → `<div …></div>`), so the
     // only thing that kept `<Icon> = () => <img …/>`, `<Divider> = () => <hr/>`
@@ -5317,8 +5322,61 @@ export function transformJSX_JS(
   // Eliminates redundant subtree traversals for containsCall + accessesProps.
   const _isDynamicCache = new Map<number, boolean>()
 
+  const _suspensionCache = new WeakMap<object, boolean>()
+
+  /**
+   * Does evaluating this expression SUSPEND the function it sits in — an
+   * `await` or `yield` at the expression's own function level? Nested function
+   * bodies are skipped (`async () => await x` suspends only itself); JSX is
+   * walked, since its attribute values and children evaluate where it does.
+   *
+   * Such an expression is a VALUE, evaluated once when the enclosing (async or
+   * generator) function runs: it cannot move into any accessor the compiler
+   * builds (`_rp(() => …)`, `() => …` children and attributes, `_tpl` bind
+   * callbacks, `_fuse`, `_ssrDeferred`), because a non-async arrow cannot hold
+   * an `await` and re-running it would repeat the side effect. `isDynamic` says
+   * "not reactive" for it, and the template / text-fusion / SSR-template paths
+   * bail on it (#5006). Signal reads inside it are read once. Mirrors
+   * `contains_suspension` in native/src/lib.rs.
+   */
+  function containsSuspension(node: N): boolean {
+    const t = node.type
+    if (FUNCTION_NODE_TYPES.has(t)) return false
+    if (t === 'AwaitExpression' || t === 'YieldExpression') return true
+    const cached = _suspensionCache.get(node)
+    if (cached !== undefined) return cached
+    let found = false
+    forEachChildFast(node, (child) => {
+      if (!found && containsSuspension(child)) found = true
+    })
+    _suspensionCache.set(node, found)
+
+    return found
+  }
+
+  /**
+   * `containsSuspension` over a JSX element's attributes and children. A
+   * template ROOT's `key` is skipped: it is emitted verbatim as `_tpl`'s fourth
+   * argument, evaluated at the call site, outside the bind callback.
+   */
+  function elementContainsSuspension(el: N, isRoot: boolean): boolean {
+    for (const attr of jsxAttrs(el)) {
+      if (isRoot && attr.type === 'JSXAttribute' && jsxAttrName(attr) === 'key') continue
+      if (containsSuspension(attr)) return true
+    }
+    for (const child of jsxChildren(el)) {
+      if (containsSuspension(child)) return true
+    }
+
+    return false
+  }
+
   /** Fused isDynamic: checks both containsCall and accessesProps in one traversal. */
   function isDynamic(node: N): boolean {
+    // An `await`/`yield` expression is a value evaluated once, never wrapped
+    // (see `containsSuspension`). Checked before the start-keyed cache, so an
+    // operand sharing the expression's start keeps its own verdict.
+    if (containsSuspension(node)) return false
     const key = node.start as number
     const cached = _isDynamicCache.get(key)
     if (cached !== undefined) return cached
@@ -6194,6 +6252,10 @@ export function transformJSX_JS(
     const tag = jsxTagName(node)
     if (!tag || !isLowerCase(tag)) return -1
     if (hasBailAttr(node, isRoot)) return -1
+    // The bind callback is a plain arrow: an `await`/`yield` anywhere in the
+    // tree keeps it on the h() path, where it evaluates in the component body.
+    // Checked at the root only: the root's walk covers every descendant.
+    if (isRoot && elementContainsSuspension(node, true)) return -1
     if (isSelfClosing(node)) return 1
     // A raw-text element never decodes the entities a bake would carry, and
     // a void element written with children (`<br>x</br>`) parses them as

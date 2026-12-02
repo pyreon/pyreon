@@ -104,10 +104,167 @@ mount(<App />, document.getElementById('app')!)
 2. Calls `client.mount()` on mount -- this activates window focus refetching and online/offline handling.
 3. Calls `client.unmount()` on unmount -- this unsubscribes `focusManager` and `onlineManager`.
 
+### One client per request on the server
+
+The example above is a browser-only app (`mount`): one process serves one user. **An app the server renders (SSR, streaming, ISR, SSG, `zero dev`) serves every visitor from one process,** and a module is evaluated once for all of them. Query work runs on the server: `useQuery` subscribes in setup and TanStack fetches on subscribe, a route loader calls `ensureQueryData`, and `dehydrate(client)` serialises the whole cache.
+
+Before #4998 a client created at module scope was therefore one cache for every visitor:
+
+- **SSR and streaming**: request B rendered what request A's query fetched, whoever sent it. A `['me']` query showed one user's data to the next.
+- **Dehydrated state**: `dehydrate(moduleClient)` serialises every query in the cache, so the state shipped to one visitor carried other visitors' queries whatever their keys were, and the browser hydrated them.
+- **Route loaders**: `moduleClient.ensureQueryData(['me'])` returned the data an earlier request cached.
+- **ISR**: a signed-in request is never cached, but its query still filled the shared client. The next anonymous request for a public page rendered that data, and ISR cached the page and served it to every visitor until it revalidated.
+- **SSG**: `prerender` renders 10 pages at a time, so a page could carry data fetched for an earlier page.
+- **Memory**: the cache grew for the life of the process (server queries default to `gcTime: Infinity`).
+
+#### A `QueryClient` is request-scoped on the server
+
+`QueryClient` from `@pyreon/query` extends TanStack's. Outside a server request (in a browser, a script, a test) every call runs on the instance itself. **While a server request is active, every method runs on that request's own client**, created on first use and cleared when the request ends, whether it rendered, threw or was aborted. A request is its render, its route loaders and everything they await; it is identified by the request itself, not `typeof document`, so a server that registers DOM globals is covered.
+
+The request's client is built from yours without running your constructors again, and it **starts empty**:
+
+- the same `defaultOptions`, and `setQueryDefaults` / `setMutationDefaults` read through to yours (registrations made during the request win);
+- your `QueryClient` subclass: its overrides (`defaultQueryOptions`, `fetchQuery`, …) run on **your instance** (so `#private` fields and fields you set at any time work), and inside them `super.fetchQuery(...)` / `this.getQueryCache()` reach the request's client; the subclass constructor never runs again;
+- your `QueryCache` / `MutationCache`: the same `config` callbacks, and every event forwarded to your cache (`cache.subscribe(...)` for monitoring keeps working, and a `notify` override sees each event; the entries stay in the request). Extend `QueryCache` / `MutationCache` from `@pyreon/query` to have your other overrides run per request too, the same way as a client subclass;
+- **nothing else**: data written to your client outside a request (an API route, a server action, middleware, startup code) is never rendered by a request, and on a server `dehydrate` outside a request returns an empty state (see [a custom server](#a-custom-server)). For public data every request may read, see [public data for every request](#public-data-for-every-request). Writes inside the request stay in the request and never reach your client.
+
+The client's default caches are Pyreon's `QueryCache` / `MutationCache`, request-scoped the same way. `client.getQueryCache()` returns that same object inside and outside a request (as in TanStack), so `const cache = client.getQueryCache()` kept at module scope, or obtained during a request and kept, reads and writes the current request's cache inside a request. A cache from `@tanstack/query-core` that you pass in is left untouched: each request gets its own cache built from it (the same `config`, events forwarded to its listeners), but the object itself is not request-scoped, so a reference to it kept at module scope and used directly reads one cache shared by every request, and inside a request `getQueryCache()` returns that request's own copy (dev mode warns once on a server when you pass one). Import `QueryCache` / `MutationCache` from `@pyreon/query` instead.
+
+Clients can share a cache. Two request-scoped clients on one Pyreon cache share each request's cache, and two `shareAcrossRequests` clients share the one cache. A Pyreon cache is either request-scoped or shared, so giving the same Pyreon cache to a request-scoped client and a `shareAcrossRequests` client throws a `[Pyreon]` error: give the shared client its own caches.
+
+Every path goes through those methods, so all of them see the same per-request cache: hooks, `useQueryClient()`, `useContext(QueryClientContext)`, `HydrationBoundary`, `QueryDevtools`, a route loader calling the client directly, and `dehydrate(client)` / `hydrate(client, state)` (also when imported from `@tanstack/query-core`). Callbacks you pass in during a request (a `removeQueries` / `findAll` predicate, a `setQueriesData` updater, `shouldDehydrateQuery`) see only that request's queries. The instance's own cache is never written during a request. Declare the client once:
+
+```ts
+// src/lib/query-client.ts
+import { defineQueryClient, QueryClient } from '@pyreon/query'
+
+export const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
+)
+```
+
+```tsx
+// src/routes/_layout.tsx
+import { QueryClientProvider } from '@pyreon/query'
+import { RouterView } from '@pyreon/router'
+import { getQueryClient } from '../lib/query-client'
+
+export function layout() {
+  return (
+    <QueryClientProvider client={getQueryClient()}>
+      <RouterView />
+    </QueryClientProvider>
+  )
+}
+```
+
+`defineQueryClient` is a convenience: it creates the client on the first call and returns the same one afterwards, so it is the lazy form of a module-level `export const queryClient = new QueryClient()`, and both are request-scoped the same way. Do not create the client in the layout body: in the browser a layout re-runs when its loader key changes (`/user/1 → /user/2`), when its `errorComponent` replaces it, and on every render under a compat runtime, and the cache would be dropped each time.
+
+#### Route loaders
+
+A loader runs inside the request, so it warms the cache that request's render reads, and the page renders without a loading state:
+
+```ts
+import { getQueryClient } from '../lib/query-client'
+
+export const loader = async () => {
+  await getQueryClient().ensureQueryData({ queryKey: ['posts'], queryFn: fetchPosts })
+  return null
+}
+```
+
+#### Public data for every request
+
+A request never starts from data written outside it, so a prefetch at server startup does not reach a page. For data that is the **same for every visitor** (site configuration, navigation, feature flags), there are two supported ways:
+
+**1. A memoised `queryFn`.** Keep the public value in a module-level cache and let each request's query resolve from it: the request still has its own query and cache entry, but no network call is made.
+
+```ts
+// src/lib/site-config.ts: the value is the same for every visitor
+let siteConfig: Promise<SiteConfig> | undefined
+
+export const siteConfigQuery = {
+  queryKey: ['site-config'],
+  queryFn: () => (siteConfig ??= loadSiteConfig()), // one fetch per process
+  staleTime: Infinity,
+}
+
+// any request: a loader or useQuery(() => siteConfigQuery) reads it from memory
+export const loader = () => getQueryClient().ensureQueryData(siteConfigQuery)
+```
+
+Every request reads the same object, so treat it as read-only (or return a copy from the `queryFn`). Reset the memo to refresh it (`siteConfig = undefined`, from a timer or a webhook), and handle a rejected fetch (clear the memo in a `.catch`) so a failure is retried.
+
+**2. A second client for public data only**, created with [`shareAcrossRequests: true`](#shareacrossrequests-sharing-a-whole-client-on-purpose). Every request, and code outside a request, reads and writes its one cache, so a startup prefetch reaches every page. Keep every per-visitor query on your request-scoped client.
+
+```ts
+export const getPublicClient = defineQueryClient(() => new QueryClient({ shareAcrossRequests: true }))
+
+// server startup
+await getPublicClient().prefetchQuery({ queryKey: ['site-config'], queryFn: loadSiteConfig })
+```
+
+**Never put per-visitor data in either.** Both are shown to every visitor.
+
+#### A custom server
+
+With your own handler, run the render **and** `dehydrate` (and any per-visitor prefetch) inside one `runWithRequestContext` from `@pyreon/runtime-server`, so they all use that request's own client:
+
+```ts
+import { defineQueryClient, dehydrate, QueryClient, QueryClientProvider } from '@pyreon/query'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+
+const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } }),
+)
+const client = getQueryClient() // one module-level client: request-scoped on the server
+
+async function handle(req: Request) {
+  const { html, state } = await runWithRequestContext(async () => {
+    await client.prefetchQuery(siteConfigQuery) // public: resolved from the memo, no fetch
+    await client.prefetchQuery({ queryKey: ['me'], queryFn: () => fetchMe(req) }) // this visitor's data
+    const html = await renderToString(<QueryClientProvider client={client}><App /></QueryClientProvider>)
+    return { html, state: dehydrate(client) } // the request's queries: the state matches the HTML
+  })
+  return page(html, state)
+}
+```
+
+`renderToString` inside `runWithRequestContext` joins that request instead of opening its own, so the render, the prefetch and `dehydrate` see one cache.
+
+Two shapes that do not work, and what they do instead:
+
+- **`dehydrate(client)` after `renderToString` returned**, outside the request: there the client is shared by every caller (an API route on the same server may have fetched `['me']` for another visitor into it), so on a server Pyreon's `dehydrate` returns **an empty state** for a request-scoped client, and dev mode warns. TanStack's own `dehydrate`, which `@pyreon/query` re-exported before 0.56, serialises the whole cache. `dehydrate` imported from `@tanstack/query-core` is not request-aware: import it from `@pyreon/query`.
+- **TanStack's bare recipe** (`prefetchQuery` outside any request, then `renderToString`) renders the loading state: the prefetch happened outside the request, and a request never renders what was written there. Dev mode warns when a request misses data the client holds that way, and names the fixes: the recipe above, a memoised `queryFn`, or a `shareAcrossRequests` client for public data.
+
+#### Where there is no request, and what is not covered
+
+Outside a request the client is the instance itself: one cache for every caller there. A request never renders it, and Pyreon's `dehydrate` there returns an empty state, but those callers share it among themselves, and whatever one of them reads and sends (a JSON response, a page string built after the request ended) carries what another wrote:
+
+- **API routes, server actions and middleware** run before the render, outside a request (until #5012). A query one of them writes for one visitor is returned to the next caller that reads the same key there. Create a client per call there (`new QueryClient()`), or wrap the code in `runWithRequestContext` from `@pyreon/runtime-server`. Dev mode warns the first time each method is used this way on a client (configuration such as `setQueryDefaults`, and removals, never warn).
+- **Jobs, schedulers and other code outside a request** share the instance the same way.
+- **A lost async context.** Isolation follows the request through `AsyncLocalStorage`. A callback that loses it (a native emitter that does not propagate the store) sees no request, and a call there reads and writes the instance. A callback registered by one request and called synchronously by **another** request's code (a listener on a module-level `EventEmitter`) runs in that other request's context and writes into **that** visitor's client.
+- **Observers and queries are request objects.** A `QueryObserver` (or `InfiniteQueryObserver`, `QueriesObserver`, a `Query`) created at module scope belongs to the code outside any request that created it: read inside a request, it returns that code's data, and one rebound inside a request (`observer.setOptions(...)`) then carries that request's data into the next. Create them inside the request; the hooks always do, on the request's own client. Dev mode warns when a query created outside a request is used inside one (subscribing, refetching); a plain `observer.getCurrentResult()` runs no Pyreon code and cannot be detected. A `getQueryCache()` reference to a Pyreon cache is safe, at module scope or kept from a request: the cache itself is request-scoped.
+- **Objects obtained inside a request and kept past it.** `getQueryCache()` / `getMutationCache()` return your client's own Pyreon caches (the same object inside and outside a request, as in TanStack), which route every call to the current request, and the `client` TanStack passes to a `queryFn` / `mutationFn` is your own instance; those are safe to keep. Other objects a request hands out are that request's own: a `Query` (`cache.find(...)`), a `Mutation`, a `QueryObserver` you build there, the per-request cache built from a plain `@tanstack/query-core` cache (what `getQueryCache()` returns for one inside a request), and what `useQueryClient()` returns when your client is TanStack's own. Kept past the request (in a module variable, a `??=` cache, or the top level of a route module that is first loaded during a request, which runs in that request's async context), later requests read and write what that request wrote. Keep only your client and its Pyreon caches.
+- **Two copies of `@pyreon/reactivity` in one server process** turn request isolation off without an error: the request scope `@pyreon/runtime-server` sets is then invisible to `@pyreon/query`, so every call runs on the shared instance. The packages pin one version of it, which makes this unlikely; check `npm ls @pyreon/reactivity` (or your bundler's duplicate report) if requests appear to share data.
+- **Defaults are shared configuration.** `defaultOptions`, `setQueryDefaults` and `setMutationDefaults` called outside a request apply in every request. Keep data out of them: an `initialData` / `placeholderData` there is shown to every visitor (dev mode warns once per client when a request uses one), and a default `queryFn` that closes over a token runs with that token in every request. Called inside a request, they apply to that request only.
+- **`dehydrate` imported from `@tanstack/query-core`** (or `client.getQueryCache().getAll()`) outside a request reads the shared instance. Import `dehydrate` from `@pyreon/query`.
+- **A `QueryClient` imported from `@tanstack/query-core`** is not request-scoped. `useQueryClient()` gives hooks a per-request copy of it (dev mode warns), but loaders and `dehydrate(client)` read and write its one shared cache. Import `QueryClient` from `@pyreon/query`.
+- **A cache from `@tanstack/query-core` passed to the client** (or a subclass of it): each request gets its own cache built from it, but a reference to the object kept at module scope and used directly reads and writes one cache shared by every request, and a subclass's overrides other than `notify` do not run per request. Dev mode warns once on a server. Import (or extend) `QueryCache` / `MutationCache` from `@pyreon/query`.
+- **Subclass state you share yourself**: an override runs on your one instance, so a mutable object in a field (a `Map` you write to) is shared by every request, as it would be anywhere.
+
+#### `shareAcrossRequests`: sharing a whole client on purpose
+
+```ts
+export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareAcrossRequests: true }))
+```
+
+Every request, and every caller outside a request, then reads and writes that client's one cache. Use it only when every query in that client returns the same data for every visitor and its `queryFn` never authenticates as the visitor: whatever anyone puts in it, every later request renders and dehydrates. Give it its own caches (omit `queryCache` / `mutationCache`): a Pyreon cache cannot also be used by a request-scoped client. It has no effect in a browser.
+
 ### QueryClient Configuration
 
 ```ts
-const queryClient = new QueryClient({
+export const getQueryClient = defineQueryClient(() => new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 5 * 60 * 1000, // 5 minutes
@@ -124,7 +281,7 @@ const queryClient = new QueryClient({
       retry: 0, // don't retry mutations by default
     },
   },
-})
+}))
 ```
 
 ### useQueryClient
@@ -1292,67 +1449,53 @@ const DataComponent = defineComponent(() => {
 
 ## SSR with Dehydration
 
-Prefetch queries on the server, serialize them, and hydrate on the client:
+Prefetch on the server, serialize the cache during the render, and hydrate it in the browser. During a server request the app's client resolves to **that request's cache** (see [One client per request on the server](#one-client-per-request-on-the-server)), so the loader, the render and `dehydrate` below all see only this visitor's queries. Dehydrate inside the request: after it ends its cache is cleared.
 
-```ts
-// --- server.ts ---
-import { QueryClient, dehydrate } from '@pyreon/query'
+```tsx
+// src/routes/users.tsx (server and browser)
+import { dehydrate, useQuery, useQueryClient } from '@pyreon/query'
 import { stringifyLoaderDataForScript } from '@pyreon/router'
+import { getQueryClient } from '../lib/query-client'
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 60 * 1000, // Data is fresh for 1 minute
-    },
-  },
-})
+const usersQuery = { queryKey: ['users'], queryFn: fetchUsers }
 
-// Prefetch all the data your page needs
-await Promise.all([
-  queryClient.prefetchQuery({
-    queryKey: ['user', 1],
-    queryFn: fetchUser,
-  }),
-  queryClient.prefetchQuery({
-    queryKey: ['posts'],
-    queryFn: fetchPosts,
-  }),
-])
-
-const dehydratedState = dehydrate(queryClient)
-
-// Embed in HTML. Never interpolate a bare JSON.stringify into a <script>: cached
-// data is user data, so a string containing </script> or <!--<script> breaks out
-// of the element (XSS), and a "__proto__" key becomes the prototype when the
-// literal is evaluated. stringifyLoaderDataForScript (from @pyreon/router)
-// neutralises both.
-const html = `
-  <script>
-    window.__PYREON_QUERY_STATE__ = ${stringifyLoaderDataForScript(dehydratedState)}
-  </script>
-`
-```
-
-```ts
-// --- client.ts ---
-import { QueryClient, hydrate } from '@pyreon/query'
-
-const queryClient = new QueryClient()
-
-// Hydrate the cache with server-prefetched data
-const dehydratedState = (window as any).__PYREON_QUERY_STATE__
-if (dehydratedState) {
-  hydrate(queryClient, dehydratedState)
+// Runs inside the request: warms THIS request's client before the render.
+export const loader = async () => {
+  await getQueryClient().ensureQueryData(usersQuery)
+  return null
 }
 
-// Now mount the app -- queries will use cached data immediately
-mount(
-  <QueryClientProvider client={queryClient}>
-    <App />
-  </QueryClientProvider>,
-  document.getElementById('app')!
-)
+// Emits this request's cache for the browser. Never interpolate a bare
+// JSON.stringify into a <script>: cached data is user data, so a string
+// containing </script> or <!--<script> breaks out of the element (XSS), and a
+// "__proto__" key becomes the prototype when the literal is evaluated.
+// stringifyLoaderDataForScript (from @pyreon/router) neutralises both.
+function QueryState() {
+  const state = dehydrate(useQueryClient())
+  return <script innerHTML={`window.__PYREON_QUERY_STATE__ = ${stringifyLoaderDataForScript(state)}`} />
+}
+
+export default function Users() {
+  const users = useQuery(() => usersQuery)
+  return (
+    <>
+      <ul>{() => users.data()?.map((u) => <li>{u.name}</li>)}</ul>
+      <QueryState />
+    </>
+  )
+}
 ```
+
+```ts
+// entry-client.ts (browser only: hydrate the app's one client before it mounts)
+import { hydrate } from '@pyreon/query'
+import { getQueryClient } from './lib/query-client'
+
+const dehydratedState = (window as { __PYREON_QUERY_STATE__?: unknown }).__PYREON_QUERY_STATE__
+if (dehydratedState) hydrate(getQueryClient(), dehydratedState as never)
+```
+
+`<HydrationBoundary state={…}>` does the same from inside the tree: it hydrates the nearest provider's client, which on the server is the request's client.
 
 ### Custom Dehydration Predicates
 

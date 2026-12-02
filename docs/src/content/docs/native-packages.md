@@ -65,25 +65,14 @@ The equivalent Android step:
 npx @pyreon/native-cli wire --app="${PROJECT_DIR}" --android-out="${PROJECT_DIR}/android/app/pyreon-native.srcdirs"
 ```
 
-`--android-out` writes a plain newline-separated list of absolute, already-resolved Kotlin source directories — the base runtime, the router, and every co-located feature `native/kotlin/` directory, in dependency order, deduplicated. `android/app/build.gradle.kts` reads it at Gradle **configure** time and falls back to the fixed `node_modules` paths only when the file doesn't exist yet (a flat install, or before `wire` has run once):
+`--android-out` writes a plain newline-separated list of absolute, already-resolved Kotlin source directories — the base runtime, the router, and every co-located feature `native/kotlin/` directory, in dependency order, deduplicated. Gradle fixes a source set while it **configures** the build, so the scaffold's `android/app/build.gradle.kts` runs `wire` itself at configuration time (`providers.exec`, with `--json` so the configuration cache sees a changed wiring) and then reads the list. There is no fallback list: a fallback is what let the first build of a fresh clone compile only the base runtimes ([#4963](https://github.com/pyreon/pyreon/issues/4963)).
 
 ```kotlin
 sourceSets {
     getByName("main") {
         kotlin {
-            val resolved = file("pyreon-native.srcdirs")
-                .takeIf { it.exists() }
-                ?.readLines()
-                ?.filter { it.isNotEmpty() && !it.startsWith("#") }
-                ?: emptyList()
-            // `directories`: AGP 9 deprecates `srcDir(...)`.
-            if (resolved.isNotEmpty()) {
-                directories.addAll(resolved)
-            } else {
-                // Fallback — flat layout, or `wire` hasn't run yet.
-                directories.add("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")
-                directories.add("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")
-            }
+            // pyreonKotlinSrcDirs: the lines of pyreon-native.srcdirs, read after wire ran above android {}.
+            directories.addAll(pyreonKotlinSrcDirs)
         }
     }
 }

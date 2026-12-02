@@ -83,7 +83,7 @@ export type { UseBackgroundTasksResult } from './useBackgroundTasks'
 // resolvability gap as useGeolocation/useWebSocket: without the web export
 // the shared import only built on native.
 export { useSecureStorage } from './useSecureStorage'
-export type { SecureStorage } from './useSecureStorage'
+export type { SecureStorage, SecureStorageAccessibility, SecureStorageOptions } from './useSecureStorage'
 export type { UseGeolocationOptions, UseGeolocationResult } from './useGeolocation'
 // Web half of the shared document store. Same gap as useGeolocation: the
 // native half is device-proven, the web half did not exist — and the

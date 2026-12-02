@@ -749,6 +749,9 @@ struct Ctx<'a> {
     warned_cycles: FxHashSet<String>,
 
     is_dynamic_cache: FxHashMap<u32, bool>,
+    /// `contains_suspension` verdicts, keyed by the full span (an operand can
+    /// share its parent's start).
+    suspension_cache: FxHashMap<(u32, u32), bool>,
     callback_depth: u32,
 
     /// Whether the current JSX element's parent is another JSX element/fragment.
@@ -1005,6 +1008,7 @@ impl<'a> Ctx<'a> {
             resolving: FxHashSet::default(),
             warned_cycles: FxHashSet::default(),
             is_dynamic_cache: FxHashMap::default(),
+            suspension_cache: FxHashMap::default(),
             callback_depth: 0,
             parent_is_jsx: false,
             parent_is_component_jsx_element: false,
@@ -2152,9 +2156,82 @@ fn shadowing_jsx_fn_names(bindings: Vec<FunctionBinding>, ctx: &Ctx) -> Vec<Stri
     shadows
 }
 
+/// Finds an `await` / `yield` at the visited node's own function level: nested
+/// function bodies are skipped, JSX is walked. See `contains_suspension`.
+struct SuspensionFinder {
+    found: bool,
+}
+
+impl<'a> Visit<'a> for SuspensionFinder {
+    fn visit_await_expression(&mut self, _: &AwaitExpression<'a>) {
+        self.found = true;
+    }
+    fn visit_yield_expression(&mut self, _: &YieldExpression<'a>) {
+        self.found = true;
+    }
+    fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+}
+
+/// Does evaluating this expression SUSPEND the function it sits in (an `await`
+/// or `yield` outside any nested function)? Such an expression is a VALUE,
+/// evaluated once: it never moves into an accessor the compiler builds (`_rp`,
+/// `() => …` children and attributes, `_tpl` bind callbacks, `_fuse`,
+/// `_ssrDeferred`), which are plain arrows that cannot hold an `await` (#5006).
+/// Mirrors `containsSuspension` in jsx.ts.
+fn contains_suspension(expr: &Expression, ctx: &mut Ctx) -> bool {
+    match expr {
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return false,
+        Expression::AwaitExpression(_) | Expression::YieldExpression(_) => return true,
+        _ => {}
+    }
+    let span = expr.span();
+    let key = (span.start, span.end);
+    if let Some(&cached) = ctx.suspension_cache.get(&key) {
+        return cached;
+    }
+    let mut finder = SuspensionFinder { found: false };
+    finder.visit_expression(expr);
+    ctx.suspension_cache.insert(key, finder.found);
+    finder.found
+}
+
+/// `contains_suspension` over a JSX element's attributes and children. A
+/// template ROOT's `key` is skipped: it is emitted verbatim as `_tpl`'s fourth
+/// argument, evaluated at the call site. Mirrors `elementContainsSuspension`.
+fn element_contains_suspension(el: &JSXElement, is_root: bool) -> bool {
+    let mut finder = SuspensionFinder { found: false };
+    for attr in &el.opening_element.attributes {
+        if is_root {
+            if let JSXAttributeItem::Attribute(a) = attr {
+                if jsx_attr_name(&a.name) == "key" {
+                    continue;
+                }
+            }
+        }
+        finder.visit_jsx_attribute_item(attr);
+        if finder.found {
+            return true;
+        }
+    }
+    for child in &el.children {
+        finder.visit_jsx_child(child);
+        if finder.found {
+            return true;
+        }
+    }
+    false
+}
+
 /// Fused isDynamic: contains non-pure call OR accesses props/prop-derived vars.
 /// Cached by span.start.
 fn is_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
+    // An `await`/`yield` expression is a value evaluated once, never wrapped.
+    // Checked before the start-keyed cache, so an operand sharing the
+    // expression's start keeps its own verdict. Mirrors JS `isDynamic`.
+    if contains_suspension(expr, ctx) {
+        return false;
+    }
     let key = expr.span().start;
     if let Some(&cached) = ctx.is_dynamic_cache.get(&key) {
         return cached;
@@ -8064,6 +8141,11 @@ fn fuse_text_children_impl(
                     push_lit(&mut parts, &lit);
                     continue;
                 }
+                // `_fuse` runs inside an accessor: an awaited part keeps its
+                // own child. Mirrors JS `fuseTextChildren`.
+                if contains_suspension(u, ctx) {
+                    return None;
+                }
                 let (text, reactive) = match u {
                     Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
                         Some(body) => (slice_expr(body, ctx), true),
@@ -8919,6 +9001,11 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     if !ssr_component_child_eligible(el) {
         return false;
     }
+    // `_ssrDeferred(() => …)` is a plain arrow: an `await`/`yield` anywhere in
+    // the tree keeps the h() path. Mirrors JS `trySsrTemplateEmit`.
+    if element_contains_suspension(el, false) {
+        return false;
+    }
     // Self-closing roots are eligible — `ssr_serialize_element` already emits
     // both forms (void → `<img … />`, non-void → `<div …></div>`). Mirrors the
     // JS backend; byte-identity is locked by `ssr-template-differential`.
@@ -9468,6 +9555,11 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
         return -1;
     }
     if has_bail_attr(el, is_root) {
+        return -1;
+    }
+    // The bind callback is a plain arrow: an `await`/`yield` anywhere in the
+    // tree keeps the h() path. Root only: its walk covers every descendant.
+    if is_root && element_contains_suspension(el, true) {
         return -1;
     }
     if is_self_closing(el) {
