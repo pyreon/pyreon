@@ -133,20 +133,10 @@ function SkipToContent() {
   )
 }
 
-// One client for the app. On the server it is request-scoped: every request
-// (and every prerendered page) gets its own cache, so one visitor's data never
-// reaches another.
+// One client for the app, request-scoped on the server (every request and
+// prerendered page gets its own cache). HN updates slowly: 30s stale is plenty.
 const getQueryClient = defineQueryClient(
-  () =>
-    new QueryClient({
-      defaultOptions: {
-        queries: {
-          // HN content updates slowly; 30s stale is plenty.
-          staleTime: 30_000,
-          refetchOnWindowFocus: false,
-        },
-      },
-    }),
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } } }),
 )
 
 export function layout() {
