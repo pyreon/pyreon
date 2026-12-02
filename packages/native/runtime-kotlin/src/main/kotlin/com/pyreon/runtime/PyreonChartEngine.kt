@@ -3624,7 +3624,7 @@ fun layoutChart(raw: ChartSpec, measure: (String, Double) -> Double): PlotLayout
     val n = seriesMaxLength(spec.series)
     val isLog = raw.yScale == "log"
     val lb = if (isLog) logBounds(raw) else Domain(min = 1.0, max = 10.0)
-    val cfg = LayoutConfig(width = spec.width, height = spec.height, xDomain = if (((spec.xValues ?: listOf())).length > 0L) numericXDomain(spec, barBand(spec)) else Domain(min = 0.0, max = if (n > 1L) (pyreonSub(n, 1L)).toDouble() else 1.0), yDomain = resolveYDomain(spec), categories = spec.categories, fontSize = spec.theme.fontSize, xTickCount = (spec.xTicks ?: 0.0), yTickCount = valueTicks(spec), showXAxis = spec.showXAxis, showYAxis = spec.showYAxis, rightReserve = endLabelReserve(spec, measure), yFormat = (spec.yFormat ?: (if (raw.stackNormalize == true) percent(0L) else null)), xFormat = spec.xFormat, xTime = spec.xTime == true, y2Domain = if (hasRightAxis(spec)) resolveY2Domain(spec) else null, y2Format = spec.y2Format, horizontal = spec.horizontal == true, xTitle = spec.xTitle, yTitle = spec.yTitle, y2Title = spec.y2Title, yLog = isLog, yLogMin = lb.min, yLogMax = lb.max, yViewTicks = spec.yView?.ticks, yViewReal = spec.yReal, xViewTicks = spec.xView?.ticks, xViewReal = spec.xReal, xNumeric = ((spec.xValues ?: listOf())).length > 0L, yTime = spec.yTime == true, xLabels = spec.xLabels)
+    val cfg = LayoutConfig(width = spec.width, height = spec.height, xDomain = if (((spec.xValues ?: listOf())).length > 0L) numericXDomain(spec, barBand(spec)) else Domain(min = 0.0, max = if (n > 1L) (pyreonSub(n, 1L)).toDouble() else 1.0), xNumeric = ((spec.xValues ?: listOf())).length > 0L, yDomain = resolveYDomain(spec), categories = spec.categories, fontSize = spec.theme.fontSize, xTickCount = (spec.xTicks ?: 0.0), yTickCount = valueTicks(spec), showXAxis = spec.showXAxis, showYAxis = spec.showYAxis, yFormat = (spec.yFormat ?: (if (raw.stackNormalize == true) percent(0L) else null)), xFormat = spec.xFormat, y2Domain = if (hasRightAxis(spec)) resolveY2Domain(spec) else null, y2Format = spec.y2Format, xTime = spec.xTime == true, horizontal = spec.horizontal == true, xTitle = spec.xTitle, yTitle = spec.yTitle, y2Title = spec.y2Title, yLog = isLog, yLogMin = lb.min, yLogMax = lb.max, yViewTicks = spec.yView?.ticks, yViewReal = spec.yReal, xViewTicks = spec.xView?.ticks, xViewReal = spec.xReal, yTime = spec.yTime == true, xLabels = spec.xLabels, rightReserve = endLabelReserve(spec, measure))
     return computeLayout(cfg, measure)
   }
 
@@ -6578,7 +6578,7 @@ fun renderChord(layout: ChordLayout, options: ChordOptions? = null, measure: ((S
       return out
     }
     for (r in layout.ribbons) {
-      out.add(PyreonDrawCmd(kind = "polygon", fill = withAlpha(r.color, opacity), points = ribbonPolygon(layout, r, progress)))
+      out.add(PyreonDrawCmd(kind = "polygon", points = ribbonPolygon(layout, r, progress), fill = withAlpha(r.color, opacity)))
     }
     val c = layout.circle.center
     val inner = Math.max(0.0, layout.circle.radius - layout.thickness)
@@ -7353,7 +7353,7 @@ fun renderSankey(layout: SankeyLayout, options: SankeyOptions? = null): List<Pyr
       if (l.width <= 0.0) {
         continue
       }
-      out.add(PyreonDrawCmd(kind = "polygon", fill = sankeyRgba(layout.nodes[(l.source).toInt()].color, opacity), points = ribbonPoints(layout, l, progress)))
+      out.add(PyreonDrawCmd(kind = "polygon", points = ribbonPoints(layout, l, progress), fill = sankeyRgba(layout.nodes[(l.source).toInt()].color, opacity)))
     }
     for (nd in layout.nodes) {
       if (nd.rect.h <= 0.0) {
@@ -9065,7 +9065,7 @@ fun renderGeoTrails(layout: GeoLayout, paths: List<GeoOverlayPath>, trail: GeoTr
       val head = phase * total
       val tail = if (head - share * total > 0.0) head - share * total else 0.0
       if (share > 0.0 && head > tail) {
-        out.add(PyreonDrawCmd(kind = "polyline", stroke = withAlpha(color, 0.85), width = ((path.width ?: 1.5)) + 1.0, points = subPath(pts, tail, head)))
+        out.add(PyreonDrawCmd(kind = "polyline", points = subPath(pts, tail, head), stroke = withAlpha(color, 0.85), width = ((path.width ?: 1.5)) + 1.0))
       }
       out.add(PyreonDrawCmd(kind = "circle", fill = color, center = pointAlong(pts, head), radius = trail.symbolSize / 2.0))
     }

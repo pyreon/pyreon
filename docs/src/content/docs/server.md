@@ -562,7 +562,8 @@ const result = await renderPage(App, router, '/dashboard', { request, locals })
 if (result.kind === 'redirect') return Response.redirect(result.to, result.status)
 if (result.kind === 'unmatched') { /* only when bailOnUnmatched: true */ }
 if (result.kind === 'html') {
-  // result.appHtml, result.head, result.loaderScript, result.status (200 | 404), result.routeModules
+  // result.appHtml, result.head, result.loaderScript, result.status (200 | 404), result.routeModules,
+  // result.htmlAttrs / result.bodyAttrs (useHead's, for the template's <html> / <body>)
 }
 ```
 
@@ -774,8 +775,12 @@ interface TemplateData {
   head: string
   app: string
   scripts: string
+  htmlAttrs?: Record<string, string> // renderWithHead().htmlAttrs / renderPage().htmlAttrs
+  bodyAttrs?: Record<string, string>
 }
 ```
+
+`htmlAttrs` / `bodyAttrs` are written into the template's own `<html>` / `<body>` start tags before anything is inserted (`applyDocumentAttrs` from `@pyreon/head/ssr`): the page's value wins per attribute, and `class` is merged with the template's. `processCompiledTemplate` follows the same rule; `compileTemplate` locates the two tags once (`prepareDocumentAttrs`), so a request only renders the two start tags, whatever the template's size. With neither set, the output is unchanged. `createHandler` passes them for every string-mode page, so ISR caches them with the page. Streaming mode flushes the shell before rendering and carries no `useHead()` output.
 
 ### `buildScripts`
 

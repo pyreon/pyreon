@@ -28,6 +28,7 @@ const DEFAULT_MESSAGES: PaletteMessages = {
   recent: 'Recent',
   back: 'Back',
   close: 'Close',
+  retry: 'Retry',
 }
 
 let counter = 0
@@ -39,7 +40,7 @@ let counter = 0
  */
 function messagesOf(options: PaletteOptions): PaletteMessages {
   const given = (): Partial<PaletteMessagesInput> | undefined => options.messages
-  const text = (key: 'label' | 'placeholder' | 'noResults' | 'loading' | 'recent' | 'back' | 'close'): string =>
+  const text = (key: 'label' | 'placeholder' | 'noResults' | 'loading' | 'recent' | 'back' | 'close' | 'retry'): string =>
     resolveText(given()?.[key]) ?? DEFAULT_MESSAGES[key]
 
   return {
@@ -63,6 +64,9 @@ function messagesOf(options: PaletteOptions): PaletteMessages {
     },
     get close() {
       return text('close')
+    },
+    get retry() {
+      return text('retry')
     },
     results: (count) => (given()?.results ?? DEFAULT_MESSAGES.results)(count),
     failed: (error) => (given()?.failed ?? DEFAULT_MESSAGES.failed)(error),

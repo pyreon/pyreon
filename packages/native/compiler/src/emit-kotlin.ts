@@ -118,7 +118,8 @@ import {
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
-  explainUntypeableField,
+  untypeableFieldReason,
+  reorderChangesEffects,
   synthLiteralStructName,
   synthTypedStructName,
   namedInlineParamType,
@@ -134,6 +135,8 @@ import {
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
+  untypeableLiteralConsequence,
+  untypeableTupleLabel,
 } from './expr-utils'
 import {
   nilCoalesceTernary,
@@ -465,7 +468,10 @@ function kotlinStructCtorArgs(
     _synthExprStructs.find((st) => st.name === structName) ??
     _synthStateClassesKotlin.get(structName)
   const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
-  return orderFieldsByStructK(fields, structName)
+  // Kotlin evaluates named arguments in the order WRITTEN, so a reorder that would move two effectful values
+  // (`{ a: f(), b: g() }` into a class declared `b, a`) keeps the literal's source order — JavaScript's order.
+  const declared = orderFieldsByStructK(fields, structName)
+  return (reorderChangesEffects(fields, declared) ? fields : declared)
     .map((f) => {
       const ft = fieldT.get(f.name)
       const raw = emitKotlinAgainst(ft, f.value, indent)
@@ -1009,7 +1015,13 @@ function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: 
   // Through the parameter's type (mirror of the Swift twin): a string literal into an enum parameter is a case.
   const text = emitKotlinAgainst(expected, arg, indent)
   if (expected === undefined) return text
-  const actual = inferType(arg, _kotlinExprInferCtx)
+  // Typed as EMITTED: against a `List<Double>`, an array literal already spells its integer literals as Doubles
+  // (`listOf(2.0)`), so it needs no `.map { it.toDouble() }`.
+  const emitted =
+    arg.kind === 'array' && expected.kind === 'array'
+      ? { ...arg, elements: arg.elements.map((el) => asFloatLiteral(el, expected.element)) }
+      : arg
+  const actual = inferType(emitted, _kotlinExprInferCtx)
   if (
     expected.kind === 'number' &&
     expected.float === true &&
@@ -5874,7 +5886,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (spreadConcat !== null) return spreadConcat
       const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
 
-      return `listOf(${e.elements.map((el) => emitKotlinAgainst(elT, el, indent)).join(', ')})`
+      // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
+      // enum-typed element goes through the String → enum funnel.
+      return `listOf(${e.elements.map((el) => emitKotlinAgainst(elT, asFloatLiteral(el, elT), indent)).join(', ')})`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
@@ -6022,11 +6036,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           (name) => _enumNames.has(name),
         )
         if (synthName !== null) {
-          const args = e.fields
-            .map((f) => `${kotlinMember(f.name)} = ${emitKotlinExpr(f.value, indent)}`)
-            .join(', ')
-
-          return `${kotlinIdent(synthName)}(${args})`
+          // Through the struct's own field types, as the Swift twin does: a nested literal then constructs the
+          // struct the FIELD names (`[__Obj4(name = "a")]`), not a declared look-alike it matches by name
+          // (`listOf(Tag(name = "a"))` for a `List<__Obj4>` field, which kotlinc rejects).
+          return `${kotlinIdent(synthName)}(${kotlinStructCtorArgs(e.fields, synthName, indent)})`
         }
         // Last resort before the (INVALID-Kotlin) tuple: match an
         // already-synthesized struct by field-NAME-set. `synthLiteralStructName`
@@ -6061,9 +6074,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           return `${kotlinIdent(byNames.name)}(${args})`
         }
       }
-      warnUntypeableObjectLiteral(e.fields, 'Kotlin')
+      warnUntypeableObjectLiteral(e.fields)
       const fields = e.fields
-        .map((f) => `${f.name} = ${emitKotlinExpr(f.value, indent)}`)
+        .map((f) => `${untypeableTupleLabel(f.name, 'kotlin')} = ${emitKotlinExpr(f.value, indent)}`)
         .join(', ')
 
       return `(${fields})`
@@ -6082,10 +6095,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
  *
  *   Kotlin  `(id = "a", parent = null)` — named arguments with no constructor.
  *           Not valid Kotlin; the Gradle build dies on it.
- *   Swift   `(id: "a", parent: nil)` typed `Any` — a labelled tuple, which
+ *   Swift   `(id: "a", tags: [1, "x"])` typed `Any` — a labelled tuple, which
  *           COMPILES. Tuples are not `Codable`, so `PyreonJSON.encode`, a
  *           `<WebView data=>` push, or a Saver silently produce the wrong bytes.
- *           Compiling and being wrong is worse than not compiling.
+ *           Compiling and being wrong is worse than not compiling. (A ONE-field
+ *           `(a: …)` and a `nil` field do not compile:
+ *           `untypeableLiteralConsequence` words each case.)
  *
  * Warning HERE rather than in the parser is the point. The first version of
  * this diagnostic pattern-matched the one shape that had been observed — an
@@ -6099,20 +6114,20 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
  * lowers correctly today (the annotation supplies the missing types and both
  * targets emit a real struct), and a spec asserts it still does.
  */
-function warnUntypeableObjectLiteral(
-  fields: { name: string; value: ExprIR }[],
-  target: 'Kotlin' | 'Swift',
-): void {
+function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
   const causes: string[] = []
   for (const f of fields) {
-    const why = explainUntypeableField(f.value)
+    const why = untypeableFieldReason(
+      f.value,
+      _synthExprStructs,
+      _synthExprStructKeys,
+      (ex) => inferType(ex, _kotlinExprInferCtx),
+      (name) => _enumNames.has(name),
+    )
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
   }
   if (causes.length === 0) return
-  const consequence =
-    target === 'Kotlin'
-      ? 'the emit falls back to a tuple — named arguments with no constructor, which is INVALID Kotlin and fails the Gradle build'
-      : 'the emit falls back to a labelled tuple, which COMPILES but is not `Codable` — so `PyreonJSON.encode` and a `<WebView data=>` push silently produce the wrong bytes at runtime'
+  const consequence = untypeableLiteralConsequence('Kotlin', fields)
   _emitWarnings.push(
     `object literal { ${fields.map((f) => f.name).join(', ')} }: no struct could be synthesized ` +
       `because ${causes.join('; ')}. So ${consequence}. Annotate the declaration ` +

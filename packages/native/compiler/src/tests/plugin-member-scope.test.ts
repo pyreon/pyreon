@@ -40,7 +40,7 @@ function scopedCompiler(throws: boolean) {
       expect(ctx.expr(OWNER_READ)).toBe('amount')
       expect(ctx.expr({ kind: 'call', callee: { kind: 'identifier', name: 'calculate' }, args: [{ kind: 'literal', value: 2 }] })).toBe(ctx.target === 'swift' ? 'calculate(2)' : 'calculate(2L)')
       expect(ctx.argument({ kind: 'literal', value: 2 }, { kind: 'number', float: true })).toBe(ctx.target === 'swift' ? 'Double(2)' : '(2L).toDouble()')
-      expect(ctx.argument({ kind: 'array', elements: [{ kind: 'literal', value: 2 }] }, { kind: 'array', element: { kind: 'number', float: true } })).toBe(ctx.target === 'swift' ? '([2]).map { Double($0) }' : '(listOf(2L)).map { it.toDouble() }')
+      expect(ctx.argument({ kind: 'array', elements: [{ kind: 'literal', value: 2 }] }, { kind: 'array', element: { kind: 'number', float: true } })).toBe(ctx.target === 'swift' ? '([2]).map { Double($0) }' : 'listOf(2.0)')
       const method = ctx.functionDeclaration(METHOD)
       const beforeNested = ctx.expr(OWNER_READ)
       try {

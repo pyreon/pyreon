@@ -105,7 +105,8 @@ import {
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
-  explainUntypeableField,
+  untypeableFieldReason,
+  reorderChangesEffects,
   synthLiteralStructName,
   synthTypedStructName,
   namedInlineParamType,
@@ -122,6 +123,8 @@ import {
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
+  untypeableLiteralConsequence,
+  untypeableTupleLabel,
 } from './expr-utils'
 import {
   asyncValueReturnWarning,
@@ -7361,24 +7364,32 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             _declaredStructs.find((st) => st.name === structName) ??
             _synthExprStructs.find((st) => st.name === structName)
           const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
-          const args = ordered
-            .map((f) => {
-              const ft = fieldT.get(f.name)
-              const raw = emitSwiftAgainst(ft, f.value, indent)
-              const wantsFloat = ft !== undefined && typeWantsFloat(ft)
-              const coerce = wantsFloat && numericFloatness(f.value) === 'int'
-              if (coerce) return `${swiftArgLabel(f.name)}: Double(${raw})`
+          const valueOf = (f: { name: string; value: ExprIR }): string => {
+            const ft = fieldT.get(f.name)
+            const raw = emitSwiftAgainst(ft, f.value, indent)
+            const wantsFloat = ft !== undefined && typeWantsFloat(ft)
+            if (wantsFloat && numericFloatness(f.value) === 'int') return `Double(${raw})`
 
-              return `${swiftArgLabel(f.name)}: ${swiftIntoIntegerField(structName, f.name, ft, f.value, raw)}`
-            })
-            .join(', ')
+            return swiftIntoIntegerField(structName, f.name, ft, f.value, raw)
+          }
+          // The memberwise initializer takes declaration order; JavaScript runs the literal's values in SOURCE order.
+          // When that moves two effectful values (`{ a: f(), b: g() }` into a struct declared `b, a`), bind them in
+          // source order first.
+          if (reorderChangesEffects(e.fields, ordered)) {
+            const local = new Map(e.fields.map((f, i) => [f.name, `__field${i}`]))
+            const binds = e.fields.map((f) => `let ${local.get(f.name)!} = ${valueOf(f)}`).join('; ')
+            const args = ordered.map((f) => `${swiftArgLabel(f.name)}: ${local.get(f.name)!}`).join(', ')
+
+            return `{ ${binds}; return ${swiftIdent(structName)}(${args}) }()`
+          }
+          const args = ordered.map((f) => `${swiftArgLabel(f.name)}: ${valueOf(f)}`).join(', ')
 
           return `${swiftIdent(structName)}(${args})`
         }
       }
       warnUntypeableObjectLiteral(e.fields)
       const fields = e.fields
-        .map((f) => `${swiftIdent(f.name)}: ${emitSwiftExpr(f.value, indent)}`)
+        .map((f) => `${untypeableTupleLabel(f.name, 'swift')}: ${emitSwiftExpr(f.value, indent)}`)
         .join(', ')
 
       return `(${fields})`
@@ -7398,7 +7409,10 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
  * equivalent is a labelled tuple typed `Any`, which COMPILES — and a tuple is
  * not `Codable`, so `PyreonJSON.encode`, a `<WebView data=>` push, or a Saver
  * silently produce the wrong bytes at runtime. One target refuses to build and
- * the other ships wrong data, from the same source line.
+ * the other ships wrong data, from the same source line. A ONE-field literal is
+ * the exception: Swift has no one-element labelled tuple, so `(a: …)` fails to
+ * compile too, and so does a `nil` field, which has no type of its own
+ * (`untypeableLiteralConsequence` words each case).
  *
  * Warning at the BAIL SITE rather than by pattern-matching shapes in the parser
  * is deliberate: the failure is a class (empty array, `null`/`undefined` field,
@@ -7408,15 +7422,19 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
 function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
   const causes: string[] = []
   for (const f of fields) {
-    const why = explainUntypeableField(f.value)
+    const why = untypeableFieldReason(
+      f.value,
+      _synthExprStructs,
+      _synthExprStructKeys,
+      (ex) => inferType(ex, _exprInferCtx),
+      (name) => _enumNames.has(name),
+    )
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
   }
   if (causes.length === 0) return
   _emitWarnings.push(
     `object literal { ${fields.map((f) => f.name).join(', ')} }: no struct could be synthesized ` +
-      `because ${causes.join('; ')}. So the emit falls back to a labelled tuple, which COMPILES ` +
-      `but is not \`Codable\` — \`PyreonJSON.encode\` and a \`<WebView data=>\` push then ` +
-      `silently produce the wrong bytes at runtime. Annotate the declaration ` +
+      `because ${causes.join('; ')}. So ${untypeableLiteralConsequence('Swift', fields)}. Annotate the declaration ` +
       `(\`signal<Shape>({ … })\`, or \`const x: Shape = { … }\`) — an annotated literal lowers ` +
       `to a real struct on both targets.`,
   )

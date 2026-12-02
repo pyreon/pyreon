@@ -78,8 +78,9 @@ describe('object literal with non-literal scalar fields → struct synthesis', (
     expect(out).toContain('__Obj0(id: 1, name: "a")')
   })
 
-  it('a non-SCALAR-inferred field still falls back to the tuple (no over-reach)', () => {
-    // `tags: arr()` infers to an array → NOT a scalar → bail to tuple.
+  it('an inferred array-of-scalars field synthesizes with the scalar ones (#4961 review)', () => {
+    // `tags: arr()` infers to `number[]` — a type the struct can name, so the literal is a struct, not the tuple
+    // (invalid Kotlin, not `Codable` on Swift) it used to keep.
     const out = transform(
       `import { Stack, Text } from '@pyreon/primitives'
 function App() {
@@ -90,9 +91,7 @@ function App() {
 }`,
       { target: 'swift' },
     ).code
-    // No struct synthesized for the mixed scalar+array shape; tuple kept.
-    expect(out).not.toContain('__Obj0(id: count, tags: arr)')
-    expect(out).toContain('(id: count, tags: arr)')
+    expect(out).toContain('__Obj0(id: count, tags: arr)')
   })
 
   it.skipIf(!isKotlincAvailable())(
