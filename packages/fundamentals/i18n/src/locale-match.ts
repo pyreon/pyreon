@@ -55,12 +55,15 @@ const OUTER_SPACE = /^[ \t\n\r]+|[ \t\n\r]+$/g
  * A BCP 47 tag (or a POSIX-style `en_US`) with conventional casing, its
  * language aliased (`iw` → `he`, `sh` → `sr-Latn`), its extensions (`-u-…`,
  * `-t-…`) and private use (`-x-…`) dropped, or `undefined` when it has no
- * valid language subtag.
+ * valid language subtag. `lenient` (the REQUESTED side only) skips empty
+ * subtags after the first, so a malformed header entry such as `en-` or
+ * `en--US` still reads as its language.
  */
-function parseTag(raw: string): ParsedTag | undefined {
+function parseTag(raw: string, lenient = false): ParsedTag | undefined {
   const trimmed = raw.replace(OUTER_SPACE, '')
   if (!TAG_CHARS.test(trimmed)) return undefined
-  const parts = trimmed.toLowerCase().split(/[-_]/)
+  const split = trimmed.toLowerCase().split(/[-_]/)
+  const parts = lenient ? split.filter((part, i) => i === 0 || part !== '') : split
   const subtags: string[] = []
   let region = ''
   let explicitScript = ''
@@ -153,6 +156,13 @@ function regionChain(tag: ParsedTag): string[] {
   return out
 }
 
+/**
+ * The raw string compared for an exact match: outer ASCII space trimmed and
+ * ASCII letters lowercased, nothing else, so it is the same string on all three
+ * platforms (`toLowerCase` would fold the Kelvin sign to `k`).
+ */
+const rawKey = (raw: string): string => raw.replace(OUTER_SPACE, '').replace(/[A-Z]/g, (c) => c.toLowerCase())
+
 /** Two scripts agree when they are equal or either is unknown. */
 const scriptsAgree = (a: ParsedTag, b: ParsedTag): boolean => a.script === b.script || a.script === '' || b.script === ''
 
@@ -205,7 +215,9 @@ function distance(want: ParsedTag, offer: ParsedTag): number {
  * candidates rank by CLDR data (Unicode's locale database, the data behind
  * ICU's `LocaleMatcher`):
  *
- * 1. the exact tag;
+ * 1. the exact tag (first the raw strings, ASCII case-insensitive, so a
+ *    configured identifier that is no BCP 47 tag, such as `x-pirate`, still
+ *    matches itself; such an entry takes no part in the rules below);
  * 2. the same language, script and region, the region written or likely
  *    (a bare `en` is `en-US`, `pt` is `pt-BR`, `zh-TW` is `zh-Hant-TW`);
  * 3. a CLDR parent locale (`es-MX` → `es-419`, `pt-AO` → `pt-PT`,
@@ -222,8 +234,9 @@ function distance(want: ParsedTag, offer: ParsedTag): number {
  * both sides (`iw` = `he`, `tl` = `fil`, `mo` = `ro`, `sh` = `sr-Latn`,
  * `cmn` = `zh`), and `nb` / `no` match each other after every match in the
  * language itself. Tags compare case-insensitively, `_` reads as `-`,
- * extensions (`-u-…`) are ignored, a tag with a non-ASCII character is
- * ignored, and it never throws.
+ * extensions (`-u-…`) are ignored, a tag with a non-ASCII character takes
+ * part in the exact match only, an empty subtag in a requested tag (`en-`,
+ * `en--US`) is skipped, and it never throws.
  *
  * @example
  * matchLocale(['zh-Hant-TW', 'en'], ['en', 'zh-Hans', 'zh-Hant'], 'en') // => 'zh-Hant'
@@ -238,24 +251,24 @@ export function matchLocale<T extends string>(
   supported: readonly T[],
   defaultLocale: T,
 ): T {
-  const wanted: ParsedTag[] = []
-  for (const raw of requested) {
-    const tag = parseTag(raw)
-    if (tag !== undefined) wanted.push(tag)
-  }
-  const offered: Array<{ readonly value: T; readonly tag: ParsedTag }> = []
-  for (const value of supported) {
-    const tag = parseTag(value)
-    if (tag !== undefined) offered.push({ value, tag })
-  }
+  const wanted = requested.map((raw) => ({ key: rawKey(raw), tag: parseTag(raw, true) }))
+  const offered = supported.map((value) => ({ value, key: rawKey(value), tag: parseTag(value) }))
   // Pass 1 keeps each preference in its own script; pass 2 accepts another script of its language.
   for (const sameScript of [true, false]) {
     for (const want of wanted) {
+      // The raw strings first: a configured identifier that is no BCP 47 tag (`x-pirate`, `pt-br.v2`) still
+      // matches itself exactly, and takes no part in the fallback below.
+      if (sameScript && want.key !== '') {
+        const exact = offered.find((offer) => offer.key === want.key)
+        if (exact !== undefined) return exact.value
+      }
+      const wantTag = want.tag
+      if (wantTag === undefined) continue
       let best: T | undefined
       let bestDistance = Number.POSITIVE_INFINITY
       for (const offer of offered) {
-        if (sameScript && !scriptsAgree(offer.tag, want)) continue
-        const d = distance(want, offer.tag)
+        if (offer.tag === undefined || (sameScript && !scriptsAgree(offer.tag, wantTag))) continue
+        const d = distance(wantTag, offer.tag)
         if (d >= 0 && d < bestDistance) {
           best = offer.value
           bestDistance = d
@@ -326,8 +339,9 @@ export function preferredLocales(): string[] {
       warnedOnServer = true
       console.warn(
         '[Pyreon] preferredLocales() has no user preference on the server and returns []. ' +
-          'A locale chosen from it renders the default on the server and may differ on the hydrating client. ' +
-          "For SSR, carry the locale in the URL (@pyreon/zero's i18nRouting negotiates Accept-Language) and read it with useLocale().",
+          'A locale chosen from it renders the default on the server while the hydrating client picks the user\'s own: a hydration mismatch. ' +
+          "For SSR and SSG, pick the locale on the server from the request (@pyreon/zero's i18nRouting negotiates Accept-Language with the same matchLocale and carries it in the URL) " +
+          'and start the client from the server\'s choice (useLocale()), not from preferredLocales(). preferredLocales() is for client-only (SPA) and native starts.',
       )
     }
 

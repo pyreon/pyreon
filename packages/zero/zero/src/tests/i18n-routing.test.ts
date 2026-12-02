@@ -62,6 +62,19 @@ describe('detectLocaleFromHeader', () => {
     expect(detectLocaleFromHeader(' cs ; q=0.5 , de ; q = 0.9 ', locales, 'en')).toBe('de')
     expect(detectLocaleFromHeader('*,cs;q=0.5', locales, 'en')).toBe('cs')
   })
+
+  // validateLocale accepts identifiers that are no BCP 47 tag; an exact match detects them, as before the delegation.
+  it('detects a configured locale that is no BCP 47 tag on an exact (case-insensitive) match', () => {
+    for (const id of ['x-pirate', 'pt-br.v2', 'zh1', 'español', 'e', 'en-verylongvar']) {
+      expect(detectLocaleFromHeader(id, ['de', id], 'de'), id).toBe(id)
+    }
+    expect(detectLocaleFromHeader('X-Pirate;q=0.9', ['en', 'x-pirate'], 'en')).toBe('x-pirate')
+  })
+
+  it('reads a malformed header entry with an empty subtag by its language, as before', () => {
+    expect(detectLocaleFromHeader('en-', ['zh-CN', 'zh-TW', 'en'], 'zh-CN')).toBe('en')
+    expect(detectLocaleFromHeader('en--US', ['pt', 'en'], 'pt')).toBe('en')
+  })
 })
 
 describe('extractLocaleFromPath', () => {

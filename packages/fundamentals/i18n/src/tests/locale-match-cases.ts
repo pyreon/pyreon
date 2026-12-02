@@ -128,6 +128,25 @@ export const LOCALE_MATCH_CASES: readonly LocaleMatchCase[] = [
   ['en-é', 'en,fr', 'fr', 'fr'],
   ['Ko', 'ko,en', 'en', 'en'],
   [' cs', 'cs,en', 'en', 'en'],
+  // An exact match on the raw strings (ASCII case-insensitive, outer ASCII space trimmed) comes first for each
+  // preference, so a configured identifier that is no BCP 47 tag still matches itself; it takes no part in
+  // fallback matching. `@pyreon/zero` accepts such locales and detected them on an exact match before.
+  ['x-pirate', 'en,x-pirate', 'en', 'x-pirate'],
+  ['X-PIRATE', 'en,x-Pirate', 'en', 'x-Pirate'],
+  ['pt-br.v2', 'en,pt-br.v2', 'en', 'pt-br.v2'],
+  ['zh1', 'en,zh1', 'en', 'zh1'],
+  ['español', 'en,español', 'en', 'español'],
+  ['e', 'en,e', 'en', 'e'],
+  ['en-verylongvar', 'de,en-verylongvar', 'de', 'en-verylongvar'],
+  [' x-pirate\t', 'en,x-pirate', 'en', 'x-pirate'],
+  ['en-US', 'en-verylongvar,de', 'de', 'de'],
+  ['de-AT,x-pirate', 'x-pirate,de', 'en', 'de'],
+  ['Kx-pirate', 'kx-pirate,en', 'en', 'en'],
+  // The requested side reads empty subtags leniently (a malformed header entry such as `en-` or `en--US`);
+  // an empty first subtag is still no language.
+  ['en-', 'zh-CN,zh-TW,en', 'zh-CN', 'en'],
+  ['en--US', 'pt,en-US', 'pt', 'en-US'],
+  ['-en', 'zh-CN,en', 'zh-CN', 'zh-CN'],
 ]
 
 /** `[raw platform list separated by |, expected normalized list comma-separated]`. */

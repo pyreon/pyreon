@@ -30,6 +30,7 @@ import {
   type ParseContext,
   type ReceiverLowering,
   type ReceiverSite,
+  type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
 import { i18nStubs } from './stubs'
 
@@ -385,9 +386,37 @@ const i18nReceiver: ReceiverLowering = {
 }
 
 /**
+ * The union `matchLocale<T>` is instantiated at, when its `supported` list (or, failing that, its default) is typed
+ * as one: the element type of `supported`, else the default's type, when that is a type reference. A string union is
+ * an enum natively, so the call returns that enum (the runtimes' enum overload: Swift `RawRepresentable` with a
+ * `String` raw value, Kotlin `Enum<T>` read by entry name). A plain-string call gives `undefined` and is unchanged.
+ */
+function localeUnion(args: readonly ExprIR[], infer: (e: ExprIR) => TypeIR): TypeIR | undefined {
+  if (args.length !== 3) return undefined
+  const list = infer(args[1]!)
+  if (list.kind === 'array' && list.element.kind === 'typeRef') return list.element
+  const fallback = infer(args[2]!)
+
+  return fallback.kind === 'typeRef' ? fallback : undefined
+}
+
+/**
+ * `matchLocale` arguments: over a union, `supported` and the default are emitted AGAINST that union, so a string
+ * literal is its case (`"en"` would not convert to `Lang` in the generic call); a plain-string call is emitted as
+ * written.
+ */
+function matchArgs(args: readonly ExprIR[], ctx: { expr(e: ExprIR): string; exprAs(t: TypeIR | undefined, e: ExprIR): string; inferType(e: ExprIR): TypeIR }): string {
+  const union = localeUnion(args, (e) => ctx.inferType(e))
+  if (union === undefined) return args.map((a) => ctx.expr(a)).join(', ')
+
+  return [ctx.expr(args[0]!), ctx.exprAs({ kind: 'array', element: union }, args[1]!), ctx.exprAs(union, args[2]!)].join(', ')
+}
+
+/**
  * `preferredLocales()` and `matchLocale(requested, supported, default)` lower to the co-located `PyreonLocales`
- * runtime on both targets (`native/{swift,kotlin}`), a line-for-line port of `src/locale-match.ts`. The arguments
- * flow through the generic emit: an array literal is a Swift `[String]` / Kotlin `List<String>`.
+ * runtime on both targets (`native/{swift,kotlin}`), a line-for-line port of `src/locale-match.ts`. A plain-string
+ * call flows through the generic emit (an array literal is a Swift `[String]` / Kotlin `List<String>`); a call over a
+ * string union (an enum natively) resolves to the runtimes' enum overload and returns the union (`localeUnion`).
  */
 const localeFunctions: Record<string, FunctionLowering> = {
   preferredLocales: {
@@ -397,8 +426,9 @@ const localeFunctions: Record<string, FunctionLowering> = {
   },
   matchLocale: {
     returns: { kind: 'string' },
-    swift: (site, ctx) => (site.args.length === 3 ? `PyreonLocales.match(${site.args.map((a) => ctx.expr(a)).join(', ')})` : undefined),
-    kotlin: (site, ctx) => (site.args.length === 3 ? `PyreonLocales.match(${site.args.map((a) => ctx.expr(a)).join(', ')})` : undefined),
+    returnsFor: localeUnion,
+    swift: (site, ctx) => (site.args.length === 3 ? `PyreonLocales.match(${matchArgs(site.args, ctx)})` : undefined),
+    kotlin: (site, ctx) => (site.args.length === 3 ? `PyreonLocales.match(${matchArgs(site.args, ctx)})` : undefined),
   },
 }
 

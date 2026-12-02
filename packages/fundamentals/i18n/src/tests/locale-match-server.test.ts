@@ -30,6 +30,9 @@ describe('preferredLocales — server', () => {
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toContain('[Pyreon] preferredLocales() has no user preference on the server')
       expect(String(warn.mock.calls[0]![0])).toContain('i18nRouting')
+      // It says what goes wrong and what the client must start from.
+      expect(String(warn.mock.calls[0]![0])).toContain('hydration mismatch')
+      expect(String(warn.mock.calls[0]![0])).toContain("start the client from the server's choice (useLocale()), not from preferredLocales()")
     } finally {
       vi.unstubAllGlobals()
     }

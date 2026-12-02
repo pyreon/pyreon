@@ -191,10 +191,12 @@ describe('stub ↔ real runtime fidelity (both drift directions)', () => {
     const swiftSigs = [
       'public static func preferred() -> [String]',
       'public static func match(_ requested: [String], _ supported: [String], _ defaultLocale: String) -> String',
+      'public static func match<T: RawRepresentable>(_ requested: [String], _ supported: [T], _ defaultLocale: T) -> T where T.RawValue == String',
     ]
     const kotlinSigs = [
       'fun preferred(): List<String>',
       'fun match(requested: List<String>, supported: List<String>, defaultLocale: String): String',
+      'fun <T : Enum<T>> match(requested: List<String>, supported: List<T>, defaultLocale: T, raw: (T) -> String = { it.name }): T',
     ]
     for (const sig of swiftSigs) {
       expect(swift, sig).toContain(sig)

@@ -97,14 +97,16 @@ public enum PyreonLocales {
         (part.utf8.count == 2 && isLetters(part)) || (part.utf8.count == 3 && isDigits(part))
     }
 
-    static func parse(_ raw: String) -> PyreonLocaleTag? {
+    /// `lenient` (the requested side only) skips empty subtags after the first (`en-`, `en--US`).
+    static func parse(_ raw: String, lenient: Bool = false) -> PyreonLocaleTag? {
         var scalars = Array(raw.unicodeScalars)
         while let first = scalars.first, isOuterSpace(first) { scalars.removeFirst() }
         while let last = scalars.last, isOuterSpace(last) { scalars.removeLast() }
         if !scalars.allSatisfy(isTagChar) { return nil }
         // ASCII only from here, so a character is a byte and a UTF-16 unit alike.
         let lowered = String(String.UnicodeScalarView(scalars)).lowercased()
-        let parts = lowered.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
+        let split = lowered.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
+        let parts = lenient ? split.enumerated().filter { $0.offset == 0 || !$0.element.isEmpty }.map(\.element) : split
         var subtags: [String] = []
         var region = ""
         var explicitScript = ""
@@ -145,6 +147,16 @@ public enum PyreonLocales {
             region: region,
             variants: subtags.count > variantsFrom ? subtags[variantsFrom...].joined(separator: "-") : ""
         )
+    }
+
+    /// The raw string an exact match compares: outer ASCII space trimmed, ASCII letters lowercased, nothing else.
+    private static func rawKey(_ raw: String) -> String {
+        var scalars = Array(raw.unicodeScalars)
+        while let first = scalars.first, isOuterSpace(first) { scalars.removeFirst() }
+        while let last = scalars.last, isOuterSpace(last) { scalars.removeLast() }
+        var out = String.UnicodeScalarView()
+        for c in scalars { out.append(c.value >= 65 && c.value <= 90 ? Unicode.Scalar(c.value + 32)! : c) }
+        return String(out)
     }
 
     private static func likelyScript(_ language: String, _ region: String) -> String {
@@ -208,14 +220,18 @@ public enum PyreonLocales {
     /// The best of `supported` for the `requested` list (most preferred first),
     /// or `defaultLocale`. Same rules as the web `matchLocale`.
     public static func match(_ requested: [String], _ supported: [String], _ defaultLocale: String) -> String {
-        let wanted = requested.compactMap { parse($0) }
-        let offered: [(String, PyreonLocaleTag)] = supported.compactMap { value in parse(value).map { (value, $0) } }
+        let wanted: [(String, PyreonLocaleTag?)] = requested.map { (rawKey($0), parse($0, lenient: true)) }
+        let offered: [(String, String, PyreonLocaleTag?)] = supported.map { ($0, rawKey($0), parse($0)) }
         // Pass 1 keeps each preference in its own script; pass 2 accepts another script of its language.
         for sameScript in [true, false] {
-            for want in wanted {
+            for (wantKey, wantTag) in wanted {
+                // The raw strings first: an identifier that is no BCP 47 tag still matches itself exactly.
+                if sameScript && !wantKey.isEmpty, let exact = offered.first(where: { $0.1 == wantKey }) { return exact.0 }
+                guard let want = wantTag else { continue }
                 var best: String? = nil
                 var bestDistance = Int.max
-                for (value, tag) in offered {
+                for (value, _, offerTag) in offered {
+                    guard let tag = offerTag else { continue }
                     if sameScript && !scriptsAgree(tag, want) { continue }
                     let d = distance(want, tag)
                     if d >= 0 && d < bestDistance {
@@ -227,5 +243,12 @@ public enum PyreonLocales {
             }
         }
         return defaultLocale
+    }
+
+    /// `matchLocale` over a string union, which PMTC emits as a `String`-backed enum: matched by raw value, the
+    /// result mapped back to its case.
+    public static func match<T: RawRepresentable>(_ requested: [String], _ supported: [T], _ defaultLocale: T) -> T where T.RawValue == String {
+        let picked = match(requested, supported.map { $0.rawValue }, defaultLocale.rawValue)
+        return supported.first { $0.rawValue == picked } ?? defaultLocale
     }
 }

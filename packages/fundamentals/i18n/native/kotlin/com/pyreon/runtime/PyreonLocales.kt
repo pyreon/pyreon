@@ -75,6 +75,10 @@ object PyreonLocales {
     )
     // </locale-data>
 
+    /** The raw string an exact match compares: outer ASCII space trimmed, ASCII letters lowercased, nothing else. */
+    private fun rawKey(raw: String): String =
+        raw.trim { isOuterSpace(it) }.map { if (it in 'A'..'Z') it + 32 else it }.joinToString("")
+
     private fun isLetters(s: String): Boolean = s.all { it in 'a'..'z' }
 
     private fun isDigits(s: String): Boolean = s.all { it in '0'..'9' }
@@ -90,11 +94,13 @@ object PyreonLocales {
 
     private fun isRegion(part: String): Boolean = (part.length == 2 && isLetters(part)) || (part.length == 3 && isDigits(part))
 
-    internal fun parse(raw: String): PyreonLocaleTag? {
+    /** `lenient` (the requested side only) skips empty subtags after the first (`en-`, `en--US`). */
+    internal fun parse(raw: String, lenient: Boolean = false): PyreonLocaleTag? {
         val trimmed = raw.trim { isOuterSpace(it) }
         if (!trimmed.all { isTagChar(it) }) return null
         // ASCII only from here, so a character is a byte and a UTF-16 unit alike.
-        val parts = trimmed.lowercase().split('-', '_')
+        val split = trimmed.lowercase().split('-', '_')
+        val parts = if (lenient) split.filterIndexed { i, part -> i == 0 || part.isNotEmpty() } else split
         val subtags = ArrayList<String>()
         var region = ""
         var explicitScript = ""
@@ -195,14 +201,18 @@ object PyreonLocales {
 
     /** The best of [supported] for the [requested] list (most preferred first), or [defaultLocale]. Same rules as the web `matchLocale`. */
     fun match(requested: List<String>, supported: List<String>, defaultLocale: String): String {
-        val wanted = requested.mapNotNull { parse(it) }
-        val offered = supported.mapNotNull { value -> parse(value)?.let { value to it } }
+        val wanted = requested.map { rawKey(it) to parse(it, lenient = true) }
+        val offered = supported.map { Triple(it, rawKey(it), parse(it)) }
         // Pass 1 keeps each preference in its own script; pass 2 accepts another script of its language.
         for (sameScript in listOf(true, false)) {
-            for (want in wanted) {
+            for ((wantKey, wantTag) in wanted) {
+                // The raw strings first: an identifier that is no BCP 47 tag still matches itself exactly.
+                if (sameScript && wantKey.isNotEmpty()) offered.firstOrNull { it.second == wantKey }?.let { return it.first }
+                val want = wantTag ?: continue
                 var best: String? = null
                 var bestDistance = Int.MAX_VALUE
-                for ((value, tag) in offered) {
+                for ((value, _, offerTag) in offered) {
+                    val tag = offerTag ?: continue
                     if (sameScript && !scriptsAgree(tag, want)) continue
                     val d = distance(want, tag)
                     if (d >= 0 && d < bestDistance) {
@@ -214,5 +224,14 @@ object PyreonLocales {
             }
         }
         return defaultLocale
+    }
+
+    /**
+     * `matchLocale` over a string union, which PMTC emits as an enum class whose entry names are the union's strings:
+     * matched by [raw] (the entry name by default), the result mapped back to its entry.
+     */
+    fun <T : Enum<T>> match(requested: List<String>, supported: List<T>, defaultLocale: T, raw: (T) -> String = { it.name }): T {
+        val picked = match(requested, supported.map(raw), raw(defaultLocale))
+        return supported.firstOrNull { raw(it) == picked } ?: defaultLocale
     }
 }

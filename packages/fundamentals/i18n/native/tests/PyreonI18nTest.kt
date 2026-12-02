@@ -122,6 +122,20 @@ val localeMatchCases: List<LocaleCase> = listOf(
     LocaleCase("en-e\u0301", "en,fr", "fr", "fr"),
     LocaleCase("\u212Ao", "ko,en", "en", "en"),
     LocaleCase("\u00A0cs", "cs,en", "en", "en"),
+    LocaleCase("x-pirate", "en,x-pirate", "en", "x-pirate"),
+    LocaleCase("X-PIRATE", "en,x-Pirate", "en", "x-Pirate"),
+    LocaleCase("pt-br.v2", "en,pt-br.v2", "en", "pt-br.v2"),
+    LocaleCase("zh1", "en,zh1", "en", "zh1"),
+    LocaleCase("espa\u00F1ol", "en,espa\u00F1ol", "en", "espa\u00F1ol"),
+    LocaleCase("e", "en,e", "en", "e"),
+    LocaleCase("en-verylongvar", "de,en-verylongvar", "de", "en-verylongvar"),
+    LocaleCase(" x-pirate\u0009", "en,x-pirate", "en", "x-pirate"),
+    LocaleCase("en-US", "en-verylongvar,de", "de", "de"),
+    LocaleCase("de-AT,x-pirate", "x-pirate,de", "en", "de"),
+    LocaleCase("\u212Ax-pirate", "kx-pirate,en", "en", "en"),
+    LocaleCase("en-", "zh-CN,zh-TW,en", "zh-CN", "en"),
+    LocaleCase("en--US", "pt,en-US", "pt", "en-US"),
+    LocaleCase("-en", "zh-CN,en", "zh-CN", "zh-CN"),
 )
 // </locale-match-cases>
 
@@ -401,6 +415,16 @@ fun testPreferredLocalesReadsTheSource() {
     }
 }
 
+// What PMTC emits for `type Lang = 'en' | 'pt-BR' | 'zh-Hant'`: the entry names are the union's strings.
+enum class UnionLang { en, `pt-BR`, `zh-Hant` }
+
+fun testMatchOverAUnion() {
+    val langs = listOf(UnionLang.en, UnionLang.`pt-BR`, UnionLang.`zh-Hant`)
+    check(PyreonLocales.match(listOf("pt-PT", "en"), langs, UnionLang.en) == UnionLang.`pt-BR`) { "union: pt-PT -> pt-BR" }
+    check(PyreonLocales.match(listOf("zh-TW"), langs, UnionLang.en) == UnionLang.`zh-Hant`) { "union: zh-TW -> zh-Hant" }
+    check(PyreonLocales.match(listOf("de"), langs, UnionLang.`pt-BR`) == UnionLang.`pt-BR`) { "union: no match -> default" }
+}
+
 fun main() {
     testI18nLookup()
     testI18nInterpolation()
@@ -410,5 +434,6 @@ fun main() {
     testPluralCaseTable()
     testLocaleMatchCaseTable()
     testPreferredLocalesReadsTheSource()
+    testMatchOverAUnion()
     println("PyreonI18nTest: all checks passed")
 }

@@ -197,3 +197,85 @@ export function App(${params}) {
     180_000,
   )
 })
+
+// `matchLocale<T extends string>` returns the union its `supported` list is typed as. A string union is an enum
+// natively (Swift `enum Lang: String`, Kotlin `enum class Lang`), so the typed use the API advertises,
+// `lang.set(matchLocale(preferredLocales(), LANGS, 'en'))` with `LANGS: Lang[]`, passed a `[Lang]` / `List<Lang>`
+// to a `[String]` / `List<String>` parameter and assigned a String to a `Lang`: neither target built, and no warning
+// said so. The runtimes have an enum overload (matched by raw value, mapped back to the case).
+describe('matchLocale over a string-union (enum) list', () => {
+  const unionApp = (union: string, list: string, body: string, jsx: string): string => `
+import { signal } from '@pyreon/reactivity'
+import { matchLocale, preferredLocales } from '@pyreon/i18n'
+import { Button, Stack, Text } from '@pyreon/primitives'
+
+type Lang = ${union}
+const LANGS: Lang[] = [${list}]
+
+export function App() {
+${body}
+  return <Stack>${jsx}</Stack>
+}
+`
+  const EN_CS = ["'en' | 'cs'", "'en', 'cs'"] as const
+  const shapes: Array<[string, string]> = [
+    [
+      'set from a handler (the advertised typed use)',
+      unionApp(...EN_CS, "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), LANGS, 'en'))}>auto</Button>"),
+    ],
+    [
+      'a component const, then read and set',
+      unionApp(...EN_CS, "  const lang = signal<Lang>('en')\n  const picked = matchLocale(preferredLocales(), LANGS, 'cs')", '<Text>{picked}</Text><Button onPress={() => lang.set(picked)}>auto</Button>'),
+    ],
+    [
+      'a signal seed',
+      unionApp(...EN_CS, "  const lang = signal<Lang>(matchLocale(preferredLocales(), LANGS, 'en'))", '<Text>{lang()}</Text>'),
+    ],
+    [
+      'members that are no identifier (pt-BR, zh-Hant)',
+      unionApp("'en' | 'pt-BR' | 'zh-Hant'", "'en', 'pt-BR', 'zh-Hant'", "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), LANGS, 'pt-BR'))}>auto</Button>"),
+    ],
+    [
+      'an inline literal list set into a union signal',
+      unionApp(...EN_CS, "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), ['en', 'cs'], 'en'))}>auto</Button>"),
+    ],
+  ]
+
+  it.each(shapes)('%s: lowered on both targets with no warning', (_name, source) => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(source, { target })
+      expect(r.warnings, target).toEqual([])
+      expect(r.code, target).toContain('PyreonLocales.match(PyreonLocales.preferred(), ')
+    }
+  })
+
+  it('a const over the union is the union (its default emitted as the case), on both targets', () => {
+    const source = shapes[1]![1]
+    expect(transform(source, { target: 'swift' }).code).toContain('let picked = PyreonLocales.match(PyreonLocales.preferred(), LANGS, .cs)')
+    expect(transform(source, { target: 'kotlin' }).code).toContain('val picked = PyreonLocales.match(PyreonLocales.preferred(), LANGS, Lang.cs)')
+  })
+
+  it.runIf(isSwiftcAvailable()).each(shapes)('%s: Swift emit typechecks against the stubs', (_name, source) => {
+    const v = validateSwiftWithStubs(transform(source, { target: 'swift' }).code)
+    expect(v.ok, v.error).toBe(true)
+  })
+
+  it.runIf(isKotlincAvailable()).each(shapes)('%s: Kotlin emit typechecks against the stubs', (_name, source) => {
+    const v = validateKotlin(transform(source, { target: 'kotlin' }).code)
+    expect(v.ok, v.error).toBe(true)
+  })
+
+  it.runIf(isSwiftUIAvailable())(
+    'Swift emit typechecks against the REAL runtime sources and the iOS SDK',
+    () => {
+      // One module: each file's own names (`Lang`, `LANGS`, `App`) are made distinct.
+      const files = shapes.map(([, source], i) => ({
+        name: `UnionLocaleApp${i}.swift`,
+        code: transform(source.replace(/\b(Lang|LANGS|App)\b/g, `$1${i}`), { target: 'swift' }).code,
+      }))
+      const diagnostics = typecheckAgainstRealRuntime(files)
+      if (diagnostics !== null) expect.fail(`swiftc -typecheck failed against the real runtime:\n${swiftErrorLines(diagnostics)}`)
+    },
+    180_000,
+  )
+})

@@ -14,6 +14,13 @@
 
 import Foundation
 
+// What PMTC emits for `type Lang = 'en' | 'pt-BR' | 'zh-Hant'`.
+enum UnionLang: String {
+    case en
+    case ptBR = "pt-BR"
+    case zhHant = "zh-Hant"
+}
+
 @main
 struct PyreonI18nTests {
     static func eq(_ a: String, _ b: String, _ m: String = "") {
@@ -128,6 +135,20 @@ struct PyreonI18nTests {
         ("en-e\u{301}", "en,fr", "fr", "fr"),
         ("\u{212A}o", "ko,en", "en", "en"),
         ("\u{A0}cs", "cs,en", "en", "en"),
+        ("x-pirate", "en,x-pirate", "en", "x-pirate"),
+        ("X-PIRATE", "en,x-Pirate", "en", "x-Pirate"),
+        ("pt-br.v2", "en,pt-br.v2", "en", "pt-br.v2"),
+        ("zh1", "en,zh1", "en", "zh1"),
+        ("espa\u{F1}ol", "en,espa\u{F1}ol", "en", "espa\u{F1}ol"),
+        ("e", "en,e", "en", "e"),
+        ("en-verylongvar", "de,en-verylongvar", "de", "en-verylongvar"),
+        (" x-pirate\u{9}", "en,x-pirate", "en", "x-pirate"),
+        ("en-US", "en-verylongvar,de", "de", "de"),
+        ("de-AT,x-pirate", "x-pirate,de", "en", "de"),
+        ("\u{212A}x-pirate", "kx-pirate,en", "en", "en"),
+        ("en-", "zh-CN,zh-TW,en", "zh-CN", "en"),
+        ("en--US", "pt,en-US", "pt", "en-US"),
+        ("-en", "zh-CN,en", "zh-CN", "zh-CN"),
     ]
     // </locale-match-cases>
 
@@ -373,6 +394,12 @@ struct PyreonI18nTests {
         for (raw, expected) in localeNormalizeCases {
             eq(PyreonLocales.normalize(raw.components(separatedBy: "|")).joined(separator: ","), expected, "normalize \(raw)")
         }
+        // Over a string union, which PMTC emits as a String-backed enum: matched by raw value, mapped back.
+        let langs: [UnionLang] = [.en, .ptBR, .zhHant]
+        eq(PyreonLocales.match(["pt-PT", "en"], langs, UnionLang.en).rawValue, "pt-BR", "union: pt-PT -> pt-BR")
+        eq(PyreonLocales.match(["zh-TW"], langs, UnionLang.en).rawValue, "zh-Hant", "union: zh-TW -> zh-Hant")
+        eq(PyreonLocales.match(["de"], langs, UnionLang.ptBR).rawValue, "pt-BR", "union: no match -> default")
+
         // The real device list (Locale.preferredLanguages) comes back normalized:
         // normalizing it again changes nothing.
         let device = PyreonLocales.preferred()

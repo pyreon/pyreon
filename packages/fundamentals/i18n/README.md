@@ -88,11 +88,29 @@ Returns `I18nInstance`:
 
 ## Pick the starting locale
 
-`preferredLocales()` returns the user's preferred locales, most preferred first, as BCP 47 tags (`['cs-CZ', 'en-US']`). `matchLocale(requested, supported, defaultLocale)` picks the best of the app's locales for that list. Both are synchronous, so the locale is chosen before the first render, with no flash of the default:
+`matchLocale(requested, supported, defaultLocale)` picks the best of the app's locales for a list of the user's preferences. Where that list comes from depends on where the first render happens.
+
+**Server-rendered (SSR, SSG):** the server picks from the REQUEST, and the client starts from the server's choice. `@pyreon/zero`'s `i18nRouting` negotiates `Accept-Language` with this same `matchLocale` and carries the locale in the URL; `useLocale()` reads it from the URL, so the server render, a prerendered page and the hydrating client all get the same locale:
+
+```tsx
+import { createI18n, I18nProvider } from '@pyreon/i18n'
+import { useLocale } from '@pyreon/zero'
+
+export function RootLayout(props: { children?: unknown }) {
+  // Not preferredLocales(): it is [] on the server, so the server would render the default
+  // while the client picked the user's own, a hydration mismatch.
+  const i18n = createI18n({ locale: useLocale(), messages, fallbackLocale: 'en' })
+  return <I18nProvider value={i18n}>{props.children}</I18nProvider>
+}
+```
+
+**Client-only (SPA, Web Worker) and native (iOS, Android):** read the device's list with `preferredLocales()`, which returns the user's preferred locales, most preferred first, as BCP 47 tags (`['cs-CZ', 'en-US']`). Both functions are synchronous, so the locale is chosen before the first render, with no flash of the default:
 
 ```ts
 // @check
 import { createI18n, matchLocale, preferredLocales } from '@pyreon/i18n'
+
+// Client-only or native: never in a server-rendered app's first render.
 
 const i18n = createI18n({
   locale: matchLocale(preferredLocales(), ['en', 'cs', 'pt-BR', 'zh-Hant'], 'en'),
@@ -119,7 +137,9 @@ const i18n = createI18n({
 
 - **A snapshot, not a signal**: read it once at start and let the app own `i18n.locale` (a user's in-app choice must not be overwritten). A system language change relaunches the app on iOS and recreates the activity on Android, so the next start reads the new list.
 - **Web Workers** read the worker's own `navigator.languages`, the same list as the page.
-- **SSR**: on the server there is no user: it returns `[]` (and warns once in development), even though Node, Bun and Deno define a `navigator` (its list is the server's own locale), so a locale chosen from it renders the default and can differ from the hydrating client. For SSR, carry the locale in the URL with `@pyreon/zero`'s `i18nRouting`, which negotiates `Accept-Language` on the server with this same `matchLocale`.
+- **SSR**: on the server there is no user: `preferredLocales()` returns `[]` (and warns once in development, naming the hydration mismatch and the server-side recipe above), even though Node, Bun and Deno define a `navigator` (its list is the server's own locale). A locale chosen from it renders the default on the server while the client picks the user's own. Use the server-rendered recipe above.
+- **Typed locales**: `matchLocale` returns the union its `supported` list is typed as (`type Lang = 'en' | 'cs'`, `const LANGS: Lang[]`), and natively too: a string union is an enum on iOS and Android, and the call resolves to the runtimes' enum overload.
+- **Identifiers that are no BCP 47 tag** (`x-pirate`, `pt-br.v2`) match themselves exactly (ASCII case-insensitive) and take no part in fallback matching.
 
 ## Namespaces + lazy loading
 
