@@ -97,12 +97,7 @@ export async function loadConfig(
   } catch (err) {
     // A relative `.js` file written as CommonJS is transformed as an ES module
     // (as Vite does for the app); say what to change.
-    const commonJsHint =
-      err instanceof Error && /\b(?:module|exports|require) is not defined\b/.test(err.message)
-        ? failingFrameIsCjs(err)
-          ? '\nA .cjs file was evaluated as an ES module, which the content config loader never does: load the config through the plugin (or `viteRunnerLoader`), or convert that file to ESM.'
-          : '\nA file the config imports looks like CommonJS: rename it to .cjs (loaded with require()) or convert it to ESM.'
-        : ''
+    const commonJsHint = err instanceof Error ? commonJsHintFor(err) : ''
     throw new Error(
       `[Pyreon] zero-content: Failed to load content config ${path.relative(root, configFile)}: ${describeLoadError(err)}${commonJsHint}\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.`,
       { cause: err },
@@ -120,6 +115,19 @@ export async function loadConfig(
     config: config.collections === undefined ? { ...config, collections: {} } : (config as ContentConfig),
     configFile,
   }
+}
+
+/**
+ * A hint for a CommonJS file evaluated as an ES module, or `''`. Never
+ * "rename it to .cjs" when the failing frame already is a `.cjs` file.
+ */
+function commonJsHintFor(err: Error): string {
+  if (!/\b(?:module|exports|require) is not defined\b/.test(err.message)) return ''
+  if (failingFrameIsCjs(err)) {
+    return '\nA .cjs file was evaluated as an ES module, which the content config loader never does: load the config through the plugin (or `viteRunnerLoader`), or convert that file to ESM.'
+  }
+
+  return '\nA file the config imports looks like CommonJS: rename it to .cjs (loaded with require()) or convert it to ESM.'
 }
 
 /** Whether the first stack frame of `err` is in a `.cjs` file. */

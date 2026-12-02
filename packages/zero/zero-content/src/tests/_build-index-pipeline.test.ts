@@ -35,6 +35,7 @@ const writeConfig = (config: unknown) =>
   config === null
     ? fs.rm(path.join(root, 'content.config.ts'), { force: true })
     : fs.writeFile(path.join(root, 'content.config.ts'), `export default ${JSON.stringify(config)}\n`)
+
 let savedInner: string | undefined
 
 const CONFIG = {
@@ -53,6 +54,7 @@ beforeEach(async () => {
   await fs.mkdir(path.join(root, 'src', 'content', 'docs'), { recursive: true })
   await fs.writeFile(path.join(root, 'content.config.ts'), 'export default {}')
 })
+
 afterEach(async () => {
   if (savedInner === undefined) delete process.env.PYREON_ZERO_SSG_INNER_BUILD
   else process.env.PYREON_ZERO_SSG_INNER_BUILD = savedInner
@@ -88,6 +90,7 @@ async function harness(opts: Record<string, unknown> = {}, config: unknown = CON
     warn: (m: unknown) => warnings.push(String(m)),
     error: (m: unknown) => { errors.push(String(m)); throw new Error(String(m)) },
   }
+
   return {
     warnings,
     errors,
@@ -96,6 +99,7 @@ async function harness(opts: Record<string, unknown> = {}, config: unknown = CON
       const abs = path.join(root, relPath)
       await fs.mkdir(path.dirname(abs), { recursive: true })
       await fs.writeFile(abs, body)
+
       return (plugin.transform as never as (
         this: unknown, code: string, id: string,
       ) => Promise<unknown>).call(ctx, body, abs)
