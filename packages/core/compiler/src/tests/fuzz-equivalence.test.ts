@@ -133,6 +133,48 @@ interface Ctx {
    * template decision. Its own stream keeps every earlier draw unchanged.
    */
   rnd7: () => number
+  /**
+   * An EIGHTH independent stream for the ASYNC arm (#5006): `App` is async and
+   * `await` sits in attribute values, children, component props, spreads,
+   * ternaries beside a signal read, template literals and fused text, plus an
+   * `await` inside a nested async function (which keeps its own wrapping). An
+   * awaited expression is a value evaluated once, so no accessor may hold it.
+   * Its own stream keeps every earlier draw unchanged for non-async seeds.
+   */
+  rnd8: () => number
+  aw: boolean
+}
+
+/** An `await` in an attribute position (`App` is async when drawn). */
+function genAwaitAttr(c: Ctx): string {
+  const s = c.signals.length ? pick(c.rnd8, c.signals) : 'ext'
+  return pick(c.rnd8, [
+    `title={await aw(1)}`,
+    `class={${s}() ? await aw(2) : "c"}`,
+    'data-x={`v${await aw(3)}`}',
+    `style={{ color: await aw(4) }}`,
+    `{...(await aw(5))}`,
+    `onClick={async () => { await aw(6) }}`,
+    `data-y={(async () => await aw(7))()}`,
+    `title={(await aw(9)) as string}`,
+    `data-z={${s} + (await aw(10))}`,
+  ])
+}
+
+/** An `await` in a child position. */
+function genAwaitChild(c: Ctx): string {
+  const s = c.signals.length ? pick(c.rnd8, c.signals) : 'ext'
+  return pick(c.rnd8, [
+    `{await aw(11)}`,
+    `{${s}() ? await aw(12) : <b>x</b>}`,
+    `{(await aw(13)).map((r) => <li>{r}</li>)}`,
+    `<Comp1 v={await aw(14)} w={${s}} />`,
+    `<Comp2>{await aw(15)}</Comp2>`,
+    `<p>a {${s}} b {await aw(16)}</p>`,
+    `<span>{(await aw(17))!}</span>`,
+    `<Comp0 render={async () => <b>{await aw(18)}</b>} />`,
+    `<li key={await aw(19)}>k</li>`,
+  ])
 }
 
 /** A fixed child the client template lowers to a `<!>` placeholder when it is
@@ -418,11 +460,13 @@ function genAttrs(c: Ctx): string {
       ]),
     )
   }
+  if (c.aw && c.rnd8() < 0.3) parts.push(genAwaitAttr(c))
 
   return parts.length ? ' ' + parts.join(' ') : ''
 }
 
 function genChild(c: Ctx): string {
+  if (c.aw && c.rnd8() < 0.2) return genAwaitChild(c)
   if (c.rnd7() < 0.12) return genFixedChild(c)
   if (c.pd && c.rnd2() < 0.12) {
     const e = PD_EXPRS[Math.floor(c.rnd2() * PD_EXPRS.length)]!
@@ -525,23 +569,29 @@ function genElement(c: Ctx): string {
 }
 
 /** Re-shape a generated `function App(…) { … }` into a container form. */
-function wrapAppLines(app: string[], wrap: number, hasProps: boolean): string[] {
+function wrapAppLines(app: string[], wrap: number, hasProps: boolean, isAsync = false): string[] {
   const inner = app.slice(1, -1)
   const close = app[app.length - 1]!
   const params = hasProps ? 'props' : ''
+  const a = isAsync ? 'async ' : ''
   switch (wrap) {
     case 1:
-      return [`const App = (${params}) => {`, ...inner, close]
+      return [`const App = ${a}(${params}) => {`, ...inner, close]
     case 2:
-      return [`const holder = {`, `  App: (${params}) => {`, ...inner, `  },`, `}`, `const App = holder.App`]
+      return [`const holder = {`, `  App: ${a}(${params}) => {`, ...inner, `  },`, `}`, `const App = holder.App`]
     case 3:
-      return [`const W = (C) => (${params}) => {`, ...inner, close, `const App = W(null)`]
+      return [`const W = (C) => ${a}(${params}) => {`, ...inner, close, `const App = W(null)`]
     case 4:
-      return hasProps ? [`const App = (props = {}) => {`, ...inner, close] : app
+      return hasProps ? [`const App = ${a}(props = {}) => {`, ...inner, close] : app
     default:
       return app
   }
 }
+
+/** The async arm's stream; its first draw decides whether `App` is async. */
+const asyncStream = (seed: number) => mulberry32((seed ^ 0x3c6ef372) >>> 0)
+const ASYNC_RATE = 0.3
+const isAsyncSeed = (seed: number) => asyncStream(seed)() < ASYNC_RATE
 
 function genComponent(seed: number): string {
   const rnd = mulberry32(seed)
@@ -573,7 +623,9 @@ function genComponent(seed: number): string {
   const pq = props && rnd5() < 0.5
   const rnd6 = mulberry32((seed ^ 0x5f3759df) >>> 0)
   const rnd7 = mulberry32((seed ^ 0x7f4a7c15) >>> 0)
-  const c: Ctx = { rnd, signals, props, depth: 0, idc: { n: 0 }, helpers, pd, rnd2, rnd3, rnd4, rnd5, pq, rnd6, rnd7 }
+  const rnd8 = asyncStream(seed)
+  const aw = rnd8() < ASYNC_RATE
+  const c: Ctx = { rnd, signals, props, depth: 0, idc: { n: 0 }, helpers, pd, rnd2, rnd3, rnd4, rnd5, pq, rnd6, rnd7, rnd8, aw }
   const lines: string[] = [`import { signal, computed } from "@pyreon/reactivity"`]
   lines.push(...helperLines)
   const body: string[] = []
@@ -609,7 +661,7 @@ function genComponent(seed: number): string {
   const before = rnd() < 0.5
   if (before) lines.push(...sibling)
   const appLines = [
-    `function App(${props ? 'props' : ''}) {`,
+    `${aw ? 'async ' : ''}function App(${props ? 'props' : ''}) {`,
     ...body,
     // The `pq` sites ride in a fragment beside the element only when the arm
     // is drawn, so every other seed's return is byte-for-byte unchanged.
@@ -622,7 +674,7 @@ function genComponent(seed: number): string {
   // in a different container — an arrow, an object-literal property, a
   // higher-order return, or a defaulted props param. Drawn from rnd3 so the
   // default-form seeds stay the original function declaration.
-  lines.push(...wrapAppLines(appLines, Math.floor(rnd3() * 5), props))
+  lines.push(...wrapAppLines(appLines, Math.floor(rnd3() * 5), props, aw))
   if (!before) lines.push(...sibling)
 
   return lines.join('\n')
@@ -802,6 +854,35 @@ describe('seeded JavaScript fallback — client + SSR', () => {
     },
   )
 
+  // The async arm (#5006): an awaited expression is evaluated once, where the
+  // async component body runs. Parsing proves no accessor holds one; the count
+  // proves none was dropped or duplicated (a template once dropped a nested
+  // element's key, and with it the key's `await`).
+  test(
+    `${SEEDS} seeds: every await in an async component survives exactly once`,
+    { timeout: SWEEP_TIMEOUT_MS },
+    () => {
+      // `aw(6)` sits in an event handler, which the server emit drops.
+      const count = (text: string) => text.match(/await aw\((?!6\))/g)?.length ?? 0
+      let exercised = 0
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        const src = genComponent(seed)
+        const n = count(src)
+        if (n === 0) continue
+        exercised++
+        for (const { label, ssr, ssrTemplate, templatizeComponentChildren: tcc } of MODES) {
+          const out = transformJSX_JS(src, 'fuzz.tsx', {
+            ssr,
+            ssrTemplate,
+            templatizeComponentChildren: tcc === true,
+          }).code
+          expect(count(out), `await count: seed=${seed} mode=${label}\n${src}\n${out}`).toBe(n)
+        }
+      }
+      expect(exercised, 'the grammar stopped generating await').toBeGreaterThan(SEEDS * 0.15)
+    },
+  )
+
   // Backend agreement cannot see a bug both backends share: a member tag
   // (`<Ns.CompN>`) once compiled as a DOM element in BOTH, so its props were
   // unbranded arrows (#4368). The metamorphic oracle: renaming every member tag
@@ -865,6 +946,7 @@ describe('seeded JavaScript fallback — client + SSR', () => {
     `the ${MODES[3]!.label} mode actually changes the emit`,
     { timeout: SWEEP_TIMEOUT_MS },
     () => {
+      let measured = 0
       let differs = 0
       let appendForm = 0
       let componentSlotForm = 0
@@ -874,18 +956,25 @@ describe('seeded JavaScript fallback — client + SSR', () => {
       const COMPONENT_SLOT = /_mountSlot\(<[A-Z]/
       for (let seed = 1; seed <= SEEDS; seed++) {
         const src = genComponent(seed)
+        // Measured over the grammar as it stood: an async seed (#5006) keeps
+        // every tree holding an `await` on h(), so it absorbs nothing. The
+        // other seeds draw exactly the source they drew before that arm.
+        if (isAsyncSeed(seed)) continue
+        measured++
         const off = transformJSX_JS(src, 'fuzz.tsx', {}).code
         const on = transformJSX_JS(src, 'fuzz.tsx', { templatizeComponentChildren: true }).code
         if (off !== on) differs++
         if (on.includes('_mountChild(')) appendForm++
         if (COMPONENT_SLOT.test(on)) componentSlotForm++
       }
-      // Measured at SEEDS=5000: differs=890 (17.8%), append=890, componentSlot=0.
+      // Measured at SEEDS=5000 before the async arm (#5006) existed, over every
+      // seed: differs=890 (17.8%), append=890, componentSlot=0. Async seeds are
+      // skipped above, so the rest draw that same grammar.
       // The floor is well under the observed rate so ordinary grammar drift does
       // not red it, while a mode that went dead does. It was 0.2 when the option
       // also emitted a placeholder form; declining those shapes instead of
       // absorbing them is what moved the rate, and 890/5000 is the honest figure.
-      expect(differs, 'option had no effect on any seed').toBeGreaterThan(SEEDS * 0.1)
+      expect(differs, 'option had no effect on any seed').toBeGreaterThan(measured * 0.1)
       // Not a coincidence, and the sharpest statement of what the option now does:
       // it changes the emit EXACTLY when it absorbs. Every shape it declines bails
       // to `h()`, which is byte-identical to the option being off.

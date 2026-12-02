@@ -435,6 +435,47 @@ targets agree on. `<Stack>` is a layout box, not a scroller, and the compiler
 does not warn here on purpose: the shape is ordinary and usually harmless, and
 a warning on every list would be noise.
 
+**A scroller inside an unbounded scroller is named.** Compose requires a
+scrollable to be measured with a bounded maximum along its own axis; otherwise
+it throws an `IllegalStateException` at measure time ("measured with an
+infinity maximum height"). Two things leave that maximum unbounded: the content
+of a `<Scroll>` that keeps its scroll modifier (it has more than a lone `<For>`),
+along its axis, and each row of a `<For>` (a `LazyColumn` item), vertically.
+So a `<For>` or a vertical `<Scroll>` inside either crashes, and so does a
+horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
+fine: a horizontal carousel inside a list row or a vertical page is the
+ordinary layout, and is not named.
+
+An element in between bounds the inner scroller when the emit gives it a
+definite maximum on that axis: `style={{ height: 240 }}` or `maxHeight` for
+vertical, `width` / `maxWidth` for horizontal, in every branch of a conditional
+style. A percentage, `minHeight` or a `height` prop on a `<Stack>` lowers to no
+native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
+`<Scroll>` (its scroll modifier comes first in the chain); put it on a `<Stack>`
+around it. It does bound the `<Scroll>`'s content: the size sits inside the
+scroll modifier, so a `<For>` among the children of a `<Scroll style={{ height: 300 }}>`
+is measured with a finite height and is not named. The content of a `<Modal open>` (a `Dialog`, a window of its own)
+is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
+
+`check` names the shape wherever the inner scroller sits: a nested element, a
+render-prop callback (`<Data>{(list) => <For …/>}</Data>`, `Data` in the same file), a conditional, a
+slot, or a same-file component or view helper that renders one (a helper
+wherever it is called, or passed by reference as a render prop), judged by the
+same rule as the inline shape (#4970). Content you pass into a same-file
+component (`children`, a view slot, a render prop) is judged inside the frames
+that component puts around it: a list passed to a wrapper that caps its
+children's height is fine, and a list passed to a wrapper that renders its
+children inside its own `<Scroll>` is named. The fix it suggests depends on the shape:
+a list in a `<Scroll>` gets a `<Scroll>` of its own (or a fixed height); a list
+in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
+lazy list. Content you pass into a component from ANOTHER file is judged as
+before (its frames are not known here): a `<For>` reached through the JSX
+children of a `<Scroll>` with other children is named, even when that component
+caps its height, and anywhere else (a `<For>` row, a render-prop callback, a
+conditional, a horizontal `<Scroll>`) it is not. Not yet seen: a component from
+another file that renders a list, and a scroller a plugin emits (the charts data
+view).
+
 ### Content
 
 | Primitive | Web | iOS | Android |
@@ -1385,9 +1426,10 @@ every warning; treat any warning as "this construct is outside v1."
 | `x++` / `x--` | value-position degrades to `x + 1` (side effect dropped — warning); statement-position composes via `.update` |
 | `sig.set(v)` / `sig.update(fn)` | lower to native assignment; `.update` needs a single-param expression-body arrow whose param isn't shadowed |
 | `sig.subscribe(fn)` / `sig.direct(fn)` / `sig.trigger()` / `sig.debug()` / a computed's `.dispose()` / a storage signal's `.remove()` | NOT lowered — NAMED. Natively a signal is a plain property holding the value, not a signal object; the warning says what to write instead (an `effect()` for a subscription, `.set(initial)` to reset a storage signal, whose stored entry is then overwritten rather than deleted). `native-signal-object-methods.test.ts` |
-| object literals | construct declared structs / synthesized types; an **anonymous all-scalar-literal** object (`{ id: 1, name: 'a' }`) matching no declared struct **synthesizes** a module-scope struct (Swift `Codable`) / data class (Kotlin), deduped by field name:type shape (`__Obj0`, …; cross-target names align) — replaces the old labelled-tuple emit (illegal single-field Swift tuple; tuple key-paths break `ForEach(id:)`). A **non-literal field whose type INFERS to a scalar** (`{ id: count(), name: label() }` — signal reads) now synthesizes too; only a non-scalar (array / nested-object / typeRef) field keeps the tuple emit. `{ ...t, field: v }` becomes Swift IIFE-copy / Kotlin `.copy(...)` for ANY source expression whose type is known — the signal-read update `u.set({ ...u(), age: n })`, a member `{ ...props.user, … }`, a call — and the result keeps the source's type, so a `computed` returning it is typed; a source whose type cannot be inferred is emitted with its overrides and named by a warning (before, every non-identifier source dropped the spread entirely, silently) |
+| object literals | construct declared structs / synthesized types; an **anonymous all-scalar-literal** object (`{ id: 1, name: 'a' }`) matching no declared struct **synthesizes** a module-scope struct (Swift `Codable`) / data class (Kotlin), deduped by field name:type shape (`__Obj0`, …; cross-target names align) — replaces the old labelled-tuple emit (illegal single-field Swift tuple; tuple key-paths break `ForEach(id:)`). A **non-literal field whose type INFERS to a scalar** (`{ id: count(), name: label() }` — signal reads) now synthesizes too; a CONDITIONAL field (`flag ? ['a'] : ['b']`, `flag ? ['a'] : []`, `flag ? { a: 1 } : { a: 2 }`) has the type its branches share (an untyped `[]` branch takes the other branch's array type) and a typed empty array (`[] as string[]`) types itself (#4956); a conditional whose branches share no type is NAMED on both targets. A read whose inferred type is an array of scalars or an optional scalar (`list()`, `maybe()?.id`, `xs() ?? []`) types its field too. A field whose value is a struct / class read keeps the tuple emit and is NAMED: every literal the synthesis rejects carries a cause (a generic one when no specific rule explains it), reported when the tuple reaches the final emit. A struct initializer keeps JavaScript's source evaluation order of its values (Swift binds two effectful values in source order when declaration order would swap them; Kotlin passes them in source order). `{ ...t, field: v }` becomes Swift IIFE-copy / Kotlin `.copy(...)` for ANY source expression whose type is known — the signal-read update `u.set({ ...u(), age: n })`, a member `{ ...props.user, … }`, a call — and the result keeps the source's type, so a `computed` returning it is typed; a source whose type cannot be inferred is emitted with its overrides and named by a warning (before, every non-identifier source dropped the spread entirely, silently) |
 | array literals + spreads | `[...xs, item]` → concatenation |
 | zero-param accessor arrows in condition positions | unwrap to their body (`when={() => cond()}`) |
+| BLOCK-bodied accessors (`each={() => { const kept = …; return kept }}`, `when`, a primitive's or `<WebView>`'s value prop, a text child, an invoked `(() => { …; return x })()`) | at the component's own JSX level, on `<For>` / `<Show>` / `<WebView>` or a primitive, a block whose every path returns a non-JSX value is lifted into a synthetic component `computed` and read from there (`block-accessor-lift.ts`; both targets, compiled by `native-block-accessor.test.ts`). Every reader of an accessor — the compiler's and every package plugin's (a chart host's `data`, a Flow `<path d>`) — goes through one helper (`accessorBody`, exported from `@pyreon/native-compiler/plugin-api`), so any block it cannot lower — inside a callback (a `<For>` row, a render prop), with a path that returns nothing, returning JSX on a path, or `async` — is NAMED on both targets, never read as `""` in silence (#4950). The emit still carries the empty value, so the warning is the fix's pointer. `native-block-accessor-readers.test.ts` parses the compiler's and every plugin's sources and fails on any other read of a zero-parameter arrow's `.body`. On Android a computed (lifted or written) that reads a prop or a plain `value` binding is `remember`ed keyed on them, so it recomputes when they change. On a USER component's prop a block arrow is never lifted and is passed through as a closure: right for a prop the component declares as a function. On a prop it declares as a VALUE (`title: string`, optional or not) the closure is a type error on both targets, so the shape is warned BY NAME on both (`<Label title>: a block-bodied arrow … is passed to \`title\`, which \`Label\` declares as a value`) and the native build fails until the statements move into a component-level `computed` or the arrow gets an expression body. A prop whose type the compiler cannot see (a component from another file) gets no such warning |
 | zero-arg accessors in TEXT/child position | both spellings resolve to the VALUE: the inline arrow `{() => shout()}` unwraps to its body, and a bare reference to a zero-arg function (`const shout = () => …` used as `{shout}`) is CALLED. Native has no accessor concept — the surrounding body re-runs — so the call is the equivalent. Scope is text/child position and arity zero: a bare reference in PROP position (`onPress={handler}`) stays a reference, and a function taking arguments is left alone |
 
 **Types**
@@ -1681,6 +1723,37 @@ const selected = signal('')
 // In the hosted page — a tapped bar reports back:
 bar.addEventListener('click', () => window.pyreonPostMessage(region))
 ```
+
+**When the bridge exists.** Every host defines `window.pyreonPostMessage`
+before the page's first script wherever the platform allows it: iOS always (a
+document-start `WKUserScript`), Android when the system WebView supports
+androidx.webkit's document-start scripts (`WebViewCompat.addDocumentStartJavaScript`),
+and the web for `html` (the `srcdoc` starts with the bridge). Otherwise (a web
+`src` page, an Android WebView without that feature, the first page after a
+cross-origin redirect) it appears after the page started, and the host
+dispatches a `pyreonready` window event when it does. A page that posts while it
+starts therefore uses the bridge if it is a function and otherwise waits for
+that event; it never needs to poll, and `connectWebHost().emit` does it for you,
+keeping what it is given meanwhile:
+
+```js
+function whenHosted(cb) {
+  if (typeof window.pyreonPostMessage === 'function') cb()
+  else window.addEventListener('pyreonready', cb, { once: true })
+}
+whenHosted(() => window.pyreonPostMessage('ready'))
+```
+
+On Android the document-start bridge needs androidx.webkit, which
+`pyreon-native wire` adds (with an R8 keep rule) only to an app whose code
+uses `<WebView>`; an app without it builds and uses the late bridge plus
+`pyreonready`. An app module from create-multiplatform 0.54 or earlier (it does
+not read `pyreon-native.dependencies`) keeps building with the late bridge, and
+`wire` prints the Gradle lines that bring the document-start one in
+(androidx.webkit 1.18 needs compileSdk 33 and minSdk 24).
+On the web a `srcdoc` page inherits the app's Content-Security-Policy: under a
+`script-src` without `'unsafe-inline'` the bridge arrives on load (announced by
+`pyreonready`) instead of at document start.
 
 Together these make a webview-hosted chart a first-class interactive
 member of the native app: live native data flows in, user events flow

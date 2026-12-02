@@ -29,6 +29,12 @@
 //
 //     window.pyreonPostMessage("the-payload-string");
 //
+// It exists before the page's first script runs (a `WKUserScript` at
+// `.atDocumentStart`, main frame only), and announces itself with a
+// `pyreonready` window event, as on Android and the web, where the bridge can
+// appear after the page started (see "When the bridge exists" in
+// PyreonWebView.kt).
+//
 // On iOS that shim forwards to a `WKScriptMessageHandler` named
 // `pyreonNative`; the coordinator receives the string and invokes the
 // native `onMessage` closure (e.g. `onMessage={(m) => selected.set(m)}`),
@@ -725,10 +731,15 @@ private let _pyreonActivationRecorder =
 private func _pyreonNowMs() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
 
 /// The document-start shim defining the unified reverse-bridge API. Same
-/// `window.pyreonPostMessage(...)` contract on web + Android.
-private let _pyreonReverseBridgeShim =
+/// `window.pyreonPostMessage(...)` contract on web + Android, including the
+/// `pyreonready` window event that announces it (#4958). Here the bridge always
+/// exists before the page's first script, so the event fires before any page
+/// listener exists; it is dispatched anyway so the contract ("a function, else
+/// wait for `pyreonready`") holds on every host without a platform check.
+let _pyreonReverseBridgeShim =
     "window.pyreonPostMessage = function(m) {"
     + " window.webkit.messageHandlers.\(_pyreonMessageHandlerName).postMessage(String(m)); };"
+    + " try { window.dispatchEvent(new Event('pyreonready')); } catch (e) {}"
 
 /// Shared navigation delegate — tracks page-load completion so `data` is
 /// pushed once the DOM exists, and re-pushed on later `data` changes. Also

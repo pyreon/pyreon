@@ -26,10 +26,17 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { _resetCompileCacheForTesting, hasMarkdownInContentDir } from '../internal-server'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 
 const TMP = path.join(process.cwd(), 'src', 'tests', '__cache_tmp__')
 let root: string
+
+/** Write the config the plugin loads from disk, through its one loader (`null`: no config file). */
+const writeConfig = (config: unknown) =>
+  config === null
+    ? fs.rm(path.join(root, 'content.config.ts'), { force: true })
+    : fs.writeFile(path.join(root, 'content.config.ts'), `export default ${JSON.stringify(config)}\n`)
 
 const CONFIG = {
   collections: { docs: { type: 'pages', path: 'src/content/docs', schema: {} } },
@@ -50,13 +57,15 @@ afterEach(async () => {
 async function buildHarness() {
   const plugin = content()
   const ctx = { warn: () => {}, error: (m: unknown) => { throw new Error(String(m)) } }
+  await writeConfig(CONFIG)
   await (plugin.configResolved as (c: unknown) => Promise<void>)({
     root, command: 'build', base: '/', build: { outDir: 'dist' },
   } as never)
   await (plugin.configureServer as (s: unknown) => Promise<void>)({
     middlewares: { use: () => {} },
-    ssrLoadModule: async (f: string) =>
-      /content\.config\./.test(f) ? { default: CONFIG } : {},
+    // Dev loads the config through the server's SSR graph; this stand-in
+    // loads the real file with a standalone Vite runner.
+    ssrLoadModule: (f: string) => defaultLoader(f),
     config: { logger: { warn: () => {} } },
   } as never)
   return {

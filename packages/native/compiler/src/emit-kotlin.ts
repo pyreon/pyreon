@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -105,6 +106,7 @@ import {
   resolveColor,
   resolveRadius,
   resolveSpace,
+  CANONICAL_PRIMITIVES,
 } from './canonical-primitives'
 import { missingTabRootWarning, planRouterTabs, planSplitSidebar, planTabs, tabRootRoute } from './navigation-lowering'
 import type { RouterTabIR } from './navigation-lowering'
@@ -116,7 +118,8 @@ import {
   buildJsonLiteralParts,
   type JsonLiteralPart,
   subsetStructName,
-  explainUntypeableField,
+  untypeableFieldReason,
+  reorderChangesEffects,
   synthLiteralStructName,
   synthTypedStructName,
   namedInlineParamType,
@@ -132,6 +135,8 @@ import {
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
+  untypeableLiteralConsequence,
+  untypeableTupleLabel,
 } from './expr-utils'
 import {
   nilCoalesceTernary,
@@ -199,6 +204,7 @@ import {
   extractTextTypography,
   kotlinTextTypographyArgs,
   PRESSED_STATE_IDENT,
+  styleBoundedAxes,
   styleToNativeModifiers,
   styleUsesPressedState,
 } from './style-to-native'
@@ -441,7 +447,10 @@ function kotlinStructCtorArgs(
     _synthExprStructs.find((st) => st.name === structName) ??
     _synthStateClassesKotlin.get(structName)
   const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
-  return orderFieldsByStructK(fields, structName)
+  // Kotlin evaluates named arguments in the order WRITTEN, so a reorder that would move two effectful values
+  // (`{ a: f(), b: g() }` into a class declared `b, a`) keeps the literal's source order — JavaScript's order.
+  const declared = orderFieldsByStructK(fields, structName)
+  return (reorderChangesEffects(fields, declared) ? fields : declared)
     .map((f) => {
       const ft = fieldT.get(f.name)
       const raw = withExpectedTypeKotlin(ft, () => emitKotlinExpr(f.value, indent))
@@ -692,6 +701,34 @@ function withExpectedTypeKotlin<T>(t: TypeIR | undefined, fn: () => T): T {
     _expectedTypeKotlin = prev
     _activeEnumType = prevEnum
   }
+}
+
+/**
+ * `remember` for a computed's `derivedStateOf`, keyed on what the snapshot system cannot see change. A derived state
+ * tracks the snapshot STATE it reads (signals, other computeds), but a prop is a plain parameter of the composable
+ * and a `value` binding a plain local: without keys the lambda keeps the FIRST composition's values for good, where
+ * the web recomputes the computed from the current ones (and the Swift getter does). Keyed on each prop and value
+ * binding the body reads, it is rebuilt when one changes.
+ */
+function computedRemember(body: unknown): string {
+  const keys = new Set<string>()
+  const visit = (n: unknown): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const e = n as { kind?: string; object?: { kind?: string; name?: string }; property?: string; name?: string }
+    if (e.kind === 'member' && e.object?.kind === 'identifier' && e.object.name === _activePropsParamName && e.property !== undefined) {
+      keys.add(kotlinIdent(e.property))
+      return
+    }
+    if (e.kind === 'identifier' && e.name !== undefined && _componentValueNamesK.has(e.name)) keys.add(kotlinIdent(e.name))
+    for (const v of Object.values(n)) visit(v)
+  }
+  visit(body)
+
+  return keys.size === 0 ? 'remember' : `remember(${[...keys].join(', ')})`
 }
 
 /** G1: every signal name in scope — see emit-swift.ts for the rationale. */
@@ -1010,6 +1047,9 @@ export function emitKotlin(
   _componentPropsMapKotlin = new Map(components.map((c) => [c.name, c.props]))
   _componentSlotsMapKotlin = new Map(components.map((c) => [c.name, slotPropsOf(c)]))
   _moduleViewHelpersKotlin = moduleViewHelpers(moduleDecls)
+  _scrollFrames = []
+  _slotScrollFrames = collectSlotScrollFrames(components)
+  _scrollRenderers = collectScrollRenderers(components, _moduleViewHelpersKotlin, _slotScrollFrames)
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
@@ -1168,6 +1208,9 @@ export function emitKotlin(
   _componentSlotsMapKotlin = new Map()
   _activeSlotsKotlin = new Map()
   _moduleViewHelpersKotlin = new Map()
+  _scrollRenderers = new Map()
+  _slotScrollFrames = new Map()
+  _scrollFrames = []
   _viewHelpersKotlin = new Map()
   _jsxFnNames = new Set()
   _aliasImports = new Map()
@@ -1414,6 +1457,8 @@ interface KotlinCtx {
 // emit so the `member` case can rewrite `props.title` → `title`.
 // Reset to undefined after each component.
 let _activePropsParamName: string | undefined
+/** The component's plain `value` bindings — recomputed on every composition, not snapshot state. */
+let _componentValueNamesK: ReadonlySet<string> = new Set()
 
 // Module-scoped store definitions for the active module emit — mirrors
 // emit-swift's `_storeDefs`. Feeds `buildInferenceCtx` so a block-body
@@ -1473,6 +1518,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     ),
   )
   _activePropsParamName = c.propsParamName
+  _componentValueNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'value' ? [d.name] : [])))
   // Build the per-component signal-name → enum-type-name map for use
   // at `.set()` call sites — mirrors Swift emit. Note: the type field
   // is read BEFORE emitKotlinDecl runs so the decl emit can see the
@@ -2082,12 +2128,12 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     const bodyLines = emitKotlinStmtLines(d.body, 6, bodyCtx).join('\n')
     _kotlinExprInferCtx.locals = savedLocals
 
-    return [`val ${kotlinIdent(d.name)} by remember { derivedStateOf {`, bodyLines, `    } }`].join(
+    return [`val ${kotlinIdent(d.name)} by ${computedRemember(d.body)} { derivedStateOf {`, bodyLines, `    } }`].join(
       '\n',
     )
   }
 
-  return `val ${kotlinIdent(d.name)} by remember { derivedStateOf { ${emitKotlinExpr(d.expr!, 0)} } }`
+  return `val ${kotlinIdent(d.name)} by ${computedRemember(d.expr!)} { derivedStateOf { ${emitKotlinExpr(d.expr!, 0)} } }`
 }
 
 /**
@@ -2588,6 +2634,9 @@ function emitKotlinSlotArg(
   const forwarded = activeSlotRefKotlin(x)
   if (forwarded !== undefined) return kotlinIdent(forwarded.name)
   if (x.kind === 'identifier' && _viewHelpersKotlin.has(x.name)) {
+    // Passed by reference (`render={rowsView}`), the helper renders where the slot does: checked here, inside the
+    // frames the component puts around that slot (`withSlotScrollFrames`).
+    viewHelperScrollHazards(x.name)
     // Wrapped, never `::renderRow` — the Compose compiler rejects a function
     // reference to a @Composable.
     const h = _viewHelpersKotlin.get(x.name)!
@@ -2934,6 +2983,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const helper = integerOpHelper(s.op[0]!, s.target, s.value)
         if (helper !== undefined) return `${target} = ${helper}(${target}, ${value})`
       }
+
       return `${target} ${s.op} ${coerced}`
     }
     case 'return': {
@@ -3814,6 +3864,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
   // lambdas propagate the exception out of the call, as JS does (see `case 'call'`).
   if (e.kind === 'arrow' && _kotlinThrowCtx !== 'none' && !_kotlinRethrowingArrows.has(e))
     return withKotlinThrowCtx('none', () => emitKotlinExpr(e, indent))
+  // Every view-helper call is emitted here, whatever position it sits in (a child, a ternary branch, a <For> row, a
+  // render prop's body): THE place its scrollers are checked against the frames around it (#4970).
+  if (e.kind === 'call' && e.callee.kind === 'identifier') viewHelperScrollHazards(e.callee.name)
   if (e.kind === 'call' && !_kotlinSeededCalls.has(e)) {
     const bindings = kotlinCallbackParamBindings(e)
     if (bindings.length > 0) {
@@ -5272,6 +5325,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           _needsKotlinThrown = true
           const obj = emitKotlinExpr(e.object, indent)
           const optional = dot === '?.' || t.kind === 'union'
+
           return optional ? `${obj}?.let { ${ERROR_MESSAGE_FN}(it) }` : `${ERROR_MESSAGE_FN}(${obj})`
         }
       }
@@ -5573,6 +5627,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const arg = emitKotlinExpr(e.argument, indent)
         return `${arg}.also { ${arg} = ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1L) }`
       }
+
       return `${emitKotlinExpr(e.argument, indent)}${e.op}`
     case 'arrow': {
       // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded,
@@ -5664,7 +5719,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (spreadConcat !== null) return spreadConcat
       const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
 
-      return `listOf(${e.elements.map((el) => withExpectedTypeKotlin(elT, () => emitKotlinExpr(el, indent))).join(', ')})`
+      // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`).
+      return `listOf(${e.elements.map((el) => withExpectedTypeKotlin(elT, () => emitKotlinExpr(asFloatLiteral(el, elT), indent))).join(', ')})`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
@@ -5811,11 +5867,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           (ex) => inferType(ex, _kotlinExprInferCtx),
         )
         if (synthName !== null) {
-          const args = e.fields
-            .map((f) => `${kotlinMember(f.name)} = ${emitKotlinExpr(f.value, indent)}`)
-            .join(', ')
-
-          return `${kotlinIdent(synthName)}(${args})`
+          // Through the struct's own field types, as the Swift twin does: a nested literal then constructs the
+          // struct the FIELD names (`[__Obj4(name = "a")]`), not a declared look-alike it matches by name
+          // (`listOf(Tag(name = "a"))` for a `List<__Obj4>` field, which kotlinc rejects).
+          return `${kotlinIdent(synthName)}(${kotlinStructCtorArgs(e.fields, synthName, indent)})`
         }
         // Last resort before the (INVALID-Kotlin) tuple: match an
         // already-synthesized struct by field-NAME-set. `synthLiteralStructName`
@@ -5850,9 +5905,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           return `${kotlinIdent(byNames.name)}(${args})`
         }
       }
-      warnUntypeableObjectLiteral(e.fields, 'Kotlin')
+      warnUntypeableObjectLiteral(e.fields)
       const fields = e.fields
-        .map((f) => `${f.name} = ${emitKotlinExpr(f.value, indent)}`)
+        .map((f) => `${untypeableTupleLabel(f.name, 'kotlin')} = ${emitKotlinExpr(f.value, indent)}`)
         .join(', ')
 
       return `(${fields})`
@@ -5871,10 +5926,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
  *
  *   Kotlin  `(id = "a", parent = null)` — named arguments with no constructor.
  *           Not valid Kotlin; the Gradle build dies on it.
- *   Swift   `(id: "a", parent: nil)` typed `Any` — a labelled tuple, which
+ *   Swift   `(id: "a", tags: [1, "x"])` typed `Any` — a labelled tuple, which
  *           COMPILES. Tuples are not `Codable`, so `PyreonJSON.encode`, a
  *           `<WebView data=>` push, or a Saver silently produce the wrong bytes.
- *           Compiling and being wrong is worse than not compiling.
+ *           Compiling and being wrong is worse than not compiling. (A ONE-field
+ *           `(a: …)` and a `nil` field do not compile:
+ *           `untypeableLiteralConsequence` words each case.)
  *
  * Warning HERE rather than in the parser is the point. The first version of
  * this diagnostic pattern-matched the one shape that had been observed — an
@@ -5888,20 +5945,14 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
  * lowers correctly today (the annotation supplies the missing types and both
  * targets emit a real struct), and a spec asserts it still does.
  */
-function warnUntypeableObjectLiteral(
-  fields: { name: string; value: ExprIR }[],
-  target: 'Kotlin' | 'Swift',
-): void {
+function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
   const causes: string[] = []
   for (const f of fields) {
-    const why = explainUntypeableField(f.value)
+    const why = untypeableFieldReason(f.value, _synthExprStructs, _synthExprStructKeys, (ex) => inferType(ex, _kotlinExprInferCtx))
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
   }
   if (causes.length === 0) return
-  const consequence =
-    target === 'Kotlin'
-      ? 'the emit falls back to a tuple — named arguments with no constructor, which is INVALID Kotlin and fails the Gradle build'
-      : 'the emit falls back to a labelled tuple, which COMPILES but is not `Codable` — so `PyreonJSON.encode` and a `<WebView data=>` push silently produce the wrong bytes at runtime'
+  const consequence = untypeableLiteralConsequence('Kotlin', fields)
   _emitWarnings.push(
     `object literal { ${fields.map((f) => f.name).join(', ')} }: no struct could be synthesized ` +
       `because ${causes.join('; ')}. So ${consequence}. Annotate the declaration ` +
@@ -6199,6 +6250,13 @@ function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
 
   warnUnreadKotlinAttrs(e)
 
+  // The element as Compose's scrollable rule sees it (a scroller, a size bound, a component that renders scrollers),
+  // checked and tracked where it is emitted, whatever position it sits in (#4970).
+  return withScrollRole(e, () => emitKotlinJsxTag(e, indent))
+}
+
+function emitKotlinJsxTag(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  const tag = e.tag
   if (tag === 'For') return emitKotlinFor(e, indent)
   if (tag === 'Show') return emitKotlinShow(e, indent)
   if (tag === 'Transition') return emitKotlinTransition(e, indent)
@@ -8269,6 +8327,7 @@ function emitKotlinWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string 
       ? `onDownloadError = ${emitKotlinMessageHandler(onDlError.handler, webViewDownloadErrorParamType(onDlError.handler.kind === 'arrow' ? onDlError.handler.paramTypes?.[0] : undefined))}`
       : undefined,
   ].filter((a) => a !== undefined)
+
   return `PyreonWebView(${args}${modifierArg}${trailing.map((a) => `, ${a}`).join('')})`
 }
 
@@ -8285,6 +8344,7 @@ function emitKotlinMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { 
     defaultParamType.kind === 'string'
       ? ((handler.kind === 'arrow' ? handler.paramTypes?.[0] : undefined) ?? defaultParamType)
       : defaultParamType
+
   return withKotlinLocals(messageParam !== undefined ? [[messageParam, paramType]] : [], () => {
     if (handler.kind === 'arrow') {
       // A BLOCK body parses to an empty `body` with its statements in `stmts`;
@@ -8370,8 +8430,7 @@ function dynamicWebViewAttrKotlin(
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
       const v = a.value
-      if (v.kind === 'arrow' && v.params.length === 0) return v.body
-      return v
+      return accessorBody(v, _emitWarnings)
     }
   }
 
@@ -8704,51 +8763,449 @@ function isKotlinLazyListChild(e: ExprIR): boolean {
 }
 
 /**
- * Does a `<For>` live ANYWHERE under these children, through any number of
- * non-scrolling containers? The direct-child check above is right for the
- * unwrap fast path (a lone `<For>` IS the scroller), but the measure-time
- * crash does not care about depth: `<Scroll><Stack><For/></Stack></Scroll>`
- * nests a LazyColumn under `verticalScroll` exactly as a direct child does,
- * and the old `e.children.some(...)` could not see it. Device-found on
- * native-tasks' stats page (#3294), where a `<For>` one level down crashed
- * Android with no compile-time diagnostic — the author's own comment there
- * named this gap.
+ * Compose's scrollable-container rule, the one rule both the emit and the per-component summary apply: a scrollable
+ * (a `LazyColumn`, a `Column(Modifier.verticalScroll())`, a `Row(Modifier.horizontalScroll())`) must be measured with
+ * a BOUNDED maximum along its own axis, or `checkScrollableContainerConstraints` throws an IllegalStateException at
+ * MEASURE time ("measured with an infinity maximum height"). Compile-only validation cannot see it (#3294, #4970).
  *
- * A nested `<Scroll>` is a boundary ONLY when it will emit its own scroll
- * modifier. The first cut treated every nested `<Scroll>` as opaque — and
- * that was wrong in exactly the case that matters: a nested lazy-only
- * `<Scroll><For/></Scroll>` is UNWRAPPED by the `lazyOnly` fast path below
- * into a bare LazyColumn with no wrapper of its own, so that LazyColumn lands
- * directly under the OUTER `verticalScroll` and crashes identically. Only a
- * nested Scroll with MIXED children keeps its `verticalScroll` and is a real
- * boundary — and its nested-lazy hazard is its own, reported by its own emit,
- * so the outer walk must not descend and double-report it.
+ * Two things make a maximum infinite: the content of a kept `<Scroll>` along its axis, and each row of a lazy `<For>`
+ * (a `LazyColumn` item) vertically. One thing makes it finite again on the way down: an element whose emitted size
+ * modifier caps that axis (`styleBoundedAxes`: `height` / `maxHeight`, `width` / `maxWidth`). An element across the
+ * other axis passes the constraint through unchanged, so only the NEAREST frame of the same axis decides.
  */
-function containsLazyListDeep(children: readonly ChildIR[]): boolean {
-  for (const c of children) {
-    if (c.kind !== 'expr') continue
-    const e = c.expr
-    if (e.kind === 'jsx-element') {
-      if (e.tag === 'For') return true
-      if (e.tag === 'Scroll') {
-        // Transparent when it unwraps (lone `<For>`): the LazyColumn bubbles
-        // up to the outer scroller. Opaque when it keeps its own modifier.
-        const lone = e.children.filter((k) => k.kind === 'expr')
-        const unwraps =
-          lone.length === 1 &&
-          lone[0]!.kind === 'expr' &&
-          isKotlinLazyListChild(lone[0]!.expr) &&
-          readStaticAttrKotlin(e, 'axis') !== 'horizontal'
-        if (unwraps) return true
-        continue
-      }
-      if (containsLazyListDeep(e.children)) return true
-    } else if (e.kind === 'jsx-fragment') {
-      if (containsLazyListDeep(e.children)) return true
+type ScrollAxis = 'vertical' | 'horizontal'
+/** What a nested scrollable is, for the advice: a lazy list (`<For>`) or a scroll container (`<Scroll>`). */
+type InnerScroller = 'list' | 'scroll'
+/** Per axis, the scrollers a component or view helper renders with no bound of that axis inside it. */
+type ExposedScrollers = ReadonlyMap<ScrollAxis, InnerScroller>
+
+/** What an element is to the rule. */
+type ScrollRole =
+  /**
+   * A scrollable of `axis`: it needs a bounded maximum along it, and lays its own content out unbounded along it —
+   * unless its own size caps its content again (`contentBounds`, a kept `<Scroll>`'s `style` size: see `scrollRole`).
+   */
+  | { kind: 'scroller'; axis: ScrollAxis; frame: 'scroll' | 'for'; inner: InnerScroller; contentBounds: readonly ScrollAxis[] }
+  /** A same-file component whose view holds scrollers that nothing inside it bounds. */
+  | { kind: 'renders'; exposed: ExposedScrollers }
+  /** A layout primitive with a definite maximum size along `axes`. */
+  | { kind: 'bound'; axes: readonly ScrollAxis[] }
+  | { kind: 'none' }
+
+const NO_SCROLL_ROLE: ScrollRole = { kind: 'none' }
+
+/**
+ * The scrollers being emitted around the current position, innermost last. Per file; each frame is removed when the
+ * element that opened it has been emitted.
+ */
+let _scrollFrames: { axis: ScrollAxis; kind: FrameKind; warned: boolean; via?: string }[] = []
+/** Same-file components and view helpers whose view renders scrollers nothing inside it bounds (transitively). */
+let _scrollRenderers: ReadonlyMap<string, ExposedScrollers> = new Map()
+/** Per same-file component, per slot (`children`, a named slot, a render prop), the frames it puts around that slot. */
+let _slotScrollFrames: ReadonlyMap<string, ReadonlyMap<string, SlotFrames>> = new Map()
+
+/**
+ * What a frame does to the maximum along its axis: unbounded by a scroller (`scroll`, `for`), capped (`bounded`), or
+ * decided by a component this file cannot see (`unknown`: an imported or plugin component, whose own frames around
+ * the content it is given are not known here). `unknown` never warns: it is not evidence of an unbounded maximum,
+ * and such content was never judged before #4970 either.
+ */
+type FrameKind = 'scroll' | 'for' | 'bounded' | 'unknown'
+
+/** Whether a frame of `kind` lays its content out unbounded along its axis. */
+function isScrollerFrame(kind: FrameKind | undefined): kind is 'scroll' | 'for' {
+  return kind === 'scroll' || kind === 'for'
+}
+/**
+ * Per axis, the nearest frame a component puts around one of its slots. The slot's content is emitted at the CALL
+ * site (`Clamp(children = { … })`), outside the component's own frames, so the call site opens these around it. An
+ * axis left out has no frame there: the call site's own frames decide it.
+ */
+type SlotFrames = ReadonlyMap<ScrollAxis, FrameKind>
+
+/** A `<Scroll>` whose only child is a lazy `<For>` emits no scroll modifier: the `LazyColumn` IS the scroller. */
+function scrollUnwrapsToLazyList(e: Extract<ExprIR, { kind: 'jsx-element' }>): boolean {
+  return (
+    readStaticAttrKotlin(e, 'axis') !== 'horizontal' &&
+    e.children.length === 1 &&
+    e.children[0]!.kind === 'expr' &&
+    isKotlinLazyListChild(e.children[0]!.expr)
+  )
+}
+
+function scrollRole(e: Extract<ExprIR, { kind: 'jsx-element' }>, renderers: ReadonlyMap<string, ExposedScrollers>): ScrollRole {
+  if (_componentNames.has(e.tag)) {
+    const exposed = renderers.get(e.tag)
+    return exposed === undefined ? NO_SCROLL_ROLE : { kind: 'renders', exposed }
+  }
+  if (e.tag === 'For') {
+    // An EAGER <For> (`pyreonEager`, elements' `<List>`) lays its rows out in the enclosing container: no LazyColumn.
+    if (e.attrs.some((a) => a.kind === 'attr' && a.name === FOR_EAGER_ATTR)) return NO_SCROLL_ROLE
+    return { kind: 'scroller', axis: 'vertical', frame: 'for', inner: 'list', contentBounds: [] }
+  }
+  if (e.tag === 'Scroll' && !scrollUnwrapsToLazyList(e)) {
+    // The scroll modifier LEADS the chain (`Modifier.verticalScroll(…).height(300.dp)`), and a modifier earlier in a
+    // Compose chain wraps the ones after it. So the <Scroll>'s own size does NOT bound the <Scroll>: the scroll node
+    // runs `checkScrollableContainerConstraints` on the constraints arriving from OUTSIDE, before the size node sees
+    // them (an outer scroller still makes it throw). It DOES bound the content: the scroll node measures what it
+    // wraps with an infinite max height (`constraints.copy(maxHeight = Constraints.Infinity)`), the `height` node
+    // inside it then fixes the height (`SizeNode` with `enforceIncoming` constrains 300..300 into 0..∞, giving
+    // 300..300), and the Column lays its children out within that. A `<For>` among them gets a finite maximum.
+    const axis = readStaticAttrKotlin(e, 'axis') === 'horizontal' ? 'horizontal' : 'vertical'
+    const style = e.attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style')
+    return { kind: 'scroller', axis, frame: 'scroll', inner: 'scroll', contentBounds: style === undefined ? [] : styleBoundedAxes(style.value) }
+  }
+  // A `<Modal open>` is a Compose `Dialog`: its content is measured in a window of its own, bounded by the screen.
+  if (e.tag === 'Modal' && e.attrs.some((a) => a.kind === 'attr' && a.name === 'open')) {
+    return { kind: 'bound', axes: ['vertical', 'horizontal'] }
+  }
+  // Every other canonical primitive (an unwrapped `<Scroll>` included) writes its `style` size onto its own container.
+  if (!CANONICAL_PRIMITIVES.has(e.tag)) return NO_SCROLL_ROLE
+  const style = e.attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'style')
+  const axes = style === undefined ? [] : styleBoundedAxes(style.value)
+
+  return axes.length === 0 ? NO_SCROLL_ROLE : { kind: 'bound', axes }
+}
+
+/** Apply the rule to `e` where it is emitted: check it against the frames around it, and open its own around `run`. */
+function withScrollRole<T>(e: Extract<ExprIR, { kind: 'jsx-element' }>, run: () => T): T {
+  const role = scrollRole(e, _scrollRenderers)
+  if (role.kind === 'scroller') {
+    nestedScrollHazard(role.axis, role.inner, role.inner === 'list' ? 'A <For> (a LazyColumn)' : `A ${role.axis} <Scroll>`)
+    const content = role.contentBounds.reduce<() => T>((next, axis) => () => withScrollFrame(axis, 'bounded', next), run)
+    return withScrollFrame(role.axis, role.frame, content)
+  }
+  if (role.kind === 'renders') {
+    renderedScrollHazards(role.exposed, `<${e.tag}>, a component that renders`)
+    return run()
+  }
+  // A bound only matters inside a scroller.
+  if (role.kind === 'bound' && _scrollFrames.length > 0) {
+    return role.axes.reduce<() => T>((next, axis) => () => withScrollFrame(axis, 'bounded', next), run)()
+  }
+
+  return run()
+}
+
+/** A call to (or reference rendered as) the view helper `name`: its exposed scrollers, checked where it is emitted. */
+function viewHelperScrollHazards(name: string): void {
+  if (!_viewHelpersKotlin.has(name) || _kotlinExprInferCtx.locals.has(name)) return
+  const exposed = _scrollRenderers.get(name)
+  if (exposed !== undefined) renderedScrollHazards(exposed, `${name}(…), a view helper that renders`)
+}
+
+/** The call site of a component or view helper that renders `exposed`, checked as if they were written there. */
+function renderedScrollHazards(exposed: ExposedScrollers, what: string): void {
+  for (const [axis, inner] of exposed) {
+    nestedScrollHazard(axis, inner, `${what} ${inner === 'list' ? 'a <For>' : `a ${axis} <Scroll>`},`)
+  }
+}
+
+/**
+ * Emit the content a call site passes into `slot` of the same-file component `tag` inside the frames that component
+ * puts around that slot — so `<For>{() => <Clamp><For/></Clamp>}</For>`, with `Clamp` capping its children's height,
+ * is judged bounded, and a list passed into a component's own kept `<Scroll>` is named.
+ */
+function withSlotScrollFrames<T>(tag: string, slot: string, run: () => T): T {
+  if (isUnseenComponent(tag)) return withUnseenComponentFrames(run)
+  const frames = _slotScrollFrames.get(tag)?.get(slot)
+  if (frames === undefined || frames.size === 0) return run()
+  const via = `<${tag}> puts around its ${slot === 'children' ? 'children' : `\`${slot}\``}`
+
+  return [...frames].reduce<() => T>((next, [axis, kind]) => () => withScrollFrame(axis, kind, next, via), run)()
+}
+
+/**
+ * A component this file cannot see: an imported one (its IR is another file's) or one a plugin lowers. Its frames
+ * around the content it is given are unknown, so that content is judged as before #4970: not at all.
+ */
+function isUnseenComponent(tag: string): boolean {
+  return /^[A-Z]/.test(tag) && !_componentNames.has(tag) && !isCanonicalPrimitive(tag) && !TRANSPARENT_BUILTIN_TAGS.has(tag)
+}
+
+/**
+ * Built-in tags with an emitter of their own that render their children in place, so the frames around them reach
+ * their children unchanged (`<For>` is a scroller, classified by `scrollRole`). Any other tag that is neither a
+ * same-file component nor a canonical primitive is an unseen component.
+ */
+const TRANSPARENT_BUILTIN_TAGS: ReadonlySet<string> = new Set([
+  'For', 'Show', 'Suspense', 'ErrorBoundary', 'KeepAlive', 'Transition', 'TransitionGroup', 'ColorModeProvider', 'NativeAndroid',
+])
+
+/** Run `run` (content passed into an unseen component) inside `unknown` frames on both axes: unknown ≠ unbounded. */
+function withUnseenComponentFrames<T>(run: () => T): T {
+  return withScrollFrame('vertical', 'unknown', () => withScrollFrame('horizontal', 'unknown', run))
+}
+
+function withScrollFrame<T>(axis: ScrollAxis, kind: FrameKind, run: () => T, via?: string): T {
+  const frame = via === undefined ? { axis, kind, warned: false } : { axis, kind, warned: false, via }
+  _scrollFrames.push(frame)
+  try {
+    return run()
+  } finally {
+    // By identity (leak class A): a frame is removed as itself, whatever order an emit unwinds in.
+    _scrollFrames.splice(_scrollFrames.lastIndexOf(frame), 1)
+  }
+}
+
+/** Name `what`, a scrollable of `axis`, when the nearest frame of that axis leaves it unbounded — once per frame. */
+function nestedScrollHazard(axis: ScrollAxis, inner: InnerScroller, what: string): void {
+  const frame = _scrollFrames.findLast((f) => f.axis === axis)
+  if (frame === undefined || frame.warned || !isScrollerFrame(frame.kind)) return
+  frame.warned = true
+  _emitWarnings.push(nestedScrollWarning(axis, inner, frame.kind, what, frame.via))
+}
+
+/** The warning, with the fix that fits the shape. `via`: the component whose frame around a slot it is. */
+function nestedScrollWarning(axis: ScrollAxis, inner: InnerScroller, outer: 'scroll' | 'for', what: string, via?: string): string {
+  const size = axis === 'vertical' ? 'height' : 'width'
+  const bound = `style={{ ${size}: 240 }} or ${axis === 'vertical' ? 'maxHeight' : 'maxWidth'} on a <Stack> around it`
+  const shape =
+    outer === 'for'
+      ? 'a <For> row (a LazyColumn item)'
+      : axis === 'vertical'
+        ? 'a <Scroll> that keeps its Column(Modifier.verticalScroll())'
+        : 'a horizontal <Scroll> (Row(Modifier.horizontalScroll()))'
+  const where = via === undefined ? shape : `${shape}, the one ${via}`
+  const fix =
+    outer === 'for'
+      ? inner === 'list'
+        ? `Give the inner list a fixed height (${bound}), or lay its rows out in the row without a lazy list (<List> from @pyreon/elements).`
+        : `Give the inner <Scroll> a fixed height (${bound}), or drop it: the outer list already scrolls.`
+      : inner === 'list'
+        ? `Give the list its own <Scroll>: one whose ONLY child is the <For> is the LazyColumn alone, so render the other children as siblings above it; or give the list a fixed height (${bound}).`
+        : `Give the inner <Scroll> a fixed ${size} (${bound}), or drop one of the two scrollers.`
+
+  return `${what} is rendered inside ${where}, so on Android it is measured with an infinity maximum ${size} and throws an IllegalStateException at MEASURE time, the moment it renders. ${fix}`
+}
+
+/**
+ * Per same-file component and view helper (module-level, or a component's own local view function), the scrollers its
+ * view renders that nothing inside it bounds, by axis — `scrollRole` walked over the IR with the frames simulated, to
+ * a fixed point so a component rendering a component that renders a list counts. A scroller with a frame of its own
+ * axis above it inside the same view is decided there (warned or bounded) by the emit, so it is not exposed. Content
+ * passed into a same-file component's slot is walked inside the frames that component puts around the slot
+ * (`collectSlotScrollFrames`, computed first), exactly as the emit opens them.
+ */
+function collectScrollRenderers(
+  components: readonly ComponentIR[],
+  helpers: ReadonlyMap<string, unknown>,
+  slotFrames: ReadonlyMap<string, ReadonlyMap<string, SlotFrames>>,
+): Map<string, ExposedScrollers> {
+  // Helpers and local view functions first, then components callee first (`calleeFirst`): one pass settles what an
+  // acyclic file renders, where caller-first source order grew one link per pass.
+  const bodies = new Map<string, unknown>(helpers)
+  for (const c of components) {
+    for (const d of c.decls) if (d.kind === 'function' && !bodies.has(d.name)) bodies.set(d.name, d.body)
+  }
+  for (const c of calleeFirst(components)) bodies.set(c.name, [c.returnExpr, c.decls.filter((d) => d.kind === 'value')])
+  const out = new Map<string, ExposedScrollers>()
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const [name, body] of bodies) {
+      const exposed = new Map<ScrollAxis, InnerScroller>()
+      walkScrollFrames(body, new Map(), { renderers: out, slotFrames, exposed })
+      if (exposed.size <= (out.get(name)?.size ?? 0)) continue
+      out.set(name, exposed)
+      grew = true
     }
   }
 
-  return false
+  return out
+}
+
+/**
+ * Per same-file component, per slot prop (`children`, a named view slot, a render prop), the frames its view puts
+ * around every place it renders that slot, merged (`mergeSlotFrames`). A component's own local view functions are
+ * followed, and a slot forwarded into another component's slot takes that component's frames too, to a fixed point
+ * (bounded: a summary that has not settled after one round per component is left as it stands).
+ */
+function collectSlotScrollFrames(components: readonly ComponentIR[]): Map<string, ReadonlyMap<string, SlotFrames>> {
+  let out = new Map<string, ReadonlyMap<string, SlotFrames>>()
+  const key = (m: ReadonlyMap<string, ReadonlyMap<string, SlotFrames>>): string =>
+    // A settle check, never emitted source (so not JSON.stringify, which the quoting gate reserves for emit).
+    [...m].map(([c, s]) => `${c}{${[...s].map(([n, f]) => `${n}[${[...f].map(([axis, kind]) => `${axis}:${kind}`).join(',')}]`).join(';')}}`).join('|')
+  // Callee first, so a round reads the frames of every component it renders as already computed this round: a
+  // wrapper chain declared caller-first settled one link per round (N rounds × N components) otherwise.
+  const ordered = calleeFirst(components)
+  for (let round = 0; round <= components.length; round++) {
+    const next = new Map<string, ReadonlyMap<string, SlotFrames>>()
+    for (const c of ordered) {
+      const names = new Set((_componentSlotsMapKotlin.get(c.name) ?? []).map((sl) => sl.name))
+      if (names.size === 0) continue
+      const local = new Map<string, unknown>()
+      for (const d of c.decls) if (d.kind === 'function') local.set(d.name, d.body)
+      const slots = new Map<string, SlotFrames>()
+      const slotUse = { names, propsParamName: c.propsParamName, local, followed: new Set<string>(), walked: new Set<string>(), slots }
+      // `next` already holds this round's frames of every component rendered by `c` (callee first); `out` the rest.
+      walkScrollFrames([c.returnExpr, c.decls.filter((d) => d.kind === 'value')], new Map(), {
+        renderers: new Map(),
+        slotFrames: { get: (tag) => next.get(tag) ?? out.get(tag) },
+        slotUse,
+      })
+      if (slots.size > 0) next.set(c.name, slots)
+    }
+    const settled = key(next) === key(out)
+    out = next
+    if (settled) break
+  }
+
+  return out
+}
+
+/**
+ * `components` in depth-first post-order over "renders" (a JSX element naming another same-file component): each one
+ * after the components it renders, so one pass over the order settles an acyclic file. A cycle keeps source order
+ * inside it (the fixed-point rounds settle it).
+ */
+function calleeFirst(components: readonly ComponentIR[]): ComponentIR[] {
+  const byName = new Map(components.map((c) => [c.name, c]))
+  const out: ComponentIR[] = []
+  const seen = new Set<string>()
+  const renders = (node: unknown, into: Set<string>): void => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const n of node) renders(n, into)
+      return
+    }
+    const n = node as ExprIR
+    if (n.kind === 'jsx-element' && byName.has(n.tag)) into.add(n.tag)
+    for (const v of Object.values(node)) renders(v, into)
+  }
+  const visit = (c: ComponentIR): void => {
+    if (seen.has(c.name)) return
+    seen.add(c.name)
+    const callees = new Set<string>()
+    renders([c.returnExpr, c.decls], callees)
+    for (const name of callees) visit(byName.get(name)!)
+    out.push(c)
+  }
+  for (const c of components) visit(c)
+
+  return out
+}
+
+/**
+ * Two places a slot is rendered, as one: a scroller frame (`scroll`, `for`) in either is a hazard whatever the call
+ * site has; an axis with no frame in either passes the call site's through; it is `bounded` only when both bound it.
+ */
+function mergeSlotFrames(a: SlotFrames, b: SlotFrames): SlotFrames {
+  const out = new Map<ScrollAxis, FrameKind>()
+  for (const axis of ['vertical', 'horizontal'] as const) {
+    const x = a.get(axis)
+    const y = b.get(axis)
+    if (isScrollerFrame(x)) out.set(axis, x)
+    else if (isScrollerFrame(y)) out.set(axis, y)
+    else if (x !== undefined && y !== undefined) out.set(axis, x === 'bounded' && y === 'bounded' ? 'bounded' : 'unknown')
+  }
+
+  return out
+}
+
+interface ScrollWalk {
+  renderers: ReadonlyMap<string, ExposedScrollers>
+  slotFrames: { get(tag: string): ReadonlyMap<string, SlotFrames> | undefined }
+  /** Record each scroller with no frame of its axis between it and the view's root. */
+  exposed?: Map<ScrollAxis, InnerScroller>
+  /** Record the frames around each read of the walked component's own slots. */
+  slotUse?: {
+    names: ReadonlySet<string>
+    propsParamName: string | undefined
+    local: ReadonlyMap<string, unknown>
+    followed: Set<string>
+    /**
+     * `name|frames` of every local view function already walked inside those frames in THIS walk: walking it again
+     * records nothing new (slot reads merge, exposures are a set), and a chain of functions each calling the next
+     * twice was walked 2^depth times without it. Lives on the walk, so it ends with the compile.
+     */
+    walked: Set<string>
+    slots: Map<string, SlotFrames>
+  }
+}
+
+/** `frames` with the nearest frame of each of `axes` replaced by `kind`. */
+function framesWith(frames: SlotFrames, axes: readonly ScrollAxis[], kind: FrameKind): SlotFrames {
+  const out = new Map(frames)
+  for (const axis of axes) out.set(axis, kind)
+  return out
+}
+
+/** Walk `node` with `frames` (per axis, the nearest frame above it inside this view) as the emit would see them. */
+function walkScrollFrames(node: unknown, frames: SlotFrames, w: ScrollWalk): void {
+  if (node === null || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const n of node) walkScrollFrames(n, frames, w)
+    return
+  }
+  const n = node as ExprIR
+  if (recordSlotUse(n, frames, w)) return
+  let inside = frames
+  if (n.kind === 'jsx-element') {
+    inside = elementScrollFrames(n, frames, w)
+    if (_componentNames.has(n.tag)) {
+      walkComponentSlots(n, inside, w)
+      return
+    }
+    // The content of a component this file cannot see sits in frames it cannot see either (`isUnseenComponent`).
+    if (isUnseenComponent(n.tag)) inside = framesWith(inside, ['vertical', 'horizontal'], 'unknown')
+  } else if (n.kind === 'call' && n.callee.kind === 'identifier') walkScrollCall(n.callee.name, inside, w)
+  for (const v of Object.values(node)) walkScrollFrames(v, inside, w)
+}
+
+/** Record in `w.exposed` each of `exposed` with no frame of its axis around it. */
+function exposeScrollers(exposed: ExposedScrollers, frames: SlotFrames, w: ScrollWalk): void {
+  if (w.exposed === undefined) return
+  for (const [axis, inner] of exposed) if (!frames.has(axis) && !w.exposed.has(axis)) w.exposed.set(axis, inner)
+}
+
+/** A read of the walked component's own slot: record the frames around it (merged with its other reads). */
+function recordSlotUse(n: ExprIR, frames: SlotFrames, w: ScrollWalk): boolean {
+  const use = w.slotUse
+  if (use === undefined || (n.kind !== 'identifier' && n.kind !== 'member')) return false
+  const name = propRefName(n, use.propsParamName)
+  if (name === null || !use.names.has(name)) return false
+  const seen = use.slots.get(name)
+  use.slots.set(name, seen === undefined ? frames : mergeSlotFrames(seen, frames))
+
+  return true
+}
+
+/** The frames inside element `n`, exposing it (or what it renders) when it is a scroller nothing above it frames. */
+function elementScrollFrames(n: Extract<ExprIR, { kind: 'jsx-element' }>, frames: SlotFrames, w: ScrollWalk): SlotFrames {
+  const role = scrollRole(n, w.renderers)
+  if (role.kind === 'scroller') {
+    exposeScrollers(new Map([[role.axis, role.inner]]), frames, w)
+    return framesWith(framesWith(frames, [role.axis], role.frame), role.contentBounds, 'bounded')
+  }
+  if (role.kind === 'renders') exposeScrollers(role.exposed, frames, w)
+
+  return role.kind === 'bound' ? framesWith(frames, role.axes, 'bounded') : frames
+}
+
+/** The content passed into a component's slots is emitted at the call site, inside the frames it puts around them. */
+function walkComponentSlots(n: Extract<ExprIR, { kind: 'jsx-element' }>, inside: SlotFrames, w: ScrollWalk): void {
+  const into = (slot: string): SlotFrames => {
+    const f = w.slotFrames.get(n.tag)?.get(slot)
+    return f === undefined ? inside : new Map([...inside, ...f])
+  }
+  for (const a of n.attrs) walkScrollFrames(a, a.kind === 'attr' ? into(a.name) : inside, w)
+  walkScrollFrames(n.children, into('children'), w)
+}
+
+/** A call: a view helper exposes what it renders; a component's own local view function renders its slots here. */
+function walkScrollCall(name: string, inside: SlotFrames, w: ScrollWalk): void {
+  const exposed = w.renderers.get(name)
+  if (exposed !== undefined) exposeScrollers(exposed, inside, w)
+  const use = w.slotUse
+  const body = use?.local.get(name)
+  if (use === undefined || body === undefined || use.followed.has(name)) return
+  const key = `${name}|${[...inside].map(([axis, kind]) => `${axis}:${kind}`).sort().join(',')}`
+  if (use.walked.has(key)) return
+  use.walked.add(key)
+  use.followed.add(name)
+  walkScrollFrames(body, inside, w)
+  use.followed.delete(name)
 }
 
 function emitKotlinScroll(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
@@ -8791,11 +9248,7 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // (a header plus a `<For>`) keeps the scroll modifier: there the outer
   // scroller is doing real work, and the nested-lazy hazard is the author's to
   // resolve — the compiler warns rather than silently restructuring their tree.
-  const lazyOnly =
-    !horizontal &&
-    e.children.length === 1 &&
-    e.children[0]!.kind === 'expr' &&
-    isKotlinLazyListChild(e.children[0]!.expr)
+  const lazyOnly = scrollUnwrapsToLazyList(e)
   if (lazyOnly) {
     // No wrapper at all — the LazyColumn IS the scroll container. Emitted at
     // the PARENT's indent, since it takes the wrapper's place.
@@ -8810,24 +9263,62 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
     // lazy child scrolls itself.
     return `${composable}(modifier = ${layoutMod}) {\n${pad}${emitKotlinChild(e.children[0]!, indent + 2)}\n${' '.repeat(indent)}}`
   }
-  // MIXED children including a lazy list (a header + a <For>): the outer
-  // scroller is doing real work for the non-lazy siblings, so the tree is
-  // kept — but the nested-lazy shape throws at MEASURE time on Android, so
-  // the long-promised warning is now actually emitted (the comment above
-  // claimed it; the code never did — comment/code drift).
-  // The walk is RECURSIVE: a `<For>` inside a `<Stack>` inside this `<Scroll>`
-  // nests exactly the same LazyColumn-under-verticalScroll and throws exactly
-  // the same measure-time exception — depth is not a property Compose checks.
-  // The direct-children `.some(...)` this replaced missed that shape, and the
-  // gap was found the expensive way (a device crash, #3294) rather than here.
-  if (!horizontal && containsLazyListDeep(e.children)) {
-    _emitWarnings.push(
-      '<Scroll> with a <For> among OTHER children (at ANY depth — inside a <Stack>, an <Inline>, a fragment) nests a LazyColumn inside Column(Modifier.verticalScroll()) on Android — an IllegalStateException at MEASURE time ("measured with an infinity maximum height"). Move the <For> into its own <Scroll>, or render the header as a plain sibling above a <Scroll><For/></Scroll>.',
-    )
-  }
+  // MIXED children including a lazy list (a header + a <For>): the outer scroller is doing real work for the non-lazy
+  // siblings, so the tree is kept — but a <For> anywhere in its content (at any depth, through a render-prop callback,
+  // a conditional, a component) is a LazyColumn measured with an infinite height, the MEASURE-time crash. It is named
+  // where that <For> is emitted, against the frame `withScrollRole` opened for this <Scroll> (`nestedScrollHazard`):
+  // a direct walk of these children once missed every position but `<Stack>`s and fragments (#3294, #4970).
   const contentLines = e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
+  if (!horizontal) unseenContentScrollHazard(e.children)
 
   return `${composable}(modifier = ${modifier}) {\n${contentLines}\n${' '.repeat(indent)}}`
+}
+
+/**
+ * Content passed into a component this file cannot see is emitted in `unknown` frames (`withUnseenComponentFrames`),
+ * so the emit-time rule never names a list in it. Inside a kept vertical `<Scroll>` it is judged as before #4970
+ * instead: main's direct walk of the `<Scroll>`'s JSX children (`lazyListInUnseenContent`) — no warning main gave
+ * there is lost, and none is added (main's `Clamp`-in-`<Scroll>` false positive included). One per `<Scroll>`.
+ */
+function unseenContentScrollHazard(children: readonly ChildIR[]): void {
+  const unseen = lazyListInUnseenContent(children, undefined)
+  if (unseen === undefined) return
+  const frame = _scrollFrames.findLast((f) => f.axis === 'vertical' && f.kind === 'scroll')
+  if (frame === undefined || frame.warned) return
+  frame.warned = true
+  _emitWarnings.push(nestedScrollWarning('vertical', 'list', 'scroll', `A <For> (a LazyColumn) passed into <${unseen}>`))
+}
+
+/**
+ * Main's `containsLazyListDeep`, unchanged in what it walks (JSX elements and fragments, any depth; a nested `<Scroll>`
+ * transparent only when it unwraps to its lone `<For>`), answering only for a list inside the content of a component
+ * this file cannot see: that component's tag. A list outside such content is the emit-time rule's.
+ */
+function lazyListInUnseenContent(children: readonly ChildIR[], unseen: string | undefined): string | undefined {
+  for (const c of children) {
+    if (c.kind !== 'expr') continue
+    const e = c.expr
+    if (e.kind === 'jsx-fragment') {
+      const found = lazyListInUnseenContent(e.children, unseen)
+      if (found !== undefined) return found
+    }
+    if (e.kind !== 'jsx-element') continue
+    if (e.tag === 'For' || e.tag === 'Scroll') {
+      const lone = e.children.filter((k) => k.kind === 'expr')
+      const unwraps =
+        e.tag === 'Scroll' &&
+        lone.length === 1 &&
+        lone[0]!.kind === 'expr' &&
+        isKotlinLazyListChild(lone[0]!.expr) &&
+        readStaticAttrKotlin(e, 'axis') !== 'horizontal'
+      if ((e.tag === 'For' || unwraps) && unseen !== undefined) return unseen
+      continue
+    }
+    const found = lazyListInUnseenContent(e.children, unseen ?? (isUnseenComponent(e.tag) ? e.tag : undefined))
+    if (found !== undefined) return found
+  }
+
+  return undefined
 }
 
 /**
@@ -10374,9 +10865,11 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       (isUserComponent || !isCanonicalPrimitive(e.tag)) &&
       isSlot(a.name, a.value)
     ) {
-      argParts.push(
-        `${kotlinIdent(safeIdent(a.name))} = ${emitKotlinSlotArg(a.value, slotFor(a.name), `<${e.tag} ${a.name}={…}>`, indent)}`,
+      // Emitted here, inside the frames the component puts around that slot (#4970).
+      const arg = withSlotScrollFrames(e.tag, a.name, () =>
+        emitKotlinSlotArg(a.value, slotFor(a.name), `<${e.tag} ${a.name}={…}>`, indent),
       )
+      argParts.push(`${kotlinIdent(safeIdent(a.name))} = ${arg}`)
       continue
     }
     if (a.kind === 'attr') {
@@ -10387,7 +10880,15 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       const expected = isUserComponent
         ? _componentPropsMapKotlin.get(e.tag)?.find((p) => p.name === a.name)?.type
         : undefined
+      // A block arrow on a value prop is named BY ITS SHAPE; the arrow emit's own "multi-statement callback" warning
+      // describes a different case, so it is replaced rather than added to.
+      const blockOnValue = blockOnValuePropWarning(e.tag, a.name, a.value, expected && unwrapOptionalType(expected))
+      const before = _emitWarnings.length
       const value = emitKotlinExpr(a.value, indent)
+      if (blockOnValue !== undefined) {
+        _emitWarnings.length = before
+        if (!_emitWarnings.includes(blockOnValue)) _emitWarnings.push(blockOnValue)
+      }
       argParts.push(
         `${kotlinIdent(safeIdent(a.name))} = ${isValueAccessorForFunction(a.value, expected, _kotlinExprInferCtx) ? `{ ${value} }` : value}`,
       )
@@ -10411,12 +10912,15 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       activeSlotRefKotlin(lone) !== undefined ||
       (lone.kind === 'identifier' && _viewHelpersKotlin.has(lone.name)))
   if (loneIsCallback && (calleeSlots === undefined || childrenSlot !== undefined)) {
-    argParts.push(
-      `children = ${emitKotlinSlotArg(lone!, childrenSlot, `<${e.tag}>{…}</${e.tag}>`, indent)}`,
+    const arg = withSlotScrollFrames(e.tag, 'children', () =>
+      emitKotlinSlotArg(lone!, childrenSlot, `<${e.tag}>{…}</${e.tag}>`, indent),
     )
+    argParts.push(`children = ${arg}`)
     children = []
   } else if (childrenSlot !== undefined && childrenSlot.bare && children.length > 0) {
-    const inner = children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
+    const inner = withSlotScrollFrames(e.tag, 'children', () =>
+      children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n'),
+    )
     argParts.push(`children = {\n${inner}\n${' '.repeat(indent)}}`)
     children = []
   }
@@ -10430,7 +10934,9 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
   if (children.length === 0) {
     return attrPairs ? `${tag}(${attrPairs})` : `${tag}()`
   }
-  const contentLines = children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
+  // Trailing content of a component this file cannot see is judged as before #4970 (`isUnseenComponent`).
+  const emitContent = (): string => children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
+  const contentLines = isUnseenComponent(e.tag) ? withUnseenComponentFrames(emitContent) : emitContent()
   if (attrPairs) {
     return `${tag}(${attrPairs}) {\n${contentLines}\n${' '.repeat(indent)}}`
   }
@@ -10523,7 +11029,7 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
  * the native condition takes its body.
  */
 function unwrapAccessorArrow(e: ExprIR): ExprIR {
-  return e.kind === 'arrow' && e.params.length === 0 ? e.body : e
+  return accessorBody(e, _emitWarnings)
 }
 
 /** Mirror of emit-swift's `callBareAccessorFn` — see its doc comment. */

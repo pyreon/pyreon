@@ -2,7 +2,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { nativeCompat } from '@pyreon/core'
 import type { DehydratedState, HydrateOptions } from '@tanstack/query-core'
 import { hydrate } from '@tanstack/query-core'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 
 export interface HydrationBoundaryProps {
   /**
@@ -35,7 +35,7 @@ export interface HydrationBoundaryProps {
  * )
  */
 function HydrationBoundary(props: HydrationBoundaryProps): VNodeChild {
-  const client = useQueryClient()
+  const client = _useHookClient()
   if (props.state) hydrate(client, props.state, props.options)
   const ch = props.children
   return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNodeChild

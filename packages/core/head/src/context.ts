@@ -224,6 +224,41 @@ export interface HeadContextValue {
   resolveBodyAttrs(): Record<string, string>
 }
 
+/**
+ * The value rule for `htmlAttrs` / `bodyAttrs`, shared by the server writer
+ * (`applyDocumentAttrs`) and the client syncer (`syncDom`) — the element
+ * renderer's rule: `null` / `undefined` / `false` mean "no attribute", `true`
+ * is a bare attribute (`''`), anything else is `String()`-ed. The type says
+ * `string`, but JS callers pass numbers and booleans, and a non-string used to
+ * crash the server serializer.
+ */
+export function documentAttrValue(value: unknown): string | null {
+  if (value === null || value === undefined || value === false) return null
+
+  return value === true ? '' : String(value)
+}
+
+/**
+ * The name rule for `htmlAttrs` / `bodyAttrs`, shared like
+ * {@link documentAttrValue}: HTML attribute names are case-insensitive, so a
+ * key is lower-cased once here. Without it a key spelled `Class` was merged as
+ * tokens by the server but replaced wholesale by the client, and `Lang` and
+ * `lang` from two `useHead` calls were two attributes instead of one.
+ */
+export function documentAttrName(name: string): string {
+  return name.toLowerCase()
+}
+
+/** `Object.assign` with {@link documentAttrValue} / {@link documentAttrName}: a later `undefined` / `false` unsets. */
+function assignDocumentAttrs(target: Record<string, string>, source: Record<string, unknown>): void {
+  for (const key in source) {
+    const k = documentAttrName(key)
+    const v = documentAttrValue(source[key])
+    if (v === null) delete target[k]
+    else target[k] = v
+  }
+}
+
 export function createHeadContext(): HeadContextValue {
   const map = new Map<symbol, HeadEntry>()
 
@@ -250,8 +285,8 @@ export function createHeadContext(): HeadContextValue {
         else unkeyed.push(tag)
       }
       if (entry.titleTemplate !== undefined) titleTemplate = entry.titleTemplate
-      if (entry.htmlAttrs) Object.assign(htmlAttrs, entry.htmlAttrs)
-      if (entry.bodyAttrs) Object.assign(bodyAttrs, entry.bodyAttrs)
+      if (entry.htmlAttrs) assignDocumentAttrs(htmlAttrs, entry.htmlAttrs)
+      if (entry.bodyAttrs) assignDocumentAttrs(bodyAttrs, entry.bodyAttrs)
     }
 
     cachedTags = [...keyed.values(), ...unkeyed]

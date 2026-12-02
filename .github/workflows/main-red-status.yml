@@ -60,6 +60,7 @@ on:
       - Real Bench App Smoke
       - Release
       - Release Native Binaries
+      - Scaffold Gradle (first configuration)
       - Scorecard
       - Size Ceiling Status
       - Stacks Bench Smoke

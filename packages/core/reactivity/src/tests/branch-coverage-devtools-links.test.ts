@@ -163,17 +163,35 @@ describe('singleton sentinel — second-copy allowance arms', () => {
     expect(() => registerSingleton('@pyreon/zero-content', '1.0.0', COPY)).toThrow(/Multiple instances/)
   })
 
-  it('production grants no second copy and keeps the compact message', () => {
+  it('rebind re-arms a used slot for the next new location (a new bundle per build)', () => {
+    const NEXT = 'file:///workspace/dist/.zero-ssg-server/assets/page-2.mjs'
+    registerSingleton('@pyreon/zero-content', '1.0.0', LIB)
+    allowSecondCopyOfRegistered()
+    registerSingleton('@pyreon/zero-content', '1.0.0', SRC)
+    allowSecondCopyOfRegistered({ rebind: true })
+    expect(() => registerSingleton('@pyreon/zero-content', '1.0.0', NEXT)).not.toThrow()
+    expect(() => registerSingleton('@pyreon/zero-content', '1.0.0', COPY)).toThrow(/Multiple instances/)
+  })
+
+  it('production honours the allowance (a `vite build` runs with NODE_ENV=production) and a third copy keeps the compact message', () => {
     registerSingleton('@pyreon/zero-content', '1.0.0', LIB)
     allowSecondCopyOfRegistered()
     vi.stubEnv('NODE_ENV', 'production')
+    expect(() => registerSingleton('@pyreon/zero-content', '1.0.0', SRC)).not.toThrow()
     let message = ''
     try {
-      registerSingleton('@pyreon/zero-content', '1.0.0', SRC)
+      registerSingleton('@pyreon/zero-content', '1.0.0', COPY)
     } catch (err) {
       message = (err as Error).message
     }
     expect(message).toMatch(/^\[Pyreon\] Multiple instances of @pyreon\/zero-content detected/)
     expect(message).not.toContain('Likely causes')
+  })
+
+  it('production gives a package registered after the allowance no second copy', () => {
+    allowSecondCopyOfRegistered()
+    vi.stubEnv('NODE_ENV', 'production')
+    registerSingleton('@pyreon/core', '1.0.0', LIB)
+    expect(() => registerSingleton('@pyreon/core', '1.0.0', SRC)).toThrow(/Multiple instances of @pyreon\/core/)
   })
 })

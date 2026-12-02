@@ -51,6 +51,7 @@ export interface DeferInlineWarning {
     | 'defer-inline/import-not-found'
     | 'defer-inline/import-used-elsewhere'
     | 'defer-inline/unsupported-import-shape'
+    | 'defer-inline/suspending-child'
 }
 
 export interface DeferInlineResult {
@@ -220,6 +221,28 @@ function analyzeChildElement(node: Node): ChildAnalysis | null {
 }
 
 /** Filter whitespace-only JSXText nodes (formatting noise between JSX elements). */
+/**
+ * An `await` / `yield` belonging to the function the JSX sits in (nested
+ * function bodies are their own scope). Such a child cannot move into the
+ * render-prop arrow this transform builds.
+ */
+function suspends(node: Node): boolean {
+  const t = node.type
+  if (t === 'ArrowFunctionExpression' || t === 'FunctionExpression' || t === 'FunctionDeclaration') return false
+  if (t === 'AwaitExpression' || t === 'YieldExpression') return true
+  for (const key in node) {
+    if (key === 'parent') continue
+    const v = node[key]
+    if (Array.isArray(v)) {
+      for (const item of v) if (item && typeof item === 'object' && typeof item.type === 'string' && suspends(item)) return true
+    } else if (v && typeof v === 'object' && typeof (v as Node).type === 'string' && suspends(v as Node)) {
+      return true
+    }
+  }
+
+  return false
+}
+
 function nonWhitespaceChildren(node: Node): Node[] {
   const children = (node.children as Node[] | undefined) ?? []
   return children.filter(
@@ -267,7 +290,18 @@ function findDeferMatches(program: Node, warnings: DeferInlineWarning[], code: s
           })
         } else if (live.length === 1) {
           const analysis = analyzeChildElement(live[0]!)
-          if (analysis) {
+          if (analysis && suspends(live[0]!)) {
+            // The rewrite moves the child into a render-prop arrow, which
+            // cannot hold an `await` / `yield` of the enclosing function
+            // (#5006). Leave the Defer alone and say how to fix it.
+            const loc = getLoc(code, (live[0]!.start as number) ?? 0)
+            warnings.push({
+              message: `<Defer> inline form cannot move a child that uses \`await\` or \`yield\` into its render prop. Await the value into a \`const\` before the JSX and pass that, or use the explicit \`chunk\` prop.`,
+              line: loc.line,
+              column: loc.column,
+              code: 'defer-inline/suspending-child',
+            })
+          } else if (analysis) {
             const close = node.closingElement as Node | undefined
             matches.push({
               node,

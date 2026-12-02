@@ -139,6 +139,22 @@ function MyComponent(props) {
 
 ## What Is NOT Reactive
 
+### An awaited expression is a value, evaluated once
+
+In an async component, an expression holding `await` (or `yield` in a generator) runs once, when the component body reaches it. The compiler never wraps it, wherever it sits: a component prop, a DOM attribute, a child, `<Show when>`, a class or style object.
+
+```tsx
+const Profile = async (props) => (
+  <section title={await loadTitle(props.id)}>   {/* the awaited value, read once */}
+    <List items={await loadItems()} />           {/* items is a plain value */}
+    <span>{count()}</span>                       {/* still reactive */}
+    <List items={sort() ? await loadItems() : []} /> {/* sort() is read ONCE here */}
+  </section>
+)
+```
+
+Signal reads inside an awaited expression are read once with it. To keep them live, await into a `const` first and use that in a reactive expression: `const items = await loadItems()`, then `items={sort() ? items : []}`. An `await` inside a nested function (`onClick={async () => { await save() }}`) belongs to that function and changes nothing.
+
 ### `let`/`var` variables and signal reads at setup time
 
 ```tsx

@@ -103,6 +103,19 @@ fun <T> derivedStateOf(block: () -> T): State<T> = MutableState(block())
 @Composable
 fun <T> remember(calculation: () -> T): T = calculation()
 
+// The keyed overloads (androidx.compose.runtime): a computed over props is remembered per key set.
+@Composable
+fun <T> remember(key1: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, key3: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(vararg keys: Any?, calculation: () -> T): T = calculation()
+
 // LaunchedEffect — used by PyreonSuspenseWrapper (PR-3.2). Stub
 // just invokes the block synchronously; runtime semantics are
 // irrelevant for stub-compilation.

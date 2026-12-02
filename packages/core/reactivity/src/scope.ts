@@ -283,6 +283,29 @@ export function _setRequestOwnerReader(fn: (() => EffectScope | undefined) | nul
 }
 
 /**
+ * @internal The active server request's owner scope — one per request, the
+ * same object for every render inside it — or `null` outside a request (always
+ * on a client, where no reader is installed). An identity token for "which
+ * request is this?": a package that must notice one object reaching two
+ * requests (`@pyreon/query`'s shared-`QueryClient` warning) compares these.
+ */
+export function _requestOwner(): EffectScope | null {
+  const r = _sc.r
+
+  return r === null ? null : (r() ?? null)
+}
+
+/**
+ * @internal Whether a request-owner reader is installed: `true` in a process
+ * that renders server requests (`@pyreon/runtime-server` is loaded), whether or
+ * not a request is active right now; `false` on a client. Lets a package tell
+ * "on a server, but outside any request" from "in a browser".
+ */
+export function _hasRequestOwnerReader(): boolean {
+  return _sc.r !== null
+}
+
+/**
  * @internal The scope a node created NOW registers with: the current scope, or
  * else the active server request's scope (see `_setRequestOwnerReader`).
  */

@@ -2,7 +2,7 @@ import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
 import type { MutationFilters, QueryFilters } from '@tanstack/query-core'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -17,7 +17,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * // h('span', null, () => fetching() > 0 ? 'Loading…' : '')
  */
 export function useIsFetching(filters?: QueryFilters): Signal<number> {
-  const client = useQueryClient()
+  const client = _useHookClient()
   const count = signal(client.isFetching(filters))
 
   const unsub = client.getQueryCache().subscribe(() => {
@@ -41,7 +41,7 @@ export function useIsFetching(filters?: QueryFilters): Signal<number> {
  * // h('span', null, () => mutating() > 0 ? 'Saving…' : '')
  */
 export function useIsMutating(filters?: MutationFilters): Signal<number> {
-  const client = useQueryClient()
+  const client = _useHookClient()
   const count = signal(client.isMutating(filters))
 
   const unsub = client.getMutationCache().subscribe(() => {

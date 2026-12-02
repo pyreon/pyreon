@@ -65,6 +65,15 @@ describe('makeSearchDoc', () => {
     expect(doc.url).toBe('/docs/zero')
   })
 
+  it('encodes the collection segment of the default URL', () => {
+    const entry = { slug: 'zero', title: 'Zero', headings: [], body: '' }
+    expect(makeSearchDoc('docs en', entry).url).toBe('/docs%20en/zero')
+    expect(makeSearchDoc('über', entry).url).toBe('/%C3%BCber/zero')
+    expect(makeSearchDoc('docs-en.v2', entry).url).toBe('/docs-en.v2/zero')
+    // The id and collection keep the declared name.
+    expect(makeSearchDoc('docs en', entry).collection).toBe('docs en')
+  })
+
   it('respects an explicit URL', () => {
     const doc = makeSearchDoc('docs', {
       slug: 'zero',
