@@ -183,6 +183,7 @@
           "packages/zero/create-zero/src/",
           "packages/zero/zero/src/adapters/",
           "packages/zero/zero/src/dev-overlay-env.ts",
+          "packages/zero/zero/src/font.ts",
           "packages/zero/zero/src/ssg-plugin.ts",
           "packages/zero/zero/src/ssr-build-shared.ts",
           "packages/zero/zero/src/perf-advisor-plugin.ts",
