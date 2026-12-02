@@ -452,18 +452,25 @@ describe('retry (#4976)', () => {
     expect(activeOption()?.textContent).toContain('Beta')
   })
 
-  it('Space activates it too, and the error state with the button has no axe violations', async () => {
+  it('Space activates it too; a source that fails again synchronously is announced again; no axe violations', async () => {
     let calls = 0
-    const commands = registry(cmd('s', { title: 'Search…', children: () => { calls++; return Promise.reject(new Error('offline')) } }))
+    const commands = registry(cmd('s', { title: 'Search…', children: () => { calls++; throw new Error('offline') } }))
     await openWith(commands, { debounce: 0 })
     await userEvent.keyboard('{Enter}')
     await sleep(250) // the open animation (120 ms) blends the colours while it runs
     const results = await axe.run(dialog()!, { rules: { region: { enabled: false } } })
     expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([])
+    const region = dialog()!.querySelector('output')!
+    const heard: string[] = []
+    const observer = new MutationObserver(() => heard.push(region.textContent ?? ''))
+    observer.observe(region, { childList: true, characterData: true, subtree: true })
     dialog()!.querySelector<HTMLButtonElement>('.pcmd-retry')!.focus()
     await userEvent.keyboard(' ')
     await sleep()
+    observer.disconnect()
     expect(calls).toBe(2)
+    // The live region goes through "Loading…" and back, so the unchanged message is a new announcement.
+    expect(heard).toEqual(['Loading…', 'Failed: offline'])
     expect(live()).toBe('Failed: offline')
   })
 })

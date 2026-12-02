@@ -9646,9 +9646,9 @@ const palette = createPalette({ commands, hotkey: false, debounce: 0 })
 palette.open('users')
 palette.status()   // => 'error'
 palette.canRetry()   // => true
-(up = true, palette.retry(), palette.results().map((r) => r.id))   // => ['ada']
+(up = true, palette.retry(), palette.status())   // => 'loading'
 (up = true, palette.retry(), palette.canRetry())   // => false`,
-    notes: `[EXPERIMENTAL] Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source and each failed \`inline\` source; the sources that answered are not asked and their rows stay. The retried source is \`'loading'\` again with its error cleared, and a newer query, leaving the page or closing supersedes it and aborts its signal, as with any request. Does nothing when no source failed; a failed run is not retried. \`palette.canRetry()\` says whether there is something to retry (\`<CommandError retry />\` shows its button by it). There is no per-source reload: the palette exposes no source handles, and the failed sources are exactly the ones worth asking again. Added in v0.56.0.`,
+    notes: `[EXPERIMENTAL] Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source and each failed \`inline\` source; the sources that answered are not asked and their rows stay. The retried source is \`'loading'\` again with its error cleared, and a newer query, leaving the page or closing supersedes it and aborts its signal, as with any request. A source that answers synchronously settles one task later, so the loading state shows and a repeated failure is announced again. Does nothing when no source failed. A failed run is never retried, and while it is the error on show (\`error()\` reports it first) \`canRetry()\` is false and \`retry()\` does nothing, so the button never sits under a run's message. \`palette.canRetry()\` says whether there is something to retry (\`<CommandError retry />\` shows its button by it). There is no per-source reload: the palette exposes no source handles, and the failed sources are exactly the ones worth asking again. Added in v0.56.0.`,
   },
 
   'command/CommandPalette': {
@@ -9731,7 +9731,7 @@ export const Busy = () => <CommandLoading />`,
     example: `import { CommandError } from '@pyreon/command/components'
 
 export const Failed = () => <CommandError retry />`,
-    notes: '[EXPERIMENTAL] Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. With `retry`, a native `<button>` labelled `messages.retry` (default "Retry") calls `palette.retry()` and moves focus back to the input; it is shown only while a source has failed (`palette.canRetry()`), not for a failed run. The default dialog renders `<CommandError retry />`; in a layout of your own the button is off unless you pass `retry`. Added in v0.56.0.',
+    notes: `[EXPERIMENTAL] Shown while the async source or the run has failed, with \`messages.failed(error)\` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. With \`retry\`, a native \`<button>\` labelled \`messages.retry\` (default "Retry") calls \`palette.retry()\` and moves focus back to the input; it is shown only while the failure on show is a source's (\`palette.canRetry()\`), never under a failed run's message, and is described by the message (\`aria-describedby\`). \`retry\` is reactive. The default dialog renders \`<CommandError retry />\`; in a layout of your own the button is off unless you pass \`retry\`. Added in v0.56.0.`,
   },
 
   'command/usePalette': {

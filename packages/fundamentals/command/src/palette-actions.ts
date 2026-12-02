@@ -160,9 +160,17 @@ export async function runRow(core: PaletteCore, results: Results, item: ResultIt
   }
 }
 
-/** Ask the failed async sources (the page's, and the failed `inline` ones) again for the current query. */
+/**
+ * A source failed and its failure is the one on show: a failed run takes precedence in `error()`, so while there is one the
+ * retry (which re-asks sources, not commands) is not offered. The button and the message always refer to the same failure.
+ */
+export function canRetry(core: PaletteCore): boolean {
+  return core.runError() === undefined && (core.source.error() !== undefined || core.inline.error() !== undefined)
+}
+
+/** Ask the failed async sources (the page's, and the failed `inline` ones) again for the current query, when `canRetry`. */
 export function retrySources(core: PaletteCore): void {
-  if (!core.open.peek()) return
+  if (!core.open.peek() || !untracked(() => canRetry(core))) return
   batch(() => {
     core.source.retry()
     core.inline.retry()

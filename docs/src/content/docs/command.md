@@ -354,13 +354,22 @@ commands.register({
 
 A synchronous function works too (it answers at once, with no loading state).
 
-**Retrying a failed source.** Typing the same query again does not ask again, because the query did not change. `palette.retry()` asks every source that failed for the current query again, at once (no debounce): the page's source, and each failed `inline` source. A source that answered is not asked, and its rows stay where they are, with the active row on them.
+**Retrying a failed source.** Typing the same query again does not ask again, because the query did not change. `palette.retry()` asks every source that failed for the current query again, at once (no debounce; a source that answers synchronously settles one task later, so "Loading…" shows and a repeated failure is announced again): the page's source, and each failed `inline` source. A source that answered is not asked, and its rows stay where they are, with the active row on them.
 
 ```ts
 import { createCommands, createPalette } from '@pyreon/command'
 
 const commands = createCommands()
-commands.register({ id: 'customers', title: 'Search customers…', children: (query, signal) => fetchCustomers(query, signal) })
+commands.register({
+  id: 'customers',
+  title: 'Search customers…',
+  children: async (query, signal) => {
+    const response = await fetch(`/api/customers?q=${encodeURIComponent(query)}`, { signal })
+    if (!response.ok) throw new Error(`customers: ${response.status}`)
+    const found: { id: string; name: string }[] = await response.json()
+    return found.map((c) => ({ id: `customer-${c.id}`, title: c.name }))
+  },
+})
 
 const palette = createPalette({ commands })
 palette.open('customers')
@@ -370,7 +379,9 @@ if (palette.canRetry()) palette.retry() // 'loading' again, the error cleared, t
 
 - While the retry is pending the source is `'loading'` with its error cleared, exactly like a request made by typing. A failed retry is an error again, and can be retried again.
 - A retry is a request like any other: a newer query, leaving the page or closing the palette supersedes it and aborts its `AbortSignal`, and its late answer is ignored.
-- It does nothing when nothing failed (while a request is pending, or after a success). A failed *run* of a command is not retried: run the command again.
+- It does nothing when nothing failed (while a request is pending, or after a success). A failed *run* of a command is never retried: run the command again.
+- While a failed run is the error on show (`error()` reports it first), `canRetry()` is `false` and `retry()` does nothing, so the button never sits under a run's message; the run error goes as it always did (the next query, Back, the next run), and the source's failure, with its retry, is then on show.
+- A source that rejects or throws with no reason (`Promise.reject()`, `throw undefined`) is an error too, with a `[Pyreon]` message, and can be retried.
 - There is no per-source reload. The palette does not hand out its sources, and the sources that failed are exactly the ones worth asking again.
 - Leaving a failed page, or closing the palette, drops that page's error with its request: the root is not left in an error state.
 
@@ -465,7 +476,7 @@ export function MyPalette() {
 }
 ```
 
-`<CommandError retry />` adds a native `<button>` (class `pcmd-retry`, or `retryClass`) under the message, labelled `messages.retry` ("Retry"). It appears only while a source has failed (`palette.canRetry()`), not after a failed run; activating it, by click, Enter or Space, calls `palette.retry()` and moves focus back to the input, so the keyboard continues on the new rows. The message stays hidden from assistive technology (the live region says it); the button is not. Without `retry`, `<CommandError />` renders the message alone, as before.
+`<CommandError retry />` adds a native `<button>` (class `pcmd-retry`, or `retryClass`) under the message, labelled `messages.retry` ("Retry"). It appears only while the failure on show is a source's (`palette.canRetry()`), never under a failed run's message; activating it, by click, Enter or Space, calls `palette.retry()` and moves focus back to the input, so the keyboard continues on the new rows. The message stays hidden from assistive technology (the live region says it) and describes the button (`aria-describedby`); the button is not hidden. `retry` is reactive. Without it, `<CommandError />` renders the message alone, as before.
 
 `CommandGroup`, `CommandItem` (with `Highlight` for the matched runs and `CommandShortcut`) are the pieces of the list; `CommandItem` takes children to replace the row content. With `createPalette` alone you can spread `palette.inputProps` on your own `<input>`, `palette.listProps` on your list, `palette.itemProps(row)` on a row and `palette.groupProps(group)` on a group, which carries the same ARIA wiring.
 
@@ -510,7 +521,7 @@ export const Localized = () => (
 
 ### Styling
 
-`@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pcmd-bg`, `--pcmd-fg`, `--pcmd-active-bg`, `--pcmd-width`, ...).
+`@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`, `pcmd-error`, `pcmd-retry`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pcmd-bg`, `--pcmd-fg`, `--pcmd-active-bg`, `--pcmd-width`, ...).
 
 ## Recipes
 

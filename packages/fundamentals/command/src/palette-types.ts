@@ -123,11 +123,15 @@ export interface Palette {
    * Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source, and
    * each `inline` source that failed. Sources that answered are not asked, and their rows stay. A retried source is
    * `'loading'` again with its error cleared, and it follows the same rules as a request made by typing: a newer query or
-   * leaving the page supersedes it and aborts its signal, and a slow answer never overwrites a newer one. Does nothing when
-   * no source failed (a failed run is not retried: run the command again).
+   * leaving the page supersedes it and aborts its signal, and a slow answer never overwrites a newer one. A source that
+   * answers synchronously settles one task later, so the loading state shows and a repeated failure is announced again.
+   * Does nothing unless `canRetry()`. A failed run is never retried.
    */
   retry(): void
-  /** `true` while an async source's request for the current query has failed, so `retry()` has something to ask again. */
+  /**
+   * `true` while an async source's request for the current query has failed and that failure is the one on show: `false`
+   * while a failed run is what `error()` reports, so a retry affordance never sits under a run's message.
+   */
   canRetry(): boolean
   /** The id of the command being run, while it runs. */
   running(): string | null

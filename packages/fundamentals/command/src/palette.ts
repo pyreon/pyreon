@@ -2,7 +2,7 @@ import { registerHotkey } from '@pyreon/hotkeys'
 import { computed, effect, getCurrentScope, isServer } from '@pyreon/reactivity'
 import { useCommands } from './context'
 import { detached, resolveText, untracked } from './entry'
-import { backPage, closePalette, moveActive, openPalette, retrySources, runRow, setQuery } from './palette-actions'
+import { backPage, canRetry, closePalette, moveActive, openPalette, retrySources, runRow, setQuery } from './palette-actions'
 import type { PaletteActions } from './palette-aria'
 import { createGroupProps, createInputProps, createItemProps, createListProps } from './palette-aria'
 import type { PaletteCore } from './palette-core'
@@ -118,7 +118,7 @@ export function createPalette(options: PaletteOptions = {}): Palette {
     status: () => status(core),
     error: () => core.runError() ?? core.source.error() ?? core.inline.error(),
     retry: () => retrySources(core),
-    canRetry: () => core.source.error() !== undefined || core.inline.error() !== undefined,
+    canRetry: () => canRetry(core),
     running: () => core.running(),
     activeId: () => core.active(),
     setActive: actions.setActive,

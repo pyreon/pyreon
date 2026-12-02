@@ -6,9 +6,11 @@
  * layout: the top layer, real inertness, scroll metrics and pointer sequencing are covered by `palette.browser.test.tsx`
  * in Chromium, and where a test below needs a size it sets it on the element and says so.
  */
+import { _rp } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { getRegisteredHotkeys } from '@pyreon/hotkeys'
 import { _resetHotkeys } from '@pyreon/hotkeys/internal'
+import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCommands } from '../commands'
@@ -660,6 +662,85 @@ describe('the retry button (#4976)', () => {
     await tick()
     expect(document.querySelector('.pcmd-error')?.textContent).toBe('Failed: run failed')
     expect(retryButton()).toBeNull()
+  })
+
+  it('a failed run on top of a failed source: the run\'s message, no button; once the run error goes, the source\'s message with its button', async () => {
+    let fail!: (error: Error) => void
+    let answer!: (rows: Command[]) => void
+    registry.register([
+      cmd('acme-export', { title: 'Acme export', run: () => Promise.reject(new Error('export failed')) }),
+      cmd('orders', {
+        title: 'Orders',
+        inline: true,
+        children: () =>
+          new Promise<Command[]>((resolve, reject) => {
+            answer = resolve
+            fail = reject
+          }),
+      }),
+    ])
+    const p = await openPalette()
+    await type('ac')
+    fail(new Error('orders down'))
+    await tick()
+    expect(document.querySelector('.pcmd-error > [aria-hidden=true]')?.textContent).toBe('Failed: orders down')
+    expect(retryButton()).not.toBeNull()
+    await p.runActive()
+    await tick()
+    // The message and the button always refer to the same failure: the run's has no retry.
+    expect(document.querySelector('.pcmd-error > [aria-hidden=true]')?.textContent).toBe('Failed: export failed')
+    expect(retryButton()).toBeNull()
+    await type('ac')
+    expect(document.querySelector('.pcmd-error > [aria-hidden=true]')?.textContent).toBe('Failed: orders down')
+    retryButton()!.click()
+    answer([cmd('o1')])
+    await tick()
+    expect(p.status()).toBe('idle')
+    expect(document.querySelector('.pcmd-error')).toBeNull()
+    expect(titles()).toEqual(['Acme export', 'o1'])
+  })
+
+  it('the button is described by the message, and its label follows a locale switch', async () => {
+    const lang = signal<'en' | 'cs'>('en')
+    const s = flaky()
+    const p = await openPalette({ messages: { retry: () => (lang() === 'en' ? 'Retry' : 'Zkusit znovu') } })
+    p.open('users')
+    await tick()
+    s.settleAll()
+    await tick()
+    const button = retryButton() as HTMLButtonElement
+    const described = document.getElementById(button.getAttribute('aria-describedby') ?? '')
+    expect(described?.textContent).toBe('Failed: offline')
+    expect(button.textContent).toBe('Retry')
+    lang.set('cs')
+    expect(retryButton()).toBe(button)
+    expect(button.textContent).toBe('Zkusit znovu')
+  })
+
+  it('`retry` is reactive: flipping it adds and removes the button without remounting the palette', async () => {
+    const withRetry = signal(false)
+    const s = flaky()
+    const p = palette()
+    render(
+      <CommandPalette palette={p}>
+        <CommandInput />
+        <CommandList />
+        {/* What the compiler emits for retry={withRetry()} (this suite's JSX is not compiled by Pyreon). */}
+        <CommandError retry={_rp(() => withRetry()) as unknown as boolean} />
+      </CommandPalette>,
+    )
+    p.open('users')
+    await tick()
+    s.settleAll()
+    await tick()
+    expect(retryButton()).toBeNull()
+    expect(document.querySelector('.pcmd-error')?.getAttribute('aria-hidden')).toBe('true')
+    withRetry.set(true)
+    expect(retryButton()).not.toBeNull()
+    expect(document.querySelector('.pcmd-error')?.getAttribute('aria-hidden')).toBeNull()
+    withRetry.set(false)
+    expect(retryButton()).toBeNull()
+    expect(p.isOpen()).toBe(true)
   })
 
   it('<CommandError /> in a custom layout is unchanged: no button unless `retry` is passed, and then with its own class', async () => {

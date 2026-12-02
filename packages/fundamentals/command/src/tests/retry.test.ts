@@ -295,10 +295,41 @@ describe('retry inline sources', () => {
     const retried = bad.last()
     p.setQuery('qr')
     expect(retried.signal.aborted).toBe(true)
-    retried.resolve([cmd('stale')])
+    // The fresh answer first, the stale one LAST: only the ticket check keeps the stale one from overwriting it.
     bad.last().resolve([cmd('fresh')])
     await settle()
+    retried.resolve([cmd('stale')])
+    await settle()
     expect(ids(p)).toEqual(['fresh'])
+  })
+
+  it('a failed run on show hides a failed source: canRetry() is false and retry() does nothing until the run error goes', async () => {
+    const bad = controlled()
+    registry.register([cmd('acme-export', { title: 'Acme export', run: () => Promise.reject(new Error('export failed')) }), cmd('orders', { title: 'Orders', inline: true, children: bad.load })])
+    const p = make()
+    p.open()
+    p.setQuery('ac')
+    bad.last().reject(new Error('orders down'))
+    await settle()
+    expect(ids(p)).toEqual(['acme-export'])
+    expect(p.canRetry()).toBe(true)
+    await p.runActive()
+    expect((p.error() as Error).message).toBe('export failed')
+    // The error on show is the run's: the source's retry is not offered next to it, and not run behind it.
+    expect(p.canRetry()).toBe(false)
+    p.retry()
+    expect(bad.calls).toHaveLength(1)
+    expect((p.error() as Error).message).toBe('export failed')
+    // The run error goes as it always did (a query, Back, the next run); the source's failure is then on show, retryable.
+    p.setQuery('ac')
+    expect((p.error() as Error).message).toBe('orders down')
+    expect(p.canRetry()).toBe(true)
+    p.retry()
+    expect(bad.calls).toHaveLength(2)
+    bad.last().resolve([cmd('o1')])
+    await settle()
+    expect(p.status()).toBe('idle')
+    expect(ids(p)).toEqual(['acme-export', 'o1'])
   })
 
   it('a failed run is not something retry() re-runs: the command is not run again and canRetry is false', async () => {
@@ -312,5 +343,81 @@ describe('retry inline sources', () => {
     p.retry()
     expect(run).toHaveBeenCalledOnce()
     expect(p.status()).toBe('error')
+  })
+})
+
+describe('what a retry announces', () => {
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+  it('a source that fails again synchronously still passes through "Loading…", so the repeated failure is announced', async () => {
+    registry.register(cmd('users', { children: () => { throw new Error('offline') } }))
+    const p = make()
+    p.open('users')
+    expect(p.announcement()).toBe('Failed: offline')
+    const heard: string[] = []
+    p.retry()
+    heard.push(p.announcement())
+    await tick()
+    heard.push(p.announcement())
+    expect(heard).toEqual(['Loading…', 'Failed: offline'])
+    expect(p.canRetry()).toBe(true)
+  })
+
+  it('a source that answers synchronously on retry passes through "Loading…" too, then lists its rows', async () => {
+    let up = false
+    registry.register(cmd('users', { children: () => (up ? [cmd('ada')] : (() => { throw new Error('offline') })()) }))
+    const p = make()
+    p.open('users')
+    up = true
+    p.retry()
+    expect(p.announcement()).toBe('Loading…')
+    await tick()
+    expect(ids(p)).toEqual(['ada'])
+    expect(p.announcement()).toBe('1 result')
+  })
+
+  it('a sync retry that is superseded before it settles is dropped, and leaves no timer behind', async () => {
+    vi.useFakeTimers()
+    registry.register([cmd('a'), cmd('users', { children: () => { throw new Error('offline') } })])
+    const p = make()
+    p.open('users')
+    p.retry()
+    expect(vi.getTimerCount()).toBe(1)
+    p.back()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(p.status()).toBe('idle')
+  })
+
+  it('an async failure on retry: "Failed" → "Loading…" → "Failed"', async () => {
+    const s = controlled()
+    registry.register(cmd('users', { children: s.load }))
+    const p = make()
+    p.open('users')
+    s.last().reject(new Error('offline'))
+    await settle()
+    const heard = [p.announcement()]
+    p.retry()
+    heard.push(p.announcement())
+    s.last().reject(new Error('offline'))
+    await settle()
+    heard.push(p.announcement())
+    expect(heard).toEqual(['Failed: offline', 'Loading…', 'Failed: offline'])
+  })
+
+  it('a source that rejects with no reason (undefined or null) is an error that can be retried, not an empty success', async () => {
+    const s = controlled()
+    registry.register(cmd('users', { children: s.load }))
+    const p = make()
+    p.open('users')
+    s.last().reject(undefined)
+    await settle()
+    expect(p.status()).toBe('error')
+    expect((p.error() as Error).message).toContain('[Pyreon]')
+    expect(p.canRetry()).toBe(true)
+    p.retry()
+    s.last().reject(null)
+    await settle()
+    expect(p.status()).toBe('error')
+    expect(p.canRetry()).toBe(true)
   })
 })
