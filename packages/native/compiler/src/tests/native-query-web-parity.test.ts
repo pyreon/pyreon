@@ -20,9 +20,10 @@
 // (`@pyreon/http`'s `native-error-corpus.ts`, `@pyreon/hooks`' `native-fetch-error-corpus.ts`): the shipped Swift / Kotlin runtimes, and the emitted hash expression
 // compiled with the shipped `PyreonJSON` / `PyreonJson`.
 
+import { canRunKotlin, kotlinToolchain } from './differential-harness'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { FETCH_ERROR_CASES } from '../../../../fundamentals/hooks/src/__tests__/native-fetch-error-corpus'
@@ -232,36 +233,6 @@ function jvmPath(): string | undefined {
   }
 }
 
-/** The REAL kotlinx-serialization jars (local Gradle cache) + the compiler plugin kotlinc ships; undefined skips by name. */
-function kotlinxToolchain(): { classpath: string; plugin: string } | undefined {
-  if (!isKotlincAvailable()) return undefined
-  let home: string
-  try {
-    home = join(dirname(realpathSync(execFileSync('which', ['kotlinc'], { encoding: 'utf8' }).trim())), '..')
-  } catch {
-    return undefined
-  }
-  const lib = [join(home, 'lib'), join(home, 'libexec', 'lib')].find((d) => existsSync(join(d, 'kotlin-stdlib.jar')))
-  if (lib === undefined) return undefined
-  const plugin = join(lib, 'kotlinx-serialization-compiler-plugin.jar')
-  if (!existsSync(plugin)) return undefined
-  const cache = join(homedir(), '.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx')
-  const jar = (artifact: string, version: string): string | undefined => {
-    const dir = join(cache, artifact, version)
-    if (!existsSync(dir)) return undefined
-    for (const h of readdirSync(dir)) {
-      const f = join(dir, h, `${artifact}-${version}.jar`)
-      if (existsSync(f)) return f
-    }
-
-    return undefined
-  }
-  const core = jar('kotlinx-serialization-core-jvm', '1.9.0')
-  const json = jar('kotlinx-serialization-json-jvm', '1.9.0')
-  if (core === undefined || json === undefined) return undefined
-
-  return { classpath: `${core}:${json}`, plugin }
-}
 
 const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64')
 const unb64 = (s: string): string => Buffer.from(s, 'base64').toString('utf8')
@@ -415,8 +386,8 @@ describe('a 204 fails an endpoint query with the web\'s `<queryHash> data is und
     }
   }, 600_000)
 
-  it.skipIf(kotlinxToolchain() === undefined || jvmPath() === undefined)('Kotlin: every corpus key hashes as TanStack hashes it', () => {
-    const tc = kotlinxToolchain() as { classpath: string; plugin: string }
+  it.skipIf(!canRunKotlin())('Kotlin: every corpus key hashes as TanStack hashes it', () => {
+    const tc = kotlinToolchain() as { classpath: string; plugin: string }
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-query-hash-kotlin-'))
     try {
       const blocks = UNDEFINED_DATA_CASES.map(

@@ -8,13 +8,13 @@ package com.pyreon.runtime
 // Pyreon TS-compat extensions
 private val <T> List<T>.length: Long get() = size.toLong()
 
-enum class TreeOrient { LR, RL, TB, BT, radial }
+enum class TreeOrient(val rawValue: String) { `LR`("LR"), `RL`("RL"), `TB`("TB"), `BT`("BT"), `radial`("radial"); override fun toString(): String = this.rawValue }
 
-enum class GeoProjection { equirectangular, mercator, equalEarth, naturalEarth1, albers, albersUsa }
+enum class GeoProjection(val rawValue: String) { `equirectangular`("equirectangular"), `mercator`("mercator"), `equalEarth`("equalEarth"), `naturalEarth1`("naturalEarth1"), `albers`("albers"), `albersUsa`("albersUsa"); override fun toString(): String = this.rawValue }
 
-enum class GanttTickUnit { day, week, month, quarter, year }
+enum class GanttTickUnit(val rawValue: String) { `day`("day"), `week`("week"), `month`("month"), `quarter`("quarter"), `year`("year"); override fun toString(): String = this.rawValue }
 
-enum class LegendPosition { top, bottom, left, right }
+enum class LegendPosition(val rawValue: String) { `top`("top"), `bottom`("bottom"), `left`("left"), `right`("right"); override fun toString(): String = this.rawValue }
 
 
 

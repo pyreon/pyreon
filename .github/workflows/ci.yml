@@ -1432,6 +1432,17 @@ jobs:
       - name: Install Playwright Chromium (browser cells)
         if: ${{ contains(matrix.members, 'cpa-smoke-app-node') || contains(matrix.members, '-compat') }}
         run: bash scripts/install-playwright.sh chromium
+      # Scaffolded apps use Google Fonts, and a production build that cannot
+      # self-host them fails (#4993): reuse the downloads Build cached
+      # (restore-only; Build is the one writer of `pyreon-fonts-`).
+      - name: Share the font download cache
+        run: echo "PYREON_FONT_CACHE_DIR=$RUNNER_TEMP/pyreon-fonts" >> "$GITHUB_ENV"
+      - name: Restore Google Fonts downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pyreon-fonts
+          key: pyreon-fonts-${{ runner.os }}-${{ hashFiles('examples/hn-clone/vite.config.ts', 'examples/fixtures/cpa/*/vite.config.ts', 'packages/zero/create-zero/src/generators/vite-config.ts') }}
+          restore-keys: pyreon-fonts-${{ runner.os }}-
       # scaffold-smoke.ts accepts positional cell filters and runs the
       # matches sequentially:
       #   `bun scripts/scaffold-smoke.ts cpa-smoke-app-vercel cpa-smoke-app-static`
@@ -1545,6 +1556,25 @@ jobs:
       - name: Resolve the diff base
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
         run: bun scripts/diff-base.ts --github-env
+      # ── Google Fonts download cache (#4993) ─────────────────────────────
+      # fontPlugin FAILS a production build that cannot self-host its Google
+      # Fonts, and hn-clone + the CPA fixtures (built below and by Verify
+      # Modes) use them: one provider blip would red this required check for
+      # every PR. The download is cached in PYREON_FONT_CACHE_DIR, shared by
+      # every app root of the job. This job is the ONE writer of the
+      # `pyreon-fonts-` entry; the scaffold cells and post-publish smoke only
+      # restore it. Keyed on the configs that declare the font requests; the
+      # restore-key prefix serves an older entry (unchanged requests hit it).
+      - name: Share the font download cache
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: echo "PYREON_FONT_CACHE_DIR=$RUNNER_TEMP/pyreon-fonts" >> "$GITHUB_ENV"
+      - name: Cache Google Fonts downloads
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pyreon-fonts
+          key: pyreon-fonts-${{ runner.os }}-${{ hashFiles('examples/hn-clone/vite.config.ts', 'examples/fixtures/cpa/*/vite.config.ts', 'packages/zero/create-zero/src/generators/vite-config.ts') }}
+          restore-keys: pyreon-fonts-${{ runner.os }}-
       # ── examples ─────────────────────────────────────────────────────────
       # @pyreon/* is already built (lib/ restored from this run's cache); only
       # the example apps build here. Including @pyreon/* in the filter would

@@ -11,6 +11,7 @@ import { nodeAdapter } from '../adapters/node'
 import { bunAdapter } from '../adapters/bun'
 import { assetUrlPrefix } from '../adapters/cache-headers'
 import { staticAdapter } from '../adapters/static'
+import { startRunner } from './runner-harness'
 
 describe('resolveAdapter', () => {
   it('returns node adapter by default', () => {
@@ -1321,91 +1322,13 @@ describe('bun adapter — runtime contract', () => {
   const BUN_BIN = findBunBin()
   const hasBun = BUN_BIN !== null
 
-  // Find a free port by binding ephemeral, reading the assigned port,
-  // closing, then handing the port to the spawned subprocess. There IS
-  // a TOCTOU window (another process could grab the port between close
-  // and respawn) but it's vanishingly small in practice; the CI uses
-  // isolated containers so cross-test collision is also avoided.
-  async function pickFreePort(): Promise<number> {
-    const { createServer } = await import('node:net')
-    return new Promise<number>((resolve, reject) => {
-      const srv = createServer()
-      srv.unref()
-      srv.on('error', reject)
-      srv.listen(0, () => {
-        const addr = srv.address()
-        if (addr && typeof addr === 'object') {
-          const port = addr.port
-          srv.close(() => resolve(port))
-        } else {
-          srv.close(() => reject(new Error('Could not pick free port')))
-        }
-      })
-    })
-  }
-
-  // Spawn a bun subprocess running the emitted entry, poll for readiness
-  // (max ~10s — slower CI machines need slack), return a teardown closure.
-  async function startBunServer(
-    entryPath: string,
-    port: number,
-    extraEnv: Record<string, string> = {},
-  ) {
+  // The runner binds an OS-assigned port (`PORT=0`) and the harness reads the
+  // port from its listening line: no port picked here and released for the
+  // child to take later, and no readiness probe another file's runner could
+  // answer.
+  async function startBunServer(entryPath: string, extraEnv: Record<string, string> = {}) {
     if (!hasBun) throw new Error('bun binary not found in PATH')
-    const { spawn } = await import('node:child_process')
-    const proc = spawn(BUN_BIN!, ['run', entryPath], {
-      env: { ...process.env, NODE_ENV: 'production', ...extraEnv },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    // Capture output so a failure surfaces real diagnostics.
-    let stdoutBuf = ''
-    let stderrBuf = ''
-    proc.stdout?.on('data', (chunk) => {
-      stdoutBuf += String(chunk)
-    })
-    proc.stderr?.on('data', (chunk) => {
-      stderrBuf += String(chunk)
-    })
-
-    // Poll the server until it responds (or timeout). Avoids parsing the
-    // subprocess stdout which is fragile across bun version changes.
-    const TIMEOUT_MS = 10000
-    const start = Date.now()
-    let started = false
-    while (Date.now() - start < TIMEOUT_MS) {
-      if (proc.exitCode !== null) {
-        throw new Error(
-          `Bun process exited prematurely with code ${proc.exitCode}\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`,
-        )
-      }
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/__ping__`, {
-          signal: AbortSignal.timeout(200),
-        })
-        // Any response (even 500 or 404) means the server is up.
-        void res
-        started = true
-        break
-      } catch {
-        await new Promise((r) => setTimeout(r, 50))
-      }
-    }
-    if (!started) {
-      proc.kill('SIGKILL')
-      throw new Error(
-        `Bun server failed to start within ${TIMEOUT_MS}ms\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`,
-      )
-    }
-
-    return async function stop() {
-      proc.kill('SIGTERM')
-      const exited = await Promise.race([
-        new Promise<number>((r) => proc.once('exit', (c) => r(c ?? 0))),
-        new Promise<number>((r) => setTimeout(() => r(-1), 1000)),
-      ])
-      if (exited === -1) proc.kill('SIGKILL')
-    }
+    return startRunner(BUN_BIN!, ['run', entryPath], extraEnv)
   }
 
   // `.vite/manifest.json` (and any other dotfile in the client dir) was served
@@ -1415,19 +1338,18 @@ describe('bun adapter — runtime contract', () => {
     async () => {
       await setupMockBuild()
       const outDir = join(TMP, 'bun-runtime-hidden')
-      const port = await pickFreePort()
       await bunAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
       await mkdir(join(outDir, 'client', '.vite'), { recursive: true })
       await writeFile(join(outDir, 'client', '.vite', 'manifest.json'), '{"secret":1}')
       await mkdir(join(outDir, 'client', '.well-known'), { recursive: true })
       await writeFile(join(outDir, 'client', '.well-known', 'security.txt'), 'Contact: x')
-      const stop = await startBunServer(join(outDir, 'index.ts'), port)
+      const { stop, port } = await startBunServer(join(outDir, 'index.ts'))
       try {
         for (const p of ['/.vite/manifest.json', '/%2evite/manifest.json']) {
           const res = await fetch(`http://127.0.0.1:${port}${p}`)
@@ -1474,17 +1396,16 @@ describe('bun adapter — runtime contract', () => {
 }`,
       )
       const outDir = join(TMP, 'bun-runtime-origin')
-      const port = await pickFreePort()
       await bunAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
       const entry = join(outDir, 'index.ts')
       const parse = (res: string) => JSON.parse(res.slice(res.indexOf('{'), res.lastIndexOf('}') + 1))
-      const stop = await startBunServer(entry, port, { ORIGIN: 'https://site.example' })
+      const { stop, port } = await startBunServer(entry, { ORIGIN: 'https://site.example' })
       try {
         for (const host of ['127.0.0.1:6379', 'attacker.example']) {
           const res = await rawBunRequest(
@@ -1502,8 +1423,7 @@ describe('bun adapter — runtime contract', () => {
       } finally {
         await stop()
       }
-      const port2 = await pickFreePort()
-      const stop2 = await startBunServer(entry, port2, { PORT: String(port2) })
+      const { stop: stop2, port: port2 } = await startBunServer(entry)
       try {
         const bad = await rawBunRequest(port2, `GET /x HTTP/1.1\r\nHost: a/b?\r\nConnection: close\r\n\r\n`)
         expect(bad.split('\r\n')[0]).toBe('HTTP/1.1 400 Bad Request')
@@ -1523,17 +1443,16 @@ describe('bun adapter — runtime contract', () => {
     async () => {
       await setupMockBuild()
       const outDir = join(TMP, 'bun-runtime-ssr')
-      const port = await pickFreePort()
       const adapter = bunAdapter()
       await adapter.build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startBunServer(join(outDir, 'index.ts'), port)
+      const { stop, port } = await startBunServer(join(outDir, 'index.ts'))
       try {
         // /api/anything has no matching static file — must hit the SSR
         // handler, which returns the mock "ok" response. Pre-fix the
@@ -1555,8 +1474,9 @@ describe('bun adapter — runtime contract', () => {
     async () => {
       await setupMockBuild()
       const outDir = join(TMP, 'bun-runtime-port')
-      const bakedPort = await pickFreePort()
-      const runtimePort = await pickFreePort()
+      // A runner that ignored $PORT would bind port 1 (or, where it is
+      // privileged, fail to start): either way the test fails.
+      const bakedPort = 1
       await bunAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
@@ -1564,20 +1484,13 @@ describe('bun adapter — runtime contract', () => {
         outDir,
         config: { port: bakedPort },
       })
-      // Spawn with PORT set to a DIFFERENT port than the build-time one.
-      const stop = await startBunServer(join(outDir, 'index.ts'), runtimePort, {
-        PORT: String(runtimePort),
-      })
+      // Spawn with PORT=0 (the harness default): a DIFFERENT port than the build-time one.
+      const { stop, port: runtimePort } = await startBunServer(join(outDir, 'index.ts'))
       try {
-        // The env PORT won — the server is reachable on runtimePort …
+        // The env PORT won: the server bound an OS-assigned port and serves on it.
+        expect(runtimePort).not.toBe(bakedPort)
         const res = await fetch(`http://127.0.0.1:${runtimePort}/api/anything`)
         expect(res.status).toBe(200)
-        // … and NOT on the build-time baked port (nothing bound there).
-        await expect(
-          fetch(`http://127.0.0.1:${bakedPort}/api/anything`, {
-            signal: AbortSignal.timeout(300),
-          }),
-        ).rejects.toThrow()
       } finally {
         await stop()
         await cleanup()
@@ -1598,17 +1511,16 @@ describe('bun adapter — runtime contract', () => {
       // immutable (the pre-fix handler keyed immutable on the .js extension).
       await writeFile(join(MOCK_CLIENT, 'sw.js'), 'console.log("service worker")')
       const outDir = join(TMP, 'bun-runtime-static')
-      const port = await pickFreePort()
       const adapter = bunAdapter()
       await adapter.build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startBunServer(join(outDir, 'index.ts'), port)
+      const { stop, port } = await startBunServer(join(outDir, 'index.ts'))
       try {
         // Hashed asset under /assets/ → immutable.
         const hashed = await fetch(`http://127.0.0.1:${port}/assets/index-abc123.js`)
@@ -1685,82 +1597,10 @@ describe('node adapter — runtime contract', () => {
   const NODE_BIN = findNodeBin()
   const hasNode = NODE_BIN !== null
 
-  async function pickFreePort(): Promise<number> {
-    const { createServer } = await import('node:net')
-    return new Promise<number>((resolve, reject) => {
-      const srv = createServer()
-      srv.unref()
-      srv.on('error', reject)
-      srv.listen(0, () => {
-        const addr = srv.address()
-        if (addr && typeof addr === 'object') {
-          const port = addr.port
-          srv.close(() => resolve(port))
-        } else {
-          srv.close(() => reject(new Error('Could not pick free port')))
-        }
-      })
-    })
-  }
-
-  // Spawn `node <entry>` and poll for readiness. Mirrors startBunServer
-  // exactly — runtime-agnostic shape (the only difference is the binary).
-  async function startNodeServer(
-    entryPath: string,
-    port: number,
-    extraEnv: Record<string, string> = {},
-  ) {
+  // See startBunServer: OS-assigned port, read from the runner's own line.
+  async function startNodeServer(entryPath: string, extraEnv: Record<string, string> = {}) {
     if (!hasNode) throw new Error('node binary not found in PATH')
-    const { spawn } = await import('node:child_process')
-    const proc = spawn(NODE_BIN!, [entryPath], {
-      env: { ...process.env, NODE_ENV: 'production', ...extraEnv },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let stdoutBuf = ''
-    let stderrBuf = ''
-    proc.stdout?.on('data', (chunk) => {
-      stdoutBuf += String(chunk)
-    })
-    proc.stderr?.on('data', (chunk) => {
-      stderrBuf += String(chunk)
-    })
-
-    const TIMEOUT_MS = 10000
-    const start = Date.now()
-    let started = false
-    while (Date.now() - start < TIMEOUT_MS) {
-      if (proc.exitCode !== null) {
-        throw new Error(
-          `Node process exited prematurely with code ${proc.exitCode}\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`,
-        )
-      }
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/__ping__`, {
-          signal: AbortSignal.timeout(200),
-        })
-        void res
-        started = true
-        break
-      } catch {
-        await new Promise((r) => setTimeout(r, 50))
-      }
-    }
-    if (!started) {
-      proc.kill('SIGKILL')
-      throw new Error(
-        `Node server failed to start within ${TIMEOUT_MS}ms\nstdout:\n${stdoutBuf}\nstderr:\n${stderrBuf}`,
-      )
-    }
-
-    return async function stop() {
-      proc.kill('SIGTERM')
-      const exited = await Promise.race([
-        new Promise<number>((r) => proc.once('exit', (c) => r(c ?? 0))),
-        new Promise<number>((r) => setTimeout(() => r(-1), 1000)),
-      ])
-      if (exited === -1) proc.kill('SIGKILL')
-    }
+    return startRunner(NODE_BIN!, [entryPath], extraEnv)
   }
 
   it.skipIf(!hasNode)(
@@ -1768,17 +1608,16 @@ describe('node adapter — runtime contract', () => {
     async () => {
       await setupMockBuild()
       const outDir = join(TMP, 'node-runtime-ssr')
-      const port = await pickFreePort()
       const adapter = nodeAdapter()
       await adapter.build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         // /api/anything has no matching static file → SSR handler returns "ok".
         // Mirrors the bun gate's load-bearing assertion: non-existent paths
@@ -1817,15 +1656,14 @@ describe('node adapter — runtime contract', () => {
 }`,
       )
       const outDir = join(TMP, 'node-runtime-body')
-      const port = await pickFreePort()
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         const res = await fetch(`http://127.0.0.1:${port}/api/echo`, {
           method: 'POST',
@@ -1880,15 +1718,14 @@ describe('node adapter — runtime contract', () => {
 }`,
       )
       const outDir = join(TMP, 'node-runtime-target')
-      const port = await pickFreePort()
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         const echo = async (target: string) => {
           const res = await rawRequest(
@@ -1934,16 +1771,15 @@ describe('node adapter — runtime contract', () => {
 }`,
       )
       const outDir = join(TMP, 'node-runtime-origin')
-      const port = await pickFreePort()
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
       const entry = join(outDir, 'index.js')
-      const stop = await startNodeServer(entry, port, { ORIGIN: 'https://site.example/ignored-path', TRUST_PROXY: '1' })
+      const { stop, port } = await startNodeServer(entry, { ORIGIN: 'https://site.example/ignored-path', TRUST_PROXY: '1' })
       try {
         for (const host of ['127.0.0.1:6379', 'attacker.example', `127.0.0.1:${port}`]) {
           const res = await rawRequest(
@@ -1961,8 +1797,7 @@ describe('node adapter — runtime contract', () => {
         await stop()
       }
       // A malformed ORIGIN fails at boot instead of silently trusting Host.
-      const port2 = await pickFreePort()
-      await expect(startNodeServer(entry, port2, { ORIGIN: 'site.example', PORT: String(port2) })).rejects.toThrow(
+      await expect(startNodeServer(entry, { ORIGIN: 'site.example' })).rejects.toThrow(
         /ORIGIN must be an absolute http\(s\) URL/,
       )
       await cleanup()
@@ -1977,13 +1812,12 @@ describe('node adapter — runtime contract', () => {
     async () => {
       await setupMockBuild()
       const outDir = join(TMP, 'node-runtime-hidden')
-      const port = await pickFreePort()
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
       // Planted AFTER staging so this asserts the runner, not the stage step.
       await mkdir(join(outDir, 'client', '.vite'), { recursive: true })
@@ -1991,7 +1825,7 @@ describe('node adapter — runtime contract', () => {
       await writeFile(join(outDir, 'client', '.env'), 'SECRET=1')
       await mkdir(join(outDir, 'client', '.well-known'), { recursive: true })
       await writeFile(join(outDir, 'client', '.well-known', 'security.txt'), 'Contact: x')
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         for (const p of ['/.vite/manifest.json', '/%2evite/manifest.json', '/.env']) {
           const res = await fetch(`http://127.0.0.1:${port}${p}`)
@@ -2013,8 +1847,9 @@ describe('node adapter — runtime contract', () => {
     async () => {
       await setupMockBuild()
       const outDir = join(TMP, 'node-runtime-port')
-      const bakedPort = await pickFreePort()
-      const runtimePort = await pickFreePort()
+      // A runner that ignored $PORT would bind port 1 (or, where it is
+      // privileged, fail to start): either way the test fails.
+      const bakedPort = 1
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
@@ -2022,20 +1857,13 @@ describe('node adapter — runtime contract', () => {
         outDir,
         config: { port: bakedPort },
       })
-      // Spawn with PORT set to a DIFFERENT port than the build-time one.
-      const stop = await startNodeServer(join(outDir, 'index.js'), runtimePort, {
-        PORT: String(runtimePort),
-      })
+      // Spawn with PORT=0 (the harness default): a DIFFERENT port than the build-time one.
+      const { stop, port: runtimePort } = await startNodeServer(join(outDir, 'index.js'))
       try {
-        // The env PORT won — the server is reachable on runtimePort …
+        // The env PORT won: the server bound an OS-assigned port and serves on it.
+        expect(runtimePort).not.toBe(bakedPort)
         const res = await fetch(`http://127.0.0.1:${runtimePort}/api/anything`)
         expect(res.status).toBe(200)
-        // … and NOT on the build-time baked port (nothing bound there).
-        await expect(
-          fetch(`http://127.0.0.1:${bakedPort}/api/anything`, {
-            signal: AbortSignal.timeout(300),
-          }),
-        ).rejects.toThrow()
       } finally {
         await stop()
         await cleanup()
@@ -2062,16 +1890,15 @@ describe('node adapter — runtime contract', () => {
       await writeFile(join(MOCK_CLIENT, 'sw.js'), 'console.log("service worker")')
 
       const outDir = join(TMP, 'node-runtime-js')
-      const port = await pickFreePort()
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         const hashed = await fetch(`http://127.0.0.1:${port}/assets/index-abc123.js`)
         expect(hashed.status).toBe(200)
@@ -2105,16 +1932,15 @@ describe('node adapter — runtime contract', () => {
       await writeFile(join(MOCK_CLIENT, 'legal.html'), '<html><body>LEGAL</body></html>')
 
       const outDir = join(TMP, 'node-runtime-html')
-      const port = await pickFreePort()
       await nodeAdapter().build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         // The static .html asset is served verbatim ...
         const asset = await fetch(`http://127.0.0.1:${port}/legal.html`)
@@ -2152,17 +1978,16 @@ describe('node adapter — runtime contract', () => {
       )
 
       const outDir = join(TMP, 'node-runtime-root')
-      const port = await pickFreePort()
       const adapter = nodeAdapter()
       await adapter.build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         const res = await fetch(`http://127.0.0.1:${port}/`)
         expect(res.status).toBe(200)
@@ -2220,17 +2045,16 @@ describe('node adapter — runtime contract', () => {
       )
 
       const outDir = join(TMP, 'node-runtime-stream')
-      const port = await pickFreePort()
       const adapter = nodeAdapter()
       await adapter.build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         const res = await fetch(`http://127.0.0.1:${port}/api/stream`)
         expect(res.status).toBe(200)
@@ -2303,17 +2127,16 @@ describe('node adapter — runtime contract', () => {
       )
 
       const outDir = join(TMP, 'node-runtime-headers')
-      const port = await pickFreePort()
       const adapter = nodeAdapter()
       await adapter.build({
         kind: 'ssr',
         serverEntry: join(MOCK_SERVER, 'entry-server.js'),
         clientOutDir: MOCK_CLIENT,
         outDir,
-        config: { port },
+        config: {},
       })
 
-      const stop = await startNodeServer(join(outDir, 'index.js'), port)
+      const { stop, port } = await startNodeServer(join(outDir, 'index.js'))
       try {
         const res = await fetch(`http://127.0.0.1:${port}/api/anything`)
         expect(res.status).toBe(201)

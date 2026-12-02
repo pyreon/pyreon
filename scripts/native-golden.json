@@ -387,8 +387,8 @@
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|kotlin": {
-      "sha": "2b3f9ad3e8716aed7911142425befc16b95477ca147c7a4b6b5c9424c55ff1e3",
-      "bytes": 7898,
+      "sha": "d212ed87e3ee24c0a6eac47c529f30d3b6f8c992978166d21bd341dd5f9f4d6b",
+      "bytes": 7992,
       "warnings": 0
     },
     "fixture:webview-data-bridge.tsx|swift": {
@@ -2307,8 +2307,8 @@
       "warnings": 0
     },
     "golden-fixture:feature-06.tsx|kotlin": {
-      "sha": "99543b10cb84f103352840586b85381114e6a6d5ce7deed5adb6f5fb032bde8e",
-      "bytes": 851,
+      "sha": "9e25e25c75322da74eacd12226a09faed726a96120f03637270fe98fdac37947",
+      "bytes": 936,
       "warnings": 0
     },
     "golden-fixture:feature-07.tsx|swift": {
@@ -5772,13 +5772,13 @@
       "warnings": 0
     },
     "golden-fixture:storage-01.tsx|swift": {
-      "sha": "00e2aec93c07f47c278209fabacf61b8cc9b2fe115965b0828b6f84468e61685",
-      "bytes": 2156,
+      "sha": "b3e0fdde1703567eb48d77ca345c383da7532550d153ef7857e61353974ba8ee",
+      "bytes": 2141,
       "warnings": 0
     },
     "golden-fixture:storage-01.tsx|kotlin": {
-      "sha": "15a6baf1e40954dc28180dcfdd58558fbacd68db705379071a62c5fe582a83d1",
-      "bytes": 2206,
+      "sha": "461338c73be9d9fdbead55497d4a29e8c475d58f72b0fc502740d69e956bcda6",
+      "bytes": 2308,
       "warnings": 0
     },
     "golden-fixture:storage-02.tsx|swift": {
@@ -7697,8 +7697,8 @@
       "warnings": 0
     },
     "example:native-todomvc/TodoApp.tsx|kotlin": {
-      "sha": "74dd5501e0de9b2e1ef995158c95a7831161095b42e70f79ce266077e6cc146a",
-      "bytes": 3129,
+      "sha": "bb79894b960b93d835b72230f1a859cf54dc8b17179d7eebfe074ea7060784f2",
+      "bytes": 3236,
       "warnings": 0
     },
     "registry:@pyreon/charts|swift": {

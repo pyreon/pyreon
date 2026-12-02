@@ -9,28 +9,26 @@
  *
  * - a value whose strings are known at COMPILE time (a literal, a list of literals, or a `const` holding one, through
  *   parens) is written as those string literals: no run-time read of the enum at all;
- * - any other enum value reads its raw string at run time: Swift `.rawValue` (the enum declares the original string
- *   whenever its case name differs); Kotlin a `when` over the union's members, mapping each entry (spelled by the same
- *   `kotlinEnumEntry` the declaration uses) to its member string. Not `.name`: an entry Kotlin cannot name keeps a
- *   mangled name (`'pt-br.v2'` is the entry `ptBr_v2`), so its name is not the string.
+ * - any other enum value reads its raw string at run time: `.rawValue` on both targets (`enumRawValue` in
+ *   `enum-string.ts`: Swift's `RawRepresentable`, the property Kotlin's `enum class X(val rawValue: String)` declares).
+ *   Never Kotlin's `.name`: an entry is renamed when Kotlin cannot name the value (`'pt-br.v2'`), so its name is not
+ *   the string.
  *
  * Anything else (a String, a `string[]`, an optional) is emitted as it is.
  *
- * This is the ONE place a plugin's String parameter reads a union value. A change to how the enums are declared (PR
- * #4989 declares `enum class X(val rawValue: String)` with renamed entries) must change the run-time read here (to
- * `.rawValue` on both targets); `native-i18n-match-union-executes.test.ts` compiles the emit against the real
- * `PyreonLocales` runtimes and RUNS it with a mangled member, so a read that returns an entry name fails there.
+ * This is the ONE place a plugin's String parameter reads a union value. `native-i18n-match-union-executes.test.ts`
+ * compiles the emit against the real `PyreonLocales` runtimes and RUNS it with a renamed member, so a read that
+ * returns an entry name fails there.
  */
-import { kotlinEnumEntry } from './identifier-safety'
+import { enumRawValue } from './enum-string'
 import { inferType } from './infer-type'
-import { findFunctionLowering } from './registry-lookup'
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR, TypeIR } from './types'
 
 export interface EnumRawStringEnv {
   readonly target: 'swift' | 'kotlin'
-  /** The members of the string-literal union a type names, when it names one of the file's enums. */
-  enumCases(type: TypeIR): { readonly name: string; readonly cases: readonly string[] } | undefined
+  /** Whether a type names one of the file's string-literal-union enums (a bare, non-optional `typeRef`). */
+  isEnum(type: TypeIR): boolean
   inferType(e: ExprIR): TypeIR
   /** The initializer of the `const` an identifier refers to (component value-const, then module const), unless shadowed. */
   constInit(name: string): ExprIR | undefined
@@ -62,22 +60,14 @@ function compileTimeStrings(e: ExprIR, env: EnumRawStringEnv, seen: ReadonlySet<
   return undefined
 }
 
-/** The run-time raw string of the enum value spelled `emitted`. */
-function rawOf(emitted: string, union: { readonly name: string; readonly cases: readonly string[] }, env: EnumRawStringEnv): string {
-  if (env.target === 'swift') return `${/^[A-Za-z_$][\w$]*$/.test(emitted) ? emitted : `(${emitted})`}.rawValue`
-  const arms = union.cases.map((c) => `${union.name}.${kotlinEnumEntry(c)} -> ${env.stringLiteral(c)}`).join('; ')
-
-  return `when (${emitted}) { ${arms} }`
-}
-
 /** `e` as the String (or list of Strings) TypeScript reads it: see the module comment. */
 export function emitEnumAsString(e: ExprIR, env: EnumRawStringEnv): string {
   const type = env.inferType(e)
-  const single = env.enumCases(type)
-  const list = type.kind === 'array' ? env.enumCases(type.element) : undefined
-  if (single === undefined && list === undefined) return env.expr(e)
+  const single = env.isEnum(type)
+  const list = type.kind === 'array' && env.isEnum(type.element)
+  if (!single && !list) return env.expr(e)
   const known = compileTimeStrings(e, env)
-  if (single !== undefined) return typeof known === 'string' ? env.stringLiteral(known) : rawOf(env.expr(e), single, env)
+  if (single) return typeof known === 'string' ? env.stringLiteral(known) : enumRawValue(env.expr(e), false)
   if (Array.isArray(known)) {
     const items = known.map((s) => env.stringLiteral(s)).join(', ')
     return env.target === 'swift' ? `[${items}]` : `listOf(${items})`
@@ -85,24 +75,18 @@ export function emitEnumAsString(e: ExprIR, env: EnumRawStringEnv): string {
   const emitted = env.expr(e)
   const receiver = /^[A-Za-z_$][\w$]*$/.test(emitted) ? emitted : `(${emitted})`
 
-  return env.target === 'swift' ? `${receiver}.map { $0.rawValue }` : `${receiver}.map { pyreonEnum -> ${rawOf('pyreonEnum', list!, env)} }`
+  return env.target === 'swift' ? `${receiver}.map { $0.rawValue }` : `${receiver}.map { it.rawValue }`
 }
 
-/** The union a type names, from the file's enums (a bare, non-optional `typeRef`). */
-export function enumCasesOf(
-  type: TypeIR,
-  enums: ReadonlyMap<string, readonly string[]>,
-): { readonly name: string; readonly cases: readonly string[] } | undefined {
-  if (type.kind !== 'typeRef' || type.args.length > 0) return undefined
-  const cases = enums.get(type.name)
-
-  return cases === undefined ? undefined : { name: type.name, cases }
+/** Whether a type names one of the file's enums (a bare, non-optional `typeRef`). */
+export function namesFileEnum(type: TypeIR, enums: ReadonlyMap<string, unknown>): boolean {
+  return type.kind === 'typeRef' && type.args.length === 0 && enums.has(type.name)
 }
 
 /** What an emitter hands {@link emitEnumAsString}: its file's enums, inference ctx and `const` initializers. */
 export function enumRawStringEnv(input: {
   readonly target: 'swift' | 'kotlin'
-  readonly enums: ReadonlyMap<string, readonly string[]>
+  readonly enums: ReadonlyMap<string, ReadonlySet<string>>
   readonly infer: InferenceCtx
   readonly componentConsts: ReadonlyMap<string, ExprIR>
   readonly moduleConsts: ReadonlyMap<string, ExprIR>
@@ -112,7 +96,7 @@ export function enumRawStringEnv(input: {
   const { infer } = input
   return {
     target: input.target,
-    enumCases: (type) => enumCasesOf(type, input.enums),
+    isEnum: (type) => namesFileEnum(type, input.enums),
     inferType: (e) => inferType(e, infer),
     // A narrower binding of the same name (a callback local, a signal, a computed, a prop, a component const that is
     // not value-shaped) hides the const, as in JS.
@@ -126,28 +110,4 @@ export function enumRawStringEnv(input: {
     expr: input.expr,
     stringLiteral: input.stringLiteral,
   }
-}
-
-/**
- * A library call that returns a String (`matchLocale(…)`, whose `FunctionLowering.returns` is `string`) written into a
- * signal typed by a string union (`lang.set(matchLocale(…))` with `signal<Lang>`). On the web the string IS a `Lang`;
- * natively `Lang` is an enum and a String does not convert to it, so swiftc rejects the line (kotlinc too, except a
- * seed whose type Kotlin infers, which then turns the signal into a String). Until the
- * compiler converts a String at a union-typed position (a raw-value lookup), the build names the site and says what
- * compiles today. `undefined` for anything else (a literal is the case, and is converted already).
- */
-export function stringCallIntoEnumWarning(
-  value: ExprIR,
-  enumName: string,
-  site: string,
-  isLocal: (name: string) => boolean,
-): string | undefined {
-  let v = value
-  while (v.kind === 'paren') v = v.inner
-  if (v.kind !== 'call' || v.callee.kind !== 'identifier' || isLocal(v.callee.name)) return undefined
-  const fn = findFunctionLowering(v.callee.name)
-  if (fn?.lowering.returns?.kind !== 'string') return undefined
-  const call = `\`${fn.claimed}(…)\``
-
-  return `${call} returns a string, and ${site} writes it into a signal typed as the union ${enumName}. Natively ${enumName} is an enum (Swift \`enum ${enumName}: String\`, Kotlin \`enum class ${enumName}\`) and a String does not convert to it, so the native build fails here (swiftc always; kotlinc too, unless the signal's type is inferred from this value, which then makes it a String everywhere it is read). What works today: type the signal as \`string\` (\`signal<string>(…)\`): it holds the same string as on the web.`
 }
