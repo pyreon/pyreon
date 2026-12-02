@@ -1,9 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import { mountResumableServers } from './servers'
+import { mountResumableServers, resumableOpenRequests } from './servers'
 
 /**
  * A local HTTP server for the real-Chromium tests, mounted on the test runner's own dev server (same origin, so no CORS).
+ * Every `*.browser.test.*` file of this package talks to this ONE server, whose state is global: the open-request list, the
+ * counters, the gates, `/reset`. Files therefore run one at a time (`fileParallelism: false` in `vitest.browser.config.ts`), and
+ * `browser-setup.ts` makes that a checked contract instead of an assumption: each file claims the server for its whole run
+ * (`/claim`), and a second file that arrives while one holds it fails at once, naming the holder. Before that, two files ran
+ * side by side: one file's `/reset` wiped the other's live gate, so its 48 MB request was held open for good, and the first
+ * file's "wait until no request is open" timed out on a request it never made.
  * Routes live under `/__u/`:
  *   POST /sink?chunk=<bytes>&every=<ms>   read the body slowly and answer { received }
  *   POST /gate?id=G&hold=<bytes>          read <hold> bytes, then stop reading (back-pressure) until /gate-release; answer { received }
@@ -14,12 +20,16 @@ import { mountResumableServers } from './servers'
  *   PUT  /noetag                          answer 200 with no ETag header
  *   POST /hang                            read the body and never answer
  *   POST /echo                            answer the request headers and the body size
- *   GET  /active                          how many requests are open right now
+ *   GET  /active                          the requests open right now, here and on the resumable routes: { active, open }
+ *   GET  /claim?token=T&file=F             claim the server for one test file: 409 { holder } while another file holds it
+ *   GET  /unclaim?token=T                  give the claim back
  *   GET  /count?key=K                     how many requests the route for key K has seen
- *   GET  /reset                           forget the counters
+ *   GET  /reset                           forget the counters and the gates
  */
 interface State {
-  active: number
+  /** One entry per open POST request, as `METHOD /path?query`, so a drain failure names what leaked. */
+  open: Set<{ what: string }>
+  holder: { token: string; file: string } | null
   counts: Map<string, number>
   gates: Map<string, Gate>
 }
@@ -123,8 +133,26 @@ function control(state: State, url: URL, req: IncomingMessage, res: ServerRespon
   const gate = (): Gate => gateOf(state, q.get('id') ?? '')
 
   switch (url.pathname) {
-    case '/active':
-      json(res, 200, { active: state.active })
+    case '/active': {
+      const open = [...[...state.open].map((r) => r.what), ...resumableOpenRequests()]
+
+      json(res, 200, { active: open.length, open })
+      return true
+    }
+    case '/claim': {
+      const token = q.get('token') ?? ''
+
+      if (state.holder !== null && state.holder.token !== token) {
+        json(res, 409, { holder: state.holder.file })
+      } else {
+        state.holder = { token, file: q.get('file') ?? 'unknown' }
+        json(res, 200, { ok: true })
+      }
+      return true
+    }
+    case '/unclaim':
+      if (state.holder?.token === q.get('token')) state.holder = null
+      json(res, 200, { ok: true })
       return true
     case '/count':
       json(res, 200, { count: state.counts.get(q.get('key') ?? '') ?? 0 })
@@ -159,20 +187,16 @@ function control(state: State, url: URL, req: IncomingMessage, res: ServerRespon
   }
 }
 
-/** The POST routes: each request is counted in `active` while it is open. */
+/** The POST routes: each request is listed in `open` while it is open. */
 function receive(state: State, url: URL, req: IncomingMessage, res: ServerResponse, next: () => void): void {
   const q = url.searchParams
   const key = q.get('key') ?? url.pathname
 
-  state.active++
-  state.counts.set(key, (state.counts.get(key) ?? 0) + 1)
-  let counted = true
-  const done = (): void => {
-    if (counted) state.active--
-    counted = false
-  }
+  const entry = { what: `${req.method ?? 'POST'} /__u${req.url ?? ''}` }
 
-  res.on('close', done)
+  state.open.add(entry)
+  state.counts.set(key, (state.counts.get(key) ?? 0) + 1)
+  res.on('close', () => state.open.delete(entry))
   if (url.pathname === '/gate') {
     readGated(req, res, gateOf(state, q.get('id') ?? ''), Number(q.get('hold') ?? 262_144))
   } else if (url.pathname === '/sink') {
@@ -189,7 +213,7 @@ function receive(state: State, url: URL, req: IncomingMessage, res: ServerRespon
 }
 
 export function uploadTestServer(): Plugin {
-  const state: State = { active: 0, counts: new Map(), gates: new Map() }
+  const state: State = { open: new Set(), holder: null, counts: new Map(), gates: new Map() }
 
   return {
     name: 'pyreon-upload-test-server',

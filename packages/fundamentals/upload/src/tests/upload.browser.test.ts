@@ -1,7 +1,7 @@
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- the tests dispatch and observe real DOM events
 import { createHttp } from '@pyreon/http'
 import { effect } from '@pyreon/reactivity'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createUploader, type Transport, type UploadFile } from '../index'
 import { validateFileAsync } from '../core'
 import { xhrTransport } from '../transport-xhr'
@@ -54,9 +54,7 @@ beforeEach(async () => {
   await api('/reset')
 })
 
-afterEach(async () => {
-  await until(async () => (await active()) === 0)
-})
+// Every test must end with no request open on the server: `browser-setup.ts` checks that after each test, for every file.
 
 describe('real XHR progress', () => {
   it('while the server holds the body back, progress is strictly between 0 and the size; it never goes back and ends at the size', async () => {
