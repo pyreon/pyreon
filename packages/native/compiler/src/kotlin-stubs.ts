@@ -2414,8 +2414,15 @@ class PyreonDatabase(backend: PyreonDatabaseBackend) {
 // PyreonSecureStorage — the secret store, mirrored key-first (the runtime's
 // write(key, value); value-first was removed as a crossed-positional hazard).
 interface PyreonSecureBackend
+@Suppress("EnumEntryName")
+enum class PyreonSecureAccessibility {
+  afterFirstUnlock, afterFirstUnlockThisDeviceOnly, whenUnlocked, whenUnlockedThisDeviceOnly, whenPasscodeSetThisDeviceOnly,
+}
 @Suppress("FunctionName")
-fun PyreonSecureStorage(context: Context): PyreonSecureStorage =
+fun PyreonSecureStorage(
+  context: Context,
+  accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
+): PyreonSecureStorage =
   PyreonSecureStorage(object : PyreonSecureBackend {})
 class PyreonSecureStorage(backend: PyreonSecureBackend) {
   fun write(key: String, value: String): Boolean = true
