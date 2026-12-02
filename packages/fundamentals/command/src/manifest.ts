@@ -68,7 +68,7 @@ palette.open('users')
 palette.status()   // => 'error'
 palette.canRetry()   // => true
 (up = true, palette.retry(), palette.status())   // => 'loading'
-(up = true, palette.retry(), palette.canRetry())   // => false`, { since: '0.56.0' }),
+(up = true, palette.retry(), palette.canRetry())   // => false`, { since: 'next' }),
     entry('CommandPalette', '(props: CommandPaletteProps) => VNode', 'A complete palette in a native modal `<dialog>` (import `@pyreon/command/components`): opens on `mod+k`, focus moves to the input, Tab stays inside, the page behind is inert, scroll is locked without a layout shift, Escape goes back a page and then closes, focus returns to what had it, and the close and back buttons work on touch. Pass `palette` (from `createPalette`) or the palette options (`commands`, `hotkey`, `placeholder`, `messages`, `emptyQuery`, `showDisabled`, `filter`, `debounce`). Closed, it renders nothing, so the server and the first client render agree. Give it children to lay it out yourself with the parts.', `import { CommandPalette } from '@pyreon/command/components'
 import { createCommands } from '@pyreon/command'
 import '@pyreon/command/style.css'
@@ -101,7 +101,7 @@ export const None = () => <CommandEmpty>Nothing matches.</CommandEmpty>`, { kind
 export const Busy = () => <CommandLoading />`, { kind: 'component' }),
     entry('CommandError', '(props: { class?, children?, retry?, retryClass? }) => VNode', 'Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. With `retry`, a native `<button>` labelled `messages.retry` (default "Retry") calls `palette.retry()` and moves focus back to the input; it is shown only while the failure on show is a source\'s (`palette.canRetry()`), never under a failed run\'s message, and is described by the message (`aria-describedby`). `retry` is reactive. The default dialog renders `<CommandError retry />`; in a layout of your own the button is off unless you pass `retry`.', `import { CommandError } from '@pyreon/command/components'
 
-export const Failed = () => <CommandError retry />`, { kind: 'component', since: '0.56.0' }),
+export const Failed = () => <CommandError retry />`, { kind: 'component', since: 'next' }),
     entry('usePalette', '() => Palette', 'The palette of the nearest `<CommandPalette>`, for parts of your own.', `typeof usePalette`),
     entry('routeCommands', '(routes: RouteLike[], options: { navigate, filter?, title?, group?, keywords?, id? }) => Command[]', 'Navigation commands from the routes you gave `createRouter` (import `@pyreon/command/router`): one per route you can go to without more information; a path with a parameter or a wildcard, and a redirect, are left out, and a child path is joined to its parent. The router does not expose its route table, so this takes the same array; `navigate` is `router.push`. The title is `meta.title`, else the name or the last segment made readable, "Home" for the root; the path is always a keyword.', `const routes = [{ path: '/', name: 'home' }, { path: '/settings', meta: { title: 'Settings' }, children: [{ path: 'profile' }, { path: ':section' }] }, { path: '/users/:id' }]
 routeCommands(routes, { navigate: () => {} }).map((c) => c.id)   // => ['route:/', 'route:/settings', 'route:/settings/profile']

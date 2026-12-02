@@ -88,6 +88,7 @@ const PLATFORM_STUB_PACKAGES = new Set([
 // Collect all package directories (packages/*/*)
 const packageDirs: { path: string; name: string }[] = []
 const categories = await readdir(PACKAGES_DIR, { withFileTypes: true })
+
 for (const cat of categories.filter((d) => d.isDirectory())) {
   const subs = await readdir(join(PACKAGES_DIR, cat.name), { withFileTypes: true })
   for (const sub of subs.filter((d) => d.isDirectory())) {
@@ -96,6 +97,7 @@ for (const cat of categories.filter((d) => d.isDirectory())) {
 }
 
 const versionMap = new Map<string, string>()
+
 for (const dir of packageDirs) {
   try {
     const pkg = JSON.parse(await readFile(join(dir.path, 'package.json'), 'utf-8'))
@@ -118,6 +120,7 @@ for (const dir of packageDirs) {
 // MUST be known so the parent's `optionalDependencies` resolve to
 // `^X.Y.Z`. They version-lock to the parent via changesets.
 const stubBase = join(PACKAGES_DIR, 'core', 'compiler', 'npm')
+
 try {
   const stubDirs = (await readdir(stubBase, { withFileTypes: true })).filter((d) => d.isDirectory())
   for (const sub of stubDirs) {
@@ -175,6 +178,7 @@ function resolveWorkspaceDeps(
       })
     }
   }
+
   return resolved
 }
 
@@ -196,6 +200,7 @@ function resolveWorkspaceDeps(
 // the thing being prevented.
 const openManifests = new Map<string, string>()
 let restoring = false
+
 function restoreOpenManifests(): void {
   if (restoring) return
   restoring = true
@@ -210,6 +215,7 @@ function restoreOpenManifests(): void {
   }
   openManifests.clear()
 }
+
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(signal, () => {
     restoreOpenManifests()
@@ -218,6 +224,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.exit(signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 129)
   })
 }
+
 // Covers a throw that escapes the loop entirely (nothing else would run).
 process.on('exit', restoreOpenManifests)
 
@@ -268,6 +275,7 @@ type PlanEntry = {
   /** npm dist-tag this version ships on — see scripts/release-channel.ts. */
   distTag: string
 }
+
 const plan: PlanEntry[] = []
 const resolveErrors: string[] = []
 
@@ -290,6 +298,7 @@ const resolveErrors: string[] = []
 const registryVersions = new Map<string, string>()
 /** Does the package exist on npm at ANY version? `undefined` = lookup could not answer. */
 const existsOnNpm = new Map<string, boolean | undefined>()
+
 {
   const candidates = await Promise.all(
     packageDirs.map(async (dir) => {
@@ -315,6 +324,7 @@ const existsOnNpm = new Map<string, boolean | undefined>()
       })
       const text = await new Response(proc.stdout).text()
       await proc.exited
+
       return text.trim()
     },
     // Latency-bound, so the limit is about being a good citizen to the registry
@@ -343,6 +353,7 @@ const existsOnNpm = new Map<string, boolean | undefined>()
       await proc.exited
       if (out.trim()) return true
       if (/E404|404 Not Found/i.test(err)) return false
+
       return undefined
     },
     { concurrency: 10 },
@@ -473,6 +484,7 @@ const planNames = new Set(plan.map((e) => e.pkg.name))
 // range must resolve at install time. Used by the dangling-constraint guard
 // in the loop below.
 const workspaceDepsOf = new Map<string, string[]>()
+
 const publishOrder = topoSortByWorkspaceDeps(
   plan.map((entry) => {
     const r = entry.resolved as {
@@ -484,6 +496,7 @@ const publishOrder = topoSortByWorkspaceDeps(
       entry.pkg.name,
       deps.filter((d) => planNames.has(d)),
     )
+
     return { name: entry.pkg.name, deps, entry }
   }),
 ).map((node) => node.entry)
@@ -496,6 +509,30 @@ const blocked: string[] = []
 // Local manifest-resolution and repository-identity errors have already been
 // rejected. Remaining registry/authorization failures are reported via
 // `failed[]` + exit 1; a re-run resumes (skip-if-published).
+/**
+ * A bootstrap (`--only`) is the package's first publish: record its version
+ * as the floor for manifest `since`, and resolve `since: 'next'` in its
+ * manifest to it (npm now has those APIs at this version; the next Version PR
+ * would stamp them with a later one). Never fails the publish, which has
+ * already happened: a failure is printed with the command that does it by
+ * hand. See scripts/first-published.ts.
+ */
+async function recordFirstPublish(name: string, version: string, pkgDir: string): Promise<void> {
+  try {
+    // Loaded here, not at the top: a release run (no `--only`) never loads the parser it pulls in.
+    const { recordBootstrap } = await import('./first-published')
+    const { recorded, rewritten } = recordBootstrap(join(import.meta.dirname, '..'), name, version, pkgDir)
+    if (!recorded) return
+    console.log(`📝 scripts/first-published.json: ${name} first published at ${recorded}`)
+    for (const { file, count } of rewritten) console.log(`📝 ${file}: ${count} × since 'next' → '${recorded}'`)
+    console.log('   Commit these (and run `bun run gen-docs` if a manifest changed) in a PR.')
+  } catch (error) {
+    console.warn(
+      `⚠️  ${name} published, but recording its first version failed (${(error as Error).message}). Run: bun scripts/first-published.ts --record ${name} ${version}, and replace since: 'next' in its manifest with ${version}.`,
+    )
+  }
+}
+
 for (const { dirPath, pkgPath, raw, pkg, resolved, distTag } of publishOrder) {
   // Dangling-constraint guard. Topo order guarantees every workspace dep was
   // PROCESSED before this package — so if a dep landed in `failed` /
@@ -621,6 +658,7 @@ for (const { dirPath, pkgPath, raw, pkg, resolved, distTag } of publishOrder) {
       // umbrella GitHub Release step (gated on it) silently skips.
       console.log(`New tag: ${pkg.name}@${pkg.version}`)
       published.push(pkg.name)
+      if (only && !dryRun) await recordFirstPublish(pkg.name, pkg.version, dirPath)
     }
   } finally {
     await writeFile(pkgPath, raw)
@@ -725,4 +763,5 @@ if (failed.length > 0) {
   console.error(`\n❌ Failed packages: ${failed.join(', ')}`)
   process.exit(1)
 }
+
 console.log('✅ Done')

@@ -1,5 +1,5 @@
 import { expectTypeOf } from 'vitest'
-import type { ApiEntry, PackageManifest, SemVer } from '../types'
+import type { ApiEntry, PackageManifest, SemVer, SinceVersion } from '../types'
 
 describe('PackageManifest — type shape', () => {
   it('accepts a minimal valid manifest', () => {
@@ -174,7 +174,7 @@ describe('PackageManifest — type shape', () => {
     expectTypeOf(e.kind).toEqualTypeOf<ApiEntry['kind']>()
   })
 
-  it('deprecated.since and removeIn are SemVer-typed', () => {
+  it("deprecated.since is a SinceVersion (a release or 'next'); removeIn is SemVer", () => {
     const e: ApiEntry = {
       name: 'oldFn',
       kind: 'function',
@@ -184,7 +184,15 @@ describe('PackageManifest — type shape', () => {
       stability: 'deprecated',
       deprecated: { since: '0.2.0', removeIn: '0.4.0' },
     }
-    expectTypeOf(e.deprecated!.since).toEqualTypeOf<SemVer>()
+    expectTypeOf(e.deprecated!.since).toEqualTypeOf<SinceVersion>()
     expectTypeOf(e.deprecated!.removeIn).toEqualTypeOf<SemVer | undefined>()
+  })
+
+  it("since accepts a version or the 'next' sentinel, and nothing else", () => {
+    const fresh: ApiEntry = { name: 'f', kind: 'function', signature: 's', summary: 's', example: 'e', since: 'next' }
+    expectTypeOf(fresh.since).toEqualTypeOf<SinceVersion | undefined>()
+    // @ts-expect-error — only the literal sentinel; any other word is a typo
+    const typo: ApiEntry = { name: 'f', kind: 'function', signature: 's', summary: 's', example: 'e', since: 'unreleased' }
+    expect(typo.since).toBe('unreleased')
   })
 })
