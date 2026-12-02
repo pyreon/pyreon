@@ -266,7 +266,7 @@ describe('stream mode writes useHead() into <head> (#5011)', () => {
     expect(logged.some((m) => m.startsWith('[Pyreon]') && m.includes('useHead'))).toBe(true)
   })
 
-  it('a boundary that times out after registering its head: delivered once, the fallback stays', async () => {
+  it('a boundary that times out after registering its head: the fallback stays and its head is retracted', async () => {
     function Titled() {
       useHead({ title: 'Stuck' })
       return h(Never, null)
@@ -289,7 +289,8 @@ describe('stream mode writes useHead() into <head> (#5011)', () => {
     warn.mockRestore()
     expect(html).toContain('still loading')
     expect(html).not.toContain('never')
-    expect(html.match(/Stuck/g)).toHaveLength(1)
+    // Delivered while the boundary was pending, then retracted at the timeout: the title goes back to the shell's.
+    expect(html.lastIndexOf('"t":"Shell"')).toBeGreaterThan(html.lastIndexOf('Stuck'))
   })
 })
 
