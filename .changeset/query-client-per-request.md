@@ -29,7 +29,7 @@
 - A client that deliberately caches only public data for everyone can still opt out entirely with `new QueryClient({ shareAcrossRequests: true })`.
 - Outside a server request (a browser, a script, a test) every call runs on the instance, as TanStack's client, with two differences: `getQueryCache()` / `getMutationCache()` return `@pyreon/query`'s cache classes (subclasses of TanStack's) unless you pass your own, and on a server `dehydrate` from `@pyreon/query` returns an empty state for a request-scoped client.
 - New: `defineQueryClient(create)`, a convenience that returns a getter for one lazily created client (the scaffold uses it).
-- Size: the request-scoping code ships to browsers too (the package has no server-only entry yet): `@pyreon/query` grows from MAIN_GZ B to HEAD_GZ B gzipped (about +DELTA KB). A follow-up will move the server-only request scoping out of the browser entry through export conditions.
+- Size: the request-scoping code ships to browsers too (the package has no server-only entry yet): `@pyreon/query` grows from 4295 B to 5806 B gzipped (about +1.5 KB; it was +2.4 KB with the removed seed API). A follow-up will move the server-only request scoping out of the browser entry through export conditions.
 
 **What is still not covered, and what to do.**
 
