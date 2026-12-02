@@ -40,6 +40,7 @@ export function safeIdent(name: string): string {
   if (!name.includes('-')) return name
   const segments = name.split('-').filter((s) => s.length > 0)
   if (segments.length === 0) return name
+
   return segments
     .map((seg, i) =>
       i === 0 ? seg : seg.charAt(0).toUpperCase() + seg.slice(1),
@@ -225,29 +226,85 @@ export function kotlinMember(name: string): string {
   if (PLAIN_IDENT.test(name)) return KOTLIN_KEYWORDS.has(name) ? '`' + name + '`' : name
   if (!KOTLIN_UNQUOTABLE.test(name)) return '`' + name + '`'
   const fallback = safeIdent(name).replace(/[^A-Za-z0-9_]/g, '_')
+
   return KOTLIN_KEYWORDS.has(fallback) ? '`' + fallback + '`' : fallback
 }
 
 /**
- * A Kotlin ENUM ENTRY name. Entries start a member position inside the
- * enum body, where `init` (an initializer block) and `constructor` parse as
- * declarations — soft keywords that are legal identifiers everywhere else,
- * so `kotlinMember` alone leaves `enum class K { init, … }` a syntax error.
+ * A Kotlin enum ENTRY as DECLARED: always backticked (`` `open`("open") ``). An entry opens a member position, where
+ * a soft or modifier keyword (`init`, `constructor`, `open`, `data`, `value`, `context`, …) parses as the start of a
+ * declaration once the entry takes its constructor argument; backticks make any identifier an identifier there, so
+ * no keyword list has to be kept in step with the language (`native-enum-entry-names.test.ts` compiles every keyword
+ * kotlinc knows as a union with real kotlinc). `name` is a plain identifier (`enumCaseNames`), so the backticked form
+ * is always legal, also for D8.
  */
-export function kotlinEnumEntry(value: string): string {
-  const m = kotlinMember(value)
-  return m === 'init' || m === 'constructor' ? '`' + m + '`' : m
+export function kotlinEnumEntryDeclaration(name: string): string {
+  return '`' + name.replace(/`/g, '') + '`'
 }
 
 /**
- * A Swift enum-CASE name for a string-literal-union member. Swift cannot
- * backtick-quote a hyphen or a space, so the case is camelCased
- * (`top-left` → `topLeft`) and the DECLARATION keeps the original string
- * as the raw value (`case topLeft = "top-left"`) so `Codable` / storage /
- * URL round-trips are unchanged; a keyword case is backticked.
+ * The name a union value had as a Kotlin entry before the entries declared their raw value (0.55 and earlier): the
+ * value itself when Kotlin can backtick it, else the mangled fallback (`text/plain` → `text_plain`). kotlinx wrote
+ * that name into JSON and storage, so it stays readable as an alternative name (`emitKotlinEnum`).
  */
-export function swiftEnumCase(value: string): string {
+export function kotlinLegacyEntryName(value: string): string {
+  return kotlinMember(value).replace(/`/g, '')
+}
+
+/**
+ * Names an enum declares itself, which no case / entry may take: Kotlin's `Enum` members `name` and `ordinal`, the
+ * static `entries` (KT-48872), the `rawValue` property both targets declare (Swift's `RawRepresentable`), and Swift's
+ * metatype members `Type` / `Protocol`. Each is a "conflicting declarations" / "invalid redeclaration" / "type member
+ * must not be named" error otherwise (kotlinc 2.3, swiftc 6; `native-enum-entry-names.test.ts` compiles every one
+ * plus every keyword of both languages); such a value gets a `_` suffix, and its raw value is unchanged.
+ */
+const ENUM_OWN_MEMBERS: Record<'swift' | 'kotlin', ReadonlySet<string>> = {
+  kotlin: new Set(['name', 'ordinal', 'entries', 'rawValue']),
+  swift: new Set(['rawValue', 'Type', 'Protocol']),
+}
+
+/**
+ * A plain identifier for a union value that is not one: camelCased across hyphens (`top-left` → `topLeft`), every
+ * other character `_` (`text/plain` → `text_plain`), `_` before a leading digit. A value with no letter or digit left
+ * (`''`, `'-'`) gets `empty` appended: `_` alone is not a name on either target.
+ */
+function enumIdentBase(value: string): string {
   let ident = safeIdent(value).replace(/[^A-Za-z0-9_]/g, '_')
-  if (ident === '' || /^[0-9]/.test(ident)) ident = `_${ident}`
-  return swiftIdent(ident)
+  if (/^_*$/.test(ident)) ident = `${ident}empty`
+  if (/^[0-9]/.test(ident)) ident = `_${ident}`
+
+  return ident
+}
+
+/**
+ * The native case (Swift) / entry (Kotlin) name of every value of ONE string-literal union, unique within it.
+ *
+ * The name is only a name: the declaration keeps the original string as the raw value (`case textPlain =
+ * "text/plain"` / `textPlain("text/plain")`), and everything that reads the value as a string reads that. So a name
+ * never has to round-trip, and is never a backticked string that a toolchain may reject (D8 refuses a space in a
+ * name below API 30). A value that is already a plain identifier keeps its spelling (a keyword is backticked); every
+ * other value is `enumIdentBase`'s. Two values that come out alike (`'a.b' | 'a_b'`) are told apart by a suffix
+ * (`a_b`, `a_b_2`); a value that is its own name keeps it, so the suffix always lands on a mangled one.
+ */
+export function enumCaseNames(cases: readonly string[], target: 'swift' | 'kotlin'): Map<string, string> {
+  const spell = (ident: string): string => (target === 'swift' ? swiftIdent(ident) : kotlinMember(ident))
+  const own = ENUM_OWN_MEMBERS[target]
+  const base = (v: string): string =>
+    own.has(v) ? `${v}_` : PLAIN_IDENT.test(v) && !/^_+$/.test(v) ? v : enumIdentBase(v)
+  const out = new Map<string, string>()
+  const taken = new Set<string>()
+  for (const v of cases) {
+    if (base(v) !== v || out.has(v)) continue
+    out.set(v, spell(v))
+    taken.add(v)
+  }
+  for (const v of cases) {
+    if (out.has(v)) continue
+    let ident = base(v)
+    for (let n = 2; taken.has(ident); n++) ident = `${base(v)}_${n}`
+    out.set(v, spell(ident))
+    taken.add(ident)
+  }
+
+  return out
 }

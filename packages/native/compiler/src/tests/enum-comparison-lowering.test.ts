@@ -87,7 +87,7 @@ describe('enum-aware comparison — Kotlin', () => {
   const { code } = transform(SRC, { target: 'kotlin' })
 
   it('emits the enum declaration', () => {
-    expect(code).toContain('enum class Position {')
+    expect(code).toContain('enum class Position(val rawValue: String) {')
   })
 
   it('lowers every operand shape to a qualified case', () => {
