@@ -119,6 +119,37 @@ function streamTag(tag: HeadTag, key: string, nonce: string): StreamTag {
   return [tag.tag, attrs, tag.children || '']
 }
 
+/** The current head of `ctx`, keyed: the resolved title and `key → tag`. */
+function snapshot(ctx: HeadContextValue, nonce: string): { title: string | undefined; tags: Map<string, StreamTag> } {
+  const titleTemplate = ctx.resolveTitleTemplate()
+  let title: string | undefined
+  const tags = new Map<string, StreamTag>()
+  for (const tag of ctx.resolve()) {
+    if (tag.tag === 'title') title = applyTitleTemplate(tag.children || '', titleTemplate)
+    else if (typeof tag.key === 'string' && tag.key !== '') tags.set(tag.key, streamTag(tag, tag.key, nonce))
+  }
+
+  return { title, tags }
+}
+
+/** A head context that counts registrations, so an unchanged head skips the diff. */
+function countingHeadContext(): { ctx: HeadContextValue; version: () => number } {
+  const ctx = createHeadContext()
+  let version = 0
+  const add = ctx.add.bind(ctx)
+  const remove = ctx.remove.bind(ctx)
+  ctx.add = (id, entry) => {
+    version++
+    add(id, entry)
+  }
+  ctx.remove = (id) => {
+    version++
+    remove(id)
+  }
+
+  return { ctx, version: () => version }
+}
+
 /** What {@link createStreamHead} returns. */
 export interface StreamHead {
   /** The head context every `useHead()` of the render registers with: provide it at request scope. */
@@ -151,20 +182,9 @@ export interface StreamHeadOptions {
  * after each Suspense swap, before the stream ends).
  */
 export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
-  const ctx = createHeadContext()
+  const { ctx, version } = countingHeadContext()
   const nonce = options.nonce ? options.nonce.replace(/["'<>\s]/g, '') : ''
   const report = options.onError
-  let version = 0
-  const add = ctx.add.bind(ctx)
-  const remove = ctx.remove.bind(ctx)
-  ctx.add = (id, entry) => {
-    version++
-    add(id, entry)
-  }
-  ctx.remove = (id) => {
-    version++
-    remove(id)
-  }
 
   // What the client has, as far as the server knows.
   let started = false
@@ -178,19 +198,6 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
   let deliveredHtml = '{}'
   let deliveredBody = '{}'
 
-  /** The current head, keyed: title and `key → JSON(tag)`. */
-  function snapshot(): { title: string | undefined; tags: Map<string, StreamTag> } {
-    const titleTemplate = ctx.resolveTitleTemplate()
-    let title: string | undefined
-    const tags = new Map<string, StreamTag>()
-    for (const tag of ctx.resolve()) {
-      if (tag.tag === 'title') title = applyTitleTemplate(tag.children || '', titleTemplate)
-      else if (typeof tag.key === 'string' && tag.key !== '') tags.set(tag.key, streamTag(tag, tag.key, nonce))
-    }
-
-    return { title, tags }
-  }
-
   function record(title: string | undefined, tags: Map<string, StreamTag>): void {
     deliveredTitle = title
     deliveredTags = new Map()
@@ -198,7 +205,7 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
   }
 
   function delta(): HeadDelta | null {
-    const { title, tags } = snapshot()
+    const { title, tags } = snapshot(ctx, nonce)
     const out: HeadDelta = {}
     let changed = false
     if (title !== deliveredTitle) {
@@ -231,11 +238,11 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
       started = true
       try {
         const head = serializeHead(ctx.resolve(), ctx.resolveTitleTemplate(), nonce || undefined)
-        const { title, tags } = snapshot()
+        const { title, tags } = snapshot(ctx, nonce)
         record(title, tags)
         // Attributes are not in the shell: force the first update to look.
         const attrs = Object.keys(ctx.resolveHtmlAttrs()).length + Object.keys(ctx.resolveBodyAttrs()).length
-        deliveredVersion = attrs > 0 ? -1 : version
+        deliveredVersion = attrs > 0 ? -1 : version()
 
         return head
       } catch (err) {
@@ -247,8 +254,8 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
       }
     },
     update() {
-      if (!started || failed || version === deliveredVersion) return ''
-      deliveredVersion = version
+      if (!started || failed || version() === deliveredVersion) return ''
+      deliveredVersion = version()
       let d: HeadDelta | null
       try {
         d = delta()
