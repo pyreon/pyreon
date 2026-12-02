@@ -377,3 +377,90 @@ describe('createStreamHead: removal, titles, unkeyed tags, late failures', () =>
   })
 })
 
+
+describe('createStreamHead: entries resolve in render position order', () => {
+  const title = (t: string): HeadEntry => ({ tags: [{ tag: 'title', key: 'title', children: t }] })
+
+  it('a shared key goes to the later position in the tree, whatever the arrival order', () => {
+    const positions: Array<readonly number[] | undefined> = [[2], [0, 5], [0], undefined]
+    const sh = createStreamHead({ position: () => positions.shift() })
+    const [late, nested, early, outside] = [Symbol('late'), Symbol('nested'), Symbol('early'), Symbol('outside')]
+    sh.context.add(late, title('late'))
+    sh.context.add(nested, title('nested'))
+    sh.context.add(early, title('early'))
+    expect(sh.shell()).toContain('<title>late</title>')
+    // Re-registering keeps the first position.
+    sh.context.add(early, title('early again'))
+    expect(sh.update()).toBe('')
+    sh.context.remove(late)
+    expect(sh.update()).toContain('"t":"nested"')
+    // No position (outside a render): after everything ranked so far.
+    sh.context.add(outside, title('outside'))
+    expect(sh.update()).toContain('"t":"outside"')
+  })
+
+  it('without a position source, arrival order (a synchronous render is in tree order)', () => {
+    const sh = createStreamHead()
+    sh.context.add(Symbol('a'), title('a'))
+    sh.context.add(Symbol('b'), title('b'))
+    expect(sh.shell()).toContain('<title>b</title>')
+  })
+})
+
+describe('one rejected attribute does not stop the update or strand the script', () => {
+  it('the script removes itself first; the rest of the delta still applies', () => {
+    const { sh, set } = stream()
+    sh.shell()
+    set({
+      tags: [meta('first', '1'), { tag: 'link', key: 'canonical', props: { rel: 'canonical', 'data-bad': 'x', href: '/c' } }, meta('last', '3')],
+      htmlAttrs: { 'data-bad': 'y', lang: 'cs' },
+    })
+    const script = sh.update()
+    const container = document.createElement('div')
+    container.id = 'app'
+    document.body.appendChild(container)
+    const el = document.createElement('script')
+    container.appendChild(el)
+    // An engine that rejects one attribute name.
+    const real = Element.prototype.setAttribute
+    const spy = vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (this: Element, name: string, value: string) {
+      if (name === 'data-bad') throw new DOMException('rejected', 'InvalidCharacterError')
+      real.call(this, name, value)
+    })
+    const current = vi.spyOn(document, 'currentScript', 'get').mockReturnValue(el)
+    try {
+      expect(() => runInline(script)).not.toThrow()
+    } finally {
+      spy.mockRestore()
+      current.mockRestore()
+    }
+    expect(container.contains(el)).toBe(false)
+    expect(document.head.querySelector('meta[name="first"]')).not.toBeNull()
+    expect(document.head.querySelector('meta[name="last"]')).not.toBeNull()
+    const link = document.head.querySelector('link[rel="canonical"]')
+    expect(link?.getAttribute('href')).toBe('/c')
+    expect(link?.hasAttribute('data-bad')).toBe(false)
+    expect(document.documentElement.getAttribute('lang')).toBe('cs')
+  })
+
+  it('a later update whose applier throws has still removed itself', () => {
+    const { sh, set } = stream()
+    sh.shell()
+    set({ tags: [meta('a', '1')] })
+    runInline(sh.update())
+    set({ tags: [meta('a', '2')] })
+    const script = sh.update()
+    const el = document.createElement('script')
+    document.body.appendChild(el)
+    ;(window as { __PHS?: unknown }).__PHS = () => {
+      throw new Error('applier failed')
+    }
+    const current = vi.spyOn(document, 'currentScript', 'get').mockReturnValue(el)
+    try {
+      expect(() => runInline(script)).toThrow('applier failed')
+    } finally {
+      current.mockRestore()
+    }
+    expect(el.isConnected).toBe(false)
+  })
+})

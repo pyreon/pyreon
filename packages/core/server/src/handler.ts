@@ -37,7 +37,7 @@ import {
   serializeLoaderData,
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
-import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
+import { _renderPosition, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   type ClientStartPreload,
   hasIslandToHydrate,
@@ -500,6 +500,9 @@ function streamShellHead(
 ): { renderShell: () => string; interleave: () => string } {
   const head = createStreamHead({
     nonce,
+    // Shared keys resolve in tree order, as in string mode, not in the order
+    // late boundaries happen to resolve.
+    position: _renderPosition,
     onError: (err) => {
       logServerError('useHead() could not be serialized for the streamed head; it was left out', '', err)
       reportStreamError?.(err)

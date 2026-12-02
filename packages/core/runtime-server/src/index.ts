@@ -397,6 +397,16 @@ interface RequestCtx {
    * a held shell (`RenderToStreamOptions.shellPrefix`).
    */
   readonly inBoundary?: true
+  /**
+   * Render position in TREE order (`_renderPosition`): the path of the
+   * enclosing late Suspense boundaries' slots, and the next slot under it.
+   */
+  readonly position: RenderPosition
+}
+
+interface RenderPosition {
+  readonly path: readonly number[]
+  next: number
 }
 
 const _contextAls = new AsyncLocalStorage<RequestCtx>()
@@ -410,7 +420,27 @@ setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
 _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 
 function newRequestCtx(): RequestCtx {
-  return { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [] }
+  return { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0 } }
+}
+
+/** The next render position under `req` (a slot in tree order). */
+function takePosition(req: RequestCtx): readonly number[] {
+  return [...req.position.path, req.position.next++]
+}
+
+/**
+ * The current render's position in TREE order, for server code that must rank
+ * what components registered by where they sit in the tree rather than by when
+ * they ran: a streamed render's late Suspense boundaries resolve in any order,
+ * but each takes a slot where it sits, and everything rendered inside it is
+ * ranked under that slot. Compare positions element by element (a shorter
+ * prefix first). `undefined` outside a render. `@pyreon/server`'s stream mode
+ * uses it to resolve `useHead()` like string mode and the client.
+ */
+export function _renderPosition(): readonly number[] | undefined {
+  const req = _contextAls.getStore()
+
+  return req === undefined ? undefined : takePosition(req)
 }
 
 /**
@@ -425,6 +455,8 @@ function forkRequestCtx(req: RequestCtx): RequestCtx {
     scope: req.scope,
     registries: req.registries,
     inBoundary: true,
+    // The boundary's slot, taken where it sits in the tree.
+    position: { path: takePosition(req), next: 0 },
     get holds() {
       return req.holds
     },
@@ -856,8 +888,9 @@ export interface RenderToStreamOptions {
   /**
    * Called once, at the stream's FIRST flush point, and its return value goes
    * out ahead of everything rendered so far, in the first chunk. The first
-   * flush point is the first of: the shell's first real wait (an awaited
-   * async component or async hole outside a pending Suspense boundary), the
+   * flush point is the first of: the shell's first real wait outside a
+   * pending Suspense boundary (an awaited async component, a `lazy()` whose
+   * chunk is still loading, a Promise child, an async template hole), the
    * first 4 KB batch (`STREAM_FLUSH_BYTES`), or the end of the shell. So
    * nothing is delayed beyond the synchronous render up to that point, and
    * what that render collected (the `useHead()` registrations a document
@@ -866,6 +899,8 @@ export interface RenderToStreamOptions {
    * logged and the stream goes on without a prefix.
    * `@pyreon/server`'s stream mode uses it for the document head.
    * Unset, the stream is byte- and chunk-identical to before.
+   *
+   * Added in 0.56.
    */
   shellPrefix?: () => string
   /**
@@ -875,6 +910,8 @@ export interface RenderToStreamOptions {
    * return is written there. `@pyreon/server` uses it to deliver `useHead()`
    * registered after the first chunk. A throwing `interleave` is logged and
    * skipped.
+   *
+   * Added in 0.56.
    */
   interleave?: () => string
 }
@@ -1224,8 +1261,12 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // A `lazy()` whose chunk has not landed renders as NOTHING — wait for it,
     // exactly as an async component is awaited. Inside a Suspense boundary this
     // runs in the boundary's own async resolution, after the fallback flushed.
+    // On the shell path it is a real wait, so a flush point (`shellPrefix`).
     const pending = pendingLazy(vnode.type)
-    if (pending) await pending
+    if (pending) {
+      flushStream()
+      await pending
+    }
     const { vnode: output } = runWithHooks(vnode.type as ComponentFn, mergeChildrenIntoProps(vnode))
     // A still-loading lazy has no classification on the string path either.
     const classify = pending === null || pending === undefined
@@ -1394,7 +1435,10 @@ async function streamNode(
   // A Promise root (an eligible `_ssr` subtree whose hole was async) — await
   // and stream its value, as `renderNode` does.
   if (typeof (node as { then?: unknown }).then === 'function') {
-    await streamNode(await (node as unknown as Promise<VNodeChild>), enqueue)
+    // A real wait: a flush point of the shell (`shellPrefix`).
+    flushStream()
+    const value = await (node as unknown as Promise<VNodeChild>)
+    await streamNode(value, enqueue)
     return
   }
   // Any other non-VNode value is TEXT by the shared child-text rule — see the
@@ -1434,7 +1478,8 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
   }
   if (p instanceof Promise) {
     flushStream()
-    await streamPart(await p, enqueue)
+    const value: unknown = await p
+    await streamPart(value, enqueue)
     return
   }
   enqueue(holeToString(p))

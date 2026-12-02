@@ -14,7 +14,7 @@
 // without a manifest entry while the streaming design settles.
 import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
 import { isHeadAttrSafe } from './attr-guard'
-import { createHeadContext, HEAD_ATTR, type HeadContextValue, type HeadTag } from './context'
+import { createHeadContext, HEAD_ATTR, type HeadContextValue, type HeadEntry, type HeadTag } from './context'
 import { serializeHead } from './serialize'
 import { applyTitleTemplate } from './title'
 
@@ -47,7 +47,9 @@ interface HeadDelta {
 // - `t`: document.title.
 // - `r`: the live tag with each key is removed.
 // - `s`: each tag is created and replaces the live tag with its key, or is
-//   appended. A created `<script>` runs when inserted, ONCE per delivery: a
+//   appended. Each tag, and each attribute, is applied on its own: an
+//   attribute an engine rejects (`setAttribute` throws) is skipped, and the
+//   rest of the delta still applies. A created `<script>` runs when inserted, ONCE per delivery: a
 //   script whose key changed content is replaced (and so runs) once.
 // - `a` / `b`: the `<html>` / `<body>` rule of `dom.ts` `syncElementAttrs` +
 //   `syncClassTokens`: names head set before and no longer sets are removed
@@ -62,8 +64,9 @@ export const APPLIER = `window.__PHS=function(p){var d=document,H=d.head,A=${JSO
   + 'function q(k){return H.querySelector("["+A+"=\\""+(window.CSS&&CSS.escape?CSS.escape(k):k.replace(/["\\\\]/g,"\\\\$&"))+"\\"]")}'
   + 'if(p.t!==undefined)d.title=p.t;'
   + '(p.r||[]).forEach(function(k){var o=q(k);if(o)o.parentNode.removeChild(o)});'
-  + '(p.s||[]).forEach(function(g){var n=d.createElement(g[0]),x;for(x in g[1])n.setAttribute(x,g[1][x]);'
-  + 'if(g[2])n.textContent=g[2];var o=q(g[1][A]);if(o)o.parentNode.replaceChild(n,o);else H.appendChild(n)});'
+  + 'function f(e,x,y){try{e.setAttribute(x,y)}catch(_){}}'
+  + '(p.s||[]).forEach(function(g){try{var n=d.createElement(g[0]),x;for(x in g[1])f(n,x,g[1][x]);'
+  + 'if(g[2])n.textContent=g[2];var o=q(g[1][A]);if(o)o.parentNode.replaceChild(n,o);else H.appendChild(n)}catch(_){}});'
   + 'function k(e,v){var o=(e.getAttribute(C)||"").split(" ").filter(Boolean),n=v.split(/\\s+/).filter(Boolean),w=[];'
   + 'o.forEach(function(t){if(n.indexOf(t)<0)e.classList.remove(t)});'
   + 'n.forEach(function(t){if(o.indexOf(t)<0&&e.classList.contains(t))return;e.classList.add(t);w.push(t)});'
@@ -71,7 +74,7 @@ export const APPLIER = `window.__PHS=function(p){var d=document,H=d.head,A=${JSO
   + 'if(e.getAttribute("class")==="")e.removeAttribute("class")}'
   + 'function a(e,v){if(!e)return;var w=[],x;'
   + '(e.getAttribute(M)||"").split(",").forEach(function(y){if(!y||y in v)return;if(y==="class")k(e,"");else e.removeAttribute(y)});'
-  + 'for(x in v){w.push(x);if(x==="class")k(e,v[x]);else if(e.getAttribute(x)!==v[x])e.setAttribute(x,v[x])}'
+  + 'for(x in v){w.push(x);if(x==="class")k(e,v[x]);else if(e.getAttribute(x)!==v[x])f(e,x,v[x])}'
   + 'if(w.length)e.setAttribute(M,w.join(","));else e.removeAttribute(M)}'
   + 'if(p.a)a(d.documentElement,p.a);if(p.b)a(d.body,p.b)};'
 
@@ -130,19 +133,58 @@ function snapshot(ctx: HeadContextValue, nonce: string): { title: string | undef
   return { title, tags }
 }
 
-/** A head context that counts registrations, so an unchanged head skips the diff. */
-function countingHeadContext(): { ctx: HeadContextValue; version: () => number } {
-  const ctx = createHeadContext()
+/** Element-wise, a shorter prefix first: tree order of two render positions. */
+function comparePositions(a: readonly number[], b: readonly number[]): number {
+  const n = Math.min(a.length, b.length)
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return (a[i] as number) - (b[i] as number)
+
+  return a.length - b.length
+}
+
+/**
+ * A head context that resolves its entries in RENDER POSITION order (`position`,
+ * taken at an entry's first registration), not arrival order: late Suspense
+ * boundaries resolve in any order, and a shared key (title, `description`,
+ * `htmlAttrs.class`) must go to the entry string mode and the client give it
+ * (the later one in the tree). Without `position`, arrival order, which equals
+ * tree order for a synchronous render. It also counts registrations, so an
+ * unchanged head skips the diff.
+ */
+function orderedHeadContext(position: (() => readonly number[] | undefined) | undefined): {
+  ctx: HeadContextValue
+  version: () => number
+} {
+  const entries = new Map<symbol, { pos: readonly number[]; entry: HeadEntry }>()
+  let seq = 0
   let version = 0
-  const add = ctx.add.bind(ctx)
-  const remove = ctx.remove.bind(ctx)
-  ctx.add = (id, entry) => {
-    version++
-    add(id, entry)
+  let resolved: HeadContextValue | null = null
+  const current = (): HeadContextValue => {
+    if (resolved === null) {
+      resolved = createHeadContext()
+      const sorted = [...entries.values()].sort((a, b) => comparePositions(a.pos, b.pos))
+      for (const { entry } of sorted) resolved.add(Symbol(), entry)
+    }
+
+    return resolved
   }
-  ctx.remove = (id) => {
-    version++
-    remove(id)
+  const ctx: HeadContextValue = {
+    add(id, entry) {
+      version++
+      resolved = null
+      const known = entries.get(id)
+      if (known) known.entry = entry
+      // Outside a render (no position), after everything ranked so far.
+      else entries.set(id, { pos: position?.() ?? [Number.MAX_SAFE_INTEGER, seq++], entry })
+    },
+    remove(id) {
+      version++
+      resolved = null
+      entries.delete(id)
+    },
+    resolve: () => current().resolve(),
+    resolveTitleTemplate: () => current().resolveTitleTemplate(),
+    resolveHtmlAttrs: () => current().resolveHtmlAttrs(),
+    resolveBodyAttrs: () => current().resolveBodyAttrs(),
   }
 
   return { ctx, version: () => version }
@@ -183,6 +225,14 @@ export interface StreamHeadOptions {
   nonce?: string | undefined
   /** Receives a head that could not be serialized. Defaults to `console.error`. */
   onError?: ((err: unknown) => void) | undefined
+  /**
+   * The render position of the registering component, in tree order
+   * (`@pyreon/runtime-server`'s `_renderPosition`). Entries are resolved in
+   * that order, so a shared key goes to the later entry in the tree, as in
+   * string mode and on the client, however late boundaries resolve. Without
+   * it, arrival order.
+   */
+  position?: (() => readonly number[] | undefined) | undefined
 }
 
 /**
@@ -192,7 +242,7 @@ export interface StreamHeadOptions {
  * after each Suspense swap, before the stream ends).
  */
 export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
-  const { ctx, version } = countingHeadContext()
+  const { ctx, version } = orderedHeadContext(options.position)
   const nonce = options.nonce ? options.nonce.replace(/["'<>\s]/g, '') : ''
   const report = options.onError
 
@@ -286,7 +336,9 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
       applierSent = true
       const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
 
-      return `<script${nonceAttr} data-pyreon-head-stream>${define}__PHS(${escapeJsonForScript(JSON.stringify(d))});${SELF_REMOVE}</script>`
+      // Self-removal FIRST: whatever the applier does, the script never stays
+      // in the app container (which hydrates next).
+      return `<script${nonceAttr} data-pyreon-head-stream>${define}${SELF_REMOVE};__PHS(${escapeJsonForScript(JSON.stringify(d))})</script>`
     },
   }
 }
