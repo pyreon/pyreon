@@ -148,6 +148,7 @@ function control(state: State, url: URL, req: IncomingMessage, res: ServerRespon
         state.holder = { token, file: q.get('file') ?? 'unknown' }
         json(res, 200, { ok: true })
       }
+
       return true
     }
     case '/unclaim':

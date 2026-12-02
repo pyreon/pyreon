@@ -13,7 +13,7 @@ interface Open {
 }
 
 const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-const openRequests = async (): Promise<Open> => (await fetch('/__u/active')).json() as Promise<Open>
+const openRequests = async (): Promise<Open> => (await fetch('/__u/active', { signal: AbortSignal.timeout(30_000) })).json() as Promise<Open>
 
 /** Waits on the server's own list of open requests, so it ends as soon as the last one closes. */
 async function drain(ms = 15_000): Promise<void> {
@@ -31,7 +31,7 @@ async function drain(ms = 15_000): Promise<void> {
 
 beforeAll(async () => {
   const file = expect.getState().testPath ?? 'unknown file'
-  const res = await fetch(`/__u/claim?token=${token}&file=${encodeURIComponent(file)}`)
+  const res = await fetch(`/__u/claim?token=${token}&file=${encodeURIComponent(file)}`, { signal: AbortSignal.timeout(30_000) })
 
   if (res.status === 409) {
     const { holder } = (await res.json()) as { holder: string }
@@ -45,5 +45,5 @@ afterEach(async () => {
 })
 
 afterAll(async () => {
-  await fetch(`/__u/unclaim?token=${token}`)
+  await fetch(`/__u/unclaim?token=${token}`, { signal: AbortSignal.timeout(30_000) })
 })
