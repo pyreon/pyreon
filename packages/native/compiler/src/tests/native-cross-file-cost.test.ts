@@ -21,6 +21,7 @@ const BODY = (i: number): string => `export function M${i}() { return <Button on
 const IMPORTS = `import { signal } from '@pyreon/reactivity'\nimport { ${PRIMITIVES.join(', ')} } from '@pyreon/primitives'\n`
 
 const dirs: string[] = []
+
 afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })

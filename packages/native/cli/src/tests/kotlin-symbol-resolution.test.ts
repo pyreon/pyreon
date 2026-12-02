@@ -111,6 +111,7 @@ const TOP_LEVEL: Record<string, string[]> = {
   'androidx.compose.animation': ['fadeIn', 'fadeOut'],
   'kotlinx.coroutines': ['withContext', 'delay'],
 }
+
 const EXTENSION_CALLS: Record<string, string[]> = {
   'kotlinx.coroutines': ['launch'],
   'kotlinx.serialization': ['encodeToString'],
@@ -133,10 +134,12 @@ function walk(dir: string, ext: string, out: string[] = []): string[] {
     if (statSync(p).isDirectory()) walk(p, ext, out)
     else if (p.endsWith(ext) && !p.endsWith(`.test${ext}`)) out.push(p)
   }
+
   return out
 }
 
 const DECL = /\b(?:class|object|interface|typealias|fun|val|var)\s+(?:<[^>]*>\s*)?(?:[\w.<>?,\s]*\.)?([A-Za-z_]\w*)/g
+
 function declaredNames(code: string): Set<string> {
   const out = new Set<string>()
   for (const m of code.matchAll(DECL)) out.add(m[1]!)
@@ -144,6 +147,7 @@ function declaredNames(code: string): Set<string> {
 }
 
 const runtimeDecls = new Set<string>()
+
 for (const root of ['packages/native', 'packages/fundamentals', 'packages/core']) {
   for (const f of walk(join(REPO, root), '.kt')) {
     if (!/\/(?:runtime-kotlin|router-kotlin)\/|\/native\/kotlin\//.test(f)) continue
@@ -172,6 +176,7 @@ function sourceGroups(): Group[] {
       // not every native example has a src/ (the *-ios/*-android hosts)
     }
   }
+
   return groups
 }
 
@@ -181,6 +186,7 @@ function typeAliases(text: string): Map<string, string[]> {
   for (const m of text.matchAll(/export type (\w+) =((?:\s*\|?\s*(?:'[^']*'|\d+))+)\s*(?:\n\n|\n\/|\n(?:export|\/\*\*))/g)) {
     out.set(m[1]!, [...m[2]!.matchAll(/'[^']*'|\d+/g)].map((x) => x[0]))
   }
+
   return out
 }
 
@@ -218,6 +224,7 @@ function primitiveMatrix(): Group {
       }
       if (values.length) found.push([m[1]!, values])
     }
+
     return found
   }
 
@@ -318,6 +325,7 @@ function stripLiteralsAndComments(code: string): string {
       i++
     }
   }
+
   return out
 }
 
@@ -405,11 +413,13 @@ function analyse(group: Group): { findings: Finding[]; compiled: number; symbols
       }
     }
   }
+
   return { findings, compiled: emitted.length, symbols }
 }
 
 /** Each group compiled and analysed once for the file: the coverage test and the group's own test read the same result. */
 const analysed = new Map<Group, ReturnType<typeof analyse>>()
+
 function analyseOnce(group: Group): ReturnType<typeof analyse> {
   let result = analysed.get(group)
   if (result === undefined) analysed.set(group, (result = analyse(group)))
