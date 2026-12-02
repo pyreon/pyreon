@@ -48,6 +48,10 @@ const App = () => {
 }
 ```
 
+### How the server protection is delivered
+
+The request scoping is server-only code, so it ships only where requests are served. `@pyreon/query`'s default entry installs it at load, with no extra import: Node, Bun, Deno, Cloudflare Workers (`workerd` / `worker`), Vercel Edge (`edge-light`) and Vite SSR builds resolve that entry. Client bundles resolve the `browser` export condition and get the same classes and hooks without it. If a server build resolves `browser` anyway (a bundler targeting a worker with only browser conditions), the first request that reaches a client throws a `[Pyreon] … browser build is running on a server` error instead of sharing data: remove `browser` from that build's resolve conditions, or add `workerd`, `worker` or `edge-light`.
+
 ## Performance vs `@tanstack/react-query`
 
 Both adapters wrap the **same** `@tanstack/query-core` (pinned to one version tree-wide), so a head-to-head measures the **adapter** — not the query engine. On a data-**only** change (`setQueryData`, so `status` / `isFetching` / `error` don't move):

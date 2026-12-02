@@ -19,6 +19,18 @@
   - If any package is still missing or stale afterwards, the script exits non-zero, including on the postinstall path. `PYREON_BOOTSTRAP_SOFT=1` lets the install complete anyway (builds then fail with confusing errors until you re-run bootstrap).
   - **Builds are bounded**: dirty packages build in dependency-ordered batches of at most `min(cores, memory ÷ 1.5 GB)` (`PYREON_BOOTSTRAP_CONCURRENCY` overrides). One unbounded `bun run --filter=… build` starts every build at once — a near-full rebuild measured ~88 processes and ~23 GB peak, which took 16 GB CI runners down so completely that neither a GNU `timeout` nor a step `timeout-minutes` fired (2026-10-22: every main CI run hung in Install until the job kill, triggered by a dependency edge that made one package's change dirty most of the repo). Bounded, the same rebuild peaked at 4.5 GB.
 
+### Server-only code behind a `browser` export condition
+
+A package whose main entry carries server-only code that browsers never run (`@pyreon/query`'s request scoping, #5019) splits it by export condition, with anything uncertain resolving to the FULL version:
+
+- One shared module defines the public objects; the default entry (`src/index.ts`) installs the server part with a top-level call and re-exports the browser entry; the browser entry (`src/browser.ts`) is the same exports without it. Both re-export the same modules, so the build's shared chunks keep one copy of every class even when one process loads both.
+- `exports["."]`: `bun` first (workspace source = the full version), then the server conditions `workerd`, `worker`, `edge-light`, `deno` → `./lib/index.js`, then `browser` → `./lib/browser.js`, then `import` → `./lib/index.js`, then `types` (one `.d.ts` for both). Server keys must precede `browser`: Wrangler resolves `workerd, worker, browser` and Vercel Edge `edge-light, worker, browser`. Never add `node`: `vl_rolldown_build` builds a `node` target as a second, separate bundle written to the same file. Node and Bun never match `browser` and fall through to `import`.
+- The browser build gets its own key (`"./browser": { bun: ./src/browser.ts, import: ./lib/browser.js, types: ./lib/types/browser.d.ts }`): the build tool creates entries from export KEYS only and ignores every condition but `import`/`node`/`require`/`default`. `check-export-entries` (invariant 5) refuses a condition target no key builds, and any `node` condition.
+- The default entry has a side effect: list it under `sideEffects` (`["./src/index.ts", "./lib/index.js"]`), or rolldown drops the install for an import that only uses re-exported names.
+- The browser build must fail loudly when it runs inside a server request (`_requestOwner() !== null` with the server part not installed) instead of running unprotected, and the error belongs in `diagnose.ts`.
+- `check-bundle-budgets` measures the `browser` target (what a browser bundle pays); give the default entry its own `check-import-budgets` scenario.
+- `@pyreon/vite-plugin` sets `resolve.conditions: ['bun', ...defaultClientConditions]`: Vite REPLACES its default conditions with a configured list, so `['bun']` alone dropped `browser` from every Pyreon client build.
+
 ## TypeScript config presets (@pyreon/tsconfig)
 
 - The repo's TypeScript options live in one place: `packages/internals/tsconfig/` (`@pyreon/tsconfig`, private). `base.json` extends the published `@pyreon/typescript` (so every repo typecheck exercises the shipped consumer presets) and adds the repo delta: bun `customConditions`, `isolatedModules`, `jsx: preserve`, `allowImportingTsExtensions`, plus esModuleInterop/allowJs/declaration/declarationMap/inlineSources/noEmit/`types: [node]`. The root `tsconfig.json` extends it.

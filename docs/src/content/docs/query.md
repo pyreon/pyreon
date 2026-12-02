@@ -253,6 +253,19 @@ Outside a request the client is the instance itself: one cache for every caller 
 - **A cache from `@tanstack/query-core` passed to the client** (or a subclass of it): each request gets its own cache built from it, but a reference to the object kept at module scope and used directly reads and writes one cache shared by every request, and a subclass's overrides other than `notify` do not run per request. Dev mode warns once on a server. Import (or extend) `QueryCache` / `MutationCache` from `@pyreon/query`.
 - **Subclass state you share yourself**: an override runs on your one instance, so a mutable object in a field (a `Map` you write to) is shared by every request, as it would be anywhere.
 
+#### How the protection reaches the server, and stays out of browsers
+
+The request scoping is server-only code. `@pyreon/query` ships it in its **default entry**, which installs it on `QueryClient`, `QueryCache` and `MutationCache` when the module loads, so a custom server needs no extra import. Browser bundles resolve the package's `browser` export condition and get the same classes, hooks and types without it (about 1.1 KB gzipped less), because no request is ever active in a browser:
+
+| Where `@pyreon/query` is resolved | Entry |
+| --- | --- |
+| Node and Bun (a custom server with `renderToString`), Deno | default (request-scoped) |
+| Vite SSR, dev and build, including Zero's SSR, SSG, ISR and edge builds | default |
+| Cloudflare Workers / Wrangler (`workerd`, `worker`), Vercel Edge (`edge-light`) | default: these keys come before `browser` |
+| Vite client builds (with `@pyreon/vite-plugin`), esbuild / Bun with a browser target | `browser` |
+
+Both entries export the same objects, so `instanceof` holds even if one process loads both. If a **server** build resolves `browser` anyway (for example a worker build whose only conditions are browser ones), `@pyreon/query` does not run unprotected: the first time a server request reaches a client (a hook, `useQueryClient`, `dehydrate`, a `defineQueryClient` getter, a loader calling the client, or constructing a client once `@pyreon/runtime-server` is loaded) it throws `[Pyreon] @pyreon/query's browser build is running on a server…`. Fix the server build's conditions: remove `browser` from them (Vite: `ssr.resolve.conditions`; esbuild: `conditions`, or `platform: 'node'`), or add `workerd`, `worker` or `edge-light`.
+
 #### `shareAcrossRequests`: sharing a whole client on purpose
 
 ```ts

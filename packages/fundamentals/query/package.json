@@ -13,15 +13,28 @@
     "directory": "packages/fundamentals/query"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/index.ts",
+    "./lib/index.js"
+  ],
   "main": "./lib/index.js",
   "module": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
   "exports": {
     ".": {
       "bun": "./src/index.ts",
+      "workerd": "./lib/index.js",
+      "worker": "./lib/index.js",
+      "edge-light": "./lib/index.js",
+      "deno": "./lib/index.js",
+      "browser": "./lib/browser.js",
       "import": "./lib/index.js",
       "types": "./lib/types/index.d.ts"
+    },
+    "./browser": {
+      "bun": "./src/browser.ts",
+      "import": "./lib/browser.js",
+      "types": "./lib/types/browser.d.ts"
     },
     "./devtools": {
       "bun": "./src/devtools.tsx",

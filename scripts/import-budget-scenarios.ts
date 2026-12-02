@@ -446,6 +446,25 @@ export const SCENARIOS: Scenario[] = [
     imports: ['uploadMutation'],
   },
   {
+    // What a browser bundle of a query app pays: the `browser` condition's
+    // entry, without the server request scoping (#5019). The bundle budget
+    // measures the same entry whole.
+    id: '@pyreon/query::browser',
+    pkg: '@pyreon/query',
+    dir: 'fundamentals/query',
+    entry: 'browser.js',
+    imports: ['QueryClient', 'QueryClientProvider', 'useQuery'],
+  },
+  {
+    // The same import from the default (server) entry, which installs the
+    // request scoping at load: keeps the server-only part budgeted too.
+    id: '@pyreon/query::server',
+    pkg: '@pyreon/query',
+    dir: 'fundamentals/query',
+    entry: 'index.js',
+    imports: ['QueryClient', 'QueryClientProvider', 'useQuery'],
+  },
+  {
     // Locks the import-chosen drag preview: a plain draggable must not carry
     // pdnd's preview utilities (`setCustomNativeDragPreview` + offset presets),
     // which `dragPreview()` brings in only when used.

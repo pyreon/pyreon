@@ -25,6 +25,17 @@
  *      exercises code that never ships. `@pyreon/runtime-dom/transition` shipped
  *      without `TransitionGroup` this way (`bun` → `transition-entry.ts`, built
  *      from `transition.ts`).
+ *   5. BUILT  — every OTHER condition target (`browser`, `workerd`, `worker`,
+ *      `edge-light`, `deno`, …) is the `import` target of some export key. The
+ *      tool ignores those conditions, so a target no key builds would be a
+ *      dangling file in the tarball. A split package (`@pyreon/query`: a
+ *      `browser` build without its server-only part) gives the browser build
+ *      its own key (`"./browser"`), which the tool builds into the same
+ *      shared-chunk graph, and points `.`'s `browser` condition at it. `node`
+ *      is refused: the tool builds a `node` target as a SECOND, separate
+ *      platform-`node` bundle written to the same file, outside the shared
+ *      chunks, so which build lands last decides what ships.
+ *      Node and Bun never match `browser`, so the `import` fallback serves them.
  *   4. UNIQUE — no two export keys share an output (`import`/`types`) target.
  *      The tool builds one entry per key and names the output after the target,
  *      so two keys writing one file means one entry silently replaces the other.
@@ -55,6 +66,7 @@ interface Violation {
     | 'missing-bun-target'
     | 'bun-target-not-build-entry'
     | 'shared-output-target'
+    | 'unbuilt-condition-target'
   detail: string
 }
 
@@ -107,6 +119,12 @@ function checkPackage(pkgDir: string): Violation[] {
 
   const sourceDir = join(pkgDir, 'src')
   const violations: Violation[] = []
+  // Invariant 5 bookkeeping: every file some key's `import` builds.
+  const builtTargets = new Set<string>()
+  for (const v of Object.values(exportsObj)) {
+    const target = v !== null && typeof v === 'object' ? (v as Record<string, unknown>).import : undefined
+    if (typeof target === 'string') builtTargets.add(resolve(pkgDir, target))
+  }
   // Invariant 4 bookkeeping: output target → the first key that claimed it.
   const outputOwners = new Map<string, string>()
 
@@ -132,6 +150,26 @@ function checkPackage(pkgDir: string): Violation[] {
     }
 
     const cond = exportVal as Record<string, unknown>
+
+    // Invariant 5 — every other condition points at a file some key builds.
+    for (const [condName, target] of Object.entries(cond)) {
+      if (['bun', 'import', 'types', 'default'].includes(condName) || typeof target !== 'string') continue
+      if (condName === 'node') {
+        violations.push({
+          pkg: name,
+          exportKey,
+          kind: 'unbuilt-condition-target',
+          detail: `exports["${exportKey}"].node: the build tool turns a \`node\` condition into a SECOND, separate platform-node bundle written to "${target}", outside the shared chunks (every class inlined again); which of the two builds lands last decides what ships. Remove it: Node and Bun fall through to \`import\`, and a \`browser\` condition never matches them`,
+        })
+      } else if (target.endsWith('.js') && !builtTargets.has(resolve(pkgDir, target))) {
+        violations.push({
+          pkg: name,
+          exportKey,
+          kind: 'unbuilt-condition-target',
+          detail: `exports["${exportKey}"].${condName} → "${target}" is not the \`import\` target of any export key, so the build never produces it (the tool ignores the "${condName}" condition). Give it its own key, e.g. "./${target.replace(/^\.\/lib\//, '').replace(/\.js$/, '')}": { bun: ./src/….ts, import: "${target}", types: … }`,
+        })
+      }
+    }
 
     // Invariant 4 — one output file per key.
     for (const condName of ['import', 'types'] as const) {
