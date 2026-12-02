@@ -92,6 +92,7 @@ export function ViaRenderProp() {
 // in a <For> row, a conditional or a horizontal <Scroll> (positions this PR added), silent as on main. Main's verdicts
 // (crash warnings per screen) were taken from main's own compiler on these same files.
 const FOR = '<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>'
+
 const CROSS_FILE: readonly (readonly [screen: string, body: string, mainWarnings: number])[] = [
   ['TextCardFor', `<Scroll><Text>h</Text><Card>${FOR}</Card></Scroll>`, 1],
   ['TextCardStackFor', `<Scroll><Text>h</Text><Card><Stack>${FOR}</Stack></Card></Scroll>`, 1],
