@@ -4,7 +4,7 @@ import { registerSingleton } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import content from '../plugin'
 
-// The plugin loads `content.config.ts` through Vite's `ssrLoadModule`. That
+// In dev the plugin loads `content.config.*` through Vite's `ssrLoadModule`. That
 // SSR graph evaluates a SECOND copy of the `@pyreon/*` packages the config
 // imports (`defineCollection` comes from `@pyreon/zero-content`), so the
 // reactivity singleton sentinel sees two module records of one package. That
@@ -47,5 +47,8 @@ describe('content.config load — dual-instance window', () => {
     } as never)
     await (plugin.configureServer as (s: unknown) => Promise<void>)(dualLoadingServer(warnings) as never)
     expect(warnings.filter((w) => w.includes('Failed to load content config'))).toEqual([])
+    // The config really loaded (through that second-instance evaluation).
+    const types = await fs.readFile(path.join(root, '.pyreon', 'content-types.d.ts'), 'utf8')
+    expect(types).toContain('"docs"')
   })
 })

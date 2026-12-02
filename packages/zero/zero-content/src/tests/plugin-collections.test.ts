@@ -10,6 +10,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Plugin } from 'vite'
+import { defaultLoader } from '../config-loader'
 import content, { VIRTUAL_COLLECTIONS_ID } from '../plugin'
 
 // Use a workspace-local tmp dir so Bun's dynamic-import resolver accepts
@@ -22,6 +24,18 @@ const WORKSPACE_TMP_ROOT = path.join(
 )
 
 const RESOLVED_VIRTUAL_COLLECTIONS = '\0' + VIRTUAL_COLLECTIONS_ID
+
+/**
+ * Dev start: `configResolved`, then `configureServer`. Dev loads the config
+ * through the server's SSR graph; this stand-in server answers
+ * `ssrLoadModule` by loading the real file with a standalone Vite runner.
+ */
+async function devServerUp(plugin: Plugin, logger: { warn: (m: string) => void; error?: (m: string) => void }) {
+  await (plugin.configureServer as (this: unknown, s: unknown) => Promise<void>).call({}, {
+    ssrLoadModule: (f: string) => defaultLoader(f),
+    config: { logger },
+  })
+}
 
 describe('content() plugin — virtual:zero-content/collections', () => {
   let tmpDir: string
@@ -79,6 +93,7 @@ describe('content() plugin — virtual:zero-content/collections', () => {
       {} as never,
       { root: tmpDir, logger: { warn: vi.fn() } },
     )
+    await devServerUp(plugin, { warn: vi.fn() })
     const load = plugin.load as (this: unknown, id: string) => Promise<string | null>
     const result = await load.call(
       { warn: vi.fn() } as never,
@@ -103,6 +118,7 @@ describe('content() plugin — virtual:zero-content/collections', () => {
       {} as never,
       { root: tmpDir, logger: { warn: vi.fn() } },
     )
+    await devServerUp(plugin, { warn: vi.fn() })
     const generated = await fs.readFile(
       path.join(tmpDir, '.pyreon', 'content-types.d.ts'),
       'utf8',
@@ -123,9 +139,12 @@ describe('content() plugin — virtual:zero-content/collections', () => {
       config: { root: string; logger: { warn: typeof warn } },
     ) => Promise<void>
     await configResolved.call({} as never, { root: tmpDir, logger: { warn } })
+    await devServerUp(plugin, { warn })
     expect(warn).toHaveBeenCalled()
+    // Dev logs the shape error itself (a hand-built logger without `error`
+    // gets it on `warn`); a build throws it.
     const msg = warn.mock.calls[0]![0]
-    expect(msg).toContain('Failed to load content config')
+    expect(msg).toContain('content.config.js: collection "broken" has invalid type "invalid"')
   })
 })
 
@@ -185,6 +204,7 @@ describe('content() plugin — frontmatter schema validation', () => {
       root: tmpDir,
       logger: { warn: vi.fn() },
     })
+    await devServerUp(plugin, { warn: vi.fn() })
     const transform = plugin.transform as (
       this: { error: (msg: string) => void; warn: (msg: string) => void },
       code: string,
@@ -226,6 +246,7 @@ body
       root: tmpDir,
       logger: { warn: vi.fn() },
     })
+    await devServerUp(plugin, { warn: vi.fn() })
     const transform = plugin.transform as (
       this: { error: (msg: string) => void; warn: (msg: string) => void },
       code: string,
@@ -248,29 +269,107 @@ body
     expect(msg).toContain('title: title is required')
   })
 
-  it('buildStart loads config as a fallback for .ts files', async () => {
-    // .ts config — configResolved doesn't fast-load .ts (waits for
-    // ssrLoadModule). buildStart's fallback path runs defaultLoader,
-    // which throws for .ts under Bun + Node; the catch swallows it
-    // silently so the build proceeds.
+  it('buildStart loads a .ts config in a build, through Vite (extensionless imports resolve)', async () => {
+    // A build has no dev server: buildStart loads the `.ts` config through a
+    // Vite module runner. It used Node's `import()` and swallowed every
+    // error, so a config with an extensionless import built a site with
+    // empty collections and said nothing (#5005).
+    await writeProjectFile('lib/schema.ts', `export const schema = {}\n`)
     await writeProjectFile(
       'content.config.ts',
-      `export default { collections: { docs: { type: 'pages', schema: {} } } }`,
+      `import { schema } from './lib/schema'\nexport default { collections: { docs: { type: 'pages', schema } } }`,
     )
     const mdxDir = path.join(tmpDir, 'src', 'mdx')
     await fs.mkdir(mdxDir, { recursive: true })
     const plugin = content({ highlight: false, mdxDir, compileJsx: false })
-    const configResolved = plugin.configResolved as (
-      this: unknown,
-      config: { root: string; logger: { warn: typeof vi.fn } },
-    ) => Promise<void>
-    await configResolved.call({} as never, {
+    const warn = vi.fn()
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
       root: tmpDir,
+      command: 'build',
+      logger: { warn },
+    })
+    await (plugin.buildStart as (this: unknown) => Promise<void>).call({})
+    const generated = await fs.readFile(path.join(tmpDir, '.pyreon', 'content-types.d.ts'), 'utf8')
+    expect(generated).toContain('"docs"')
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('buildStart fails the build, naming the file and the cause, when a .ts config cannot load', async () => {
+    await writeProjectFile(
+      'content.config.ts',
+      `import { schema } from './lib/nowhere'\nexport default { collections: { docs: { type: 'pages', schema } } }`,
+    )
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+      root: tmpDir,
+      command: 'build',
       logger: { warn: vi.fn() },
     })
-    const buildStart = plugin.buildStart as (this: unknown) => Promise<void>
-    // Should not throw — the catch swallows .ts loader failures.
-    await expect(buildStart.call({} as never)).resolves.toBeUndefined()
+    await expect((plugin.buildStart as (this: unknown) => Promise<void>).call({})).rejects.toThrow(
+      /\[Pyreon\] zero-content: Failed to load content config content\.config\.ts: .*nowhere/,
+    )
+  })
+
+  it('a .js config that fails to load in a build throws at configResolved', async () => {
+    await writeProjectFile('content.config.js', `import { schema } from './lib/nowhere'\nexport default { collections: {} }`)
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    await expect(
+      (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+        root: tmpDir,
+        command: 'build',
+        logger: { warn: vi.fn() },
+      }),
+    ).rejects.toThrow(/Failed to load content config content\.config\.js/)
+  })
+
+  it('warns when the config declares no collections', async () => {
+    await writeProjectFile('content.config.js', `export default { collections: {} }`)
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    const warn = vi.fn()
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+      root: tmpDir,
+      command: 'build',
+      logger: { warn },
+    })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[Pyreon] zero-content: content.config.js declares no collections'))
+  })
+
+  it('warns in development about a misspelled top-level key, naming the nearest valid one', async () => {
+    await writeProjectFile('content.config.js', `export default { collection: { docs: { type: 'pages', schema: {} } }, mdxDir: 'src/mdx' }`)
+    const run = async () => {
+      const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+      const warn = vi.fn()
+      await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+        root: tmpDir,
+        command: 'serve',
+        logger: { warn },
+      })
+      await devServerUp(plugin, { warn })
+
+      return warn.mock.calls.map((c) => String(c[0]))
+    }
+    expect(await run()).toContainEqual(expect.stringContaining('unknown top-level key "collection" (did you mean "collections"?)'))
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect((await run()).some((m) => m.includes('unknown top-level key'))).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('dev logs a load failure at error level when the logger has one', async () => {
+    await writeProjectFile('content.config.js', `import { schema } from './lib/nowhere'\nexport default { collections: {} }`)
+    const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
+    const error = vi.fn()
+    const warn = vi.fn()
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, {
+      root: tmpDir,
+      command: 'serve',
+      logger: { warn, error },
+    })
+    await devServerUp(plugin, { warn, error })
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Failed to load content config content.config.js'))
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('buildStart fast-loads .js when configResolved did not run', async () => {
@@ -295,6 +394,7 @@ body
       root: tmpDir,
       logger: { warn: vi.fn() },
     })
+    await devServerUp(plugin, { warn: vi.fn() })
     const buildStart = plugin.buildStart as (this: unknown) => Promise<void>
     await buildStart.call({} as never)
     // Sanity check — types file emitted by configResolved's fast path.
@@ -305,77 +405,25 @@ body
     expect(generated).toContain('"posts"')
   })
 
-  it('configureServer warns when ssrLoadModule throws', async () => {
-    await writeProjectFile(
-      'content.config.ts',
-      `export default { collections: { docs: { type: 'pages', schema: {} } } }`,
-    )
+  it('configureServer logs a .ts config that fails to load', async () => {
+    await writeProjectFile('content.config.ts', `import { x } from './lib/nowhere'\nexport default { collections: x }`)
     const mdxDir = path.join(tmpDir, 'src', 'mdx')
     await fs.mkdir(mdxDir, { recursive: true })
     const plugin = content({ highlight: false, mdxDir, compileJsx: false })
-    const configResolved = plugin.configResolved as (
-      this: unknown,
-      config: { root: string; logger: { warn: typeof vi.fn } },
-    ) => Promise<void>
-    await configResolved.call({} as never, {
-      root: tmpDir,
-      logger: { warn: vi.fn() },
-    })
-    const configureServer = plugin.configureServer as (
-      this: unknown,
-      server: {
-        ssrLoadModule: (file: string) => Promise<{ default?: unknown }>
-        config: { logger: { warn: typeof vi.fn } }
-      },
-    ) => Promise<void>
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, { root: tmpDir, logger: { warn: vi.fn() } })
     const warn = vi.fn()
-    const fakeServer = {
-      ssrLoadModule: vi
-        .fn()
-        .mockRejectedValue(new Error('synthetic load failure')),
-      config: { logger: { warn } },
-    }
-    await configureServer.call({} as never, fakeServer)
+    await devServerUp(plugin, { warn })
     expect(warn).toHaveBeenCalled()
-    expect(warn.mock.calls[0]![0]).toContain('Failed to load content config')
+    expect(warn.mock.calls[0]![0]).toContain('Failed to load content config content.config.ts')
   })
 
-  it('configureServer loads .ts config via ssrLoadModule', async () => {
-    // .ts files need Vite's ssrLoadModule; we supply a fake server.
+  it('configureServer loads a .ts config (through the dev server)', async () => {
     await writeProjectFile('content.config.ts', `export default { collections: { docs: { type: 'pages', schema: {} } } }`)
     const plugin = content({ highlight: false, mdxDir: tmpDir, compileJsx: false })
-    // configResolved with .ts present but no fast load (the .ts arm
-    // is gated to .js/.mjs).
-    const configResolved = plugin.configResolved as (
-      this: unknown,
-      config: { root: string; logger: { warn: typeof vi.fn } },
-    ) => Promise<void>
-    await configResolved.call({} as never, {
-      root: tmpDir,
-      logger: { warn: vi.fn() },
-    })
-    // Then configureServer wires the ssrLoadModule path.
-    const configureServer = plugin.configureServer as (
-      this: unknown,
-      server: {
-        ssrLoadModule: (file: string) => Promise<{ default?: unknown }>
-        config: { logger: { warn: typeof vi.fn } }
-      },
-    ) => Promise<void>
-    const fakeServer = {
-      ssrLoadModule: vi.fn().mockResolvedValue({
-        default: {
-          collections: { docs: { type: 'pages' as const, schema: {} } },
-        },
-      }),
-      config: { logger: { warn: vi.fn() } },
-    }
-    await configureServer.call({} as never, fakeServer)
-    expect(fakeServer.ssrLoadModule).toHaveBeenCalledOnce()
-    const generated = await fs.readFile(
-      path.join(tmpDir, '.pyreon', 'content-types.d.ts'),
-      'utf8',
-    )
+    // configResolved leaves a .ts config to configureServer / buildStart.
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, { root: tmpDir, logger: { warn: vi.fn() } })
+    await devServerUp(plugin, { warn: vi.fn() })
+    const generated = await fs.readFile(path.join(tmpDir, '.pyreon', 'content-types.d.ts'), 'utf8')
     expect(generated).toContain('"docs"')
   })
 
@@ -398,6 +446,7 @@ body
       root: tmpDir,
       logger: { warn: vi.fn() },
     })
+    await devServerUp(plugin, { warn: vi.fn() })
     // resolveId/load reload the registry; just ensure config was loaded
     // by checking the .pyreon/content-types.d.ts file was written.
     await fs.access(path.join(tmpDir, '.pyreon', 'content-types.d.ts'))
@@ -439,64 +488,23 @@ body
     void realConfigFile
   })
 
-  it('handleHotUpdate falls back via viteServer.ssrLoadModule when set', async () => {
-    await writeProjectFile(
-      'content.config.js',
-      `export default { collections: { docs: { type: 'pages', schema: {} } } }`,
-    )
+  it('handleHotUpdate reloads the config once a server is set', async () => {
+    await writeProjectFile('content.config.js', `export default { collections: { docs: { type: 'pages', schema: {} } } }`)
     const mdxDir = path.join(tmpDir, 'src', 'mdx')
     await fs.mkdir(mdxDir, { recursive: true })
     const plugin = content({ highlight: false, mdxDir, compileJsx: false })
-    const configResolved = plugin.configResolved as (
-      this: unknown,
-      config: { root: string; logger: { warn: typeof vi.fn } },
-    ) => Promise<void>
-    await configResolved.call({} as never, {
-      root: tmpDir,
-      logger: { warn: vi.fn() },
-    })
-    // configureServer to set viteServer.
-    const configureServer = plugin.configureServer as (
-      this: unknown,
-      server: {
-        ssrLoadModule: (file: string) => Promise<{ default?: unknown }>
-        config: { logger: { warn: typeof vi.fn } }
-      },
-    ) => Promise<void>
-    const ssrLoadModule = vi.fn().mockResolvedValue({
-      default: { collections: { docs: { type: 'pages', schema: {} } } },
-    })
-    await configureServer.call({} as never, {
-      ssrLoadModule,
-      config: { logger: { warn: vi.fn() } },
-    })
-    // Now HMR — reload should go through ssrLoadModule.
-    ssrLoadModule.mockClear()
-    const handleHotUpdate = plugin.handleHotUpdate as (
-      ctx: {
-        file: string
-        modules: unknown[]
-        server: {
-          config: { logger: { warn: typeof vi.fn } }
-          moduleGraph: {
-            getModuleById: (id: string) => unknown
-            invalidateModule: (m: unknown) => void
-          }
-        }
-      },
-    ) => Promise<unknown>
-    await handleHotUpdate({
+    await (plugin.configResolved as (this: unknown, c: unknown) => Promise<void>).call({}, { root: tmpDir, logger: { warn: vi.fn() } })
+    await devServerUp(plugin, { warn: vi.fn() })
+    await writeProjectFile('content.config.js', `export default { collections: { blog: { type: 'pages', schema: {} } } }`)
+    const warn = vi.fn()
+    await (plugin.handleHotUpdate as (c: unknown) => Promise<unknown>)({
       file: path.join(tmpDir, 'content.config.js'),
       modules: [],
-      server: {
-        config: { logger: { warn: vi.fn() } },
-        moduleGraph: {
-          getModuleById: () => undefined,
-          invalidateModule: () => {},
-        },
-      },
+      server: { config: { logger: { warn } }, moduleGraph: { getModuleById: () => undefined, invalidateModule: () => {} } },
     })
-    expect(ssrLoadModule).toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+    const generated = await fs.readFile(path.join(tmpDir, '.pyreon', 'content-types.d.ts'), 'utf8')
+    expect(generated).toContain('"blog"')
   })
 
   it('skips validation when the file is not inside any collection', async () => {
@@ -513,6 +521,7 @@ body
       root: tmpDir,
       logger: { warn: vi.fn() },
     })
+    await devServerUp(plugin, { warn: vi.fn() })
     const transform = plugin.transform as (
       this: { error: (msg: string) => void; warn: (msg: string) => void },
       code: string,

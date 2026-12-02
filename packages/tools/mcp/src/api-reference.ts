@@ -14195,7 +14195,7 @@ const xml = generateRssFeed({
   // <gen-docs:api-reference:start @pyreon/zero-content>
 
   'zero-content/defineConfig': {
-    signature: 'defineConfig(config: ContentConfig): ContentConfig',
+    signature: `defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig`,
     example: `// content.config.ts — BYO validator (zod / valibot / arktype / typia)
 import { defineConfig, defineCollection } from '@pyreon/zero-content'
 import { z } from 'zod'
@@ -14208,11 +14208,12 @@ export default defineConfig({
     }),
   },
 })`,
-    notes: 'Top-level configuration helper. Pass-through factory that preserves the literal type of `collections` so downstream type inference works. Lives in `content.config.ts` at the project root; the plugin auto-discovers it.',
+    notes: `Top-level configuration helper. Pass-through factory that preserves the literal type of \`collections\` so downstream type inference works. Lives in \`content.config.ts\` at the project root; the plugin auto-discovers it. \`collections\` may be omitted (a config that only sets \`components\` / \`mdxDir\` for markdown rendering); it then defaults to \`{}\`. A config that fails to load stops a build with a \`[Pyreon] zero-content: Failed to load content config …\` error carrying the original error's message and stack.`,
     mistakes: `- Importing \`z\` from \`@pyreon/zero-content\` — the package does NOT re-export zod. Bring your own validator (zod, valibot, arktype, typia all duck-type onto Standard Schema). See @pyreon/validation for curated adapters.
 - Adding components in \`vite.config.ts\` instead of \`content.config.ts\`. The vite config is build orchestration; content components live in user space.
-- Forgetting the \`default export\`. The plugin reads \`content.config.ts\` via dynamic import and reads the default export.
-- Putting collections under a path that doesn't exist. Default \`path\` is \`src/content/<collection-name>\`; either create that directory or override with \`path:\`.`,
+- Forgetting the \`default export\`. The plugin loads \`content.config.ts\` through Vite (imports resolve like the app: extensionless, index files, aliases) and reads the default export. A config that fails to load fails the build with the file and the cause.
+- Putting collections under a path that doesn't exist. Default \`path\` is \`src/content/<collection-name>\`; either create that directory or override with \`path:\`.
+- Using \`/\`, \`\\\` or a control character in a collection name — the name becomes a file name (\`search-index-<name>.json\`). Any other string works (\`docs-en\`, \`2024\`), and it is the key \`getCollection()\` takes.`,
   },
 
   'zero-content/defineCollection': {

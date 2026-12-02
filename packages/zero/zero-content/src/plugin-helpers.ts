@@ -271,7 +271,10 @@ export async function emitSeoOutputs(
   const urlFor = (collection: string, slug: string): string | null => {
     const override = seo.collectionUrls?.[collection]
     if (override === null) return null
-    const prefix = override ?? `/${collection}`
+    // The collection name is one URL path segment, encoded like the search
+    // index URLs (`docs en` → `/docs%20en`; names of `[A-Za-z0-9_.~-]` are
+    // unchanged). A configured `collectionUrls` prefix is used as written.
+    const prefix = override ?? `/${encodeURIComponent(collection)}`
 
     return `${prefix}/${slug}`
   }

@@ -129,7 +129,8 @@ export function makeSearchDoc(
     title: entry.title,
     headings: entry.headings.join(' '),
     body: entry.body,
-    url: entry.url ?? `/${collection}/${entry.slug}`,
+    // The collection name is one path segment, encoded as everywhere else.
+    url: entry.url ?? `/${encodeURIComponent(collection)}/${entry.slug}`,
   }
   if (entry.description !== undefined) doc.description = entry.description
   if (entry.anchors !== undefined && entry.anchors.length > 0)
@@ -220,7 +221,9 @@ export async function buildSearchIndex(
     // Prefix with the configured base (empty for root deploys) so
     // the runtime's `fetch()` lands on the right asset under any
     // subpath deployment.
-    catalog.collections.push({ name, url: `${basePrefix}/${filename}` })
+    // The file keeps the collection's name; the URL encodes it, so a name
+    // with a space, `#`, `?` or non-ASCII characters still fetches that file.
+    catalog.collections.push({ name, url: `${basePrefix}/search-index-${encodeURIComponent(name)}.json` })
   }
 
   if (catalog.collections.length > 0) {
