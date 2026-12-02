@@ -63,7 +63,7 @@
   "dependencies": {
     "@pyreon/head": "workspace:^",
     "@pyreon/router": "workspace:^",
-    "@pyreon/runtime-server": "workspace:^"
+    "@pyreon/runtime-server": "workspace:*"
   },
   "devDependencies": {
     "@pyreon/manifest": "workspace:*",
