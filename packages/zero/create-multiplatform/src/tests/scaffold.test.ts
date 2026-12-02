@@ -228,6 +228,12 @@ describe('buildScaffold — native runtime delivery wiring (local-proof-found fi
     expect(g).toContain('directories.addAll(pyreonKotlinSrcDirs)')
     // No hard-coded fallback: it hid #4963 (a fresh checkout compiled the base runtimes only).
     expect(g).not.toContain('../../node_modules/@pyreon/native-runtime-kotlin')
+    // #4946: AGP 9 deprecates `srcDir(…)` ("Use `directories` mutable set
+    // instead"), so a fresh app's Gradle build warned. No scaffolded Gradle
+    // file may call it.
+    for (const f of files) {
+      if (f.path.endsWith('.gradle.kts')) expect(f.content, f.path).not.toMatch(/\bsrcDir\s*\(/)
+    }
     // Runtime-source deps (useFetch/loader @Serializable + coroutines).
     expect(g).toContain('kotlinx-serialization-json')
     expect(g).toContain('kotlinx-coroutines-android')

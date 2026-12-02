@@ -69,6 +69,32 @@ describe('<Image fit> on a REMOTE src (the half that did nothing)', () => {
   })
 })
 
+describe('a sized image stays inside its frame on swift', () => {
+  // `.frame` sizes the layout box only. A cover image whose aspect ratio
+  // differs from the frame draws past it unless the frame is clipped, and so
+  // does an unscaled `none` image larger than the frame.
+  it.each([
+    ['no fit (cover by default)', ''],
+    ['cover', ' fit="cover"'],
+    ['none', ' fit="none"'],
+  ])('%s is clipped to the frame', (_name, fit) => {
+    for (const src of [REMOTE, BUNDLED]) {
+      expect(emit(`${fit} width={96} height={48}`, 'swift', src)).toContain('.frame(width: 96, height: 48).clipped()')
+    }
+  })
+
+  it.each(['contain', 'fill'])('%s never leaves the frame, so it is not clipped', (fit) => {
+    const out = emit(` fit="${fit}" width={96} height={48}`, 'swift')
+
+    expect(out).toContain('.frame(width: 96, height: 48)')
+    expect(out).not.toContain('.clipped()')
+  })
+
+  it('an unsized image has no frame to clip to', () => {
+    expect(emit(' fit="cover"', 'swift')).not.toContain('.clipped()')
+  })
+})
+
 describe('the two src kinds agree, which is the actual invariant', () => {
   it.each(['cover', 'contain', 'fill', 'none'])(
     'fit=%s produces the same scaling for bundled and remote',

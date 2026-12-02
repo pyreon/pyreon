@@ -12,11 +12,13 @@ You don't install this directly. `@pyreon/create-multiplatform` (`pyreon new --n
 sourceSets {
     getByName("main") {
         kotlin {
-            file("pyreon-native.srcdirs").readLines().forEach { srcDir(it) }
+            directories.addAll(file("pyreon-native.srcdirs").readLines().filter { it.isNotBlank() })
         }
     }
 }
 ```
+
+The sources compile against the app's own dependency pins. Supported OkHttp: **4.12 and 5.x** (create-multiplatform 0.52/0.53 scaffolded 4.12.0, 0.54+ pins 5.5.1); `PyreonHttpOkHttp.kt` is checked against both shapes and builds warning-free on each.
 
 `import com.pyreon.runtime.*` in emitted (or hand-written) Kotlin then resolves against it. See [Native Packages](https://pyreon.dev/docs/native-packages#android--a-generated-srcdir-list) for the full wiring mechanism.
 

@@ -21,7 +21,10 @@ Highlights:
 
 ```bash
 bun add @pyreon/zero
+bun add -D vite
 ```
+
+`vite` (`^8.3.8`) is a required peer dependency: Zero builds with your app's Vite, so the app declares it, and `devDependencies` is enough because nothing Zero loads at runtime imports Vite.
 
 `sharp` is an optional peer dep — install it (`bun add -D sharp`) only if you use `imagePlugin` / `faviconPlugin` / `ogImagePlugin`.
 
