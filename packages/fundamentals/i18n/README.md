@@ -93,16 +93,27 @@ Returns `I18nInstance`:
 **Server-rendered (SSR, SSG):** the server picks from the REQUEST, and the client starts from the server's choice. `@pyreon/zero`'s `i18nRouting` negotiates `Accept-Language` with this same `matchLocale` and carries the locale in the URL; `useLocale()` reads it from the URL, so the server render, a prerendered page and the hydrating client all get the same locale:
 
 ```tsx
+// @check
+import type { VNodeChild } from '@pyreon/core'
 import { createI18n, I18nProvider } from '@pyreon/i18n'
+import { effect } from '@pyreon/reactivity'
 import { useLocale } from '@pyreon/zero'
 
-export function RootLayout(props: { children?: unknown }) {
+const messages = { en: { hello: 'Hello' }, de: { hello: 'Hallo' } }
+
+export function RootLayout(props: { children?: VNodeChild }) {
   // Not preferredLocales(): it is [] on the server, so the server would render the default
   // while the client picked the user's own, a hydration mismatch.
   const i18n = createI18n({ locale: useLocale(), messages, fallbackLocale: 'en' })
+  // The root layout stays mounted across a client navigation from /about to /de/about,
+  // so the seed above is read once. useLocale() returns a string but reads the current
+  // route, so an effect follows every locale navigation.
+  effect(() => i18n.locale.set(useLocale()))
   return <I18nProvider value={i18n}>{props.children}</I18nProvider>
 }
 ```
+
+The root layout is shared by every locale under zero's default `prefix-except-default` strategy, which is why the effect is needed: without it, the page keeps the first locale after a client-side switch. (Under `strategy: 'prefix'` each locale has its own root layout, which remounts; the effect is harmless there.) It runs only on a navigation, so a locale the app sets itself with `i18n.locale.set(…)` stays until the next one.
 
 **Client-only (SPA, Web Worker) and native (iOS, Android):** read the device's list with `preferredLocales()`, which returns the user's preferred locales, most preferred first, as BCP 47 tags (`['cs-CZ', 'en-US']`). Both functions are synchronous, so the locale is chosen before the first render, with no flash of the default:
 
@@ -138,7 +149,8 @@ const i18n = createI18n({
 - **A snapshot, not a signal**: read it once at start and let the app own `i18n.locale` (a user's in-app choice must not be overwritten). A system language change relaunches the app on iOS and recreates the activity on Android, so the next start reads the new list.
 - **Web Workers** read the worker's own `navigator.languages`, the same list as the page.
 - **SSR**: on the server there is no user: `preferredLocales()` returns `[]` (and warns once in development, naming the hydration mismatch and the server-side recipe above), even though Node, Bun and Deno define a `navigator` (its list is the server's own locale). A locale chosen from it renders the default on the server while the client picks the user's own. Use the server-rendered recipe above.
-- **Typed locales**: `matchLocale` returns the union its `supported` list is typed as (`type Lang = 'en' | 'cs'`, `const LANGS: Lang[]`), and natively too: a string union is an enum on iOS and Android, and the call resolves to the runtimes' enum overload.
+- **Typed locales**: on the web, `matchLocale` returns the union its `supported` list is typed as (`type Lang = 'en' | 'cs'`, `const LANGS: Lang[]`).
+- **Native (iOS, Android): the result is a string.** `matchLocale` lowers to `PyreonLocales.match`, which takes and returns strings, exactly as on the web. A string union is an enum natively, so a `Lang[]` list or a `Lang` default is passed as its member strings (`'pt-BR'`, never the case name). Use the result as a string: render it, interpolate it, concatenate it, set it on `i18n.locale` or on a `signal<string>`. Writing it into a signal typed as the union (`signal<Lang>`, then `lang.set(matchLocale(…))`) does not compile natively yet, because nothing converts a string into the enum; the build warns at that line and names this fix: type the signal as `string`.
 - **Identifiers that are no BCP 47 tag** (`x-pirate`, `pt-br.v2`) match themselves exactly (ASCII case-insensitive) and take no part in fallback matching.
 
 ## Namespaces + lazy loading

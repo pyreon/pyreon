@@ -415,16 +415,6 @@ fun testPreferredLocalesReadsTheSource() {
     }
 }
 
-// What PMTC emits for `type Lang = 'en' | 'pt-BR' | 'zh-Hant'`: the entry names are the union's strings.
-enum class UnionLang { en, `pt-BR`, `zh-Hant` }
-
-fun testMatchOverAUnion() {
-    val langs = listOf(UnionLang.en, UnionLang.`pt-BR`, UnionLang.`zh-Hant`)
-    check(PyreonLocales.match(listOf("pt-PT", "en"), langs, UnionLang.en) == UnionLang.`pt-BR`) { "union: pt-PT -> pt-BR" }
-    check(PyreonLocales.match(listOf("zh-TW"), langs, UnionLang.en) == UnionLang.`zh-Hant`) { "union: zh-TW -> zh-Hant" }
-    check(PyreonLocales.match(listOf("de"), langs, UnionLang.`pt-BR`) == UnionLang.`pt-BR`) { "union: no match -> default" }
-}
-
 fun main() {
     testI18nLookup()
     testI18nInterpolation()
@@ -434,6 +424,5 @@ fun main() {
     testPluralCaseTable()
     testLocaleMatchCaseTable()
     testPreferredLocalesReadsTheSource()
-    testMatchOverAUnion()
     println("PyreonI18nTest: all checks passed")
 }

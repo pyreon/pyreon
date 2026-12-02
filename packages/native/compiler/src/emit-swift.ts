@@ -175,6 +175,7 @@ import {
   widenFloatSignals,
   isValueAccessorForFunction,
 } from './infer-type'
+import { emitEnumAsString, enumRawStringEnv, stringCallIntoEnumWarning } from './enum-raw-string'
 import {
   safeIdent,
   swiftArgLabel,
@@ -300,6 +301,8 @@ import type {
 // Identical module-state pattern to `_activePropsParamName` below —
 // the emitter avoids ctx-threading at 22+ call sites.
 let _enumNames: Set<string> = new Set()
+/** The same enums' member strings, for reading a union value as its string (`enum-raw-string.ts`). */
+let _enumCases: Map<string, readonly string[]> = new Map()
 
 /**
  * The enum name an expression's INFERRED type names, or undefined.
@@ -485,6 +488,20 @@ let _componentParamsInfo: Map<
 let _signalEnumTypes: Map<string, string> = new Map()
 /** Set when emitting a signal initial value that's an enum-typed signal. */
 let _activeEnumType: string | undefined
+
+/**
+ * Emit at a position whose native type is `String`: no enclosing enum context (`lang.set(…)` on a union signal, a
+ * union-typed seed or return) and no expected type may turn a string literal there into an enum case.
+ */
+function emitAtStringPosition(emit: () => string): string {
+  const prevEnum = _activeEnumType
+  _activeEnumType = undefined
+  try {
+    return withExpectedType(undefined, emit)
+  } finally {
+    _activeEnumType = prevEnum
+  }
+}
 
 /**
  * A struct field whose NATIVE type is a float — `Double` / `Float`, a float
@@ -1222,6 +1239,7 @@ export function emitSwift(
     if (!md.mutable) _moduleConstExprs.set(md.name, md.initial)
   }
   _enumNames = new Set(enums.map((e) => e.name))
+  _enumCases = new Map(enums.map((e) => [e.name, e.cases]))
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()
   _declaredStructs = structs
@@ -1417,6 +1435,7 @@ export function emitSwift(
   if (_needsSwiftThrown) parts.push(SWIFT_THROWN_PREAMBLE)
   for (const cp of componentParts) parts.push(cp)
   _enumNames = new Set()
+  _enumCases = new Map()
   _structFieldsToName = new Map()
   _synthExprStructs = []
   _synthExprStructKeys = new Map()
@@ -2855,7 +2874,11 @@ function emitSwiftDecl(
     // context so the initial-value emit knows to rewrite a string literal
     // (`"all"`) as an enum case (`.all`).
     const isEnumTyped = d.type.kind === 'typeRef' && _enumNames.has(d.type.name)
-    if (isEnumTyped) _activeEnumType = (d.type as { name: string }).name
+    if (isEnumTyped) {
+      _activeEnumType = (d.type as { name: string }).name
+      const w = stringCallIntoEnumWarning(d.initial, _activeEnumType, `\`${d.name}\`'s initial value`, () => false)
+      if (w) pushEmitWarning(w)
+    }
     // A @State initializer is a STORED-PROPERTY initializer: it cannot
     // reference the body-local `let`s that value-consts emit as (`cannot
     // find 'start' in scope` — warning-free, real-SDK-typecheck-only).
@@ -5509,6 +5532,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           if (enumType !== undefined) {
             prevEnumType = _activeEnumType
             _activeEnumType = enumType
+            const w = e.args[0] && stringCallIntoEnumWarning(e.args[0], enumType, `\`${e.callee.object.name}.set(…)\``, (n) => _activeInferCtx.locals.has(n))
+            if (w) pushEmitWarning(w)
           }
         }
         // The written value is typed by the SIGNAL, not by its own shape: an
@@ -7345,6 +7370,19 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       handlerName: resolveFunctionHandler,
       constExpr: (name) => _moduleConstExprs.get(name),
       argument: (value, type, at) => swiftTypedArgument(value, type, at),
+      asString: (value, at) =>
+        emitEnumAsString(
+          value,
+          enumRawStringEnv({
+            target: 'swift',
+            enums: _enumCases,
+            infer: _activeInferCtx,
+            componentConsts: _componentValueConstExprs,
+            moduleConsts: _moduleConstExprs,
+            expr: (e) => emitAtStringPosition(() => emitSwiftExpr(e, at)),
+            stringLiteral: swiftStr,
+          }),
+        ),
       colorScope: () => _colorScope ?? undefined,
       withColorScope: (el, emit) => {
         const outer = _colorScope

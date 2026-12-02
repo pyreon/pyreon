@@ -1575,8 +1575,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     case 'call': {
       // A plugin-lowered function declares what it returns (`FunctionLowering.returns`). Not when a local of the same name shadows it.
       if (expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
-        const lowering = findFunctionLowering(expr.callee.name)?.lowering
-        const returns = lowering?.returnsFor?.(expr.args, (e) => inferType(e, ctx)) ?? lowering?.returns
+        const returns = findFunctionLowering(expr.callee.name)?.lowering.returns
         if (returns !== undefined) return returns
       }
       // A method on a service container (`picker.pick()`) — its declared return, when the descriptor states one.

@@ -90,12 +90,6 @@ export interface FunctionLowering {
    * Declare it as a `typeRef` naming the runtime's own type.
    */
   readonly returns?: TypeIR | undefined
-  /**
-   * The type the call produces when it depends on the ARGUMENTS (a generic such as `matchLocale<T>(…, supported:
-   * T[], …): T`, whose result is the union its list is typed as, an enum natively). Read before `returns`;
-   * `undefined` falls back to it. `infer` types an argument the way the call site's own inference does.
-   */
-  returnsFor?(args: readonly ExprIR[], infer: (e: ExprIR) => TypeIR): TypeIR | undefined
   swift?(site: FunctionSite, ctx: SwiftEmitContext): string | undefined
   kotlin?(site: FunctionSite, ctx: KotlinEmitContext): string | undefined
 }

@@ -166,6 +166,7 @@ import {
   isValueAccessorForFunction,
 } from './infer-type'
 import type { InferenceCtx } from './infer-type'
+import { emitEnumAsString, enumRawStringEnv, stringCallIntoEnumWarning } from './enum-raw-string'
 import { kotlinEnumEntry, kotlinIdent, kotlinMember, safeIdent } from './identifier-safety'
 import { KOTLIN_INT } from './spelling'
 import { lowerMathCall, lowerMathConstant } from './math-lowering'
@@ -271,6 +272,8 @@ import type {
 // `_enumNames` / `_signalEnumTypes` / `_activeEnumType` comment for
 // the structural rationale (avoiding ctx-threading at all call sites).
 let _enumNames: Set<string> = new Set()
+/** The same enums' member strings, for reading a union value as its string (`enum-raw-string.ts`). */
+let _enumCases: Map<string, readonly string[]> = new Map()
 
 /**
  * One template-literal interpoland. A Double goes through the runtime's
@@ -402,6 +405,20 @@ let _activeComponentName = ''
 
 let _signalEnumTypes: Map<string, string> = new Map()
 let _activeEnumType: string | undefined
+
+/**
+ * Emit at a position whose native type is `String`: no enclosing enum context (`lang.set(…)` on a union signal, a
+ * union-typed seed or return) and no expected type may turn a string literal there into an enum case.
+ */
+function emitAtStringPosition(emit: () => string): string {
+  const prevEnum = _activeEnumType
+  _activeEnumType = undefined
+  try {
+    return withExpectedTypeKotlin(undefined, emit)
+  } finally {
+    _activeEnumType = prevEnum
+  }
+}
 
 /**
  * A struct field whose NATIVE type is a float — `Double` / `Float`, a float
@@ -979,6 +996,7 @@ export function emitKotlin(
     if (!md.mutable) _moduleConstExprsKotlin.set(md.name, md.initial)
   }
   _enumNames = new Set(enums.map((e) => e.name))
+  _enumCases = new Map(enums.map((e) => [e.name, e.cases]))
   // Build the struct-fields key map — mirror of emit-swift's logic.
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()
@@ -1151,6 +1169,7 @@ export function emitKotlin(
   if (_needsKotlinKeepAliveWrapper) parts.push(KOTLIN_KEEP_ALIVE_WRAPPER)
   for (const cp of componentParts) parts.push(cp)
   _enumNames = new Set()
+  _enumCases = new Map()
   _structFieldsToName = new Map()
   _synthExprStructs = []
   _synthExprStructKeys = new Map()
@@ -1877,7 +1896,11 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     // enum context so the initial-value emit rewrites a string literal
     // (`"all"`) as an enum case (`Filter.all`).
     const isEnumTyped = d.type.kind === 'typeRef' && _enumNames.has(d.type.name)
-    if (isEnumTyped) _activeEnumType = (d.type as { name: string }).name
+    if (isEnumTyped) {
+      _activeEnumType = (d.type as { name: string }).name
+      const w = stringCallIntoEnumWarning(d.initial, _activeEnumType, `\`${d.name}\`'s initial value`, () => false)
+      if (w && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+    }
     // Type FIRST: rendering it synthesises (and indexes) the data class an inline object type becomes, which the
     // initial value's object literals must then resolve to. Emitting the value first left every literal to
     // synthesise its own `__ObjN` — see `registerKotlinSynthClass`. Swift already collects its structs up front.
@@ -4425,6 +4448,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           if (enumType !== undefined) {
             prevEnumType = _activeEnumType
             _activeEnumType = enumType
+            const w = e.args[0] && stringCallIntoEnumWarning(e.args[0], enumType, `\`${e.callee.object.name}.set(…)\``, (n) => _kotlinExprInferCtx.locals.has(n))
+            if (w && !_emitWarnings.includes(w)) _emitWarnings.push(w)
           }
         }
         // Typed by the SIGNAL, not by the literal's shape — see the Swift twin.
@@ -5981,6 +6006,19 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       action: emitKotlinAction,
       constExpr: (name) => _moduleConstExprsKotlin.get(name),
       argument: (value, type, at) => kotlinTypedArgument(value, type, at),
+      asString: (value, at) =>
+        emitEnumAsString(
+          value,
+          enumRawStringEnv({
+            target: 'kotlin',
+            enums: _enumCases,
+            infer: _kotlinExprInferCtx,
+            componentConsts: _componentValueConstExprsKotlin,
+            moduleConsts: _moduleConstExprsKotlin,
+            expr: (e) => emitAtStringPosition(() => emitKotlinExpr(e, at)),
+            stringLiteral: kotlinStr,
+          }),
+        ),
       colorScope: () => _colorScope ?? undefined,
       withColorScope: (el, emit) => {
         const outer = _colorScope

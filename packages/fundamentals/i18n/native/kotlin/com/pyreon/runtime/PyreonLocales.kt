@@ -225,13 +225,4 @@ object PyreonLocales {
         }
         return defaultLocale
     }
-
-    /**
-     * `matchLocale` over a string union, which PMTC emits as an enum class whose entry names are the union's strings:
-     * matched by [raw] (the entry name by default), the result mapped back to its entry.
-     */
-    fun <T : Enum<T>> match(requested: List<String>, supported: List<T>, defaultLocale: T, raw: (T) -> String = { it.name }): T {
-        val picked = match(requested, supported.map(raw), raw(defaultLocale))
-        return supported.firstOrNull { raw(it) == picked } ?: defaultLocale
-    }
 }

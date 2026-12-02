@@ -198,46 +198,51 @@ export function App(${params}) {
   )
 })
 
-// `matchLocale<T extends string>` returns the union its `supported` list is typed as. A string union is an enum
-// natively (Swift `enum Lang: String`, Kotlin `enum class Lang`), so the typed use the API advertises,
-// `lang.set(matchLocale(preferredLocales(), LANGS, 'en'))` with `LANGS: Lang[]`, passed a `[Lang]` / `List<Lang>`
-// to a `[String]` / `List<String>` parameter and assigned a String to a `Lang`: neither target built, and no warning
-// said so. The runtimes have an enum overload (matched by raw value, mapped back to the case).
-describe('matchLocale over a string-union (enum) list', () => {
-  const unionApp = (union: string, list: string, body: string, jsx: string): string => `
+// `matchLocale` returns a String on every target, as on the web, whatever its arguments are typed as. A string union
+// is an enum natively (Swift `enum Lang: String`, Kotlin `enum class Lang`), so a union-typed `supported` list or
+// default is read as its member strings (`EmitContext.asString`; executed against the real runtimes in
+// `native-i18n-match-union-executes.test.ts`). The result is never retyped as the union: retyped, iOS rendered the
+// Swift CASE NAME (`ptBR`) for `<Text>{picked}</Text>` where the web prints `pt-BR`, and `'lang: ' + matchLocale(…)`
+// did not compile.
+describe('matchLocale over a string-union (enum) list returns a String', () => {
+  const unionApp = (pre: string, body: string, jsx: string): string => `
 import { signal } from '@pyreon/reactivity'
 import { matchLocale, preferredLocales } from '@pyreon/i18n'
 import { Button, Stack, Text } from '@pyreon/primitives'
 
-type Lang = ${union}
-const LANGS: Lang[] = [${list}]
+type Lang = 'en' | 'pt-BR' | 'zh-Hant' | 'pt-br.v2'
+const LANGS: Lang[] = ['en', 'pt-BR', 'zh-Hant', 'pt-br.v2']
+${pre}
 
 export function App() {
 ${body}
   return <Stack>${jsx}</Stack>
 }
 `
-  const EN_CS = ["'en' | 'cs'", "'en', 'cs'"] as const
   const shapes: Array<[string, string]> = [
     [
-      'set from a handler (the advertised typed use)',
-      unionApp(...EN_CS, "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), LANGS, 'en'))}>auto</Button>"),
+      'set into a string signal',
+      unionApp('', "  const lang = signal<string>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), LANGS, 'pt-BR'))}>auto</Button>"),
     ],
     [
-      'a component const, then read and set',
-      unionApp(...EN_CS, "  const lang = signal<Lang>('en')\n  const picked = matchLocale(preferredLocales(), LANGS, 'cs')", '<Text>{picked}</Text><Button onPress={() => lang.set(picked)}>auto</Button>'),
+      'a component const rendered as a text child and in a template',
+      unionApp("const DEF: Lang = 'zh-Hant'", '  const picked = matchLocale(preferredLocales(), LANGS, DEF)', '<Text>{picked}</Text><Text>{`now ${picked}`}</Text>'),
     ],
     [
-      'a signal seed',
-      unionApp(...EN_CS, "  const lang = signal<Lang>(matchLocale(preferredLocales(), LANGS, 'en'))", '<Text>{lang()}</Text>'),
+      'concatenated with a string',
+      unionApp('', "  const label = signal('')", "<Text>{label()}</Text><Button onPress={() => label.set('lang: ' + matchLocale(preferredLocales(), LANGS, 'en'))}>auto</Button>"),
     ],
     [
-      'members that are no identifier (pt-BR, zh-Hant)',
-      unionApp("'en' | 'pt-BR' | 'zh-Hant'", "'en', 'pt-BR', 'zh-Hant'", "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), LANGS, 'pt-BR'))}>auto</Button>"),
+      'an as-const list',
+      unionApp("const CONST_LANGS = ['en', 'pt-BR', 'zh-Hant'] as const", "  const lang = signal('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), CONST_LANGS, 'en'))}>auto</Button>"),
     ],
     [
-      'an inline literal list set into a union signal',
-      unionApp(...EN_CS, "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), ['en', 'cs'], 'en'))}>auto</Button>"),
+      'an inline literal list',
+      unionApp('', "  const lang = signal('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), ['en', 'pt-BR'], 'en'))}>auto</Button>"),
+    ],
+    [
+      'a union list and default read at run time (a signal)',
+      unionApp('', "  const langs = signal<Lang[]>(['en', 'pt-br.v2'])\n  const fallback = signal<Lang>('en')", '<Text>{matchLocale(preferredLocales(), langs(), fallback())}</Text>'),
     ],
   ]
 
@@ -249,10 +254,20 @@ ${body}
     }
   })
 
-  it('a const over the union is the union (its default emitted as the case), on both targets', () => {
+  it('the result is the String the web renders: text child and template read the String, never an enum case', () => {
     const source = shapes[1]![1]
-    expect(transform(source, { target: 'swift' }).code).toContain('let picked = PyreonLocales.match(PyreonLocales.preferred(), LANGS, .cs)')
-    expect(transform(source, { target: 'kotlin' }).code).toContain('val picked = PyreonLocales.match(PyreonLocales.preferred(), LANGS, Lang.cs)')
+    const swift = transform(source, { target: 'swift' }).code
+    expect(swift).toContain('let picked = PyreonLocales.match(PyreonLocales.preferred(), ["en", "pt-BR", "zh-Hant", "pt-br.v2"], "zh-Hant")')
+    expect(swift).toContain('Text(verbatim: "\\(picked)")')
+    expect(swift).toContain('Text(verbatim: "now \\(picked)")')
+    const kotlin = transform(source, { target: 'kotlin' }).code
+    expect(kotlin).toContain('val picked = PyreonLocales.match(PyreonLocales.preferred(), listOf("en", "pt-BR", "zh-Hant", "pt-br.v2"), "zh-Hant")')
+  })
+
+  it('a literal default inside a union signal .set is a string, not the case the signal context would make it', () => {
+    const source = unionApp('', "  const lang = signal<Lang>('en')", "<Button onPress={() => lang.set(matchLocale(preferredLocales(), ['en'], 'pt-BR'))}>auto</Button>")
+    expect(transform(source, { target: 'swift' }).code).toContain('PyreonLocales.match(PyreonLocales.preferred(), ["en"], "pt-BR")')
+    expect(transform(source, { target: 'kotlin' }).code).toContain('PyreonLocales.match(PyreonLocales.preferred(), listOf("en"), "pt-BR")')
   })
 
   it.runIf(isSwiftcAvailable()).each(shapes)('%s: Swift emit typechecks against the stubs', (_name, source) => {
@@ -268,14 +283,41 @@ ${body}
   it.runIf(isSwiftUIAvailable())(
     'Swift emit typechecks against the REAL runtime sources and the iOS SDK',
     () => {
-      // One module: each file's own names (`Lang`, `LANGS`, `App`) are made distinct.
+      // One module: each file's own names (`Lang`, `LANGS`, `DEF`, `CONST_LANGS`, `App`) are made distinct.
       const files = shapes.map(([, source], i) => ({
         name: `UnionLocaleApp${i}.swift`,
-        code: transform(source.replace(/\b(Lang|LANGS|App)\b/g, `$1${i}`), { target: 'swift' }).code,
+        code: transform(source.replace(/\b(Lang|LANGS|DEF|CONST_LANGS|App)\b/g, `$1${i}`), { target: 'swift' }).code,
       }))
       const diagnostics = typecheckAgainstRealRuntime(files)
       if (diagnostics !== null) expect.fail(`swiftc -typecheck failed against the real runtime:\n${swiftErrorLines(diagnostics)}`)
     },
     180_000,
   )
+
+  // The String result written INTO a union-typed signal. On the web the string is a `Lang`; natively `Lang` is an enum
+  // and nothing converts a String into it yet, so the line fails swiftc (and kotlinc). The build names the site and
+  // says what compiles today (a `string` signal). PR #4989 adds that conversion (a raw-value lookup at every
+  // union-typed position): once it is on main, `lang.set(matchLocale(…))` compiles, the `it.fails` below starts
+  // passing and so fails, and both it and the warning go (`stringCallIntoEnumWarning` in `enum-raw-string.ts`).
+  describe('written into a signal typed as the union (needs #4989)', () => {
+    const intoUnion: Array<[string, string]> = [
+      ['.set', unionApp('', "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), LANGS, 'en'))}>auto</Button>")],
+      ['the seed', unionApp('', "  const lang = signal<Lang>(matchLocale(preferredLocales(), LANGS, 'en'))", '<Text>{lang()}</Text>')],
+    ]
+
+    it.each(intoUnion)('%s: a named warning on both targets, with what works today', (_name, source) => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const r = transform(source, { target })
+        const warning = r.warnings.find((w) => w.startsWith('`matchLocale(…)` returns a string'))
+        expect(warning, `${target}: ${r.warnings.join('\n')}`).toBeDefined()
+        expect(warning).toContain('signal typed as the union Lang')
+        expect(warning).toContain('`signal<string>(…)`')
+      }
+    })
+
+    it.runIf(isSwiftcAvailable()).fails('.set: Swift does not compile it until #4989 converts the String', () => {
+      const v = validateSwiftWithStubs(transform(intoUnion[0]![1], { target: 'swift' }).code)
+      expect(v.ok, v.error).toBe(true)
+    })
+  })
 })

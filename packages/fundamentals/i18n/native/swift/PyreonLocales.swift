@@ -244,11 +244,4 @@ public enum PyreonLocales {
         }
         return defaultLocale
     }
-
-    /// `matchLocale` over a string union, which PMTC emits as a `String`-backed enum: matched by raw value, the
-    /// result mapped back to its case.
-    public static func match<T: RawRepresentable>(_ requested: [String], _ supported: [T], _ defaultLocale: T) -> T where T.RawValue == String {
-        let picked = match(requested, supported.map { $0.rawValue }, defaultLocale.rawValue)
-        return supported.first { $0.rawValue == picked } ?? defaultLocale
-    }
 }

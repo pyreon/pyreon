@@ -64,7 +64,6 @@ class PyreonI18n(
 export const LOCALES_SWIFT_STUBS = `public enum PyreonLocales {
   public static func preferred() -> [String] { [] }
   public static func match(_ requested: [String], _ supported: [String], _ defaultLocale: String) -> String { defaultLocale }
-  public static func match<T: RawRepresentable>(_ requested: [String], _ supported: [T], _ defaultLocale: T) -> T where T.RawValue == String { defaultLocale }
 }
 `
 
@@ -72,7 +71,6 @@ export const LOCALES_KOTLIN_STUBS = `// PyreonLocales — real impl in @pyreon/i
 object PyreonLocales {
   fun preferred(): List<String> = emptyList()
   fun match(requested: List<String>, supported: List<String>, defaultLocale: String): String = defaultLocale
-  fun <T : Enum<T>> match(requested: List<String>, supported: List<T>, defaultLocale: T, raw: (T) -> String = { it.name }): T = defaultLocale
 }
 `
 
