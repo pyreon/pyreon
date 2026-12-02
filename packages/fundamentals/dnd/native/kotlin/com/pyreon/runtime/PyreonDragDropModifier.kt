@@ -25,10 +25,14 @@ import kotlinx.serialization.json.Json
 // (`dragAndDropSource` + `startTransfer`) and the target is a platform `DragAndDropTarget`, which also receives drags
 // from OTHER apps in multi-window. The payload crosses as plain text, so a target never needs the source's type.
 
+/** The one JSON format drag payloads are decoded with (a format is built once, not per drop). */
+@PublishedApi
+internal val pyreonDragJson: Json = Json { ignoreUnknownKeys = true }
+
 /** Decode a drag payload into the type a droppable's `onDrop` names; `null` for the wrong shape (the drop is refused). */
 inline fun <reified S> pyreonDecodeDrag(text: String): S? =
     try {
-        Json { ignoreUnknownKeys = true }.decodeFromString<S>(text)
+        pyreonDragJson.decodeFromString<S>(text)
     } catch (_: Exception) {
         null
     }

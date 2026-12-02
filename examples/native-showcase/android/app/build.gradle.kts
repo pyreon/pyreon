@@ -68,8 +68,8 @@ android {
         getByName("main") {
             kotlin {
                 // The base runtime + router the generated Kotlin imports.
-                srcDir("../../../../packages/native/runtime-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/native/router-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/native/runtime-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/native/router-kotlin/src/main/kotlin")
             }
         }
     }
