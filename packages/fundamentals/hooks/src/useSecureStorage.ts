@@ -30,6 +30,16 @@
  * semantics — two components calling `useSecureStorage()` see the same
  * secrets.
  *
+ * **Secrets stay on the device.** On iOS every item is stored with
+ * `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` by default: readable
+ * from the first unlock after a boot (so background refresh and push
+ * handlers can read a token while the screen is locked), never restored
+ * onto another device from a backup or a device-to-device transfer, never
+ * synced to iCloud Keychain. Items an earlier version stored as
+ * `AfterFirstUnlock` are re-protected in place the next time they are read
+ * or written. Pass `{ accessibility }` to choose another class (see
+ * {@link SecureStorageAccessibility}).
+ *
  * @example
  * ```tsx
  * function AuthGate() {
@@ -48,10 +58,60 @@
  * ```
  */
 
+import { isServer } from '@pyreon/reactivity'
+
+/**
+ * When a secret can be read and whether it may leave the device — the iOS
+ * Keychain accessibility class it is stored with.
+ *
+ * | Value | iOS | Android | Web / server |
+ * | --- | --- | --- | --- |
+ * | `'afterFirstUnlockThisDeviceOnly'` (default) | readable after the first unlock; never leaves the device | same (what Android always does) | ignored |
+ * | `'afterFirstUnlock'` | readable after the first unlock; MOVES to a new device with an encrypted backup (the pre-0.56 default) | stays on the device: the Keystore key is never backed up | ignored |
+ * | `'whenUnlocked'` | readable only while unlocked; moves with an encrypted backup | as the default (the unlock lock is not enforced) | ignored |
+ * | `'whenUnlockedThisDeviceOnly'` | readable only while unlocked; never leaves the device | as the default (the unlock lock is not enforced) | ignored |
+ * | `'whenPasscodeSetThisDeviceOnly'` | readable only while unlocked on a device with a passcode; deleted when the passcode is removed | as the default | ignored |
+ *
+ * A `whenUnlocked…` class makes the secret unreadable to background work
+ * that runs while the device is locked (background refresh, a push
+ * handler, a background task): `read` returns `null` there.
+ *
+ * Use one class per key: a store with another class re-protects the item
+ * the next time it reads it.
+ *
+ * When the Keychain refuses to apply the class to an existing item, `read`
+ * still returns the value and `write` returns `false` if the requested class
+ * is stricter than the one the item keeps (nothing is written; the previous
+ * value stays readable); one `[Pyreon]` warning per key names both classes.
+ * `'whenPasscodeSetThisDeviceOnly'` writes fail on a device without a
+ * passcode, which includes most simulators.
+ *
+ * An app that keeps an ENCRYPTION KEY for backed-up data (an encrypted
+ * database, end-to-end keys) here gets that data back after a restore or a
+ * device transfer WITHOUT the key, and the data is permanently unreadable.
+ * Choose deliberately: `'afterFirstUnlock'` so the key travels with the
+ * backup, or exclude the encrypted data from backup too.
+ */
+export type SecureStorageAccessibility =
+  | 'afterFirstUnlock'
+  | 'afterFirstUnlockThisDeviceOnly'
+  | 'whenUnlocked'
+  | 'whenUnlockedThisDeviceOnly'
+  | 'whenPasscodeSetThisDeviceOnly'
+
+export interface SecureStorageOptions {
+  /**
+   * The accessibility class secrets are stored with on iOS. Default
+   * `'afterFirstUnlockThisDeviceOnly'`. Must be a string literal for the
+   * native compiler to read it. See {@link SecureStorageAccessibility} for
+   * each value on each platform.
+   */
+  accessibility?: SecureStorageAccessibility | undefined
+}
+
 /** The imperative secret-store surface — identical on web, iOS (Keychain)
  * and Android (Keystore). All methods are synchronous (secrets are small
  * strings). */
-import { isServer } from '@pyreon/reactivity'
 
 export interface SecureStorage {
   /** Persist `value` at `key` (KEY FIRST — overwrites). Returns true on
@@ -114,6 +174,8 @@ const serverSecureStorage: SecureStorage = {
   contains: () => false,
 }
 
-export function useSecureStorage(): SecureStorage {
+// `options` only matters natively (the compiler reads `accessibility` from the
+// literal): the web store is process memory, which no backup or transfer copies.
+export function useSecureStorage(_options?: SecureStorageOptions): SecureStorage {
   return isServer ? serverSecureStorage : webSecureStorage
 }
