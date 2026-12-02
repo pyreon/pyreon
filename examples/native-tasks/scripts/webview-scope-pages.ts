@@ -15,6 +15,7 @@
 //   GET  /webview/frame                      the cross-origin iframe
 //   ANY  /webview/offorigin?run=…            an off-origin page; counts the hit
 //   GET  /webview/hits?run=…                 how many times /offorigin was reached
+//   GET  /webview/startup                    a page whose FIRST script checks the bridge (#4958)
 //
 // Every outcome goes back over the reverse bridge as one short string, which
 // the device test reads in a NATIVE label: asserting inside a WKWebView or an
@@ -121,8 +122,8 @@ window.addEventListener('message', function (e) {
   var parentShim
   try { parentShim = typeof parent.pyreonPostMessage } catch (_) { parentShim = 'blocked' }
   try { if (w) w.postMessage('leak:frame-webkit') } catch (_) {}
-  try { if (a) a.postMessage('', 'leak:frame-empty-token') } catch (_) {}
-  try { if (a) a.postMessage(null, 'leak:frame-null-token') } catch (_) {}
+  try { if (a) a.postMessage('', '1', 'leak:frame-empty-token') } catch (_) {}
+  try { if (a) a.postMessage(null, '1', 'leak:frame-null-token') } catch (_) {}
   try { if (typeof window.pyreonPostMessage === 'function') window.pyreonPostMessage('leak:frame-shim') } catch (_) {}
   try { parent.pyreonPostMessage('leak:frame-parent-shim') } catch (_) {}
   parent.postMessage('frame:native=' + (w ? 'webkit' : a ? 'android' : 'none') +
@@ -139,12 +140,23 @@ const OFFORIGIN_HTML = `<!doctype html><html><body>off-origin<script>
 function leak(m) {
   try { if (typeof window.pyreonPostMessage === 'function') window.pyreonPostMessage(m) } catch (_) {}
   try { window.webkit.messageHandlers.pyreonNative.postMessage(m) } catch (_) {}
-  try { window.__pyreonNative.postMessage('', m) } catch (_) {}
+  try { window.__pyreonNative.postMessage('', '1', m) } catch (_) {}
 }
 leak('leak:offorigin')
 window.addEventListener('pyreondata', function () { leak('leak:offorigin-data') })
 setTimeout(function () { if (window.__pyreonData !== undefined) leak('leak:offorigin-has-data') }, 1500)
 </script></body></html>`
+
+/**
+ * The #4958 page: its first inline script looks for the bridge ONCE, while the
+ * page starts, the way an app's page decides whether it runs in a host. The
+ * Android device test (PyreonWebViewDocumentStartTest) and the inline-html
+ * variant there share this exact script.
+ */
+export const STARTUP_SCRIPT =
+  "var t=typeof window.pyreonPostMessage;" +
+  "if(t==='function')window.pyreonPostMessage('startup:function');" +
+  "else window.addEventListener('pyreonready',function(){window.pyreonPostMessage('startup:'+t+':then-ready')});"
 
 function mainHtml(query: string): string {
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;font:16px sans-serif">main<script src="${SAME_ORIGIN}/webview/scope.js?${query}"></script></body></html>`
@@ -192,6 +204,9 @@ export function handleWebViewScope(req: IncomingMessage, res: ServerResponse, pa
       // Drain a POST body before answering.
       req.resume()
       html(OFFORIGIN_HTML)
+      return true
+    case '/webview/startup':
+      html(`<!doctype html><html><head><script>${STARTUP_SCRIPT}</script></head><body>startup</body></html>`)
       return true
     case '/webview/hits':
       res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' })

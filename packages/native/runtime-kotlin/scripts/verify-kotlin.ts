@@ -1027,6 +1027,44 @@ public class Handler(looper: Looper) {
 }
 `
 
+// android.webkit for the <WebView> document-start SEAM (@pyreon/hooks
+// PyreonWebViewDocumentStart.kt): the WebView type only. Deliberately NO
+// androidx.webkit beside it for the PyreonWebViewDocumentStart service: that
+// file is compiled into every app depending on @pyreon/hooks, so it must
+// compile without the artifact (#4958) — this compile is the proof.
+const ANDROID_WEBKIT_WEBVIEW_STUBS = `package android.webkit
+
+public open class WebView
+`
+
+// androidx.webkit for the use-gated PyreonWebViewDocumentStartWebkit service
+// (hooks native/kotlin-webview) — EXACTLY the three members it calls, with the
+// real signatures (webkit 1.18.0: static Java methods, hence @JvmStatic objects).
+const ANDROIDX_WEBKIT_STUBS = `package androidx.webkit
+
+import android.webkit.WebView
+
+public interface ScriptHandler {
+  public fun remove()
+}
+
+public object WebViewFeature {
+  public const val DOCUMENT_START_SCRIPT: String = "DOCUMENT_START_SCRIPT"
+
+  @JvmStatic
+  public fun isFeatureSupported(feature: String): Boolean = false
+}
+
+public object WebViewCompat {
+  @JvmStatic
+  @Suppress("UNUSED_PARAMETER")
+  public fun addDocumentStartJavaScript(webview: WebView, script: String, allowedOriginRules: Set<String>): ScriptHandler =
+    object : ScriptHandler {
+      override fun remove() {}
+    }
+}
+`
+
 // android.os for the STREAM service — EXACTLY what PyreonStreamAndroid.kt
 // touches: a main-looper Handler whose `post` carries every observable write
 // of the stream loop off the reader thread. Its own mirror, per the rule above.
@@ -1929,6 +1967,17 @@ try {
     // The scheduler hops the user's body to the main looper before running it.
     writeFileSync(join(tempDir, 'AndroidOsHandler.kt'), ANDROID_OS_RATELIMIT_HANDLER_STUBS, 'utf8')
   }
+  // <WebView> document start: the seam compiles against android.webkit ALONE;
+  // the use-gated implementation adds the androidx.webkit mirror.
+  const webViewDocStartStubs: string[] = []
+  if (SERVICE === 'PyreonWebViewDocumentStart' || SERVICE === 'PyreonWebViewDocumentStartWebkit') {
+    writeFileSync(join(tempDir, 'AndroidWebkitWebView.kt'), ANDROID_WEBKIT_WEBVIEW_STUBS, 'utf8')
+    webViewDocStartStubs.push(join(tempDir, 'AndroidWebkitWebView.kt'))
+  }
+  if (SERVICE === 'PyreonWebViewDocumentStartWebkit') {
+    writeFileSync(join(tempDir, 'AndroidxWebkit.kt'), ANDROIDX_WEBKIT_STUBS, 'utf8')
+    webViewDocStartStubs.push(join(tempDir, 'AndroidxWebkit.kt'))
+  }
   // PyreonDateField compiles beside the pure value module it is built on.
   const dateFieldStubs =
     SERVICE === 'PyreonDateField'
@@ -2315,6 +2364,7 @@ try {
         ...secureAndroidExtras,
         ...linkingStubs,
         ...rateLimitStubs,
+        ...webViewDocStartStubs,
         ...notifStubs,
         ...okhttpExtras,
         ...okhttpHttpExtras,
@@ -2352,6 +2402,7 @@ try {
         ...secureAndroidExtras,
         ...linkingStubs,
         ...rateLimitStubs,
+        ...webViewDocStartStubs,
         ...notifStubs,
         ...okhttpExtras,
         ...okhttpHttpExtras,

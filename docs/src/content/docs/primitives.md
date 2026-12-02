@@ -1394,6 +1394,12 @@ export function ChartHost() {
 - Inside the page, `connectWebHost()` from this package reads the data
   (`window.__pyreonData`, updated on each `pyreondata` event) and sends messages
   back. See the [multiplatform guide](/docs/multiplatform) for the full pattern.
+- **When the bridge exists**: before the page's first script on iOS, on Android
+  when the system WebView supports androidx.webkit's document-start scripts, and
+  on the web for `html`. Elsewhere it appears after the page started and the
+  host dispatches a `pyreonready` window event. A page posting at startup uses
+  `window.pyreonPostMessage` if it is a function and otherwise waits for that
+  event; `connectWebHost().emit` queues until then.
 
 ## Escape hatches
 
