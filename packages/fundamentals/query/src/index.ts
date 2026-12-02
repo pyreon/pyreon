@@ -36,7 +36,6 @@ export {
   // Cache-key / structural-sharing utilities used across the TanStack ecosystem.
   matchMutation,
   matchQuery,
-  MutationCache,
   // Re-exported query-core class; the name collides with the DOM `MutationObserver`
   // global, which `no-window-in-ssr` flags — this is a re-export binding, not a global use.
   // pyreon-lint-disable-next-line pyreon/no-window-in-ssr
@@ -44,7 +43,6 @@ export {
   notifyManager,
   onlineManager,
   QueriesObserver,
-  QueryCache,
   QueryObserver,
   replaceEqualDeep,
   // v5 sentinel: type-safe way to disable a query (`queryFn: skipToken`).
@@ -56,7 +54,7 @@ export {
 export type { QueryClientProviderProps } from './query-client'
 export { QueryClientContext, QueryClientProvider, useQueryClient } from './query-client'
 export type { QueryClientConfig } from './request-client'
-export { defineQueryClient, QueryClient } from './request-client'
+export { defineQueryClient, MutationCache, QueryCache, QueryClient } from './request-client'
 export type { HydrationBoundaryProps } from './hydration-boundary'
 export { HydrationBoundary } from './hydration-boundary'
 export type { IsRestoringProviderProps } from './is-restoring'

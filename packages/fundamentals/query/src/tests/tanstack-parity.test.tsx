@@ -65,8 +65,6 @@ describe('query-core re-export parity', () => {
     'hydrate',
     'isCancelledError',
     'keepPreviousData',
-    'MutationCache',
-    'QueryCache',
   ] as const
 
   const pyreon = PyreonQuery as unknown as Record<string, unknown>
@@ -87,6 +85,15 @@ describe('query-core re-export parity', () => {
     expect(new PyreonQuery.QueryClient()).toBeInstanceOf(QueryCore.QueryClient)
     expect(Object.getPrototypeOf(PyreonQuery.QueryClient)).toBe(QueryCore.QueryClient)
   })
+
+  // Same for the caches, so a cache subclass's overrides run per server request.
+  for (const name of ['QueryCache', 'MutationCache'] as const) {
+    it(`${name} is a subclass of query-core's ${name}`, () => {
+      expect(PyreonQuery[name]).not.toBe(QueryCore[name])
+      expect(new PyreonQuery[name]()).toBeInstanceOf(QueryCore[name])
+      expect(Object.getPrototypeOf(PyreonQuery[name])).toBe(QueryCore[name])
+    })
+  }
 
   it('observer classes are constructable', () => {
     const client = makeClient()

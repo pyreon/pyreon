@@ -1,8 +1,9 @@
 // @vitest-environment node
 //
 // A request's client forwards its cache events to the listeners subscribed on
-// the module client's caches, and reads through to data the module client
-// holds. Both edges point FROM the request TO the module client, so nothing the
+// the module client's caches, and copies data seeded with
+// `prefetchForEveryRequest`. Both edges point FROM the request TO the module
+// client (and its seed), so nothing the
 // module client owns may keep a request's client, cache or queries alive after
 // the request ends. Needs real GC: the package's vitest config passes
 // `--expose-gc`, and the test fails (not skips) without it.
@@ -21,12 +22,12 @@ async function collectGarbage(): Promise<void> {
   gc!()
 }
 
-it('no request client, cache or query outlives its request (subscribers and read-through in place)', async () => {
+it('no request client, cache or query outlives its request (subscribers and a seed in place)', async () => {
   expect(gc, 'run with --expose-gc (packages/fundamentals/query/vitest.config.ts)').toBeTypeOf('function')
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   try {
     const shared = new QueryClient({ defaultOptions: { queries: { gcTime: 5 * 60_000 } } })
-    await shared.prefetchQuery({ queryKey: ['public'], queryFn: async () => 'public-data', staleTime: 60_000 })
+    await shared.prefetchForEveryRequest({ queryKey: ['public'], queryFn: async () => 'public-data', staleTime: 60_000 })
     let events = 0
     shared.getQueryCache().subscribe(() => events++)
     shared.getMutationCache().subscribe(() => events++)

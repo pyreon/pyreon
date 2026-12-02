@@ -111,3 +111,10 @@ it('(8) hydration round trip in the browser: dehydrated state renders without a 
   unmount()
   el.remove()
 })
+
+it('in the browser prefetchForEveryRequest is an ordinary prefetch into the client, with no warning', async () => {
+  const client = new QueryClient()
+  await client.prefetchForEveryRequest({ queryKey: ['public'], queryFn: async () => ({ title: 'public' }) })
+  expect(client.getQueryData(['public'])).toEqual({ title: 'public' })
+  expect(warn.mock.calls.filter((c) => String(c[0]).includes('QueryClient'))).toEqual([])
+})
