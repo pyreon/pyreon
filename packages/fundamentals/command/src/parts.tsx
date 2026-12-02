@@ -85,11 +85,12 @@ export interface CommandErrorProps {
  */
 export function CommandError(props: CommandErrorProps): VNodeChild {
   const palette = usePalette()
-  const message = (): VNodeChild => props.children ?? (() => palette.messages.failed(palette.error()))
+  const message: VNodeChild = props.children ?? (() => palette.messages.failed(palette.error()))
 
   // The button is about to leave (the error clears as the retry starts): focus goes back to the input, which owns the keyboard.
-  const retry = (): void => {
-    document.getElementById(palette.ids.input)?.focus({ preventScroll: true })
+  const retry = (event: MouseEvent): void => {
+    const button = event.currentTarget as HTMLElement
+    button.ownerDocument.getElementById(palette.ids.input)?.focus({ preventScroll: true })
     palette.retry()
   }
 
@@ -98,7 +99,7 @@ export function CommandError(props: CommandErrorProps): VNodeChild {
       {props.retry === true ? (
         // Not aria-hidden as a whole: a focusable button must not sit inside a hidden subtree.
         <div class={props.class ?? 'pcmd-error'}>
-          <span aria-hidden="true">{message()}</span>
+          <span aria-hidden="true">{message}</span>
           <Show when={() => palette.canRetry()}>
             <button type="button" class={props.retryClass ?? 'pcmd-retry'} onClick={retry}>
               {() => palette.messages.retry}
@@ -107,7 +108,7 @@ export function CommandError(props: CommandErrorProps): VNodeChild {
         </div>
       ) : (
         <div class={props.class ?? 'pcmd-error'} aria-hidden="true">
-          {message()}
+          {message}
         </div>
       )}
     </Show>

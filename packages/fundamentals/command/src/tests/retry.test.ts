@@ -10,6 +10,7 @@ import type { Command, Commands } from '../types'
 
 const cmd = (id: string, extra?: Partial<Command>): Command => ({ id, title: id, ...extra })
 const ids = (p: Palette): string[] => p.results().map((r) => r.id)
+
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 4; i++) await Promise.resolve()
 }
