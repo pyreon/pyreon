@@ -53,6 +53,7 @@ const FUNCTIONS: Array<[string, (tags: string[]) => string]> = [
   ['label', (tags) => `lang: ${matchLocale(tags, LANGS, 'en')}`],
   ['sentence', (tags) => `now ${matchLocale(tags, LANGS, 'en')}`],
 ]
+
 const INPUTS = ['pt-BR', 'pt-PT', 'zh-TW', 'pt-br.v2', 'PT-BR.V2', 'de']
 
 /** One line per (function, input): `name input -> result`, the web's side. */

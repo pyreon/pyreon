@@ -421,6 +421,30 @@ function emitAtStringPosition(emit: () => string): string {
   }
 }
 
+/** `EmitContext.asString`: `value` for a native String / [String] parameter (`enum-raw-string.ts`). */
+function emitAsStringParameter(value: ExprIR, at: number): string {
+  return emitEnumAsString(
+    value,
+    enumRawStringEnv({
+      target: 'kotlin',
+      enums: _enumCases,
+      infer: _kotlinExprInferCtx,
+      componentConsts: _componentValueConstExprsKotlin,
+      moduleConsts: _moduleConstExprsKotlin,
+      expr: (e) => emitAtStringPosition(() => emitKotlinExpr(e, at)),
+      stringLiteral: kotlinStr,
+    }),
+  )
+}
+
+/** A signal seeded under the union `enumName`: warn when a String-returning library call seeds it (`stringCallIntoEnumWarning`). */
+function enumSeedType(name: string, enumName: string, initial: ExprIR): string {
+  const w = stringCallIntoEnumWarning(initial, enumName, `\`${name}\`'s initial value`, () => false)
+  if (w && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+
+  return enumName
+}
+
 /**
  * A struct field whose NATIVE type is a float — `Double` / `Float`, a float
  * `number`, or an OPTIONAL of one (`value?: Double` is `Double?` natively) — so
@@ -1897,11 +1921,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     // enum context so the initial-value emit rewrites a string literal
     // (`"all"`) as an enum case (`Filter.all`).
     const isEnumTyped = d.type.kind === 'typeRef' && _enumNames.has(d.type.name)
-    if (isEnumTyped) {
-      _activeEnumType = (d.type as { name: string }).name
-      const w = stringCallIntoEnumWarning(d.initial, _activeEnumType, `\`${d.name}\`'s initial value`, () => false)
-      if (w && !_emitWarnings.includes(w)) _emitWarnings.push(w)
-    }
+    if (isEnumTyped) _activeEnumType = enumSeedType(d.name, (d.type as { name: string }).name, d.initial)
     // Type FIRST: rendering it synthesises (and indexes) the data class an inline object type becomes, which the
     // initial value's object literals must then resolve to. Emitting the value first left every literal to
     // synthesise its own `__ObjN` — see `registerKotlinSynthClass`. Swift already collects its structs up front.
@@ -6007,19 +6027,7 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       action: emitKotlinAction,
       constExpr: (name) => _moduleConstExprsKotlin.get(name),
       argument: (value, type, at) => kotlinTypedArgument(value, type, at),
-      asString: (value, at) =>
-        emitEnumAsString(
-          value,
-          enumRawStringEnv({
-            target: 'kotlin',
-            enums: _enumCases,
-            infer: _kotlinExprInferCtx,
-            componentConsts: _componentValueConstExprsKotlin,
-            moduleConsts: _moduleConstExprsKotlin,
-            expr: (e) => emitAtStringPosition(() => emitKotlinExpr(e, at)),
-            stringLiteral: kotlinStr,
-          }),
-        ),
+      asString: emitAsStringParameter,
       colorScope: () => _colorScope ?? undefined,
       withColorScope: (el, emit) => {
         const outer = _colorScope

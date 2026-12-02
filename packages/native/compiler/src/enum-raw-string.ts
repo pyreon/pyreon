@@ -55,8 +55,10 @@ function compileTimeStrings(e: ExprIR, env: EnumRawStringEnv, seen: ReadonlySet<
       if (typeof value !== 'string') return undefined
       out.push(value)
     }
+
     return out
   }
+
   return undefined
 }
 
@@ -118,6 +120,7 @@ export function enumRawStringEnv(input: {
       if (infer.locals.has(name) || infer.signals.has(name) || infer.computeds.has(name) || infer.props?.has(name)) return undefined
       const own = input.componentConsts.get(name)
       if (own !== undefined) return own
+
       return infer.valueConsts.has(name) ? undefined : input.moduleConsts.get(name)
     },
     expr: input.expr,

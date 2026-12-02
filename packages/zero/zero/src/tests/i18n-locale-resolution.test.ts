@@ -16,6 +16,7 @@ import {
 } from '../i18n-routing'
 
 const Page = () => h('div', null, 'page')
+
 const routes = [
   { path: '/', component: Page },
   { path: '/about', component: Page },
@@ -113,6 +114,7 @@ describe('the SSR recipe: a root layout that stays mounted follows a locale navi
       const instance = createI18n({ locale: useLocale(), messages: { en: { hi: 'Hi' }, de: { hi: 'Hallo' } } })
       if (follow) effect(() => instance.locale.set(useLocale()))
       i18n = instance
+
       return h('div', null, h(RouterView, {}))
     }
     const Child = () => h('p', null, 'page')
@@ -130,6 +132,7 @@ describe('the SSR recipe: a root layout that stays mounted follows a locale navi
     const result = { mounts, before, after: i18n!.locale(), text: i18n!.t('hi') }
     unmount()
     el.remove()
+
     return result
   }
 

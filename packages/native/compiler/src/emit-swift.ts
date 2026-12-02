@@ -504,6 +504,30 @@ function emitAtStringPosition(emit: () => string): string {
   }
 }
 
+/** `EmitContext.asString`: `value` for a native String / [String] parameter (`enum-raw-string.ts`). */
+function emitAsStringParameter(value: ExprIR, at: number): string {
+  return emitEnumAsString(
+    value,
+    enumRawStringEnv({
+      target: 'swift',
+      enums: _enumCases,
+      infer: _activeInferCtx,
+      componentConsts: _componentValueConstExprs,
+      moduleConsts: _moduleConstExprs,
+      expr: (e) => emitAtStringPosition(() => emitSwiftExpr(e, at)),
+      stringLiteral: swiftStr,
+    }),
+  )
+}
+
+/** A signal seeded under the union `enumName`: warn when a String-returning library call seeds it (`stringCallIntoEnumWarning`). */
+function enumSeedType(name: string, enumName: string, initial: ExprIR): string {
+  const w = stringCallIntoEnumWarning(initial, enumName, `\`${name}\`'s initial value`, () => false)
+  if (w) pushEmitWarning(w)
+
+  return enumName
+}
+
 /**
  * A struct field whose NATIVE type is a float — `Double` / `Float`, a float
  * `number`, or an OPTIONAL of one (`value?: Double` is `Double?` natively) — so
@@ -2875,11 +2899,7 @@ function emitSwiftDecl(
     // context so the initial-value emit knows to rewrite a string literal
     // (`"all"`) as an enum case (`.all`).
     const isEnumTyped = d.type.kind === 'typeRef' && _enumNames.has(d.type.name)
-    if (isEnumTyped) {
-      _activeEnumType = (d.type as { name: string }).name
-      const w = stringCallIntoEnumWarning(d.initial, _activeEnumType, `\`${d.name}\`'s initial value`, () => false)
-      if (w) pushEmitWarning(w)
-    }
+    if (isEnumTyped) _activeEnumType = enumSeedType(d.name, (d.type as { name: string }).name, d.initial)
     // A @State initializer is a STORED-PROPERTY initializer: it cannot
     // reference the body-local `let`s that value-consts emit as (`cannot
     // find 'start' in scope` — warning-free, real-SDK-typecheck-only).
@@ -7371,19 +7391,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       handlerName: resolveFunctionHandler,
       constExpr: (name) => _moduleConstExprs.get(name),
       argument: (value, type, at) => swiftTypedArgument(value, type, at),
-      asString: (value, at) =>
-        emitEnumAsString(
-          value,
-          enumRawStringEnv({
-            target: 'swift',
-            enums: _enumCases,
-            infer: _activeInferCtx,
-            componentConsts: _componentValueConstExprs,
-            moduleConsts: _moduleConstExprs,
-            expr: (e) => emitAtStringPosition(() => emitSwiftExpr(e, at)),
-            stringLiteral: swiftStr,
-          }),
-        ),
+      asString: emitAsStringParameter,
       colorScope: () => _colorScope ?? undefined,
       withColorScope: (el, emit) => {
         const outer = _colorScope
