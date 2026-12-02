@@ -168,7 +168,7 @@ android {
                     ?.readLines()
                     ?.filter { it.isNotEmpty() && !it.startsWith("#") }
                     ?: emptyList()
-                resolved.forEach { srcDir(it) }
+                directories.addAll(resolved)
             }
         }
     }
