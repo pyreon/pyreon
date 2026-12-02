@@ -21,14 +21,26 @@ const read = (req: IncomingMessage): Promise<Buffer | null> =>
     })
   })
 
-/** Requests the resumable servers are handling right now (their `/state` reads excluded), so a test can wait for quiet. */
+/**
+ * Requests the resumable servers are handling right now (their `/state` reads excluded), as `METHOD /path`, so a test can wait
+ * for quiet and a leak can be named.
+ */
+const open = new Set<{ what: string }>()
 let inflight = 0
+
+/** What the resumable routes are still handling: read by the drain check of `test-server.ts`. */
+export const resumableOpenRequests = (): string[] => [...open].map((r) => r.what)
 
 function track(req: IncomingMessage, res: ServerResponse): void {
   if ((req.url ?? '').startsWith('/state')) return
-  inflight++
+  // connect's `originalUrl` keeps the mount prefix (`/__u/s3/...`) that `url` has lost.
+  const entry = { what: `${req.method ?? 'GET'} ${(req as IncomingMessage & { originalUrl?: string }).originalUrl ?? req.url ?? ''}` }
+
+  open.add(entry)
+  inflight = open.size
   res.on('close', () => {
-    inflight--
+    open.delete(entry)
+    inflight = open.size
   })
 }
 
