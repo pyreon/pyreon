@@ -294,29 +294,56 @@ ${body}
     180_000,
   )
 
-  // The String result written INTO a union-typed signal. On the web the string is a `Lang`; natively `Lang` is an enum
-  // and nothing converts a String into it yet, so the line fails swiftc (and kotlinc). The build names the site and
-  // says what compiles today (a `string` signal). PR #4989 adds that conversion (a raw-value lookup at every
-  // union-typed position): once it is on main, `lang.set(matchLocale(…))` compiles, the `it.fails` below starts
-  // passing and so fails, and both it and the warning go (`stringCallIntoEnumWarning` in `enum-raw-string.ts`).
-  describe('written into a signal typed as the union (needs #4989)', () => {
+  // The String result written INTO a union-typed signal. On the web the string is a `Lang`; natively `Lang` is an enum,
+  // and the String goes through the compiler's String-to-enum funnel at that enum-typed position (`emitSwiftAgainst` /
+  // `emitKotlinAgainst`): looked up by its raw value, a String that is no member giving the union's FIRST member
+  // (`enum-string.ts`). `matchLocale` returns a member of `supported` or the default, so with a member default the
+  // lookup always hits. The executed check is `native-i18n-match-union-executes.test.ts` (`pickLang`).
+  describe('written into a signal typed as the union', () => {
     const intoUnion: Array<[string, string]> = [
       ['.set', unionApp('', "  const lang = signal<Lang>('en')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), LANGS, 'en'))}>auto</Button>")],
       ['the seed', unionApp('', "  const lang = signal<Lang>(matchLocale(preferredLocales(), LANGS, 'en'))", '<Text>{lang()}</Text>')],
+      // A run-time String that may be no member (`'de'` is not a `Lang`): the same lookup, its miss the first member;
+      // the build names only a non-member known at compile time at the enum position itself, not a call's result.
+      ['a possible non-member', unionApp('', "  const lang = signal<Lang>('zh-Hant')", "<Text>{lang()}</Text><Button onPress={() => lang.set(matchLocale(preferredLocales(), ['de', 'en'], 'de') as Lang)}>auto</Button>")],
     ]
+    const call = {
+      swift: 'PyreonLocales.match(PyreonLocales.preferred(), ["en", "pt-BR", "zh-Hant", "pt-br.v2"], "en")',
+      kotlin: 'PyreonLocales.match(PyreonLocales.preferred(), listOf("en", "pt-BR", "zh-Hant", "pt-br.v2"), "en")',
+    }
 
-    it.each(intoUnion)('%s: a named warning on both targets, with what works today', (_name, source) => {
+    it.each(intoUnion)('%s: the String is looked up by its raw value, with no warning', (_name, source) => {
       for (const target of ['swift', 'kotlin'] as const) {
         const r = transform(source, { target })
-        const warning = r.warnings.find((w) => w.startsWith('`matchLocale(…)` returns a string'))
-        expect(warning, `${target}: ${r.warnings.join('\n')}`).toBeDefined()
-        expect(warning).toContain('signal typed as the union Lang')
-        expect(warning).toContain('`signal<string>(…)`')
+        expect(r.warnings, target).toEqual([])
       }
     })
 
-    it.runIf(isSwiftcAvailable()).fails('.set: Swift does not compile it until #4989 converts the String', () => {
-      const v = validateSwiftWithStubs(transform(intoUnion[0]![1], { target: 'swift' }).code)
+    it('.set and the seed: Swift Lang(rawValue:) ?? first member, Kotlin entries.firstOrNull by rawValue', () => {
+      const swiftLookup = `(Lang(rawValue: ${call.swift}) ?? Lang.en)`
+      const kotlinLookup = `(${call.kotlin}).let { pyreonRaw -> Lang.entries.firstOrNull { it.rawValue == pyreonRaw } ?: Lang.en }`
+      expect(transform(intoUnion[0]![1], { target: 'swift' }).code).toContain(`lang = ${swiftLookup}`)
+      expect(transform(intoUnion[0]![1], { target: 'kotlin' }).code).toContain(`lang = ${kotlinLookup}`)
+      expect(transform(intoUnion[1]![1], { target: 'swift' }).code).toContain(`@State private var lang: Lang = ${swiftLookup}`)
+      expect(transform(intoUnion[1]![1], { target: 'kotlin' }).code).toContain(`mutableStateOf(${kotlinLookup})`)
+    })
+
+    it('a possible non-member: the same lookup, its miss the first member (Lang.en), not the signal seed', () => {
+      expect(transform(intoUnion[2]![1], { target: 'swift' }).code).toContain(
+        'lang = (Lang(rawValue: PyreonLocales.match(PyreonLocales.preferred(), ["de", "en"], "de")) ?? Lang.en)',
+      )
+      expect(transform(intoUnion[2]![1], { target: 'kotlin' }).code).toContain(
+        'Lang.entries.firstOrNull { it.rawValue == pyreonRaw } ?: Lang.en',
+      )
+    })
+
+    it.runIf(isSwiftcAvailable()).each(intoUnion)('%s: Swift emit typechecks against the stubs', (_name, source) => {
+      const v = validateSwiftWithStubs(transform(source, { target: 'swift' }).code)
+      expect(v.ok, v.error).toBe(true)
+    })
+
+    it.runIf(isKotlincAvailable()).each(intoUnion)('%s: Kotlin emit typechecks against the stubs', (_name, source) => {
+      const v = validateKotlin(transform(source, { target: 'kotlin' }).code)
       expect(v.ok, v.error).toBe(true)
     })
   })
