@@ -50,4 +50,33 @@ describe('dev: the config shares the app SSR graph', () => {
     await h.edit('lib/names.ts', "export const name = 'fixed'\n")
     expect(await h.collections()).toContain('"fixed": {')
   }, 60_000)
+
+  it('a linked workspace package under the app root is a dependency, but only an edit to it re-evaluates it', async () => {
+    // `node_modules/wspkg` → `packages/wspkg` (a workspace link resolved to
+    // its real path, under the root). Editing its source SHOULD reload the
+    // config (it is a file the config imports); a reload for any other edit
+    // must not mark it stale.
+    const pkgDir = path.join(appDir(), 'packages', 'wspkg')
+    await fs.mkdir(pkgDir, { recursive: true })
+    await fs.writeFile(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'wspkg', type: 'module', exports: './index.mjs' }))
+    await fs.writeFile(path.join(pkgDir, 'index.mjs'), "globalThis.__zcWsEval = (globalThis.__zcWsEval ?? 0) + 1\nexport const name = 'ws-v1'\n")
+    await fs.mkdir(path.join(appDir(), 'node_modules'), { recursive: true })
+    await fs.symlink(pkgDir, path.join(appDir(), 'node_modules', 'wspkg'), 'dir')
+    const g = globalThis as { __zcWsEval?: number }
+    delete g.__zcWsEval
+    const source = (suffix: string) =>
+      `import { name } from 'wspkg'\nexport default { collections: { [name + '${suffix}']: { type: 'pages', schema: {} } } }\n`
+    try {
+      const h = await boot(source('-a'), false)
+      expect(await h.collections()).toContain('"ws-v1-a": {')
+      const evaluations = g.__zcWsEval
+      await h.edit('content.config.ts', source('-b'))
+      expect(await h.collections()).toContain('"ws-v1-b": {')
+      expect(g.__zcWsEval, 'a config edit must not re-evaluate the package').toBe(evaluations)
+      await h.edit('packages/wspkg/index.mjs', "globalThis.__zcWsEval = (globalThis.__zcWsEval ?? 0) + 1\nexport const name = 'ws-v2'\n")
+      expect(await h.collections()).toContain('"ws-v2-b": {')
+    } finally {
+      delete g.__zcWsEval
+    }
+  }, 60_000)
 })

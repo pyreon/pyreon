@@ -309,16 +309,15 @@ export interface ConfigLoadTracker {
 /**
  * One plugin instance's config loads. Loads run one at a time, in order; a
  * load requested while another is in flight supersedes it (version counter:
- * the older result is discarded, never adopted after the newer one). Each
- * load first evicts from Node's require cache what THIS session's previous
- * load required (never another instance's), so every load runs the current
- * `.cjs` files, each once, as one object. The recorded set is bounded by one
- * load: replaced at the end of every load.
+ * the older result is discarded, never adopted after the newer one, and a
+ * superseded load that fails resolves `null` instead of throwing). Every load
+ * runs the current `.cjs` files, each once, as one object: the first time a
+ * load touches a file it is evicted from Node's require cache whoever left it
+ * there (`ConfigLoadTracker.requireCjs`). No state outlives a load.
  *
  * @internal exported for the plugin + tests
  */
 export class ConfigLoadSession {
-  private requiredByLastLoad = new Set<string>()
   private latest = 0
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -336,11 +335,16 @@ export class ConfigLoadSession {
     const version = ++this.latest
     const result = this.queue.then(async () => {
       if (version !== this.latest) return null
-      for (const stale of this.requiredByLastLoad) delete requireCache[stale]
       const required = new Set<string>()
       const dependencies = new Set<string>()
       const tracker: ConfigLoadTracker = {
         requireCjs(file) {
+          // The first time THIS load touches a file, drop it (and what it
+          // `require()`s outside node_modules) from Node's require cache,
+          // whoever left it there: an earlier load, another plugin instance
+          // (a dev-server restart, a second site), app code. Within the load
+          // the file then runs once, as one object.
+          if (!required.has(file)) evictFromRequireCache(file, required)
           const before = new Set(Object.keys(requireCache))
           const exported: unknown = createRequire(file)(file)
           for (const added of Object.keys(requireCache)) {
@@ -358,14 +362,31 @@ export class ConfigLoadSession {
         const value = await load(tracker)
 
         return version === this.latest ? { value } : null
+      } catch (err) {
+        // A superseded load's failure is stale too (a broken save followed by
+        // the fix): the newer load reports, this one resolves null.
+        if (version !== this.latest) return null
+        throw err
       } finally {
-        this.requiredByLastLoad = required
         if (version === this.latest) onDependencies?.([...new Set([...dependencies, ...required])])
       }
     })
     this.queue = result.catch(() => undefined)
 
     return result
+  }
+}
+
+/**
+ * Delete `file` and its descendants outside `node_modules` from Node's require
+ * cache, except those `keep` (this load already ran them).
+ */
+function evictFromRequireCache(file: string, keep: ReadonlySet<string>): void {
+  const entry = requireCache[file]
+  if (entry === undefined) return
+  delete requireCache[file]
+  for (const child of entry.children) {
+    if (!keep.has(child.id) && !inNodeModules(child.id)) evictFromRequireCache(child.id, keep)
   }
 }
 

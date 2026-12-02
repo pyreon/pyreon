@@ -451,6 +451,44 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
     expect(deps).toEqual([['third']])
   })
 
+  it('a superseded load that FAILS resolves null instead of throwing (a broken save, then the fix)', async () => {
+    const session = new ConfigLoadSession()
+    const broken = session.run(async () => {
+      await new Promise((r) => setTimeout(r, 30))
+      throw new Error('the broken save')
+    })
+    await new Promise((r) => setTimeout(r, 5)) // the broken load is in flight now
+    const fixed = session.run(async () => 'the fix')
+    await expect(broken).resolves.toBeNull()
+    await expect(fixed).resolves.toEqual({ value: 'the fix' })
+    // The current load still throws.
+    await expect(session.run(async () => { throw new Error('current') })).rejects.toThrow('current')
+  })
+
+  it('a new session (a dev-server restart) sees an edit to a .cjs file an earlier session already required', async () => {
+    const dir = await workspaceTmp('zero-content-restart-')
+    try {
+      await fs.writeFile(path.join(dir, 'inner.cjs'), "module.exports = 'v1'\n")
+      await fs.writeFile(path.join(dir, 'h.cjs'), "module.exports = { v: require('./inner.cjs') }\n")
+      await fs.writeFile(path.join(dir, 'content.config.mjs'), "import { v } from './h.cjs'\nexport default { collections: {}, mdxDir: v }\n")
+      const load = (session: ConfigLoadSession) =>
+        session.run((t) => loadConfig(dir, viteRunnerLoader(dir, {}, t))).then((r) => r?.value?.config.mdxDir)
+      const before = new ConfigLoadSession()
+      expect(await load(before)).toBe('v1')
+      // The restarted instance: the entries the first one left are in Node's
+      // require cache.
+      const after = new ConfigLoadSession()
+      expect(await load(after)).toBe('v1')
+      await fs.writeFile(path.join(dir, 'h.cjs'), "module.exports = { v: require('./inner.cjs') + '+h2' }\n")
+      expect(await load(after)).toBe('v1+h2')
+      // A file reached only through require(): refreshed too.
+      await fs.writeFile(path.join(dir, 'inner.cjs'), "module.exports = 'v2'\n")
+      expect(await load(after)).toBe('v2+h2')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('a failed load still reports the files it read', async () => {
     const dir = await workspaceTmp('zero-content-faildeps-')
     try {

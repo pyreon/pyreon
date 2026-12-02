@@ -114,8 +114,12 @@ function reachesConfig(graph: EnvironmentModuleGraph, id: string, configFile: st
 /**
  * The files of the config's graph in the dev SSR environment: every module
  * reachable from the config file that lives under the app root, outside
- * `node_modules` (a package is never a config dependency). Also after a
- * FAILED load: the failing module is already in the graph.
+ * `node_modules`. An edit to any of them reloads the config. That includes a
+ * linked workspace package's source under the root (it resolves to its real
+ * path): editing a schema there should update the config. A package
+ * installed in `node_modules`, or anything outside the root, is not a
+ * dependency. Also after a FAILED load: the failing module is already in
+ * the graph.
  */
 function configGraphFiles(graph: EnvironmentModuleGraph, configFile: string, root: string): string[] {
   const files = new Set<string>([configFile])
@@ -474,15 +478,19 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
    *
    * The files the load read (also when it fails) become the dependency set:
    * an edit to any of them reloads the config, and the dev watcher is told.
-   * Resolves `undefined` for a load a newer one superseded.
+   * Resolves `undefined` for a load a newer one superseded. `changedFile`:
+   * the edit that triggered a dev reload.
    */
-  const loadContentConfig = async (config: ResolvedConfig): Promise<LoadedConfig | null | undefined> => {
+  const loadContentConfig = async (
+    config: ResolvedConfig,
+    changedFile?: string,
+  ): Promise<LoadedConfig | null | undefined> => {
     const server = viteServer
     const result = await configSession.run(
       async (tracker) => {
         if (server === null) return loadConfig(config.root, runnerLoaderFor(config, tracker))
         const ssrGraph = server.environments?.ssr?.moduleGraph
-        if (ssrGraph) invalidateConfigGraph(ssrGraph)
+        if (ssrGraph) invalidateConfigGraph(ssrGraph, changedFile)
         activeTracker = tracker
         try {
           return await loadConfig(config.root, (file) => ssrLoadQuiet(server, file))
@@ -516,13 +524,18 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   }
 
   /**
-   * Mark the config's modules in the dev SSR graph stale before a reload, so
-   * it re-evaluates the edited files (the config file, and the dependency
-   * set: files under the app root only, never a package).
+   * Mark stale, before a dev reload, only what the reload must re-evaluate:
+   * the config file, the edited file, and the config graph's `.cjs` modules
+   * (an edit to a file reached only through `require()` is not in the SSR
+   * graph; the `.cjs` module that requires it must load again). Never the
+   * rest of the dependency set: a module the reload did not change (a linked
+   * workspace package the config imports) keeps its instance, which the app
+   * may share.
    */
-  const invalidateConfigGraph = (graph: EnvironmentModuleGraph): void => {
-    for (const file of [contentConfigFile, ...configDependencies]) {
-      if (file === null) continue
+  const invalidateConfigGraph = (graph: EnvironmentModuleGraph, changedFile: string | undefined): void => {
+    const cjs = [...configDependencies].filter((f) => f.endsWith('.cjs'))
+    for (const file of [contentConfigFile, changedFile, ...cjs]) {
+      if (file == null) continue
       for (const mod of graph.getModulesByFile(file) ?? []) graph.invalidateModule(mod)
     }
   }
@@ -1395,7 +1408,7 @@ export {}
         COMPILE_CACHE.clear()
         try {
           await adoptConfig(
-            await loadContentConfig(resolvedConfig ?? ctx.server.config),
+            await loadContentConfig(resolvedConfig ?? ctx.server.config, path.resolve(ctx.file)),
             ctx.server.config.logger,
           )
         } catch (err) {
