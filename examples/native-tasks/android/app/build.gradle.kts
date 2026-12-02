@@ -80,32 +80,32 @@ android {
     sourceSets {
         getByName("main") {
             kotlin {
-                srcDir("../../../../packages/native/runtime-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/native/router-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/fundamentals/form/native/kotlin")
-                srcDir("../../../../packages/fundamentals/store/native/kotlin")
-                srcDir("../../../../packages/fundamentals/state-tree/native/kotlin")
-                srcDir("../../../../packages/fundamentals/machine/native/kotlin")
-                srcDir("../../../../packages/fundamentals/i18n/native/kotlin")
-                srcDir("../../../../packages/fundamentals/permissions/native/kotlin")
-                srcDir("../../../../packages/fundamentals/query/native/kotlin")
-                srcDir("../../../../packages/fundamentals/http/native/kotlin")
-                srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
+                directories.add("../../../../packages/native/runtime-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/native/router-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/fundamentals/form/native/kotlin")
+                directories.add("../../../../packages/fundamentals/store/native/kotlin")
+                directories.add("../../../../packages/fundamentals/state-tree/native/kotlin")
+                directories.add("../../../../packages/fundamentals/machine/native/kotlin")
+                directories.add("../../../../packages/fundamentals/i18n/native/kotlin")
+                directories.add("../../../../packages/fundamentals/permissions/native/kotlin")
+                directories.add("../../../../packages/fundamentals/query/native/kotlin")
+                directories.add("../../../../packages/fundamentals/http/native/kotlin")
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin")
                 // Flow-native device proof (FlowScreen): PyreonFlowState + the edge geometry/canvas.
-                srcDir("../../../../packages/fundamentals/flow/native/kotlin")
+                directories.add("../../../../packages/fundamentals/flow/native/kotlin")
                 // Added with the ToolkitScreen. The stub gate knows these types
                 // and the real Gradle build does not until their co-source is
                 // on the source set — which is exactly the gap a stub cannot
                 // see, and why the device gate caught it and nothing else did.
-                srcDir("../../../../packages/core/sized-map/native/kotlin")
-                srcDir("../../../../packages/fundamentals/sync/native/kotlin")
-                srcDir("../../../../packages/fundamentals/toast/native/kotlin")
-                srcDir("../../../../packages/fundamentals/a11y/native/kotlin")
-                srcDir("../../../../packages/fundamentals/dnd/native/kotlin")
-                srcDir("../../../../packages/fundamentals/table/native/kotlin")
-                srcDir("../../../../packages/fundamentals/storage/native/kotlin")
+                directories.add("../../../../packages/core/sized-map/native/kotlin")
+                directories.add("../../../../packages/fundamentals/sync/native/kotlin")
+                directories.add("../../../../packages/fundamentals/toast/native/kotlin")
+                directories.add("../../../../packages/fundamentals/a11y/native/kotlin")
+                directories.add("../../../../packages/fundamentals/dnd/native/kotlin")
+                directories.add("../../../../packages/fundamentals/table/native/kotlin")
+                directories.add("../../../../packages/fundamentals/storage/native/kotlin")
                 // useOidc (LoginPage SSO panel): the native OIDC session + its Android browser edge.
-                srcDir("../../../../packages/fundamentals/auth/native/kotlin")
+                directories.add("../../../../packages/fundamentals/auth/native/kotlin")
             }
         }
     }
