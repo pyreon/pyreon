@@ -1,5 +1,21 @@
 # @pyreon/testing
 
+## 0.56.0
+
+### Patch Changes
+
+- Updated dependencies [[`0763c38`](https://github.com/pyreon/pyreon/commit/0763c388e6ac6f4b6771203b6fa351b74c199da4), [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7), [`88aaa2e`](https://github.com/pyreon/pyreon/commit/88aaa2e1cad0d5e7d843cfa9dc2650ebf0b7dc6d), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/i18n@0.56.0
+  - @pyreon/store@0.56.0
+  - @pyreon/query@0.56.0
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+  - @pyreon/router@0.56.0
+  - @pyreon/form@0.56.0
+  - @pyreon/toast@0.56.0
+  - @pyreon/ui-core@0.56.0
+  - @pyreon/runtime-dom@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

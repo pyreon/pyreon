@@ -1,5 +1,35 @@
 # @pyreon/upload
 
+## 0.56.0
+
+### Patch Changes
+
+- [#4947](https://github.com/pyreon/pyreon/pull/4947) [`e6b9c0d`](https://github.com/pyreon/pyreon/commit/e6b9c0d5530019184a4e15e2935b65ca4ac1146a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A middleware can now tell a client timeout from a cancellation ([#4936](https://github.com/pyreon/pyreon/issues/4936)). The client's `timeout` aborts the request signal with the request's own `TimeoutError`, the default transport rejects with that same object, and the caller receives it, so a middleware sees `req.signal.reason` and the error as a `TimeoutError` and can map it to the app's own error. A caller's `abort(reason)` keeps `reason` on the signal unchanged and settles as an `AbortError`.
+
+  A timeout on the caller's own signal is now a timeout too: an abort whose reason is named `TimeoutError` (what `AbortSignal.timeout(ms)` produces) settles as a `TimeoutError` with `timeout: undefined` and the reason as `cause`. Through the default transport it used to end as a `NetworkError` (`fetch` rejects with the reason itself, which was read as a network failure). Through a mock route or a custom transport that rejects with an abort-shaped error it ended as an `AbortError`, which consumers are told never to report, so there the platform timeout went silent.
+
+  What changes for existing code:
+  - a middleware's `catch` receives a `TimeoutError` (not an `AbortError`) when the request times out, and `req.signal.reason` is that `TimeoutError` instead of a `DOMException` named `AbortError`. A custom middleware that used `isAbortError(e)` to detect "the request's own signal ended it" should also check `e instanceof TimeoutError`;
+  - a request ended by the caller's `AbortSignal.timeout()` rejects with a `TimeoutError`, not a `NetworkError` (default transport) or an `AbortError` (mock or custom transport);
+  - `TimeoutError.timeout` is typed `number | undefined` (`undefined` for a timeout on the caller's signal), and the constructor takes an optional `{ cause }`.
+
+  The rule every layer follows: decide by the signal, but re-label only the failure the abort itself caused (the signal's reason, or an abort-shaped rejection). An error a middleware mapped the abort to passes through unchanged, and so does a custom transport's own error.
+  - `createFetchTransport` classifies a rejection by the signal, not its shape: it never reports an abort as a `NetworkError` (a cancellation with a custom reason used to become one). A custom transport that rejects with its own error while the signal is aborted is passed through unchanged;
+  - `retry()` never replays a cancellation or a timeout, reports a timeout that fires during the backoff as the `TimeoutError` (it reported the earlier network error), and rethrows an error a middleware below it mapped the abort to, unchanged;
+  - `dedupe()` aborts its shared request with an `AbortError` reason, and a caller whose timeout fired leaves with a `TimeoutError`. A mapper must sit above `dedupe()`: dedupe settles each caller itself, so a mapper below it never sees a caller's timeout or cancellation (documented);
+  - a mock route's `delay` rejects like the transport does; an error body cut off by an abort reports the abort, not an unreadable body;
+  - a stream's `ctx.signal` aborts with an `AbortError` on `close()` / `break` and with the external signal's own reason when `options.signal` aborts; an `options.signal` that times out ends the stream in `error` with a `TimeoutError` instead of closing it quietly, also when it fires while the consumer is still inside its loop body (the next pull throws);
+  - the native `retry` (Swift and Kotlin runtimes) no longer replays a timeout: `URLError.timedOut` on iOS, and on Android any `InterruptedIOException`, which is OkHttp's call deadline and also its connect and read timeouts (`SocketTimeoutException`). A connect or read timeout was retried before. The native deadline still applies per attempt, not to the whole call.
+
+  `@pyreon/upload`:
+  - `xhrHttpTransport` classifies an abort the way the fetch transport does: a timeout rejects with its reason, so a middleware above sees a timeout as a timeout; any other reason, the upload queue's own cancel included, rejects with a `DOMException` named `AbortError`, so `isAbortError(e)` holds and a user cancel is never reported as a failure;
+  - `toUploadError` maps a `TimeoutError` (from `@pyreon/http` or `AbortSignal.timeout()`) to a retryable `timeout` error, as the `xhrTransport` docs promise; it was a non-retryable `network` error.
+
+- [#4999](https://github.com/pyreon/pyreon/pull/4999) [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The API reference now says `openingWindows` and `SpecialHours` in `@pyreon/schedule`, and `openingWindows` from `@pyreon/schedule/fp`, were added in 0.55.0, the first release that has them. Before, it said 0.53.0, which was the default for every entry. The manifests of `@pyreon/calendar`, `@pyreon/money`, `@pyreon/schedule` and `@pyreon/upload` now let an entry set its own `since` instead of always getting the package default (0.53.0, the version each package was first published at). The entries added since 0.55.0 (`applyDocumentAttrs` and `prepareDocumentAttrs` in `@pyreon/head`, `CommandError` and `palette.retry` in `@pyreon/command`, `preferredLocales` and `matchLocale` in `@pyreon/i18n`) now carry `since: 'next'`, which the Version PR replaces with the version being released.
+- Updated dependencies [[`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+
 ## 0.55.0
 
 ### Patch Changes

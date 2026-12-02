@@ -1,5 +1,15 @@
 # @pyreon/format
 
+## 0.56.0
+
+### Patch Changes
+
+- [#4942](https://github.com/pyreon/pyreon/pull/4942) [`c871126`](https://github.com/pyreon/pyreon/commit/c8711268de71c4c32e8beb5f04307a22c1bb6dd6) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A relative time under a second keeps its direction. `formatRelativeTo` (and `relativeFormatter`, `createFormatter().relativeTo`, `useRelativeTime` and `<RelativeTime>`) with `numeric: 'always'` now says "0 seconds ago" for a target less than a second in the past, instead of "in 0 seconds": the `-0` that carries the direction is no longer normalised away. `relativeDistance` in `@pyreon/time` returns `{ value: -0, unit: 'second' }` for the same case, so `Intl.RelativeTimeFormat` gives the same words. Exactly `base`, and the same calendar day, have no direction and stay `+0` ("in 0 seconds", "in 0 days"). With `numeric: 'auto'` (the default) all of these still read "now" or "today".
+- Updated dependencies [[`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+  - @pyreon/ambient@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

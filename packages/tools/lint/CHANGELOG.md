@@ -1,5 +1,13 @@
 # @pyreon/lint
 
+## 0.56.0
+
+### Patch Changes
+
+- Updated dependencies [[`e0b2624`](https://github.com/pyreon/pyreon/commit/e0b26243c81a6be00c279e96939713b21042bc2a), [`680f22a`](https://github.com/pyreon/pyreon/commit/680f22a0a7a8e1e3e5f84e7616cf60183057cf7a), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab)]:
+  - @pyreon/compiler@0.56.0
+  - @pyreon/sized-map@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes
