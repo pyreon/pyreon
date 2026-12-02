@@ -929,6 +929,47 @@ function callStreamHook(hook: (() => string) | undefined, name: string): string 
   }
 }
 
+/** The batched output of one `renderToStream`: the shell hold, the flush points, `interleave`. */
+function createStreamOutput(
+  controller: ReadableStreamDefaultController<string>,
+  signal: AbortSignal,
+  options: RenderToStreamOptions,
+): { releaseShell: () => void; flush: () => void; interleave: () => void; enqueue: (chunk: string) => void } {
+  let pendingOut = ''
+  // Held until the first flush point when the caller writes a prefix from
+  // what the render collected so far (see `shellPrefix`).
+  let shellHeld = options.shellPrefix !== undefined
+  const releaseShell = (): void => {
+    if (!shellHeld) return
+    shellHeld = false
+    pendingOut = callStreamHook(options.shellPrefix, 'shellPrefix') + pendingOut
+  }
+  const flush = (): void => {
+    if (shellHeld) {
+      // A boundary's own wait (or its swap, landing before the shell's
+      // first flush point) leaves the shell held: the shell is not waiting.
+      if (_contextAls.getStore()?.inBoundary) return
+      releaseShell()
+    }
+    if (pendingOut === '') return
+    const out = pendingOut
+    pendingOut = ''
+    if (!signal.aborted) controller.enqueue(out)
+  }
+  const interleave = (): void => {
+    if (shellHeld || options.interleave === undefined || signal.aborted) return
+    const out = callStreamHook(options.interleave, 'interleave')
+    if (out !== '') pendingOut += out
+  }
+  const enqueue = (chunk: string): void => {
+    if (signal.aborted) return // stop appending after abort
+    pendingOut += chunk
+    if (pendingOut.length >= STREAM_FLUSH_BYTES) flush()
+  }
+
+  return { releaseShell, flush, interleave, enqueue }
+}
+
 export function renderToStream(
   root: VNode | null,
   options: RenderToStreamOptions = {},
@@ -948,37 +989,7 @@ export function renderToStream(
 
   return new ReadableStream<string>({
     start(controller) {
-      let pendingOut = ''
-      // Held until the first flush point when the caller writes a prefix from
-      // what the render collected so far (see `shellPrefix`).
-      let shellHeld = options.shellPrefix !== undefined
-      const releaseShell = (): void => {
-        if (!shellHeld) return
-        shellHeld = false
-        pendingOut = callStreamHook(options.shellPrefix, 'shellPrefix') + pendingOut
-      }
-      const flush = (): void => {
-        if (shellHeld) {
-          // A boundary's own wait (or its swap, landing before the shell's
-          // first flush point) leaves the shell held: the shell is not waiting.
-          if (_contextAls.getStore()?.inBoundary) return
-          releaseShell()
-        }
-        if (pendingOut === '') return
-        const out = pendingOut
-        pendingOut = ''
-        if (!signal.aborted) controller.enqueue(out)
-      }
-      const interleave = (): void => {
-        if (shellHeld || options.interleave === undefined || signal.aborted) return
-        const out = callStreamHook(options.interleave, 'interleave')
-        if (out !== '') pendingOut += out
-      }
-      const enqueue = (chunk: string) => {
-        if (signal.aborted) return // stop appending after abort
-        pendingOut += chunk
-        if (pendingOut.length >= STREAM_FLUSH_BYTES) flush()
-      }
+      const { releaseShell, flush, interleave, enqueue } = createStreamOutput(controller, signal, options)
       let bid = 0
       const ctx: StreamCtx = {
         pending: [],

@@ -153,7 +153,7 @@ export interface StreamHeadOptions {
 export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
   const ctx = createHeadContext()
   const nonce = options.nonce ? options.nonce.replace(/["'<>\s]/g, '') : ''
-  const onError = options.onError ?? ((err: unknown) => console.error('[Pyreon] useHead: the streamed head could not be serialized; it was left out. Fix the throwing input (often a titleTemplate function).', err))
+  const report = options.onError
   let version = 0
   const add = ctx.add.bind(ctx)
   const remove = ctx.remove.bind(ctx)
@@ -240,7 +240,8 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
         return head
       } catch (err) {
         failed = true
-        onError(err)
+        if (report) report(err)
+        else console.error('[Pyreon] useHead: the streamed head could not be serialized; it was left out. Fix the throwing input (often a titleTemplate function).', err)
 
         return ''
       }
@@ -253,7 +254,8 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
         d = delta()
       } catch (err) {
         failed = true
-        onError(err)
+        if (report) report(err)
+        else console.error('[Pyreon] useHead: the streamed head could not be serialized; it was left out. Fix the throwing input (often a titleTemplate function).', err)
 
         return ''
       }

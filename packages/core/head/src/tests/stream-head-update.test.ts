@@ -113,7 +113,8 @@ describe('createStreamHead: shell, then deltas', () => {
     set({ tags: [analytics] })
     document.head.innerHTML = sh.shell()
     // What a browser shows for a nonce'd live element (the nonce is hidden).
-    const live = document.head.querySelector('script') as HTMLScriptElement
+    const live = document.head.querySelector('script')
+    if (!live) throw new Error('the shell script is missing')
     live.setAttribute('nonce', '')
 
     set({ tags: [analytics, meta('description', 'late')] })
@@ -127,10 +128,10 @@ describe('createStreamHead: shell, then deltas', () => {
     const changed = sh.update()
     expect(changed).toContain('__runs=10')
     runInline(changed)
-    const replaced = document.head.querySelector('script') as HTMLScriptElement
+    const replaced = document.head.querySelector('script')
     expect(replaced).not.toBe(live)
-    expect(replaced.getAttribute('nonce')).toBe('n0nce')
-    expect(replaced.textContent).toBe('window.__runs=10')
+    expect(replaced?.getAttribute('nonce')).toBe('n0nce')
+    expect(replaced?.textContent).toBe('window.__runs=10')
     expect(document.head.querySelectorAll('script')).toHaveLength(1)
   })
 
