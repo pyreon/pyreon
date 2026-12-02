@@ -182,17 +182,46 @@ export function processCompiledTemplate(compiled: CompiledTemplate, data: Templa
     }
     // The tags were located once, in `compileTemplate`: only the two start
     // tags are rendered per request and spliced into their parts.
-    const parts: [string, string, string, string] = [p0, p1, p2, p3]
-    for (const tag of tags.sites) {
-      const rendered = tag.site.render(tag.name === 'html' ? data.htmlAttrs : data.bodyAttrs)
-      if (rendered === null) continue
-      const part = parts[tag.part as 0]
-      parts[tag.part as 0] = part.slice(0, tag.start) + rendered + part.slice(tag.end)
-    }
-    ;[p0, p1, p2, p3] = parts
+    ;[p0, p1, p2, p3] = spliceDocumentTags(compiled.parts, tags.sites, data.htmlAttrs, data.bodyAttrs)
   }
 
   return p0 + data.head + p1 + data.app + p2 + data.scripts + p3
+}
+
+function spliceDocumentTags(
+  source: CompiledTemplate['parts'],
+  sites: CompiledTagSite[],
+  htmlAttrs: Record<string, unknown> | undefined,
+  bodyAttrs: Record<string, unknown> | undefined,
+): CompiledTemplate['parts'] {
+  const parts: CompiledTemplate['parts'] = [...source]
+  for (const tag of sites) {
+    const rendered = tag.site.render(tag.name === 'html' ? htmlAttrs : bodyAttrs)
+    if (rendered === null) continue
+    const part = parts[tag.part as 0]
+    parts[tag.part as 0] = part.slice(0, tag.start) + rendered + part.slice(tag.end)
+  }
+
+  return parts
+}
+
+/**
+ * Stream mode (#5011): the two parts of the SHELL (before and after the head
+ * slot) with `htmlAttrs` / `bodyAttrs` written into the `<html>` / `<body>`
+ * start tags they hold, and which of the two tags the shell carries. A tag
+ * after the app slot, or a template whose tags could not be located per part,
+ * is not written: its attributes go out with the stream's head update script.
+ */
+export function shellDocumentAttrs(
+  compiled: CompiledTemplate,
+  htmlAttrs: Record<string, unknown>,
+  bodyAttrs: Record<string, unknown>,
+): { p0: string; p1: string; html: boolean; body: boolean } {
+  const tags = compiled.documentTags
+  const sites = tags === undefined || tags.unsplittable ? [] : tags.sites.filter((t) => t.part < 2)
+  const [p0, p1] = spliceDocumentTags(compiled.parts, sites, htmlAttrs, bodyAttrs)
+
+  return { p0, p1, html: sites.some((t) => t.name === 'html'), body: sites.some((t) => t.name === 'body') }
 }
 
 /**

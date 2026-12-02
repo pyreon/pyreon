@@ -2830,6 +2830,29 @@ export const collections = {
     },
   },
   {
+    // @pyreon/runtime-server `callStreamHook`: a `renderToStream` hook
+    // (`shellPrefix` / `interleave`) threw. Logged and skipped; the stream
+    // went on without that hook's output.
+    pattern: /\[Pyreon\] renderToStream: options\.(\w+) threw/,
+    diagnose: (m) => ({
+      cause: `The \`${m[1]}\` hook passed to \`renderToStream\` threw. The stream did not fail: the throw was logged and the hook's output was left out of the response (for \`shellPrefix\`, whatever it should have written ahead of the first chunk, usually the document's head; for \`interleave\`, what it should have written after the shell or a Suspense swap).`,
+      fix: `Make \`${m[1]}\` return a string on every call (\`''\` when it has nothing to write) and catch its own failures. @pyreon/server's stream mode passes hooks that never throw; this comes from a custom streaming pipeline.`,
+      fixCode: `renderToStream(app, {\n  ${m[1]}: () => {\n    try {\n      return buildMarkup()\n    } catch (err) {\n      report(err)\n      return ''\n    }\n  },\n})`,
+    }),
+  },
+  {
+    // @pyreon/head `createStreamHead` (`shell()` / `update()`) and
+    // @pyreon/server's stream mode, which reports the same failure: the head
+    // registered with `useHead()` could not be serialized for a streamed page.
+    pattern: /\[Pyreon\] useHead(?:\(\))?:? (?:the streamed head )?could not be serialized/,
+    diagnose: () => ({
+      cause:
+        'A streamed page\'s head could not be serialized: an input to `useHead()` threw while it was turned into markup, usually a `titleTemplate` function. The response did not fail: it went out with the template\'s head only (no page title, meta or `<html>` / `<body>` attributes from `useHead()`), and later head updates for that request were skipped. @pyreon/server also reports it to `onError` with phase `stream`.',
+      fix: 'Read the logged error: it names what threw. Make `titleTemplate` (and any value computed for `useHead`) total: handle an empty or missing title instead of throwing.',
+      fixCode: "useHead({\n  titleTemplate: (title) => (title ? `${title} | Site` : 'Site'),\n})",
+    }),
+  },
+  {
     // @pyreon/query `./client` backstop (#5019): the `browser` build (no
     // request scoping) in a process that serves requests, because a server
     // build or a test runner resolved the `browser` export condition.
