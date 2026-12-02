@@ -1,3 +1,4 @@
+import { isServer } from '@pyreon/reactivity'
 import { _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
 import type {
   DehydratedState,
@@ -499,7 +500,7 @@ function claim(cache: AnyCache, shared: boolean): void {
     if (
       process.env.NODE_ENV !== 'production' &&
       !shared &&
-      (_hasRequestOwnerReader() || typeof document === 'undefined') &&
+      (_hasRequestOwnerReader() || isServer) &&
       devOnce(cache, 'plain-cache')
     ) {
       // oxlint-disable-next-line no-console
