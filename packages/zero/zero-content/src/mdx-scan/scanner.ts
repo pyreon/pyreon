@@ -51,6 +51,13 @@ export interface ScanResult {
   /** Absolute file paths that contribute components — useful for HMR
    *  invalidation. */
   files: string[]
+  /**
+   * Anonymous default exports whose file name is not a valid component
+   * identifier (`My-Widget.tsx`): not exposed, and reported so the author
+   * renames the file or names the function. Markdown could not reference
+   * them anyway (`<My-Widget>` is an intrinsic element in JSX).
+   */
+  rejected?: Array<{ name: string; filePath: string }>
 }
 
 /**
@@ -80,11 +87,12 @@ export async function scanMdxDir(dir: string): Promise<ScanResult> {
 
   const byName = new Map<string, ScannedComponent[]>()
   const files: string[] = []
+  const rejected: Array<{ name: string; filePath: string }> = []
   for (const filePath of entries) {
     const basename = path.basename(filePath)
     if (basename.startsWith('_')) continue
     const source = await fs.readFile(filePath, 'utf8')
-    const found = extractPascalExports(source, filePath)
+    const found = extractPascalExports(source, filePath, (name) => rejected.push({ name, filePath }))
     if (found.length === 0) continue
     files.push(filePath)
     for (const comp of found) {
@@ -109,10 +117,13 @@ export async function scanMdxDir(dir: string): Promise<ScanResult> {
   }
   components.sort((a, b) => a.name.localeCompare(b.name))
   duplicates.sort((a, b) => a.name.localeCompare(b.name))
-  return { components, duplicates, files: files.sort() }
+  return { components, duplicates, files: files.sort(), rejected }
 }
 
 const SOURCE_FILE = /\.(?:ts|tsx|js|jsx)$/
+
+/** A component name usable as a JSX tag and as a binding in generated code. */
+const COMPONENT_IDENTIFIER = /^[A-Z][A-Za-z0-9_$]*$/
 
 /**
  * Every `.ts` / `.tsx` / `.js` / `.jsx` file under `dir`, recursively, as
@@ -191,6 +202,7 @@ export async function findSourceFiles(dir: string): Promise<string[]> {
 export function extractPascalExports(
   source: string,
   filePath: string,
+  onRejected?: (name: string) => void,
 ): ScannedComponent[] {
   const result: ScannedComponent[] = []
   const seen = new Set<string>()
@@ -216,12 +228,15 @@ export function extractPascalExports(
   }
   // 3) `export default (props) => …` / `function() {` / `class {` — anonymous;
   //    fall back to the file's basename stem when PascalCase.
+  //    The stem must be a whole identifier: it becomes a binding name in the
+  //    generated components module (`My-Widget` used to break its parse).
   if (
     /export\s+default\s+(function\s*\(|class\s*\{|\(|\{|async\s+\()/.test(source)
     && isPascalCase(basenameStem)
     && !seen.has(basenameStem)
   ) {
-    push(basenameStem, 'default')
+    if (COMPONENT_IDENTIFIER.test(basenameStem)) push(basenameStem, 'default')
+    else onRejected?.(basenameStem)
   }
 
   // Named exports.

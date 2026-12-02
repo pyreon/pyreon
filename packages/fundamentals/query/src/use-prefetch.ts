@@ -4,7 +4,7 @@ import type {
   FetchQueryOptions,
   QueryKey,
 } from '@tanstack/query-core'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 
 /**
  * Prefetch a query during component setup so its data is warm before a child's
@@ -24,7 +24,7 @@ export function usePrefetchQuery<
   TData = TQueryFnData,
   TKey extends QueryKey = QueryKey,
 >(options: () => FetchQueryOptions<TQueryFnData, TError, TData, TKey>): void {
-  const client = useQueryClient()
+  const client = _useHookClient()
   const opts = options()
   if (!client.getQueryState(opts.queryKey)) {
     void client.prefetchQuery(opts)
@@ -52,7 +52,7 @@ export function usePrefetchInfiniteQuery<
 >(
   options: () => FetchInfiniteQueryOptions<TQueryFnData, TError, TData, TKey, TPageParam>,
 ): void {
-  const client = useQueryClient()
+  const client = _useHookClient()
   const opts = options()
   if (!client.getQueryState(opts.queryKey)) {
     void client.prefetchInfiniteQuery(opts)

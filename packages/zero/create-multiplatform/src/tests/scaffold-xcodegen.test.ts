@@ -73,7 +73,7 @@ describe('scaffold ios/project.yml — structure', () => {
 
   it('build-ios.sh passes --app to wire (Xcode runs it with cwd = ios/, which has no package.json)', () => {
     const sh = buildScaffold({ name: 'my-app' }).find((f) => f.path === 'scripts/build-ios.sh')!.content
-    expect(sh).toMatch(/pyreon-native wire\b[^\n]*--app="\$\{PROJECT_DIR\}"/)
+    expect(sh).toMatch(/pyreon_native wire\b[^\n]*--app="\$\{PROJECT_DIR\}"/)
   })
 })
 
@@ -122,6 +122,9 @@ describe('scaffold ios/project.yml — real XcodeGen output', () => {
       // XcodeGen validates local-package paths; empty dirs satisfy it (the
       // project is generated, never built, here).
       for (const p of ['native-runtime-swift', 'native-router-swift']) mkdirSync(join(root, 'ios/PyreonPackages', p), { recursive: true })
+      // project.yml's preGenCommand runs scripts/build-ios.sh first; this project is generated, never built.
+      mkdirSync(join(root, 'scripts'), { recursive: true })
+      writeFileSync(join(root, 'scripts/build-ios.sh'), 'exit 0\n')
       const res = spawnSync('xcodegen', ['generate', '--quiet'], { cwd: join(root, 'ios'), encoding: 'utf8' })
       expect(res.status, res.stderr + res.stdout).toBe(0)
       const pbx = readFileSync(join(root, 'ios/MyApp.xcodeproj/project.pbxproj'), 'utf8')

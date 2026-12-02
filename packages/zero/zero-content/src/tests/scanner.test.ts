@@ -190,6 +190,18 @@ describe('scanMdxDir', () => {
     expect(result.components.map((c) => c.name)).toEqual(['Bar', 'Foo'])
   })
 
+  it('does not expose an anonymous default export whose file name is not an identifier, and reports it', async () => {
+    // `My-Widget` became `export const My-Widget = …` in the generated
+    // components module, which no parser accepts.
+    const file = await writeFile('My-Widget.tsx', 'export default () => null')
+    await writeFile('Fine.tsx', 'export default () => null')
+    const result = await scanMdxDir(tmpDir)
+    expect(result.components.map((c) => c.name)).toEqual(['Fine'])
+    expect(result.rejected).toEqual([{ name: 'My-Widget', filePath: file.split(path.sep).join('/') }])
+    expect(() => renderVirtualModule(result)).not.toThrow()
+    expect(renderVirtualModule(result)).not.toContain('My-Widget')
+  })
+
   it('walks subdirectories recursively', async () => {
     await writeFile('Foo.tsx', 'export const Foo = () => null')
     await writeFile('nested/Bar.tsx', 'export const Bar = () => null')

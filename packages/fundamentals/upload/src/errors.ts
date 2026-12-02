@@ -50,10 +50,22 @@ export function errorFromStatus(status: number, options?: { retryAfter?: string 
   })
 }
 
-/** Any thrown value as an `UploadError`: an `AbortError` is `aborted`; an unknown error is not retried (a bug is not weather). */
+/**
+ * Is this abort reason (or error) a TIMEOUT? Anything named `TimeoutError`: `@pyreon/http`'s `TimeoutError`, or the
+ * `DOMException` `AbortSignal.timeout()` aborts with. The same rule as `@pyreon/http`'s `isTimeoutReason`.
+ */
+export function isTimeoutReason(reason: unknown): boolean {
+  return typeof reason === 'object' && reason !== null && (reason as { name?: unknown }).name === 'TimeoutError'
+}
+
+/**
+ * Any thrown value as an `UploadError`: an `AbortError` is `aborted`; a `TimeoutError` (from `@pyreon/http` or
+ * `AbortSignal.timeout()`) is a retryable `timeout`; an unknown error is not retried (a bug is not weather).
+ */
 export function toUploadError(error: unknown): UploadError {
   if (isUploadError(error)) return error
   if (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError') return uploadError('aborted', 'The upload was cancelled.', { cause: error })
+  if (isTimeoutReason(error)) return uploadError('timeout', 'The upload timed out.', { cause: error })
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : 'The upload failed.'
   const status = (error as { status?: unknown } | null)?.status
 

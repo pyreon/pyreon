@@ -1847,6 +1847,7 @@ Pyreon adapter for TanStack Query. Fine-grained signals per observer field (data
 
 ```typescript
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useQuery,
@@ -1858,11 +1859,13 @@ import {
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Create a QueryClient and mount the provider at the app root.
-const client = new QueryClient()
+// 1. Declare the client once. It is request-scoped on a server: during a
+//    server request every call (hooks, loaders, dehydrate) runs on that
+//    request's own cache. defineQueryClient is the lazy form of a module const.
+const getQueryClient = defineQueryClient(() => new QueryClient())
 
 const App = () => (
-  <QueryClientProvider client={client}>
+  <QueryClientProvider client={getQueryClient()}>
     <Content />
   </QueryClientProvider>
 )

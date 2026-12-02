@@ -257,6 +257,11 @@ describe('errors', () => {
     expect(errorFromStatus(422)).not.toHaveProperty('retryAfter')
     expect(toUploadError(new DOMException('x', 'AbortError'))).toMatchObject({ kind: 'aborted', retryable: false })
     expect(toUploadError(new Error('bug'))).toMatchObject({ kind: 'network', retryable: false, message: 'bug' })
+    // A timeout (`@pyreon/http`'s TimeoutError, or AbortSignal.timeout()'s DOMException) is a retryable timeout.
+    const timedOut = Object.assign(new Error('[Pyreon] GET /u timed out after 20ms.'), { name: 'TimeoutError' })
+
+    expect(toUploadError(timedOut)).toMatchObject({ kind: 'timeout', retryable: true, cause: timedOut })
+    expect(toUploadError(new DOMException('x', 'TimeoutError'))).toMatchObject({ kind: 'timeout', retryable: true })
     expect(toUploadError({ status: 503 })).toMatchObject({ kind: 'server', retryable: true, status: 503 })
     expect(toUploadError('text')).toMatchObject({ message: 'text' })
     expect(toUploadError(undefined)).toMatchObject({ retryable: false })
