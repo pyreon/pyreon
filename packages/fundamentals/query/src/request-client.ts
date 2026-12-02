@@ -1,6 +1,8 @@
 import { _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
 import type {
   DefaultError,
+  DehydratedState,
+  DehydrateOptions,
   FetchQueryOptions,
   MutationCacheConfig,
   Query,
@@ -10,6 +12,7 @@ import type {
   QueryKey,
 } from '@tanstack/query-core'
 import {
+  dehydrate as coreDehydrate,
   MutationCache as CoreMutationCache,
   QueryCache as CoreQueryCache,
   QueryClient as CoreQueryClient,
@@ -35,9 +38,16 @@ import {
 //
 // Deny by default: a stand-in starts EMPTY. Nothing written to the instance
 // outside a request (an API route, a server action, middleware, startup code)
-// reaches a page. Public data every request may start from goes in through one
-// explicit method, `prefetchForEveryRequest`, which keeps a deep-copied seed of
-// the data (no `queryFn`, no context) apart from the cache ordinary calls write.
+// is rendered by a request, and Pyreon's `dehydrate` outside a request returns
+// only seeded data. Public data every request may start from goes in through
+// one explicit method, `prefetchForEveryRequest`, called outside any request:
+// it fetches in a private client (always running its `queryFn`, never reading
+// cached data) and keeps a deep-copied seed of the data (no `queryFn`, no
+// context) apart from the cache ordinary calls write.
+//
+// The client's default caches are Pyreon's, and a plain TanStack cache passed
+// in is adopted, so a cache captured with `getQueryCache()` at module scope is
+// request-scoped too.
 //
 // A stand-in is a plain TanStack client (constructed by TanStack's constructor
 // only, so the user's constructors never run again). When the user's class or
@@ -76,10 +86,21 @@ const _perRequest = new WeakMap<object, WeakMap<RequestScope, object>>()
 /** A stand-in → the user's object it stands in for. */
 const _baseOf = new WeakMap<object, object>()
 
-/** Per client: its seed store, a plain TanStack client holding data only (no queryFn). */
+/**
+ * Per client: its seed store, a plain TanStack client holding data only (no
+ * queryFn). Evicted by `removeQueries` / `resetQueries` / `clear` outside a
+ * request, and dropped with the client; in a browser it is moved into the
+ * client and dropped at `mount()`.
+ */
 const _seeds = new WeakMap<CoreQueryClient, CoreQueryClient>()
 
-/** Per stand-in query cache: what it copies from the seed, and what the request removed. */
+/** Clients mounted where no request reader exists (a browser): they no longer keep a seed. */
+const _browser = new WeakSet<object>()
+
+/** Dev only: queries created on a server outside any request (to catch one used inside a request). */
+const _outsideQueries: WeakSet<object> | null = process.env.NODE_ENV !== 'production' ? new WeakSet() : null
+
+/** Per query cache (a stand-in's, or the instance's): what it copies from the seed, and what a request removed. */
 interface SeedState {
   base: CoreQueryClient
   client: CoreQueryClient
@@ -186,10 +207,90 @@ function defaultsReadThrough(name: 'getQueryDefaults' | 'getMutationDefaults'): 
     [name](this: object, ...args: unknown[]): unknown {
       const own = core.apply(this, args) as object
       const base = _baseOf.get(this)
+      if (base === undefined) return own
+      const shared = core.apply(base, args) as Members
+      if (process.env.NODE_ENV !== 'production') devWarnDefaultData(base, shared)
 
-      return base === undefined ? own : { ...(core.apply(base, args) as object), ...own }
+      return { ...shared, ...own }
     },
   }[name]!
+}
+
+/**
+ * Seeded entries matching `filters`: outside a request (on the user's client)
+ * they are dropped from the seed; inside one (on a stand-in) they are hidden
+ * from that request only.
+ */
+function retractSeed(client: CoreQueryClient, filters?: QueryFilters): void {
+  const base = _baseOf.get(client) as CoreQueryClient | undefined
+  const seed = _seeds.get(base ?? client)
+  if (seed === undefined) return
+  const cache = seed.getQueryCache()
+  for (const q of cache.findAll(filters)) {
+    if (base === undefined) cache.remove(q)
+    // A stand-in client's query cache always has its seed state (`deriveClient`).
+    else (_seedState.get(clientProto.getQueryCache.call(client))!.removed ??= new Set()).add(q.queryHash)
+  }
+}
+
+/**
+ * Dev only, a query cache's `notify`: a query created on a server OUTSIDE any
+ * request (a `QueryObserver` built at module scope) that is then used inside
+ * one carries data no request wrote. Its events reach the request's cache.
+ */
+function devNotify(this: CoreQueryCache, event: { type: string; query?: object }): void {
+  const query = event.query
+  const base = _baseOf.get(this)
+  if (query !== undefined && process.env.NODE_ENV !== 'production') {
+    if (base === undefined) {
+      if (_requestOwner() === null && _hasRequestOwnerReader()) _outsideQueries!.add(query)
+    } else if (event.type !== 'removed' && _outsideQueries!.has(query) && devOnce(base, 'outside-object')) {
+      // oxlint-disable-next-line no-console
+      console.warn(
+        '[Pyreon] A query created OUTSIDE any server request (by a QueryObserver or a cache kept at module scope) ' +
+          'was used inside a request. It carries the data of the code that created it, and a later request can ' +
+          'read what this one does with it. Observers, queries and caches are request objects on a server: create ' +
+          'them inside the request (the hooks do), never at module scope.',
+      )
+    }
+  }
+  queryCacheProto.notify.call(this, event as never)
+}
+
+/** Dev only: query defaults read by a request carry data (`initialData` / `placeholderData`). */
+function devWarnDefaultData(base: object, defaults: Members | undefined): void {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    defaults !== undefined &&
+    (defaults.initialData !== undefined || defaults.placeholderData !== undefined) &&
+    devOnce(base, 'default-data')
+  ) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon] A server request used query defaults that carry data (`initialData` / `placeholderData` from ' +
+        '`setQueryDefaults` or `defaultOptions`). Defaults are shared configuration: every request gets them. ' +
+        'If the value is the same for every visitor this is fine; if it is one visitor\'s data, pass it in that ' +
+        'request\'s own `useQuery` / `fetchQuery` options instead.',
+    )
+  }
+}
+
+/**
+ * A plain TanStack cache passed to a `QueryClient` from this package is
+ * ADOPTED: given Pyreon's prototype (same class underneath, so its state and
+ * `instanceof` hold), so a reference to it is request-scoped like the default
+ * cache. A subclass of TanStack's own cache is left alone (its overrides would
+ * be bypassed); it is still given a per-request cache through the client.
+ */
+function adopt<T extends AnyCache>(cache: T | undefined, Scoped: { prototype: object }): T | undefined {
+  if (cache !== undefined && Object.getPrototypeOf(cache) === Object.getPrototypeOf(Scoped.prototype)) {
+    Object.setPrototypeOf(cache, Scoped.prototype)
+    // `Subscribable` bound TanStack's `subscribe` as an own field: rebind the routed one.
+    ;(cache as unknown as Members).subscribe = ((Scoped.prototype as Members).subscribe as Fn).bind(cache)
+    _perRequest.set(cache, new WeakMap())
+  }
+
+  return cache
 }
 
 const clientKind = makeKind(
@@ -199,10 +300,31 @@ const clientKind = makeKind(
     getMutationDefaults: defaultsReadThrough('getMutationDefaults'),
     removeQueries(this: CoreQueryClient, filters?: QueryFilters): void {
       clientProto.removeQueries.call(this, filters)
-      // Removing a seeded query this request never read: it stays removed too.
-      const state = _seedState.get(clientProto.getQueryCache.call(this))
-      const seed = state && _seeds.get(state.base)
-      if (seed) for (const q of seed.getQueryCache().findAll(filters)) (state.removed ??= new Set()).add(q.queryHash)
+      retractSeed(this, filters)
+    },
+    resetQueries(this: CoreQueryClient, ...args: unknown[]): Promise<void> {
+      // Outside a request: a reset seeded query is no longer served. Inside one,
+      // a reset restores the request's copy to its seeded state (TanStack's reset).
+      if (!_baseOf.has(this)) retractSeed(this, args[0] as QueryFilters | undefined)
+
+      return (clientProto.resetQueries as Fn).apply(this, args) as Promise<void>
+    },
+    clear(this: CoreQueryClient): void {
+      clientProto.clear.call(this)
+      if (!_baseOf.has(this)) _seeds.delete(this)
+    },
+    mount(this: CoreQueryClient): void {
+      clientProto.mount.call(this)
+      // Mounted with no request reader: a browser. Its seed moves into the
+      // client (the data stays readable) and is dropped, so a browser never
+      // keeps a second copy.
+      if (_baseOf.has(this) || _hasRequestOwnerReader()) return
+      _browser.add(this)
+      const seed = _seeds.get(this)
+      if (seed === undefined) return
+      const cache = clientProto.getQueryCache.call(this)
+      for (const q of seed.getQueryCache().getAll()) (queryCacheKind.request.get as Fn).call(cache, q.queryHash)
+      _seeds.delete(this)
     },
   },
   [],
@@ -226,8 +348,8 @@ const queryCacheKind = makeKind(
         return own
       }
       const from = _seeds.get(state.base)?.getQueryCache().get(queryHash)
-      if (from === undefined || from.state.status !== 'success') {
-        if (process.env.NODE_ENV !== 'production') devWarnNotSeeded(state.base, queryHash)
+      if (from === undefined) {
+        if (process.env.NODE_ENV !== 'production' && _baseOf.has(this)) devWarnNotSeeded(state.base, queryHash)
 
         return undefined
       }
@@ -250,16 +372,20 @@ const queryCacheKind = makeKind(
         state.copying = false
       }
     },
+    // A request's removal hides the seed for that request only. On the
+    // instance a removal (gc included) only drops its copy: the seed is
+    // retracted by the client's `removeQueries` / `resetQueries` / `clear`.
     remove(this: CoreQueryCache, query: Query): void {
-      const state = _seedState.get(this)
+      const state = _baseOf.has(this) ? _seedState.get(this) : undefined
       if (state !== undefined) (state.removed ??= new Set()).add(query.queryHash)
       queryCacheProto.remove.call(this, query)
     },
     clear(this: CoreQueryCache): void {
-      const state = _seedState.get(this)
+      const state = _baseOf.has(this) ? _seedState.get(this) : undefined
       if (state !== undefined) state.cleared = true
       queryCacheProto.clear.call(this)
     },
+    ...(process.env.NODE_ENV !== 'production' ? { notify: devNotify } : {}),
   },
   // `Subscribable`'s constructor binds `subscribe` as an own field.
   ['config', 'listeners', 'subscribe'],
@@ -347,11 +473,13 @@ function deriveCache(cache: AnyCache, kind: Kind): AnyCache {
  */
 function deriveClient(base: CoreQueryClient, request: RequestScope): CoreQueryClient {
   const queryCache = standIn(clientProto.getQueryCache.call(base), request) as CoreQueryCache
+  const defaultOptions = clientProto.getDefaultOptions.call(base)
+  if (process.env.NODE_ENV !== 'production') devWarnDefaultData(base, defaultOptions.queries as Members | undefined)
   const derived = Reflect.construct(
     CoreQueryClient,
     [
       {
-        defaultOptions: clientProto.getDefaultOptions.call(base),
+        defaultOptions,
         queryCache,
         mutationCache: standIn(clientProto.getMutationCache.call(base), request),
       },
@@ -379,8 +507,8 @@ function devOnce(obj: object, key: string): boolean {
 }
 
 const FIXES =
-  'For data that is the same for every visitor, use `client.prefetchForEveryRequest(options)`: every request ' +
-  "starts from a copy of it. For one visitor's data, run the code inside `runWithRequestContext` from " +
+  'For data that is the same for every visitor, call `client.prefetchForEveryRequest(options)` at server startup: ' +
+  "every request starts from a copy of it. For one visitor's data, run the code inside `runWithRequestContext` from " +
   "`@pyreon/runtime-server` (the prefetch AND the render), so it uses that request's own client, or create a " +
   'client per call (`new QueryClient()`).'
 
@@ -397,8 +525,11 @@ function devWarnNotSeeded(base: CoreQueryClient, queryHash: string): void {
   }
 }
 
-/** Configuration and plumbing: not data, never reported outside a request. */
+/** Configuration, plumbing and removals: they hand no data out, never reported outside a request. */
 const QUIET = new Set([
+  'removeQueries',
+  'resetQueries',
+  'clear',
   'mount',
   'unmount',
   'getQueryCache',
@@ -415,19 +546,20 @@ const QUIET = new Set([
 
 /** Dev only: a client method called on a server outside any request. Once per (client, method). */
 function devOutside(obj: object, name: string, impl: Fn, args: unknown[]): unknown {
-  if (_devNested || QUIET.has(name) || !(obj instanceof QueryClient) || !_perRequest.has(obj) || !_hasRequestOwnerReader()) {
+  if (_devNested || !(obj instanceof QueryClient) || !_perRequest.has(obj) || !_hasRequestOwnerReader()) {
     return impl.apply(obj, args)
   }
-  if (process.env.NODE_ENV !== 'production' && devOnce(obj, name)) {
+  if (process.env.NODE_ENV !== 'production' && !QUIET.has(name) && devOnce(obj, name)) {
     // oxlint-disable-next-line no-console
     console.warn(
       `[Pyreon] QueryClient.${name}() ran on the server OUTSIDE a request (startup code, an API route, a server ` +
         "action, middleware, or a callback that lost its request's async context). There the client is ONE cache " +
         "shared by every such caller, so if this code handles one visitor's data, one visitor's data can be " +
-        `returned to another. Pages never see it. ${FIXES}`,
+        'returned to another. A request never renders it, and `dehydrate` from `@pyreon/query` outside a request ' +
+        `returns only seeded data, but code here that sends what it reads sends it. ${FIXES}`,
     )
   }
-  // The methods TanStack calls inside this one are part of it: not reported.
+  // The methods TanStack calls inside this one (a reset's refetch) are part of it: not reported.
   _devNested = true
   try {
     return impl.apply(obj, args)
@@ -504,9 +636,11 @@ function wrapChain(core: object, onto: object, impl: object): void {
  * this instance), starting EMPTY except for {@link prefetchForEveryRequest}
  * data, and cleared when the request ends — so a client created at module
  * scope can be used from components, route loaders, `dehydrate`, context and
- * devtools without one visitor's data reaching another. Nothing written to it
- * outside a request reaches a page. Pass `shareAcrossRequests: true` only for a
- * client that caches public data for everyone.
+ * devtools without one visitor's data reaching another. Its caches (Pyreon's
+ * `QueryCache` / `MutationCache` by default) are request-scoped the same way.
+ * What code outside a request writes to it is never rendered by a request.
+ * Pass `shareAcrossRequests: true` only for a client that caches public data
+ * for everyone.
  *
  * @example
  * export const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } })
@@ -514,27 +648,42 @@ function wrapChain(core: object, onto: object, impl: object): void {
 export class QueryClient extends CoreQueryClient {
   constructor(config: QueryClientConfig = {}) {
     const { shareAcrossRequests, ...core } = config
-    super(core)
+    super({
+      ...core,
+      queryCache: adopt(core.queryCache, QueryCache) ?? new QueryCache(),
+      mutationCache: adopt(core.mutationCache, MutationCache) ?? new MutationCache(),
+    })
+    const queryCache = clientProto.getQueryCache.call(this)
     if (shareAcrossRequests !== true) {
       _perRequest.set(this, new WeakMap())
+      // Outside a request, the instance reads seeded queries through on a miss too.
+      _seedState.set(queryCache, { base: this, client: this, removed: null, cleared: false, copying: false })
     } else {
       // Shared on purpose: its caches are shared too, even Pyreon's.
-      _perRequest.delete(clientProto.getQueryCache.call(this))
+      _perRequest.delete(queryCache)
       _perRequest.delete(clientProto.getMutationCache.call(this))
     }
   }
 
   /**
-   * Fetch public data once and let EVERY server request start from it.
+   * Fetch PUBLIC data and let every server request start from it. Call it
+   * outside any request (server startup, a refresh timer); inside a request it
+   * throws.
    *
-   * It prefetches like `prefetchQuery` (into this client; in a browser that is
-   * all it does), and on a server it also keeps a copy as a seed: each request
-   * that reads this query gets its own deep copy (`structuredClone`) of the
-   * data, with its `dataUpdatedAt` (so `staleTime` applies) and WITHOUT this
-   * call's `queryFn` or context — a refetch inside a request uses that
-   * request's own options. A request's `removeQueries` / `clear` stay in effect
-   * for that request. Call it again to refresh the seed (it refetches when the
-   * data is stale, like `prefetchQuery`).
+   * It always runs `options.queryFn` (with this client's defaults) in a private
+   * client, never reusing data this client or any request already holds, and
+   * keeps the result as a seed: each request that reads this query gets its own
+   * deep copy (`structuredClone`) of the data, with its `dataUpdatedAt` (so
+   * `staleTime` applies) and WITHOUT this call's `queryFn` or context — a
+   * refetch inside a request uses that request's own options. Code outside a
+   * request reads it through this client too; in a browser it is moved into the
+   * client at `mount()`.
+   *
+   * Call it again to refresh the seed. If the fetch fails the promise rejects
+   * and the previous seed, if any, is kept (dev mode warns). `removeQueries` /
+   * `resetQueries` / `clear` called outside a request drop matching seeds; inside
+   * a request they apply to that request only. The seed is never collected
+   * otherwise, so seed a bounded set of keys (not one per id).
    *
    * The data is shown to every visitor: never use it for per-user data. Data
    * `structuredClone` cannot copy (functions, symbols, DOM nodes) is refused:
@@ -551,16 +700,39 @@ export class QueryClient extends CoreQueryClient {
     TData = TQueryFnData,
     TQueryKey extends QueryKey = QueryKey,
   >(options: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>): Promise<void> {
-    const target = _target(this) as CoreQueryClient
-    // TanStack's own (no outside-a-request warning: this is the explicit opt-in).
-    await (clientProto.fetchQuery as (this: object, o: unknown) => Promise<unknown>).call(target, options).catch(() => undefined)
-    if (!_hasRequestOwnerReader() || !_perRequest.has(this)) return
-    const queryHash = clientProto.defaultQueryOptions.call(target, options as never).queryHash
-    const query = clientProto.getQueryCache.call(target).get(queryHash)
-    if (query?.state.status !== 'success') return
+    if (_requestOwner() !== null) {
+      throw new Error(
+        '[Pyreon] prefetchForEveryRequest() was called inside a server request. What it fetches is shown to EVERY ' +
+          "later request, so inside one visitor's request it could hand that visitor's data to everyone. Call it " +
+          'outside any request (at server startup or from a refresh timer), or use `prefetchQuery` / ' +
+          '`ensureQueryData` for data this request needs.',
+      )
+    }
+    // This client's defaults (configuration, not data); never its cached data or initialData.
+    const resolved = clientProto.defaultQueryOptions.call(this, options as never)
+    const { queryHash, queryKey } = resolved
+    const seed = _seeds.get(this)
+    const fetcher = new CoreQueryClient()
     let data: unknown
     try {
-      data = structuredClone(query.state.data)
+      data = await fetcher.fetchQuery({ ...resolved, initialData: undefined, staleTime: 0, gcTime: Infinity } as never)
+    } catch (error) {
+      const kept = seed?.getQueryCache().get(queryHash)
+      if (process.env.NODE_ENV !== 'production' && kept !== undefined) {
+        // oxlint-disable-next-line no-console
+        console.warn(
+          `[Pyreon] prefetchForEveryRequest(${queryHash}) failed; every request keeps getting the data fetched at ` +
+            `${new Date(kept.state.dataUpdatedAt).toISOString()}. To stop serving it, call ` +
+            '`client.removeQueries({ queryKey })` outside a request.',
+        )
+      }
+      throw error
+    }
+    // Looked up by hash: built under THIS client's `queryKeyHashFn`.
+    const updatedAt = fetcher.getQueryCache().get(queryHash)!.state.dataUpdatedAt
+    let copy: unknown
+    try {
+      copy = structuredClone(data)
     } catch (error) {
       throw new Error(
         `[Pyreon] prefetchForEveryRequest(${queryHash}): the data cannot be copied for each request ` +
@@ -569,13 +741,19 @@ export class QueryClient extends CoreQueryClient {
         { cause: error },
       )
     }
-    let seed = _seeds.get(this)
-    if (seed === undefined) _seeds.set(this, (seed = new CoreQueryClient()))
+    // A shared client, or a browser after mount: an ordinary write.
+    if (!_perRequest.has(this) || _browser.has(this)) {
+      clientProto.setQueryData.call(this, queryKey, copy, { updatedAt })
+
+      return
+    }
+    let store = seed
+    if (store === undefined) _seeds.set(this, (store = new CoreQueryClient()))
     // Built under THIS client's hash (its `queryKeyHashFn`), with the key and data only.
-    seed
+    store
       .getQueryCache()
-      .build(seed, { queryKey: query.queryKey, queryHash, gcTime: Infinity })
-      .setData(data, { updatedAt: query.state.dataUpdatedAt, manual: true })
+      .build(store, { queryKey, queryHash, gcTime: Infinity })
+      .setData(copy, { updatedAt, manual: true })
   }
 }
 
@@ -606,6 +784,39 @@ mutationCacheKind.scoped = MutationCache.prototype as unknown as Members
 wrapChain(clientProto, QueryClient.prototype, clientKind.request)
 wrapChain(queryCacheProto, QueryCache.prototype, queryCacheKind.request)
 wrapChain(mutationCacheProto, MutationCache.prototype, mutationCacheKind.request)
+
+/**
+ * TanStack's `dehydrate`, request-aware. Inside a server request (or in a
+ * browser, or for a `shareAcrossRequests` client) it is TanStack's. On a server
+ * OUTSIDE any request, a request-scoped client is shared by every caller there,
+ * so it returns only the data seeded with `prefetchForEveryRequest` (public by
+ * definition), never what other code wrote to the client; dev mode warns. To
+ * dehydrate a page's data, call it inside the same `runWithRequestContext` as
+ * the render.
+ */
+export function dehydrate(client: CoreQueryClient, options: DehydrateOptions = {}): DehydratedState {
+  if (!(client instanceof QueryClient) || !_perRequest.has(client) || _requestOwner() !== null || !_hasRequestOwnerReader()) {
+    return coreDehydrate(client, options)
+  }
+  if (process.env.NODE_ENV !== 'production' && devOnce(client, 'dehydrate')) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon] dehydrate(client) ran on the server OUTSIDE a request, where this client is shared by every caller, ' +
+        'so it returned only the data seeded with `prefetchForEveryRequest`. To dehydrate a page, call it inside ' +
+        'the same `runWithRequestContext` (from `@pyreon/runtime-server`) as the render, or during the render.',
+    )
+  }
+  const seed = _seeds.get(client)
+  if (seed === undefined) return { mutations: [], queries: [] }
+  const { serializeData, ...rest } = { ...clientProto.getDefaultOptions.call(client).dehydrate, ...options }
+
+  return coreDehydrate(seed, {
+    ...rest,
+    shouldDehydrateMutation: () => false,
+    // A copy: the caller never holds the seed's own objects.
+    serializeData: (data: unknown) => (serializeData ? serializeData(structuredClone(data)) : structuredClone(data)),
+  })
+}
 
 /**
  * @internal The client `useQueryClient` hands to hooks for `client`. A

@@ -24,7 +24,6 @@ export {
   CancelledError,
   defaultShouldDehydrateMutation,
   defaultShouldDehydrateQuery,
-  dehydrate,
   // Observer classes — for advanced consumers that drive query-core directly.
   focusManager,
   hashKey,
@@ -54,7 +53,7 @@ export {
 export type { QueryClientProviderProps } from './query-client'
 export { QueryClientContext, QueryClientProvider, useQueryClient } from './query-client'
 export type { QueryClientConfig } from './request-client'
-export { defineQueryClient, MutationCache, QueryCache, QueryClient } from './request-client'
+export { defineQueryClient, dehydrate, MutationCache, QueryCache, QueryClient } from './request-client'
 export type { HydrationBoundaryProps } from './hydration-boundary'
 export { HydrationBoundary } from './hydration-boundary'
 export type { IsRestoringProviderProps } from './is-restoring'

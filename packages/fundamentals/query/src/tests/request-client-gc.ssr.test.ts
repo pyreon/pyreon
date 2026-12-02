@@ -55,7 +55,7 @@ it('no request client, cache or query outlives its request (subscribers and a se
     expect(events, 'the module client’s subscribers saw the requests’ events').toBeGreaterThan(0)
     expect(refs.length).toBeGreaterThanOrEqual(60)
     expect(refs.filter((r) => r.deref() !== undefined).length, 'request objects still alive').toBe(0)
-    expect(shared.getQueryCache().getAll().map((q) => q.queryKey)).toEqual([['public']])
+    expect(shared.getQueryCache().getAll(), 'nothing a request wrote reached the module client').toEqual([])
   } finally {
     warn.mockRestore()
   }

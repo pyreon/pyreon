@@ -60,7 +60,6 @@ describe('query-core re-export parity', () => {
     'CancelledError',
     'defaultShouldDehydrateMutation',
     'defaultShouldDehydrateQuery',
-    'dehydrate',
     'hashKey',
     'hydrate',
     'isCancelledError',
@@ -84,6 +83,18 @@ describe('query-core re-export parity', () => {
     expect(PyreonQuery.QueryClient).not.toBe(QueryCore.QueryClient)
     expect(new PyreonQuery.QueryClient()).toBeInstanceOf(QueryCore.QueryClient)
     expect(Object.getPrototypeOf(PyreonQuery.QueryClient)).toBe(QueryCore.QueryClient)
+  })
+
+  // `dehydrate` wraps query-core's: outside a server request a request-scoped client is
+  // shared by every caller, so it returns only seeded data there. Everywhere else it is
+  // query-core's, same signature and result.
+  it('dehydrate wraps query-core\'s and returns the same state outside a server', () => {
+    expect(PyreonQuery.dehydrate).not.toBe(QueryCore.dehydrate)
+    const client = makeClient()
+    client.setQueryData(['d'], { v: 1 })
+    const ours = PyreonQuery.dehydrate(client)
+    const theirs = QueryCore.dehydrate(client)
+    expect(ours.queries.map((q) => [q.queryHash, q.state.data])).toEqual(theirs.queries.map((q) => [q.queryHash, q.state.data]))
   })
 
   // Same for the caches, so a cache subclass's overrides run per server request.

@@ -2,7 +2,7 @@
 //
 // Deny by default (#4998): what is written to a module-level `QueryClient`
 // OUTSIDE a server request (an API route, a server action, middleware, startup
-// code) never reaches a page. Public data every visitor may see goes in through
+// code) is never rendered or dehydrated by a request. Public data every visitor may see goes in through
 // the one explicit opt-in, `prefetchForEveryRequest`, which seeds a store kept
 // apart from the cache ordinary calls write. And the dev warnings that point to
 // both fixes.
@@ -43,7 +43,7 @@ afterEach(() => warn.mockRestore())
 
 const queryWarnings = () => warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('QueryClient'))
 
-// ─── 1. Writes outside a request never reach a page ──────────────────────────
+// ─── 1. Writes outside a request are never rendered by one ───────────────────
 
 /** A page that renders `['me']` and the state it would dehydrate, both from inside the request. */
 function app(shared: QueryClient, middleware: Middleware[]) {
@@ -77,7 +77,7 @@ function app(shared: QueryClient, middleware: Middleware[]) {
 
 const html = async (res: Promise<Response>) => (await (await res).text()).replaceAll('&quot;', '"')
 
-describe('data written to the client outside a request never reaches a page', () => {
+describe('data written to the client outside a request is never rendered or dehydrated by a request', () => {
   it('an API route’s fetchQuery for alice: bob’s and an anonymous page render their own data', async () => {
     const shared = new QueryClient()
     const handler = app(shared, [
@@ -138,7 +138,7 @@ describe('data written to the client outside a request never reaches a page', ()
 const posts = { banners: [] as string[], title: 'public posts' }
 
 describe('prefetchForEveryRequest: public data every request starts from', () => {
-  it('the custom-server recipe: renders the data with no fetch, and the dehydrated state agrees', async () => {
+  it('the custom-server recipe (render + dehydrate in one runWithRequestContext): no fetch, the state agrees', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })
     await client.prefetchForEveryRequest({ queryKey: ['posts'], queryFn: async () => posts.title })
     let fetched = 0
@@ -154,10 +154,17 @@ describe('prefetchForEveryRequest: public data every request starts from', () =>
 
       return h('p', null, () => q.data() ?? 'loading')
     }
+    // An API route on the same server, outside any request, for alice.
+    await client.fetchQuery({ queryKey: ['me'], queryFn: async () => 'secret-of-alice' })
+    warn.mockClear()
     for (let i = 0; i < 2; i++) {
-      const out = await renderToString(h(QueryClientProvider, { client }, h(Page, null)))
-      expect(out).toBe('<p>public posts</p>')
-      expect(dehydrate(client).queries.map((q) => q.state.data)).toEqual(['public posts'])
+      const { html, state } = await runWithRequestContext(async () => {
+        const out = await renderToString(h(QueryClientProvider, { client }, h(Page, null)))
+
+        return { html: out, state: dehydrate(client).queries.map((q) => q.state.data) }
+      })
+      expect(html).toBe('<p>public posts</p>')
+      expect(state).toEqual(['public posts'])
     }
     expect(fetched).toBe(0)
     expect(queryWarnings(), 'the explicit opt-in is not a misuse').toEqual([])
