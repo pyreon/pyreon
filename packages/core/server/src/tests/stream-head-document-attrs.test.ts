@@ -119,6 +119,7 @@ describe('stream mode + client navigation: head removes only its own class token
         useHead({ htmlAttrs: { class: 'dark wide' } })
         return h('p', null, 'late')
       }
+
       return h(Wide, null)
     }) as unknown as ComponentFn
     function Page() {
@@ -145,6 +146,7 @@ describe('stream mode + client navigation: head removes only its own class token
       useHead((): UseHeadInput =>
         route() === 'themed' ? { htmlAttrs: { class: 'dark wide', lang: 'cs' }, bodyAttrs: { class: 'home' } } : {},
       )
+
       return h('div', null)
     }
     dispose = mount(h(HeadProvider, { context: createHeadContext(), children: h(ClientPage, null) }), container)

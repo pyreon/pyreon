@@ -485,6 +485,43 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
 }
 
 /**
+ * The streamed document's shell and head (#5011): a head collector provided at
+ * request scope, and `renderShell` for `renderToStream`'s `shellPrefix`. The
+ * head slot holds the preloads and then the page's head tags, as in string
+ * mode (a page with no head keeps the exact bytes it had before), and the
+ * `htmlAttrs` / `bodyAttrs` known at the shell are written into its `<html>` /
+ * `<body>` tags (`shellDocumentAttrs`). `interleave` delivers later changes.
+ */
+function streamShellHead(
+  compiled: CompiledTemplate,
+  appPreload: string,
+  nonce: string | undefined,
+  reportStreamError: ((err: unknown) => void) | undefined,
+): { renderShell: () => string; interleave: () => string } {
+  const head = createStreamHead({
+    nonce,
+    onError: (err) => {
+      logServerError('useHead() could not be serialized for the streamed head; it was left out', '', err)
+      reportStreamError?.(err)
+    },
+  })
+  provide(HeadContext, head.context)
+  let [p0, p1] = compiled.parts
+  const renderShell = (): string => {
+    const tags = head.shell((htmlAttrs, bodyAttrs) => {
+      const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
+      p0 = shell.p0
+      p1 = shell.p1
+      return shell
+    })
+
+    return p0 + (appPreload && tags ? `${appPreload}\n${tags}` : appPreload + tags) + p1
+  }
+
+  return { renderShell, interleave: head.update }
+}
+
+/**
  * Streaming mode: the document goes out as soon as the app SHELL has rendered
  * (everything outside pending Suspense boundaries, including awaited async
  * components), then each Suspense boundary streams as it resolves, out of
@@ -548,32 +585,9 @@ async function renderStreamResponse(
 
   // Use pre-split parts: [before-head, between-head-app, between-app-scripts, after-scripts]
   const [, , p2, p3] = compiled.parts
-  // The shell's parts; `htmlAttrs` / `bodyAttrs` known at the shell are
-  // written into their `<html>` / `<body>` tags (`shellDocumentAttrs`).
-  let [p0, p1] = compiled.parts
-  const appPreload = islandsOnly ? '' : preload.app
-  // The head slot holds the preloads and then the page's head tags, as in
-  // string mode. A page with no head keeps the exact bytes it had before.
-  const shellHead = (head: string): string =>
-    p0 + (appPreload && head ? `${appPreload}\n${head}` : appPreload + head) + p1
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
-  const head = createStreamHead({
-    nonce,
-    onError: (err) => {
-      logServerError('useHead() could not be serialized for the streamed head; it was left out', '', err)
-      reportStreamError?.(err)
-    },
-  })
-  provide(HeadContext, head.context)
-  const renderShell = (): string =>
-    shellHead(
-      head.shell((htmlAttrs, bodyAttrs) => {
-        const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
-        p0 = shell.p0
-        p1 = shell.p1
-        return shell
-      }),
-    )
+  const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, nonce, reportStreamError)
+  const renderShell = head.renderShell
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
   let shellSent = false
@@ -590,7 +604,7 @@ async function renderStreamResponse(
     nonce?: string
     shellPrefix: () => string
     interleave: () => string
-  } = { shellPrefix: renderShell, interleave: head.update }
+  } = { shellPrefix: renderShell, interleave: head.interleave }
   if (signal !== undefined) streamOptions.signal = signal
   if (suspenseTimeoutMs !== undefined) streamOptions.suspenseTimeoutMs = suspenseTimeoutMs
   if (nonce) streamOptions.nonce = nonce
