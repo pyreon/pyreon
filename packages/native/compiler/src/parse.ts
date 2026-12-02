@@ -184,6 +184,11 @@ interface ParseCtx {
    */
   componentDeclRequests: Map<string, { head: DeclIR[]; tail: DeclIR[] }>
   /**
+   * The names another compiled file of this build imports from this one (`ModuleIndex.importedNames`): a hook among
+   * them is inlined there, so its own declaration having no output here is expected. Empty for a lone `transform`.
+   */
+  importedElsewhere?: ReadonlySet<string> | undefined
+  /**
    * Per-component HOOK-FIELD aliases: a destructured local name →
    * `{ object, field }` where `object` is a synthetic single-binding
    * container name. Populated from `const { data, isPending } =
@@ -261,6 +266,11 @@ export interface ParseOptions {
    * the file is parsed alone, as before.
    */
   readonly resolution?: ImportResolution | undefined
+  /**
+   * The names another compiled file of this build imports from this one (`ModuleIndex.importedNames`, read through
+   * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
+   */
+  readonly importedElsewhere?: ReadonlySet<string> | undefined
 }
 
 export function parsePyreon(
@@ -274,7 +284,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -306,7 +316,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
   const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
-  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []))
+  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule.importedElsewhere)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
 
@@ -370,8 +380,10 @@ function parsePyreonClassic(
   source: string,
   filename = 'input.tsx',
   externalTypes: ReadonlySet<string> = new Set(),
+  importedElsewhere: ReadonlySet<string> = new Set(),
 ): ParseResult {
   const ctx: ParseCtx = {
+    importedElsewhere,
     warnings: [],
     source,
     filename,
@@ -3522,8 +3534,19 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // Decided by the BODY, not the name: a `use*` function that returns JSX is a view helper and keeps the component
   // path (and its "calls a JSX-returning helper as a FUNCTION" warning at a call site); reading it as a hook dropped
   // its declaration while the call site still referenced it, which failed to build with nothing said.
+  // A hook reaching here was NOT inlined into any component of this file (an inlined one is removed first), so it
+  // lowers nowhere unless another compiled file of the build imports it and inlines it there. Said, not dropped
+  // silently: it used to emit as a View around its raw body (`useQuery(` verbatim), which at least failed to build.
   if (/^use[A-Z0-9]/.test(name) && !returnContainsJsx(returnExpr)) {
     ctx.componentDeclRequests.clear()
+    if (ctx.importedElsewhere?.has(name) !== true) {
+      ctx.warnings.push(
+        `${name}() is a hook that is not inlined into any component of ${ctx.filename ?? 'input.tsx'}, so it is not ` +
+          `lowered: native code has no standalone hook — it inlines one only where a component calls it as a whole ` +
+          `statement \`const x = ${name}(…)\` (in this file or another file of the same build), and any other call ` +
+          `names a declaration that does not exist natively. Call it that way, or remove it.`,
+      )
+    }
 
     return null
   }

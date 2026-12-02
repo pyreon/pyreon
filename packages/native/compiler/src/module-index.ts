@@ -187,7 +187,8 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
 
         return parsed.errors.length > 0 ? bodyIn(view)(file) : ((parsed.program as Node).body as Node[])
       }
-      const graph = index.memo(`imports\0${view.key}`, () => importGraph(index, view, body))
+      // Keyed by the reader too: a graph read without hook inlining must never answer a caller that reads through it.
+      const graph = index.memo(`imports\0${inlined === undefined ? 'raw' : 'inlined'}\0${view.key}`, () => importGraph(index, view, body))
 
       return graph.get(pathKey(path)) ?? EMPTY_NAMES
     },

@@ -153,7 +153,8 @@ function siblingResolution(
  */
 function parseWithSiblings(source: string, filename: string | undefined, resolution: ImportResolution): CompilerModule {
   const imported = importedDeclarationsAfterInlining(source, filename, resolution)
-  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution }))
+  const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
+  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere }))
   module.moduleItems.push(...imported.moduleItems)
   module.warnings.push(...imported.warnings)
   // A sibling's type this file already has (copied in with an imported type) is not added twice.
@@ -176,18 +177,36 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
  * `@pyreon/router`) never does, so most files skip the extra inlining pass.
  */
 function importsAppHook(source: string, filename: string, index: ModuleIndex): boolean {
-  for (const m of source.matchAll(IMPORT_STATEMENT)) {
-    if (!/\buse[A-Z0-9]/.test(m[1]!) || !index.isAppImport(filename, m[2]!)) continue
+  for (const imp of valueImports(source, filename)) {
+    if (!imp.names.some((l) => /^use[A-Z0-9]/.test(l)) || !index.isAppImport(filename, imp.spec)) continue
     // The hook's module must itself import a VALUE from an app module for its inlining to bring one along.
-    const home = index.resolve(filename, m[2]!)
+    const home = index.resolve(filename, imp.spec)
     if (home === undefined) continue
-    for (const h of home.source.matchAll(IMPORT_STATEMENT)) if (!/^type\b/.test(h[1]!) && index.isAppImport(home.path, h[2]!)) return true
+    if (valueImports(home.source, home.path).some((h) => index.isAppImport(home.path, h.spec))) return true
   }
 
   return false
 }
 
-const IMPORT_STATEMENT = /\bimport\s+([^;]*?)\s+from\s+['"]([^'"]+)['"]/g
+/**
+ * The value `import` declarations of `source` (a whole `import type` left out), read from its AST: a regex over the
+ * raw text read imports inside comments and, lazy up to the next `;`, rescanned to the end of the file from every
+ * `import` without a `from` — quadratic on hostile input (60k unclosed `import {` took 25 s).
+ */
+function valueImports(source: string, filename: string): { readonly spec: string; readonly names: readonly string[] }[] {
+  if (!/\bimport\b/.test(source)) return []
+  const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const out: { spec: string; names: string[] }[] = []
+  type Specifier = { local: { name: string }; imported?: { name?: string; value?: string } }
+  for (const stmt of parsed.program.body as { type: string; importKind?: string; source?: { value: string }; specifiers?: Specifier[] }[]) {
+    if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type' || stmt.source === undefined) continue
+    // Both spellings of a renamed import (`useCart as cart`) count, as the clause text did.
+    const names = (stmt.specifiers ?? []).flatMap((sp) => [sp.local.name, sp.imported?.name ?? sp.imported?.value ?? sp.local.name])
+    out.push({ spec: stmt.source.value, names })
+  }
+
+  return out
+}
 
 /**
  * What `source`'s imports bind, read from the source as hook inlining leaves it: a hook from another module brings
@@ -211,6 +230,23 @@ function importedDeclarationsAfterInlining(source: string, filename: string | un
 }
 
 /**
+ * The names another compiled file of this build imports from `filename`, each compiled file read as hook inlining
+ * leaves it (an import a hook from another module brings in counts). The one reading of the import graph: module
+ * visibility and the "hook not inlined" warning (`parse.ts`) must agree on it.
+ */
+function importedByBuild(filename: string | undefined, resolution: ImportResolution): ReadonlySet<string> {
+  if (filename === undefined) return new Set()
+  const { index } = resolution
+  const inlined = (file: string): string | undefined => {
+    const text = index.source(file, resolution.view)
+
+    return text === undefined || !importsAppHook(text, file, index) ? undefined : inlinedSibling(file, index, { resolution, prepare: prepareForInlining }).code
+  }
+
+  return index.importedNames(isAbsolute(filename) ? filename : resolve(filename), resolution.view, inlined)
+}
+
+/**
  * The exported values of `source` that must be module-visible natively: those another file of THIS build imports
  * (`ModuleIndex.importedNames`). Every other export stays file-private exactly as before, so two files exporting a
  * common name (`styles`, `config`, `TITLE`) that no one imports never clash in the one Swift module / Kotlin package;
@@ -220,13 +256,7 @@ function moduleVisibleNames(source: string, filename: string | undefined, resolu
   // Visibility is a property of module BINDINGS (`let` / `val`); a file that exports none (only components, helpers,
   // types) needs no import graph.
   if (filename === undefined || moduleDecls.size === 0 || !/\bexport\b/.test(source)) return new Set()
-  const { index } = resolution
-  const inlined = (file: string): string | undefined => {
-    const text = index.source(file, resolution.view)
-
-    return text === undefined || !importsAppHook(text, file, index) ? undefined : inlinedSibling(file, index, { resolution, prepare: prepareForInlining }).code
-  }
-  const imported = index.importedNames(isAbsolute(filename) ? filename : resolve(filename), resolution.view, inlined)
+  const imported = importedByBuild(filename, resolution)
   if (imported.size === 0) return new Set()
   const parsed = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
   if (parsed.errors.length > 0) return new Set()
