@@ -97,6 +97,7 @@ async function vite(entry: string, ssr: boolean): Promise<{ code: string; resolv
 
             return r
           }
+
           return /^[^./\0]/.test(id) ? { id, external: true } : undefined
         },
         load: (id) => (id === '\0virtual:entry' ? entry : undefined),

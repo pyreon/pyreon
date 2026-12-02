@@ -2836,8 +2836,8 @@ export const collections = {
     pattern: /@pyreon\/query's browser build is running on a server/,
     diagnose: () => ({
       cause:
-        "A server bundle resolved `@pyreon/query`'s `browser` export condition, so it runs the browser build, which has no request scoping: a module-level `QueryClient` would be one cache for every visitor. It threw instead of sharing data. Its default entry (resolved by Node, Bun, Deno, Wrangler's `workerd` / `worker`, Vercel Edge's `edge-light`, and Vite SSR) is request-scoped.",
-      fix: "Resolve `@pyreon/query`'s default entry in the server build: remove `browser` from that build's resolve conditions (Vite: `ssr.resolve.conditions`; esbuild: `conditions`, or `platform: 'node'`), or add `workerd`, `worker` or `edge-light`, which `@pyreon/query` lists before `browser`. The client build keeps `browser`.",
+        "A server bundle resolved the `browser` export condition of @pyreon/query, so it runs the browser build, which has no request scoping: a module-level `QueryClient` would be one cache for every visitor. It threw instead of sharing data. Its default entry (resolved by Node, Bun, Deno, Wrangler's `workerd` / `worker`, Vercel Edge's `edge-light`, and Vite SSR) is request-scoped.",
+      fix: "Resolve the default entry of @pyreon/query in the server build: remove `browser` from that build's resolve conditions (Vite: `ssr.resolve.conditions`; esbuild: `conditions`, or `platform: 'node'`), or add `workerd`, `worker` or `edge-light`, which @pyreon/query lists before `browser`. The client build keeps `browser`.",
       fixCode: "// vite.config.ts: a webworker SSR target defaults to `browser`\nexport default defineConfig({\n  ssr: { target: 'webworker', resolve: { conditions: ['worker', 'module'] } },\n})",
     }),
   },

@@ -14,7 +14,7 @@ const THROWN =
 describe('diagnose: @pyreon/query browser build on a server', () => {
   it('explains the misresolved export condition and how to fix it', () => {
     const d = diagnoseError(THROWN)
-    expect(d?.cause).toContain("resolved `@pyreon/query`'s `browser` export condition")
+    expect(d?.cause).toContain('resolved the `browser` export condition of @pyreon/query')
     expect(d?.fix).toContain('ssr.resolve.conditions')
     expect(d?.fixCode).toContain("target: 'webworker'")
   })

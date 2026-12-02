@@ -100,6 +100,48 @@ function collectPackageDirs(): string[] {
   return out
 }
 
+/** Every file some export key's `import` condition builds (absolute paths). */
+function importTargets(pkgDir: string, exportsObj: Record<string, unknown>): Set<string> {
+  const built = new Set<string>()
+  for (const v of Object.values(exportsObj)) {
+    const target = v !== null && typeof v === 'object' ? (v as Record<string, unknown>).import : undefined
+    if (typeof target === 'string') built.add(resolve(pkgDir, target))
+  }
+
+  return built
+}
+
+/** Invariant 5 for one key: its other conditions point at files some key builds, and none is `node`. */
+function conditionTargetViolations(
+  pkg: string,
+  exportKey: string,
+  cond: Record<string, unknown>,
+  pkgDir: string,
+  builtTargets: Set<string>,
+): Violation[] {
+  const out: Violation[] = []
+  for (const [condName, target] of Object.entries(cond)) {
+    if (['bun', 'import', 'types', 'default'].includes(condName) || typeof target !== 'string') continue
+    if (condName === 'node') {
+      out.push({
+        pkg,
+        exportKey,
+        kind: 'unbuilt-condition-target',
+        detail: `exports["${exportKey}"].node: the build tool turns a \`node\` condition into a SECOND, separate platform-node bundle written to "${target}", outside the shared chunks (every class inlined again); which of the two builds lands last decides what ships. Remove it: Node and Bun fall through to \`import\`, and a \`browser\` condition never matches them`,
+      })
+    } else if (target.endsWith('.js') && !builtTargets.has(resolve(pkgDir, target))) {
+      out.push({
+        pkg,
+        exportKey,
+        kind: 'unbuilt-condition-target',
+        detail: `exports["${exportKey}"].${condName} → "${target}" is not the \`import\` target of any export key, so the build never produces it (the tool ignores the "${condName}" condition). Give it its own key, e.g. "./${target.replace(/^\.\/lib\//, '').replace(/\.js$/, '')}": { bun: ./src/….ts, import: "${target}", types: … }`,
+      })
+    }
+  }
+
+  return out
+}
+
 function checkPackage(pkgDir: string): Violation[] {
   const pkgJsonPath = join(pkgDir, 'package.json')
   const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
@@ -120,11 +162,7 @@ function checkPackage(pkgDir: string): Violation[] {
   const sourceDir = join(pkgDir, 'src')
   const violations: Violation[] = []
   // Invariant 5 bookkeeping: every file some key's `import` builds.
-  const builtTargets = new Set<string>()
-  for (const v of Object.values(exportsObj)) {
-    const target = v !== null && typeof v === 'object' ? (v as Record<string, unknown>).import : undefined
-    if (typeof target === 'string') builtTargets.add(resolve(pkgDir, target))
-  }
+  const builtTargets = importTargets(pkgDir, exportsObj)
   // Invariant 4 bookkeeping: output target → the first key that claimed it.
   const outputOwners = new Map<string, string>()
 
@@ -152,24 +190,7 @@ function checkPackage(pkgDir: string): Violation[] {
     const cond = exportVal as Record<string, unknown>
 
     // Invariant 5 — every other condition points at a file some key builds.
-    for (const [condName, target] of Object.entries(cond)) {
-      if (['bun', 'import', 'types', 'default'].includes(condName) || typeof target !== 'string') continue
-      if (condName === 'node') {
-        violations.push({
-          pkg: name,
-          exportKey,
-          kind: 'unbuilt-condition-target',
-          detail: `exports["${exportKey}"].node: the build tool turns a \`node\` condition into a SECOND, separate platform-node bundle written to "${target}", outside the shared chunks (every class inlined again); which of the two builds lands last decides what ships. Remove it: Node and Bun fall through to \`import\`, and a \`browser\` condition never matches them`,
-        })
-      } else if (target.endsWith('.js') && !builtTargets.has(resolve(pkgDir, target))) {
-        violations.push({
-          pkg: name,
-          exportKey,
-          kind: 'unbuilt-condition-target',
-          detail: `exports["${exportKey}"].${condName} → "${target}" is not the \`import\` target of any export key, so the build never produces it (the tool ignores the "${condName}" condition). Give it its own key, e.g. "./${target.replace(/^\.\/lib\//, '').replace(/\.js$/, '')}": { bun: ./src/….ts, import: "${target}", types: … }`,
-        })
-      }
-    }
+    violations.push(...conditionTargetViolations(name, exportKey, cond, pkgDir, builtTargets))
 
     // Invariant 4 — one output file per key.
     for (const condName of ['import', 'types'] as const) {
