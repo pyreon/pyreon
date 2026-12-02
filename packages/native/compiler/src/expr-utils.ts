@@ -1692,6 +1692,13 @@ export function synthStructSuffix(): string {
   return _synthStructSuffix
 }
 
+const UNTYPEABLE_LITERAL_WARNING = /^object literal \{ ([^,}]+?)(?:,[^}]*)? \}: no struct could be synthesized/
+
+/** Whether `warning` is the emitters' untypeable-object-literal warning (`warnUntypeableObjectLiteral`). */
+export function isUntypeableLiteralWarning(warning: string): boolean {
+  return UNTYPEABLE_LITERAL_WARNING.test(warning)
+}
+
 /**
  * Whether an "object literal { a, b }: no struct could be synthesized" warning describes code that is in the FINAL
  * emit. Every untypeable literal the emitters reach is named (`untypeableFieldReason` always has a cause), but an
@@ -1705,7 +1712,7 @@ export function synthStructSuffix(): string {
  * as written on Kotlin. Searching the source name on Swift dropped the warning for every non-identifier key.
  */
 export function untypeableLiteralSurvives(warning: string, code: string, target: string): boolean {
-  const m = /^object literal \{ ([^,}]+?)(?:,[^}]*)? \}: no struct could be synthesized/.exec(warning)
+  const m = UNTYPEABLE_LITERAL_WARNING.exec(warning)
   if (m === null) return true
   const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const label = untypeableTupleLabel(m[1]!, target)

@@ -207,7 +207,10 @@ import { ${imports} } from '@pyreon/charts'
 interface Row { m: string; v: number; lo: number; hi: number; o: number; h: number; l: number; c: number; vals: number[] }
 const ROWS: Row[] = [{ m: 'Jan', v: 10, lo: 5, hi: 15, o: 1, h: 2, l: 0, c: 1, vals: [1, 2, 3] }]
 const mk = () => (d: Row) => d.v
-const handlers = { pick: (i: number) => { } }
+// Annotated: an un-annotated \`{ pick: (i) => … }\` has no synthesizable struct and emits the tuple
+// \`(pick = { i -> "" })\`, which is not Kotlin (it is named by the untypeable-literal warning).
+interface Handlers { pick: (i: number) => void }
+const handlers: Handlers = { pick: (i: number) => { } }
 export function C() { return <Stack>${jsx}</Stack> }`
 
   it.each([
