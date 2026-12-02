@@ -261,9 +261,16 @@ function aliasCandidates(spec: string, aliases: Aliases): string[] {
     if (best === undefined || prefix > best.prefix) best = { pattern: p, star, prefix }
   }
   // A matching `paths` pattern decides alone: TypeScript does not fall back to `baseUrl` when its targets find nothing.
-  if (best !== undefined) return best.pattern.targets.map((t) => t.replace('*', best!.star))
+  if (best !== undefined) return best.pattern.targets.map((t) => substituteStar(t, best!.star))
 
   return aliases.baseUrl === undefined ? [] : [resolve(aliases.baseUrl, spec)]
+}
+
+/** A `paths` target with its one `*` (TypeScript allows at most one) replaced by what the pattern captured. */
+function substituteStar(target: string, captured: string): string {
+  const star = target.indexOf('*')
+
+  return star === -1 ? target : target.slice(0, star) + captured + target.slice(star + 1)
 }
 
 /** What `*` captures when `spec` matches `pattern` (`''` for an exact pattern); `undefined` when it does not match. */
