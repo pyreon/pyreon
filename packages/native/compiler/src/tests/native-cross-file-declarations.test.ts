@@ -394,6 +394,26 @@ export function App() {
     }
     expectModuleCompiles(built)
   }, TOOLCHAIN_TIMEOUT)
+
+  // #4990, same file: a typed arrow const that calls another arrow const, called in JSX. Main emitted `f + "!"` and
+  // `"a" + n` (the closures, not their results) and the module compiled on neither target, with no warning.
+  it('#4990: a same-file closure const calling another closure const keeps both calls', () => {
+    const built = build({
+      'App.tsx': `import { Text } from '@pyreon/primitives'
+const n = (): string => 'n'
+const f = (): string => 'a' + n()
+export function App() {
+  return <Text>{f() + '!'}</Text>
+}
+`,
+    })
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(built.warnings['App.tsx']![target]).toEqual([])
+      expect(built.code['App.tsx']![target]).toContain('"a" + n()')
+      expect(built.code['App.tsx']![target]).toContain('f() + "!"')
+    }
+    expectModuleCompiles(built)
+  }, TOOLCHAIN_TIMEOUT)
 })
 
 // Review of #4994 (5a): a hook from a `.ts` module that reads `LIMIT` from `config.tsx` brings that import into the

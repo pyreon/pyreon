@@ -3519,7 +3519,10 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // A `use*` function that is not a pure helper (routed above) is a HOOK: called, never rendered — JSX cannot render
   // a lowercase tag as a component — so reading a zero-parameter `useCart()` holding a signal as one emitted
   // `struct useCart: View` around it (uncompilable). A hook is inlined where it is called (`inline-hooks.ts`).
-  if (/^use[A-Z0-9]/.test(name)) {
+  // Decided by the BODY, not the name: a `use*` function that returns JSX is a view helper and keeps the component
+  // path (and its "calls a JSX-returning helper as a FUNCTION" warning at a call site); reading it as a hook dropped
+  // its declaration while the call site still referenced it, which failed to build with nothing said.
+  if (/^use[A-Z0-9]/.test(name) && !returnContainsJsx(returnExpr)) {
     ctx.componentDeclRequests.clear()
 
     return null

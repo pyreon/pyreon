@@ -425,3 +425,47 @@ describe('cross-file compatibility: what compiled on main still compiles (both t
     }
   })
 })
+
+// A `use*` function that RETURNS JSX is a view helper, not a hook: the hook reading (never a component) is decided by
+// the body, not the name. Main emitted these as a view (`struct useBanner: View` / `fun useBanner()`) and named the
+// function call ("calls a JSX-returning helper as a FUNCTION"); reading every `use*` as a hook dropped the declaration,
+// so the call site referenced nothing (swiftc "cannot find 'useBanner' in scope", kotlinc unresolved reference) and
+// nothing was said.
+const JSX_HELPER_CALL = 'calls a JSX-returning helper as a FUNCTION'
+const USE_VIEW: Record<string, { body: string; call: string; compiles: boolean }> = {
+  'a zero-parameter `useBanner()` returning JSX [main: compiles, named]': {
+    body: `function useBanner() {\n  return <Text>hi</Text>\n}\n`,
+    call: 'useBanner()',
+    compiles: true,
+  },
+  'a stateful `useBanner()` returning JSX [main: compiles, named]': {
+    body: `function useBanner() {\n  const n = signal(0)\n  return <Button onPress={() => n.set(n() + 1)}>{String(n())}</Button>\n}\n`,
+    call: 'useBanner()',
+    compiles: true,
+  },
+  'a conditional-JSX `useMaybe()` [main: compiles, named]': {
+    body: `function useMaybe() {\n  const on = signal(true)\n  return on() ? <Text>on</Text> : null\n}\n`,
+    call: 'useMaybe()',
+    compiles: true,
+  },
+  // Does not build on main either (the parameter is not a prop), but main SAID so; it must not go silent.
+  '`useRow(n)` with a parameter returning JSX [main: named, does not build]': {
+    body: `function useRow(n: number) {\n  return <Text>{String(n)}</Text>\n}\n`,
+    call: 'useRow(1)',
+    compiles: false,
+  },
+}
+
+describe('a `use*` function returning JSX keeps main\'s view-helper path (both targets)', () => {
+  for (const [label, row] of Object.entries(USE_VIEW)) {
+    it(label, () => {
+      const built = build({ 'App.tsx': `${SCOPE_IMPORTS}${row.body}export function App() {\n  return <Stack>{${row.call}}</Stack>\n}\n` })
+      for (const target of ['swift', 'kotlin'] as const) {
+        const warnings = built[target].flatMap((o) => o.warnings)
+        expect(warnings.some((w) => w.includes(JSX_HELPER_CALL)), `${target}: ${JSX_HELPER_CALL} in ${JSON.stringify(warnings)}`).toBe(true)
+        expect(built[target][0]!.code, target).not.toContain('pyreonOptionalText(use')
+      }
+      if (row.compiles) expectCompiles(built)
+    })
+  }
+})
