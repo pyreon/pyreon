@@ -159,3 +159,12 @@ export async function runRow(core: PaletteCore, results: Results, item: ResultIt
     if (core.runController === controller) core.runController = null
   }
 }
+
+/** Ask the failed async sources (the page's, and the failed `inline` ones) again for the current query. */
+export function retrySources(core: PaletteCore): void {
+  if (!core.open.peek()) return
+  batch(() => {
+    core.source.retry()
+    core.inline.retry()
+  })
+}

@@ -16,7 +16,13 @@ export interface Source {
   readonly error: Signal<unknown>
   /** Ask for the results of `query`. Debounced unless `immediate`. A newer request supersedes (and aborts) an older one. */
   request(load: SourceFn, query: string, immediate: boolean): void
-  /** Abort the pending request and drop the timer; the results stay. */
+  /**
+   * Ask again, at once, for the query whose request failed: the same source function and query, with a new ticket and a new
+   * AbortSignal, so it is superseded (and aborted) by any later request like every other request. Returns `false` and does
+   * nothing unless the latest request failed.
+   */
+  retry(): boolean
+  /** Abort the pending request and drop the timer; the results stay, the error goes (it belonged to the request). */
   cancel(): void
   /** Cancel and forget the results and the error. */
   reset(): void
@@ -40,6 +46,8 @@ export function createSource(debounceMs: number): Source {
   let ticket = 0
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** The latest request, kept so a failed one can be asked again. Forgotten by `cancel` and `reset`. */
+  let last: { load: SourceFn; query: string } | null = null
 
   function stop(): void {
     ticket++
@@ -100,24 +108,38 @@ export function createSource(debounceMs: number): Source {
     }
   }
 
+  function request(load: SourceFn, query: string, immediate: boolean): void {
+    stop()
+    last = { load, query }
+    const mine = ticket
+    loading.set(true)
+    error.set(undefined)
+    if (immediate || debounceMs <= 0) start(load, query, mine)
+    else timer = setTimeout(() => start(load, query, mine), debounceMs)
+  }
+
   return {
     results,
     loading,
     error,
-    request(load, query, immediate) {
-      stop()
-      const mine = ticket
-      loading.set(true)
-      error.set(undefined)
-      if (immediate || debounceMs <= 0) start(load, query, mine)
-      else timer = setTimeout(() => start(load, query, mine), debounceMs)
+    request,
+    retry() {
+      if (last === null || error.peek() === undefined) return false
+      request(last.load, last.query, true)
+
+      return true
     },
     cancel() {
       stop()
-      loading.set(false)
+      last = null
+      batch(() => {
+        loading.set(false)
+        error.set(undefined)
+      })
     },
     reset() {
       stop()
+      last = null
       batch(() => {
         loading.set(false)
         results.set([])

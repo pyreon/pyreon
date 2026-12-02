@@ -66,18 +66,50 @@ export function CommandLoading(props: { class?: string; children?: VNodeChild })
   )
 }
 
+export interface CommandErrorProps {
+  class?: string
+  /** Replace the message. Default `messages.failed(error)`. */
+  children?: VNodeChild
+  /**
+   * Add a button that asks the failed async sources again (`palette.retry()`), labelled with `messages.retry`. Shown only
+   * while a source has failed (`palette.canRetry()`), not for a failed run. Default `false`; the default dialog turns it on.
+   */
+  retry?: boolean
+  /** Class of the retry button. Default `pcmd-retry`. */
+  retryClass?: string
+}
+
 /**
- * Why the rows are missing: the async source or the run failed. Hidden from assistive technology, because the live region
- * already says it.
+ * Why the rows are missing: the async source or the run failed. The message is hidden from assistive technology, because
+ * the live region already says it. With `retry`, a button asks the failed sources again.
  */
-export function CommandError(props: { class?: string; children?: VNodeChild }): VNodeChild {
+export function CommandError(props: CommandErrorProps): VNodeChild {
   const palette = usePalette()
+  const message = (): VNodeChild => props.children ?? (() => palette.messages.failed(palette.error()))
+
+  // The button is about to leave (the error clears as the retry starts): focus goes back to the input, which owns the keyboard.
+  const retry = (): void => {
+    document.getElementById(palette.ids.input)?.focus({ preventScroll: true })
+    palette.retry()
+  }
 
   return (
     <Show when={() => palette.status() === 'error'}>
-      <div class={props.class ?? 'pcmd-error'} aria-hidden="true">
-        {props.children ?? (() => palette.messages.failed(palette.error()))}
-      </div>
+      {props.retry === true ? (
+        // Not aria-hidden as a whole: a focusable button must not sit inside a hidden subtree.
+        <div class={props.class ?? 'pcmd-error'}>
+          <span aria-hidden="true">{message()}</span>
+          <Show when={() => palette.canRetry()}>
+            <button type="button" class={props.retryClass ?? 'pcmd-retry'} onClick={retry}>
+              {() => palette.messages.retry}
+            </button>
+          </Show>
+        </div>
+      ) : (
+        <div class={props.class ?? 'pcmd-error'} aria-hidden="true">
+          {message()}
+        </div>
+      )}
     </Show>
   )
 }

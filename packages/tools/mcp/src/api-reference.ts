@@ -9636,6 +9636,21 @@ palette.results().map((r) => r.id)   // => ['save']
     notes: '[EXPERIMENTAL] The state of a command palette with no markup. `open(page?)`, `close()`, `toggle()`, a query, a stack of nested pages (`back()`), `results()` (rows grouped and ranked, async rows as they arrive) and `groups()`, the active row and `move(...)`, `runActive()` (opens a page, or runs and closes unless `keepOpen`; an error stays on the palette), a polite `announcement()`, and `inputProps`, `listProps`, `itemProps(item)` and `groupProps(group)` for a renderer of your own. Registers `mod+k` through `@pyreon/hotkeys` (`hotkey: false` for none). `label`, `placeholder` and every text field of `messages` (`noResults`, `loading`, `recent`, `back`, `close`, ...) take a string or an accessor, resolved when rendered or announced, so a signal-backed locale (`() => i18n.t(...)`) updates open and closed palettes without remaking them; `palette.messages` resolves each field when read, so read it in an accessor (`aria-label={() => palette.messages.back}`). One palette is open at a time. Inert on the server. Added in v0.53.0.',
   },
 
+  'command/palette.retry': {
+    signature: '() => void',
+    example: `const commands = createCommands()
+let up = false
+const offline = () => { throw new Error('offline') }
+commands.register({ id: 'users', title: 'Users', children: () => (up ? [{ id: 'ada', title: 'Ada' }] : offline()) })
+const palette = createPalette({ commands, hotkey: false, debounce: 0 })
+palette.open('users')
+palette.status()   // => 'error'
+palette.canRetry()   // => true
+(up = true, palette.retry(), palette.results().map((r) => r.id))   // => ['ada']
+(up = true, palette.retry(), palette.canRetry())   // => false`,
+    notes: `[EXPERIMENTAL] Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source and each failed \`inline\` source; the sources that answered are not asked and their rows stay. The retried source is \`'loading'\` again with its error cleared, and a newer query, leaving the page or closing supersedes it and aborts its signal, as with any request. Does nothing when no source failed; a failed run is not retried. \`palette.canRetry()\` says whether there is something to retry (\`<CommandError retry />\` shows its button by it). There is no per-source reload: the palette exposes no source handles, and the failed sources are exactly the ones worth asking again. Added in v0.56.0.`,
+  },
+
   'command/CommandPalette': {
     signature: '(props: CommandPaletteProps) => VNode',
     example: `import { CommandPalette } from '@pyreon/command/components'
@@ -9712,11 +9727,11 @@ export const Busy = () => <CommandLoading />`,
   },
 
   'command/CommandError': {
-    signature: '(props: { class?, children? }) => VNode',
+    signature: '(props: { class?, children?, retry?, retryClass? }) => VNode',
     example: `import { CommandError } from '@pyreon/command/components'
 
-export const Failed = () => <CommandError />`,
-    notes: '[EXPERIMENTAL] Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. Added in v0.56.0.',
+export const Failed = () => <CommandError retry />`,
+    notes: '[EXPERIMENTAL] Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. With `retry`, a native `<button>` labelled `messages.retry` (default "Retry") calls `palette.retry()` and moves focus back to the input; it is shown only while a source has failed (`palette.canRetry()`), not for a failed run. The default dialog renders `<CommandError retry />`; in a layout of your own the button is off unless you pass `retry`. Added in v0.56.0.',
   },
 
   'command/usePalette': {
@@ -9794,7 +9809,7 @@ routeCommands(routes, { navigate: () => {}, filter: (r) => r.path !== '/' }).map
   },
 
   'command/Palette': {
-    signature: 'interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); messages; label(); placeholder(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }',
+    signature: 'interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); retry(); canRetry(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); messages; label(); placeholder(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }',
     example: 'const palette: Palette = createPalette({ hotkey: false })',
     notes: '[EXPERIMENTAL] What `createPalette` returns. Added in v0.53.0.',
   },

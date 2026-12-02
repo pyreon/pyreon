@@ -9,7 +9,7 @@ import { CommandEmpty, CommandError, CommandGroup, CommandLoading, groupKey, Pal
 import { Virtual } from './virtual-list'
 
 export { CommandEmpty, CommandError, CommandGroup, CommandItem, CommandLoading, CommandShortcut, Highlight, usePalette } from './parts'
-export type { CommandGroupProps, CommandItemProps, HighlightProps } from './parts'
+export type { CommandErrorProps, CommandGroupProps, CommandItemProps, HighlightProps } from './parts'
 
 /** Hidden from sight, still read by screen readers. */
 const VISUALLY_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0'
@@ -99,7 +99,7 @@ function DefaultLayout(props: CommandPaletteProps): VNodeChild {
       <CommandList virtualizeAfter={props.virtualizeAfter ?? 300} rowHeight={props.rowHeight ?? 40} />
       <CommandEmpty />
       <CommandLoading />
-      <CommandError />
+      <CommandError retry />
     </>
   )
 }

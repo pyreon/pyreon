@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCommands } from '../commands'
 import {
   CommandEmpty,
+  CommandError,
   CommandInput,
   CommandItem,
   CommandList,
@@ -553,8 +554,10 @@ describe('async states', () => {
     // The rows answered an older query, so they go (#4932); the error is shown instead of the empty state.
     expect(titles()).toEqual([])
     expect(document.querySelector('.pcmd-empty')).toBeNull()
-    expect(document.querySelector('.pcmd-error')?.textContent).toBe('Failed: offline')
-    expect(document.querySelector('.pcmd-error')?.getAttribute('aria-hidden')).toBe('true')
+    // The default dialog renders <CommandError retry />: the message is hidden (the live region says it), the button is not.
+    expect(document.querySelector('.pcmd-error > [aria-hidden=true]')?.textContent).toBe('Failed: offline')
+    expect(document.querySelector('.pcmd-error')?.getAttribute('aria-hidden')).toBeNull()
+    expect(document.querySelector('.pcmd-error .pcmd-retry')?.textContent).toBe('Retry')
     answer([])
     await type('again')
     await tick()
@@ -563,6 +566,130 @@ describe('async states', () => {
     expect(p.status()).toBe('idle')
     expect(document.querySelector('.pcmd-empty')?.textContent).toBe('No results')
     expect(document.querySelector('.pcmd-error')).toBeNull()
+  })
+})
+
+describe('the retry button (#4976)', () => {
+  /** A page source that fails until `up` is set, answering each request when the test says so. */
+  function flaky(): { up: boolean; calls: number; settleAll(): void } {
+    const state = { up: false, calls: 0, pending: [] as (() => void)[], settleAll: () => {} }
+    state.settleAll = () => {
+      for (const settle of state.pending.splice(0)) settle()
+    }
+    registry.register([
+      cmd('a'),
+      cmd('users', {
+        children: (query) =>
+          new Promise<Command[]>((resolve, reject) => {
+            state.calls++
+            state.pending.push(() => (state.up ? resolve([cmd(`u-${query}`, { title: `User ${query}` }), cmd('u2')]) : reject(new Error('offline'))))
+          }),
+      }),
+    ])
+
+    return state
+  }
+
+  const retryButton = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('.pcmd-retry')
+
+  it('the default dialog shows a native button labelled by messages.retry, only while a source has failed', async () => {
+    const s = flaky()
+    const p = await openPalette({ messages: { retry: () => 'Zkusit znovu' } })
+    expect(retryButton()).toBeNull()
+    p.open('users')
+    await tick()
+    expect(retryButton()).toBeNull()
+    s.settleAll()
+    await tick()
+    const button = retryButton() as HTMLButtonElement
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.type).toBe('button')
+    expect(button.textContent).toBe('Zkusit znovu')
+    expect(button.closest('[aria-hidden=true]')).toBeNull()
+  })
+
+  it('a click asks the source again, moves focus to the input, and the answer is listed with its first row active', async () => {
+    const s = flaky()
+    const p = await openPalette()
+    p.open('users')
+    await tick()
+    s.settleAll()
+    await tick()
+    expect(s.calls).toBe(1)
+    retryButton()!.focus()
+    s.up = true
+    retryButton()!.click()
+    expect(s.calls).toBe(2)
+    expect(document.activeElement).toBe(input())
+    await tick()
+    expect(retryButton()).toBeNull()
+    expect(document.querySelector('.pcmd-loading')).not.toBeNull()
+    s.settleAll()
+    await tick()
+    expect(titles()).toEqual(['User ', 'u2'])
+    expect(activeOption()?.textContent).toContain('User')
+    expect(document.activeElement).toBe(input())
+    // The keyboard works on the new rows from where focus landed.
+    key(input(), 'ArrowDown')
+    expect(p.activeId()).toBe('u2')
+  })
+
+  it('it is the last focusable element of the dialog (after the close button), and activating it while focused hands focus back to the input', async () => {
+    const s = flaky()
+    const p = await openPalette()
+    p.open('users')
+    await tick()
+    s.settleAll()
+    await tick()
+    // In DOM order after the input and the close button. Real Tab, Enter and Space are covered in palette.browser.test.tsx.
+    const order = [...dialog()!.querySelectorAll<HTMLElement>('button:not([hidden]), input')]
+    expect(order.at(-1)).toBe(retryButton())
+    retryButton()!.focus()
+    expect(document.activeElement).toBe(retryButton())
+    // happy-dom does not synthesise a click from Enter on a button; Chromium does (palette.browser.test.tsx). The button
+    // is native, so activation is the browser's: here the click it would send.
+    retryButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(s.calls).toBe(2)
+    expect(document.activeElement).toBe(input())
+  })
+
+  it('a failed run shows the error but no retry button (retry re-asks sources, not commands)', async () => {
+    registry.register(cmd('boom', { run: () => Promise.reject(new Error('run failed')) }))
+    const p = await openPalette()
+    await p.runActive()
+    await tick()
+    expect(document.querySelector('.pcmd-error')?.textContent).toBe('Failed: run failed')
+    expect(retryButton()).toBeNull()
+  })
+
+  it('<CommandError /> in a custom layout is unchanged: no button unless `retry` is passed, and then with its own class', async () => {
+    const s = flaky()
+    const p = palette()
+    render(
+      <CommandPalette palette={p}>
+        <CommandInput />
+        <CommandList />
+        <CommandError class="plain" />
+        <CommandError class="with" retry retryClass="again" />
+      </CommandPalette>,
+    )
+    p.open('users')
+    await tick()
+    s.settleAll()
+    await tick()
+    const plain = document.querySelector('.plain') as HTMLElement
+    expect(plain.getAttribute('aria-hidden')).toBe('true')
+    expect(plain.querySelector('button')).toBeNull()
+    expect(plain.textContent).toBe('Failed: offline')
+    expect(document.querySelector('.with .again')?.textContent).toBe('Retry')
+    s.up = true
+    ;(document.querySelector('.again') as HTMLButtonElement).click()
+    await tick()
+    s.settleAll()
+    await tick()
+    expect(document.querySelector('.plain')).toBeNull()
+    expect(document.querySelector('.with')).toBeNull()
+    expect(p.results().map((r) => r.id)).toEqual(['u-', 'u2'])
   })
 })
 

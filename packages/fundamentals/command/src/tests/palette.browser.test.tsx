@@ -405,14 +405,66 @@ describe('announcements', () => {
     expect(titles()).toEqual([])
     expect(input().getAttribute('aria-activedescendant') ?? '').toBe('')
     const shown = dialog()!.querySelector<HTMLElement>('.pcmd-error')!
-    expect(shown.textContent).toBe('Failed: offline')
-    expect(shown.getAttribute('aria-hidden')).toBe('true')
+    // The message is hidden (the live region says it); the retry button of the default dialog is not.
+    expect(shown.querySelector('[aria-hidden=true]')?.textContent).toBe('Failed: offline')
+    expect(shown.getAttribute('aria-hidden')).toBeNull()
     expect(shown.getBoundingClientRect().height).toBeGreaterThan(0)
     expect(dialog()!.querySelector('.pcmd-empty')).toBeNull()
     expect(live()).toBe('Failed: offline')
     await sleep(250) // the open animation (120 ms) blends the colours while it runs
     const results = await axe.run(dialog()!, { rules: { region: { enabled: false } } })
     expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([])
+  })
+})
+
+describe('retry (#4976)', () => {
+  it('Tab reaches the retry button, Enter asks the source again, focus returns to the input, and the answer is usable by keyboard', async () => {
+    let up = false
+    let calls = 0
+    const commands = registry(
+      cmd('s', {
+        title: 'Search customers…',
+        children: (q) => {
+          calls++
+
+          return up ? Promise.resolve([cmd('c1', { title: `Acme ${q}` }), cmd('c2', { title: 'Beta' })]) : Promise.reject(new Error('offline'))
+        },
+      }),
+    )
+    await openWith(commands, { debounce: 0 })
+    await userEvent.keyboard('{Enter}')
+    await sleep()
+    expect(live()).toBe('Failed: offline')
+    const button = dialog()!.querySelector<HTMLButtonElement>('.pcmd-retry')!
+    expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(24)
+    let guard = 0
+    while (document.activeElement !== button && guard++ < 8) await userEvent.tab()
+    expect(document.activeElement).toBe(button)
+    expect(calls).toBe(1)
+    up = true
+    await userEvent.keyboard('{Enter}')
+    await sleep()
+    expect(calls).toBe(2)
+    expect(document.activeElement).toBe(input())
+    expect(titles()).toEqual(['Acme ', 'Beta'])
+    expect(dialog()!.querySelector('.pcmd-error')).toBeNull()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(activeOption()?.textContent).toContain('Beta')
+  })
+
+  it('Space activates it too, and the error state with the button has no axe violations', async () => {
+    let calls = 0
+    const commands = registry(cmd('s', { title: 'Search…', children: () => { calls++; return Promise.reject(new Error('offline')) } }))
+    await openWith(commands, { debounce: 0 })
+    await userEvent.keyboard('{Enter}')
+    await sleep(250) // the open animation (120 ms) blends the colours while it runs
+    const results = await axe.run(dialog()!, { rules: { region: { enabled: false } } })
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([])
+    dialog()!.querySelector<HTMLButtonElement>('.pcmd-retry')!.focus()
+    await userEvent.keyboard(' ')
+    await sleep()
+    expect(calls).toBe(2)
+    expect(live()).toBe('Failed: offline')
   })
 })
 
