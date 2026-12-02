@@ -16,7 +16,14 @@ export interface Source {
   readonly error: Signal<unknown>
   /** Ask for the results of `query`. Debounced unless `immediate`. A newer request supersedes (and aborts) an older one. */
   request(load: SourceFn, query: string, immediate: boolean): void
-  /** Abort the pending request and drop the timer; the results stay. */
+  /**
+   * Ask again, at once, for the query whose request failed: the same source function and query, with a new ticket and a new
+   * AbortSignal, so it is superseded (and aborted) by any later request like every other request. A synchronous answer
+   * settles one task later, so the loading state shows (and is announced) in between. Returns `false` and does nothing
+   * unless the latest request failed.
+   */
+  retry(): boolean
+  /** Abort the pending request and drop the timer; the results stay, the error goes (it belonged to the request). */
   cancel(): void
   /** Cancel and forget the results and the error. */
   reset(): void
@@ -26,6 +33,32 @@ function asList(value: unknown): readonly Command[] {
   if (!Array.isArray(value)) throw new Error('[Pyreon] command: an async source (a function `children`) must return an array of commands, or a promise of one')
 
   return value as readonly Command[]
+}
+
+type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown }
+
+/**
+ * Call a source and report its outcome exactly once, with whether it was reached synchronously. Never throws: a synchronous
+ * throw, a `null`/`undefined` or other non-thenable answer (checked by the caller), a thenable whose `then` throws and a
+ * rejection are all reported. The first outcome wins, as with a promise.
+ */
+function ask(load: SourceFn, query: string, abort: AbortSignal, report: (outcome: Outcome, synchronous: boolean) => void): void {
+  let done = false
+  let synchronous = true
+  const once = (outcome: Outcome): void => {
+    if (done) return
+    done = true
+    report(outcome, synchronous)
+  }
+  try {
+    const answer: unknown = load(query, abort)
+    const then = answer == null ? undefined : (answer as { then?: unknown }).then
+    if (typeof then !== 'function') once({ ok: true, value: answer })
+    else (then as PromiseLike<unknown>['then']).call(answer, (value: unknown) => once({ ok: true, value }), (error: unknown) => once({ ok: false, error }))
+  } catch (error) {
+    once({ ok: false, error })
+  }
+  synchronous = false
 }
 
 /**
@@ -40,6 +73,8 @@ export function createSource(debounceMs: number): Source {
   let ticket = 0
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** The latest request, kept so a failed one can be asked again. Forgotten by `cancel` and `reset`. */
+  let last: { load: SourceFn; query: string } | null = null
 
   function stop(): void {
     ticket++
@@ -49,10 +84,13 @@ export function createSource(debounceMs: number): Source {
     controller = null
   }
 
-  /** The request for the current query failed: its error replaces the rows, which answered an older query. */
+  /**
+   * The request for the current query failed: its error replaces the rows, which answered an older query. A failure with no
+   * reason (`Promise.reject()`, `throw undefined`) is given one: `undefined` is how the source says "no error".
+   */
   function fail(thrown: unknown): void {
     results.set([])
-    error.set(thrown)
+    error.set(thrown ?? new Error('[Pyreon] command: an async source failed without a reason (it threw or rejected with undefined or null); reject with an Error that says why'))
   }
 
   function settle(mine: number, answer: () => void): void {
@@ -68,56 +106,63 @@ export function createSource(debounceMs: number): Source {
   }
 
   /**
-   * Never throws and always ends in exactly one settle (or stays loading only while a real thenable is pending): a synchronous
-   * throw, a `null`/`undefined` or other non-array answer, a thenable whose `then` throws, a rejection and a resolved non-array
-   * all clear the rows and set `error`. The first outcome wins, as with a promise.
+   * Never throws and always ends in exactly one settle (or stays loading only while a real thenable is pending): every
+   * failure `ask` reports clears the rows and sets `error`. `deferSync` (a retry): an outcome reached synchronously settles
+   * one task later, through the timer that `stop` clears, so the loading state is observable in between and a repeated
+   * failure is announced again instead of collapsing into the unchanged "Failed" it replaced.
    */
-  function start(load: SourceFn, query: string, mine: number): void {
+  function start(load: SourceFn, query: string, mine: number, deferSync: boolean): void {
     timer = null
     const own = new AbortController()
     controller = own
-    let done = false
-    const succeed = (value: unknown): void => {
-      if (done) return
-      done = true
-      settle(mine, () => {
-        results.set(asList(value))
-        error.set(undefined)
-      })
-    }
-    const reject = (thrown: unknown): void => {
-      if (done) return
-      done = true
-      if (!own.signal.aborted) settle(mine, () => fail(thrown))
-    }
-    try {
-      const answer: unknown = load(query, own.signal)
-      const then = answer == null ? undefined : (answer as { then?: unknown }).then
-      if (typeof then !== 'function') succeed(answer)
-      else (then as PromiseLike<unknown>['then']).call(answer, succeed, reject)
-    } catch (thrown) {
-      reject(thrown)
-    }
+    ask(load, query, own.signal, (outcome, synchronous) => {
+      if (!outcome.ok && own.signal.aborted) return
+      const apply = (): void =>
+        settle(mine, () => {
+          if (!outcome.ok) return fail(outcome.error)
+          results.set(asList(outcome.value))
+          error.set(undefined)
+        })
+      if (!(synchronous && deferSync)) return apply()
+      timer = setTimeout(() => {
+        timer = null
+        apply()
+      }, 0)
+    })
+  }
+
+  function request(load: SourceFn, query: string, immediate: boolean, retrying = false): void {
+    stop()
+    last = { load, query }
+    const mine = ticket
+    loading.set(true)
+    error.set(undefined)
+    if (immediate || debounceMs <= 0) start(load, query, mine, retrying)
+    else timer = setTimeout(() => start(load, query, mine, false), debounceMs)
   }
 
   return {
     results,
     loading,
     error,
-    request(load, query, immediate) {
-      stop()
-      const mine = ticket
-      loading.set(true)
-      error.set(undefined)
-      if (immediate || debounceMs <= 0) start(load, query, mine)
-      else timer = setTimeout(() => start(load, query, mine), debounceMs)
+    request,
+    retry() {
+      if (last === null || error.peek() === undefined) return false
+      request(last.load, last.query, true, true)
+
+      return true
     },
     cancel() {
       stop()
-      loading.set(false)
+      last = null
+      batch(() => {
+        loading.set(false)
+        error.set(undefined)
+      })
     },
     reset() {
       stop()
+      last = null
       batch(() => {
         loading.set(false)
         results.set([])
