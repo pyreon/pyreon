@@ -42,7 +42,7 @@ type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown }
  * throw, a `null`/`undefined` or other non-thenable answer (checked by the caller), a thenable whose `then` throws and a
  * rejection are all reported. The first outcome wins, as with a promise.
  */
-function ask(load: SourceFn, query: string, signal: AbortSignal, report: (outcome: Outcome, synchronous: boolean) => void): void {
+function ask(load: SourceFn, query: string, abort: AbortSignal, report: (outcome: Outcome, synchronous: boolean) => void): void {
   let done = false
   let synchronous = true
   const once = (outcome: Outcome): void => {
@@ -51,7 +51,7 @@ function ask(load: SourceFn, query: string, signal: AbortSignal, report: (outcom
     report(outcome, synchronous)
   }
   try {
-    const answer: unknown = load(query, signal)
+    const answer: unknown = load(query, abort)
     const then = answer == null ? undefined : (answer as { then?: unknown }).then
     if (typeof then !== 'function') once({ ok: true, value: answer })
     else (then as PromiseLike<unknown>['then']).call(answer, (value: unknown) => once({ ok: true, value }), (error: unknown) => once({ ok: false, error }))
