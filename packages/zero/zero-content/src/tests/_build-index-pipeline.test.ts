@@ -25,6 +25,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 
 const TMP = path.join(process.cwd(), 'src', 'tests', '__buildidx_tmp__')
@@ -83,6 +84,9 @@ async function harness(opts: Record<string, unknown> = {}, config: unknown = CON
   } as never)
   await (plugin.configureServer as (s: unknown) => Promise<void>)({
     middlewares: { use: () => {} },
+    // Dev loads the config through the server's SSR graph; this stand-in
+    // loads the real file with a standalone Vite runner.
+    ssrLoadModule: (f: string) => defaultLoader(f),
     config: { logger: { warn: (m: string) => warnings.push(m) } },
   } as never)
 
@@ -232,6 +236,9 @@ describe('the deploy base reaches the catalog URLs', () => {
     } as never)
     await (plugin.configureServer as (s: unknown) => Promise<void>)({
       middlewares: { use: () => {} },
+      // Dev loads the config through the server's SSR graph; this stand-in
+      // loads the real file with a standalone Vite runner.
+      ssrLoadModule: (f: string) => defaultLoader(f),
       config: { logger: { warn: () => {} } },
     } as never)
     const ctx = { warn: () => {}, error: (m: unknown) => { throw new Error(String(m)) } }

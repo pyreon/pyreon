@@ -284,111 +284,185 @@ export type ConfigResolveOptions = Pick<
   'alias' | 'preserveSymlinks' | 'tsconfigPaths'
 >
 
+/** Node's require cache (`Module._cache`), shared by every `createRequire`. */
+const requireCache = createRequire(import.meta.url).cache
+
+const inNodeModules = (file: string): boolean => file.split(path.sep).includes('node_modules')
+
 /**
- * A loader that evaluates the config through a Vite module runner
- * (`runnerImport`), for every load that has no dev server to use: the build,
- * and `.js` / `.mjs` configs at `configResolved`. Vite transforms the config
- * and its relative imports and resolves them like the app (extensionless,
- * index files, `.ts` / `.tsx` / `.mts`, plus the app's `alias` and
- * `tsconfigPaths` when passed); packages are loaded by Node, as Vite loads a
- * `vite.config.ts`.
+ * What one config load records: the files it read (so an edit to any of them
+ * reloads the config) and the `.cjs` files it `require()`d.
+ */
+export interface ConfigLoadTracker {
+  /**
+   * `require()` a `.cjs` file for this load. Node runs it once per load; the
+   * require-cache entries it adds outside `node_modules` (the file and what
+   * it `require()`s) are recorded. The diff is taken around the synchronous
+   * `require()`, so loads that overlap (another plugin instance) never
+   * claim each other's files.
+   */
+  requireCjs(file: string): unknown
+  /** Record a file this load read. */
+  addDependency(file: string): void
+}
+
+/**
+ * One plugin instance's config loads. Loads run one at a time, in order; a
+ * load requested while another is in flight supersedes it (version counter:
+ * the older result is discarded, never adopted after the newer one). Each
+ * load first evicts from Node's require cache what THIS session's previous
+ * load required (never another instance's), so every load runs the current
+ * `.cjs` files, each once, as one object. The recorded set is bounded by one
+ * load: replaced at the end of every load.
+ *
+ * @internal exported for the plugin + tests
+ */
+export class ConfigLoadSession {
+  private requiredByLastLoad = new Set<string>()
+  private latest = 0
+  private queue: Promise<unknown> = Promise.resolve()
+
+  /**
+   * Run `load` after this session's earlier loads. Resolves `{ value }`, or
+   * `null` when a newer load was requested before this one finished (the
+   * newer one runs next and is the one to adopt). `onDependencies` gets the
+   * files the load read, also when it throws (so fixing the module the error
+   * names reloads the config), but not for a superseded load.
+   */
+  run<T>(
+    load: (tracker: ConfigLoadTracker) => Promise<T>,
+    onDependencies?: (files: string[]) => void,
+  ): Promise<{ value: T } | null> {
+    const version = ++this.latest
+    const result = this.queue.then(async () => {
+      if (version !== this.latest) return null
+      for (const stale of this.requiredByLastLoad) delete requireCache[stale]
+      const required = new Set<string>()
+      const dependencies = new Set<string>()
+      const tracker: ConfigLoadTracker = {
+        requireCjs(file) {
+          const before = new Set(Object.keys(requireCache))
+          const exported: unknown = createRequire(file)(file)
+          for (const added of Object.keys(requireCache)) {
+            if (!before.has(added) && !inNodeModules(added)) required.add(added)
+          }
+          dependencies.add(file)
+
+          return exported
+        },
+        addDependency(file) {
+          dependencies.add(file)
+        },
+      }
+      try {
+        const value = await load(tracker)
+
+        return version === this.latest ? { value } : null
+      } finally {
+        this.requiredByLastLoad = required
+        if (version === this.latest) onDependencies?.([...new Set([...dependencies, ...required])])
+      }
+    })
+    this.queue = result.catch(() => undefined)
+
+    return result
+  }
+}
+
+/** A tracker for a one-off load (tests, scripts): records nothing. */
+const untracked: ConfigLoadTracker = {
+  requireCjs: (file) => createRequire(file)(file),
+  addDependency: () => {},
+}
+
+/**
+ * A loader that evaluates the config through a standalone Vite module
+ * runner (`runnerImport`): the BUILD's loader (no dev server exists there;
+ * dev loads through the dev server's SSR environment instead, see the
+ * plugin). Vite transforms the config and its relative imports and resolves
+ * them like the app (extensionless, index files, `.ts` / `.tsx` / `.mts`,
+ * plus the app's `alias` and `tsconfigPaths` when passed); packages are
+ * loaded by Node, as Vite loads a `vite.config.ts`. Every module the runner
+ * loads is recorded on `tracker`, including the one that fails.
  *
  * @internal exported for the plugin + tests
  */
 export function viteRunnerLoader(
   root: string,
   resolve: Partial<ConfigResolveOptions> = {},
-  onDependencies?: (files: string[]) => void,
+  tracker: ConfigLoadTracker = untracked,
 ): (file: string) => Promise<{ default?: unknown }> {
   return async (file) => {
     const { runnerImport } = await import('vite')
     const inline: InlineConfig = {
       root,
       logLevel: 'error',
-      plugins: [commonJsFiles()],
+      plugins: [configGraphPlugin(tracker)],
       resolve: {
         ...(resolve.alias !== undefined ? { alias: resolve.alias } : {}),
         ...(resolve.preserveSymlinks !== undefined ? { preserveSymlinks: resolve.preserveSymlinks } : {}),
         ...(resolve.tsconfigPaths !== undefined ? { tsconfigPaths: resolve.tsconfigPaths } : {}),
       },
     }
-    // Node's require cache outlives a config load. Drop what the PREVIOUS
-    // load put there (outside node_modules) once, before this load, so each
-    // load runs the current `.cjs` files, including one reached only
-    // through another file's `require()`; within a load every file still
-    // runs once, as one object.
-    for (const stale of requiredByLastLoad) delete requireCache[stale]
-    requiredByLastLoad = new Set()
-    const before = new Set(Object.keys(requireCache))
-    try {
-      // The runner leaves packages to Vite's resolver with Node conditions.
-      // Where this process loaded `@pyreon/*` under other conditions (a
-      // `bun --bun vite` process, a test runner with the `bun` condition),
-      // the config's `import { defineConfig } from '@pyreon/zero-content'`
-      // is a second module record of a package this process holds: expected
-      // for a config load, so it runs inside the sentinel's silent window,
-      // as the dev load through `ssrLoadModule` always did.
-      const { module, dependencies } = await withSilent(() => runnerImport<{ default?: unknown }>(file, inline))
-      onDependencies?.([...new Set([...dependencies, ...requiredSince(before)])])
+    tracker.addDependency(file)
+    // The runner leaves packages to Vite's resolver with Node conditions. In
+    // a build process that loaded `@pyreon/*` under other conditions (a
+    // `bun --bun vite build`), the config's `@pyreon/zero-content` import is
+    // a second module record of a package this process holds: expected for a
+    // config load, so it runs inside the sentinel's silent window. (The SSG
+    // prerender allows the SSR bundle's copy separately.)
+    const { module } = await withSilent(() => runnerImport<{ default?: unknown }>(file, inline))
 
-      return module
-    } finally {
-      requiredByLastLoad = new Set(requiredSince(before))
-    }
+    return module
   }
 }
 
-/** Node's require cache (`Module._cache`), shared by every `createRequire`. */
-const requireCache = createRequire(import.meta.url).cache
-
 /**
- * The require-cache entries the last config load added outside
- * `node_modules`. Module-level, bounded by ONE load: replaced at the end of
- * every load and emptied at the start of the next, which evicts them.
+ * Serve a `.cjs` file of the config's graph as a small ES module that
+ * `require()`s it. Vite transforms every RELATIVE import as an ES module, so
+ * a `.cjs` file a config imports (`module.exports = …`) failed with "module
+ * is not defined", where Node's own `import()` loads it. Node runs the file
+ * once per config load (`ConfigLoadTracker.requireCjs`); the module
+ * re-exports `module.exports` as the default export plus each key that is a
+ * valid binding name as a named export, like Node's CommonJS interop. The
+ * module's own bindings are chosen so no export name can collide with them.
+ *
+ * @internal exported for the plugin + tests
  */
-let requiredByLastLoad = new Set<string>()
+export function commonJsModule(file: string, tracker: ConfigLoadTracker): string {
+  const exported = tracker.requireCjs(file)
+  const names =
+    exported !== null && (typeof exported === 'object' || typeof exported === 'function')
+      ? Object.keys(exported).filter((k) => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k) && !RESERVED_BINDING_WORDS.has(k))
+      : []
+  const taken = new Set(names)
+  const requireBinding = jsIdentifier('__createRequire', taken)
+  const moduleBinding = jsIdentifier('__cjs', taken)
+  const lines = [
+    `import { createRequire as ${requireBinding} } from 'node:module'`,
+    `const ${moduleBinding} = ${requireBinding}(${JSON.stringify(pathToFileURL(file).href)})(${JSON.stringify(file)})`,
+    `export default ${moduleBinding}`,
+  ]
+  if (names.length > 0) lines.push(`export const { ${names.join(', ')} } = ${moduleBinding}`)
 
-function requiredSince(before: ReadonlySet<string>): string[] {
-  return Object.keys(requireCache).filter((f) => !before.has(f) && !f.split(path.sep).includes('node_modules'))
+  return lines.join('\n')
 }
 
 /**
- * The runner transforms every RELATIVE import as an ES module (packages are
- * loaded by Node), so a `.cjs` file a config imports (`module.exports = …`)
- * failed with "module is not defined", where Node's own `import()` loads it.
- * This plugin serves a `.cjs` file as a small ES module that `require()`s it:
- * Node runs the file ONCE per config load (the load hook and the module share
- * Node's require cache, which `viteRunnerLoader` refreshes between loads), and
- * the module re-exports `module.exports` as the default export plus each key
- * that is a valid binding name as a named export, like Node's CommonJS
- * interop. The module's own bindings are chosen so no export name can
- * collide with them.
- *
- * @internal exported for tests
+ * The standalone runner's plugin: records every module the runner loads on
+ * `tracker` (before it can fail, so a failed load still knows its files) and
+ * serves `.cjs` files through `commonJsModule`.
  */
-export function commonJsFiles(): Plugin {
+function configGraphPlugin(tracker: ConfigLoadTracker): Plugin {
   return {
-    name: 'pyreon:zero-content-config-cjs',
+    name: 'pyreon:zero-content-config-graph',
     enforce: 'pre',
     load(id) {
       const file = id.split('?')[0]!
-      if (!file.endsWith('.cjs') || !path.isAbsolute(file)) return null
-      const exported: unknown = createRequire(file)(file)
-      const names =
-        exported !== null && (typeof exported === 'object' || typeof exported === 'function')
-          ? Object.keys(exported).filter((k) => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k) && !RESERVED_BINDING_WORDS.has(k))
-          : []
-      const taken = new Set(names)
-      const requireBinding = jsIdentifier('__createRequire', taken)
-      const moduleBinding = jsIdentifier('__cjs', taken)
-      const lines = [
-        `import { createRequire as ${requireBinding} } from 'node:module'`,
-        `const ${moduleBinding} = ${requireBinding}(${JSON.stringify(pathToFileURL(file).href)})(${JSON.stringify(file)})`,
-        `export default ${moduleBinding}`,
-      ]
-      if (names.length > 0) lines.push(`export const { ${names.join(', ')} } = ${moduleBinding}`)
+      if (!path.isAbsolute(file)) return null
+      tracker.addDependency(file)
 
-      return lines.join('\n')
+      return file.endsWith('.cjs') ? commonJsModule(file, tracker) : null
     },
   }
 }

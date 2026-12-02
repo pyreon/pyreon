@@ -12,6 +12,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 import { metaModuleId } from '../virtual-collections'
 
@@ -44,6 +45,12 @@ async function setup() {
     root: dir,
     command: 'serve',
     logger: { warn: vi.fn(), error: vi.fn() },
+  })
+  // Dev loads the config through the server's SSR graph; this stand-in
+  // loads the real file with a standalone Vite runner.
+  await (plugin.configureServer as (this: unknown, s: unknown) => Promise<void>).call({}, {
+    ssrLoadModule: (f: string) => defaultLoader(f),
+    config: { logger: { warn: vi.fn(), error: vi.fn() } },
   })
   const ctx = { error: (m: string) => { throw new Error(m) }, warn: vi.fn() }
   const resolveId = (s: string) => (plugin.resolveId as (this: unknown, s: string) => string | null).call(ctx, s)

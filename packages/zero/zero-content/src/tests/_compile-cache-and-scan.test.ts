@@ -26,6 +26,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { _resetCompileCacheForTesting, hasMarkdownInContentDir } from '../internal-server'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 
 const TMP = path.join(process.cwd(), 'src', 'tests', '__cache_tmp__')
@@ -62,6 +63,9 @@ async function buildHarness() {
   } as never)
   await (plugin.configureServer as (s: unknown) => Promise<void>)({
     middlewares: { use: () => {} },
+    // Dev loads the config through the server's SSR graph; this stand-in
+    // loads the real file with a standalone Vite runner.
+    ssrLoadModule: (f: string) => defaultLoader(f),
     config: { logger: { warn: () => {} } },
   } as never)
   return {

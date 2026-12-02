@@ -12,6 +12,7 @@ import {
   findConfigFile,
   loadConfig,
   validateConfigShape,
+  ConfigLoadSession,
   unknownConfigKeysWarning,
   viteRunnerLoader,
 } from '../config-loader'
@@ -284,6 +285,16 @@ describe('a config without collections', () => {
   })
 })
 
+/** One `ConfigLoadSession` per config directory, as one plugin instance has. */
+const sessions = new Map<string, ConfigLoadSession>()
+async function sessionLoad(dir: string) {
+  let session = sessions.get(dir)
+  if (!session) sessions.set(dir, (session = new ConfigLoadSession()))
+  const result = await session.run((tracker) => loadConfig(dir, viteRunnerLoader(dir, {}, tracker)))
+
+  return result === null ? undefined : result.value
+}
+
 describe('viteRunnerLoader — CommonJS files a config imports', () => {
   const workspaceTmp = async (prefix: string) => {
     // Inside the workspace: vitest's own import() refuses a file under the OS
@@ -307,14 +318,14 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
         path.join(dir, 'content.config.mjs'),
         "import './side.mjs'\nimport helper, { dir } from './helper.cjs'\nexport default { collections: {}, mdxDir: dir, components: undefined, x: helper.class }\n",
       )
-      const loaded = await loadConfig(dir, viteRunnerLoader(dir))
+      const loaded = await sessionLoad(dir)
       expect(loaded?.config.mdxDir).toBe('from-cjs')
       expect((loaded!.config as unknown as { x: string }).x).toBe('reserved key')
       expect(g.__zcSideCount).toBe(1)
       expect(g.__zcCjsCount).toBe(1)
       // A second load (dev reload) sees the file as it is now.
       await fs.writeFile(path.join(dir, 'helper.cjs'), "module.exports = { dir: 'edited', class: 'k' }\n")
-      expect((await loadConfig(dir, viteRunnerLoader(dir)))?.config.mdxDir).toBe('edited')
+      expect((await sessionLoad(dir))?.config.mdxDir).toBe('edited')
     } finally {
       delete g.__zcSideCount
       delete g.__zcCjsCount
@@ -336,7 +347,7 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
         path.join(dir, 'content.config.mjs'),
         `${imports}\nexport default { collections: {}, mdxDir: String(a.b === b) }\n`,
       )
-      const loaded = await loadConfig(dir, viteRunnerLoader(dir))
+      const loaded = await sessionLoad(dir)
       expect(loaded?.config.mdxDir).toBe('true')
       expect(g.__zcB).toBe(1)
     } finally {
@@ -351,9 +362,9 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
       await fs.writeFile(path.join(dir, 'inner.cjs'), "module.exports = 'v1'\n")
       await fs.writeFile(path.join(dir, 'outer.cjs'), "module.exports = { v: require('./inner.cjs') }\n")
       await fs.writeFile(path.join(dir, 'content.config.mjs'), "import { v } from './outer.cjs'\nexport default { collections: {}, mdxDir: v }\n")
-      expect((await loadConfig(dir, viteRunnerLoader(dir)))?.config.mdxDir).toBe('v1')
+      expect((await sessionLoad(dir))?.config.mdxDir).toBe('v1')
       await fs.writeFile(path.join(dir, 'inner.cjs'), "module.exports = 'v2'\n")
-      expect((await loadConfig(dir, viteRunnerLoader(dir)))?.config.mdxDir).toBe('v2')
+      expect((await sessionLoad(dir))?.config.mdxDir).toBe('v2')
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -367,7 +378,7 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
         path.join(dir, 'content.config.mjs'),
         "import { a, __cjs, createRequire, __cjs_ } from './h.cjs'\nexport default { collections: {}, mdxDir: [a, __cjs, createRequire, __cjs_].join(',') }\n",
       )
-      expect((await loadConfig(dir, viteRunnerLoader(dir)))?.config.mdxDir).toBe('1,2,3,4')
+      expect((await sessionLoad(dir))?.config.mdxDir).toBe('1,2,3,4')
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -387,12 +398,78 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
     }
   })
 
+  it('two sessions (two plugin instances) loading at once each refresh their own .cjs files', async () => {
+    const dirs = [await workspaceTmp('zero-content-sessA-'), await workspaceTmp('zero-content-sessB-')]
+    try {
+      for (const d of dirs) {
+        await fs.writeFile(path.join(d, 'inner.cjs'), "module.exports = 'v1'\n")
+        await fs.writeFile(path.join(d, 'outer.cjs'), "module.exports = { v: require('./inner.cjs') }\n")
+        await fs.writeFile(path.join(d, 'content.config.mjs'), "import { v } from './outer.cjs'\nexport default { collections: {}, mdxDir: v }\n")
+      }
+      const [a, b] = dirs.map(() => new ConfigLoadSession())
+      const deps: string[][] = [[], []]
+      const load = (i: number) =>
+        [a, b][i]!.run((t) => loadConfig(dirs[i]!, viteRunnerLoader(dirs[i]!, {}, t)), (files) => { deps[i] = files })
+      const first = await Promise.all([load(0), load(1)])
+      expect(first.map((r) => r?.value?.config.mdxDir)).toEqual(['v1', 'v1'])
+      // Each session claims only its own files.
+      for (const i of [0, 1]) {
+        expect(deps[i]!.every((f) => f.startsWith(dirs[i]!)), deps[i]!.join()).toBe(true)
+        expect(deps[i]).toContain(path.join(dirs[i]!, 'inner.cjs'))
+      }
+      for (const d of dirs) await fs.writeFile(path.join(d, 'inner.cjs'), "module.exports = 'v2'\n")
+      const second = await Promise.all([load(0), load(1)])
+      expect(second.map((r) => r?.value?.config.mdxDir)).toEqual(['v2', 'v2'])
+    } finally {
+      for (const d of dirs) await fs.rm(d, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('a load requested while another is in flight supersedes it; loads never overlap', async () => {
+    const session = new ConfigLoadSession()
+    const order: string[] = []
+    const slow = (name: string, ms: number) => async () => {
+      order.push(`start ${name}`)
+      await new Promise((r) => setTimeout(r, ms))
+      order.push(`end ${name}`)
+      return name
+    }
+    const deps: string[][] = []
+    const first = session.run(slow('first', 30), () => deps.push(['first']))
+    await new Promise((r) => setTimeout(r, 5)) // the first is in flight now
+    const results = await Promise.all([
+      first,
+      session.run(slow('second', 1), () => deps.push(['second'])),
+      session.run(slow('third', 1), () => deps.push(['third'])),
+    ])
+    // The first was in flight: it ran to completion but is not adopted; the
+    // second was superseded before it started and never ran.
+    expect(results).toEqual([null, null, { value: 'third' }])
+    expect(order).toEqual(['start first', 'end first', 'start third', 'end third'])
+    expect(deps).toEqual([['third']])
+  })
+
+  it('a failed load still reports the files it read', async () => {
+    const dir = await workspaceTmp('zero-content-faildeps-')
+    try {
+      await fs.writeFile(path.join(dir, 'helper.mjs'), "throw new Error('helper is broken')\n")
+      await fs.writeFile(path.join(dir, 'content.config.mjs'), "import './helper.mjs'\nexport default { collections: {} }\n")
+      let deps: string[] = []
+      const session = new ConfigLoadSession()
+      await expect(session.run((t) => loadConfig(dir, viteRunnerLoader(dir, {}, t)), (files) => { deps = files })).rejects.toThrow('helper is broken')
+      expect(deps).toContain(path.join(dir, 'helper.mjs'))
+      expect(deps).toContain(path.join(dir, 'content.config.mjs'))
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('names CommonJS in a .js file as the cause, with the original stack', async () => {
     const dir = await workspaceTmp('zero-content-cjsjs-')
     try {
       await fs.writeFile(path.join(dir, 'helper.js'), "module.exports = { dir: 'x' }\n")
       await fs.writeFile(path.join(dir, 'content.config.mjs'), "import './helper.js'\nexport default { collections: {} }\n")
-      const err = await loadConfig(dir, viteRunnerLoader(dir)).catch((e: Error) => e)
+      const err = await sessionLoad(dir).catch((e: Error) => e)
       expect((err as Error).message).toMatch(/Failed to load content config content\.config\.mjs: module is not defined/)
       expect((err as Error).message).toContain('\n    at ')
       expect((err as Error).message).toContain('looks like CommonJS: rename it to .cjs')
@@ -405,7 +482,7 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zero-content-bothfail-'))
     try {
       await fs.writeFile(path.join(dir, 'content.config.ts'), "import { x } from './lib/nope'\nexport default { collections: x }\n")
-      const err = await loadConfig(dir, viteRunnerLoader(dir)).catch((e: Error) => e)
+      const err = await sessionLoad(dir).catch((e: Error) => e)
       expect((err as Error).message).toMatch(/Failed to load content config content\.config\.ts: .*lib\/nope/)
     } finally {
       await fs.rm(dir, { recursive: true, force: true })

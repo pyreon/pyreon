@@ -149,10 +149,10 @@ describe('PR-G — H4 — schema-edit clears compile cache', () => {
     // the new schema. The structural assertion: the clear call
     // appears between the `if (isConfigFile(ctx.file))` guard (the config
     // or a file it loaded; also retries after a FAILED first load) and the
-    // `loadConfig(` call.
+    // `loadContentConfig(` call.
     const guardIdx = src.indexOf('if (isConfigFile(ctx.file))')
     const clearIdx = src.indexOf('COMPILE_CACHE.clear()', guardIdx)
-    const reloadIdx = src.indexOf('loadConfig(', guardIdx)
+    const reloadIdx = src.indexOf('loadContentConfig(', guardIdx)
     expect(guardIdx).toBeGreaterThan(0)
     expect(clearIdx).toBeGreaterThan(guardIdx)
     expect(reloadIdx).toBeGreaterThan(clearIdx)

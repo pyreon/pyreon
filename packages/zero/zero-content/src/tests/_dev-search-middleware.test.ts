@@ -26,6 +26,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 
 const TMP = path.join(process.cwd(), 'src', 'tests', '__devsearch_tmp__')
@@ -79,6 +80,9 @@ async function boot(opts: {
 
   const server = {
     middlewares: { use: (fn: typeof mw) => { mw = fn } },
+    // Dev loads the config through the server's SSR graph; this stand-in
+    // loads the real file with a standalone Vite runner.
+    ssrLoadModule: (f: string) => defaultLoader(f),
     transformRequest: opts.transform ?? (async () => null),
     config: { logger: { warn: (m: string) => warnings.push(m) } },
   }
