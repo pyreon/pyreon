@@ -281,3 +281,57 @@ describe('prepareDocumentAttrs: locate once, render per request', () => {
     expect(prepareDocumentAttrs('<p>no document</p>')).toEqual({ html: null, body: null })
   })
 })
+
+// Every arm of the start-tag reader and the tokenizer, each with the output it
+// must produce (#5009 review: 100% coverage floor of @pyreon/head).
+describe('start-tag reader and tokenizer edge cases', () => {
+  const lang = { lang: 'cs' }
+  const marker = 'data-pyreon-head-attrs="lang"'
+
+  it('unquoted values, bare attributes and duplicate names keep their source text', () => {
+    expect(applyDocumentAttrs('<html data-x=1 hidden lang=en lang="dup"><body>', lang, {})).toBe(
+      `<html data-x=1 hidden lang="cs" lang="dup" ${marker}><body>`,
+    )
+    // An unquoted value running to the closing `>`.
+    expect(applyDocumentAttrs('<html dir=ltr>', lang, {})).toBe(`<html dir=ltr lang="cs" ${marker}>`)
+  })
+
+  it('a start tag that never closes is not rewritten', () => {
+    for (const doc of ['<html lang=en', '<html lang', '<html ', '<html lang="en', "<html lang='en"]) {
+      expect(applyDocumentAttrs(doc, lang, {}), doc).toBe(doc)
+    }
+  })
+
+  it('an unterminated declaration or end tag, or a <plaintext>, ends the scan', () => {
+    expect(applyDocumentAttrs('<html></p <body>', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}></p <body>`)
+    expect(applyDocumentAttrs('<html><!doctype', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}><!doctype`)
+    expect(applyDocumentAttrs('<html><plaintext><body>', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}><plaintext><body>`)
+    expect(applyDocumentAttrs('<html> no more tags', lang, { id: 'b' })).toBe(`<html lang="cs" ${marker}> no more tags`)
+  })
+
+  it('a < that opens no tag is text', () => {
+    expect(applyDocumentAttrs('<html><p>1 < 2</p><body>', {}, { id: 'b' })).toBe(
+      '<html><p>1 < 2</p><body id="b" data-pyreon-head-attrs="id">',
+    )
+  })
+
+  it('a raw-text end tag must be name-bounded; whitespace may follow the name', () => {
+    expect(applyDocumentAttrs('<html><script>"</scriptx><body>"</script ><body>', {}, { id: 'b' })).toBe(
+      '<html><script>"</scriptx><body>"</script ><body id="b" data-pyreon-head-attrs="id">',
+    )
+    expect(applyDocumentAttrs('<html><style>a{}</style/><body>', {}, { id: 'b' })).toBe(
+      '<html><style>a{}</style/><body id="b" data-pyreon-head-attrs="id">',
+    )
+  })
+
+  it('other end tags inside a <template> do not close it', () => {
+    expect(applyDocumentAttrs('<template><div></div><body></template><body>', {}, { id: 'b' })).toBe(
+      '<template><div></div><body></template><body id="b" data-pyreon-head-attrs="id">',
+    )
+  })
+
+  it('a class with no tokens adds no class attribute and owns no token', () => {
+    expect(applyDocumentAttrs('<html><body>', { class: '  ' }, {})).toBe('<html data-pyreon-head-attrs="class"><body>')
+  })
+})
+
