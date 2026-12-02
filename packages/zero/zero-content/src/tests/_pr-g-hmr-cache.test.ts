@@ -147,12 +147,10 @@ describe('PR-G — H4 — schema-edit clears compile cache', () => {
     // The handleHotUpdate branch for content.config must blow away
     // the compile cache so all dependent `.md` re-validate against
     // the new schema. The structural assertion: the clear call
-    // appears between the `if (contentConfigFile !== null && ctx.file === ...)`
-    // guard (which also retries after a FAILED first load) and the
+    // appears between the `if (isConfigFile(ctx.file))` guard (the config
+    // or a file it loaded; also retries after a FAILED first load) and the
     // `loadConfig(` call.
-    const guardIdx = src.indexOf(
-      'if (contentConfigFile !== null && ctx.file === contentConfigFile)',
-    )
+    const guardIdx = src.indexOf('if (isConfigFile(ctx.file))')
     const clearIdx = src.indexOf('COMPILE_CACHE.clear()', guardIdx)
     const reloadIdx = src.indexOf('loadConfig(', guardIdx)
     expect(guardIdx).toBeGreaterThan(0)

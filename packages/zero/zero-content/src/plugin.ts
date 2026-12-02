@@ -1,7 +1,6 @@
 import path from 'node:path'
 import { transform as esbuildTransform } from 'esbuild'
 import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite'
-import { withSilent } from '@pyreon/reactivity'
 import { compileMarkdown } from './pipeline/parse'
 import { slugFromPath } from './_shared/derive-slug'
 import { type HighlighterOptions, unknownLangWarning } from './pipeline/highlighter'
@@ -68,22 +67,6 @@ import {
   selectPublishedEntries,
   type EntryMeta,
 } from './plugin-helpers'
-
-/**
- * `ssrLoadModule` for `content.config.ts`, inside the `@pyreon/reactivity`
- * singleton sentinel's silent window — the same opt-out `@pyreon/zero`'s
- * `ssrLoadModuleQuiet` uses.
- *
- * This plugin process already holds one set of `@pyreon/*` modules (its own
- * import chain), and Vite's SSR module graph evaluates a SECOND set for the
- * config — which imports `@pyreon/zero-content` for `defineCollection`. Two
- * module records of the same package are expected here, not an app bug, but
- * outside the window the sentinel throws, the config fails to load, and every
- * page of a content site answers 500 in dev.
- */
-function ssrLoadQuiet(server: ViteDevServer, file: string): Promise<{ default?: unknown }> {
-  return withSilent(() => server.ssrLoadModule(file) as Promise<{ default?: unknown }>)
-}
 
 /** Log at error level; a hand-built logger (programmatic callers, tests) may only have `warn`. */
 function logError(logger: { warn: (msg: string) => void; error?: (msg: string) => void }, msg: string): void {
@@ -321,6 +304,11 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   // don't trigger N concurrent scans.
   let resolvedConfig: ResolvedConfig | null = null
   let viteServer: ViteDevServer | null = null
+  /** Files the last config load read (see `runnerLoaderFor`). */
+  let configDependencies = new Set<string>()
+  /** The config file, or a file the last config load read: an edit reloads the config. */
+  const isConfigFile = (file: string): boolean =>
+    contentConfigFile !== null && (file === contentConfigFile || configDependencies.has(path.resolve(file)))
   let cachedScan: ScanResult | null = null
   let scanInFlight: Promise<ScanResult> | null = null
   let loadedConfig: LoadedConfig | null = null
@@ -396,7 +384,14 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
     return !rel.startsWith('..') && !path.isAbsolute(rel)
   }
 
-  /** Loader through a Vite module runner, resolving like the app does. */
+  /**
+   * THE config loader: a Vite module runner resolving like the app does, with
+   * zero-content's `.cjs` support. Every load goes through it (the build,
+   * dev start and every dev reload), so dev and build cannot disagree about
+   * which configs load. It records the files the config loaded (its imports,
+   * `.cjs` files and what they `require()`) so an edit to any of them reloads
+   * the config, and tells the dev server's watcher about them.
+   */
   const runnerLoaderFor = (config: ResolvedConfig) => {
     // A hand-built config (programmatic callers, tests) may carry no `resolve`.
     const resolve = (config as Partial<ResolvedConfig>).resolve
@@ -405,6 +400,10 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
       resolve
         ? { alias: resolve.alias, preserveSymlinks: resolve.preserveSymlinks, tsconfigPaths: resolve.tsconfigPaths }
         : {},
+      (files) => {
+        configDependencies = new Set(files.map((f) => path.resolve(f)))
+        viteServer?.watcher?.add([...configDependencies])
+      },
     )
   }
 
@@ -528,9 +527,9 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
       setResolvedRootForPaths(config.root)
       // Try to load content.config.{ts,...} at configResolved time so
       // the rest of the plugin has the collection map ready before any
-      // transform fires. The default loader (dynamic import) works for
-      // `.js` / `.mjs`; `.ts` is loaded via Vite's ssrLoadModule once
-      // the dev server is available (handled in configureServer).
+      // transform fires: `.js` / `.mjs` here; `.ts` / `.mts` at buildStart
+      // or configureServer. Every load uses the same loader
+      // (`runnerLoaderFor`).
       const configFile = await findConfigFile(config.root)
       if (configFile === null) {
         // No config file found. Detect whether the user has any `.md`
@@ -594,14 +593,14 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
       }
       server.watcher?.on('add', staleMeta)
       server.watcher?.on('unlink', staleMeta)
-      // For `.ts` / `.mts` configs we need Vite's ssrLoadModule so
-      // TypeScript transforms apply. Now's the time.
+      // `.ts` / `.mts` configs load at dev start, through the same loader
+      // as the build. A `.js` / `.mjs` config already loaded at
+      // configResolved, before the server existed: hand its files to the
+      // watcher now.
+      if (configDependencies.size > 0) server.watcher?.add([...configDependencies])
       if (loadedConfig === null && resolvedConfig && contentConfigFile !== null) {
         try {
-          await adoptConfig(
-            await loadConfig(resolvedConfig.root, async (file) => ssrLoadQuiet(server, file)),
-            server.config.logger,
-          )
+          await adoptConfig(await loadConfig(resolvedConfig.root, runnerLoaderFor(resolvedConfig)), server.config.logger)
         } catch (err) {
           logError(server.config.logger, (err as Error).message)
         }
@@ -1271,15 +1270,11 @@ export {}
       // AND re-validate the next time it transforms.
       // Also after a FAILED first load: fixing the config must not need a
       // dev-server restart.
-      if (contentConfigFile !== null && ctx.file === contentConfigFile) {
+      if (isConfigFile(ctx.file)) {
         COMPILE_CACHE.clear()
         try {
           await adoptConfig(
-            await loadConfig(resolvedConfig?.root ?? process.cwd(), async (file) =>
-              viteServer
-                ? ssrLoadQuiet(viteServer, file)
-                : runnerLoaderFor(resolvedConfig ?? ctx.server.config)(file),
-            ),
+            await loadConfig(resolvedConfig?.root ?? process.cwd(), runnerLoaderFor(resolvedConfig ?? ctx.server.config)),
             ctx.server.config.logger,
           )
         } catch (err) {

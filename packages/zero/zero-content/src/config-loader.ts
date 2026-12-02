@@ -2,8 +2,9 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { withSilent } from '@pyreon/reactivity'
 import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
-import { RESERVED_BINDING_WORDS } from './_shared/codegen-identifier'
+import { jsIdentifier, RESERVED_BINDING_WORDS } from './_shared/codegen-identifier'
 import { levenshtein } from './_shared/levenshtein'
 import { isBrandedComponentsRegistry } from './config'
 import type { ContentConfig } from './types'
@@ -98,7 +99,9 @@ export async function loadConfig(
     // (as Vite does for the app); say what to change.
     const commonJsHint =
       err instanceof Error && /\b(?:module|exports|require) is not defined\b/.test(err.message)
-        ? '\nA file the config imports looks like CommonJS: rename it to .cjs (loaded with require()) or convert it to ESM.'
+        ? failingFrameIsCjs(err)
+          ? '\nA .cjs file was evaluated as an ES module, which the content config loader never does: load the config through the plugin (or `viteRunnerLoader`), or convert that file to ESM.'
+          : '\nA file the config imports looks like CommonJS: rename it to .cjs (loaded with require()) or convert it to ESM.'
         : ''
     throw new Error(
       `[Pyreon] zero-content: Failed to load content config ${path.relative(root, configFile)}: ${describeLoadError(err)}${commonJsHint}\nFix the error above (or the module it names); until the config loads, every collection is empty and getCollection() / getEntry() find nothing.`,
@@ -117,6 +120,13 @@ export async function loadConfig(
     config: config.collections === undefined ? { ...config, collections: {} } : (config as ContentConfig),
     configFile,
   }
+}
+
+/** Whether the first stack frame of `err` is in a `.cjs` file. */
+function failingFrameIsCjs(err: Error): boolean {
+  const frame = (err.stack ?? '').split('\n').find((l) => /^\s+at /.test(l))
+
+  return frame !== undefined && /\.cjs(?::\d+)*\)?\s*$/.test(frame)
 }
 
 /**
@@ -280,6 +290,7 @@ export type ConfigResolveOptions = Pick<
 export function viteRunnerLoader(
   root: string,
   resolve: Partial<ConfigResolveOptions> = {},
+  onDependencies?: (files: string[]) => void,
 ): (file: string) => Promise<{ default?: unknown }> {
   return async (file) => {
     const { runnerImport } = await import('vite')
@@ -293,10 +304,44 @@ export function viteRunnerLoader(
         ...(resolve.tsconfigPaths !== undefined ? { tsconfigPaths: resolve.tsconfigPaths } : {}),
       },
     }
-    const { module } = await runnerImport<{ default?: unknown }>(file, inline)
+    // Node's require cache outlives a config load. Drop what the PREVIOUS
+    // load put there (outside node_modules) once, before this load, so each
+    // load runs the current `.cjs` files, including one reached only
+    // through another file's `require()`; within a load every file still
+    // runs once, as one object.
+    for (const stale of requiredByLastLoad) delete requireCache[stale]
+    requiredByLastLoad = new Set()
+    const before = new Set(Object.keys(requireCache))
+    try {
+      // The runner leaves packages to Vite's resolver with Node conditions.
+      // Where this process loaded `@pyreon/*` under other conditions (a
+      // `bun --bun vite` process, a test runner with the `bun` condition),
+      // the config's `import { defineConfig } from '@pyreon/zero-content'`
+      // is a second module record of a package this process holds: expected
+      // for a config load, so it runs inside the sentinel's silent window,
+      // as the dev load through `ssrLoadModule` always did.
+      const { module, dependencies } = await withSilent(() => runnerImport<{ default?: unknown }>(file, inline))
+      onDependencies?.([...new Set([...dependencies, ...requiredSince(before)])])
 
-    return module
+      return module
+    } finally {
+      requiredByLastLoad = new Set(requiredSince(before))
+    }
   }
+}
+
+/** Node's require cache (`Module._cache`), shared by every `createRequire`. */
+const requireCache = createRequire(import.meta.url).cache
+
+/**
+ * The require-cache entries the last config load added outside
+ * `node_modules`. Module-level, bounded by ONE load: replaced at the end of
+ * every load and emptied at the start of the next, which evicts them.
+ */
+let requiredByLastLoad = new Set<string>()
+
+function requiredSince(before: ReadonlySet<string>): string[] {
+  return Object.keys(requireCache).filter((f) => !before.has(f) && !f.split(path.sep).includes('node_modules'))
 }
 
 /**
@@ -304,11 +349,12 @@ export function viteRunnerLoader(
  * loaded by Node), so a `.cjs` file a config imports (`module.exports = …`)
  * failed with "module is not defined", where Node's own `import()` loads it.
  * This plugin serves a `.cjs` file as a small ES module that `require()`s it:
- * Node runs the file, ONCE (the load hook and the module share Node's require
- * cache; the entry is dropped first so each config load sees the current
- * file), and the module re-exports `module.exports` as the default export
- * plus each key that is a valid binding name as a named export, like Node's
- * CommonJS interop.
+ * Node runs the file ONCE per config load (the load hook and the module share
+ * Node's require cache, which `viteRunnerLoader` refreshes between loads), and
+ * the module re-exports `module.exports` as the default export plus each key
+ * that is a valid binding name as a named export, like Node's CommonJS
+ * interop. The module's own bindings are chosen so no export name can
+ * collide with them.
  *
  * @internal exported for tests
  */
@@ -319,19 +365,20 @@ export function commonJsFiles(): Plugin {
     load(id) {
       const file = id.split('?')[0]!
       if (!file.endsWith('.cjs') || !path.isAbsolute(file)) return null
-      const req = createRequire(file)
-      delete req.cache[file]
-      const exported: unknown = req(file)
+      const exported: unknown = createRequire(file)(file)
       const names =
         exported !== null && (typeof exported === 'object' || typeof exported === 'function')
           ? Object.keys(exported).filter((k) => k !== 'default' && /^[A-Za-z_$][\w$]*$/.test(k) && !RESERVED_BINDING_WORDS.has(k))
           : []
+      const taken = new Set(names)
+      const requireBinding = jsIdentifier('__createRequire', taken)
+      const moduleBinding = jsIdentifier('__cjs', taken)
       const lines = [
-        `import { createRequire } from 'node:module'`,
-        `const __cjs = createRequire(${JSON.stringify(pathToFileURL(file).href)})(${JSON.stringify(file)})`,
-        `export default __cjs`,
+        `import { createRequire as ${requireBinding} } from 'node:module'`,
+        `const ${moduleBinding} = ${requireBinding}(${JSON.stringify(pathToFileURL(file).href)})(${JSON.stringify(file)})`,
+        `export default ${moduleBinding}`,
       ]
-      if (names.length > 0) lines.push(`export const { ${names.join(', ')} } = __cjs`)
+      if (names.length > 0) lines.push(`export const { ${names.join(', ')} } = ${moduleBinding}`)
 
       return lines.join('\n')
     },

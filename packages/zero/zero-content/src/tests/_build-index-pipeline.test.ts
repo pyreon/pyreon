@@ -29,6 +29,12 @@ import content from '../plugin'
 
 const TMP = path.join(process.cwd(), 'src', 'tests', '__buildidx_tmp__')
 let root: string
+
+/** Write the config the plugin loads from disk, through its one loader (`null`: no config file). */
+const writeConfig = (config: unknown) =>
+  config === null
+    ? fs.rm(path.join(root, 'content.config.ts'), { force: true })
+    : fs.writeFile(path.join(root, 'content.config.ts'), `export default ${JSON.stringify(config)}\n`)
 let savedInner: string | undefined
 
 const CONFIG = {
@@ -56,11 +62,12 @@ afterEach(async () => {
 /**
  * Drive the REAL plugin's build hooks.
  *
- * `content.config.ts` is loaded through `ssrLoadModule`, which only
- * `configureServer` supplies — so a build-mode run needs the config
- * threaded in the same way a dev server would. Without it `loadedConfig`
- * is null, `closeBundle` returns immediately, and every assertion below
- * passes against a plugin that did nothing.
+ * The config is a real `content.config.ts` (`writeConfig`), loaded by the
+ * plugin's one loader. A build loads it at `buildStart`; this harness also
+ * calls `configureServer`, which loads it when nothing has yet, so a test
+ * may transform before calling `buildStart`. Without a loaded config
+ * `closeBundle` returns immediately, and every assertion below passes
+ * against a plugin that did nothing.
  */
 async function harness(opts: Record<string, unknown> = {}, config: unknown = CONFIG) {
   const plugin = content(opts as never)
@@ -68,13 +75,12 @@ async function harness(opts: Record<string, unknown> = {}, config: unknown = CON
   const errors: string[] = []
   const outDir = 'dist'
 
+  await writeConfig(config)
   await (plugin.configResolved as (c: unknown) => Promise<void>)({
     root, command: 'build', base: '/', build: { outDir },
   } as never)
   await (plugin.configureServer as (s: unknown) => Promise<void>)({
     middlewares: { use: () => {} },
-    ssrLoadModule: async (f: string) =>
-      /content\.config\./.test(f) ? { default: config } : {},
     config: { logger: { warn: (m: string) => warnings.push(m) } },
   } as never)
 
@@ -216,13 +222,12 @@ describe('the deploy base reaches the catalog URLs', () => {
     // Without it the runtime fetches `/search-index-docs.json`, escapes
     // the subpath, and 404s on every subpath deploy — while dev works.
     const plugin = content()
+    await writeConfig(CONFIG)
     await (plugin.configResolved as (c: unknown) => Promise<void>)({
       root, command: 'build', base: '/pyreon/', build: { outDir: 'dist' },
     } as never)
     await (plugin.configureServer as (s: unknown) => Promise<void>)({
       middlewares: { use: () => {} },
-      ssrLoadModule: async (f: string) =>
-        /content\.config\./.test(f) ? { default: CONFIG } : {},
       config: { logger: { warn: () => {} } },
     } as never)
     const ctx = { warn: () => {}, error: (m: unknown) => { throw new Error(String(m)) } }

@@ -322,6 +322,71 @@ describe('viteRunnerLoader — CommonJS files a config imports', () => {
     }
   }, 30_000)
 
+  it.each([
+    ['a.cjs first', "import a from './a.cjs'\nimport b from './b.cjs'"],
+    ['b.cjs first', "import b from './b.cjs'\nimport a from './a.cjs'"],
+  ])('a .cjs file that another .cjs file require()s runs once, as one object (%s)', async (_label, imports) => {
+    const dir = await workspaceTmp('zero-content-cjsab-')
+    const g = globalThis as { __zcB?: number }
+    delete g.__zcB
+    try {
+      await fs.writeFile(path.join(dir, 'b.cjs'), 'globalThis.__zcB = (globalThis.__zcB ?? 0) + 1\nmodule.exports = { tag: "b" }\n')
+      await fs.writeFile(path.join(dir, 'a.cjs'), "module.exports = { b: require('./b.cjs') }\n")
+      await fs.writeFile(
+        path.join(dir, 'content.config.mjs'),
+        `${imports}\nexport default { collections: {}, mdxDir: String(a.b === b) }\n`,
+      )
+      const loaded = await loadConfig(dir, viteRunnerLoader(dir))
+      expect(loaded?.config.mdxDir).toBe('true')
+      expect(g.__zcB).toBe(1)
+    } finally {
+      delete g.__zcB
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('a reload sees an edit to a file reached only through require()', async () => {
+    const dir = await workspaceTmp('zero-content-cjsreq-')
+    try {
+      await fs.writeFile(path.join(dir, 'inner.cjs'), "module.exports = 'v1'\n")
+      await fs.writeFile(path.join(dir, 'outer.cjs'), "module.exports = { v: require('./inner.cjs') }\n")
+      await fs.writeFile(path.join(dir, 'content.config.mjs'), "import { v } from './outer.cjs'\nexport default { collections: {}, mdxDir: v }\n")
+      expect((await loadConfig(dir, viteRunnerLoader(dir)))?.config.mdxDir).toBe('v1')
+      await fs.writeFile(path.join(dir, 'inner.cjs'), "module.exports = 'v2'\n")
+      expect((await loadConfig(dir, viteRunnerLoader(dir)))?.config.mdxDir).toBe('v2')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('exports keys that match the shim\'s own binding names', async () => {
+    const dir = await workspaceTmp('zero-content-cjskeys-')
+    try {
+      await fs.writeFile(path.join(dir, 'h.cjs'), "module.exports = { a: 1, __cjs: 2, createRequire: 3, __cjs_: 4 }\n")
+      await fs.writeFile(
+        path.join(dir, 'content.config.mjs'),
+        "import { a, __cjs, createRequire, __cjs_ } from './h.cjs'\nexport default { collections: {}, mdxDir: [a, __cjs, createRequire, __cjs_].join(',') }\n",
+      )
+      expect((await loadConfig(dir, viteRunnerLoader(dir)))?.config.mdxDir).toBe('1,2,3,4')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('never suggests renaming to .cjs when the failing frame already is a .cjs file', async () => {
+    const dir = await workspaceTmp('zero-content-cjshint-')
+    try {
+      await fs.writeFile(path.join(dir, 'content.config.mjs'), 'export default { collections: {} }\n')
+      const fromCjs = new Error('module is not defined')
+      fromCjs.stack = `ReferenceError: module is not defined\n    at ${path.join(dir, 'h.cjs')}:1:1\n    at async load (x.js:2:2)`
+      const message = await loadConfig(dir, async () => { throw fromCjs }).catch((e: Error) => e.message)
+      expect(message).not.toContain('rename it to .cjs')
+      expect(message).toContain('A .cjs file was evaluated as an ES module')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('names CommonJS in a .js file as the cause, with the original stack', async () => {
     const dir = await workspaceTmp('zero-content-cjsjs-')
     try {
