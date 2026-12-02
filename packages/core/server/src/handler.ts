@@ -37,7 +37,8 @@ import {
   serializeLoaderData,
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
-import { _renderPosition, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
+import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
+import { _renderPosition } from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
   hasIslandToHydrate,

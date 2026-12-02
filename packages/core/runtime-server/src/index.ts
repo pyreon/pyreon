@@ -26,6 +26,7 @@ import {
   runWithHooks,
   setContextStackProvider,
 } from '@pyreon/core/internal'
+import { _setRenderPositionReader } from './render-position'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-server
@@ -428,20 +429,13 @@ function takePosition(req: RequestCtx): readonly number[] {
   return [...req.position.path, req.position.next++]
 }
 
-/**
- * The current render's position in TREE order, for server code that must rank
- * what components registered by where they sit in the tree rather than by when
- * they ran: a streamed render's late Suspense boundaries resolve in any order,
- * but each takes a slot where it sits, and everything rendered inside it is
- * ranked under that slot. Compare positions element by element (a shorter
- * prefix first). `undefined` outside a render. `@pyreon/server`'s stream mode
- * uses it to resolve `useHead()` like string mode and the client.
- */
-export function _renderPosition(): readonly number[] | undefined {
+// `@pyreon/runtime-server/internal`'s `_renderPosition` reads the request's
+// tree-order position through this.
+_setRenderPositionReader(() => {
   const req = _contextAls.getStore()
 
   return req === undefined ? undefined : takePosition(req)
-}
+})
 
 /**
  * The same request with its own copy of the context stack (a late Suspense
