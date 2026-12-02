@@ -1683,6 +1683,37 @@ const selected = signal('')
 bar.addEventListener('click', () => window.pyreonPostMessage(region))
 ```
 
+**When the bridge exists.** Every host defines `window.pyreonPostMessage`
+before the page's first script wherever the platform allows it: iOS always (a
+document-start `WKUserScript`), Android when the system WebView supports
+androidx.webkit's document-start scripts (`WebViewCompat.addDocumentStartJavaScript`),
+and the web for `html` (the `srcdoc` starts with the bridge). Otherwise (a web
+`src` page, an Android WebView without that feature, the first page after a
+cross-origin redirect) it appears after the page started, and the host
+dispatches a `pyreonready` window event when it does. A page that posts while it
+starts therefore uses the bridge if it is a function and otherwise waits for
+that event; it never needs to poll, and `connectWebHost().emit` does it for you,
+keeping what it is given meanwhile:
+
+```js
+function whenHosted(cb) {
+  if (typeof window.pyreonPostMessage === 'function') cb()
+  else window.addEventListener('pyreonready', cb, { once: true })
+}
+whenHosted(() => window.pyreonPostMessage('ready'))
+```
+
+On Android the document-start bridge needs androidx.webkit, which
+`pyreon-native wire` adds (with an R8 keep rule) only to an app whose code
+uses `<WebView>`; an app without it builds and uses the late bridge plus
+`pyreonready`. An app module from create-multiplatform 0.54 or earlier (it does
+not read `pyreon-native.dependencies`) keeps building with the late bridge, and
+`wire` prints the Gradle lines that bring the document-start one in
+(androidx.webkit 1.18 needs compileSdk 33 and minSdk 24).
+On the web a `srcdoc` page inherits the app's Content-Security-Policy: under a
+`script-src` without `'unsafe-inline'` the bridge arrives on load (announced by
+`pyreonready`) instead of at document start.
+
 Together these make a webview-hosted chart a first-class interactive
 member of the native app: live native data flows in, user events flow
 back out. `packages/native/compiler/src/fixtures/showcase-analytics.tsx`

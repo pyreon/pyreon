@@ -400,6 +400,62 @@ private fun rendererGone() {
     expect(pyreonWebViewRendererGone(frame, PAGE, didCrash = true, nowMs = 20L) == null, "a loss in the reload frame does not reset the count")
 }
 
+// When the bridge exists (#4958): the document-start script, its scope and the
+// fate of a message posted before the host's load has started.
+private fun documentStart() {
+    // The expected origin of a host load, before redirects.
+    expect(pyreonWebViewExpectedOrigin("<p>x</p>", "https://a.test/x") == "file://", "inline html wins and is file://")
+    expect(pyreonWebViewExpectedOrigin(null, PAGE) == "file://", "a bundled page is file://")
+    expect(pyreonWebViewExpectedOrigin(null, "https://A.test:443/p?q") == "https://a.test", "a remote page: its origin")
+    expect(pyreonWebViewExpectedOrigin(null, "http://127.0.0.1:8791/webview/main") == "http://127.0.0.1:8791", "a port stays")
+    expect(pyreonWebViewExpectedOrigin(null, "../escape.html") == null, "a refused src loads nothing")
+    expect(pyreonWebViewExpectedOrigin(null, null) == null, "nothing to load")
+
+    // Origin rules: exact for http(s); file:// has no rule, so `*` plus the script's own guard.
+    expect(pyreonWebViewDocumentStartRules("https://a.test") == setOf("https://a.test"), "https origin is its own rule")
+    expect(pyreonWebViewDocumentStartRules("http://127.0.0.1:8791") == setOf("http://127.0.0.1:8791"), "http origin with port")
+    expect(pyreonWebViewDocumentStartRules("file://") == setOf("*"), "file:// needs the wildcard")
+
+    // The script: the guard wraps every part, values are JS string literals.
+    val bridge = pyreonWebViewBridgeShim("tok\"x", "7")
+    expect(bridge.startsWith(PYREON_WEBVIEW_BRIDGE_JS), "the bridge is the raw function")
+    expect(bridge.endsWith("(window,window.__pyreonNative,\"tok\\\"x\",\"7\");"), "token and load id are escaped literals")
+    val script = pyreonWebViewDocumentStartScript("https://a.test", listOf(bridge, "x()"))
+    expect(script.startsWith(PYREON_WEBVIEW_DOCUMENT_START_JS + "(window,\"https://a.test\",["), "the guard gets the origin")
+    expect(script.endsWith(",function(){x()}]);"), "each part is a function, in order")
+    expect(script.contains("function(){$bridge}"), "the bridge is the first part")
+    for (raw in listOf(PYREON_WEBVIEW_DOCUMENT_START_JS, PYREON_WEBVIEW_BRIDGE_JS)) {
+        expect(!raw.contains('$'), "a raw script has no template character (the JS test lifts it)")
+    }
+    expect(PYREON_WEBVIEW_DOCUMENT_START_JS.contains("w!==w.top"), "main frame only")
+    expect(PYREON_WEBVIEW_BRIDGE_JS.contains("pyreonready"), "the bridge announces itself")
+
+    // A message posted before the host's load started is held, not dropped.
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = true, fromCurrentLoad = true, mainFrameAllowed = false) == PyreonWebViewMessageRoute.HOLD,
+        "the new page posting at document start is held",
+    )
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = true, fromCurrentLoad = false, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DROP,
+        "the page being replaced is dropped, as before",
+    )
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = true, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DELIVER,
+        "on the allowed origin: delivered",
+    )
+    // The replaced page's pagehide / unload handler posts after the new page
+    // started, on the same origin (every inline html load is file://): not the new page's.
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = false, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DROP,
+        "a message from a replaced load is dropped after the new page started too",
+    )
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = true, mainFrameAllowed = false) == PyreonWebViewMessageRoute.DROP,
+        "off the allowed origin: dropped",
+    )
+    expect(PYREON_WEBVIEW_HELD_MESSAGES_MAX in 1..1024, "held messages are bounded")
+}
+
 private const val PAGE = "bridge.html"
 
 private fun loadOutcome() {
@@ -433,6 +489,7 @@ public fun main() {
     loadOutcome()
     rendererGone()
     originScope()
+    documentStart()
     downloads()
     fileChooserPlans()
     mediaPermissions()

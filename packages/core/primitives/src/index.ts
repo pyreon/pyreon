@@ -152,6 +152,7 @@ export {
   parseWebHostGroupMessage,
   WEB_HOST_GROUP_MARKER,
   WEB_HOST_GROUP_RELAY_FN,
+  WEB_HOST_READY_EVENT,
 } from './web-host-bridge'
 export type { WebHostConnection, WebHostDocumentOptions, WebHostGroupMessage } from './web-host-bridge'
 // User-defined native modules (Layer 4) — the FFI escape hatch. The

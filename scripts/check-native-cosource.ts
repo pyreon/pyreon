@@ -68,6 +68,13 @@ interface CoSourcePkg {
   // forgotten one look identical, which is how PyreonWebView.kt went
   // unverified without anyone choosing that.
   kotlinSdkOnly?: string[]
+  // Use-gated Kotlin dirs (`pyreon.native.kotlinOptIn`, package-relative). Their
+  // files are declared in kotlinServices / kotlinSdkOnly by their PACKAGE-relative
+  // path (`native/kotlin-webview/com/pyreon/runtime/X.kt`), and the completeness
+  // check covers them too: `wire` compiles them into every app that uses the
+  // capability, so a file here verified by nothing is the same hole as one in
+  // `native/kotlin`.
+  kotlinOptInDirs?: string[]
   // Files from the base runtime or another package that the Swift sources
   // compile AGAINST (`@base/PyreonHttp.swift`, `@pyreon/storage/PyreonSecureStorage.swift`)
   // — see native-companions.ts.
@@ -118,6 +125,7 @@ function scanCoSourcePackages(): CoSourcePkg[] {
             kotlin?: string
             kotlinServices?: Record<string, string[]>
             kotlinSdkOnly?: string[]
+            kotlinOptIn?: { dir: string }[]
             swiftCompileWith?: string[]
           }
         }
@@ -144,6 +152,7 @@ function scanCoSourcePackages(): CoSourcePkg[] {
         ...(existsSync(testsDir) ? { testsDir } : {}),
         ...(native.kotlinServices ? { kotlinServices: native.kotlinServices } : {}),
         ...(native.kotlinSdkOnly ? { kotlinSdkOnly: native.kotlinSdkOnly } : {}),
+        ...(native.kotlinOptIn ? { kotlinOptInDirs: native.kotlinOptIn.map((o) => o.dir) } : {}),
         ...(native.swiftCompileWith ? { swiftCompileWith: native.swiftCompileWith } : {}),
         dependencies: Object.keys(manifest.dependencies ?? {}),
       })
@@ -151,6 +160,11 @@ function scanCoSourcePackages(): CoSourcePkg[] {
   }
 
   return found
+}
+
+/** A kotlinServices / kotlinSdkOnly entry naming a file of a use-gated dir by its package-relative path. */
+function isOptInRef(ref: string): boolean {
+  return ref.startsWith('native/')
 }
 
 /** `PyreonToast.kt` → `PyreonToast` (the verify-kotlin --service stub key). */
@@ -400,6 +414,8 @@ for (const pkg of pkgs) {
       // it — see native-companions.ts.
       const companionErrors: string[] = []
       const resolveGroupFile = (f: string): string => {
+        // A file of a use-gated dir, named by its package-relative path.
+        if (isOptInRef(f)) return join(pkg.dir, f)
         if (!isCompanionRef(f)) return join(pkg.kotlinDir!, 'com', 'pyreon', 'runtime', f)
         const r = resolveCompanion(f, 'kotlin', companionCtx(pkg))
         if (r.ok) return r.path
@@ -421,8 +437,12 @@ for (const pkg of pkgs) {
           .filter((f) => !isCompanionRef(f)),
       )
       for (const f of pkg.kotlinSdkOnly ?? []) declared.add(f)
-      const unlisted = filesUnder(runtimeDir, '.kt')
-        .map((f) => f.slice(runtimeDir.length + 1))
+      const unlisted = [
+        ...filesUnder(runtimeDir, '.kt').map((f) => f.slice(runtimeDir.length + 1)),
+        ...(pkg.kotlinOptInDirs ?? []).flatMap((d) =>
+          existsSync(join(pkg.dir, d)) ? filesUnder(join(pkg.dir, d), '.kt').map((f) => f.slice(pkg.dir.length + 1)) : [],
+        ),
+      ]
         .filter((f) => !declared.has(f))
         .sort()
       if (unlisted.length > 0) {
