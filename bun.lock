@@ -1388,7 +1388,7 @@
       "dependencies": {
         "@pyreon/head": "workspace:^",
         "@pyreon/router": "workspace:^",
-        "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/runtime-server": "workspace:*",
       },
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
@@ -1650,6 +1650,7 @@
         "@pyreon/hotkeys": "workspace:^",
       },
       "devDependencies": {
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/i18n": "workspace:*",
         "@pyreon/manifest": "workspace:*",
@@ -1946,6 +1947,7 @@
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/validate": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
@@ -2029,12 +2031,18 @@
       "devDependencies": {
         "@apollo/client": "4.3.8",
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/head": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
+        "@pyreon/router": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:*",
+        "@pyreon/server": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
+        "@pyreon/zero": "workspace:*",
         "@tanstack/react-query": "5.107.1",
+        "@vitest/browser-playwright": "^5.1.0",
         "graphql": "17.1.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -2044,7 +2052,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2547,6 +2555,7 @@
       },
       "dependencies": {
         "@pyreon/native-compiler": "workspace:*",
+        "oxc-parser": "^0.159.0",
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",
@@ -2564,12 +2573,19 @@
       },
       "devDependencies": {
         "@pyreon/http": "workspace:^",
+        "@pyreon/native-runtime-swift": "workspace:^",
         "@pyreon/query": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/validate": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "vitest": "^5.1.0",
       },
+      "peerDependencies": {
+        "@pyreon/native-runtime-swift": "workspace:^",
+      },
+      "optionalPeers": [
+        "@pyreon/native-runtime-swift",
+      ],
     },
     "packages/native/router-kotlin": {
       "name": "@pyreon/native-router-kotlin",
@@ -3495,6 +3511,7 @@
         "@capsizecss/unpack": "^4.0.1",
         "@pyreon/compiler": "workspace:^",
         "@pyreon/head": "workspace:^",
+        "@pyreon/i18n": "workspace:^",
         "@pyreon/router": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
         "@pyreon/server": "workspace:^",

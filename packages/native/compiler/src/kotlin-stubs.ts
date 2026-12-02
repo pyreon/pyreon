@@ -103,6 +103,19 @@ fun <T> derivedStateOf(block: () -> T): State<T> = MutableState(block())
 @Composable
 fun <T> remember(calculation: () -> T): T = calculation()
 
+// The keyed overloads (androidx.compose.runtime): a computed over props is remembered per key set.
+@Composable
+fun <T> remember(key1: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, key3: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(vararg keys: Any?, calculation: () -> T): T = calculation()
+
 // LaunchedEffect — used by PyreonSuspenseWrapper (PR-3.2). Stub
 // just invokes the block synchronously; runtime semantics are
 // irrelevant for stub-compilation.
@@ -439,6 +452,24 @@ fun Switch(
 @Target(AnnotationTarget.CLASS, AnnotationTarget.PROPERTY, AnnotationTarget.TYPE)
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>> = KSerializer::class)
+
+// An enum entry whose name is not its union value carries its wire name (emitKotlinEnum), and so does a
+// @Serializable property whose Kotlin name was rewritten (the empty key, an unquotable one; emitKotlinStruct). The
+// real annotation's targets exactly: a stub that accepts more would pass code the real one rejects.
+@Target(AnnotationTarget.PROPERTY, AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.BINARY)
+annotation class SerialName(val value: String)
+
+// kotlinx's opt-in marker for its experimental API, which \`@JsonNames\` is.
+@RequiresOptIn(level = RequiresOptIn.Level.WARNING)
+@Retention(AnnotationRetention.BINARY)
+annotation class ExperimentalSerializationApi
+
+// An enum entry whose 0.55 entry name differs from its wire name still reads the old name (emitKotlinEnum). Same
+// target as the real \`kotlinx.serialization.json.JsonNames\`.
+@ExperimentalSerializationApi
+@Target(AnnotationTarget.PROPERTY)
+annotation class JsonNames(vararg val names: String)
 
 // kotlinx's serializer interface, as far as an annotation names it.
 interface KSerializer<T>
@@ -1125,11 +1156,13 @@ fun PyreonGesture(
 // produces.
 @Composable
 @Suppress("UNUSED_PARAMETER")
-fun PyreonWebView(html: String? = null, src: String? = null, data: String? = null, onMessage: ((String) -> Unit)? = null, modifier: Modifier = Modifier, domStorage: Boolean = true, onDownload: ((PyreonWebViewDownload) -> Unit)? = null, saveDownloads: Boolean = true, onLoad: (() -> Unit)? = null, onError: ((PyreonWebViewError) -> Unit)? = null, reloadKey: String? = null, backNavigation: Boolean = false) {}
+fun PyreonWebView(html: String? = null, src: String? = null, data: String? = null, onMessage: ((String) -> Unit)? = null, modifier: Modifier = Modifier, domStorage: Boolean = true, onDownload: ((PyreonWebViewDownload) -> Unit)? = null, saveDownloads: Boolean = true, onLoad: (() -> Unit)? = null, onError: ((PyreonWebViewError) -> Unit)? = null, reloadKey: String? = null, backNavigation: Boolean = false, onDownloadError: ((PyreonWebViewDownloadError) -> Unit)? = null) {}
 
 data class PyreonWebViewDownload(val url: String, val filename: String, val mimeType: String)
 data class PyreonWebViewError(val kind: String, val code: Int, val description: String, val url: String)
 typealias WebViewError = PyreonWebViewError
+data class PyreonWebViewDownloadError(val url: String, val filename: String, val message: String, val reason: String)
+typealias WebViewDownloadError = PyreonWebViewDownloadError
 
 // PyreonJson — mirror of @pyreon/native-runtime-kotlin's PyreonJson.kt.
 // Stub so the kotlinc validate gate resolves \`PyreonJson.encode(signal)\`
@@ -2399,8 +2432,15 @@ class PyreonDatabase(backend: PyreonDatabaseBackend) {
 // PyreonSecureStorage — the secret store, mirrored key-first (the runtime's
 // write(key, value); value-first was removed as a crossed-positional hazard).
 interface PyreonSecureBackend
+@Suppress("EnumEntryName")
+enum class PyreonSecureAccessibility {
+  afterFirstUnlock, afterFirstUnlockThisDeviceOnly, whenUnlocked, whenUnlockedThisDeviceOnly, whenPasscodeSetThisDeviceOnly,
+}
 @Suppress("FunctionName")
-fun PyreonSecureStorage(context: Context): PyreonSecureStorage =
+fun PyreonSecureStorage(
+  context: Context,
+  accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
+): PyreonSecureStorage =
   PyreonSecureStorage(object : PyreonSecureBackend {})
 class PyreonSecureStorage(backend: PyreonSecureBackend) {
   fun write(key: String, value: String): Boolean = true

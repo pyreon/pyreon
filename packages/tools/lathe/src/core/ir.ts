@@ -481,6 +481,7 @@ export type IrNoteCode =
   | 'unsupported-const'
   | 'int64-precision'
   | 'int64-native'
+  | 'native-free-form-json'
   | 'missing-operation-id'
   | 'multiple-content-types'
   | 'no-servers'
@@ -536,6 +537,10 @@ export const NOTE_SEVERITY: Readonly<Record<IrNoteCode, IrNoteSeverity>> = {
   // `int64: 'bigint'` is web-only: PMTC has no bigint, so the native modules
   // keep decoding int64 as the platform integer (see the note's text).
   'int64-native': 'loss',
+  // A free-form JSON value (`{}`, `type: object`, `additionalProperties: true`)
+  // in a model a native module declares: PMTC has no type that decodes
+  // arbitrary JSON, so that model does not build for iOS / Android.
+  'native-free-form-json': 'loss',
   'missing-operation-id': 'choice',
   'multiple-content-types': 'choice',
   'no-servers': 'loss',

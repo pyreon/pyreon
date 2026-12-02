@@ -1,7 +1,10 @@
 import type { MatchRange } from './match'
 import type { Command, Commands, Text } from './types'
 
-/** The words a palette says and announces. Every one can be replaced (translated). */
+/**
+ * The words a palette says and announces, as `palette.messages` gives them: resolved to the current text each time a field
+ * is read. Read them inside an accessor or a computed (`aria-label={() => palette.messages.back}`) so they follow a locale.
+ */
 export interface PaletteMessages {
   /** The accessible name of the dialog. */
   label: string
@@ -16,6 +19,17 @@ export interface PaletteMessages {
   recent: string
   back: string
   close: string
+  /** The label of the retry button of `<CommandError retry>`. */
+  retry: string
+}
+
+/**
+ * The words to replace (translate), as passed in `messages`. Every text field takes a `Text`: a string, or an accessor
+ * that is read when the word is rendered or announced, so a signal-backed locale (`() => i18n.t('palette.back')`) updates
+ * open and closed palettes without remaking them. The functions (`results`, `failed`, `unavailable`) are called each time.
+ */
+export type PaletteMessagesInput = {
+  [K in keyof PaletteMessages]: PaletteMessages[K] extends string ? Text : PaletteMessages[K]
 }
 
 export interface PaletteOptions {
@@ -26,7 +40,8 @@ export interface PaletteOptions {
   placeholder?: Text
   /** The accessible name of the dialog and the combobox. */
   label?: Text
-  messages?: Partial<PaletteMessages>
+  /** Replace (translate) any of the palette's words. A text field takes a string or an accessor read at render time. */
+  messages?: Partial<PaletteMessagesInput>
   onOpenChange?: (open: boolean) => void
   /** Replace the matching: the commands that pass are listed in registration order, without ranges. */
   filter?: (command: Command, query: string) => boolean
@@ -104,6 +119,20 @@ export interface Palette {
   /** `'loading'` while an async source or a run is pending; `'error'` after one failed. */
   status(): PaletteStatus
   error(): unknown
+  /**
+   * Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source, and
+   * each `inline` source that failed. Sources that answered are not asked, and their rows stay. A retried source is
+   * `'loading'` again with its error cleared, and it follows the same rules as a request made by typing: a newer query or
+   * leaving the page supersedes it and aborts its signal, and a slow answer never overwrites a newer one. A source that
+   * answers synchronously settles one task later, so the loading state shows and a repeated failure is announced again.
+   * Does nothing unless `canRetry()`. A failed run is never retried.
+   */
+  retry(): void
+  /**
+   * `true` while an async source's request for the current query has failed and that failure is the one on show: `false`
+   * while a failed run is what `error()` reports, so a retry affordance never sits under a run's message.
+   */
+  canRetry(): boolean
   /** The id of the command being run, while it runs. */
   running(): string | null
   activeId(): string | null
@@ -115,8 +144,11 @@ export interface Palette {
   runItem(item: ResultItem): Promise<void>
   /** The text of the polite live region: the count, "Loading…", "No results", or why the active command cannot run. */
   announcement(): string
-  /** The resolved messages (labels for the default buttons). */
-  messages: PaletteMessages
+  /**
+   * The palette's words, resolved when read: each read of a text field returns the current text (a `Text` accessor in
+   * `messages` is called then), so read them in an accessor or a computed to follow a locale switch.
+   */
+  readonly messages: Readonly<PaletteMessages>
   placeholder(): string
   label(): string
   /** Attributes of the `<input role="combobox">`: the ARIA wiring, the value and the keyboard. */

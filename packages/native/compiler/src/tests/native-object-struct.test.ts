@@ -100,9 +100,9 @@ describe('anonymous object-literal → synthesized struct', () => {
     expect(sw).toContain('__Obj0(id: count)')
   })
 
-  it('a non-SCALAR-inferred field still keeps the tuple emit (no over-reach)', () => {
-    // An array-typed field can't be distinguished on the lossy shapeKey, so
-    // it bails to the tuple — only scalar-inferred fields synthesize.
+  it('an inferred array-of-scalars field synthesizes too (#4961 review)', () => {
+    // The shape key is recursive over arrays (`typeShapeKey`), so an inferred `number[]` field is keyed exactly; the
+    // tuple this used to keep was invalid Kotlin and not `Codable` on Swift.
     const sw = transform(
       `import { Stack, Text } from '@pyreon/primitives'
 function App() {
@@ -112,7 +112,7 @@ function App() {
 }`,
       { target: 'swift' },
     ).code
-    expect(sw).not.toContain('__Obj')
+    expect(sw).toContain('let x = __Obj0(tags: arr)')
   })
 
   it.skipIf(!isSwiftcAvailable())('Swift: synthesized structs typecheck via swiftc', () => {

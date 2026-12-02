@@ -45,6 +45,12 @@ On the web a keyed `<For>` runs a row's callback once per key, so `t` is the obj
 
 ---
 
+### Expecting an `await` in JSX to stay reactive (#5006)
+
+In an async component, `<List items={await load()} />`, `title={await t()}` and `{await x}` are VALUES, evaluated once when the body runs; the compiler never wraps them (it used to emit `_rp(() => await load())`, which does not parse). A signal read in the same expression is read once with it: `items={s() ? await load() : []}` does not follow `s`. Await into a `const` first and use that in the reactive expression. Compiler side: any new accessor the emit builds must keep a `containsSuspension` expression out of it (see the internals guide, "`await` / `yield` are values"). Locked by `compiler/src/tests/await-in-reactive-position.test.ts` and `runtime-dom/src/tests/compiled-await-in-prop.test.tsx`.
+
+---
+
 ### Casting an accessor child or attribute `as never`
 
 The compiler unwraps TS type layers and parens (`unwrapTypeLayers` at `processOneChild` and `emitAttrExpression`, both backends), so `{(() => name()) as never}` compiles like the uncast form. Still, never write the cast: accessor-typed children and attributes accept the function directly, and the cast hides real type errors. Locked by the `template-child-classification` tests above; the fuzz grammar generates cast/paren wrappers.

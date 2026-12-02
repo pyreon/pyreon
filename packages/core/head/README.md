@@ -137,23 +137,16 @@ This means `renderWithHead(<HeadProvider><App /></HeadProvider>)` composes corre
 ## SSR
 
 ```ts
-import { renderWithHead } from '@pyreon/head/ssr'
+import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
 
-const page = `<!DOCTYPE html>
-<html ${htmlAttrs}>
-  <head>
-    <meta charset="UTF-8" />
-    ${head}
-  </head>
-  <body ${bodyAttrs}>
-    <div id="app">${html}</div>
-  </body>
-</html>`
+const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs) // <html> / <body> of YOUR template
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
 ```
 
-`renderWithHead` (subpath `@pyreon/head/ssr`) creates its own `HeadContext`, runs `renderToString` from `@pyreon/runtime-server`, then serializes the resolved tags. `htmlAttrs` / `bodyAttrs` are space-prefixed strings ready to splice into the opening tags.
+`renderWithHead` (subpath `@pyreon/head/ssr`) creates its own `HeadContext`, runs `renderToString` from `@pyreon/runtime-server`, then serializes the resolved tags. `htmlAttrs` / `bodyAttrs` are `Record<string, string>` objects. `applyDocumentAttrs(template, htmlAttrs, bodyAttrs)` writes them into the template's real `<html>` and `<body>` start tags (skipping comments, `<script>`, `<style>`, `<textarea>`, `<title>` and `<template>` contents; names are lower-cased): the page's value wins per attribute, `class` is merged with the template's, `null` / `undefined` / `false` are skipped and `true` is a bare attribute, values are escaped, event-handler or malformed names are dropped, and the ownership markers the client reads (`data-pyreon-head-attrs`, `data-pyreon-head-class`) are written so hydration removes exactly what the server's head added. Under ISR the attributes are cached with the page: do not derive them from per-request data. Apply it before inserting the rendered head and app. A server that serves one template many times can locate the tags once with `prepareDocumentAttrs(template)` and render only the two start tags per request. `@pyreon/server`'s handler and `@pyreon/zero`'s SSG / dev SSR already do this. The client applies the same rule and removes only the class tokens it added.
 
 **XSS hardening**: inline script/style/noscript bodies are not HTML-escaped (would break the content), but they cannot break out of the wrapping tag. A JSON data block (`application/ld+json`, `speculationrules`, `importmap`, any `+json` / `/json` type) has every `<` written as `\u003C` (via `escapeJsonForScript` from `@pyreon/core`), so it still `JSON.parse`s; script code, CSS and noscript get `</script>` / `</style>` / `</noscript>` and `<!--` rewritten (`<\/script>`, `<\!--`). A `%s` title template inserts the title literally — `$&`, `$'` and the like in a title are not replacement patterns.
 
@@ -173,7 +166,7 @@ The main entry re-exports everything from `/use-head` + `/provider` for ergonomi
 ## Caveats
 
 - `useHead()` called outside any `HeadProvider` / `renderWithHead` boundary is a **silent no-op** (does not throw).
-- `useHead()` inside a `<Suspense>` child does NOT reach the document `<head>` during SSR — the head is flushed in the shell before any boundary resolves. Hoist the call into the layout / shell-level component.
+- Streaming SSR (`@pyreon/server` `mode: 'stream'`): `useHead()` registered before the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) is written into `<head>`. Anything registered later is applied on the client by an inline script carrying only what changed, which crawlers that do not run scripts never see. Register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags.
 - Speculation Rules are a declarative HINT. Supported browsers prefetch/prerender at their discretion; non-supporting browsers ignore the tag. It is NOT a replacement for `RouterLink prefetch`, which warms loader data.
 
 ## Documentation

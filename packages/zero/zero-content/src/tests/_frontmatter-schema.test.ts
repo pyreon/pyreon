@@ -178,3 +178,14 @@ describe('a non-Zod schema falls back to PERMISSIVE, never to strict', () => {
     expect(out.required ?? []).toEqual([])
   })
 })
+
+describe('the schema $id is a valid URI for any collection name', () => {
+  it('encodes the collection name', () => {
+    expect((defaultPermissiveSchema('docs en') as { $id: string }).$id).toBe(
+      'https://schemas.pyreon.dev/zero-content/docs%20en.json',
+    )
+    expect((defaultPermissiveSchema('docs') as { $id: string }).$id).toBe(
+      'https://schemas.pyreon.dev/zero-content/docs.json',
+    )
+  })
+})

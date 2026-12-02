@@ -110,10 +110,12 @@ export default defineConfig({
         ],
         subsets: ['latin'],
         selfHost: true,
-        // CI measures and deploys this build: a failed font download must
-        // fail it, not ship a CDN-font site whose swap shifts layout (a
-        // network blip on the runner once failed Lighthouse that way).
-        onFetchError: process.env.CI ? 'error' : 'fallback',
+        // CI measures and deploys this build: a failed font download fails
+        // it (the default), never ships a CDN-font site whose swap shifts
+        // layout (a network blip on the runner once failed Lighthouse that
+        // way) and whose visitors' IPs go to Google. Local builds may fall
+        // back so an offline docs build still runs.
+        ...(process.env.CI ? {} : { onFetchError: 'fallback' as const }),
         fallbackAdjust: true,
       },
     }),

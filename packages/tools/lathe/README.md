@@ -688,7 +688,13 @@ Real, current, and reported per-operation rather than papered over:
 | `GET` with a typed JSON response, with or without path parameters | lowers — a path parameter, and every REQUIRED query parameter, becomes a prop of the data component (an optional query parameter is left to the web hook; a required header/cookie or non-scalar query parameter stays **web-only**, named) |
 | `GET` with no content, or a non-JSON response | **web-only** — the web hook resolves to `unknown`, and there is no declared type for a native query to decode into, so no data component is emitted |
 | the generated data components (`<Op>Data`, a render prop returning an accessor, so it re-renders on the web) | lowers **only with a `@pyreon/native-compiler` that supports render props**. Against an older compiler, with `swiftc`/`kotlinc` installed, the verifier reports the module `BROKEN`, which is the honest answer |
-| an array / scalar / union MODEL | lowers — inlined at its use sites; PMTC synthesizes structs from object literals only |
+| an array / scalar / union / enum / map MODEL, nullable or not | lowers — inlined at its use sites (field types included); PMTC declares a struct only for a named object with fields and drops every other alias without a word |
+| a NULLABLE object model (`type: [object, 'null']`, `nullable: true`, `anyOf: [{…}, {type: 'null'}]`) | lowers — declared natively as its object, every reference typed `Name \| null` (`Name?` in Swift and Kotlin) |
+| a map (`additionalProperties`) of scalars, inline objects or (under zod) a `$ref`, nullable values included | lowers — `record(string(), V)` in the native schema, `[String: V]` / `Map<String, V>` in its struct (`V?` for a nullable value, whose `null` `parse()` keeps, as the web does); an inline object as an array item or map value is declared under its own name (`ThingScoresValue`) |
+| a map of arrays (or of maps), or under `validator: 'pyreon'` a map of `$ref` | the native schema drops that field, named by the compiler with the value it could not read (verdict `partial`); the decoded type keeps it. A model whose EVERY field is dropped gets an empty native schema struct and a warning naming the fields — never the `zodSchema(…)` call reproduced verbatim |
+| property names that are not plain identifiers or collide (`x-rate-limit`, `2fa`, `class`, `Type`, `Self`, `URL`, the empty name, a 260-character one, two names that spell alike) | lowers — each is spelled as an identifier (the empty name is `_empty`, `Type` / `Protocol` are backticked in Swift) and keeps its JSON key (Swift `CodingKeys`, Kotlin `@SerialName`); synthesized type names are unique in the module and at most 96 characters (a digest replaces the rest); in the native SCHEMA struct a key that two keys spell alike, or that names something the struct itself declares or calls, is renamed (`_2` / a trailing `_`). Kotlin upgrade note: a rewritten key (`posts.edit`, once `posts_edit`) now decodes under its original key, so data an app SAVED under the old spelling no longer decodes |
+| in a MODEL (its own struct): two property names one Swift property spells (`x-m` and `xM`) or one Kotlin getter (`a` and `A`), a property named `_`, `CodingKeys` (Swift) or `Companion` (Kotlin) | **does not build natively** — the model's struct cannot rename a field without changing the type the app reads, so the native compiler names the keys in a "does NOT compile" warning (verdict `broken`); rename one in the spec |
+| free-form JSON (no schema, a bare `type: object`, `additionalProperties: true`) | **does not build natively** — PMTC lowers `unknown` to Swift `Any` / Kotlin `Any?`, which neither platform decodes; a `native-free-form-json` note names every such field, whether it sits in a model or in an operation's own response, request body or stream event |
 | `POST`/`PUT`/`PATCH`/`DELETE` with a JSON body (or none) and a typed JSON response (or no content) | lowers — the tag module gets a `<Op>Mutation` component: `useMutation<T, E, Vars>(op.mutation())`, which PMTC lowers to the native `PyreonMutation` runtime. `children(mutate, data, isPending, error)` receives the trigger (`data` only when the response is typed); path parameters and the body (`json`, required even where the spec makes it optional) are props, read when `mutate` is called. A success refreshes what the web hook refreshes — natively each target is a URL root (`GET:<url up to its first path param>`) that also covers the paths below it; only targets in the same tag can be named, since the module is one file |
 | a write with a form / multipart / text / binary body, a non-JSON response, a required query / header / cookie parameter, a path parameter named `json` / `children`, or its hook turned off | **web-only** — a native mutation sends path parameters and a JSON body only; the reach report names which |
 | a stream-only `GET` (SSE / NDJSON) with a typed event, or SSE read as `data: 'text'` | lowers — the tag module gets a `<Op>Stream` component (`useStream` over `@pyreon/http/stream`), which PMTC lowers to the native `PyreonStream` runtime: the same wire parser, reconnect with backoff and `Last-Event-ID`, reopened when a path parameter changes |
@@ -852,6 +858,7 @@ Measured against the real compiler:
 | scalars, optional, nullable, arrays of scalars | lowers | lowers |
 | a **nested object** | **lowers** | **lowers** |
 | an **array of objects** | **lowers** | **lowers** |
+| a **map** of scalars or objects (`record`) | **lowers** | **lowers** |
 | a field **naming another model** | dropped | dropped |
 
 Nested objects and arrays-of-objects used to be dropped under `s.*` — a
@@ -948,7 +955,7 @@ For an iOS or Android app that already has its own networking and views, the
 Swift `Codable` types in `swift/Models.swift` and kotlinx.serialization
 `@Serializable` types in `kotlin/Models.kt`, under the output directory. They
 use no Pyreon runtime. Point Xcode at the Swift file and Gradle at the Kotlin
-one (`sourceSets.main.kotlin.srcDir(...)`). The files are ordinary output:
+one (`sourceSets.main.kotlin.directories.add(...)`; AGP 9 deprecates `srcDir`). The files are ordinary output:
 `lathe check` reports them stale, and the next run prunes one you stop
 generating.
 

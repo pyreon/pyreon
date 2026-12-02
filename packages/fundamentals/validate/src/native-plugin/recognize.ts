@@ -9,6 +9,7 @@ import {
   SCHEMA_ITEM_TYPE,
   schemaItemSpec,
   schemaOf,
+  synthesizedSchemaName,
   tryNamespacedSchemaDefnFromTopLevel,
   type ZodSchemaDefnIR,
 } from '@pyreon/validation/native-plugin'
@@ -110,7 +111,7 @@ function recognizeInline(
 
   let schemaName = facts.inlineByShape.get(shapeKey)
   if (schemaName === undefined) {
-    schemaName = `Inline${facts.inlineCounter++}`
+    schemaName = synthesizedSchemaName(`Inline${facts.inlineCounter++}`, ctx)
     // Reuse the top-level walker on a SYNTHETIC `const <name> = s.object({ … })` declaration (schemaFn=null, the
     // wrapper-less shape) — the exact same code path the named `const X = s.object(…)` form takes.
     const synthDecl: AnyNode = {
@@ -124,8 +125,8 @@ function recognizeInline(
       ],
     }
     const schema = tryNamespacedSchemaDefnFromTopLevel(synthDecl, ctx, null, sName, sName)
-    // The walker returns null only when the object shape has NO recognized fields — an empty `s.object({})`
-    // validates anything, so a zero-field struct is the faithful lowering (never a broken emit).
+    // A literal shape with no lowered field is already a zero-field struct (the walker names any dropped field);
+    // null means the shape could not be read at all (already reported), and gets the same never-broken emit.
     const built: ZodSchemaDefnIR = schema ?? { bindingName: schemaName, fields: [] }
     built.inline = true
     ctx.addItem(schemaItemSpec(built))

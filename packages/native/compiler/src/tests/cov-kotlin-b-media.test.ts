@@ -221,7 +221,7 @@ export function App() {
     <><For each={rows()} by={(r: { id: number }) => r.id}>{(r: { id: number }) => <Text>{r.id}</Text>}</For></>
   </Scroll></Stack>)
 }`)
-    expect(r.warnings.some((w) => w.startsWith('<Scroll> with a <For> among OTHER children'))).toBe(true)
+    expect(r.warnings.some((w) => w.startsWith('A <For> (a LazyColumn) is rendered inside a <Scroll>'))).toBe(true)
   })
 })
 
@@ -309,6 +309,6 @@ export function App() {
     <For each={ROWS} by={(r: Row) => r.m}>{(r: Row) => <Text>{r.m}</Text>}</For>
   </Scroll></Stack>)
 }`)
-    expect(r.warnings.some((w) => w.startsWith('<Scroll> with a <For> among OTHER children'))).toBe(true)
+    expect(r.warnings.some((w) => w.startsWith('A <For> (a LazyColumn) is rendered inside a <Scroll>'))).toBe(true)
   })
 })

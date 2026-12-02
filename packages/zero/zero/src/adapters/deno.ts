@@ -63,7 +63,7 @@ export function denoAdapter(): Adapter {
 
       const serverDir = join(outDir, DENO_ADAPTER_OUTPUT.serverDir)
       const template = await readFile(join(serverDir, 'template.html'), 'utf-8').catch(() => '')
-      await writeFile(join(serverDir, EDGE_INIT_FILE), renderEdgeInit(template))
+      await writeFile(join(serverDir, EDGE_INIT_FILE), renderEdgeInit(template, 'deno'))
 
       const assetPrefix = `/${options.assetsDir ?? 'assets'}/`
       const port = options.config.port ?? 8000

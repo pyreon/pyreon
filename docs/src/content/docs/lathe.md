@@ -353,7 +353,7 @@ For an iOS or Android app that already has its own networking and views, the
 Swift `Codable` types in `swift/Models.swift` and kotlinx.serialization
 `@Serializable` types in `kotlin/Models.kt`, under the output directory. They
 use no Pyreon runtime. Point Xcode at the Swift file and Gradle at the Kotlin
-one (`sourceSets.main.kotlin.srcDir(...)`). The files are ordinary output:
+one (`sourceSets.main.kotlin.directories.add(...)`; AGP 9 deprecates `srcDir`). The files are ordinary output:
 `lathe check` reports them stale, and the next run prunes one you stop
 generating.
 
@@ -672,13 +672,26 @@ against the real compiler:
 | shape | `s.*` | zod |
 | --- | --- | --- |
 | scalars, optional, nullable, arrays of scalars | lowers | lowers |
-| a **nested object** | dropped | **lowers** |
-| an **array of objects** | dropped | **lowers** |
+| a **nested object**, an **array of objects** | lowers | lowers |
+| a **map** (`additionalProperties`) of scalars or inline objects | lowers | lowers |
+| a field **naming another object model** | dropped | **lowers** |
 
-That is the opposite of what you would assume from `@pyreon/validate` being
-first-party, and it is why `validator: 'zod'` is not merely an interoperability
-option. Under zod, refs are **inlined** on the native path — and an inlined ref
-is a nested object, which lowers.
+Under zod, refs are **inlined** on the native path — and an inlined ref is a
+nested object, which lowers. That is why `validator: 'zod'` is not merely an
+interoperability option. A map lowers as `record(string(), V)` to
+`[String: V]` / `Map<String, V>` (`V?` when the value is nullable: a `null`
+value is kept, as on the web); a map whose value is an array (or another map)
+is reported by field and dropped from the native schema. When every field of a
+model is dropped, its native schema struct is empty and the warning names the
+fields; the schema call is never reproduced verbatim.
+
+The native TYPES follow one rule whatever the validator: PMTC declares a struct
+only for a named object with fields, so every other component a field names — a
+nullable object (`type: [object, 'null']`, `nullable: true`,
+`anyOf: [{…}, {type: 'null'}]`), an array, scalar, enum or map alias — is
+expanded where it is used (a nullable object is declared as its object and
+referenced as `Name | null`), and an inline object in an array item or map
+value is declared under a name of its own (`ThingScoresValue`).
 
 ## Response validation is configurable
 
@@ -1700,6 +1713,7 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `unsupported-method` | loss | a `trace` operation — the Fetch standard forbids the method, so `fetch` throws before sending it; no call is generated |
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
+| `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
 | `extra-tags` | choice | grouped under the first tag only |
@@ -1757,6 +1771,24 @@ never touched. Commit the manifest with the rest of the output.
 - **No multi-project composition.** `projects: [...]` writes N independent
   output trees; there is no combined entry across them.
 - **`faker` does not reach native**, and neither do the preview components.
+- **Free-form JSON does not reach native.** A field with no schema, a bare
+  `type: object` or `additionalProperties: true` is `unknown`, which PMTC lowers
+  to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
+  operation's component) holding it does not build; reported as
+  `native-free-form-json`, naming each field.
+- **Model keys a native struct cannot declare.** A model with both `x-m` and
+  `xM` (one Swift property, `xM`), or `a` and `A` (one Kotlin getter, `getA`),
+  or a property named `_`, `CodingKeys` (Swift) or `Companion` (Kotlin, whose
+  kotlinx-serialization companion object has that name), does not build
+  natively: its struct is the type the app reads, so a field is not renamed,
+  and the native compiler names the keys in a "does NOT compile" warning. The
+  native SCHEMA struct renames such keys itself (`xM_2`, `Self_`, `__empty`);
+  every key stays the JSON key. The empty name is `_empty`, `Type` / `Protocol`
+  are backticked, and synthesized type names are unique in the module and at
+  most 96 characters.
+- **Kotlin upgrade note.** A key Kotlin cannot quote (`posts.edit`, spelled
+  `posts_edit`) now keeps its JSON key with `@SerialName`, so server JSON
+  decodes; data an Android app already saved under `posts_edit` no longer does.
 - **`int64: 'bigint'` is web-only.** The native modules decode `format: int64`
   as the platform integer PMTC lowers `number().int()` to — Swift `Int`
   (64-bit), Kotlin `Int` (32-bit, so a value past 2147483647 fails to decode on

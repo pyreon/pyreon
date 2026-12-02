@@ -5,11 +5,11 @@ import { effect, isServer } from '@pyreon/reactivity'
 import { lockScroll, showModal, trapTab } from './dialog'
 import { createPalette } from './palette'
 import type { Palette, PaletteOptions } from './palette-types'
-import { CommandEmpty, CommandGroup, CommandLoading, groupKey, PaletteContext, usePalette } from './parts'
+import { CommandEmpty, CommandError, CommandGroup, CommandLoading, groupKey, PaletteContext, usePalette } from './parts'
 import { Virtual } from './virtual-list'
 
-export { CommandEmpty, CommandGroup, CommandItem, CommandLoading, CommandShortcut, Highlight, usePalette } from './parts'
-export type { CommandGroupProps, CommandItemProps, HighlightProps } from './parts'
+export { CommandEmpty, CommandError, CommandGroup, CommandItem, CommandLoading, CommandShortcut, Highlight, usePalette } from './parts'
+export type { CommandErrorProps, CommandGroupProps, CommandItemProps, HighlightProps } from './parts'
 
 /** Hidden from sight, still read by screen readers. */
 const VISUALLY_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0'
@@ -88,17 +88,18 @@ function DefaultLayout(props: CommandPaletteProps): VNodeChild {
   return (
     <>
       <div class="pcmd-header">
-        <button type="button" class="pcmd-btn pcmd-back" hidden={() => palette.page().length === 0} aria-label={palette.messages.back} onClick={() => palette.back()}>
+        <button type="button" class="pcmd-btn pcmd-back" hidden={() => palette.page().length === 0} aria-label={() => palette.messages.back} onClick={() => palette.back()}>
           <span aria-hidden="true">‹</span>
         </button>
         <CommandInput />
-        <button type="button" class="pcmd-btn pcmd-close" aria-label={palette.messages.close} onClick={() => palette.close()}>
+        <button type="button" class="pcmd-btn pcmd-close" aria-label={() => palette.messages.close} onClick={() => palette.close()}>
           <span aria-hidden="true">×</span>
         </button>
       </div>
       <CommandList virtualizeAfter={props.virtualizeAfter ?? 300} rowHeight={props.rowHeight ?? 40} />
       <CommandEmpty />
       <CommandLoading />
+      <CommandError retry />
     </>
   )
 }

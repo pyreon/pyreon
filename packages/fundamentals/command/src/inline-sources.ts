@@ -12,6 +12,8 @@ export interface Inline {
   results(id: string): readonly Command[]
   loading(): boolean
   error(): unknown
+  /** Ask the sources whose latest request failed again, at once; the others are left alone. Returns `true` if any was asked. */
+  retry(): boolean
   /** Abort and forget everything. */
   reset(): void
 }
@@ -65,6 +67,14 @@ export function createInline(debounceMs: number): Inline {
       }
 
       return undefined
+    },
+    retry() {
+      let asked = false
+      batch(() => {
+        for (const source of sources.values()) if (source.retry()) asked = true
+      })
+
+      return asked
     },
     reset() {
       for (const [id, source] of sources) drop(id, source)

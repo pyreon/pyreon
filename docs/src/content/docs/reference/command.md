@@ -5,7 +5,7 @@ description: "A command palette for Pyreon: a fuzzy matcher, a registry of comma
 
 > **Generated** from `command`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [command](/docs/command).
 
-Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
+Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load and dropped when it fails, a failed one asked again with `retry()`; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
 
 ## Multiplatform
 
@@ -23,7 +23,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - A registry: useCommand registers for the life of a component; the latest registration of an id wins and gives it back when removed; titles as functions follow the locale
 - Shortcuts through @pyreon/hotkeys: one registration per enabled command, moved only when the shortcut changed, modifier shortcuts fire in text fields and bare keys do not, a dev warning for two commands on one shortcut
 - Recents with a bounded recency boost, persisted through any &#123; get, set &#125; storage
-- createPalette: the state of a palette (pages, grouped ranked rows, async sources with latest-wins, the ARIA wiring) with no markup; &lt;CommandPalette&gt; renders it as a modal dialog with focus trap and return, inert background, announcements and windowed long lists
+- createPalette: the state of a palette (pages, grouped ranked rows, async sources with latest-wins and retry of a failed one, the ARIA wiring) with no markup; &lt;CommandPalette&gt; renders it as a modal dialog with focus trap and return, inert background, announcements and windowed long lists
 - Inert on the server; unregister, dispose and unmount leave no hotkey, listener, computed or effect behind
 
 ## Complete example
@@ -55,6 +55,7 @@ commands.search('np')[0]!.ranges   // => [[0, 1], [4, 5]]
 | [`matchPrepared`](#matchprepared-function-experimental) | function | The engine behind `fuzzyMatch`, for callers that prepared both sides. |
 | [`createCommands`](#createcommands-function-experimental) | function | A registry of commands. |
 | [`createPalette`](#createpalette-function-experimental) | function | The state of a command palette with no markup. |
+| [`palette.retry`](#paletteretry-function-experimental) | function | Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source and… |
 | [`CommandPalette`](#commandpalette-component-experimental) | component | A complete palette in a native modal `<dialog>` (import `@pyreon/command/components`): opens on `mod+k`, focus moves to… |
 | [`CommandInput`](#commandinput-component-experimental) | component | The `<input role="combobox">` of the nearest palette: `aria-expanded`, `aria-controls`, `aria-activedescendant` and the… |
 | [`CommandList`](#commandlist-component-experimental) | component | The `role="listbox"` element with the groups and rows of the nearest palette. |
@@ -64,6 +65,7 @@ commands.search('np')[0]!.ranges   // => [[0, 1], [4, 5]]
 | [`CommandShortcut`](#commandshortcut-component-experimental) | component | A `<kbd>` for a shortcut. |
 | [`CommandEmpty`](#commandempty-component-experimental) | component | Shown when a query or a page has no rows (and nothing is loading). |
 | [`CommandLoading`](#commandloading-component-experimental) | component | Shown while an async source or a run is pending (hidden from assistive technology: the live region says it). |
+| [`CommandError`](#commanderror-component-experimental) | component | Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the… |
 | [`usePalette`](#usepalette-function-experimental) | function | The palette of the nearest `<CommandPalette>`, for parts of your own. |
 | [`routeCommands`](#routecommands-function-experimental) | function | Navigation commands from the routes you gave `createRouter` (import `@pyreon/command/router`): one per route you can go… |
 | [`useCommands`](#usecommands-function-experimental) | function | The registry provided by the nearest `provideCommands`, or the app-wide default registry. |
@@ -260,7 +262,7 @@ commands.commands().length   // => 0
 (options?: PaletteOptions) => Palette
 ```
 
-The state of a command palette with no markup. `open(page?)`, `close()`, `toggle()`, a query, a stack of nested pages (`back()`), `results()` (rows grouped and ranked, async rows as they arrive) and `groups()`, the active row and `move(...)`, `runActive()` (opens a page, or runs and closes unless `keepOpen`; an error stays on the palette), a polite `announcement()`, and `inputProps`, `listProps`, `itemProps(item)` and `groupProps(group)` for a renderer of your own. Registers `mod+k` through `@pyreon/hotkeys` (`hotkey: false` for none). One palette is open at a time. Inert on the server.
+The state of a command palette with no markup. `open(page?)`, `close()`, `toggle()`, a query, a stack of nested pages (`back()`), `results()` (rows grouped and ranked, async rows as they arrive) and `groups()`, the active row and `move(...)`, `runActive()` (opens a page, or runs and closes unless `keepOpen`; an error stays on the palette), a polite `announcement()`, and `inputProps`, `listProps`, `itemProps(item)` and `groupProps(group)` for a renderer of your own. Registers `mod+k` through `@pyreon/hotkeys` (`hotkey: false` for none). `label`, `placeholder` and every text field of `messages` (`noResults`, `loading`, `recent`, `back`, `close`, ...) take a string or an accessor, resolved when rendered or announced, so a signal-backed locale (`() => i18n.t(...)`) updates open and closed palettes without remaking them; `palette.messages` resolves each field when read, so read it in an accessor (`aria-label={() => palette.messages.back}`). One palette is open at a time. Inert on the server.
 
 **Example**
 
@@ -272,6 +274,31 @@ palette.open()
 palette.setQuery('sav')
 palette.results().map((r) => r.id)   // => ['save']
 (palette.open(), palette.setQuery('xyz'), palette.announcement())   // => 'No results'
+```
+
+---
+
+### `palette.retry` `function` — **experimental**
+
+```ts
+() => void
+```
+
+Ask the async sources whose request for the current query failed again, at once (no debounce): the page's source and each failed `inline` source; the sources that answered are not asked and their rows stay. The retried source is `'loading'` again with its error cleared, and a newer query, leaving the page or closing supersedes it and aborts its signal, as with any request. A source that answers synchronously settles one task later, so the loading state shows and a repeated failure is announced again. Does nothing when no source failed. A failed run is never retried, and while it is the error on show (`error()` reports it first) `canRetry()` is false and `retry()` does nothing, so the button never sits under a run's message. `palette.canRetry()` says whether there is something to retry (`<CommandError retry />` shows its button by it). There is no per-source reload: the palette exposes no source handles, and the failed sources are exactly the ones worth asking again.
+
+**Example**
+
+```tsx
+const commands = createCommands()
+let up = false
+const offline = () => { throw new Error('offline') }
+commands.register({ id: 'users', title: 'Users', children: () => (up ? [{ id: 'ada', title: 'Ada' }] : offline()) })
+const palette = createPalette({ commands, hotkey: false, debounce: 0 })
+palette.open('users')
+palette.status()   // => 'error'
+palette.canRetry()   // => true
+(up = true, palette.retry(), palette.status())   // => 'loading'
+(up = true, palette.retry(), palette.canRetry())   // => false
 ```
 
 ---
@@ -437,6 +464,24 @@ Shown while an async source or a run is pending (hidden from assistive technolog
 import { CommandLoading } from '@pyreon/command/components'
 
 export const Busy = () => <CommandLoading />
+```
+
+---
+
+### `CommandError` `component` — **experimental**
+
+```ts
+(props: { class?, children?, retry?, retryClass? }) => VNode
+```
+
+Shown while the async source or the run has failed, with `messages.failed(error)` (hidden from assistive technology: the live region says it). The failed source lists no rows meanwhile. With `retry`, a native `<button>` labelled `messages.retry` (default "Retry") calls `palette.retry()` and moves focus back to the input; it is shown only while the failure on show is a source's (`palette.canRetry()`), never under a failed run's message, and is described by the message (`aria-describedby`). `retry` is reactive. The default dialog renders `<CommandError retry />`; in a layout of your own the button is off unless you pass `retry`.
+
+**Example**
+
+```tsx
+import { CommandError } from '@pyreon/command/components'
+
+export const Failed = () => <CommandError retry />
 ```
 
 ---
@@ -638,7 +683,7 @@ const none: readonly Match[] = createCommands().search('x')
 ### `Palette` `type` — **experimental**
 
 ```ts
-interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }
+interface Palette { isOpen(); open(page?); close(); toggle(); query(); setQuery(); page(); pageTitle(); back(); results(); groups(); status(); error(); retry(); canRetry(); running(); activeId(); setActive(); move(); runActive(); runItem(); announcement(); messages; label(); placeholder(); inputProps; listProps; itemProps(); groupProps(); ids; dispose() }
 ```
 
 What `createPalette` returns.
@@ -716,3 +761,5 @@ const run = (ctx: RunContext) => ctx.source
 > **Narrowing needs the same list:** `createRanker` reuses candidates only for the same array and the same options; the registry resets its rankers when a function title changes. If you keep a ranker over texts that change, call `reset()`.
 
 > **Long input is cut:** A query is cut at 128 characters and 8 words, a text is matched on its first 512 units. Both are far beyond a command title.
+
+> **A failed source stays failed until asked again:** Typing the same query does not ask again (the query did not change). Call `palette.retry()`, or render `<CommandError retry />` (the default dialog does), to ask the failed sources again for the current query.

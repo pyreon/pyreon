@@ -162,6 +162,14 @@ export type RenderPageResult =
       appHtml: string
       /** Head tags, with the styler tag already prepended when non-empty. */
       head: string
+      /**
+       * `useHead({ htmlAttrs })` merged across the page (`{}` when none). Not
+       * part of `head`: the caller writes it into its template's `<html>` tag
+       * with `applyDocumentAttrs` from `@pyreon/head/ssr`.
+       */
+      htmlAttrs: Record<string, string>
+      /** `useHead({ bodyAttrs })`, for the template's `<body>` tag. */
+      bodyAttrs: Record<string, string>
       /** `<script>window.__PYREON_LOADER_DATA__=…</script>` or `''`. */
       loaderScript: string
       /**
@@ -241,7 +249,7 @@ export async function renderPage(
       = typeof rawNonce === 'string' && rawNonce ? rawNonce.replace(/["'<>\s]/g, '') : undefined
     const nonceAttr = cspNonce ? ` nonce="${cspNonce}"` : ''
 
-    const { html: appHtml, head: renderedHead } = await renderWithHead(app, { nonce: cspNonce })
+    const { html: appHtml, head: renderedHead, htmlAttrs, bodyAttrs } = await renderWithHead(app, { nonce: cspNonce })
     // An islands-only page is static HTML plus its islands: the browser never
     // starts the app on it. Mark it (the client entry reads the marker before
     // loading anything) and leave out what only a hydrating app reads.
@@ -306,6 +314,8 @@ export async function renderPage(
       kind: 'html' as const,
       appHtml,
       head: finalHead,
+      htmlAttrs,
+      bodyAttrs,
       loaderScript,
       status,
       routeModules,

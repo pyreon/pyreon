@@ -2542,5 +2542,9 @@ final class PyreonTasksUITests: XCTestCase {
         let close = app.buttons["Close"].firstMatch
         if close.exists { close.tap() } else { app.swipeDown() }
         XCTAssertTrue(app.otherElements["webhost-page"].firstMatch.waitToExist(timeout: 15), "the hosted page did not survive the share sheet")
+        // Closing the sheet is the user's choice, not a failed download (#4957).
+        let downloadError = app.staticTexts["webhost-download-error"].firstMatch
+        XCTAssertTrue(downloadError.waitToExist(timeout: 5), "the onDownloadError readout is missing")
+        XCTAssertEqual(downloadError.label, "none", "no download error may be reported")
     }
 }

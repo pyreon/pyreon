@@ -3,8 +3,10 @@ import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
+import { hydrateRoot } from '@pyreon/runtime-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { WebView } from '../web/WebView'
+import { webViewSrcdoc } from '../web-host-bridge'
 
 /**
  * `<WebView>` had NO test file anywhere, on any target.
@@ -90,6 +92,73 @@ describe('<WebView> bridges', () => {
     await waitFor(() => onMessage.mock.calls.some(([m]) => m === 'b:graph'))
   })
 
+  it('DOCUMENT START: an html page finds the bridge in its FIRST script, synchronously (#4958)', async () => {
+    // The issue's page: it checks once, while it starts, and never again. It
+    // used to find nothing on the web every time (the bridge was defined on
+    // the iframe's load event, after every page script), and on Android on
+    // some loads; iOS always had it.
+    const onMessage = vi.fn()
+    const ready = vi.fn()
+    const html = `<!doctype html><script>
+      var t = typeof window.pyreonPostMessage;
+      if (t === 'function') window.pyreonPostMessage('seen at startup');
+      window.addEventListener('pyreonready', function () { window.pyreonPostMessage('late ready') });
+    </script>`
+    mountInBrowser(() => h(WebView as never, { html, onMessage, onLoad: ready } as never))
+    await waitFor(() => ready.mock.calls.length > 0)
+    await waitFor(() => onMessage.mock.calls.length > 0)
+    // Installed at document start, so the load handler does not install (or
+    // announce) it a second time.
+    expect(onMessage.mock.calls.map(([m]) => m)).toEqual(['seen at startup'])
+  })
+
+  it('HYDRATION: an SSR srcdoc that loaded before hydration loses nothing', async () => {
+    // The server renders the prelude into `srcdoc`, so the browser can load the
+    // page before the client's `ref` has put the bridge on the iframe: the
+    // prelude then finds nothing and the page sees no bridge. Hydration writes
+    // `srcdoc` again, which loads the page a second time with the bridge in
+    // place, so the startup report arrives once, from that load.
+    const onMessage = vi.fn()
+    const html = `<!doctype html><script>
+      parent.__ssrLoads = (parent.__ssrLoads || 0) + 1;
+      if (typeof window.pyreonPostMessage === 'function') window.pyreonPostMessage('startup:' + parent.__ssrLoads);
+    </script>`
+    const container = document.createElement('div')
+    const ssr = document.createElement('iframe')
+    ssr.setAttribute('style', 'border: 0; display: block; width: 100%')
+    ssr.setAttribute('srcdoc', webViewSrcdoc(html))
+    container.appendChild(ssr)
+    document.body.appendChild(container)
+    try {
+      await new Promise<void>((r) => ssr.addEventListener('load', () => r(), { once: true }))
+      expect((window as { __ssrLoads?: number }).__ssrLoads).toBe(1)
+      hydrateRoot(container, h(WebView as never, { html, onMessage } as never))
+      await waitFor(() => onMessage.mock.calls.length > 0)
+      expect(container.querySelector('iframe')).toBe(ssr)
+      expect(onMessage.mock.calls.map(([m]) => m)).toEqual(['startup:2'])
+    } finally {
+      container.remove()
+    }
+  })
+
+  it('READY: a src page, which gets the bridge only on load, is told with pyreonready', async () => {
+    const onMessage = vi.fn()
+    const page = `<!doctype html><script>
+      if (typeof window.pyreonPostMessage === 'function') window.pyreonPostMessage('early');
+      else window.addEventListener('pyreonready', function () { window.pyreonPostMessage('ready') }, { once: true });
+    </script>`
+    // A blob: URL is same-origin with this page, like a bundled file under the dev server.
+    const src = URL.createObjectURL(new Blob([page], { type: 'text/html' }))
+    try {
+      mountInBrowser(() => h(WebView as never, { src, onMessage } as never))
+      await waitFor(() => onMessage.mock.calls.length > 0)
+      expect(onMessage).toHaveBeenCalledWith('ready')
+      expect(onMessage).toHaveBeenCalledTimes(1)
+    } finally {
+      URL.revokeObjectURL(src)
+    }
+  })
+
   it('REVERSE: the hosted page drives onMessage through pyreonPostMessage', async () => {
     const onMessage = vi.fn()
     const html = `<!doctype html><body><script>
@@ -152,7 +221,7 @@ describe('<WebView> bridges', () => {
       h(WebView as never, { html: '<p>inline</p>', src: 'page.html' } as never),
     )
     const bothFrame = query(both.container, 'iframe')
-    expect(bothFrame.getAttribute('srcdoc')).toBe('<p>inline</p>')
+    expect(bothFrame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<p>inline</p>'))
     expect(bothFrame.hasAttribute('src')).toBe(false)
   })
 })

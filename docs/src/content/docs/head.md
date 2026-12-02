@@ -66,27 +66,28 @@ For SSR, use `renderWithHead` which automatically creates and injects a head con
 ```tsx
 import { renderWithHead } from '@pyreon/head/ssr'
 
+import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
+
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
 
-const htmlAttrStr = Object.entries(htmlAttrs)
-  .map(([k, v]) => `${k}="${v}"`)
-  .join(' ')
-
-const bodyAttrStr = Object.entries(bodyAttrs)
-  .map(([k, v]) => `${k}="${v}"`)
-  .join(' ')
-
-const page = `<!DOCTYPE html>
-<html ${htmlAttrStr}>
+const template = `<!DOCTYPE html>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    ${head}
+    <!--head-->
   </head>
-  <body ${bodyAttrStr}>
-    <div id="app">${html}</div>
+  <body>
+    <div id="app"><!--app--></div>
   </body>
 </html>`
+
+// htmlAttrs / bodyAttrs go into the template's own <html> / <body> tags first.
+const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
 ```
+
+`@pyreon/server` and `@pyreon/zero` do this for you: SSR (string mode), SSG, ISR (a cache hit serves what was rendered), islands-only pages, the 404 page and `vite dev` all write the page's `htmlAttrs` / `bodyAttrs` into the template's tags. Streaming mode (`ssr: { mode: 'stream' }`) writes the attributes registered by the shell's first flush point into the shell's tags the same way; later changes are applied by an inline script (see [Streaming SSR](#streaming-ssr)).
 
 ## useHead
 
@@ -144,6 +145,10 @@ function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 ```
 
 `useHead` is a no-op if no `HeadProvider` ancestor exists (CSR) or if called outside `renderWithHead` (SSR). It does not throw.
+
+### Streaming SSR
+
+With `@pyreon/server`'s `mode: 'stream'` (zero's `ssr: { mode: 'stream' }`), the document's `<head>` goes out at the render's **first flush point**: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first. Every `useHead()` registered by then is in `<head>` of that first chunk, so a synchronous shell has its whole head there, as in string mode, and the stylesheets and preloads in your template are never held back longer than that synchronous render. A `useHead()` that registers later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` already sent: an inline script carries only what changed (added, changed or removed tags by key, the title, the `<html>` / `<body>` attributes), after the shell, after each Suspense swap and at the end. A tag whose key did not change is never touched, so an inline script in the head runs once; a script whose content changes is replaced, and so runs, once more. A shared key (the title, a `description`, `htmlAttrs.class`) goes to the component LATER IN THE TREE, as in string mode and on the client, whatever order Suspense boundaries resolve in: each registration is ranked by its render position (a late boundary takes its slot where it sits in the tree). Inline scripts without `src` get a per-component default key (`script-0`, `script-1`, …), so an inline script in the shell and the first inline script of a late boundary share `script-0`: the final head matches string mode (the later one in the tree), but in stream mode the shell's script has already run before the boundary's replaces it, where string mode runs only one. Give inline scripts an explicit `key` (`script: [{ key: 'analytics', children: '…' }]`). The streamed head is the head of the document after every swap so far: a Suspense fallback's `useHead()` entries are retracted by the update written with its boundary's swap, and when a boundary times out, throws or is aborted (its fallback stays), the entries its discarded content registered are retracted. In the first chunk a fallback never overrides a key set outside it (the shell's title stays); a key only a fallback sets is written, because it is true of the document as sent, and goes away at the swap. Keep SEO head outside Suspense, and do not set the title in a fallback. The script carries the CSP nonce and is keyed like the client, so hydration adopts its tags. Crawlers that do not run scripts see only the first chunk's head: register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags, with the same class-token rule and ownership markers as string mode, so a page that only sets `lang` needs no script; a later change goes through the inline script, which follows the client's rule (head removes only the class tokens it added). Under an enforced Trusted Types policy (`require-trusted-types-for 'script'`), a `<script>` tag delivered late is blocked; keep inline head scripts in the shell.
 
 ## UseHeadInput
 
@@ -635,7 +640,13 @@ useHead({ htmlAttrs: { dir: 'rtl' } })
 // Result: <html lang="en" dir="rtl">
 ```
 
-On the client, attributes managed by Pyreon are tracked with a `data-pyreon-head-attrs` attribute. When a component unmounts and removes its attributes, previously managed attributes that are no longer needed are cleaned up.
+On the client, attributes managed by Pyreon are tracked with a `data-pyreon-head-attrs` attribute. When a component unmounts and removes its attributes, previously managed attributes that are no longer needed are cleaned up. A client navigation between routes in different languages therefore updates `<html lang>`.
+
+**Against the document template**, the page's value wins per attribute, and `class` is merged: the template's classes stay and the page's are added. A theme class on `<html>` survives `htmlAttrs: { class }`. The server and the client apply the same rule. Pyreon removes only the class tokens it added (the server records them in `data-pyreon-head-class` and the names it set in `data-pyreon-head-attrs`, and the client continues from there), so a class token head did not add (one in the template, or one your app toggles on `<html>` at runtime before head asks for it) is never removed by head. A token head added first is head's: if your app also toggles that same token, head removes it when the page that asked for it goes away. A template class and an overriding head class are both kept: template `class="light"` with `htmlAttrs: { class: 'dark' }` gives `class="light dark"`. Remove the class from the template if the page should decide it.
+
+Values follow the element renderer's rule: `null`, `undefined` and `false` mean no attribute, `true` is a bare attribute, anything else is converted with `String()`. Values are escaped, and names go through the same guard as head tags, so an event-handler attribute or a malformed name is dropped. Only the document's real `<html>` / `<body>` start tags are rewritten; a tag inside a comment, `<script>`, `<style>`, `<textarea>`, `<title>` or `<template>` is skipped. Attribute names are case-insensitive: `Class` and `LANG` are `class` and `lang`, on the server and the client.
+
+**Under ISR**, the attributes are part of the cached HTML: every visitor gets the attributes of the render that filled the cache. Do not derive them from per-request data (`lang` from `Accept-Language`, a theme from a cookie) on an ISR route; give each locale its own URL instead.
 
 ## Tag Deduplication and Priority
 

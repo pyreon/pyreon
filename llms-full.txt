@@ -903,11 +903,11 @@ mount(
 )
 
 // Server setup — collects every useHead() call and serializes the head.
-// htmlAttrs / bodyAttrs are Record<string, string> — serialize to attribute strings:
+// htmlAttrs / bodyAttrs go into YOUR template's <html> / <body> tags:
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
-const attrs = (r: Record<string, string>) =>
-  Object.entries(r).map(([k, v]) => ` ${k}="${v}"`).join('')
-const page = `<!doctype html><html${attrs(htmlAttrs)}><head>${head}</head><body${attrs(bodyAttrs)}>${html}</body></html>`
+const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
 ```
 
 > **Key deduplication**: Tags with the same key replace each other (innermost wins). Meta keys: `name` → `property` → index. Link keys: `href + rel` → `rel` → index. Script keys: `src` → index. Style and noscript are unkeyed and always accumulated.
@@ -1021,7 +1021,7 @@ function useUser() {
 }
 ```
 
-> **Stream mode**: `mode: "stream"` uses `renderToStream` with shell + app + tail emission; Suspense boundaries resolve out-of-order. The `<head>` collected via `@pyreon/head` is flushed in the shell before any Suspense boundaries resolve, so async-loaded data does not contribute to it.
+> **Stream mode**: `mode: "stream"` uses `renderToStream`. The document head goes out at the render's FIRST flush point: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first (#5011). Every `useHead()` registered by then (title, meta, link, JSON-LD) is in `<head>` of the first chunk, so a synchronous shell has its whole head there, as in string mode; the first byte waits only for the synchronous render up to that point. Anything registered later (after an await in the shell, or in a Suspense boundary that resolves later) cannot change the sent `<head>`: an inline script (CSP nonce honoured) carries only what changed, after the shell, after each swap and at the end, keyed so hydration adopts it. A key two components share goes to the later one in the tree (render position, as in string mode), however late boundaries resolve; a fallback's entries are retracted at its swap and never override a key set outside the fallback, and a timed-out or failed boundary's content entries are retracted. Crawlers that do not run scripts see only the first chunk's head, so register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by then are written into the shell's `<html>` / `<body>` tags (the string-mode rule, with the ownership markers); a later change goes through the same script.
 >
 > **Loader-data escaping**: Inline script JSON is rewritten — `</script>` becomes `<\/script>` to prevent breaking out of the wrapping `<script>` tag. User data in a custom template is your responsibility; only the loader-data injection point is escaped.
 
@@ -1847,6 +1847,7 @@ Pyreon adapter for TanStack Query. Fine-grained signals per observer field (data
 
 ```typescript
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useQuery,
@@ -1858,11 +1859,13 @@ import {
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Create a QueryClient and mount the provider at the app root.
-const client = new QueryClient()
+// 1. Declare the client once. It is request-scoped on a server: during a
+//    server request every call (hooks, loaders, dehydrate) runs on that
+//    request's own cache. defineQueryClient is the lazy form of a module const.
+const getQueryClient = defineQueryClient(() => new QueryClient())
 
 const App = () => (
-  <QueryClientProvider client={client}>
+  <QueryClientProvider client={getQueryClient()}>
     <Content />
   </QueryClientProvider>
 )
@@ -2571,7 +2574,7 @@ console.log(user.name)
 
 ## @pyreon/i18n — Internationalization
 
-Signal-based internationalization for Pyreon. `createI18n` returns a reactive `t(key, values?)` plus locale-reactive `Intl` formatters `n()` (number/currency/percent), `d()` (date/time), `rt()` (relative time) and `l()` (lists) — formatters are memoized per (locale, options) — plus `dir()` for the text direction of a locale. Translations support `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`, `{{when, date}}`, `{{n, relativetime, day}}`, `{{items, list}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, and `$t(key)` nesting. Namespace lazy loading deduplicates concurrent requests. Two entry points: `@pyreon/i18n` (full — includes JSX `Trans` component, `I18nProvider`, `useI18n`) and `@pyreon/i18n/core` (framework-agnostic — only `createI18n`, `interpolate`, `resolvePluralCategory`, types). The `/core` entry transitively depends only on `@pyreon/reactivity` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.
+Signal-based internationalization for Pyreon. `createI18n` returns a reactive `t(key, values?)` plus locale-reactive `Intl` formatters `n()` (number/currency/percent), `d()` (date/time), `rt()` (relative time) and `l()` (lists) — formatters are memoized per (locale, options) — plus `dir()` for the text direction of a locale. Translations support `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`, `{{when, date}}`, `{{n, relativetime, day}}`, `{{items, list}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, and `$t(key)` nesting. Namespace lazy loading deduplicates concurrent requests. `preferredLocales()` reads the user's ordered locale preferences (web `navigator.languages`, iOS `Locale.preferredLanguages`, Android `LocaleList.getDefault()`) and `matchLocale()` picks the best supported locale from them, so an app chooses its starting locale before the first render. Two entry points: `@pyreon/i18n` (full — includes JSX `Trans` component, `I18nProvider`, `useI18n`) and `@pyreon/i18n/core` (framework-agnostic — only `createI18n`, `interpolate`, `resolvePluralCategory`, `preferredLocales`, `matchLocale`, types). The `/core` entry transitively depends only on `@pyreon/reactivity` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.
 
 ```typescript
 import { createI18n, I18nProvider, useI18n, Trans } from '@pyreon/i18n'
@@ -2925,7 +2928,7 @@ tabbed.openTab({ id: 'readme', name: 'README.md', language: 'markdown', value: '
 
 ## @pyreon/command — Command
 
-Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
+Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load and dropped when it fails, a failed one asked again with `retry()`; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
 
 ```typescript
 import { createCommands } from '@pyreon/command'
@@ -2952,6 +2955,8 @@ commands.search('np')[0]!.ranges   // => [[0, 1], [4, 5]]
 > **Narrowing needs the same list**: `createRanker` reuses candidates only for the same array and the same options; the registry resets its rankers when a function title changes. If you keep a ranker over texts that change, call `reset()`.
 >
 > **Long input is cut**: A query is cut at 128 characters and 8 words, a text is matched on its first 512 units. Both are far beyond a command title.
+>
+> **A failed source stays failed until asked again**: Typing the same query does not ask again (the query did not change). Call `palette.retry()`, or render `<CommandError retry />` (the default dialog does), to ask the failed sources again for the current query.
 
 ## @pyreon/hotkeys — Keyboard Shortcuts
 

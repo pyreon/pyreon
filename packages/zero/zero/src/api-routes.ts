@@ -1,6 +1,7 @@
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { compareApiRoutePatterns } from './api-route-order'
+import { jsStringLiteral } from './codegen-literal'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -180,7 +181,7 @@ export function generateApiRouteModule(files: string[], routesDir: string): stri
     const { file, pattern } = ordered[i]!
     const fullPath = `${routesDir}/${file}`
 
-    imports.push(`import * as ${name} from "${fullPath}"`)
+    imports.push(`import * as ${name} from ${jsStringLiteral(fullPath)}`)
     entries.push(`  { pattern: ${JSON.stringify(pattern)}, module: ${name} }`)
   }
 

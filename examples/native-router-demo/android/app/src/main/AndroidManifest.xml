@@ -19,6 +19,8 @@
     <application
         android:label="PyreonRouterDemo"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="true">
         <!-- configChanges: rotation, a dark-mode switch, a keyboard or window-size
              change would otherwise DESTROY and recreate the activity, and every

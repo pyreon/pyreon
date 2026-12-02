@@ -649,7 +649,7 @@ zero({
 zero({ mode: 'ssr', ssr: { mode: 'stream' } })
 ```
 
-With `mode: 'stream'`, the shell flushes immediately and Suspense boundaries resolve out-of-order (styles flush inline per boundary, so streamed content arrives styled). ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes.
+With `mode: 'stream'`, the first chunk goes out at the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) with the page's `useHead()` title and meta registered by then in `<head>`, and Suspense boundaries resolve out-of-order (styles flush inline per boundary, so streamed content arrives styled). A `useHead()` registered later is applied on the client by an inline script carrying only what changed, so register a page's title and SEO meta before its first await and outside Suspense for crawlers. ISR apps stay buffered regardless of this setting — the SWR cache stores complete response bodies, and a per-route `renderMode = 'isr'` declaration inside a streaming app automatically uses a buffered render for the cached routes.
 
 A narrow exception exists at the framework level, worth knowing if you hand-build your own `entry-server.ts` calling `createServer({ config })` OUTSIDE the `zero()` Vite plugin entirely (so `__ZERO_SERVER_CONFIG__` is never injected): in that specific case, an omitted `ssr.mode` falls back to `'stream'` when the app `mode` is `'ssr'`. This fallback never fires for a normal `zero()`-plugin app — `resolveConfig` always fills in `ssr.mode: 'string'` before the runtime ever sees the config, so the default you get in practice is buffered.
 
@@ -1009,7 +1009,7 @@ Built-in server middleware. Wire them into `createServer({ middleware: [...] })`
 | `varyEncoding`            | `@pyreon/zero/cache`         | `Vary: Accept-Encoding` for CDN correctness        |
 | `corsMiddleware`          | `@pyreon/zero/cors`          | CORS                                               |
 | `rateLimitMiddleware`     | `@pyreon/zero/rate-limit`    | Token-bucket rate limiting                         |
-| `compressionMiddleware`   | `@pyreon/zero/compression`   | gzip/br via native `CompressionStream`             |
+| `compressionMiddleware`   | `@pyreon/zero/compression`   | br / zstd / gzip response compression              |
 | `cspMiddleware`           | `@pyreon/zero/csp`           | Content-Security-Policy with per-request nonce     |
 | `loggerMiddleware`        | `@pyreon/zero/logger`        | Structured request logging                         |
 
@@ -1022,6 +1022,23 @@ cacheMiddleware({ immutable: 31536000, static: 86400, pages: 0, staleWhileRevali
 corsMiddleware({ origin: ['https://app.com'], credentials: true, maxAge: 86400 })
 rateLimitMiddleware({ max: 20, window: 60, include: ['/api/*'] })
 ```
+
+**`compressionMiddleware` compresses the final response of every request** `createServer` answers: string and streamed SSR (the compressor flushes whenever the render pauses, so a streamed shell still arrives before its Suspense boundaries), server-sent events (flushed per event), API routes, ISR hits and misses (the cache stores the identity body; each requester gets its own coding), error pages. It picks the coding by the client's `Accept-Encoding` q-values (ties go to your `encodings` order, default `['br', 'zstd', 'gzip']`; `br` and `zstd` need `node:zlib`, which Node 22+ and Bun 1.3+ have), merges `Vary: Accept-Encoding`, drops `Content-Length` and weakens a strong `ETag`. It leaves alone `HEAD` (which only gets the `Vary`), 204/304/redirects, responses that already have a `Content-Encoding`, `Cache-Control: no-transform`, 206 partial content, non-text types (images, fonts, archives) and bodies under `threshold` (default 1024 bytes, ignored when the client sends `identity;q=0`). Output is pull-based: a slow client slows the render instead of buffering it, and a disconnect cancels the render. On a runtime without a working `node:zlib` (an edge bundle) it falls back to `CompressionStream` for gzip only and compresses only bodies whose length is known, since that API cannot flush a stream.
+
+`filter: (request, response) => boolean` skips responses. Use it for:
+
+- **BREACH.** A compressed response that reflects a secret (a CSRF token, a session-bound value) next to attacker-controlled input (a query parameter echoed into the page) lets an attacker who can observe response sizes recover the secret byte by byte. Skip those routes: `filter: (req) => !new URL(req.url).pathname.startsWith('/account')`, or mask the secret per response.
+- **Server-sent events behind a buffering proxy.** Events are flushed one by one here, but a proxy that buffers compressed bodies would hold them: `filter: (_req, res) => !res.headers.get('content-type')?.startsWith('text/event-stream')`.
+
+Where it runs depends on the adapter:
+
+| Adapter | Dynamic responses | Static files |
+| --- | --- | --- |
+| `node`, `bun` | compressed by the middleware | sent as they are, unless you opt in to `precompress: true`: the build writes `.br` / `.gz` siblings of text files (not source maps) and the runner serves the best one the client accepts. That adds `Content-Encoding` + `Vary: Accept-Encoding` to static responses, grows the client output on disk (about +50% to +100%) and lengthens the build (brotli at maximum quality) |
+| `vercel`, `netlify`, `cloudflare`, `deno` | the platform compresses; the middleware stands down (compressing twice would double-encode on Cloudflare) | the platform's CDN / `Deno.serve` |
+| your own host around `createServer` | compressed by the middleware | your static server's job |
+
+`zero dev` does not compress. Up to 0.55.0 the middleware only recorded a choice that nothing applied, so responses went out uncompressed.
 
 **`rateLimitMiddleware` does not read `X-Forwarded-For` unless you tell it a proxy is there.** That header is part of the request, so its first entry is whatever the caller claimed — keying on it lets a rotating header bypass the limit entirely, and lets a prepended victim address spend the victim's bucket. Declare the chain with `trustProxy`, or key on something you control:
 
@@ -1990,6 +2007,8 @@ function LocaleSwitcher() {
 ```
 
 `I18nRoutingConfig`: `{ locales, defaultLocale, detectLocale?, cookieName?, strategy? }`. Strategy is `'prefix'` (every locale prefixed, including default) or `'prefix-except-default'` (default — default locale keeps clean URLs).
+
+The locale detected from `Accept-Language` (`detectLocaleFromHeader`, used by `i18nRouting`) is chosen by `@pyreon/i18n`'s `matchLocale`, the same CLDR-based matcher a client uses with `preferredLocales()`, so the server and the device agree. Entries are read in quality order (equal qualities keep the header's order); `q=0` means not acceptable and `*` is ignored. Scripts and CLDR parent locales count: a `zh-TW` reader gets `zh-Hant` rather than the first `zh-*` in `locales`, `es-MX` gets `es-419`, `en-AU` gets `en-GB`, `nb` gets `no`. See [i18n → Pick the starting locale](/docs/i18n#pick-the-starting-locale) for the full ranking.
 
 ## Request Locals
 

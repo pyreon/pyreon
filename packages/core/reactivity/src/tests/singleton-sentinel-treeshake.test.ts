@@ -1,10 +1,15 @@
 /**
- * Tree-shake lock for the sentinel's dev-server allowance
+ * Tree-shake lock for the sentinel's second-copy allowance
  * (`allowSecondCopyOfRegistered`). Every app registers through
  * `registerSingleton` on import, so anything on that path ships in the
- * minimal `signal` import; the allowance serves only zero's dev server and
- * must compile to nothing in a production bundle (it cost 26 B gzip before
- * the bare gate). Dev keeps it (anti-false-pass).
+ * minimal `signal` import.
+ *
+ * The CHECK on that path (does this package have an allowed second location?)
+ * ships in production on purpose: an SSG prerender runs inside `vite build`,
+ * which sets NODE_ENV=production, and the SSR bundle's own copy of
+ * `registerSingleton` must honour the allowance the build process armed
+ * (#5003). The ARMING function is only called by zero's dev server and SSG
+ * prerender, so an app that never imports it must not carry it.
  */
 import { build } from 'esbuild'
 import { dirname, join } from 'node:path'
@@ -27,12 +32,14 @@ async function bundle(env: 'production' | 'development'): Promise<string> {
   return r.outputFiles[0]!.text
 }
 
-describe('singleton sentinel — the dev-server allowance in production', () => {
-  it('is gone from a production bundle of registerSingleton', async () => {
-    expect(await bundle('production')).not.toContain('secondCopy')
+describe('singleton sentinel — the second-copy allowance in production', () => {
+  it('keeps the check in a production bundle of registerSingleton', async () => {
+    expect(await bundle('production')).toContain('secondCopy')
   })
 
-  it('is present in development (anti-false-pass)', async () => {
-    expect(await bundle('development')).toContain('secondCopy')
+  it('drops the arming function (its `rebind` option) when the app never imports it', async () => {
+    const prod = await bundle('production')
+    expect(prod).not.toContain('rebind')
+    expect(prod).not.toContain('.keys()')
   })
 })

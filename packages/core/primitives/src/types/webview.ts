@@ -43,6 +43,47 @@ export interface WebViewDownload {
   readonly mimeType: string
 }
 
+/**
+ * Why a download failed (see `WebViewDownloadError.reason`):
+ *
+ * - `'csp'`: the page's Content-Security-Policy refused reading the blob
+ *   (`connect-src` without `blob:`); Android only, for a blob URL minted where
+ *   the host could not keep the Blob (see `WebViewProps.onDownload`).
+ * - `'unreadable'`: the page could not hand the bytes over (a revoked or
+ *   unknown blob, a malformed `data:` URL).
+ * - `'too-large'`: over the 256 MB cap of a `blob:` / `data:` download.
+ * - `'fetch'`: fetching it failed (the server answered 400 or more, the
+ *   network, redirects).
+ * - `'storage'`: no room or no writable place for the file.
+ * - `'save'`: it could not be handed to the user (no "save as" picker, no
+ *   window for the share sheet, the chosen place not writable).
+ * - `'navigated'`: the page left its origin before the file was ready (Android).
+ */
+export type WebViewDownloadErrorReason =
+  | 'csp'
+  | 'unreadable'
+  | 'too-large'
+  | 'fetch'
+  | 'storage'
+  | 'save'
+  | 'navigated'
+
+/**
+ * What `<WebView onDownloadError>` receives: a download the host allowed that
+ * could not be saved. The same four fields on every native target: Swift and
+ * Kotlin `PyreonWebViewDownloadError`.
+ */
+export interface WebViewDownloadError {
+  /** The download's URL: `http(s)`, or the `blob:` / `data:` URL the page created. */
+  readonly url: string
+  /** The name it would have been saved under (see `WebViewDownload.filename`). */
+  readonly filename: string
+  /** What went wrong, for logs (not for users). */
+  readonly message: string
+  /** Why, the cross-platform part: branch on this. */
+  readonly reason: WebViewDownloadErrorReason
+}
+
 export interface WebViewProps {
   /**
    * Inline HTML to render (e.g. an ECharts page). Takes precedence over
@@ -88,6 +129,27 @@ export interface WebViewProps {
    * defines `window.pyreonPostMessage` on the iframe (same-origin /
    * `srcdoc`). The payload is a plain string — JSON-stringify structured
    * data in the page and parse it here.
+   *
+   * WHEN IT EXISTS. Before the page's first script wherever the platform
+   * allows: iOS always; Android when the app has androidx.webkit (`pyreon-native
+   * wire` adds it to an app that uses `<WebView>`) and the system WebView
+   * supports its document-start scripts; web for `html`, through a script
+   * prepended to the iframe's `srcdoc` (so `srcdoc` is not byte-equal to
+   * `html`), unless the app's CSP blocks inline scripts. Otherwise (a web `src`
+   * page, an Android app or WebView without it, the first page after a
+   * cross-origin redirect) it appears after the page started, and the host
+   * dispatches a `pyreonready` window event when it does. In the page:
+   *
+   * ```js
+   * function whenHosted(cb) {
+   *   if (typeof window.pyreonPostMessage === 'function') cb()
+   *   else window.addEventListener('pyreonready', cb, { once: true })
+   * }
+   * whenHosted(() => window.pyreonPostMessage('ready'))
+   * ```
+   *
+   * `connectWebHost().emit` does this for you and keeps what is emitted
+   * meanwhile. A page that never sees either is not in a host (a browser tab).
    *
    * HOST GROUPS. A hosted page may post the reserved `__pyreonWebViewGroup`
    * messages (see `connectWebHost().joinGroup` / `relay`) through this same
@@ -152,7 +214,8 @@ export interface WebViewProps {
   /**
    * Called when the MAIN frame's load fails (see {@link WebViewError}), so the
    * app can put its own "can't be reached" screen over the view and retry with
-   * `reloadKey`. A failed image or XHR inside the page is the page's business
+   * `reloadKey`. A download that could not be saved is not a load failure (the
+   * page is fine): it goes to `onDownloadError`. A failed image or XHR inside the page is the page's business
    * and is not reported, and neither is a cancelled navigation (a newer load,
    * or a link handed to the system browser). On Android the system error page
    * stays visible under the app's own screen; on iOS the view is blank.
@@ -200,19 +263,44 @@ export interface WebViewProps {
    *
    * With `saveDownloads={false}` it is called as the download starts and the
    * app handles it. Otherwise the host saves the file where the user can find
-   * it, and calls `onDownload` once the file is ready to hand over (a download
-   * that cannot be fetched or read is not reported):
+   * it, and calls `onDownload` once the file is ready to hand over. A download
+   * that cannot be fetched, read or saved is never silent: it reaches
+   * `onDownloadError` (and is logged as a `[Pyreon] <WebView>` warning either
+   * way). On Android an `http(s)` download is reported to `onDownload` when
+   * `DownloadManager` has queued it; if it then fails (a 404, the network, a
+   * full disk) `onDownloadError` follows.
    *
    * | target  | `http(s)`                                   | `blob:` / `data:`                          |
    * | ------- | ------------------------------------------- | ------------------------------------------ |
    * | iOS     | fetched by WebKit, then the share sheet (Save to Files, AirDrop, …) | same                |
-   * | Android | `DownloadManager` → Downloads, with the system notification | streamed from the page, then the system "save as" picker |
+   * | Android | `DownloadManager` → Downloads, with the system notification | `blob:` streamed from the page, `data:` decoded by the host, then the system "save as" picker |
+   *
+   * A page Content-Security-Policy does not stop a `blob:` download: Android
+   * keeps the Blob the page passed to `URL.createObjectURL` and reads it with
+   * `FileReader`, which `connect-src` does not govern. The one exception is a
+   * blob URL minted before the host's script reached the page (during the
+   * page's first scripts) or in another frame or a worker: Android reads that
+   * one with `fetch`, so under `connect-src` without `blob:` it fails, and
+   * `onDownloadError` gets `reason: 'csp'`. The host keeps at most 32 such
+   * Blobs (256 MB in all), oldest first, so a page that mints many and never
+   * revokes them through `URL.revokeObjectURL` can reach the same case.
    *
    * WEB: the browser handles downloads in the `<iframe>` itself (its own
    * download UI); `onDownload` and `saveDownloads` are native-only and are
    * ignored there.
    */
   onDownload?: (download: WebViewDownload) => void
+  /**
+   * Called when a download the host allowed (see `onDownload`) could not be
+   * saved, with the file name, the URL, a message and a `reason`
+   * ({@link WebViewDownloadError}). Dismissing the share sheet or the "save
+   * as" picker, or cancelling the system download, is the user's choice and is
+   * not reported. Without this prop the failure is still logged as a
+   * `[Pyreon] <WebView>` warning. Native-only: on the web the browser downloads
+   * from the `<iframe>` with its own UI and its own errors, and this prop is
+   * ignored.
+   */
+  onDownloadError?: (error: WebViewDownloadError) => void
   /**
    * Whether the native host saves a download for the user (default `true`;
    * see `onDownload`). `false` leaves every download to `onDownload` — the

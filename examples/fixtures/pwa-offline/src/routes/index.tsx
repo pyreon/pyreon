@@ -1,6 +1,6 @@
 import { For, Show } from '@pyreon/core'
 import { useOnline } from '@pyreon/hooks'
-import { QueryClient, useMutation, useQuery } from '@pyreon/query'
+import { defineQueryClient, QueryClient, useMutation, useQuery } from '@pyreon/query'
 import { createSyncStoragePersister, PersistQueryClientProvider } from '@pyreon/query/persist'
 import { useInstallPrompt, useServiceWorkerUpdate } from '@pyreon/zero/client'
 import { signal } from '@pyreon/reactivity'
@@ -8,18 +8,25 @@ import { signal } from '@pyreon/reactivity'
 /** Rewritten in `dist` by the e2e to simulate a deployed update. */
 const VERSION = 'version-one'
 
-const client = new QueryClient()
+function createClient(): QueryClient {
+  const client = new QueryClient()
+  // A restored (reloaded) mutation finds its function by key: functions do not
+  // serialise, so the default is registered with the client, before restoration.
+  client.setMutationDefaults(['add-item'], {
+    mutationFn: async (name: string) => {
+      const res = await fetch('/api/items', { method: 'POST', body: JSON.stringify({ name }) })
+      if (!res.ok) throw new Error(`POST /api/items failed: ${res.status}`)
+      return (await res.json()) as { name: string }
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['items'] }),
+  })
+  return client
+}
 
-// A restored (reloaded) mutation finds its function by key: functions do not
-// serialise, so the default is registered at module load, before restoration.
-client.setMutationDefaults(['add-item'], {
-  mutationFn: async (name: string) => {
-    const res = await fetch('/api/items', { method: 'POST', body: JSON.stringify({ name }) })
-    if (!res.ok) throw new Error(`POST /api/items failed: ${res.status}`)
-    return (await res.json()) as { name: string }
-  },
-  onSuccess: () => client.invalidateQueries({ queryKey: ['items'] }),
-})
+// One client for the app, so the persisted cache and the restored mutations
+// stay with the page across route changes. On the server (the prerender,
+// `zero dev`) it is request-scoped: every render gets its own cache.
+const getQueryClient = defineQueryClient(createClient)
 
 const noopPersister = {
   persistClient: () => undefined,
@@ -75,6 +82,7 @@ function Page() {
 }
 
 export default function Home() {
+  const client = getQueryClient()
   return (
     <PersistQueryClientProvider client={client} persistOptions={{ persister, maxAge: Infinity }}>
       <Page />

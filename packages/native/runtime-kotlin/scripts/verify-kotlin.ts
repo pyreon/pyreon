@@ -244,7 +244,7 @@ class Path {
   fun moveTo(x: Float, y: Float) { ops.add("move($x,$y)") }
   fun lineTo(x: Float, y: Float) { ops.add("line($x,$y)") }
   fun cubicTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) { ops.add("cubic($x1,$y1,$x2,$y2,$x3,$y3)") }
-  fun quadraticBezierTo(x1: Float, y1: Float, x2: Float, y2: Float) { ops.add("quad($x1,$y1,$x2,$y2)") }
+  fun quadraticTo(x1: Float, y1: Float, x2: Float, y2: Float) { ops.add("quad($x1,$y1,$x2,$y2)") }
 }
 
 data class Color(val red: Float, val green: Float, val blue: Float) {
@@ -928,6 +928,22 @@ open class Context {
 }
 `
 
+// android.os.LocaleList for @pyreon/i18n's PyreonLocales (co-located, whole-dir
+// service PyreonI18n or PyreonLocales) — EXACTLY what PyreonLocales.kt touches: the static
+// getDefault() and toLanguageTags(). The real class has a varargs
+// constructor, so the no-argument one here is not a superset. The behaviour
+// test replaces PyreonLocales.source, so these bodies never run.
+const ANDROID_OS_LOCALELIST_STUBS = `package android.os
+
+class LocaleList {
+  fun toLanguageTags(): String = ""
+  companion object {
+    @JvmStatic
+    fun getDefault(): LocaleList = LocaleList()
+  }
+}
+`
+
 const ANDROID_OS_STUBS = `package android.os
 
 object Build {
@@ -1024,6 +1040,44 @@ public class Handler(looper: Looper) {
     r.run()
     return true
   }
+}
+`
+
+// android.webkit for the <WebView> document-start SEAM (@pyreon/hooks
+// PyreonWebViewDocumentStart.kt): the WebView type only. Deliberately NO
+// androidx.webkit beside it for the PyreonWebViewDocumentStart service: that
+// file is compiled into every app depending on @pyreon/hooks, so it must
+// compile without the artifact (#4958) — this compile is the proof.
+const ANDROID_WEBKIT_WEBVIEW_STUBS = `package android.webkit
+
+public open class WebView
+`
+
+// androidx.webkit for the use-gated PyreonWebViewDocumentStartWebkit service
+// (hooks native/kotlin-webview) — EXACTLY the three members it calls, with the
+// real signatures (webkit 1.18.0: static Java methods, hence @JvmStatic objects).
+const ANDROIDX_WEBKIT_STUBS = `package androidx.webkit
+
+import android.webkit.WebView
+
+public interface ScriptHandler {
+  public fun remove()
+}
+
+public object WebViewFeature {
+  public const val DOCUMENT_START_SCRIPT: String = "DOCUMENT_START_SCRIPT"
+
+  @JvmStatic
+  public fun isFeatureSupported(feature: String): Boolean = false
+}
+
+public object WebViewCompat {
+  @JvmStatic
+  @Suppress("UNUSED_PARAMETER")
+  public fun addDocumentStartJavaScript(webview: WebView, script: String, allowedOriginRules: Set<String>): ScriptHandler =
+    object : ScriptHandler {
+      override fun remove() {}
+    }
 }
 `
 
@@ -1249,8 +1303,9 @@ class BigDecimal {
 }
 `
 
-// PyreonHttpOkHttp-specific stubs — the okhttp3 4.x REQUEST/RESPONSE surface,
-// mirrored EXACTLY. Deliberately SEPARATE from OKHTTP3_STUBS above (which
+// PyreonHttpOkHttp-specific stubs — the okhttp3 REQUEST/RESPONSE surface of
+// the supported versions (4.12 and 5.x), mirrored EXACTLY; the one member whose
+// shape differs, `Response.body`, is filled in per version (`okhttpHttpStubs`). Deliberately SEPARATE from OKHTTP3_STUBS above (which
 // mirrors the websocket surface): each service compiles alone against only its
 // own stubs, and merging the two would hand the websocket check a
 // `newCall`/`execute` it never uses, and this one a `newWebSocket` it never
@@ -1260,8 +1315,12 @@ class BigDecimal {
 // takes `(String, RequestBody?)` — a NULLABLE body, which is the whole reason
 // the executor branches per verb; `toRequestBody` and `toMediaTypeOrNull` are
 // COMPANION extensions in 4.x (not top-level functions); `Response` is
-// `Closeable` so `use { }` resolves; `Response.body` is NULLABLE and
-// `string()` consumes the stream; and `Headers` is `Iterable<Pair<String,
+// `Closeable` so `use { }` resolves; `Response.body` is NULLABLE in 4.x and
+// NON-NULL in 5.x, and the runtime ships as SOURCE compiled against whichever
+// the app pins (create-multiplatform 0.52/0.53 scaffolded 4.12.0, 0.54+ pins
+// 5.x), so the service is compiled against BOTH shapes and must be free of
+// warnings on each (#4946: a `?.` on the 5.x body warned in every app; a bare
+// `.string()` does not compile on 4.x); and `string()` consumes the stream; and `Headers` is `Iterable<Pair<String,
 // String>>`, which is what makes the destructuring loop compile.
 // The Android surface PyreonUploadAndroid.kt resolves a `content://` URI through — exactly
 // what that file touches, one file per real package (per-service stubs stay minimal:
@@ -1324,6 +1383,15 @@ interface BufferedSink {
 }
 `
 
+/** `Response.body` per supported OkHttp major: nullable in 4.x, non-null in 5.x. */
+const OKHTTP_RESPONSE_BODY = {
+  '4': 'val body: ResponseBody? = null',
+  '5': 'val body: ResponseBody = ResponseBody()',
+} as const
+
+const okhttpHttpStubs = (major: keyof typeof OKHTTP_RESPONSE_BODY): string =>
+  OKHTTP3_HTTP_STUBS.replace('__RESPONSE_BODY__', OKHTTP_RESPONSE_BODY[major])
+
 const OKHTTP3_HTTP_STUBS = `package okhttp3
 
 import java.io.Closeable
@@ -1361,7 +1429,7 @@ class ResponseBody {
 class Response : Closeable {
   val code: Int = 0
   val headers: Headers = Headers()
-  val body: ResponseBody? = null
+  __RESPONSE_BODY__
   override fun close() {}
 }
 
@@ -1853,6 +1921,14 @@ try {
     writeFileSync(androidxCoreContentPath, ANDROIDX_CORE_CONTENT_STUBS, 'utf8')
     writeFileSync(kotlinxCoroutinesPath, KOTLINX_COROUTINES_STUBS, 'utf8')
   }
+  // The i18n dir verifies whole-dir, under the service named after its FIRST file, and directory order is the
+  // filesystem's (APFS listed PyreonLocales.kt first), so both names select the stub.
+  const localeListPath = join(tempDir, 'AndroidOsLocaleList.kt')
+  const wantsLocaleList = SERVICE === 'PyreonI18n' || SERVICE === 'PyreonLocales'
+  if (wantsLocaleList) {
+    writeFileSync(localeListPath, ANDROID_OS_LOCALELIST_STUBS, 'utf8')
+  }
+  const localeListStubs = wantsLocaleList ? [localeListPath] : []
   // PyreonToast's auto-dismiss uses CoroutineScope.launch { delay(...) }.
   if (SERVICE === 'PyreonToast') {
     writeFileSync(kotlinxCoroutinesPath, KOTLINX_COROUTINES_STUBS, 'utf8')
@@ -1915,6 +1991,17 @@ try {
     // The scheduler hops the user's body to the main looper before running it.
     writeFileSync(join(tempDir, 'AndroidOsHandler.kt'), ANDROID_OS_RATELIMIT_HANDLER_STUBS, 'utf8')
   }
+  // <WebView> document start: the seam compiles against android.webkit ALONE;
+  // the use-gated implementation adds the androidx.webkit mirror.
+  const webViewDocStartStubs: string[] = []
+  if (SERVICE === 'PyreonWebViewDocumentStart' || SERVICE === 'PyreonWebViewDocumentStartWebkit') {
+    writeFileSync(join(tempDir, 'AndroidWebkitWebView.kt'), ANDROID_WEBKIT_WEBVIEW_STUBS, 'utf8')
+    webViewDocStartStubs.push(join(tempDir, 'AndroidWebkitWebView.kt'))
+  }
+  if (SERVICE === 'PyreonWebViewDocumentStartWebkit') {
+    writeFileSync(join(tempDir, 'AndroidxWebkit.kt'), ANDROIDX_WEBKIT_STUBS, 'utf8')
+    webViewDocStartStubs.push(join(tempDir, 'AndroidxWebkit.kt'))
+  }
   // PyreonDateField compiles beside the pure value module it is built on.
   const dateFieldStubs =
     SERVICE === 'PyreonDateField'
@@ -1952,7 +2039,7 @@ try {
     writeFileSync(join(tempDir, 'UploadAndroidProvider.kt'), UPLOAD_ANDROID_PROVIDER_STUBS, 'utf8')
   }
   if (SERVICE === 'PyreonHttpOkHttp') {
-    writeFileSync(okhttpHttpPath, OKHTTP3_HTTP_STUBS, 'utf8')
+    writeFileSync(okhttpHttpPath, okhttpHttpStubs('5'), 'utf8')
     // The one okio member a streamed body writes through. Its own file: okio is a separate package.
     writeFileSync(join(tempDir, 'OkioSink.kt'), OKIO_SINK_STUBS, 'utf8')
   }
@@ -2301,6 +2388,7 @@ try {
         ...secureAndroidExtras,
         ...linkingStubs,
         ...rateLimitStubs,
+        ...webViewDocStartStubs,
         ...notifStubs,
         ...okhttpExtras,
         ...okhttpHttpExtras,
@@ -2316,6 +2404,7 @@ try {
         ...appStateAndroidExtras,
         ...reducedMotionAndroidExtras,
         ...crashReporterAndroidExtras,
+        ...localeListStubs,
         ...SOURCE_FILES,
       ]
     : [
@@ -2338,6 +2427,7 @@ try {
         ...secureAndroidExtras,
         ...linkingStubs,
         ...rateLimitStubs,
+        ...webViewDocStartStubs,
         ...notifStubs,
         ...okhttpExtras,
         ...okhttpHttpExtras,
@@ -2353,6 +2443,7 @@ try {
         ...appStateAndroidExtras,
         ...reducedMotionAndroidExtras,
         ...crashReporterAndroidExtras,
+        ...localeListStubs,
         ...SOURCE_FILES,
         TEST_FILE,
       ]
@@ -2386,6 +2477,30 @@ try {
     console.error('[verify-kotlin] FAILED — kotlinc exited non-zero')
     console.error(stderr)
     process.exit(1)
+  }
+
+  // PyreonHttpOkHttp compiles in apps on OkHttp 4.12 AND 5.x (see the stubs):
+  // compile it against both shapes, and fail on any warning in the source on
+  // either, so neither "does not compile on 4" nor "warns on 5" can come back.
+  if (SERVICE === 'PyreonHttpOkHttp') {
+    const outcomes: Array<[string, string]> = [['5', stderr]]
+    writeFileSync(okhttpHttpPath, okhttpHttpStubs('4'), 'utf8')
+    const r4 = spawnSync(kotlinc, finalKotlincArgs, { encoding: 'utf8' })
+    if (r4.status !== 0) {
+      console.error('[verify-kotlin] FAILED — PyreonHttpOkHttp.kt does not compile against the OkHttp 4.x shape:')
+      console.error(r4.stderr ?? '')
+      process.exit(1)
+    }
+    outcomes.push(['4', r4.stderr ?? ''])
+    for (const [major, out] of outcomes) {
+      const warnings = out.split('\n').filter((l) => /PyreonHttpOkHttp\.kt:\d+:\d+:\s*warning:/.test(l))
+      if (warnings.length > 0) {
+        console.error(`[verify-kotlin] FAILED — PyreonHttpOkHttp.kt warns against the OkHttp ${major}.x shape (it compiles in every app):`)
+        for (const line of warnings) console.error(`  ${line}`)
+        process.exit(1)
+      }
+    }
+    console.log('[verify-kotlin] ✓ PyreonHttpOkHttp.kt compiles warning-free against OkHttp 4.x and 5.x shapes')
   }
 
   console.log(

@@ -206,7 +206,7 @@ Every path/filename the plugin treats specially, in one place. **`<root>`** is t
 
 | Convention                                                  | Purpose                                                                                          |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `<root>/content.config.{ts,mts,js,mjs}`                     | The single source of truth for collections. Auto-discovered at `configResolved`.                 |
+| `<root>/content.config.{ts,mts,js,mjs}`                     | The single source of truth for collections. Auto-discovered at `configResolved` and loaded through Vite, so its imports resolve like the app's (extensionless, index files, aliases). A load failure fails the build. |
 | `<root>/src/content/<collection-name>/**/*.{md,mdx}`        | Default location for `type: 'pages'` collection entries (override per-collection via `path:`).   |
 | `<collection>/index.md`                                     | Maps to slug `''` so the route is `/docs/` (bare-prefix) instead of `/docs/index/`.              |
 | `<root>/src/mdx/**/*.{ts,tsx,js,jsx}`                       | Convention scan for MDX components. PascalCase named/default exports are auto-available by name. |

@@ -306,6 +306,7 @@ await palette.runActive() // runs it, then closes
 | `activeId()`, `setActive(id)`, `move(...)` | The first row is active until the user moves; it moves back to the first row when the active command leaves the list. `move(1)`, `move(-1)`, `'first'`, `'last'`, `'nextGroup'`, `'prevGroup'`, wrapping at the ends. |
 | `runActive()`, `runItem(row)` | A row with children opens its page. Otherwise the command runs and the palette closes, unless it has `keepOpen`. A disabled row does not run. |
 | `status()`, `error()`, `running()` | `'loading'` while an async source or a run is pending, `'error'` after one failed. |
+| `retry()`, `canRetry()` | Ask the async sources that failed for the current query again; `canRetry()` is `true` while there is one. See "Retrying a failed source". |
 | `announcement()` | What the live region says. |
 | `inputProps`, `listProps`, `itemProps(row)`, `groupProps(group)` | Spreadable attributes and handlers; see below. |
 | `dispose()` | Removes the hotkey, aborts what is pending and releases everything. In a component it runs on unmount. |
@@ -348,10 +349,43 @@ commands.register({
 - **Cancellable.** The `AbortSignal` is aborted when a newer query supersedes the request and when the palette closes. Pass it to `fetch`; an aborted request is never reported as an error.
 - **The latest answer wins.** Each request takes a ticket, and an answer is used only if its ticket is still the newest: a slow earlier response can never overwrite a newer one, whatever order they arrive in.
 - **No flicker.** The previous rows stay on screen while the next request is pending, and are replaced when it answers. `status()` is `'loading'` meanwhile, and the default components show it and the live region says "Loading…".
-- **Errors.** A rejected request (or one that throws, or returns something that is not an array) sets `status()` to `'error'` and `error()`; the rows stay, the live region announces `Failed: …`, and the next query tries again.
+- **Errors.** A rejected request (or one that throws, returns `undefined`/`null` or anything else that is not an array, or returns a thenable whose `then` throws) sets `status()` to `'error'` and `error()`, and the source's rows go: they answered an older query, so they are not listed, active or runnable next to the error. The live region announces `Failed: …`, the default dialog shows it (`<CommandError>`; a custom layout, with its own children inside `<CommandPalette>`, should add `<CommandError />`, or it shows an empty list on error), and the next query tries again (its pending state lists nothing until it answers), or `palette.retry()` asks again for the same query (see below). An aborted request is not an error and drops nothing, and a superseded request that fails late is ignored.
 - The rows are highlighted for the query locally. A row can itself have `children` (a page of its own, three deep and more) and is run like any other command; rows are not registered, so they have no shortcuts.
 
 A synchronous function works too (it answers at once, with no loading state).
+
+**Retrying a failed source.** Typing the same query again does not ask again, because the query did not change. `palette.retry()` asks every source that failed for the current query again, at once (no debounce; a source that answers synchronously settles one task later, so "Loading…" shows and a repeated failure is announced again): the page's source, and each failed `inline` source. A source that answered is not asked, and its rows stay where they are, with the active row on them.
+
+```ts
+import { createCommands, createPalette } from '@pyreon/command'
+
+const commands = createCommands()
+commands.register({
+  id: 'customers',
+  title: 'Search customers…',
+  children: async (query, signal) => {
+    const response = await fetch(`/api/customers?q=${encodeURIComponent(query)}`, { signal })
+    if (!response.ok) throw new Error(`customers: ${response.status}`)
+    const found: { id: string; name: string }[] = await response.json()
+    return found.map((c) => ({ id: `customer-${c.id}`, title: c.name }))
+  },
+})
+
+const palette = createPalette({ commands })
+palette.open('customers')
+// ... the request fails: status() is 'error', error() is the reason, canRetry() is true
+if (palette.canRetry()) palette.retry() // 'loading' again, the error cleared, then the answer or the next error
+```
+
+- While the retry is pending the source is `'loading'` with its error cleared, exactly like a request made by typing. A failed retry is an error again, and can be retried again.
+- A retry is a request like any other: a newer query, leaving the page or closing the palette supersedes it and aborts its `AbortSignal`, and its late answer is ignored.
+- It does nothing when nothing failed (while a request is pending, or after a success). A failed *run* of a command is never retried: run the command again.
+- While a failed run is the error on show (`error()` reports it first), `canRetry()` is `false` and `retry()` does nothing, so the button never sits under a run's message; the run error goes as it always did (the next query, Back, the next run), and the source's failure, with its retry, is then on show.
+- A source that rejects or throws with no reason (`Promise.reject()`, `throw undefined`) is an error too, with a `[Pyreon]` message, and can be retried.
+- There is no per-source reload. The palette does not hand out its sources, and the sources that failed are exactly the ones worth asking again.
+- Leaving a failed page, or closing the palette, drops that page's error with its request: the root is not left in an error state.
+
+The default dialog shows a **Retry** button under the error. In a layout of your own, `<CommandError retry />` adds it (see "Parts").
 
 **Searching a source from the root.** By default a source is only asked inside its page. Give the command `inline: true` and it is also asked from the root while the user types, so "acme" finds the matching commands and, when the server answers, the customers under a "Customers" heading:
 
@@ -371,7 +405,7 @@ commands.register({
 })
 ```
 
-The matching commands are listed at once and **stay on screen while the source loads** (no flicker); the source's rows are appended in a group headed by the command's title, with the same rules as a page: the first request is immediate, the next ones are debounced, the latest answer wins, a superseded request and closing abort the signal, an error is announced and the commands stay, and a row that is already listed is not repeated. Not asked for an empty query. Every inline source is asked on every keystroke (after the debounce), so use it for a few, cheap sources; the others stay in their page.
+The matching commands are listed at once and **stay on screen while the source loads** (no flicker); the source's rows are appended in a group headed by the command's title, with the same rules as a page: the first request is immediate, the next ones are debounced, the latest answer wins, a superseded request and closing abort the signal, an error is announced and drops that source's rows while the commands and the other sources' rows stay, and a row that is already listed is not repeated. Not asked for an empty query. Every inline source is asked on every keystroke (after the debounce), so use it for a few, cheap sources; the others stay in their page.
 
 ### Running
 
@@ -427,7 +461,7 @@ Beyond 300 rows (`virtualizeAfter`) only the rows in view are in the DOM, with a
 For a layout of your own, give `<CommandPalette>` children and build from the parts; each reads the palette through `usePalette()`.
 
 ```tsx
-import { CommandEmpty, CommandInput, CommandList, CommandPalette, CommandLoading } from '@pyreon/command/components'
+import { CommandEmpty, CommandError, CommandInput, CommandList, CommandPalette, CommandLoading } from '@pyreon/command/components'
 
 export function MyPalette() {
   return (
@@ -436,10 +470,13 @@ export function MyPalette() {
       <CommandList class="my-list" />
       <CommandEmpty>Nothing matches.</CommandEmpty>
       <CommandLoading />
+      <CommandError retry />
     </CommandPalette>
   )
 }
 ```
+
+`<CommandError retry />` adds a native `<button>` (class `pcmd-retry`, or `retryClass`) under the message, labelled `messages.retry` ("Retry"). It appears only while the failure on show is a source's (`palette.canRetry()`), never under a failed run's message; activating it, by click, Enter or Space, calls `palette.retry()` and moves focus back to the input, so the keyboard continues on the new rows. The message stays hidden from assistive technology (the live region says it) and describes the button (`aria-describedby`); the button is not hidden. `retry` is reactive. Without it, `<CommandError />` renders the message alone, as before.
 
 `CommandGroup`, `CommandItem` (with `Highlight` for the matched runs and `CommandShortcut`) are the pieces of the list; `CommandItem` takes children to replace the row content. With `createPalette` alone you can spread `palette.inputProps` on your own `<input>`, `palette.listProps` on your list, `palette.itemProps(row)` on a row and `palette.groupProps(group)` on a group, which carries the same ARIA wiring.
 
@@ -461,14 +498,30 @@ export const Czech = () => (
       recent: 'Naposledy použité',
       back: 'Zpět',
       close: 'Zavřít',
+      retry: 'Zkusit znovu',
     }}
   />
 )
 ```
 
+Every text field (`label`, `placeholder`, `noResults`, `loading`, `recent`, `back`, `close`, `retry`) takes a string or an accessor, and the palette reads it when it renders or announces the word. An accessor over a locale signal, such as `@pyreon/i18n`'s `t()`, therefore updates an open palette in place: the query, the page and the focus stay where they were. It also updates a closed one, with nothing to remake. `results`, `failed` and `unavailable` are functions, called each time.
+
+```tsx
+import { createI18n } from '@pyreon/i18n'
+import { CommandPalette } from '@pyreon/command/components'
+
+const i18n = createI18n({ locale: 'en', messages: { en: { back: 'Back', none: 'No results' }, cs: { back: 'Zpět', none: 'Nic nenalezeno' } } })
+
+export const Localized = () => (
+  <CommandPalette messages={{ back: () => i18n.t('back'), noResults: () => i18n.t('none') }} />
+)
+```
+
+`palette.messages` gives the current words: each read of a field resolves it again. In a layout of your own, read it inside an accessor (`aria-label={() => palette.messages.back}`), because a component body runs once.
+
 ### Styling
 
-`@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pcmd-bg`, `--pcmd-fg`, `--pcmd-active-bg`, `--pcmd-width`, ...).
+`@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`, `pcmd-error`, `pcmd-retry`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pcmd-bg`, `--pcmd-fg`, `--pcmd-active-bg`, `--pcmd-width`, ...).
 
 ## Recipes
 
@@ -690,7 +743,7 @@ i18n.locale.set('cs')
 commands.search('ulozit')[0]?.title // 'Uložit dokument'
 ```
 
-Switching the locale re-ranks and re-renders an open palette: the same query finds the other title, the highlights move, the page title changes, and the palette stays open. (A test in the package does exactly this with three locales.) Matching ignores accents, so "ulozit" finds "Uložit". Translate the palette's own words with `messages` (see "Words"). Keep `keywords` in the languages people type.
+Switching the locale re-ranks and re-renders an open palette: the same query finds the other title, the highlights move, the page title changes, and the palette stays open. (A test in the package does exactly this with three locales.) Matching ignores accents, so "ulozit" finds "Uložit". Translate the palette's own words with `messages` (see "Words"): give each an accessor, `() => i18n.t('palette.back')`, and they switch with the locale too. Keep `keywords` in the languages people type.
 
 ## Notes
 

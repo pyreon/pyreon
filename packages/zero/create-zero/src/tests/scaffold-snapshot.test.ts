@@ -73,6 +73,7 @@ describe('scaffold — output file-set snapshots', () => {
           "src/entry-server.ts",
           "src/features/posts.ts",
           "src/global.css",
+          "src/lib/query-client.ts",
           "src/routes/(admin)/dashboard.tsx",
           "src/routes/_error.tsx",
           "src/routes/_layout.tsx",

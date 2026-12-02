@@ -49,7 +49,7 @@ export interface SchemaArtifact {
 export function defaultPermissiveSchema(collection: string): unknown {
   return {
     $schema: 'http://json-schema.org/draft-07/schema#',
-    $id: `https://schemas.pyreon.dev/zero-content/${collection}.json`,
+    $id: `https://schemas.pyreon.dev/zero-content/${encodeURIComponent(collection)}.json`,
     title: `Frontmatter for ${collection}`,
     type: 'object',
     required: ['title'],
@@ -246,7 +246,7 @@ export function buildJsonSchemaFromZod(
     }
     return {
       $schema: 'http://json-schema.org/draft-07/schema#',
-      $id: `https://schemas.pyreon.dev/zero-content/${collection}.json`,
+      $id: `https://schemas.pyreon.dev/zero-content/${encodeURIComponent(collection)}.json`,
       title: `Frontmatter for ${collection}`,
       type: 'object',
       required,

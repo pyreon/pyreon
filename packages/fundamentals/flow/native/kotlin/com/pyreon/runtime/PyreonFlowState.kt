@@ -1206,9 +1206,9 @@ class PyreonFlowState<T>(
             parent.height ?: PYREON_FLOW_DEFAULT_NODE_HEIGHT,
         ) else node.extent ?: nodeExtent
         var clamped = clamp(snapped, effectiveExtent, width, height)
-        if (node.expandParent == true && parent != null && node.parentId != null) {
+        if (node.expandParent == true && parent != null) {
             clamped = PyreonXYPosition(kotlin.math.max(0.0, clamped.x), kotlin.math.max(0.0, clamped.y))
-            nodeMap[node.parentId] = parent.copy(
+            nodeMap[parent.id] = parent.copy(
                 width = kotlin.math.max(parent.width ?: PYREON_FLOW_DEFAULT_NODE_WIDTH, clamped.x + width),
                 height = kotlin.math.max(parent.height ?: PYREON_FLOW_DEFAULT_NODE_HEIGHT, clamped.y + height),
             )

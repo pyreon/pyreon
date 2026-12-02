@@ -14,6 +14,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
+import { liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -510,7 +511,7 @@ function parsePyreonClassic(source: string, filename = 'input.tsx'): ParseResult
     warnUnsupportedTopLevelDecl(node, ctx)
     const comp = tryComponentFromTopLevel(node, ctx)
     if (comp) components.push(comp)
-    const en = tryEnumFromTypeAlias(node, ctx)
+    const en = tryEnumFromTypeAlias(node)
     if (en) enums.push(en)
     // G5 follow-up: try struct extraction for object-shape type aliases.
     // Falls through silently when the alias is a union (already caught by
@@ -2286,7 +2287,7 @@ function refineFunctionDefaults(
   }
 }
 
-function tryEnumFromTypeAlias(node: AnyNode, ctx: ParseCtx): EnumIR | null {
+function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
   // Walk through `ExportNamedDeclaration` to the type alias.
   let alias: AnyNode | null = null
   if (
@@ -2314,12 +2315,9 @@ function tryEnumFromTypeAlias(node: AnyNode, ctx: ParseCtx): EnumIR | null {
     if (!lit || lit.type !== 'Literal') return null
     const v = lit.value
     if (typeof v !== 'string') return null
-    // Empty-string enum cases would be valid TS but invalid Swift /
-    // Kotlin identifiers — defensive bail.
-    if (v.length === 0) {
-      ctx.warnings.push(`Enum ${name}: skipped empty-string union branch.`)
-      return null
-    }
+    // Any string is a case, the empty one included: the native case name is derived (`enumCaseNames`, `''` →
+    // `empty`) and the declaration keeps the string as the raw value. The empty string used to drop the whole union
+    // with a warning, leaving every annotation that named it unresolved on both targets.
     cases.push(v)
   }
 
@@ -2668,7 +2666,7 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     // alias still resolves a parameter typed with it. `tryEnumFromTypeAlias` is
     // the one predicate for "is this an enum", shared with the lifting pass, so
     // the two cannot disagree about which aliases are enums.
-    const preEnum = tryEnumFromTypeAlias(node, scratch)
+    const preEnum = tryEnumFromTypeAlias(node)
     if (preEnum) ctx.enumTypeNames.add(preEnum.name)
 
     let iface: AnyNode | null = null
@@ -3486,6 +3484,8 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     decls.push(...tail)
   }
   ctx.componentDeclRequests.clear()
+  // A block-bodied accessor at the component's JSX scope becomes a synthetic `computed` (#4950).
+  returnExpr = liftBlockAccessors(decls, returnExpr)
   warnLocalShadowsProp(name, props, decls, ctx)
 
   return { name, props, propsParamName, decls, returnExpr }

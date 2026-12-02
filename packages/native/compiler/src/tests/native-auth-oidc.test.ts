@@ -108,6 +108,8 @@ export function A(props: { issuer: string }) {
     ['response_mode (form_post would drop the binding cookie)', `{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', authorizationParams: { response_mode: 'form_post' } }`, /cannot set "response_mode"/],
     ['a non-literal options object', `makeOptions()`, /must be an object literal/],
     ['an unknown option', `{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', clientSecret: 's' }`, /`clientSecret` is not a useOidc option/],
+    ['a session class that does not exist', `{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', sessionAccessibility: 'always' }`, /`sessionAccessibility` must be one of/],
+    ['a runtime session class', `{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', sessionAccessibility: props.issuer }`, /`sessionAccessibility` must be one of/],
   ]
   for (const [what, opts, msg] of cases) {
     it(`${what} is reported and nothing half-configured is emitted`, () => {
@@ -155,7 +157,7 @@ export function A() {
   })
 
   it('web-only options are ignored natively, silently', () => {
-    const r = transform(screen(`{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', flows: undefined, fetch: undefined }`), { target: 'swift' })
+    const r = transform(screen(`{ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb', flows: undefined, fetch: undefined, timeoutMs: 5000 }`), { target: 'swift' })
     expect(r.warnings).toEqual([])
   })
 
@@ -180,6 +182,42 @@ export function A() {
 `
     for (const target of ['swift', 'kotlin'] as const) {
       expect(transform(src, { target }).warnings.join('\n')).toMatch(/native sign-out always revokes the tokens/)
+    }
+  })
+})
+
+// #4981 / #4987 review: a TS app can choose the Keychain class of the native session store.
+describe('useOidc sessionAccessibility', () => {
+  const screen = (extra: string) => `import { useOidc } from '@pyreon/auth'
+import { Text } from '@pyreon/primitives'
+export function A() {
+  const auth = useOidc({ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'com.example.app:/cb'${extra} })
+  return <Text>{auth.status()}</Text>
+}
+`
+  it('lowers to the session store with that class on Swift, and typechecks', () => {
+    const r = transform(screen(`, sessionAccessibility: 'afterFirstUnlock'`), { target: 'swift' })
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock))')
+    const v = validateSwiftWithStubs(r.code)
+    expect(v.ok, v.ok ? '' : String(v.error)).toBe(true)
+  })
+
+  it('lowers to the factory argument on Kotlin, and compiles', () => {
+    const r = transform(screen(`, sessionAccessibility: 'whenUnlockedThisDeviceOnly'`), { target: 'kotlin' })
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('sessionAccessibility = PyreonSecureAccessibility.whenUnlockedThisDeviceOnly)')
+    const v = validateKotlin(r.code)
+    expect(v.ok, v.ok ? '' : String(v.error)).toBe(true)
+  }, 180_000)
+
+  it('absent or undefined keeps the default store, with no warning', () => {
+    for (const extra of ['', ', sessionAccessibility: undefined']) {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const r = transform(screen(extra), { target })
+        expect(r.warnings, `${target} ${extra}`).toEqual([])
+        expect(r.code).not.toMatch(/KeychainSecureBackend|sessionAccessibility/)
+      }
     }
   })
 })
