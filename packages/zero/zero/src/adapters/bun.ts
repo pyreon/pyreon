@@ -2,6 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { REQUEST_RUNTIME } from './request-runtime'
+import { bunStaticResponseRuntime, precompressStaticFiles } from './precompress'
 import { stageClientThenServer } from './stage'
 import { validateBuildInputs } from './validate'
 
@@ -22,6 +23,13 @@ export interface BunAdapterOptions {
    * `schedule` export fails the build rather than being silently ignored.
    */
   scheduler?: boolean
+  /**
+   * Opt-in: write `.br` / `.gz` siblings of compressible client files at
+   * build time and serve the best one the client accepts (Bun does not
+   * compress responses). Cost and header effects as
+   * `NodeAdapterOptions.precompress`. Default: `false`.
+   */
+  precompress?: boolean
 }
 
 export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
@@ -49,6 +57,9 @@ export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
         serverDest: join(outDir, BUN_ADAPTER_OUTPUT.serverDir),
         preserve: [BUN_ADAPTER_OUTPUT.runnerEntry],
       })
+      if (adapterOptions.precompress === true) {
+        await precompressStaticFiles(join(outDir, BUN_ADAPTER_OUTPUT.clientDir))
+      }
 
       const port = options.config.port ?? 3000
       // Opt-in in-process cron for `export const schedule` API routes: each
@@ -92,12 +103,13 @@ const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 // \`__pyreonIsHiddenPath\`: hidden files (\`/.vite/manifest.json\`, \`/.env\`)
 // are never served as static files; only \`/.well-known/\` is public.
 ${REQUEST_RUNTIME}
+${bunStaticResponseRuntime(adapterOptions.precompress === true)}
 // \`ORIGIN\` (e.g. "https://example.com") fixes the request URL's origin:
 // without it Bun builds the URL from the client's \`Host\` header, and SSR
 // code that resolves against the request origin (a relative fetch,
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(process.env.ORIGIN)
-Bun.serve({
+const httpServer = Bun.serve({
   port: PORT,
   // Bun defaults to \`development: true\` unless NODE_ENV says otherwise, and
   // its dev error page returns the error message and absolute server paths
@@ -168,13 +180,10 @@ Bun.serve({
           clientDir + (decoded === "/" ? "index.html" : decoded + "/index.html"),
         )
         if (pagePath.startsWith(clientDir)) {
-          const page = Bun.file(pagePath)
-          if (await page.exists()) {
-            return new Response(page, {
-              headers: {
-                "content-type": "text/html",
-                "cache-control": "public, max-age=0, must-revalidate",
-              },
+          if (await Bun.file(pagePath).exists()) {
+            return staticResponse(pagePath, req.headers.get("accept-encoding"), {
+              "content-type": "text/html",
+              "cache-control": "public, max-age=0, must-revalidate",
             })
           }
         }
@@ -199,14 +208,12 @@ Bun.serve({
           // revalidate (prerendered pages change on every content edit), and so
           // must a service worker + web manifest: the SW script is the update
           // channel — an hour of HTTP caching delays every PWA update.
-          return new Response(file, {
-            headers: {
-              "cache-control": decoded.startsWith(${JSON.stringify(assetPrefix)})
-                ? "public, max-age=31536000, immutable"
-                : decoded.endsWith(".html") || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(decoded)
-                  ? "public, max-age=0, must-revalidate"
-                  : "public, max-age=3600",
-            },
+          return staticResponse(candidate, req.headers.get("accept-encoding"), {
+            "cache-control": decoded.startsWith(${JSON.stringify(assetPrefix)})
+              ? "public, max-age=31536000, immutable"
+              : decoded.endsWith(".html") || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(decoded)
+                ? "public, max-age=0, must-revalidate"
+                : "public, max-age=3600",
           })
         }
       }
@@ -225,7 +232,8 @@ Bun.serve({
   },
 })
 
-console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${PORT}\\n\`)
+// The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
+console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${httpServer.port}\\n\`)
 ${schedulerBlock}`.trimStart()
 
       await writeFile(join(outDir, BUN_ADAPTER_OUTPUT.runnerEntry), serverEntry)
@@ -238,6 +246,7 @@ ${schedulerBlock}`.trimStart()
           '[Pyreon] bunAdapter.revalidate() is a no-op — self-hosted Bun has no platform-driven ISR. Use mode: "isr" for runtime LRU caching, or vercelAdapter / cloudflareAdapter / netlifyAdapter for platform-driven build-time ISR.',
         )
       }
+
       return { regenerated: false }
     },
   }

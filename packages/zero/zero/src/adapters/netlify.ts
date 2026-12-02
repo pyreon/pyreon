@@ -2,7 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { assetUrlPrefix } from './cache-headers'
 import { NETLIFY_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { patternToRegex } from './deploy-targets'
-import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, renderEdgeInit } from './edge-wrapper'
+import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit } from './edge-wrapper'
 import { materialize, stageClientThenServer } from './stage'
 import { escapeRegExp, listStaticFiles } from './static-files'
 import { validateBuildInputs } from './validate'
@@ -140,7 +140,8 @@ export function netlifyAdapter(adapterOptions: NetlifyAdapterOptions = {}): Adap
         'utf-8',
       ).catch(() => '')
       const serverImports = `globalThis.__PYREON_SSR_TEMPLATE__ = ${JSON.stringify(nodeTemplate)}
-const { default: handler } = await import("./${NETLIFY_ADAPTER_OUTPUT.serverDir}/entry-server.js")`
+const { default: handler } = await import("./${NETLIFY_ADAPTER_OUTPUT.serverDir}/entry-server.js")
+${platformCompressionLine('netlify')}`
 
       const funcEntry = `
 ${serverImports}
@@ -193,7 +194,7 @@ export const config = {
         const edgeSrc = join(options.edgeServerEntry, '..')
         await materialize(edgeSrc, edgeDir)
         const template = await readFile(join(edgeSrc, 'template.html'), 'utf-8').catch(() => '')
-        await writeFile(join(edgeDir, EDGE_INIT_FILE), renderEdgeInit(template))
+        await writeFile(join(edgeDir, EDGE_INIT_FILE), renderEdgeInit(template, 'netlify'))
         // Netlify runs edge functions BEFORE static files, so every file in the
         // publish dir must be excluded by name — otherwise `/robots.txt`,
         // `/humans.txt`, … are answered by the SSR function as an HTML page.

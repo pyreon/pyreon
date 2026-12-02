@@ -219,14 +219,16 @@ import { corsMiddleware } from '@pyreon/zero/cors'
 import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
 import { compressionMiddleware } from '@pyreon/zero/compression'
 
-const handler = compose([
+const handler = compose(
   loggerMiddleware(),
   corsMiddleware({ origin: 'https://app.example.com' }),
   rateLimitMiddleware({ windowMs: 60_000, max: 100 }),
   cspMiddleware({ directives: { 'script-src': ["'self'", "'nonce-{nonce}'"] } }),
   compressionMiddleware(),
-])
+)
 ```
+
+`compressionMiddleware()` compresses every response `createServer` returns (SSR pages, streamed chunk by chunk, API routes, server-sent events, ISR hits) with the best of `br` / `zstd` / `gzip` the client accepts, adds `Vary: Accept-Encoding`, and skips `HEAD`, bodiless and already-encoded responses, `Cache-Control: no-transform`, 206s, non-text types and bodies under `threshold` (1 KiB). It stands down on Vercel, Netlify, Cloudflare and Deno, whose platforms compress. Use `filter` to skip responses that reflect a secret (CSRF token, session-bound value) next to attacker-controlled input (BREACH). The node and bun adapters can also precompress the client build (`nodeAdapter({ precompress: true })`, opt-in: `.br` / `.gz` siblings, larger output, longer build). Up to 0.55.0 the middleware compressed nothing.
 
 ## i18n routing
 

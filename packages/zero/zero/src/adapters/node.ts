@@ -4,6 +4,7 @@ import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { stageClientThenServer } from './stage'
 import { STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
+import { nodeStaticReadRuntime, precompressStaticFiles } from './precompress'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -23,6 +24,21 @@ export interface NodeAdapterOptions {
    * `schedule` export fails the build rather than being silently ignored.
    */
   scheduler?: boolean
+  /**
+   * Opt-in: write `.br` / `.gz` siblings of every compressible client file
+   * (JS, CSS, HTML, SVG, JSON, …; not source maps) at build time, and serve
+   * the best one the client accepts (`Content-Encoding` + `Vary:
+   * Accept-Encoding`; never `.br` to a client that only takes gzip).
+   * Nothing in front of a self-hosted Node server compresses the static
+   * files otherwise, and they are the largest responses of a page load.
+   *
+   * Cost: the client output on disk grows (each sibling is up to the
+   * original's size; typically +50% to +100% in total), the build takes
+   * longer (brotli at maximum quality), and static responses gain
+   * `Vary: Accept-Encoding`. Leave it off when a reverse proxy or CDN in
+   * front already compresses. Default: `false`.
+   */
+  precompress?: boolean
 }
 
 export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
@@ -53,6 +69,9 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
         serverDest: join(outDir, NODE_ADAPTER_OUTPUT.serverDir),
         preserve: [NODE_ADAPTER_OUTPUT.runnerEntry, 'package.json'],
       })
+      if (adapterOptions.precompress === true) {
+        await precompressStaticFiles(join(outDir, NODE_ADAPTER_OUTPUT.clientDir))
+      }
 
       // Generate standalone server entry
       const port = options.config.port ?? 3000
@@ -100,6 +119,7 @@ try {
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
 
+${nodeStaticReadRuntime(adapterOptions.precompress === true)}
 // The request's real origin. Server actions compare the browser's \`Origin\`
 // header against it (CSRF baseline), so a hardcoded "http://localhost" made
 // every same-origin browser action a 403. \`X-Forwarded-Proto\` is honoured only
@@ -158,12 +178,13 @@ const server = createServer(async (req, res) => {
           ? join(clientDir, "index.html")
           : join(clientDir, staticPathname, "index.html")
         if (resolve(pagePath).startsWith(clientRoot)) {
-          const html = await readFile(pagePath)
+          const page = await readStatic(pagePath, req.headers["accept-encoding"])
           res.writeHead(200, {
             "content-type": "text/html",
             "cache-control": "public, max-age=0, must-revalidate",
+            ...page.headers,
           })
-          res.end(html)
+          res.end(page.data)
           return
         }
       } catch {}
@@ -180,7 +201,7 @@ const server = createServer(async (req, res) => {
           res.end("Forbidden")
           return
         }
-        const data = await readFile(filePath)
+        const file = await readStatic(filePath, req.headers["accept-encoding"])
         const mime = MIME_TYPES[ext] || "application/octet-stream"
         // Immutable cache ONLY for content-hashed assets under /assets/ (Vite's
         // hashed output dir — the same scope vercel/netlify use). Keying on the
@@ -196,8 +217,9 @@ const server = createServer(async (req, res) => {
             : ext === ".html" || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(url.pathname)
               ? "public, max-age=0, must-revalidate"
               : "public, max-age=3600",
+          ...file.headers,
         })
-        res.end(data)
+        res.end(file.data)
         return
       } catch {}
     }
@@ -209,12 +231,38 @@ const server = createServer(async (req, res) => {
     if (value) headers[key] = Array.isArray(value) ? value.join(", ") : value
   }
 
+  // Client disconnect (closed tab, aborted fetch), tracked BEFORE the handler
+  // runs: \`close\` can fire during the render, and a runner that subscribes
+  // after awaiting the handler waits for an event that already happened (a
+  // \`drain\` that never comes). One idempotent \`gone()\` aborts the request's
+  // signal (a streamed render stops), cancels the body exactly once (an endless
+  // stream, a render and any compressor behind it stop), and wakes a pending
+  // backpressure wait. A \`close\` after a normal finish is not a disconnect.
+  const disconnect = new AbortController()
+  let body = null
+  let bodyCancelled = false
+  let wake = null
+  const cancelBody = () => {
+    if (bodyCancelled || body === null) return
+    bodyCancelled = true
+    body.cancel(disconnect.signal.reason).catch(() => {})
+  }
+  const gone = () => {
+    if (disconnect.signal.aborted || res.writableFinished) return
+    disconnect.abort(new Error("[Pyreon] Client disconnected before the response finished."))
+    cancelBody()
+    if (wake !== null) wake()
+  }
+  res.once("close", gone)
+  if (res.destroyed || req.socket.destroyed) gone()
+
   // Forward the body. Without it every POST/PUT reached API routes and
   // actions EMPTY, and a handler calling \`req.json()\` threw.
   const hasBody = req.method !== "GET" && req.method !== "HEAD"
   const request = new Request(url.href, {
     method: req.method,
     headers,
+    signal: disconnect.signal,
     ...(hasBody ? { body: Readable.toWeb(req), duplex: "half" } : {}),
   })
   // The client's socket address, for rate limiting and logging (read by
@@ -222,45 +270,93 @@ const server = createServer(async (req, res) => {
   // header, so a client cannot forge it.
   request[Symbol.for("pyreon.remoteAddress")] = req.socket.remoteAddress
 
-  // One failing request must never take the server down: an async throw here
-  // was an unhandled rejection, which exits Node.
-  let response
   try {
-    response = await handler(request)
-  } catch (err) {
-    console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
-    if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" })
-    res.end("Internal Server Error")
-    return
-  }
-
-  const responseHeaders = {}
-  response.headers.forEach((v, k) => { responseHeaders[k] = v })
-
-  res.writeHead(response.status, responseHeaders)
-
-  // Pipe the Response body stream directly to res instead of buffering
-  // the whole body via response.text(). For mode: 'stream' SSR (Suspense
-  // out-of-order streaming) the pre-fix \`await response.text()\` drained
-  // every Suspense chunk server-side and arrived at the client all at
-  // once at the end — silently defeating streaming. For mode: 'string'
-  // the body is a single chunk and this loop runs once with identical
-  // observable behaviour.
-  if (response.body) {
-    const reader = response.body.getReader()
+    // One failing request must never take the server down: an async throw here
+    // was an unhandled rejection, which exits Node.
+    let response
     try {
-      while (true) {
+      response = await handler(request)
+    } catch (err) {
+      // A handler that gave up because THIS client left is not a failure: the
+      // error is the disconnect's own reason (a \`fetch\` given the request's
+      // signal rejects with it), or wraps it as its \`cause\`. Any other error,
+      // another AbortError included (an upstream timeout), is logged even if
+      // the client is gone.
+      const reason = disconnect.signal.reason
+      const ownAbort = disconnect.signal.aborted && (err === reason || (err != null && err.cause === reason))
+      if (!ownAbort) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
+      if (disconnect.signal.aborted) return
+      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" })
+      res.end("Internal Server Error")
+      return
+    }
+
+    // Take the body reader BEFORE the head goes out, inside a try: a body that
+    // cannot be read (locked by code that already consumed it) gets a 500, and
+    // nothing here may throw out of this async callback.
+    let reader = null
+    try {
+      reader = response.body ? response.body.getReader() : null
+    } catch (err) {
+      console.error("[Pyreon] Response body unreadable:", req.method, url.pathname, err)
+      if (disconnect.signal.aborted) return
+      res.writeHead(500, { "content-type": "text/plain" })
+      res.end("Internal Server Error")
+      return
+    }
+    body = reader
+    // The client left during the render: nothing to send, stop the body.
+    if (disconnect.signal.aborted) {
+      cancelBody()
+      return
+    }
+
+    const responseHeaders = {}
+    response.headers.forEach((v, k) => { responseHeaders[k] = v })
+    res.writeHead(response.status, responseHeaders)
+
+    // Pipe the Response body stream directly to res instead of buffering
+    // the whole body via response.text(). For mode: 'stream' SSR (Suspense
+    // out-of-order streaming) the pre-fix \`await response.text()\` drained
+    // every Suspense chunk server-side and arrived at the client all at
+    // once at the end — silently defeating streaming. For mode: 'string'
+    // the body is a single chunk and this loop runs once with identical
+    // observable behaviour.
+    if (reader === null) {
+      res.end()
+      return
+    }
+    try {
+      while (!disconnect.signal.aborted) {
         const { value, done } = await reader.read()
-        if (done) break
-        res.write(value)
+        if (done || disconnect.signal.aborted) break
+        // Honour the socket's backpressure (a slow client must not make the
+        // body buffer in memory). \`gone()\` wakes this wait.
+        if (!res.write(value)) {
+          await new Promise((resolve) => {
+            if (disconnect.signal.aborted) return resolve()
+            wake = () => {
+              res.off("drain", wake)
+              wake = null
+              resolve()
+            }
+            res.once("drain", wake)
+          })
+        }
       }
     } catch (err) {
+      if (disconnect.signal.aborted) return
+      // The head (and maybe part of the body) is out: a normal end would make
+      // a truncated body look complete (and a truncated compressed body look
+      // valid). Destroying the socket ends it as aborted: no terminating chunk,
+      // or fewer bytes than its Content-Length.
       console.error("[Pyreon] Response stream failed:", url.pathname, err)
-    } finally {
-      res.end()
+      res.destroy()
+      return
     }
-  } else {
-    res.end()
+    if (!disconnect.signal.aborted) res.end()
+  } finally {
+    res.off("close", gone)
   }
 })
 
@@ -268,8 +364,9 @@ const server = createServer(async (req, res) => {
 // falling back to the build-time configured port (default 3000). A set-but-
 // empty \`PORT\` falls back too; \`PORT=0\` binds an ephemeral port.
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
+// The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
 server.listen(PORT, () => {
-  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${PORT}\\n\`)
+  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${server.address().port}\\n\`)
 })
 ${schedulerBlock}`.trimStart()
 
@@ -289,6 +386,7 @@ ${schedulerBlock}`.trimStart()
           '[Pyreon] nodeAdapter.revalidate() is a no-op — self-hosted Node has no platform-driven ISR. Use mode: "isr" for runtime LRU caching, or vercelAdapter / cloudflareAdapter / netlifyAdapter for platform-driven build-time ISR.',
         )
       }
+
       return { regenerated: false }
     },
   }
