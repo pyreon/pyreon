@@ -48,6 +48,7 @@
     "@pyreon/time",
     "@pyreon/ambient",
     "@pyreon/upload",
-    "@pyreon/calendar"
+    "@pyreon/calendar",
+    "@pyreon/query"
   ]
 }

@@ -14,7 +14,7 @@
  * This gate reproduces the tool's entry derivation statically, in <1s, so the
  * mismatch fails the PR that introduces it instead of the release weeks later.
  *
- * Four invariants per published package whose `build` uses `vl_rolldown_build`:
+ * Six invariants per published package whose `build` uses `vl_rolldown_build`:
  *   1. BUILD  — every subpath export `"./X"` (conditions-object value) has a
  *      `src/X.{ts,tsx,js,jsx}` entry (what the tool feeds rolldown).
  *   2. DEV    — the `bun` condition target file exists (the dev/workspace
@@ -31,6 +31,24 @@
  *      Every compat package shipped `./jsx-runtime` and `./jsx-dev-runtime` →
  *      `lib/jsx-runtime.js`, and 0.53.0's file held the DEV entry, which had no
  *      `jsxDEV` — so `vite` dev failed on the published packages (#4283).
+ *   5. BUILT  — every OTHER condition target (`browser`, `workerd`, `worker`,
+ *      `edge-light`, `deno`, …) is the `import` target of some export key. The
+ *      tool ignores those conditions, so a target no key builds would be a
+ *      dangling file in the tarball. A split package (`@pyreon/query`: a
+ *      `browser` build without its server-only part) gives the browser build
+ *      its own key (`"./browser"`), which the tool builds into the same
+ *      shared-chunk graph, and points `.`'s `browser` condition at it. `node`
+ *      is refused: the tool builds a `node` target as a SECOND, separate
+ *      platform-`node` bundle written to the same file, outside the shared
+ *      chunks, so which build lands last decides what ships.
+ *      Node and Bun never match `browser`, so the `import` fallback serves them.
+ *   6. ORDER  — resolution follows the KEY ORDER of a conditions object, so in
+ *      an export with a `browser` condition, `pyreon-server` (the condition
+ *      Pyreon's tooling sets for server code) is present and the first key
+ *      after `bun`, every other server condition (`workerd`, `worker`,
+ *      `edge-light`, `deno`) comes before `browser` AND points at the same
+ *      file as `import`, and `browser` comes before `import` / `default`. Wrangler resolves `workerd, worker,
+ *      browser`; a server key after `browser` would hand it the browser build.
  *
  * String-valued passthrough exports (e.g. `"./package.json"`) are skipped,
  * mirroring the tool. Packages that don't use `vl_rolldown_build` (e.g.
@@ -47,7 +65,7 @@ const PACKAGES_DIR = join(REPO_ROOT, 'packages')
 
 const SOURCE_EXTS = ['.ts', '.tsx', '.js', '.jsx'] as const
 
-interface Violation {
+export interface Violation {
   pkg: string
   exportKey: string
   kind:
@@ -55,6 +73,8 @@ interface Violation {
     | 'missing-bun-target'
     | 'bun-target-not-build-entry'
     | 'shared-output-target'
+    | 'unbuilt-condition-target'
+    | 'condition-order'
   detail: string
 }
 
@@ -88,6 +108,78 @@ function collectPackageDirs(): string[] {
   return out
 }
 
+/** Server conditions, in the order a split export lists them (all before `browser`). */
+const SERVER_CONDITIONS = ['pyreon-server', 'workerd', 'worker', 'edge-light', 'deno'] as const
+
+/** Invariant 6 for one key: server conditions before `browser` and aimed at the `import` build, `browser` before the fallbacks. */
+export function conditionOrderViolations(pkg: string, exportKey: string, cond: Record<string, unknown>): Violation[] {
+  const keys = Object.keys(cond).filter((k) => k !== 'bun' && k !== 'types')
+  const browser = keys.indexOf('browser')
+  if (browser === -1) return []
+  const problems: string[] = []
+  if (keys[0] !== 'pyreon-server') problems.push('`pyreon-server` must be its first condition after `bun`')
+  for (const server of SERVER_CONDITIONS) {
+    const at = keys.indexOf(server)
+    if (at > browser) problems.push(`\`${server}\` must come before \`browser\``)
+    if (at !== -1 && cond[server] !== cond.import) {
+      problems.push(`\`${server}\` must point at the same file as \`import\` (the server build), not "${String(cond[server])}"`)
+    }
+  }
+  for (const fallback of ['import', 'default']) {
+    const at = keys.indexOf(fallback)
+    if (at !== -1 && at < browser) problems.push(`\`browser\` must come before \`${fallback}\``)
+  }
+
+  return problems.map((problem) => ({
+    pkg,
+    exportKey,
+    kind: 'condition-order' as const,
+    detail: `exports["${exportKey}"]: ${problem}. Resolution follows key order, so a runtime that also matches \`browser\` (Wrangler, Vercel Edge, a test runner) would get the browser build on a server`,
+  }))
+}
+
+/** Every file some export key's `import` condition builds (absolute paths). */
+function importTargets(pkgDir: string, exportsObj: Record<string, unknown>): Set<string> {
+  const built = new Set<string>()
+  for (const v of Object.values(exportsObj)) {
+    const target = v !== null && typeof v === 'object' ? (v as Record<string, unknown>).import : undefined
+    if (typeof target === 'string') built.add(resolve(pkgDir, target))
+  }
+
+  return built
+}
+
+/** Invariant 5 for one key: its other conditions point at files some key builds, and none is `node`. */
+function conditionTargetViolations(
+  pkg: string,
+  exportKey: string,
+  cond: Record<string, unknown>,
+  pkgDir: string,
+  builtTargets: Set<string>,
+): Violation[] {
+  const out: Violation[] = []
+  for (const [condName, target] of Object.entries(cond)) {
+    if (['bun', 'import', 'types', 'default'].includes(condName) || typeof target !== 'string') continue
+    if (condName === 'node') {
+      out.push({
+        pkg,
+        exportKey,
+        kind: 'unbuilt-condition-target',
+        detail: `exports["${exportKey}"].node: the build tool turns a \`node\` condition into a SECOND, separate platform-node bundle written to "${target}", outside the shared chunks (every class inlined again); which of the two builds lands last decides what ships. Remove it: Node and Bun fall through to \`import\`, and a \`browser\` condition never matches them`,
+      })
+    } else if (target.endsWith('.js') && !builtTargets.has(resolve(pkgDir, target))) {
+      out.push({
+        pkg,
+        exportKey,
+        kind: 'unbuilt-condition-target',
+        detail: `exports["${exportKey}"].${condName} → "${target}" is not the \`import\` target of any export key, so the build never produces it (the tool ignores the "${condName}" condition). Give it its own key, e.g. "./${target.replace(/^\.\/lib\//, '').replace(/\.js$/, '')}": { bun: ./src/….ts, import: "${target}", types: … }`,
+      })
+    }
+  }
+
+  return out
+}
+
 function checkPackage(pkgDir: string): Violation[] {
   const pkgJsonPath = join(pkgDir, 'package.json')
   const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
@@ -107,6 +199,8 @@ function checkPackage(pkgDir: string): Violation[] {
 
   const sourceDir = join(pkgDir, 'src')
   const violations: Violation[] = []
+  // Invariant 5 bookkeeping: every file some key's `import` builds.
+  const builtTargets = importTargets(pkgDir, exportsObj)
   // Invariant 4 bookkeeping: output target → the first key that claimed it.
   const outputOwners = new Map<string, string>()
 
@@ -132,6 +226,11 @@ function checkPackage(pkgDir: string): Violation[] {
     }
 
     const cond = exportVal as Record<string, unknown>
+
+    // Invariant 5 — every other condition points at a file some key builds.
+    violations.push(...conditionTargetViolations(name, exportKey, cond, pkgDir, builtTargets))
+    // Invariant 6 — server conditions before `browser`, `browser` before the fallbacks.
+    violations.push(...conditionOrderViolations(name, exportKey, cond))
 
     // Invariant 4 — one output file per key.
     for (const condName of ['import', 'types'] as const) {
@@ -204,4 +303,4 @@ function main(): void {
   process.exit(1)
 }
 
-main()
+if (import.meta.main) main()

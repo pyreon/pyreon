@@ -22,6 +22,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { defaultClientConditions } from 'vite'
 import pyreonPlugin from '../index'
 
 let fixtureRoot: string
@@ -125,11 +126,11 @@ describe('PR B — transitive @pyreon/* dedupe', () => {
   })
 
   describe('config-hook injection — default-on', () => {
-    it('always sets resolve.conditions: ["bun"]', () => {
+    it('always sets resolve.conditions: bun plus the Vite client defaults', () => {
       writePackageJson(fixtureRoot, {})
       const config = invokeConfigHook(fixtureRoot)
       const resolve = config.resolve as { conditions: string[] }
-      expect(resolve.conditions).toEqual(['bun'])
+      expect(resolve.conditions).toEqual(['bun', ...defaultClientConditions])
     })
 
     it('omits resolve.dedupe entirely when node_modules has no @pyreon dir', () => {
@@ -138,7 +139,7 @@ describe('PR B — transitive @pyreon/* dedupe', () => {
       const config = invokeConfigHook(fixtureRoot)
       const resolve = config.resolve as { dedupe?: string[]; conditions: string[] }
       // Conditions still set; dedupe is absent (nothing to dedupe).
-      expect(resolve.conditions).toEqual(['bun'])
+      expect(resolve.conditions).toEqual(['bun', ...defaultClientConditions])
       expect(resolve.dedupe).toBeUndefined()
     })
 

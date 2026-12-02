@@ -13,7 +13,7 @@ export interface Scenario {
   pkg: string
   /** Path to the package dir, relative to `packages/`. */
   dir: string
-  /** Named exports the scenario imports (re-exported so they're retained). */
+  /** Named exports the scenario imports (re-exported so they're retained); `['*']` for the whole entry. */
   imports: string[]
   /**
    * Lib entry file relative to the package's lib/ (default "index.js").
@@ -444,6 +444,34 @@ export const SCENARIOS: Scenario[] = [
     dir: 'fundamentals/upload',
     entry: 'query.js',
     imports: ['uploadMutation'],
+  },
+  {
+    // What a browser bundle of a query app pays: the `browser` condition's
+    // entry, without the server request scoping (#5019). The bundle budget
+    // measures the same entry whole.
+    id: '@pyreon/query::browser',
+    pkg: '@pyreon/query',
+    dir: 'fundamentals/query',
+    entry: 'browser.js',
+    imports: ['QueryClient', 'QueryClientProvider', 'useQuery'],
+  },
+  {
+    // The same import from the default (server) entry, which installs the
+    // request scoping at load: keeps the server-only part budgeted too.
+    id: '@pyreon/query::server',
+    pkg: '@pyreon/query',
+    dir: 'fundamentals/query',
+    entry: 'index.js',
+    imports: ['QueryClient', 'QueryClientProvider', 'useQuery'],
+  },
+  {
+    // The whole default (server) entry: the bundle budget measures the
+    // `browser` build, so this keeps the server barrel's own growth watched.
+    id: '@pyreon/query::server-barrel',
+    pkg: '@pyreon/query',
+    dir: 'fundamentals/query',
+    entry: 'index.js',
+    imports: ['*'],
   },
   {
     // Locks the import-chosen drag preview: a plain draggable must not carry

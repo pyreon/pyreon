@@ -20,7 +20,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 ## Features
 
 - Fine-grained signals per observer field (data, error, isFetching independent)
-- Server-safe by default: `QueryClient` is request-scoped on a server — during a server request every method (hooks, loaders, `dehydrate`, context, devtools) runs on that request's own cache, cleared when the request ends (opt out for public data with `new QueryClient({ shareAcrossRequests: true })`)
+- Server-safe by default: `QueryClient` is request-scoped on a server — during a server request every method (hooks, loaders, `dehydrate`, context, devtools) runs on that request's own cache, cleared when the request ends (opt out for public data with `new QueryClient({ shareAcrossRequests: true })`). The scoping ships only in the default entry (Node, Bun, Deno, Vite SSR and Vitest with @pyreon/vite-plugin via the `pyreon-server` condition, `workerd` / `worker` / `edge-light`); browser bundles resolve the `browser` export condition, the same exports without it, and a process that has the browser build and the server renderer throws on every client use instead of sharing data
 - Re-exports the full TanStack core surface: QueryCache/MutationCache, all four observers, dehydrate/hydrate, skipToken, focus/online/notify managers, matchQuery/matchMutation, replaceEqualDeep, etc.
 - useQuery / useMutation / useInfiniteQuery / useQueries with signal-driven options
 - useSuspenseQuery / useSuspenseInfiniteQuery / useSuspenseQueries + QuerySuspense boundary (non-undefined data)
@@ -237,6 +237,7 @@ export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareA
 **Common mistakes**
 
 - Importing `QueryClient` from `@tanstack/query-core` in a server-rendered app — that class is not request-scoped
+- A server build or a server-rendering test suite that resolves the `browser` export condition (an esbuild `platform: 'browser'` Worker, Rollup `browser: true`, Jest jsdom) loads the browser build, which has no request scoping: once `@pyreon/runtime-server` is loaded every client, cache, hook and `dehydrate` throws `[Pyreon] @pyreon/query's browser build is running on a server`. Add the `pyreon-server` export condition there (esbuild `conditions`, Rollup `exportConditions`, Jest `customExportConditions`); `@pyreon/vite-plugin` sets it for SSR and test runs
 - Using the client in an API route, server action or middleware: those run outside a render request, so there it is ONE cache shared by every such caller (a request never renders it, but what that code reads and sends is shared; dev warns once per method). Create a client per call there, or wrap the code in `runWithRequestContext` from `@pyreon/runtime-server`
 - `prefetchQuery` outside any request, then `renderToString`, expecting the render to show it (TanStack's bare custom-server recipe): it renders loading, because a request never renders what was written outside it (dev warns). Run prefetch + render + `dehydrate` inside one `runWithRequestContext`; for public data, memoise the `queryFn` or use a `shareAcrossRequests` client
 - `dehydrate(client)` after `renderToString` returned (outside the request): on a server it returns an empty state (dev warns). Call it inside the same `runWithRequestContext` as the render
