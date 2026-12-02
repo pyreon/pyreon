@@ -36,7 +36,7 @@ import {
   RouterProvider,
   serializeLoaderData,
 } from '@pyreon/router'
-import { createHeadCollector, headUpdateScript } from '@pyreon/head/ssr'
+import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   type ClientStartPreload,
@@ -481,70 +481,22 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 }
 
-function hasKeys(record: Record<string, string>): boolean {
-  for (const _ in record) return true
-  return false
-}
-
-/**
- * The head of a streamed document (#5011). Every `useHead()` in the render
- * registers with a collector provided at REQUEST scope (the caller is inside
- * the handler's `runWithRequestContext`), not through a wrapper component:
- * every component, a late Suspense boundary included, sees it, and the
- * render's shape is unchanged. `renderShell` writes the head known when the
- * shell has rendered; `update`, called after each later chunk, returns an
- * inline script when the head moved past what the client has.
- */
-function streamedHead(
-  nonce: string | undefined,
-  shellHead: (head: string) => string,
-): { renderShell: () => string; update: () => string } {
-  const collector = createHeadCollector({ nonce })
-  provide(HeadContext, collector.context)
-  // What the client has, as far as the server knows: what the shell carried,
-  // then what each update script applied. `htmlAttrs` / `bodyAttrs` are not
-  // written into the shell, so they count as undelivered until the first
-  // update script.
-  let delivered = ''
-  let deliveredVersion = -1
-  let attrsPending = false
-
-  return {
-    renderShell() {
-      const collected = collector.render()
-      deliveredVersion = collector.version()
-      attrsPending = hasKeys(collected.htmlAttrs) || hasKeys(collected.bodyAttrs)
-      delivered = JSON.stringify({ ...collected, htmlAttrs: {}, bodyAttrs: {} })
-
-      return shellHead(collected.head)
-    },
-    update() {
-      const version = collector.version()
-      if (version === deliveredVersion && !attrsPending) return ''
-      deliveredVersion = version
-      attrsPending = false
-      const collected = collector.render()
-      const key = JSON.stringify(collected)
-      if (key === delivered) return ''
-      delivered = key
-
-      return headUpdateScript(collected, nonce)
-    },
-  }
-}
-
 /**
  * Streaming mode: the document goes out as soon as the app SHELL has rendered
  * (everything outside pending Suspense boundaries, including awaited async
  * components), then each Suspense boundary streams as it resolves, out of
  * order, via inline <template> + swap scripts.
  *
- * `useHead()` (#5011): the shell is held until it has rendered so the head it
- * registered is written into `<head>` of the first chunk, where crawlers and
- * link previews read it. A boundary that resolves later and changes the head
- * is followed by an inline script (`headUpdateScript`) that applies the head
- * on the client; a crawler that does not run scripts sees the shell's head.
- * `htmlAttrs` / `bodyAttrs` go out through that script right after the shell.
+ * `useHead()` (#5011): every `useHead()` registers with a head collector
+ * provided at REQUEST scope (the caller is inside the handler's
+ * `runWithRequestContext`), so every component, a late Suspense boundary
+ * included, sees it. The document head goes out at the render's FIRST flush
+ * point (its first real wait, its first 4 KB, or the end of the shell; see
+ * `renderToStream`'s `shellPrefix`), carrying every `useHead()` registered by
+ * then, where crawlers and link previews read it. Anything registered later is
+ * delivered as a delta by an inline script (`interleave`) after the shell, after
+ * each Suspense swap and at the end; a crawler that does not run scripts sees
+ * the first chunk's head. `htmlAttrs` / `bodyAttrs` go out through that script.
  */
 async function renderStreamResponse(
   app: ReturnType<typeof h>,
@@ -597,7 +549,15 @@ async function renderStreamResponse(
   const shellHead = (head: string): string =>
     p0 + (appPreload && head ? `${appPreload}\n${head}` : appPreload + head) + p1
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
-  const head = streamedHead(nonce, shellHead)
+  const head = createStreamHead({
+    nonce,
+    onError: (err) => {
+      logServerError('useHead() could not be serialized for the streamed head; it was left out', '', err)
+      reportStreamError?.(err)
+    },
+  })
+  provide(HeadContext, head.context)
+  const renderShell = (): string => shellHead(head.shell())
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
   let shellSent = false
@@ -613,7 +573,8 @@ async function renderStreamResponse(
     suspenseTimeoutMs?: number
     nonce?: string
     shellPrefix: () => string
-  } = { shellPrefix: head.renderShell }
+    interleave: () => string
+  } = { shellPrefix: renderShell, interleave: head.update }
   if (signal !== undefined) streamOptions.signal = signal
   if (suspenseTimeoutMs !== undefined) streamOptions.suspenseTimeoutMs = suspenseTimeoutMs
   if (nonce) streamOptions.nonce = nonce
@@ -635,7 +596,7 @@ async function renderStreamResponse(
       const ensureShell = (): void => {
         if (shellSent) return
         shellSent = true
-        push(head.renderShell())
+        push(renderShell())
       }
 
       try {
@@ -649,8 +610,6 @@ async function renderStreamResponse(
             if (islandPreloads && !sawIsland) sawIsland = hasIslandToHydrate(result.value)
             push(result.value)
             shellSent = true
-            const update = head.update()
-            if (update) push(update)
           }
         }
 

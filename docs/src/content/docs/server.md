@@ -207,13 +207,13 @@ const handler = createHandler({
 
 In streaming mode:
 
-- The document goes out as soon as the app **shell** has rendered: everything outside Suspense boundaries that are still pending, including async components it awaits. The first chunk holds the template's head, the page's `useHead()` tags, and the shell's HTML.
+- The first chunk goes out at the render's first flush point: the shell's first real wait (an async component outside Suspense that it awaits), its first 4 KB, or the end of the shell. It holds the template's head, the page's `useHead()` tags registered by then, and the shell's HTML so far; the rest of the shell streams as it renders.
 - Suspense boundaries resolve out-of-order via inline `<template>` elements and swap scripts.
 - The closing shell (after `<!--pyreon-app-->`) is sent after all content is flushed.
 
-The first byte waits for the shell render, never for a Suspense boundary. Put slow data behind `<Suspense>` to keep the first byte early.
+The first byte waits only for the synchronous render up to the first flush point, never for an await or a Suspense boundary.
 
-**`useHead()` in streaming mode.** Everything the shell registers (title, `description` / `robots` / OpenGraph meta, links, JSON-LD) is written into `<head>`, exactly as in string mode, so crawlers and link previews see it. A `useHead()` inside a Suspense boundary that resolves after the shell left cannot change the `<head>` bytes already sent: an inline `<script data-pyreon-head-stream>` (carrying the CSP nonce, if any) follows that boundary and applies the head on the client, keyed so hydration adopts its tags instead of adding a second copy. Crawlers that do not run scripts see only the shell's head, so keep a page's title and SEO meta outside Suspense. `htmlAttrs` / `bodyAttrs` reach the client through the same script, right after the shell.
+**`useHead()` in streaming mode.** Everything registered before the first flush point (title, `description` / `robots` / OpenGraph meta, links, JSON-LD) is written into `<head>`, so a synchronous shell's head is complete there, exactly as in string mode, and crawlers and link previews see it. A `useHead()` registered later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` bytes already sent: an inline `<script data-pyreon-head-stream>` (carrying the CSP nonce, if any) carries only what changed, after the shell, after each Suspense swap and at the end, keyed so hydration adopts its tags instead of adding a second copy. A tag whose key did not change is never touched, so an inline head script runs once. Crawlers that do not run scripts see only the first chunk's head, so register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` reach the client through the same script (writing them into the shell's `<html>` / `<body>` tags follows #5009). If the head cannot be serialized (a throwing `titleTemplate`), the error is logged and reported to `onError`, and the document goes out with the template head only.
 
 ### Error handling
 

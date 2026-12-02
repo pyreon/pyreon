@@ -321,6 +321,8 @@ interface StreamCtx {
   nonceAttr: string
   /** Hand the batched output to the consumer now (see `STREAM_FLUSH_BYTES`). */
   flush: () => void
+  /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
+  interleave: () => void
 }
 
 /** Flush the active stream's batched output before a real wait. No-op outside a stream. */
@@ -389,6 +391,12 @@ interface RequestCtx {
   holds: number
   /** Per-request registries opened with it; disposed with it (`releaseRequest`). */
   readonly registries: [RegistrySeam, Map<string, unknown>][]
+  /**
+   * Set on a late Suspense boundary's fork (`forkRequestCtx`): a wait inside
+   * the boundary is not a wait of the stream's shell, so it does not release
+   * a held shell (`RenderToStreamOptions.shellPrefix`).
+   */
+  readonly inBoundary?: true
 }
 
 const _contextAls = new AsyncLocalStorage<RequestCtx>()
@@ -416,6 +424,7 @@ function forkRequestCtx(req: RequestCtx): RequestCtx {
     stack: req.stack.slice(),
     scope: req.scope,
     registries: req.registries,
+    inBoundary: true,
     get holds() {
       return req.holds
     },
@@ -845,16 +854,29 @@ export interface RenderToStreamOptions {
    */
   nonce?: string
   /**
-   * Called once, when the SHELL has rendered (everything outside Suspense
-   * boundaries that are still pending, including awaited async components);
-   * its return value goes out ahead of the shell, in the same first chunk.
-   * While it is set, nothing is handed to the consumer before that point, so
-   * whatever the shell render collected (the `useHead()` registrations a
-   * document `<head>` needs) can be written in front of it.
-   * `@pyreon/server`'s stream mode uses it to put the page's head in `<head>`.
+   * Called once, at the stream's FIRST flush point, and its return value goes
+   * out ahead of everything rendered so far, in the first chunk. The first
+   * flush point is the first of: the shell's first real wait (an awaited
+   * async component or async hole outside a pending Suspense boundary), the
+   * first 4 KB batch (`STREAM_FLUSH_BYTES`), or the end of the shell. So
+   * nothing is delayed beyond the synchronous render up to that point, and
+   * what that render collected (the `useHead()` registrations a document
+   * `<head>` needs) can be written in front of it. A wait inside a Suspense
+   * boundary's children is not a flush point. A throwing `shellPrefix` is
+   * logged and the stream goes on without a prefix.
+   * `@pyreon/server`'s stream mode uses it for the document head.
    * Unset, the stream is byte- and chunk-identical to before.
    */
   shellPrefix?: () => string
+  /**
+   * Called wherever the stream may write markup at the top level of its
+   * output, once the prefix went out: after the shell has rendered, after each
+   * resolved Suspense boundary's swap, and before the stream ends. A non-empty
+   * return is written there. `@pyreon/server` uses it to deliver `useHead()`
+   * registered after the first chunk. A throwing `interleave` is logged and
+   * skipped.
+   */
+  interleave?: () => string
 }
 
 /**
@@ -895,6 +917,18 @@ function chainCallerSignal(caller: AbortSignal | undefined, ac: AbortController)
 
 const _noop = (): void => {}
 
+/** Call a `renderToStream` hook; a throw is logged and yields `''` (the stream goes on). */
+function callStreamHook(hook: (() => string) | undefined, name: string): string {
+  if (hook === undefined) return ''
+  try {
+    return hook()
+  } catch (err) {
+    console.error(`[Pyreon] renderToStream: options.${name} threw; the stream goes on without its output. Fix the hook so it returns a string.`, err)
+
+    return ''
+  }
+}
+
 export function renderToStream(
   root: VNode | null,
   options: RenderToStreamOptions = {},
@@ -915,19 +949,30 @@ export function renderToStream(
   return new ReadableStream<string>({
     start(controller) {
       let pendingOut = ''
-      // Held until the shell is complete when the caller writes a prefix
-      // from what the shell render collected (see `shellPrefix`).
+      // Held until the first flush point when the caller writes a prefix from
+      // what the render collected so far (see `shellPrefix`).
       let shellHeld = options.shellPrefix !== undefined
       const releaseShell = (): void => {
         if (!shellHeld) return
         shellHeld = false
-        pendingOut = (options.shellPrefix as () => string)() + pendingOut
+        pendingOut = callStreamHook(options.shellPrefix, 'shellPrefix') + pendingOut
       }
       const flush = (): void => {
-        if (shellHeld || pendingOut === '') return
+        if (shellHeld) {
+          // A boundary's own wait (or its swap, landing before the shell's
+          // first flush point) leaves the shell held: the shell is not waiting.
+          if (_contextAls.getStore()?.inBoundary) return
+          releaseShell()
+        }
+        if (pendingOut === '') return
         const out = pendingOut
         pendingOut = ''
         if (!signal.aborted) controller.enqueue(out)
+      }
+      const interleave = (): void => {
+        if (shellHeld || options.interleave === undefined || signal.aborted) return
+        const out = callStreamHook(options.interleave, 'interleave')
+        if (out !== '') pendingOut += out
       }
       const enqueue = (chunk: string) => {
         if (signal.aborted) return // stop appending after abort
@@ -944,6 +989,7 @@ export function renderToStream(
         suspenseTimeoutMs,
         nonceAttr,
         flush,
+        interleave,
       }
       // One shared abort-promise — registered ONCE, resolved on signal
       // abort. Racing each pending batch against this lets the drain
@@ -981,6 +1027,7 @@ export function renderToStream(
             // child doesn't keep us blocked after the consumer hung up.
             // The shell is complete: hand it over before waiting on boundaries.
             releaseShell()
+            interleave()
             flush()
             while (ctx.pending.length > 0) {
               if (signal.aborted) break
@@ -991,6 +1038,7 @@ export function renderToStream(
             // (`if (!aborted) close()` left the stream open forever on cancel,
             // hanging the reader.) Wrapped because `cancel()` may have closed it.
             // The request ends BEFORE the reader can observe the end.
+            interleave()
             flush()
             detachCaller()
             hold.release()
@@ -1538,6 +1586,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
 
         mainEnqueue(`<template id="pyreon-t-${id}">${content}</template>`)
         mainEnqueue(`<script${nonceAttr}>__NS("pyreon-s-${id}","pyreon-t-${id}")</script>`)
+        ctx.interleave()
         // The swap is ready — deliver it now, not with the next boundary.
         ctx.flush()
       } catch (err) {

@@ -1,69 +1,97 @@
-// Head for STREAMED documents (`@pyreon/server` `mode: 'stream'`). The string
-// half lives here, with no `@pyreon/runtime-server` dependency.
+// Head for STREAMED documents (`@pyreon/server` `mode: 'stream'`, #5011). The
+// string half lives here, with no `@pyreon/runtime-server` dependency.
 //
-// A streamed document's `<head>` leaves with the shell. Everything registered
-// before the shell flushes is written into it (`createHeadCollector` +
-// `renderToStream({ shellPrefix })`). A `useHead()` inside a Suspense boundary
-// that resolves AFTER the shell left cannot change those bytes, so it is
-// delivered by `headUpdateScript`: an inline script, emitted after the
-// boundary's chunk, that brings the live `<head>` and the `<html>` / `<body>`
-// attributes to the resolved head, keyed exactly like `syncDom` (`dom.ts`), so
-// the client's first sync adopts what it wrote instead of duplicating it.
+// A streamed document's `<head>` leaves with the first chunk. Everything
+// registered before that is written into it (`shell()`). A `useHead()` that
+// registers later (after the shell's first wait, or inside a Suspense boundary
+// that resolves after the shell) cannot change those bytes, so `update()`
+// returns an inline script carrying only the DELTA since the last delivery:
+// tags added or changed (by key), keys removed, the title if it changed, and
+// the `<html>` / `<body>` attributes if they changed. A tag whose key did not
+// change is never touched, so an inline script in the head never runs twice.
+//
+// Server plumbing for `@pyreon/server`: exported from `@pyreon/head/ssr`
+// without a manifest entry while the streaming design settles.
 import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
 import { isHeadAttrSafe } from './attr-guard'
-import { HEAD_ATTR } from './context'
+import { createHeadContext, HEAD_ATTR, type HeadContextValue, type HeadTag } from './context'
+import { serializeHead } from './serialize'
+import { applyTitleTemplate } from './title'
 
-/** The serialized head a streamed render has collected so far. */
-export interface CollectedHead {
-  /** `serializeHead()` output: every keyed tag, stamped `data-pyreon-head`. */
-  head: string
-  htmlAttrs: Record<string, string>
-  bodyAttrs: Record<string, string>
+/** One head tag as the applier builds it: `[tagName, attributes, text]`. */
+type StreamTag = [string, Record<string, string>, string]
+
+/** What one update carries; every field is optional (absent = unchanged). */
+interface HeadDelta {
+  /** The new document title (`''` when the head no longer has one). */
+  t?: string
+  /** Tags added or changed, each carrying its `data-pyreon-head` key. */
+  s?: StreamTag[]
+  /** Keys of tags removed. */
+  r?: string[]
+  /** The whole `<html>` attribute set head now owns (when it changed). */
+  a?: Record<string, string>
+  /** The whole `<body>` attribute set head now owns (when it changed). */
+  b?: Record<string, string>
 }
 
-// The applier, kept small and ES5-shaped: it runs inline, before any module.
-// p.h: serialized head; p.a / p.b: <html> / <body> attributes.
-// - <title> sets document.title.
-// - A keyed tag replaces the live tag with the same key unless identical, or
-//   is appended; live keyed tags the resolved head no longer has are removed.
-//   A <script> is re-created so it executes (template content is inert).
-// - Attributes: the ones previously written (data-pyreon-head-attrs) and no
-//   longer present are removed, the rest set, the marker rewritten: the same
-//   bookkeeping `syncDom` continues from.
-// - The script removes itself.
-const APPLY = `(function(p){var d=document,H=d.head,A=${JSON.stringify(HEAD_ATTR)},t=d.createElement("template"),k={};`
-  + 't.innerHTML=p.h;'
-  + 'Array.prototype.slice.call(t.content.children).forEach(function(n){'
-  + 'if(n.tagName==="TITLE"){d.title=n.textContent;return}'
-  + 'var y=n.getAttribute(A);if(y===null)return;k[y]=1;'
-  + 'var o=H.querySelector("["+A+"=\\""+CSS.escape(y)+"\\"]");'
-  + 'if(o&&o.outerHTML===n.outerHTML)return;'
-  + 'if(n.tagName==="SCRIPT"){var s=d.createElement("script");'
-  + 'for(var i=0;i<n.attributes.length;i++)s.setAttribute(n.attributes[i].name,n.attributes[i].value);'
-  + 's.text=n.text;n=s}'
-  + 'if(o)o.parentNode.replaceChild(n,o);else H.appendChild(n)});'
-  + 'Array.prototype.slice.call(H.querySelectorAll("["+A+"]")).forEach(function(e){if(!k[e.getAttribute(A)])e.parentNode.removeChild(e)});'
-  + 'function a(e,v){if(!e)return;var m=A+"-attrs",w=[];'
-  + '(e.getAttribute(m)||"").split(",").forEach(function(x){if(x&&!(x in v))e.removeAttribute(x)});'
-  + 'for(var x in v){if(e.getAttribute(x)!==v[x])e.setAttribute(x,v[x]);w.push(x)}'
-  + 'if(w.length)e.setAttribute(m,w.join(","));else e.removeAttribute(m)}'
-  + 'a(d.documentElement,p.a);a(d.body,p.b);'
-  // Leave the DOM as if it was never there: it sits inside the app container,
-  // which hydrates next.
-  + 'var c=d.currentScript;if(c&&c.parentNode)c.parentNode.removeChild(c)})'
+// The applier, defined ONCE per document (`window.__PHS`, like the Suspense
+// swap's `__NS`) by the first update script; later updates only call it. It
+// runs inline, before any module, so it is ES5-shaped and self-contained. It
+// builds elements with DOM APIs (`createElement`, `setAttribute`,
+// `textContent`), never `innerHTML`, so it needs no Trusted Types policy for
+// markup. (A `<script>` tag delivered this way still sets script text, which
+// an ENFORCED `require-trusted-types-for 'script'` policy blocks: keep inline
+// scripts in the shell under Trusted Types.)
+//
+// - `t`: document.title.
+// - `r`: the live tag with each key is removed.
+// - `s`: each tag is created and replaces the live tag with its key, or is
+//   appended. A created `<script>` runs when inserted, ONCE per delivery: a
+//   script whose key changed content is replaced (and so runs) once.
+// - `a` / `b`: the `<html>` / `<body>` rule of `dom.ts` `syncElementAttrs` +
+//   `syncClassTokens` (#5009): names head set before and no longer sets are
+//   removed (`data-pyreon-head-attrs`), `class` is a token list where head
+//   owns only the tokens it ADDED (`data-pyreon-head-class`), every other
+//   attribute is set. PARITY: until #5009 lands on main this is the only copy
+//   of that rule on this branch; after it lands, `dom.ts` carries the same
+//   rule and the two must agree (`stream-head-update.test.ts` locks this one).
+const APPLIER = `window.__PHS=function(p){var d=document,H=d.head,A=${JSON.stringify(HEAD_ATTR)},M=A+"-attrs",C=A+"-class";`
+  + 'function q(k){return H.querySelector("["+A+"=\\""+(window.CSS&&CSS.escape?CSS.escape(k):k.replace(/["\\\\]/g,"\\\\$&"))+"\\"]")}'
+  + 'if(p.t!==undefined)d.title=p.t;'
+  + '(p.r||[]).forEach(function(k){var o=q(k);if(o)o.parentNode.removeChild(o)});'
+  + '(p.s||[]).forEach(function(g){var n=d.createElement(g[0]),x;for(x in g[1])n.setAttribute(x,g[1][x]);'
+  + 'if(g[2])n.textContent=g[2];var o=q(g[1][A]);if(o)o.parentNode.replaceChild(n,o);else H.appendChild(n)});'
+  + 'function k(e,v){var o=(e.getAttribute(C)||"").split(" ").filter(Boolean),n=v.split(/\\s+/).filter(Boolean),w=[];'
+  + 'o.forEach(function(t){if(n.indexOf(t)<0)e.classList.remove(t)});'
+  + 'n.forEach(function(t){if(o.indexOf(t)<0&&e.classList.contains(t))return;e.classList.add(t);w.push(t)});'
+  + 'if(w.length)e.setAttribute(C,w.join(" "));else e.removeAttribute(C);'
+  + 'if(e.getAttribute("class")==="")e.removeAttribute("class")}'
+  + 'function a(e,v){if(!e)return;var w=[],x;'
+  + '(e.getAttribute(M)||"").split(",").forEach(function(y){if(!y||y in v)return;if(y==="class")k(e,"");else e.removeAttribute(y)});'
+  + 'for(x in v){w.push(x);if(x==="class")k(e,v[x]);else if(e.getAttribute(x)!==v[x])e.setAttribute(x,v[x])}'
+  + 'if(w.length)e.setAttribute(M,w.join(","));else e.removeAttribute(M)}'
+  + 'if(p.a)a(d.documentElement,p.a);if(p.b)a(d.body,p.b)};'
+
+// Leave the DOM as if the script was never there: it sits in the app
+// container, which hydrates next.
+const SELF_REMOVE = 'var c=document.currentScript;if(c&&c.parentNode)c.parentNode.removeChild(c)'
 
 /**
- * `htmlAttrs` / `bodyAttrs` as the client may receive them: the head guard
- * (no event handlers, no names that break the attribute list) and the element
- * renderer's value rule (`null` / `undefined` / `false` skipped, `true` → `''`,
- * anything else `String()`-ed), so the inline script can never set a handler
- * or throw on a malformed name.
+ * `htmlAttrs` / `bodyAttrs` as the client may receive them: names lower-cased
+ * (HTML attribute names are case-insensitive), the element renderer's value
+ * rule (`null` / `undefined` / `false` skipped, `true` → `''`, anything else
+ * `String()`-ed) and the head guard (no event handlers, no names that break the
+ * attribute list), so the inline script can never set a handler or throw on a
+ * malformed name. PARITY: #5009's `documentAttrName` / `documentAttrValue` are
+ * this rule; after it lands, use them here.
  */
 function safeAttrs(attrs: Record<string, unknown>, tagName: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const k in attrs) {
-    const raw = attrs[k]
+  for (const key in attrs) {
+    const raw = attrs[key]
     if (raw === null || raw === undefined || raw === false) continue
+    const k = key.toLowerCase()
     const v = raw === true ? '' : String(raw)
     if (isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) out[k] = v
   }
@@ -72,23 +100,169 @@ function safeAttrs(attrs: Record<string, unknown>, tagName: string): Record<stri
 }
 
 /**
- * An inline `<script>` that brings the client's `<head>` and `<html>` /
- * `<body>` attributes to `collected`. `@pyreon/server` emits it in stream mode
- * after a chunk during which `useHead()` registrations changed the head the
- * shell already sent. The CSP nonce, when given, is stamped on it. Crawlers
- * that do not run scripts see only the head the shell carried.
- *
- * @example
- * push(headUpdateScript(collector.render(), nonce))
+ * A keyed head tag as the applier builds it, with the same attributes the
+ * serializer writes (`serialize.ts` `serializeTag`): the guard, the request
+ * nonce on `<script>` / `<style>` unless the tag sets its own, and the key.
  */
-export function headUpdateScript(collected: CollectedHead, nonce?: string): string {
-  const payload = JSON.stringify({
-    h: collected.head,
-    a: safeAttrs(collected.htmlAttrs, 'html'),
-    b: safeAttrs(collected.bodyAttrs, 'body'),
-  })
-  const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
-  const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
+function streamTag(tag: HeadTag, key: string, nonce: string): StreamTag {
+  const attrs: Record<string, string> = {}
+  const props = tag.props as Record<string, string> | undefined
+  if (props) {
+    for (const k in props) {
+      const v = props[k] as string
+      if (isHeadAttrSafe(k, v, tag.tag, isEventHandlerAttr)) attrs[k] = v
+    }
+  }
+  if (nonce && (tag.tag === 'script' || tag.tag === 'style') && !(props && 'nonce' in props)) attrs.nonce = nonce
+  attrs[HEAD_ATTR] = key
 
-  return `<script${nonceAttr} data-pyreon-head-stream>${APPLY}(${escapeJsonForScript(payload)})</script>`
+  return [tag.tag, attrs, tag.children || '']
+}
+
+/** What {@link createStreamHead} returns. */
+export interface StreamHead {
+  /** The head context every `useHead()` of the render registers with: provide it at request scope. */
+  context: HeadContextValue
+  /**
+   * The head registered so far, serialized for the shell's `<head>`, and
+   * recorded as delivered. Never throws: a head that cannot be serialized (a
+   * throwing `titleTemplate`) is reported through `onError` and the shell goes
+   * out with no page head, as before #5011.
+   */
+  shell(): string
+  /**
+   * An inline script applying what changed since the last delivery, or `''`
+   * when nothing did (or before `shell()`). Never throws.
+   */
+  update(): string
+}
+
+export interface StreamHeadOptions {
+  /** The request's CSP nonce: stamped on every emitted script and on head `<script>` / `<style>` tags. */
+  nonce?: string | undefined
+  /** Receives a head that could not be serialized. Defaults to `console.error`. */
+  onError?: ((err: unknown) => void) | undefined
+}
+
+/**
+ * Head state for one streamed response: collect `useHead()` through
+ * `context`, write `shell()` into the first chunk's `<head>`, and emit
+ * `update()` wherever the stream may write top-level markup (after the shell,
+ * after each Suspense swap, before the stream ends).
+ */
+export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
+  const ctx = createHeadContext()
+  const nonce = options.nonce ? options.nonce.replace(/["'<>\s]/g, '') : ''
+  const onError = options.onError ?? ((err: unknown) => console.error('[Pyreon] useHead: the streamed head could not be serialized; it was left out. Fix the throwing input (often a titleTemplate function).', err))
+  let version = 0
+  const add = ctx.add.bind(ctx)
+  const remove = ctx.remove.bind(ctx)
+  ctx.add = (id, entry) => {
+    version++
+    add(id, entry)
+  }
+  ctx.remove = (id) => {
+    version++
+    remove(id)
+  }
+
+  // What the client has, as far as the server knows.
+  let started = false
+  let failed = false
+  let applierSent = false
+  let deliveredVersion = -1
+  let deliveredTitle: string | undefined
+  let deliveredTags = new Map<string, string>()
+  // The shell does not write <html> / <body> attributes (#5009 does that for
+  // string mode; see the PR), so they start undelivered.
+  let deliveredHtml = '{}'
+  let deliveredBody = '{}'
+
+  /** The current head, keyed: title and `key → JSON(tag)`. */
+  function snapshot(): { title: string | undefined; tags: Map<string, StreamTag> } {
+    const titleTemplate = ctx.resolveTitleTemplate()
+    let title: string | undefined
+    const tags = new Map<string, StreamTag>()
+    for (const tag of ctx.resolve()) {
+      if (tag.tag === 'title') title = applyTitleTemplate(tag.children || '', titleTemplate)
+      else if (typeof tag.key === 'string' && tag.key !== '') tags.set(tag.key, streamTag(tag, tag.key, nonce))
+    }
+
+    return { title, tags }
+  }
+
+  function record(title: string | undefined, tags: Map<string, StreamTag>): void {
+    deliveredTitle = title
+    deliveredTags = new Map()
+    for (const [key, tag] of tags) deliveredTags.set(key, JSON.stringify(tag))
+  }
+
+  function delta(): HeadDelta | null {
+    const { title, tags } = snapshot()
+    const out: HeadDelta = {}
+    let changed = false
+    if (title !== deliveredTitle) {
+      out.t = title ?? ''
+      changed = true
+    }
+    const added: StreamTag[] = []
+    for (const [key, tag] of tags) if (deliveredTags.get(key) !== JSON.stringify(tag)) added.push(tag)
+    const removed: string[] = []
+    for (const key of deliveredTags.keys()) if (!tags.has(key)) removed.push(key)
+    if (added.length > 0) out.s = added
+    if (removed.length > 0) out.r = removed
+    const html = safeAttrs(ctx.resolveHtmlAttrs(), 'html')
+    const body = safeAttrs(ctx.resolveBodyAttrs(), 'body')
+    const htmlKey = JSON.stringify(html)
+    const bodyKey = JSON.stringify(body)
+    if (htmlKey !== deliveredHtml) out.a = html
+    if (bodyKey !== deliveredBody) out.b = body
+    changed ||= added.length > 0 || removed.length > 0 || out.a !== undefined || out.b !== undefined
+    record(title, tags)
+    deliveredHtml = htmlKey
+    deliveredBody = bodyKey
+
+    return changed ? out : null
+  }
+
+  return {
+    context: ctx,
+    shell() {
+      started = true
+      try {
+        const head = serializeHead(ctx.resolve(), ctx.resolveTitleTemplate(), nonce || undefined)
+        const { title, tags } = snapshot()
+        record(title, tags)
+        // Attributes are not in the shell: force the first update to look.
+        const attrs = Object.keys(ctx.resolveHtmlAttrs()).length + Object.keys(ctx.resolveBodyAttrs()).length
+        deliveredVersion = attrs > 0 ? -1 : version
+
+        return head
+      } catch (err) {
+        failed = true
+        onError(err)
+
+        return ''
+      }
+    },
+    update() {
+      if (!started || failed || version === deliveredVersion) return ''
+      deliveredVersion = version
+      let d: HeadDelta | null
+      try {
+        d = delta()
+      } catch (err) {
+        failed = true
+        onError(err)
+
+        return ''
+      }
+      if (d === null) return ''
+      const define = applierSent ? '' : APPLIER
+      applierSent = true
+      const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
+
+      return `<script${nonceAttr} data-pyreon-head-stream>${define}__PHS(${escapeJsonForScript(JSON.stringify(d))});${SELF_REMOVE}</script>`
+    },
+  }
 }

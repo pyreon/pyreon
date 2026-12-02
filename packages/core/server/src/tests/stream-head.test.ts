@@ -7,18 +7,22 @@
  * template's head on every streamed production page.
  *
  * The contract now:
- * - The handler holds the document's first bytes until the SHELL has rendered
- *   (everything outside pending Suspense boundaries, including awaited async
- *   components), so every `useHead()` registered there is in `<head>` of the
- *   FIRST chunk.
- * - A `useHead()` inside a Suspense boundary that resolves after the shell
- *   left cannot change the sent `<head>`: an inline script follows that
- *   boundary's chunk and applies the head on the client (nonce honoured).
+ * - The document's head goes out at the render's FIRST flush point: the
+ *   shell's first real wait, its first 4 KB batch, or the end of the shell,
+ *   whichever comes first. A synchronous shell therefore has every
+ *   `useHead()` in `<head>` of the first chunk; a shell that awaits sends the
+ *   template head (stylesheets, preloads) and the head registered so far
+ *   exactly when main flushed, never later than the synchronous render up to
+ *   that point (review of #5013: progressive streaming must survive).
+ * - Anything registered after that is delivered as a DELTA by an inline
+ *   script (nonce honoured) after the shell, after each Suspense swap and at
+ *   the end; no script when nothing changed.
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h, Suspense } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import { type RouteRecord, RouterView } from '@pyreon/router'
+import { vi } from 'vitest'
 import { createHandler } from '../handler'
 import type { Middleware } from '../middleware'
 
@@ -70,16 +74,21 @@ describe('stream mode writes useHead() into <head> (#5011)', () => {
     expect(headOf(first as string)).toContain('content="d1"')
   })
 
-  it('an awaited async page component outside Suspense is part of the shell: its head is in <head>', async () => {
-    const Page = (async () => {
-      await new Promise((r) => setTimeout(r, 5))
+  it('an async page component that registers its head AFTER its await delivers it by script, not in the first chunk', async () => {
+    function Loaded() {
       useHead({ title: 'Async page', meta: [{ property: 'og:title', content: 'OG' }] })
       return h('p', null, 'loaded')
+    }
+    const Page = (async () => {
+      await Promise.resolve()
+      return h(Loaded, null)
     }) as unknown as ComponentFn
     const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
     const html = await (await handler(new Request('http://x/'))).text()
-    expect(headOf(html)).toContain('<title>Async page</title>')
-    expect(headOf(html)).toContain('content="OG"')
+    expect(headOf(html)).not.toContain('Async page')
+    const script = html.slice(html.indexOf('data-pyreon-head-stream'))
+    expect(script).toContain('Async page')
+    expect(script).toContain('"og:title"')
   })
 
   it('a useHead() inside a late Suspense boundary is delivered by an inline script after that boundary (nonce honoured)', async () => {
@@ -175,5 +184,199 @@ describe('stream mode writes useHead() into <head> (#5011)', () => {
     expect(headOf(html)).toBe('<!DOCTYPE html><html><head><title>Static</title>')
     expect(html).toContain('<p>plain</p>')
     expect(html).not.toContain('data-pyreon-head-stream')
+  })
+
+  it('a late boundary that does not change the head emits no script; one that does carries only its delta', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const Quiet = (async () => {
+      await gate
+      return h('p', null, 'quiet')
+    }) as unknown as ComponentFn
+    function Page() {
+      useHead({ title: 'Shell', meta: [{ name: 'robots', content: 'index' }] })
+      return h('div', null, h(Suspense, { fallback: 'fb' }, h(Quiet, null)))
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
+    const res = await handler(new Request('http://x/'))
+    release()
+    const html = await res.text()
+    expect(html).toContain('quiet')
+    expect(html).not.toContain('data-pyreon-head-stream')
+
+    let release2!: () => void
+    const gate2 = new Promise<void>((r) => {
+      release2 = r
+    })
+    function Description() {
+      useHead({ meta: [{ name: 'description', content: 'late' }] })
+      return h('p', null, 'loud')
+    }
+    const Loud = (async () => {
+      await gate2
+      return h(Description, null)
+    }) as unknown as ComponentFn
+    function Page2() {
+      useHead({ title: 'Shell', meta: [{ name: 'robots', content: 'index' }] })
+      return h('div', null, h(Suspense, { fallback: 'fb' }, h(Loud, null)))
+    }
+    const handler2 = createHandler({ App, routes: [{ path: '/', component: Page2 }], mode: 'stream', template: TEMPLATE, clientEntry: false })
+    const res2 = await handler2(new Request('http://x/'))
+    const reader = (res2.body as ReadableStream<Uint8Array>).getReader()
+    const decoder = new TextDecoder()
+    // The shell goes out first; only then does the boundary resolve.
+    let html2 = decoder.decode((await reader.read()).value)
+    release2()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      html2 += decoder.decode(value)
+    }
+    expect(headOf(html2)).not.toContain('"description"')
+    const scripts = html2.match(/<script data-pyreon-head-stream>.*?<\/script>/g) ?? []
+    expect(scripts).toHaveLength(1)
+    expect(scripts[0]).toContain('"description"')
+    expect(scripts[0]).not.toContain('robots')
+    expect(scripts[0]).not.toContain('"t":')
+  })
+
+  it('a throwing head serializer still serves the intact template document, logged with [Pyreon]', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    function Page() {
+      useHead({
+        title: 'T',
+        titleTemplate: () => {
+          throw new Error('titleTemplate boom')
+        },
+      })
+
+      return h('p', null, 'body')
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: '/entry.js' })
+    const res = await handler(new Request('http://x/'))
+    const html = await res.text()
+    const logged = error.mock.calls.map((c) => String(c[0]))
+    error.mockRestore()
+    expect(res.status).toBe(200)
+    expect(html.startsWith('<!DOCTYPE html><html><head><title>Static</title></head><body><div id="app">')).toBe(true)
+    expect(html).toContain('<p>body</p>')
+    expect(html).toContain('/entry.js')
+    expect(html.endsWith('</body></html>')).toBe(true)
+    expect(html).not.toContain('data-pyreon-head-stream')
+    expect(logged.some((m) => m.startsWith('[Pyreon]') && m.includes('useHead'))).toBe(true)
+  })
+
+  it('a boundary that times out after registering its head: delivered once, the fallback stays', async () => {
+    function Titled() {
+      useHead({ title: 'Stuck' })
+      return h(Never, null)
+    }
+    const Never = (async () => {
+      await new Promise(() => {})
+      return h('p', null, 'never')
+    }) as unknown as ComponentFn
+    const Stuck = (async () => {
+      await Promise.resolve()
+      return h(Titled, null)
+    }) as unknown as ComponentFn
+    function Page() {
+      useHead({ title: 'Shell' })
+      return h('div', null, h(Suspense, { fallback: h('i', null, 'still loading') }, h(Stuck, null)))
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false, suspenseTimeoutMs: 20 })
+    const html = await (await handler(new Request('http://x/'))).text()
+    warn.mockRestore()
+    expect(html).toContain('still loading')
+    expect(html).not.toContain('never')
+    expect(html.match(/Stuck/g)).toHaveLength(1)
+  })
+})
+
+/**
+ * Chunk timing through the real `createHandler`, with controlled promises.
+ * main sent the template head (stylesheet + preloads) before rendering, then
+ * the app in 4 KB batches and at every wait. The head must not cost that.
+ */
+describe('stream mode keeps progressive streaming (#5013 review)', () => {
+  const CSS_TEMPLATE
+    = '<!DOCTYPE html><html><head><link rel="stylesheet" href="/app.css"><!--pyreon-head--></head>'
+      + '<body><div id="app"><!--pyreon-app--></div><!--pyreon-scripts--></body></html>'
+
+  async function* read(res: Response): AsyncGenerator<string> {
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+    const decoder = new TextDecoder()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return
+      yield decoder.decode(value)
+    }
+  }
+
+  it('a synchronous shell: one first chunk with the template head, the page head and the shell', async () => {
+    function Page() {
+      useHead({ title: 'Sync' })
+      return h('main', null, 'shell content')
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: CSS_TEMPLATE, clientEntry: false })
+    const parts: string[] = []
+    for await (const c of read(await handler(new Request('http://x/')))) parts.push(c)
+    expect(parts[0]).toContain('/app.css')
+    expect(parts[0]).toContain('<title>Sync</title>')
+    expect(parts[0]).toContain('shell content')
+  })
+
+  it('a shell that awaits outside Suspense: the head and everything before the await go out at the await', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    function Done() {
+      useHead({ meta: [{ name: 'description', content: 'after the await' }] })
+      return h('p', null, 'slow-done')
+    }
+    const Slow = (async () => {
+      await gate
+      return h(Done, null)
+    }) as unknown as ComponentFn
+    function Page() {
+      useHead({ title: 'T' })
+      return h('main', null, h('header', null, 'HEADER'), h(Slow, null), h('footer', null, 'FOOTER'))
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: CSS_TEMPLATE, clientEntry: false })
+    const chunks = read(await handler(new Request('http://x/')))
+    // Read the first chunk while Slow is still parked on the gate.
+    const first = (await chunks.next()).value as string
+    expect(first).toContain('/app.css')
+    expect(first).toContain('<title>T</title>')
+    expect(first).toContain('HEADER')
+    expect(first).not.toContain('slow-done')
+    release()
+    let rest = ''
+    for await (const c of chunks) rest += c
+    expect(rest).toContain('slow-done')
+    expect(rest).toContain('FOOTER')
+    // Registered after the head left: delivered by the delta script, title not re-sent.
+    const script = rest.slice(rest.indexOf('data-pyreon-head-stream'))
+    expect(script).toContain('after the await')
+    expect(script).not.toContain('"t":')
+  })
+
+  it('a shell over 4 KB: the head goes out with the first 4 KB batch, not with the whole shell', async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => h('p', null, `row ${i} ${'x'.repeat(500)}`))
+    function Page() {
+      useHead({ title: 'Big' })
+      return h('main', null, ...rows, h('footer', null, 'END'))
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: CSS_TEMPLATE, clientEntry: false })
+    const parts: string[] = []
+    for await (const c of read(await handler(new Request('http://x/')))) parts.push(c)
+    expect(parts.length).toBeGreaterThan(2)
+    expect(parts[0]).toContain('/app.css')
+    expect(parts[0]).toContain('<title>Big</title>')
+    expect(parts[0]).not.toContain('END')
+    expect((parts[0] as string).length).toBeLessThan(6_000)
   })
 })

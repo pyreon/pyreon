@@ -1,34 +1,46 @@
 /**
- * #5011 — the inline script a streamed page emits after a late Suspense
- * boundary changed the head (`headUpdateScript`). It must bring the live
- * `<head>` and `<html>` / `<body>` attributes to the resolved head, keyed like
- * `syncDom`, so the client's first sync ADOPTS what it wrote: no duplicate
- * tags after hydration, and attributes the client can later remove.
+ * #5011 — the head of a STREAMED document (`createStreamHead`). The shell
+ * carries what was registered before the first chunk; `update()` carries only
+ * the DELTA since the last delivery as an inline script. Locked here:
+ *
+ * - The server never compares live DOM (a browser hides a CSP nonce on live
+ *   elements, so a DOM comparison saw every nonce'd tag as changed and re-ran
+ *   inline scripts): it remembers what it delivered, per key, and a tag whose
+ *   key did not change is never touched.
+ * - No update when nothing changed; the applier function is defined once.
+ * - The applier builds elements with DOM APIs (no `innerHTML`), keyed like
+ *   `syncDom`, so hydration adopts instead of duplicating.
+ * - `<html>` / `<body>` attributes follow #5009's rule: `class` is a token list
+ *   where head owns only the tokens it added (`data-pyreon-head-class`).
+ * - Payloads cannot break out of the script; event handlers never reach the DOM.
+ * - A head that cannot be serialized is reported and left out, never thrown.
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createHeadContext, HeadProvider, useHead, type UseHeadInput } from '../index'
-import { serializeHead } from '../serialize'
-import { createHeadCollector, headUpdateScript } from '../ssr'
+import type { HeadEntry, HeadTag } from '../context'
+import { createHeadContext, HeadProvider, useHead } from '../index'
+import { createStreamHead } from '../ssr'
 
-/** Run the script body the way the browser would (inline, no module). */
+/** Run an update script the way the browser would (inline, no module). */
 function runInline(script: string): void {
+  expect(script.startsWith('<script')).toBe(true)
   const body = script.replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '')
   new Function(body)()
 }
 
-/** What a streamed render of `input` collects, through the real collector + renderer. */
-async function collect(input: UseHeadInput) {
-  const { renderToString } = await import('@pyreon/runtime-server')
-  function Page() {
-    useHead(input)
-    return h('p', null)
-  }
-  const collector = createHeadCollector()
-  await renderToString(collector.wrap(h(Page, null)))
+const meta = (name: string, content: string): HeadTag => ({ tag: 'meta', key: name, props: { name, content } })
 
-  return collector.render()
+/** A stream head with one entry per call to `set`, replacing the previous one. */
+function stream(nonce?: string, onError?: (err: unknown) => void) {
+  const sh = createStreamHead({ nonce, onError })
+  const id = Symbol('page')
+  return {
+    sh,
+    set(entry: HeadEntry) {
+      sh.context.add(id, entry)
+    },
+  }
 }
 
 afterEach(() => {
@@ -38,28 +50,95 @@ afterEach(() => {
     for (const a of [...el.attributes]) el.removeAttribute(a.name)
   }
   document.body.innerHTML = ''
+  delete (window as { __PHS?: unknown }).__PHS
 })
 
-describe('headUpdateScript', () => {
-  it('replaces the shell head with the late head, keyed, and sets the title', async () => {
-    // The shell carried these (as the server wrote them into <head>).
-    const shell = await collect({ title: 'Shell', meta: [{ name: 'description', content: 'shell' }, { name: 'robots', content: 'index' }] })
-    document.head.innerHTML = shell.head
-    document.title = 'Shell'
-
-    const late = await collect({ title: 'Late', meta: [{ name: 'description', content: 'late' }], link: [{ rel: 'canonical', href: 'https://x.dev/a' }] })
-    runInline(headUpdateScript(late))
-    expect(document.title).toBe('Late')
-    expect(document.head.querySelectorAll('meta[name="description"]')).toHaveLength(1)
-    expect(document.head.querySelector('meta[name="description"]')?.getAttribute('content')).toBe('late')
-    // Not in the resolved head any more: removed, as syncDom would.
-    expect(document.head.querySelector('meta[name="robots"]')).toBeNull()
-    expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe('https://x.dev/a')
+describe('createStreamHead: shell, then deltas', () => {
+  it('the shell carries the head registered so far; no update while nothing changed', () => {
+    const { sh, set } = stream()
+    expect(sh.update()).toBe('')
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T' }, meta('description', 'd')] })
+    const head = sh.shell()
+    expect(head).toContain('<title>T</title>')
+    expect(head).toContain('data-pyreon-head="description"')
+    expect(sh.update()).toBe('')
+    // A registration that resolves to the same head is not an update either.
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T' }, meta('description', 'd')] })
+    expect(sh.update()).toBe('')
   })
 
-  it('hydration adopts what the script wrote: no duplicate tags', async () => {
-    const late = await collect({ title: 'Late', meta: [{ name: 'description', content: 'late' }], htmlAttrs: { lang: 'cs' } })
-    runInline(headUpdateScript(late))
+  it('an update carries only what changed: added, changed and removed keys, and the title', () => {
+    const { sh, set } = stream()
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T' }, meta('description', 'd'), meta('robots', 'index')] })
+    document.head.innerHTML = sh.shell()
+    document.title = 'T'
+    const robots = document.head.querySelector('meta[name="robots"]')
+
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T2' }, meta('robots', 'index'), meta('og:x', 'o'), meta('description', 'd2')] })
+    const script = sh.update()
+    expect(script).not.toContain('"robots"')
+    runInline(script)
+    expect(document.title).toBe('T2')
+    expect(document.head.querySelector('meta[name="description"]')?.getAttribute('content')).toBe('d2')
+    expect(document.head.querySelectorAll('meta[name="description"]')).toHaveLength(1)
+    expect(document.head.querySelector('meta[name="og:x"]')?.getAttribute('data-pyreon-head')).toBe('og:x')
+    // Unchanged key: the very same element, never touched.
+    expect(document.head.querySelector('meta[name="robots"]')).toBe(robots)
+
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T2' }] })
+    runInline(sh.update())
+    expect(document.head.querySelector('meta[name="robots"]')).toBeNull()
+    expect(document.head.querySelector('meta[name="description"]')).toBeNull()
+    expect(document.title).toBe('T2')
+  })
+
+  it('defines the applier once per document; later updates only call it', () => {
+    const { sh, set } = stream()
+    sh.shell()
+    set({ tags: [meta('a', '1')] })
+    const first = sh.update()
+    set({ tags: [meta('a', '2')] })
+    const second = sh.update()
+    expect(first).toContain('window.__PHS=function')
+    expect(second).not.toContain('window.__PHS=function')
+    expect(second.length).toBeLessThan(200)
+    runInline(first)
+    runInline(second)
+    expect(document.head.querySelector('meta[name="a"]')?.getAttribute('content')).toBe('2')
+  })
+
+  it('a nonce\'d inline head script is never re-created by an unrelated update; a changed one is replaced once', () => {
+    const { sh, set } = stream('n0nce')
+    const analytics: HeadTag = { tag: 'script', key: 'analytics', children: 'window.__runs=(window.__runs||0)+1' }
+    set({ tags: [analytics] })
+    document.head.innerHTML = sh.shell()
+    // What a browser shows for a nonce'd live element (the nonce is hidden).
+    const live = document.head.querySelector('script') as HTMLScriptElement
+    live.setAttribute('nonce', '')
+
+    set({ tags: [analytics, meta('description', 'late')] })
+    const script = sh.update()
+    expect(script.startsWith('<script nonce="n0nce" data-pyreon-head-stream>')).toBe(true)
+    expect(script).not.toContain('__runs')
+    runInline(script)
+    expect(document.head.querySelector('script')).toBe(live)
+
+    set({ tags: [{ ...analytics, children: 'window.__runs=10' }, meta('description', 'late')] })
+    const changed = sh.update()
+    expect(changed).toContain('__runs=10')
+    runInline(changed)
+    const replaced = document.head.querySelector('script') as HTMLScriptElement
+    expect(replaced).not.toBe(live)
+    expect(replaced.getAttribute('nonce')).toBe('n0nce')
+    expect(replaced.textContent).toBe('window.__runs=10')
+    expect(document.head.querySelectorAll('script')).toHaveLength(1)
+  })
+
+  it('hydration adopts what the script wrote: no duplicate tags, and the client owns them', () => {
+    const { sh, set } = stream()
+    sh.shell()
+    set({ tags: [{ tag: 'title', key: 'title', children: 'Late' }, meta('description', 'late')], htmlAttrs: { lang: 'cs' } })
+    runInline(sh.update())
     const container = document.createElement('div')
     document.body.appendChild(container)
     function Page() {
@@ -70,19 +149,54 @@ describe('headUpdateScript', () => {
     expect(document.head.querySelectorAll('meta[name="description"]')).toHaveLength(1)
     expect(document.documentElement.getAttribute('lang')).toBe('cs')
     dispose()
-    // The client owns what the script wrote, so it removes it on unmount.
     expect(document.documentElement.getAttribute('lang')).toBeNull()
   })
+})
 
-  it('sets <html> / <body> attributes with the ownership marker; never an event handler', () => {
+describe('<html> / <body> attributes (#5009 rule)', () => {
+  it('htmlAttrs known at the shell are delivered by the first update, only once', () => {
+    const { sh, set } = stream()
+    set({ tags: [], htmlAttrs: { lang: 'cs' } })
+    sh.shell()
+    const first = sh.update()
+    expect(first).toContain('"a":{"lang":"cs"}')
+    expect(first).not.toContain('"s":')
+    expect(sh.update()).toBe('')
+  })
+
+  it('class is a token list: template and app tokens stay, head removes only its own', () => {
+    const { sh, set } = stream()
+    document.documentElement.setAttribute('class', 'base')
+    sh.shell()
+    set({ tags: [], htmlAttrs: { class: 'light base', lang: 'cs' } })
+    runInline(sh.update())
+    const el = document.documentElement
+    expect([...el.classList]).toEqual(['base', 'light'])
+    expect(el.getAttribute('data-pyreon-head-class')).toBe('light')
+    expect(el.getAttribute('data-pyreon-head-attrs')).toBe('class,lang')
+    // The app toggles a theme class of its own.
+    el.classList.add('dark')
+    set({ tags: [], htmlAttrs: { class: 'contrast' } })
+    runInline(sh.update())
+    expect([...el.classList]).toEqual(['base', 'dark', 'contrast'])
+    expect(el.hasAttribute('lang')).toBe(false)
+    set({ tags: [] })
+    runInline(sh.update())
+    expect([...el.classList]).toEqual(['base', 'dark'])
+    expect(el.hasAttribute('data-pyreon-head-attrs')).toBe(false)
+    expect(el.hasAttribute('data-pyreon-head-class')).toBe(false)
+  })
+
+  it('names are lower-cased, values follow the element rule, handlers and malformed names never reach the DOM', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    runInline(
-      headUpdateScript({
-        head: '',
-        htmlAttrs: { lang: 'cs', onclick: 'alert(1)', 'bad name': 'x' },
-        bodyAttrs: { 'data-page': 'home', hidden: true as unknown as string, gone: undefined as unknown as string },
-      }),
-    )
+    const { sh, set } = stream()
+    sh.shell()
+    set({
+      tags: [],
+      htmlAttrs: { LANG: 'cs', onclick: 'alert(1)', 'bad name': 'x' },
+      bodyAttrs: { 'data-page': 'home', hidden: true, gone: undefined, off: false } as unknown as Record<string, string>,
+    })
+    runInline(sh.update())
     warn.mockRestore()
     expect(document.documentElement.getAttribute('lang')).toBe('cs')
     expect(document.documentElement.hasAttribute('onclick')).toBe(false)
@@ -90,11 +204,72 @@ describe('headUpdateScript', () => {
     expect(document.body.getAttribute('data-page')).toBe('home')
     expect(document.body.getAttribute('hidden')).toBe('')
     expect(document.body.hasAttribute('gone')).toBe(false)
+    expect(document.body.hasAttribute('off')).toBe(false)
+  })
+})
+
+describe('the update script cannot be broken out of', () => {
+  it('</script>, <!--, U+2028, quotes and handler attributes stay inert data', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { sh, set } = stream('n"1')
+    sh.shell()
+    const evil = '</script><script>alert(1)</script><!--   " \' `'
+    set({
+      tags: [
+        { tag: 'title', key: 'title', children: evil },
+        { tag: 'meta', key: 'd', props: { name: 'd', content: evil } },
+        { tag: 'link', key: 'l', props: { rel: 'icon', href: '/i.png', onerror: 'alert(1)' } },
+      ],
+    })
+    const script = sh.update()
+    warn.mockRestore()
+    expect(script.startsWith('<script nonce="n1" data-pyreon-head-stream>')).toBe(true)
+    const body = script.slice(0, -'</script>'.length)
+    expect(body).not.toContain('</script')
+    expect(body).not.toContain('<!--')
+    expect(body).not.toContain(' ')
+    runInline(script)
+    expect(document.title).toBe(evil)
+    expect(document.head.querySelector('meta[name="d"]')?.getAttribute('content')).toBe(evil)
+    expect(document.head.querySelector('link')?.hasAttribute('onerror')).toBe(false)
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
   })
 
-  it('carries the nonce and cannot be broken out of', () => {
-    const script = headUpdateScript({ head: serializeHead([{ tag: 'title', key: 'title', children: '</script><script>alert(1)</script>' }]), htmlAttrs: {}, bodyAttrs: {} }, 'n"1')
-    expect(script.startsWith('<script nonce="n1" data-pyreon-head-stream>')).toBe(true)
-    expect(script.slice(0, -'</script>'.length)).not.toContain('</script')
+  it('does not use innerHTML (Trusted Types: no markup sink)', () => {
+    const { sh, set } = stream()
+    sh.shell()
+    set({ tags: [meta('a', '1')] })
+    expect(sh.update()).not.toContain('innerHTML')
+  })
+})
+
+describe('a head that cannot be serialized', () => {
+  it('is reported and left out; shell() and update() never throw', () => {
+    const errors: unknown[] = []
+    const { sh, set } = stream(undefined, (err) => errors.push(err))
+    set({
+      tags: [{ tag: 'title', key: 'title', children: 'T' }],
+      titleTemplate: () => {
+        throw new Error('boom')
+      },
+    })
+    expect(sh.shell()).toBe('')
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T2' }] })
+    expect(sh.update()).toBe('')
+    expect(errors).toHaveLength(1)
+  })
+
+  it('without onError, it is logged with a [Pyreon] message', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const sh = createStreamHead()
+    sh.context.add(Symbol('p'), {
+      tags: [{ tag: 'title', key: 'title', children: 'T' }],
+      titleTemplate: () => {
+        throw new Error('boom')
+      },
+    })
+    expect(sh.shell()).toBe('')
+    expect(String(error.mock.calls[0]?.[0])).toMatch(/^\[Pyreon\]/)
+    error.mockRestore()
   })
 })

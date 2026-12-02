@@ -147,22 +147,7 @@ function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 
 ### Streaming SSR
 
-With `@pyreon/server`'s `mode: 'stream'` (zero's `ssr: { mode: 'stream' }`), the document goes out once the app shell has rendered — everything outside Suspense boundaries that are still pending. Every `useHead()` the shell registers is in `<head>` of that first chunk, as in string mode. A `useHead()` inside a Suspense boundary that resolves later cannot change the `<head>` already sent; an inline script applies it on the client right after that boundary, keyed like the client so hydration does not duplicate it. Crawlers that do not run scripts see only the shell's head: keep a page's title and SEO meta outside Suspense.
-
-For a custom streaming pipeline, `createHeadCollector` and `headUpdateScript` (both in `@pyreon/head/ssr`) are the two halves:
-
-```ts
-import { createHeadCollector, headUpdateScript } from '@pyreon/head/ssr'
-import { renderToStream } from '@pyreon/runtime-server'
-
-const collector = createHeadCollector({ nonce })
-const stream = renderToStream(collector.wrap(<App />), {
-  // Runs once the shell has rendered; goes out ahead of it.
-  shellPrefix: () => templateStart.replace('<!--pyreon-head-->', () => collector.render().head),
-})
-// After a chunk in which collector.version() changed:
-// push(headUpdateScript(collector.render(), nonce))
-```
+With `@pyreon/server`'s `mode: 'stream'` (zero's `ssr: { mode: 'stream' }`), the document's `<head>` goes out at the render's **first flush point**: the shell's first real wait (an async component outside Suspense that it awaits), its first 4 KB, or the end of the shell, whichever comes first. Every `useHead()` registered by then is in `<head>` of that first chunk, so a synchronous shell has its whole head there, as in string mode, and the stylesheets and preloads in your template are never held back longer than that synchronous render. A `useHead()` that registers later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` already sent: an inline script carries only what changed (added, changed or removed tags by key, the title, the `<html>` / `<body>` attributes), after the shell, after each Suspense swap and at the end. A tag whose key did not change is never touched, so an inline script in the head runs once; a script whose content changes is replaced, and so runs, once more. The script carries the CSP nonce and is keyed like the client, so hydration adopts its tags. Crawlers that do not run scripts see only the first chunk's head: register a page's title and SEO meta before its first await and outside Suspense. Under an enforced Trusted Types policy (`require-trusted-types-for 'script'`), a `<script>` tag delivered late is blocked; keep inline head scripts in the shell.
 
 ## UseHeadInput
 
