@@ -2,10 +2,10 @@
 // from an ANNOTATION rather than from a position the emitter already typed. `const m: Mode = 'off'; show(m)` emitted
 // `let m = "off"` and passed a String where `Mode` is expected — a swiftc / kotlinc error with no warning.
 //
-// Every place a union annotation types a value now emits the value against it, so a string literal there is the case:
-// a component-body const, a helper-body local, `x as Mode`, `computed<Mode>(…)` (expression and block bodies), a
-// prop of a component, a helper argument (also #4967's shape), and a module const holding a case read in such a
-// position. The values then flow on as the enum: into parameters, props, struct fields, `.set`, and returns.
+// The binding stays the String it is on main (retyping it broke every String use of it: see
+// `native-enum-holder-matrix.test.ts`); the ENUM-TYPED position converts: a parameter, a prop, a struct field, `.set`,
+// a return, a default. A case literal there is the case; any other String (an annotated const, `x as Mode`, a
+// `computed<Mode>`, a module const) is looked up by its raw value, a non-member being the union's first case.
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
@@ -67,28 +67,31 @@ describe('#4972: a value typed by a union annotation is the enum on both targets
   const swift = transform(SRC, { target: 'swift' })
   const kotlin = transform(SRC, { target: 'kotlin' })
 
-  it('emits every annotated value as the case', () => {
+  it('keeps each binding a String and converts it where the enum is required', () => {
     for (const line of [
-      'let m: Mode = .off',
-      'let cast: Mode = .on',
-      'let named: Mode = .off',
-      'let maybe: Mode? = .on',
-      'private var c: Mode { (s == .on ? .off : .on) }',
-      'let x: Mode = s == .on ? .off : .on',
-      'let next: Mode = m == .on ? .off : .on',
+      'let m = "off"',
+      'let cast = "on"',
+      'let fallback: String? = flag ? nil : "off"',
+      'label((Mode(rawValue: m) ?? Mode.on))',
+      'label((Mode(rawValue: named) ?? Mode.on))',
+      'Badge(mode: (Mode(rawValue: m) ?? Mode.on))',
       'Badge(mode: .on)',
       'label(.on)',
+      's = (Mode(rawValue: next) ?? Mode.on)',
+      'return (Mode(rawValue: next) ?? Mode.on)',
     ]) {
       expect(swift.code).toContain(line)
     }
+    const lookup = (x: string): string => `(${x}).let { pyreonRaw -> Mode.entries.firstOrNull { it.rawValue == pyreonRaw } ?: Mode.on }`
     for (const line of [
-      'val m = Mode.off',
-      'val cast = Mode.on',
-      'val named = Mode.off',
-      'derivedStateOf { (if (s == Mode.on) Mode.off else Mode.on) }',
-      'val next = if (m == Mode.on) Mode.off else Mode.on',
+      'val m = "off"',
+      'val cast = "on"',
+      'val fallback: String? = if (flag) null else "off"',
+      `label(${lookup('m')})`,
+      `Badge(mode = ${lookup('m')})`,
       'Badge(mode = Mode.on)',
       'label(Mode.on)',
+      `s = ${lookup('next')}`,
     ]) {
       expect(kotlin.code).toContain(line)
     }

@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
+import { canRunKotlin, kotlinToolchain } from './differential-harness'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { resolveJava } from '../../../runtime-kotlin/scripts/java-runtime'
 
@@ -156,9 +157,10 @@ print("\\(b.id) \\(b.rating!) \\(b.price) \\(b.scores) \\(b.counts) \\(b.pages!)
     }
   }, 240_000)
 
-  const kotlinx = findKotlinxJars()
+  // The real kotlinx-serialization (the harness's one lookup: CI's pinned jars, or a Gradle cache).
+  const kotlinx = kotlinToolchain() ?? null
   const java = jvmPath()
-  it.skipIf(!isKotlincAvailable() || kotlinx === null || java === undefined)(
+  it.skipIf(!canRunKotlin())(
     'kotlinx Json decodes it into the emitted Book',
     () => {
       const code = transform(SINGLE, { target: 'kotlin' }).code
@@ -177,7 +179,7 @@ fun main() {
 }
 `,
         )
-        const cp = [kotlinx!.core, kotlinx!.json].join(':')
+        const cp = kotlinx!.classpath
         execFileSync(
           'kotlinc',
           [main, `-Xplugin=${kotlinx!.plugin}`, '-cp', cp, '-include-runtime', '-d', join(dir, 'main.jar')],
@@ -199,50 +201,12 @@ fun main() {
     const missing: string[] = []
     if (!isSwiftcAvailable()) missing.push('swiftc')
     if (!isKotlincAvailable()) missing.push('kotlinc')
-    if (kotlinx === null) missing.push('kotlinx-serialization jars (gradle cache) + compiler plugin')
+    if (kotlinx === null) missing.push('kotlinx-serialization jars + compiler plugin (differential-harness kotlinToolchain)')
     if (java === undefined) missing.push('a JVM')
     if (missing.length > 0) console.warn(`[native-response-schema-number] execution skipped for: ${missing.join(', ')}`)
     expect(true).toBe(true)
   })
 })
-
-/**
- * kotlinx-serialization for the execution spec: the JVM runtime jars from a
- * local Gradle cache (an Android build populates it) and the compiler plugin
- * that ships with kotlinc. `null` when either is absent, which SKIPS the spec
- * loudly (see above) rather than passing it.
- */
-function findKotlinxJars(): { core: string; json: string; plugin: string } | null {
-  const base = join(homedir(), '.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx')
-  const newest = (artifact: string): string | null => {
-    const dir = join(base, artifact)
-    if (!existsSync(dir)) return null
-    const versions = readdirSync(dir).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-    for (const v of versions.reverse()) {
-      for (const hash of readdirSync(join(dir, v))) {
-        const jar = join(dir, v, hash, `${artifact}-${v}.jar`)
-        if (existsSync(jar)) return jar
-      }
-    }
-    return null
-  }
-  const core = newest('kotlinx-serialization-core-jvm')
-  const json = newest('kotlinx-serialization-json-jvm')
-  let plugin: string | null = null
-  try {
-    const kotlinc = execFileSync('which', ['kotlinc'], { encoding: 'utf8' }).trim()
-    const real = execFileSync('realpath', [kotlinc], { encoding: 'utf8' }).trim()
-    // A plain distribution (`<home>/bin/kotlinc`) or a Homebrew wrapper
-    // (`<cellar>/bin/kotlinc` exec'ing `<cellar>/libexec/bin/kotlinc`).
-    plugin =
-      ['../../lib', '../../libexec/lib']
-        .map((rel) => join(real, rel, 'kotlinx-serialization-compiler-plugin.jar'))
-        .find((candidate) => existsSync(candidate)) ?? null
-  } catch {
-    plugin = null
-  }
-  return core && json && plugin ? { core, json, plugin } : null
-}
 
 /**
  * `kotlinc` ships its own JVM but running the jar needs one, and on a

@@ -145,19 +145,7 @@ export type DeclIR =
    * Exactly one of `expr` / `body` is populated. Phase 2 follow-up
    * closing the TodoMVC `visible: Any { xs }` typecheck blocker.
    */
-  | {
-      kind: 'computed'
-      name: string
-      expr?: ExprIR
-      body?: StatementIR[]
-      /**
-       * The explicit `computed<T>(…)` type argument, only when it names one of the file's string-literal unions (an
-       * enum natively). The value is emitted against it, so a string literal in it is that enum's case, and the
-       * property is declared as the enum when the value is one (`enumBindingType`). Any other `T` is not kept: the
-       * computed stays inferred from its value, as before.
-       */
-      type?: TypeIR
-    }
+  | { kind: 'computed'; name: string; expr?: ExprIR; body?: StatementIR[] }
   /**
    * Local function declaration via `const fn = () => { ... }`
    * (Parser-A from `native-platforms-todomvc-walkthrough.md`). Emits

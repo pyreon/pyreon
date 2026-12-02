@@ -11,7 +11,7 @@
 // compiled AND RUN with swiftc and kotlinc + java, and compares each printed string with the web's.
 import { describe, expect, it } from 'vitest'
 import { canRunKotlin, canRunKotlinLite, canRunSwift, caseNames, emitCorpus, mismatches, runKotlin, runKotlinLite, runSwift, runWeb } from './differential-harness'
-import { enumCaseNames } from '../identifier-safety'
+import { enumCaseNames, kotlinEnumEntryDeclaration } from '../identifier-safety'
 import { kotlinStr } from '../string-literals'
 
 const VALUES = [
@@ -97,27 +97,53 @@ describe('JSON carries the original string, out and back', () => {
   }, 300_000)
 })
 
+// 0.55 and earlier named an entry Kotlin could not backtick by a MANGLED identifier (`text/plain` → `text_plain`), and
+// kotlinx wrote that name into JSON and `useStorage`, whose decode resets an undecodable value to its default (a whole
+// `List<Struct>` holding one too). The entry now writes the original string (`@SerialName`) and still READS the old
+// name (`@JsonNames`), so data an older build stored survives the upgrade. Kotlin only: Swift always wrote the raw value.
+describe('data written by 0.55 (the mangled entry name) still decodes on Android', () => {
+  const LEGACY = `type V = 'plain' | 'text/plain' | 'v1.0' | '/settings' | 'a:b' | 'list-view'
+type Req = { mode: V }
+export function c_one(): string { try { const r = JSON.parse('{"mode":"text_plain"}') as Req; return 'm=' + r.mode } catch { return 'err' } }
+export function c_list(): string { try { const r = JSON.parse('[{"mode":"v1_0"},{"mode":"_settings"},{"mode":"a_b"},{"mode":"list-view"}]') as Req[]; return r.map((x) => x.mode).join(',') } catch { return 'err' } }
+export function c_new(): string { try { const r = JSON.parse('{"mode":"text/plain"}') as Req; return 'm=' + r.mode } catch { return 'err' } }
+export function c_writes(): string { const r: Req[] = [{ mode: 'text/plain' }, { mode: 'v1.0' }]; return JSON.stringify(r) }
+`
+
+  it.runIf(canRunKotlin())('reads the old name and the original string, writes the original string (real kotlinx-serialization)', () => {
+    expect(runKotlin(LEGACY)).toEqual([
+      'm=text/plain',
+      'v1.0,/settings,a:b,list-view',
+      'm=text/plain',
+      '[{"mode":"text/plain"},{"mode":"v1.0"}]',
+    ])
+  }, 300_000)
+})
+
 describe('the declarations', () => {
   it('Kotlin declares the raw value, reads it as toString, and names the wire value where the entry name differs', () => {
     const code = emitCorpus(HEADER, 'kotlin').code
-    expect(code).toContain('@Serializable\nenum class V(val rawValue: String) { plain("plain"), @SerialName("list-view") listView("list-view"),')
-    expect(code).toContain('@SerialName("text/plain") text_plain("text/plain")')
-    expect(code).toContain('@SerialName("") empty("")')
-    expect(code).toContain('@SerialName("\\$x") _x("\\$x")')
+    expect(code).toContain(
+      '@OptIn(ExperimentalSerializationApi::class)\n@Serializable\nenum class V(val rawValue: String) { `plain`("plain"), @SerialName("list-view") `listView`("list-view"),',
+    )
+    // A value 0.55 stored under its mangled entry name still reads that name (see "data written by 0.55" below).
+    expect(code).toContain('@SerialName("text/plain") @JsonNames("text_plain") `text_plain`("text/plain")')
+    expect(code).toContain('@SerialName("") `empty`("")')
+    expect(code).toContain('@SerialName("\\$x") `_x`("\\$x")')
     expect(code).toContain('`class`("class"), `init`("init")')
     expect(code).toContain('; override fun toString(): String = this.rawValue }')
-    // Every entry name is an identifier (a keyword backticked): no backticked string a toolchain may reject.
+    // Every entry name is an identifier, declared backticked: no backticked string a toolchain may reject.
     const enumLine = code.split('\n').find((l) => l.startsWith('enum class V('))!
     const names = enumCaseNames(VALUES, 'kotlin')
     for (const v of VALUES) {
       expect(names.get(v)).toMatch(/^(`[A-Za-z_]\w*`|[A-Za-z_]\w*)$/)
-      expect(enumLine).toContain(` ${names.get(v)}(${kotlinStr(v)})`)
+      expect(enumLine).toContain(`${kotlinEnumEntryDeclaration(names.get(v)!)}(${kotlinStr(v)})`)
     }
   })
 
   it('a union of plain identifiers only adds the raw value (no @Serializable, no @SerialName)', () => {
     const code = emitCorpus(`type F = 'all' | 'active' | 'done'\nexport function c_f(): string { const f: F = 'all'; return '' + f }\n`, 'kotlin').code
-    expect(code).toContain('enum class F(val rawValue: String) { all("all"), active("active"), done("done"); override fun toString(): String = this.rawValue }')
+    expect(code).toContain('enum class F(val rawValue: String) { `all`("all"), `active`("active"), `done`("done"); override fun toString(): String = this.rawValue }')
     expect(code).not.toContain('@Serializable\nenum')
   })
 

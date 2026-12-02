@@ -136,7 +136,7 @@ describe('Kotlin emit — string-literal union enum', () => {
       `,
       { target: 'kotlin' },
     )
-    expect(out.code).toContain('enum class Filter(val rawValue: String) { all("all"), active("active"), completed("completed"); override fun toString(): String = this.rawValue }')
+    expect(out.code).toContain('enum class Filter(val rawValue: String) { `all`("all"), `active`("active"), `completed`("completed"); override fun toString(): String = this.rawValue }')
     expect(out.code).toContain('var filter by remember { mutableStateOf(Filter.all) }')
   })
 

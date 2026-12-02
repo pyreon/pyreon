@@ -581,6 +581,43 @@ jobs:
         if: github.event_name != 'schedule' && github.ref != 'refs/heads/main'
         run: bun scripts/snapshot-native-verdict-cache.ts .cache/pyreon-native-validate-archive .cache/pyreon-native-validate --merge
 
+      - name: Cache the pinned kotlinx.serialization runtime jars
+        # The jars are immutable and sha256-pinned, so caching them removes a
+        # live dependency on Maven Central, which answers 429 to shared runner
+        # IPs for minutes at a time and failed this required job before any
+        # code ran (2026-11-30, twice in one night).
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pyreon-dl/kotlinx-serialization-${{ env.KOTLINX_SERIALIZATION_VERSION }}
+          key: dl-kotlinx-serialization-${{ env.KOTLINX_SERIALIZATION_VERSION }}
+
+      - name: Fetch the pinned kotlinx.serialization runtime jars
+        # The native-compiler suite's real-kotlinx specs (`canRunKotlin()` in
+        # differential-harness.ts: JSON / storage round trips executed on the
+        # JVM) read the jars from ~/.cache/pyreon-dl. This runner has no Gradle
+        # cache, so without this step those specs had no jars to run with;
+        # under PYREON_REQUIRE_NATIVE_VALIDATE=1 a missing toolchain now fails
+        # them instead of skipping. The lathe step below reuses the same files.
+        env:
+          KOTLINX_CORE_SHA256: 'db2eb98f585a408970ce726af9dfbaccbdfe5df498ccd9dba9918d208974302d'
+          KOTLINX_JSON_SHA256: '389b0dd9b4b952db889c160a2478b1cbe54680804f5315756108389dbe9df251'
+        run: |
+          set -euo pipefail
+          DIR="$HOME/.cache/pyreon-dl/kotlinx-serialization-${KOTLINX_SERIALIZATION_VERSION}"
+          mkdir -p "$DIR"
+          for pair in "core:${KOTLINX_CORE_SHA256}" "json:${KOTLINX_JSON_SHA256}"; do
+            NAME="kotlinx-serialization-${pair%%:*}-jvm"
+            JAR="$DIR/${NAME}-${KOTLINX_SERIALIZATION_VERSION}.jar"
+            REL="org/jetbrains/kotlinx/${NAME}/${KOTLINX_SERIALIZATION_VERSION}/${NAME}-${KOTLINX_SERIALIZATION_VERSION}.jar"
+            if [ ! -f "$JAR" ]; then
+              curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$JAR" \
+                "https://repo1.maven.org/maven2/${REL}" \
+                || curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$JAR" \
+                  "https://maven-central.storage-download.googleapis.com/maven2/${REL}"
+            fi
+            echo "${pair#*:}  ${JAR}" | sha256sum -c -
+          done
+
       - name: Run native-compiler tests with validation REQUIRED
         # PYREON_REQUIRE_NATIVE_VALIDATE=1 promotes the "skip when tool
         # absent" path to a HARD FAIL. With swiftc + kotlinc both
@@ -708,16 +745,6 @@ jobs:
         # the other cells provide (no npm install, no adapter, no deploy).
         # Seconds, not minutes; the real device build stays in native-device.
         run: bun scripts/scaffold-native-smoke.ts
-
-      - name: Cache the pinned kotlinx.serialization runtime jars
-        # The jars are immutable and sha256-pinned, so caching them removes a
-        # live dependency on Maven Central, which answers 429 to shared runner
-        # IPs for minutes at a time and failed this required job before any
-        # code ran (2026-11-30, twice in one night).
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pyreon-dl/kotlinx-serialization-${{ env.KOTLINX_SERIALIZATION_VERSION }}
-          key: dl-kotlinx-serialization-${{ env.KOTLINX_SERIALIZATION_VERSION }}
 
       - name: Lathe swift / kotlin model files compile and decode (real swiftc + kotlinc + kotlinx.serialization)
         # `@pyreon/lathe`'s `swift` / `kotlin` plugins emit plain Codable /

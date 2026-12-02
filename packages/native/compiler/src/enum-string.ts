@@ -9,12 +9,40 @@
  * (`"\(m)"` prints `listView` on iOS). Each emitter applies this one rule at its String positions, whatever made the
  * value an enum: a signal, a parameter, a prop, an annotated const, a cast, a computed.
  *
- * The other direction, a String computed at runtime reaching an enum position, has no conversion yet (it would be a
- * failable lookup, `Mode(rawValue:)` / `entries.find`, with a defined fallback): it is named, never emitted silently.
+ * The other direction: a binding is never retyped (`const m: Mode = 'x'` is a String natively, as it always was), so a
+ * String reaches an enum-TYPED position (a parameter, prop, struct field, `.set`, a return) and becomes the case there:
+ * a case literal directly, any other String by a lookup of its raw value (`enumFromRawValue`).
  */
-import { inferType, namedEnum, spellsEnumCase, unwrapOptionalType } from './infer-type'
+import { inferType, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
-import type { ExprIR, TypeIR } from './types'
+import type { ExprIR } from './types'
+
+/**
+ * The case of the enum `enumName` whose raw value is the String `raw` (already emitted), for a String written into an
+ * enum-typed position. A string that is no member of the union (only reachable through a cast, `x as Mode`) is the
+ * union's FIRST member, `first` (its case name), on both targets: there is no third value to give it, and before #4972
+ * such a line did not compile at all. `rawOptional`: `raw` is optional (the lookup maps over it); `wantOptional`: the
+ * position accepts an absent value, else an absent one is `first` too.
+ */
+export function enumFromRawValue(
+  target: 'swift' | 'kotlin',
+  enumName: string,
+  first: string,
+  raw: string,
+  rawOptional: boolean,
+  wantOptional: boolean,
+): string {
+  if (target === 'swift') {
+    const lookup = `${enumName}(rawValue: ${rawOptional ? '$0' : raw}) ?? ${enumName}.${first}`
+    if (!rawOptional) return `(${lookup})`
+
+    return wantOptional ? `(${raw}).map { ${lookup} }` : `((${raw}).map { ${lookup} } ?? ${enumName}.${first})`
+  }
+  const lookup = `{ pyreonRaw -> ${enumName}.entries.firstOrNull { it.rawValue == pyreonRaw } ?: ${enumName}.${first} }`
+  if (!rawOptional) return `(${raw}).let ${lookup}`
+
+  return wantOptional ? `(${raw})?.let ${lookup}` : `((${raw})?.let ${lookup} ?: ${enumName}.${first})`
+}
 
 /**
  * The raw value of an enum value that the target spells `emitted`: `.rawValue` on both (Swift's `RawRepresentable`;
@@ -78,23 +106,4 @@ export function isStringKeyedIndex(e: Extract<ExprIR, { kind: 'index' }>, ctx: I
   const t = unwrapOptionalType(inferType(e.object, ctx))
 
   return t.kind === 'map' && unwrapOptionalType(t.key).kind === 'string'
-}
-
-/**
- * The warning for a runtime String reaching a position typed by the enum `expected` names, or undefined when the
- * value is fine there (a literal spelling a case, a value already of the enum, anything not a String).
- */
-export function runtimeStringIntoEnumWarning(
-  expected: TypeIR | undefined,
-  value: ExprIR,
-  where: string,
-  ctx: InferenceCtx,
-): string | undefined {
-  const name = namedEnum(expected, ctx.enums)
-  if (name === undefined) return undefined
-  const t = inferType(value, ctx)
-  if (t.kind !== 'string' || spellsEnumCase(value, name, ctx)) return undefined
-  const cases = [...(ctx.enums?.cases.get(name) ?? [])].map((c) => `'${c}'`).join(' | ')
-
-  return `A string computed at runtime reaches ${where}, typed \`${name}\`: the string-literal union \`${name}\` is a native enum on iOS and Android, and a runtime String is not converted to it (a failable lookup is not lowered yet), so swiftc / kotlinc reject this line. Pass one of its literals (${cases}), or a value already typed \`${name}\`.`
 }

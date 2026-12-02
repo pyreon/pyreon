@@ -125,8 +125,9 @@ export interface InferenceCtx {
   /**
    * The file's string-literal union aliases (enums natively): name → cases, and the file-scope `const`s holding a
    * string (a `const` naming a case reads as that case in an enum position). Supplied to `buildInferenceCtx` by the
-   * emitters so a binding annotated with an enum is typed as the enum exactly when the emit declares it as one
-   * (`enumBindingType`). Optional: without it no annotation types a binding as an enum, as before #4972.
+   * emitters for `spellsEnumCase` / `namedEnum`, which decide how a value written into an enum-TYPED position (a
+   * parameter, prop, struct field, `.set`, a return) becomes the case. It never retypes a binding: `const m: Mode =
+   * 'x'` is a String natively, exactly as before #4972.
    */
   enums?: EnumTyping | undefined
 }
@@ -156,6 +157,18 @@ export function namedEnum(t: TypeIR | undefined, enums: EnumTyping | undefined):
 }
 
 /**
+ * The type a binding annotated `declared` has natively where the annotation stands in for an inference that found
+ * none (`const m: Mode | undefined = flag ? undefined : 'off'`): an enum annotation is read as `string` (optionality
+ * kept), because a binding is never retyped as the enum (#4972) — its value is the String it was written as.
+ */
+export function annotatedBindingType(declared: TypeIR, enums: EnumTyping | undefined): TypeIR {
+  if (namedEnum(declared, enums) === undefined) return declared
+  if (declared.kind !== 'union') return { kind: 'string' }
+
+  return { ...declared, branches: declared.branches.map((b) => (b.kind === 'null' || b.kind === 'undefined' ? b : { kind: 'string' })) }
+}
+
+/**
  * Whether `init` spells a case of `enumName` as a STRING: a string literal, a file-scope `const` holding a case (not
  * shadowed by a local), or a conditional / `??` / parenthesis whose every leaf is one, is already a value of the enum,
  * or is `undefined` / `null` (an optional enum's absent value).
@@ -166,7 +179,8 @@ export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx
   const leaf = (e: ExprIR, top: boolean): boolean => {
     if (e.kind === 'paren') return leaf(e.inner, top)
     // `undefined` / `null` is a leaf of an optional enum (`const m: Mode | undefined = flag ? undefined : 'off'`).
-    if (e.kind === 'literal') return typeof e.value === 'string' || e.value === null
+    // A string literal only when it IS a case: a non-member (`'x' as Mode`) goes through the raw-value lookup.
+    if (e.kind === 'literal') return (typeof e.value === 'string' && cases.has(e.value)) || e.value === null
     if (e.kind === 'ternary') return leaf(e.then, false) && leaf(e.otherwise, false)
     if (e.kind === 'logical' && e.op === '??') return leaf(e.left, false) && leaf(e.right, false)
     if (e.kind === 'identifier' && !ctx.locals.has(e.name) && !ctx.signals.has(e.name)) {
@@ -178,28 +192,6 @@ export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx
   }
 
   return leaf(init, true)
-}
-
-/**
- * The type a binding annotated `declared` (`const m: Mode = …`, `'on' as Mode`, `computed<Mode>(…)`) holds NATIVELY
- * when that annotation names an enum: the enum, exactly when its value is one — it spells a case or is already the
- * enum. A value that is a runtime String stays a String natively (converting it would need a failable lookup), and
- * the emit names it (#4972). Undefined when the annotation is not an enum or the value is not one.
- */
-export function enumBindingType(declared: TypeIR | undefined, init: ExprIR, ctx: InferenceCtx): TypeIR | undefined {
-  const name = namedEnum(declared, ctx.enums)
-  if (name === undefined) return undefined
-
-  return spellsEnumCase(init, name, ctx) || namedEnum(inferType(init, ctx), ctx.enums) === name ? declared : undefined
-}
-
-/** A `let`'s type: its enum annotation when the value is that enum, else the value's inference, else the annotation. */
-export function bindingType(declared: TypeIR | undefined, init: ExprIR, ctx: InferenceCtx): TypeIR {
-  const asEnum = enumBindingType(declared, init, ctx)
-  if (asEnum !== undefined) return asEnum
-  const t = inferType(init, ctx)
-
-  return t.kind === 'unknown' && declared !== undefined ? declared : t
 }
 
 /**
@@ -608,7 +600,7 @@ export function buildInferenceCtx(
   // shape). `locals` is empty here, so a bare `let` inside the const's own expr
   // is not resolvable — fine, value-consts are top-level expressions.
   for (const d of decls) {
-    if (d.kind === 'value') ctx.valueConsts.set(d.name, bindingType(d.type, d.expr, ctx))
+    if (d.kind === 'value') ctx.valueConsts.set(d.name, inferType(d.expr, ctx))
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
   // arguments reaches here typed `unknown` — parse has no inference context to
@@ -658,11 +650,10 @@ function inferComputedReturnType(
   d: Extract<DeclIR, { kind: 'computed' }>,
   ctx: InferenceCtx,
 ): TypeIR {
-  // `computed<Mode>(…)` is that enum when its value is (`computedEnumType`); any other type argument is not applied.
-  if (d.expr !== undefined) return enumBindingType(d.type, d.expr, ctx) ?? inferType(d.expr, ctx)
+  if (d.expr !== undefined) return inferType(d.expr, ctx)
   if (d.body !== undefined) {
     const ret = findFirstReturnExpr(d.body, ctx)
-    if (ret) return enumBindingType(d.type, ret, ctx) ?? inferType(ret, ctx)
+    if (ret) return inferType(ret, ctx)
   }
 
   return { kind: 'unknown' }
@@ -680,7 +671,7 @@ function findFirstReturnExpr(
 ): ExprIR | undefined {
   for (const s of stmts) {
     if (s.kind === 'let') {
-      ctx.locals.set(s.name, enumBindingType(s.declaredType, s.expr, ctx) ?? inferType(s.expr, ctx))
+      ctx.locals.set(s.name, inferType(s.expr, ctx))
       // Also record an object-literal const so a downstream `o.count` resolves
       // the FIELD's type from the literal (see `objectLocals`). Paren-unwrap
       // the initializer; spread objects bail.
@@ -1141,9 +1132,10 @@ export function seedHandlerLocals(
   ctx.locals = new Map(saved)
   for (const s of stmts) {
     if (s.kind === 'let') {
+      const t = inferType(s.expr, ctx)
       // The ANNOTATION is evidence the initializer's inference may lack —
-      // `const out: Double[] = []` seeded unknown from the empty literal; an enum one types a value that is the enum.
-      ctx.locals.set(s.name, bindingType(s.declaredType, s.expr, ctx))
+      // `const out: Double[] = []` seeded unknown from the empty literal.
+      ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t)
     }
     // `let lo: Double` (assigned later, per branch): the annotation is its only type. Unseeded, `hi - lo` after it
     // inferred unknown and every numeric use converted it again.

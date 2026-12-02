@@ -231,26 +231,36 @@ export function kotlinMember(name: string): string {
 }
 
 /**
- * Words that open a member DECLARATION at the start of an enum entry: `init` (an initializer block), `constructor`,
- * and every modifier keyword (`open`, `data`, `value`, `private`, …). Each is a legal identifier elsewhere, and a bare
- * entry (`enum class K { a, open }`) even parses, but an entry with a constructor argument (`open("open")`, which
- * every union entry has: its raw value) parses as a modifier followed by garbage. Checked against kotlinc 2.3.
+ * A Kotlin enum ENTRY as DECLARED: always backticked (`` `open`("open") ``). An entry opens a member position, where
+ * a soft or modifier keyword (`init`, `constructor`, `open`, `data`, `value`, `context`, …) parses as the start of a
+ * declaration once the entry takes its constructor argument; backticks make any identifier an identifier there, so
+ * no keyword list has to be kept in step with the language (`native-enum-entry-names.test.ts` compiles every keyword
+ * kotlinc knows as a union with real kotlinc). `name` is a plain identifier (`enumCaseNames`), so the backticked form
+ * is always legal, also for D8.
  */
-const KOTLIN_ENTRY_DECLARATION_WORDS: ReadonlySet<string> = new Set(
-  (
-    'init constructor value abstract actual annotation companion const crossinline data enum expect external final ' +
-    'infix inline inner internal lateinit noinline open operator out override private protected public reified ' +
-    'sealed suspend tailrec vararg'
-  ).split(' '),
-)
+export function kotlinEnumEntryDeclaration(name: string): string {
+  return '`' + name.replace(/`/g, '') + '`'
+}
 
 /**
- * A Kotlin ENUM ENTRY name: `kotlinMember`, with a word that would open a member declaration in the entry position
- * (`KOTLIN_ENTRY_DECLARATION_WORDS`) backticked too.
+ * The name a union value had as a Kotlin entry before the entries declared their raw value (0.55 and earlier): the
+ * value itself when Kotlin can backtick it, else the mangled fallback (`text/plain` → `text_plain`). kotlinx wrote
+ * that name into JSON and storage, so it stays readable as an alternative name (`emitKotlinEnum`).
  */
-export function kotlinEnumEntry(value: string): string {
-  const m = kotlinMember(value)
-  return KOTLIN_ENTRY_DECLARATION_WORDS.has(m) ? '`' + m + '`' : m
+export function kotlinLegacyEntryName(value: string): string {
+  return kotlinMember(value).replace(/`/g, '')
+}
+
+/**
+ * Names an enum declares itself, which no case / entry may take: Kotlin's `Enum` members `name` and `ordinal`, the
+ * static `entries` (KT-48872), the `rawValue` property both targets declare (Swift's `RawRepresentable`), and Swift's
+ * metatype members `Type` / `Protocol`. Each is a "conflicting declarations" / "invalid redeclaration" / "type member
+ * must not be named" error otherwise (kotlinc 2.3, swiftc 6; `native-enum-entry-names.test.ts` compiles every one
+ * plus every keyword of both languages); such a value gets a `_` suffix, and its raw value is unchanged.
+ */
+const ENUM_OWN_MEMBERS: Record<'swift' | 'kotlin', ReadonlySet<string>> = {
+  kotlin: new Set(['name', 'ordinal', 'entries', 'rawValue']),
+  swift: new Set(['rawValue', 'Type', 'Protocol']),
 }
 
 /**
@@ -277,8 +287,10 @@ function enumIdentBase(value: string): string {
  * (`a_b`, `a_b_2`); a value that is its own name keeps it, so the suffix always lands on a mangled one.
  */
 export function enumCaseNames(cases: readonly string[], target: 'swift' | 'kotlin'): Map<string, string> {
-  const spell = (ident: string): string => (target === 'swift' ? swiftIdent(ident) : kotlinEnumEntry(ident))
-  const base = (v: string): string => (PLAIN_IDENT.test(v) && !/^_+$/.test(v) ? v : enumIdentBase(v))
+  const spell = (ident: string): string => (target === 'swift' ? swiftIdent(ident) : kotlinMember(ident))
+  const own = ENUM_OWN_MEMBERS[target]
+  const base = (v: string): string =>
+    own.has(v) ? `${v}_` : PLAIN_IDENT.test(v) && !/^_+$/.test(v) ? v : enumIdentBase(v)
   const out = new Map<string, string>()
   const taken = new Set<string>()
   for (const v of cases) {

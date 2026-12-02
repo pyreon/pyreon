@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  kotlinEnumEntry,
+  kotlinEnumEntryDeclaration,
   kotlinIdent,
   kotlinMember,
   localBase,
@@ -113,14 +113,12 @@ describe('reserved identifiers — helper policy', () => {
     expect(kotlinIdent('in')).toBe('`in`')
   })
 
-  it('an enum ENTRY also escapes the soft keywords that open a member declaration', () => {
-    expect(kotlinEnumEntry('init')).toBe('`init`')
-    expect(kotlinEnumEntry('constructor')).toBe('`constructor`')
-    expect(kotlinEnumEntry('where')).toBe('where')
-    expect(kotlinEnumEntry('class')).toBe('`class`')
-    // A modifier word opens a declaration once the entry takes its raw value (`open("open")`).
-    expect(kotlinEnumEntry('open')).toBe('`open`')
-    expect(kotlinEnumEntry('value')).toBe('`value`')
+  it('an enum ENTRY is always declared backticked: no keyword list decides it', () => {
+    // A soft / modifier word opens a member declaration once the entry takes its raw value (`open("open")`).
+    for (const w of ['init', 'constructor', 'where', 'class', 'open', 'value', 'context', 'plain']) {
+      expect(kotlinEnumEntryDeclaration(w)).toBe('`' + w + '`')
+    }
+    expect(kotlinEnumEntryDeclaration('`class`')).toBe('`class`')
   })
 
   it('localBase is an identifier base that is never keyword-escaped', () => {
@@ -393,7 +391,7 @@ describe('reserved identifiers — spelling', () => {
   it('a string-union value `init` is a backticked Kotlin enum entry (init/constructor open a member declaration)', () => {
     const src = `type K = 'init' | 'constructor' | 'where'\nexport function App() {\n  const k = signal<K>('init')\n  return <Text>{k()}</Text>\n}\n`
     const kotlin = transform(src, { target: 'kotlin', filename: 'U.tsx' }).code
-    expect(kotlin).toContain('enum class K(val rawValue: String) { `init`("init"), `constructor`("constructor"), where("where");')
+    expect(kotlin).toContain('enum class K(val rawValue: String) { `init`("init"), `constructor`("constructor"), `where`("where");')
   })
 })
 

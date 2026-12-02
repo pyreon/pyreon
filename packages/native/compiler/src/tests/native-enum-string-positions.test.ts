@@ -1,13 +1,13 @@
 // #4972 review: a string-literal union is a native enum (`enum Mode: String` / `enum class Mode`), but on the web a
-// `Mode` value IS the string. Typing `const m: Mode = 'list-view'` as the enum (the #4972 fix) broke every use of `m`
-// as a string that compiled on main — `'mode: ' + m`, `send(m)` with a `string` parameter, `m.toUpperCase()` — and
-// `<Text>{m}</Text>` still compiled on iOS but rendered the case NAME (`listView`). The same gap already existed for
-// every other enum value on main: a `signal<Mode>`, a `Mode` parameter, a prop.
+// `Mode` value IS the string. Wherever an enum VALUE (a `signal<Mode>`, a `Mode` parameter, a prop, a struct field) is
+// read as a String it reads its raw value, the original string (enum-string.ts): on main a text child rendered the
+// case NAME on iOS (`listView`) and `'mode: ' + s()` / `send(s())` did not compile. A binding annotated with the union
+// (`const m: Mode = 'list-view'`, `'x' as Mode`, `computed<Mode>`) is NOT an enum value: it stays the String it is on
+// main, and becomes the case only where an enum-typed position needs one (`native-enum-holder-matrix.test.ts`).
 //
-// One rule now, at every String position, whatever made the value an enum (enum-string.ts): its raw value, the
-// original string. This file holds the compatibility table (programs that compiled on main still compile AND produce
-// the same text, RUN on both toolchains where the harness can run them), the positive cases, the type arguments that
-// are not enums (left exactly as main emits them), and the warning for a runtime String reaching an enum position.
+// This file holds the executed compatibility table (programs that compiled on main still compile AND produce the same
+// text, RUN on both toolchains where the harness can run them), the component cases, the type arguments that are not
+// enums (left exactly as main emits them), and a runtime String reaching an enum position (looked up by raw value).
 import { describe, expect, it } from 'vitest'
 import { canRunKotlin, canRunKotlinLite, canRunSwift, emitCorpus, runKotlin, runKotlinLite, runSwift, runWeb } from './differential-harness'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
@@ -77,8 +77,8 @@ describe('a JSON payload carries an enum as its raw string', () => {
 
   it('an inline object holding an enum is a payload struct, not a tuple (which no target can encode)', () => {
     expect(web).toEqual(['{"mode":"list-view","q":"a"}', '{"mode":"grid"}', '{"mode":"list-view","n":1}'])
-    expect(emitCorpus(JSON_CORPUS, 'swift').code).toContain('PyreonJSON.stringify(__Obj0(mode: m))')
-    expect(emitCorpus(JSON_CORPUS, 'kotlin').code).toContain('PyreonJson.stringify(__Obj0(mode = m))')
+    expect(emitCorpus(JSON_CORPUS, 'swift').code).toContain('PyreonJSON.stringify(__Obj1(mode: m, n: 1))')
+    expect(emitCorpus(JSON_CORPUS, 'kotlin').code).toContain('PyreonJson.stringify(__Obj1(mode = m, n = 1L))')
   })
 
   it.runIf(canRunSwift())('Swift encodes exactly what the web sends', () => {
@@ -134,23 +134,20 @@ describe('components: every enum value renders its raw value, and the file compi
   const swift = transform(COMPONENT, { target: 'swift' })
   const kotlin = transform(COMPONENT, { target: 'kotlin' })
 
-  it('Swift reads the raw value in every String position (never `\\(m)`, which prints `listView`)', () => {
+  it('Swift reads an enum value\'s raw value in every String position (never `\\(s)`, which prints `listView`)', () => {
     for (const line of [
-      'let m: Mode = .listView',
-      'let cast: Mode = .grid',
-      'private var c: Mode { (s == .grid ? .listView : .grid) }',
-      'Text(verbatim: "\\(m.rawValue)")',
+      // Annotated bindings and a `computed<Mode>` stay the Strings they are on main.
+      'let m = "list-view"',
+      'let cast = "grid"',
+      'private var c: String { (s == .grid ? "list-view" : "grid") }',
       'Text(verbatim: "\\(s.rawValue)")',
-      'Text(verbatim: "\\(c.rawValue)")',
-      '"mode: " + m.rawValue',
-      '"cast \\(cast.rawValue)"',
+      'Text(verbatim: "\\(m)")',
       'send(s.rawValue)',
-      'm.rawValue.uppercased()',
       'Tag(label: s.rawValue)',
-      'Tag(label: c.rawValue)',
       'last = s.rawValue',
-      's = cast',
-      'Badge(mode: m)',
+      // A String into an enum position is looked up by its raw value; a case literal is the case.
+      's = (Mode(rawValue: cast) ?? Mode.listView)',
+      'Badge(mode: (Mode(rawValue: m) ?? Mode.listView))',
       'Badge(mode: .grid)',
     ]) {
       expect(swift.code).toContain(line)
@@ -160,17 +157,15 @@ describe('components: every enum value renders its raw value, and the file compi
   })
 
   it('Kotlin reads `.rawValue` where a String is required; its interpolation prints it too (`toString()`)', () => {
+    const lookup = (x: string): string => `(${x}).let { pyreonRaw -> Mode.entries.firstOrNull { it.rawValue == pyreonRaw } ?: Mode.listView }`
     for (const line of [
-      'val m = Mode.listView',
-      'val cast = Mode.grid',
-      '"mode: " + m.rawValue',
+      'val m = "list-view"',
+      'val cast = "grid"',
       'send(s.rawValue)',
-      'm.rawValue.uppercase()',
       'Tag(label = s.rawValue)',
-      'Tag(label = c.rawValue)',
       'last = s.rawValue',
-      's = cast',
-      'Badge(mode = m)',
+      `s = ${lookup('cast')}`,
+      `Badge(mode = ${lookup('m')})`,
       'Badge(mode = Mode.grid)',
     ]) {
       expect(kotlin.code).toContain(line)
@@ -219,15 +214,15 @@ export function S() {
 }
 `
 
-describe('a type argument or cast that names no enum is not applied (as on main)', () => {
+describe('a type argument or cast is not applied to a binding (as on main)', () => {
   const swift = transform(NOT_ENUMS, { target: 'swift' })
   const kotlin = transform(NOT_ENUMS, { target: 'kotlin' })
 
-  it('a String alias, a numeric union and a numeric TS enum stay inferred; a string TS enum is its enum', () => {
+  it('a String alias, a numeric union, a numeric and a string TS enum: every computed stays inferred from its value', () => {
     for (const line of [
       'private var c1: String { s + "!" }',
       'private var c2: Int {',
-      'private var c3: Dir { .up }',
+      'private var c3: String { "up" }',
       'private var c4: Int { 1 }',
       'let w = "q"',
     ]) {
@@ -235,7 +230,7 @@ describe('a type argument or cast that names no enum is not applied (as on main)
     }
     expect(swift.code).not.toMatch(/: Label_\b/)
     expect(swift.code).not.toMatch(/: Level\b/)
-    expect(kotlin.code).toContain('val c3 by remember { derivedStateOf { Dir.up } }')
+    expect(kotlin.code).toContain('val c3 by remember { derivedStateOf { "up" } }')
     expect(kotlin.code).toContain('val w = "q"')
   })
 
@@ -250,8 +245,8 @@ describe('a type argument or cast that names no enum is not applied (as on main)
   }, 300_000)
 })
 
-// ── 4. A runtime String reaching an enum position is named (its conversion is a follow-up) ──
-describe('a runtime String reaching an enum position is named on both targets', () => {
+// ── 4. A runtime String reaching an enum position is looked up by its raw value, silently and compiling ──
+describe('a runtime String reaching an enum position is converted on both targets', () => {
   const src = (body: string, extra = ''): string => `import { signal, computed } from '@pyreon/reactivity'
 import { Button, Stack, Text } from '@pyreon/primitives'
 type Mode = 'list-view' | 'grid'
@@ -263,37 +258,28 @@ export function S(props: { raw: string; mode: Mode }) {
   ${body}
 }
 `
-  const RUNTIME = 'A string computed at runtime reaches'
-  const named = (code: string): string[][] =>
-    (['swift', 'kotlin'] as const).map((target) => transform(code, { target }).warnings.filter((w) => w.includes(RUNTIME)))
-
-  it.each([
-    ['a helper argument', 'return <Text>{show(props.raw)}</Text>', 'a parameter'],
-    ['a prop', 'return <Badge mode={typed()} />', 'the prop `mode` of <Badge>'],
-    ['an annotated const holding a runtime String, used as the enum', 'const m: Mode = props.raw as Mode\n  return <Text>{show(m)}</Text>', 'a parameter'],
-    ['a computed<Mode> over a runtime String, used as the enum', 'const c = computed<Mode>(() => props.raw as Mode)\n  return <Badge mode={c()} />', 'the prop `mode` of <Badge>'],
-    ['a signal’s .set', "const s2 = signal<Mode>('grid')\n  return <Button onPress={() => s2.set(props.raw as Mode)}>x</Button>", '`.set(…)` of an enum signal'],
-  ])('%s', (_label, body, where) => {
-    for (const ws of named(src(body))) {
-      expect(ws).toHaveLength(1)
-      expect(ws[0]).toContain(`reaches ${where}, typed \`Mode\``)
-      expect(ws[0]).toContain("('list-view' | 'grid')")
-    }
+  it.each<[string, string, string[], string]>([
+    ['a helper argument', 'return <Text>{show(props.raw)}</Text>', ['show((Mode(rawValue: raw) ?? Mode.listView))', 'show((raw).let { pyreonRaw ->'], ''],
+    ['a prop', 'return <Badge mode={typed()} />', ['Badge(mode: (Mode(rawValue: typed) ?? Mode.listView))', 'Badge(mode = (typed).let { pyreonRaw ->'], ''],
+    ['an annotated const holding a runtime String', 'const m: Mode = props.raw as Mode\n  return <Text>{show(m)}</Text>', ['show((Mode(rawValue: m) ?? Mode.listView))', 'show((m).let { pyreonRaw ->'], ''],
+    ['a computed<Mode> over a runtime String', 'const c = computed<Mode>(() => props.raw as Mode)\n  return <Badge mode={c()} />', ['Badge(mode: (Mode(rawValue: c) ?? Mode.listView))', 'Badge(mode = (c).let { pyreonRaw ->'], ''],
+    ['a signal’s .set', "const s2 = signal<Mode>('grid')\n  return <Button onPress={() => s2.set(props.raw as Mode)}>x</Button>", ['s2 = (Mode(rawValue: raw) ?? Mode.listView)', 's2 = (raw).let { pyreonRaw ->'], ''],
+    ['a module const naming a case (the case itself)', 'return <Text>{show(DEFAULT)}</Text>', ['show(.grid)', 'show(Mode.grid)'], "const DEFAULT = 'grid'"],
+  ])('%s', (_label, body, [swiftLine, kotlinLine], extra) => {
+    const code = src(body, extra)
+    const swift = transform(code, { target: 'swift' })
+    const kotlin = transform(code, { target: 'kotlin' })
+    expect(swift.code).toContain(swiftLine)
+    expect(kotlin.code).toContain(kotlinLine)
+    expect(swift.warnings).toEqual([])
+    expect(kotlin.warnings).toEqual([])
   })
 
-  // The last two compiled on main (a String binding read as text) and still do: nothing to name there.
-  it('stays silent for a literal, a value typed Mode, a module const naming a case, a ternary of them, and a runtime-String binding only read as text', () => {
-    const body = `const a: Mode = 'grid'
-  const b: Mode = props.mode
-  const d: Mode = DEFAULT
-  const t: Mode = props.raw as Mode
-  const u = computed<Mode>(() => props.raw as Mode)
-  return <Stack><Text>{t + ' ' + u()}</Text><Text>{show('grid')}</Text><Text>{show(props.mode)}</Text><Text>{show(true ? props.mode : 'grid')}</Text><Badge mode={a} /><Badge mode={b} /><Badge mode={d} /></Stack>`
-    for (const ws of named(src(body, "const DEFAULT = 'grid'"))) expect(ws).toEqual([])
-  })
-
-  it.runIf(isSwiftcAvailable() || process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1')('a runtime-String binding read as text still compiles on both targets (as on main)', () => {
-    const code = src("const t: Mode = props.raw as Mode\n  const u = computed<Mode>(() => props.raw as Mode)\n  return <Text>{t + ' ' + u() + typed()}</Text>")
+  it.runIf(isSwiftcAvailable() || process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1')('every such position compiles on both targets', () => {
+    const code = src(`const m: Mode = props.raw as Mode
+  const c = computed<Mode>(() => props.raw as Mode)
+  const s2 = signal<Mode>('grid')
+  return <Stack><Text>{show(props.raw) + show(m) + c() + m + typed()}</Text><Badge mode={typed()} /><Badge mode={c()} /><Button onPress={() => s2.set(props.raw as Mode)}>x</Button></Stack>`)
     const sw = validateSwiftWithStubs(transform(code, { target: 'swift' }).code)
     expect(sw.ok, sw.error).toBe(true)
     const kt = validateKotlin(transform(code, { target: 'kotlin' }).code)

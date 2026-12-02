@@ -88,6 +88,28 @@ export function kotlinToolchain(): { classpath: string; plugin: string; stdlib: 
   const plugin = join(lib, 'kotlinx-serialization-compiler-plugin.jar')
   const stdlib = join(lib, 'kotlin-stdlib.jar')
   if (!existsSync(plugin)) return undefined
+  const classpath = kotlinxClasspath()
+
+  return classpath === undefined ? undefined : { classpath, plugin, stdlib }
+}
+
+/**
+ * The real kotlinx-serialization runtime jars (core + json, one version), from wherever this machine has them:
+ *
+ * 1. `PYREON_KOTLINX_SERIALIZATION_CLASSPATH` (a `:`-joined pair, as lathe's toolchain test reads it);
+ * 2. `~/.cache/pyreon-dl/kotlinx-serialization-<v>/`, where `native-validate.yml` downloads the sha256-pinned jars
+ *    (`KOTLINX_SERIALIZATION_VERSION`), the only copy a CI runner has — it has no Gradle cache;
+ * 3. the Gradle cache: the pinned version, else the newest one holding both jars (a developer machine).
+ */
+function kotlinxClasspath(): string | undefined {
+  const fromEnv = process.env.PYREON_KOTLINX_SERIALIZATION_CLASSPATH
+  if (fromEnv !== undefined && fromEnv !== '' && fromEnv.split(':').every((f) => existsSync(f))) return fromEnv
+  const pinned = process.env.KOTLINX_SERIALIZATION_VERSION ?? '1.13.0'
+  const downloaded = join(homedir(), '.cache/pyreon-dl', `kotlinx-serialization-${pinned}`)
+  const dl = (artifact: string): string => join(downloaded, `${artifact}-${pinned}.jar`)
+  if (existsSync(dl('kotlinx-serialization-core-jvm')) && existsSync(dl('kotlinx-serialization-json-jvm'))) {
+    return `${dl('kotlinx-serialization-core-jvm')}:${dl('kotlinx-serialization-json-jvm')}`
+  }
   const cache = join(homedir(), '.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx')
   const jar = (artifact: string, version: string): string | undefined => {
     const dir = join(cache, artifact, version)
@@ -99,21 +121,32 @@ export function kotlinToolchain(): { classpath: string; plugin: string; stdlib: 
 
     return undefined
   }
-  // The version the example Android apps build against; otherwise the newest one the Gradle cache holds (core and
-  // json of the same version), so a machine whose builds resolved a later release still runs these specs.
-  const versions = ['1.9.0', ...(existsSync(join(cache, 'kotlinx-serialization-json-jvm')) ? readdirSync(join(cache, 'kotlinx-serialization-json-jvm')) : [])
-    .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
-    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))]
+  const cached = existsSync(join(cache, 'kotlinx-serialization-json-jvm')) ? readdirSync(join(cache, 'kotlinx-serialization-json-jvm')) : []
+  const versions = [
+    pinned,
+    ...cached.filter((v) => /^\d+\.\d+\.\d+$/.test(v)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })),
+  ]
   const version = versions.find((v) => jar('kotlinx-serialization-core-jvm', v) !== undefined && jar('kotlinx-serialization-json-jvm', v) !== undefined)
-  if (version === undefined) return undefined
-  const core = jar('kotlinx-serialization-core-jvm', version)!
-  const json = jar('kotlinx-serialization-json-jvm', version)!
 
-  return { classpath: `${core}:${json}`, plugin, stdlib }
+  return version === undefined ? undefined : `${jar('kotlinx-serialization-core-jvm', version)!}:${jar('kotlinx-serialization-json-jvm', version)!}`
 }
 
 export const canRunSwift = (): boolean => isSwiftcAvailable() && process.platform === 'darwin'
-export const canRunKotlin = (): boolean => kotlinToolchain() !== undefined
+/**
+ * Whether the real-kotlinx Kotlin runner can run here. Under `PYREON_REQUIRE_NATIVE_VALIDATE=1` (CI's native-validate
+ * job, which downloads the pinned jars first) a missing toolchain THROWS: a `runIf` that quietly skips there is a gate
+ * that never runs.
+ */
+export const canRunKotlin = (): boolean => {
+  const ok = kotlinToolchain() !== undefined
+  if (!ok && process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1') {
+    throw new Error(
+      '[Pyreon] PYREON_REQUIRE_NATIVE_VALIDATE=1 but the real-kotlinx Kotlin runner is unavailable: it needs kotlinc (with lib/kotlinx-serialization-compiler-plugin.jar), a JVM, and the kotlinx-serialization core + json jars in PYREON_KOTLINX_SERIALIZATION_CLASSPATH, ~/.cache/pyreon-dl/kotlinx-serialization-$KOTLINX_SERIALIZATION_VERSION/ or the Gradle cache.',
+    )
+  }
+
+  return ok
+}
 
 /** Drop the corpus's host component from an emitted file (the cases are top-level functions). */
 function stripComponent(code: string, target: 'swift' | 'kotlin'): string {
@@ -170,13 +203,13 @@ export function runSwift(src: string): string[] {
 
 export function runKotlin(src: string): string[] {
   const kx = kotlinToolchain()
-  if (kx === undefined) throw new Error('no Kotlin toolchain (kotlinc + JVM + kotlinx-serialization 1.9.0 jars)')
+  if (kx === undefined) throw new Error('no Kotlin toolchain (kotlinc + JVM + the kotlinx-serialization jars, see kotlinxClasspath)')
   const names = caseNames(src)
   const { code } = emitCorpus(src, 'kotlin')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-kotlin-'))
   try {
     // Each result on its own line, escaped, so a newline inside a result cannot shift the others.
-    const main = `package com.pyreon.runtime\nimport kotlinx.serialization.Serializable\nimport kotlinx.serialization.SerialName\n${code}\nfun main() {\n${names
+    const main = `package com.pyreon.runtime\nimport kotlinx.serialization.Serializable\nimport kotlinx.serialization.SerialName\nimport kotlinx.serialization.ExperimentalSerializationApi\nimport kotlinx.serialization.json.JsonNames\n${code}\nfun main() {\n${names
       .map(
         (n) =>
           `  try { println(${n}().toString().replace("\\\\", "\\\\\\\\").replace("\\n", "\\\\n")) } catch (e: Throwable) { println("<THROW " + e.javaClass.simpleName + ">") }`,
@@ -218,7 +251,8 @@ export function runKotlinLite(src: string): string[] {
   const names = caseNames(src)
   const code = emitCorpus(src, 'kotlin')
     .code.replace(/^@Serializable\n/gm, '')
-    .replace(/@SerialName\("(?:[^"\\]|\\.)*"\) /g, '')
+    .replace(/@(?:SerialName|JsonNames)\("(?:[^"\\]|\\.)*"\) /g, '')
+    .replace(/^@OptIn\(ExperimentalSerializationApi::class\)\n/gm, '')
     .replace(/^import kotlinx\..*$/gm, '')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-kotlin-lite-'))
   try {
