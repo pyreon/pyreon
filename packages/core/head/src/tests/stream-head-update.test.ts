@@ -274,3 +274,79 @@ describe('a head that cannot be serialized', () => {
     error.mockRestore()
   })
 })
+
+describe('createStreamHead: removal, titles, unkeyed tags, late failures', () => {
+  it('an entry removed after the shell removes its tags and clears the title', () => {
+    const { sh, set } = stream()
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T' }, meta('description', 'd')] })
+    document.head.innerHTML = sh.shell()
+    document.title = 'T'
+    // What an unmounting component does on the server's context.
+    const id = Symbol('page')
+    sh.context.add(id, { tags: [meta('robots', 'index')] })
+    sh.context.remove(id)
+    expect(sh.update(), 'added then removed: nothing to deliver').toBe('')
+    set({ tags: [] })
+    const script = sh.update()
+    expect(script).toContain('"r":["description"]')
+    expect(script).toContain('"t":""')
+    runInline(script)
+    expect(document.head.querySelector('meta[name="description"]')).toBeNull()
+    expect(document.title).toBe('')
+  })
+
+  it('a title tag with no text is an empty title', () => {
+    const { sh, set } = stream()
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T' }] })
+    sh.shell()
+    set({ tags: [{ tag: 'title', key: 'title' }] })
+    runInline(sh.update())
+    expect(document.title).toBe('')
+  })
+
+  it('a late <style> gets the nonce; a tag with its own nonce keeps it', () => {
+    const { sh, set } = stream('n0nce')
+    sh.shell()
+    set({
+      tags: [
+        { tag: 'style', key: 'style-0', children: 'p{color:red}' },
+        { tag: 'script', key: 'own', props: { nonce: 'mine' }, children: '' },
+      ],
+    })
+    runInline(sh.update())
+    expect(document.head.querySelector('style')?.getAttribute('nonce')).toBe('n0nce')
+    expect(document.head.querySelector('style')?.textContent).toBe('p{color:red}')
+    expect(document.head.querySelector('script[data-pyreon-head="own"]')?.getAttribute('nonce')).toBe('mine')
+  })
+
+  it('a tag without a key cannot be matched on the client, so no update carries it', () => {
+    const { sh, set } = stream()
+    sh.shell()
+    set({ tags: [{ tag: 'meta', key: '', props: { name: 'x', content: '1' } }, { tag: 'meta', props: { name: 'y', content: '2' } }] })
+    expect(sh.update()).toBe('')
+  })
+
+  it('a head that only fails after the shell is reported once, and later updates stay empty', () => {
+    const errors: unknown[] = []
+    const { sh, set } = stream(undefined, (err) => errors.push(err))
+    set({ tags: [] })
+    sh.shell()
+    const boom = () => {
+      throw new Error('boom')
+    }
+    set({ tags: [{ tag: 'title', key: 'title', children: 'T' }], titleTemplate: boom })
+    expect(sh.update()).toBe('')
+    set({ tags: [meta('a', '1')] })
+    expect(sh.update()).toBe('')
+    expect(errors).toHaveLength(1)
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const plain = createStreamHead()
+    plain.shell()
+    plain.context.add(Symbol('p'), { tags: [{ tag: 'title', key: 'title', children: 'T' }], titleTemplate: boom })
+    expect(plain.update()).toBe('')
+    expect(String(error.mock.calls[0]?.[0])).toMatch(/^\[Pyreon\]/)
+    error.mockRestore()
+  })
+})
+

@@ -918,8 +918,7 @@ function chainCallerSignal(caller: AbortSignal | undefined, ac: AbortController)
 const _noop = (): void => {}
 
 /** Call a `renderToStream` hook; a throw is logged and yields `''` (the stream goes on). */
-function callStreamHook(hook: (() => string) | undefined, name: string): string {
-  if (hook === undefined) return ''
+function callStreamHook(hook: () => string, name: string): string {
   try {
     return hook()
   } catch (err) {
@@ -937,12 +936,15 @@ function createStreamOutput(
 ): { releaseShell: () => void; flush: () => void; interleave: () => void; enqueue: (chunk: string) => void } {
   let pendingOut = ''
   // Held until the first flush point when the caller writes a prefix from
-  // what the render collected so far (see `shellPrefix`).
-  let shellHeld = options.shellPrefix !== undefined
+  // what the render collected so far (see `shellPrefix`); cleared on release.
+  let shellPrefix = options.shellPrefix
+  let shellHeld = shellPrefix !== undefined
   const releaseShell = (): void => {
-    if (!shellHeld) return
+    if (shellPrefix === undefined) return
+    const prefix = shellPrefix
+    shellPrefix = undefined
     shellHeld = false
-    pendingOut = callStreamHook(options.shellPrefix, 'shellPrefix') + pendingOut
+    pendingOut = callStreamHook(prefix, 'shellPrefix') + pendingOut
   }
   const flush = (): void => {
     if (shellHeld) {
@@ -956,9 +958,10 @@ function createStreamOutput(
     pendingOut = ''
     if (!signal.aborted) controller.enqueue(out)
   }
+  const interleaveHook = options.interleave
   const interleave = (): void => {
-    if (shellHeld || options.interleave === undefined || signal.aborted) return
-    const out = callStreamHook(options.interleave, 'interleave')
+    if (shellHeld || interleaveHook === undefined || signal.aborted) return
+    const out = callStreamHook(interleaveHook, 'interleave')
     if (out !== '') pendingOut += out
   }
   const enqueue = (chunk: string): void => {

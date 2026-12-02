@@ -61,4 +61,23 @@ describe('renderToStream — a late Suspense boundary sees its ancestors’ prov
     expect(html).toMatch(/<template id="pyreon-t-0">[^]*?<b>A<\/b>/)
     expect(html).toMatch(/<template id="pyreon-t-1">[^]*?<b>B<\/b>/)
   })
+
+  it('a render nested in a late boundary holds the request through the fork and finishes', async () => {
+    const { renderToString } = await import('../index')
+    const Late = (async () => {
+      await sleep(1)
+      // A string render inside the boundary: it takes and releases a hold on
+      // the active request, which is the boundary's fork.
+      const inner = await renderToString(h('i', null, useContext(Ctx)))
+      return h('b', { 'data-inner': inner }, 'late')
+    }) as unknown as ComponentFn
+    function Provider(): VNode {
+      pushContext(new Map([[Ctx.id, 'provided']]))
+      return h('div', null, h(Suspense, { fallback: 'fb' }, h(Late, null)))
+    }
+    const html = await readAll(renderToStream(h(Provider as ComponentFn, null)))
+    expect(html).toContain('data-inner="&lt;i&gt;provided&lt;/i&gt;"')
+    expect(html).toContain('__NS("pyreon-s-0","pyreon-t-0")')
+  })
 })
+
