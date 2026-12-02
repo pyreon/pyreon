@@ -58,6 +58,7 @@ export function createContextSlot<C extends EmitContext>(target: string, entry: 
 export function sharedHost(current: () => EmitContext) {
   return {
     warn: (message: string): void => current().warn(message),
+    warnOnce: (message: string): void => current().warnOnce(message),
     expr: (e: ExprIR, at: number): string => current().expr(e, at),
     exprAs: (type: TypeIR | undefined, e: ExprIR, at: number): string => current().exprAs(type, e, at),
     staticAttr: (el: JsxElementIR, name: string): StaticAttrValue | undefined => current().staticAttr(el, name),

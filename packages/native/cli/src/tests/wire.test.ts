@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { computeWiring, gradleModuleProblem, renderAndroidDependenciesFile, renderAndroidProguardFile, renderAndroidSrcDirsFile, wireApp } from '../wire'
+import { computeWiring, gradleModuleProblem, renderAndroidDependenciesFile, renderAndroidProguardFile, renderAndroidSrcDirsFile, usedIdentifiers, wireApp } from '../wire'
 import { resolveNativeSources } from '../native-sources'
 
 let root: string
@@ -263,5 +263,29 @@ describe('wire — an app module that cannot take an opt-in capability fails by 
   it('a module that reads both files, or an app that uses no opt-in capability, passes', () => {
     expect(gradleModuleProblem(wiring, moduleWith('file("pyreon-native.dependencies")\nproguardFile("pyreon-native-rules.pro")\n'))).toBeUndefined()
     expect(gradleModuleProblem({ androidDependencies: [], androidProguardFiles: [] }, moduleWith('plain\n'))).toBeUndefined()
+  })
+})
+
+describe('wire — an opt-in is wired for USE, not for a mention (#4958)', () => {
+  const names = new Set(['WebView', 'useBackgroundTasks'])
+  const used = (source: string, file = 'App.tsx'): string[] => [...usedIdentifiers(file, source, names)].sort()
+
+  it('an import, a JSX element, a call and a reference count', () => {
+    expect(used("import { WebView } from '@pyreon/primitives'\n")).toEqual(['WebView'])
+    expect(used('export const A = () => <WebView html="x" />\n')).toEqual(['WebView'])
+    expect(used('useBackgroundTasks()\n', 'a.ts')).toEqual(['useBackgroundTasks'])
+    expect(used('const Host = WebView\n')).toEqual(['WebView'])
+  })
+
+  it('a comment, a string, a template string or JSX text does not', () => {
+    expect(used('// a WebView later\n/* useBackgroundTasks */\nexport const s = "WebView"\nexport const t = `WebView`\nexport const A = () => <p>WebView</p>\n')).toEqual([])
+  })
+
+  it('a longer name containing it does not', () => {
+    expect(used('export const FlowWebViewish = 1\nuseBackgroundTasksLater()\n')).toEqual([])
+  })
+
+  it('a file that does not parse falls back to a whole-word match (errs toward wiring)', () => {
+    expect(used('this is <<< not code WebView', 'broken.tsx')).toEqual(['WebView'])
   })
 })

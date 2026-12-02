@@ -1388,6 +1388,7 @@ every warning; treat any warning as "this construct is outside v1."
 | object literals | construct declared structs / synthesized types; an **anonymous all-scalar-literal** object (`{ id: 1, name: 'a' }`) matching no declared struct **synthesizes** a module-scope struct (Swift `Codable`) / data class (Kotlin), deduped by field name:type shape (`__Obj0`, …; cross-target names align) — replaces the old labelled-tuple emit (illegal single-field Swift tuple; tuple key-paths break `ForEach(id:)`). A **non-literal field whose type INFERS to a scalar** (`{ id: count(), name: label() }` — signal reads) now synthesizes too; only a non-scalar (array / nested-object / typeRef) field keeps the tuple emit. `{ ...t, field: v }` becomes Swift IIFE-copy / Kotlin `.copy(...)` for ANY source expression whose type is known — the signal-read update `u.set({ ...u(), age: n })`, a member `{ ...props.user, … }`, a call — and the result keeps the source's type, so a `computed` returning it is typed; a source whose type cannot be inferred is emitted with its overrides and named by a warning (before, every non-identifier source dropped the spread entirely, silently) |
 | array literals + spreads | `[...xs, item]` → concatenation |
 | zero-param accessor arrows in condition positions | unwrap to their body (`when={() => cond()}`) |
+| BLOCK-bodied accessors (`each={() => { const kept = …; return kept }}`, `when`, a primitive's or `<WebView>`'s value prop, a text child, an invoked `(() => { …; return x })()`) | at the component's own JSX level, on `<For>` / `<Show>` / `<WebView>` or a primitive, a block whose every path returns a non-JSX value is lifted into a synthetic component `computed` and read from there (`block-accessor-lift.ts`; both targets, compiled by `native-block-accessor.test.ts`). Every reader of an accessor — the compiler's and every package plugin's (a chart host's `data`, a Flow `<path d>`) — goes through one helper (`accessorBody`, exported from `@pyreon/native-compiler/plugin-api`), so any block it cannot lower — inside a callback (a `<For>` row, a render prop), with a path that returns nothing, returning JSX on a path, or `async` — is NAMED on both targets, never read as `""` in silence (#4950). The emit still carries the empty value, so the warning is the fix's pointer. `native-block-accessor-readers.test.ts` parses the compiler's and every plugin's sources and fails on any other read of a zero-parameter arrow's `.body`. On Android a computed (lifted or written) that reads a prop or a plain `value` binding is `remember`ed keyed on them, so it recomputes when they change. On a USER component's prop a block arrow is never lifted and is passed through as a closure: right for a prop the component declares as a function. On a prop it declares as a VALUE (`title: string`, optional or not) the closure is a type error on both targets, so the shape is warned BY NAME on both (`<Label title>: a block-bodied arrow … is passed to \`title\`, which \`Label\` declares as a value`) and the native build fails until the statements move into a component-level `computed` or the arrow gets an expression body. A prop whose type the compiler cannot see (a component from another file) gets no such warning |
 | zero-arg accessors in TEXT/child position | both spellings resolve to the VALUE: the inline arrow `{() => shout()}` unwraps to its body, and a bare reference to a zero-arg function (`const shout = () => …` used as `{shout}`) is CALLED. Native has no accessor concept — the surrounding body re-runs — so the call is the equivalent. Scope is text/child position and arity zero: a bare reference in PROP position (`onPress={handler}`) stays a reference, and a function taking arguments is left alone |
 
 **Types**
@@ -1681,6 +1682,37 @@ const selected = signal('')
 // In the hosted page — a tapped bar reports back:
 bar.addEventListener('click', () => window.pyreonPostMessage(region))
 ```
+
+**When the bridge exists.** Every host defines `window.pyreonPostMessage`
+before the page's first script wherever the platform allows it: iOS always (a
+document-start `WKUserScript`), Android when the system WebView supports
+androidx.webkit's document-start scripts (`WebViewCompat.addDocumentStartJavaScript`),
+and the web for `html` (the `srcdoc` starts with the bridge). Otherwise (a web
+`src` page, an Android WebView without that feature, the first page after a
+cross-origin redirect) it appears after the page started, and the host
+dispatches a `pyreonready` window event when it does. A page that posts while it
+starts therefore uses the bridge if it is a function and otherwise waits for
+that event; it never needs to poll, and `connectWebHost().emit` does it for you,
+keeping what it is given meanwhile:
+
+```js
+function whenHosted(cb) {
+  if (typeof window.pyreonPostMessage === 'function') cb()
+  else window.addEventListener('pyreonready', cb, { once: true })
+}
+whenHosted(() => window.pyreonPostMessage('ready'))
+```
+
+On Android the document-start bridge needs androidx.webkit, which
+`pyreon-native wire` adds (with an R8 keep rule) only to an app whose code
+uses `<WebView>`; an app without it builds and uses the late bridge plus
+`pyreonready`. An app module from create-multiplatform 0.54 or earlier (it does
+not read `pyreon-native.dependencies`) keeps building with the late bridge, and
+`wire` prints the Gradle lines that bring the document-start one in
+(androidx.webkit 1.18 needs compileSdk 33 and minSdk 24).
+On the web a `srcdoc` page inherits the app's Content-Security-Policy: under a
+`script-src` without `'unsafe-inline'` the bridge arrives on load (announced by
+`pyreonready`) instead of at document start.
 
 Together these make a webview-hosted chart a first-class interactive
 member of the native app: live native data flows in, user events flow

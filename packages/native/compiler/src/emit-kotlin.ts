@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -684,6 +685,34 @@ function withExpectedTypeKotlin<T>(t: TypeIR | undefined, fn: () => T): T {
     _expectedTypeKotlin = prev
     _activeEnumType = prevEnum
   }
+}
+
+/**
+ * `remember` for a computed's `derivedStateOf`, keyed on what the snapshot system cannot see change. A derived state
+ * tracks the snapshot STATE it reads (signals, other computeds), but a prop is a plain parameter of the composable
+ * and a `value` binding a plain local: without keys the lambda keeps the FIRST composition's values for good, where
+ * the web recomputes the computed from the current ones (and the Swift getter does). Keyed on each prop and value
+ * binding the body reads, it is rebuilt when one changes.
+ */
+function computedRemember(body: unknown): string {
+  const keys = new Set<string>()
+  const visit = (n: unknown): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const e = n as { kind?: string; object?: { kind?: string; name?: string }; property?: string; name?: string }
+    if (e.kind === 'member' && e.object?.kind === 'identifier' && e.object.name === _activePropsParamName && e.property !== undefined) {
+      keys.add(kotlinIdent(e.property))
+      return
+    }
+    if (e.kind === 'identifier' && e.name !== undefined && _componentValueNamesK.has(e.name)) keys.add(kotlinIdent(e.name))
+    for (const v of Object.values(n)) visit(v)
+  }
+  visit(body)
+
+  return keys.size === 0 ? 'remember' : `remember(${[...keys].join(', ')})`
 }
 
 /** G1: every signal name in scope — see emit-swift.ts for the rationale. */
@@ -1377,6 +1406,8 @@ interface KotlinCtx {
 // emit so the `member` case can rewrite `props.title` → `title`.
 // Reset to undefined after each component.
 let _activePropsParamName: string | undefined
+/** The component's plain `value` bindings — recomputed on every composition, not snapshot state. */
+let _componentValueNamesK: ReadonlySet<string> = new Set()
 
 // Module-scoped store definitions for the active module emit — mirrors
 // emit-swift's `_storeDefs`. Feeds `buildInferenceCtx` so a block-body
@@ -1436,6 +1467,7 @@ function emitKotlinComponent(c: ComponentIR): string {
     ),
   )
   _activePropsParamName = c.propsParamName
+  _componentValueNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'value' ? [d.name] : [])))
   // Build the per-component signal-name → enum-type-name map for use
   // at `.set()` call sites — mirrors Swift emit. Note: the type field
   // is read BEFORE emitKotlinDecl runs so the decl emit can see the
@@ -2045,12 +2077,12 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     const bodyLines = emitKotlinStmtLines(d.body, 6, bodyCtx).join('\n')
     _kotlinExprInferCtx.locals = savedLocals
 
-    return [`val ${kotlinIdent(d.name)} by remember { derivedStateOf {`, bodyLines, `    } }`].join(
+    return [`val ${kotlinIdent(d.name)} by ${computedRemember(d.body)} { derivedStateOf {`, bodyLines, `    } }`].join(
       '\n',
     )
   }
 
-  return `val ${kotlinIdent(d.name)} by remember { derivedStateOf { ${emitKotlinExpr(d.expr!, 0)} } }`
+  return `val ${kotlinIdent(d.name)} by ${computedRemember(d.expr!)} { derivedStateOf { ${emitKotlinExpr(d.expr!, 0)} } }`
 }
 
 /**
@@ -2897,6 +2929,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const helper = integerOpHelper(s.op[0]!, s.target, s.value)
         if (helper !== undefined) return `${target} = ${helper}(${target}, ${value})`
       }
+
       return `${target} ${s.op} ${coerced}`
     }
     case 'return': {
@@ -5235,6 +5268,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           _needsKotlinThrown = true
           const obj = emitKotlinExpr(e.object, indent)
           const optional = dot === '?.' || t.kind === 'union'
+
           return optional ? `${obj}?.let { ${ERROR_MESSAGE_FN}(it) }` : `${ERROR_MESSAGE_FN}(${obj})`
         }
       }
@@ -5536,6 +5570,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const arg = emitKotlinExpr(e.argument, indent)
         return `${arg}.also { ${arg} = ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1L) }`
       }
+
       return `${emitKotlinExpr(e.argument, indent)}${e.op}`
     case 'arrow': {
       // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded,
@@ -8232,6 +8267,7 @@ function emitKotlinWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string 
       ? `onDownloadError = ${emitKotlinMessageHandler(onDlError.handler, webViewDownloadErrorParamType(onDlError.handler.kind === 'arrow' ? onDlError.handler.paramTypes?.[0] : undefined))}`
       : undefined,
   ].filter((a) => a !== undefined)
+
   return `PyreonWebView(${args}${modifierArg}${trailing.map((a) => `, ${a}`).join('')})`
 }
 
@@ -8248,6 +8284,7 @@ function emitKotlinMessageHandler(handler: ExprIR, defaultParamType: TypeIR = { 
     defaultParamType.kind === 'string'
       ? ((handler.kind === 'arrow' ? handler.paramTypes?.[0] : undefined) ?? defaultParamType)
       : defaultParamType
+
   return withKotlinLocals(messageParam !== undefined ? [[messageParam, paramType]] : [], () => {
     if (handler.kind === 'arrow') {
       // A BLOCK body parses to an empty `body` with its statements in `stmts`;
@@ -8333,8 +8370,7 @@ function dynamicWebViewAttrKotlin(
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
       const v = a.value
-      if (v.kind === 'arrow' && v.params.length === 0) return v.body
-      return v
+      return accessorBody(v, _emitWarnings)
     }
   }
 
@@ -10350,7 +10386,15 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       const expected = isUserComponent
         ? _componentPropsMapKotlin.get(e.tag)?.find((p) => p.name === a.name)?.type
         : undefined
+      // A block arrow on a value prop is named BY ITS SHAPE; the arrow emit's own "multi-statement callback" warning
+      // describes a different case, so it is replaced rather than added to.
+      const blockOnValue = blockOnValuePropWarning(e.tag, a.name, a.value, expected && unwrapOptionalType(expected))
+      const before = _emitWarnings.length
       const value = emitKotlinExpr(a.value, indent)
+      if (blockOnValue !== undefined) {
+        _emitWarnings.length = before
+        if (!_emitWarnings.includes(blockOnValue)) _emitWarnings.push(blockOnValue)
+      }
       argParts.push(
         `${kotlinIdent(safeIdent(a.name))} = ${isValueAccessorForFunction(a.value, expected, _kotlinExprInferCtx) ? `{ ${value} }` : value}`,
       )
@@ -10486,7 +10530,7 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
  * the native condition takes its body.
  */
 function unwrapAccessorArrow(e: ExprIR): ExprIR {
-  return e.kind === 'arrow' && e.params.length === 0 ? e.body : e
+  return accessorBody(e, _emitWarnings)
 }
 
 /** Mirror of emit-swift's `callBareAccessorFn` — see its doc comment. */

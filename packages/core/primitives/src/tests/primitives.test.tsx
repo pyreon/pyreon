@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import type { FieldProps } from '../types/input'
+import { webViewSrcdoc } from '../web-host-bridge'
 import { signal } from '@pyreon/reactivity'
 import {
   Button,
@@ -1850,7 +1851,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
     )
     const frame = container.firstElementChild as HTMLIFrameElement
     expect(frame.tagName).toBe('IFRAME')
-    expect(frame.getAttribute('srcdoc')).toBe('<p>chart</p>')
+    expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<p>chart</p>'))
     unmount()
   })
 
@@ -1859,7 +1860,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
       h(WebView, { html: '<p>x</p>', src: 'y.html' }),
     )
     const frame = container.firstElementChild as HTMLIFrameElement
-    expect(frame.getAttribute('srcdoc')).toBe('<p>x</p>')
+    expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<p>x</p>'))
     expect(frame.hasAttribute('src')).toBe(false)
     unmount()
   })
@@ -1874,7 +1875,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
     )
     const frame = container.firstElementChild as HTMLIFrameElement
     expect(frame.tagName).toBe('IFRAME')
-    expect(frame.getAttribute('srcdoc')).toBe('<svg/>')
+    expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<svg/>'))
     unmount()
   })
 
@@ -1897,7 +1898,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
     } else {
       // happy-dom gave no usable contentWindow — the push path is then
       // exercised only in the real-Chromium browser test.
-      expect(frame.getAttribute('srcdoc')).toBe('<svg/>')
+      expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<svg/>'))
     }
     unmount()
   })
@@ -1924,7 +1925,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
       // happy-dom gave no usable contentWindow — at least assert mount
       // didn't throw + the iframe rendered (the wiring is exercised in the
       // real-Chromium e2e path).
-      expect(frame.getAttribute('srcdoc')).toBe('<svg/>')
+      expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<svg/>'))
     }
     unmount()
   })

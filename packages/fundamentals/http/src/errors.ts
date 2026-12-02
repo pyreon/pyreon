@@ -129,18 +129,30 @@ export function httpErrorFor(response: HttpResponse, body?: unknown, matched?: s
   return new HttpError(response, body, matched)
 }
 
-/** The request exceeded its `timeout`. */
+/**
+ * The request exceeded its deadline: the client's `timeout`, or a timeout on
+ * the caller's own signal (`AbortSignal.timeout(ms)` — any abort whose reason
+ * is named `TimeoutError`).
+ */
 export class TimeoutError extends RequestError {
-  readonly timeout: number
+  /**
+   * The client's `timeout` in ms. `undefined` when the deadline was the
+   * caller's own signal (its reason is on {@link TimeoutError.cause}).
+   */
+  readonly timeout: number | undefined
 
-  constructor(timeout: number, request?: HttpRequest) {
+  constructor(timeout: number | undefined, request?: HttpRequest, options?: { cause?: unknown }) {
     super(
-      `[Pyreon] ${request ? `${describeRequest(request)} ` : ''}timed out after ${timeout}ms. ` +
-        `Pass \`timeout\` to raise it, or \`timeout: false\` to disable.`,
+      timeout === undefined
+        ? `[Pyreon] ${request ? `${describeRequest(request)} ` : ''}timed out: its signal aborted with a TimeoutError ` +
+            `(e.g. \`AbortSignal.timeout()\`). Raise that signal's timeout, or use the client's \`timeout\` option.`
+        : `[Pyreon] ${request ? `${describeRequest(request)} ` : ''}timed out after ${timeout}ms. ` +
+            `Pass \`timeout\` to raise it, or \`timeout: false\` to disable.`,
       request,
     )
     this.name = 'TimeoutError'
     this.timeout = timeout
+    if (options && 'cause' in options) this.cause = options.cause
   }
 }
 
@@ -203,6 +215,43 @@ export class ResponseValidationError extends RequestError {
     this.cause = cause
     this.value = value
   }
+}
+
+/**
+ * True when an abort `reason` is a TIMEOUT: the client's own
+ * {@link TimeoutError}, or anything named `TimeoutError` — what
+ * `AbortSignal.timeout()` aborts with (a `DOMException`).
+ */
+export function isTimeoutReason(reason: unknown): boolean {
+  return (
+    reason instanceof TimeoutError ||
+    (typeof reason === 'object' && reason !== null && (reason as { name?: unknown }).name === 'TimeoutError')
+  )
+}
+
+/**
+ * The error an ABORTED request settles with, read from its signal's reason.
+ *
+ * - The client's own timeout aborts the signal with its {@link TimeoutError},
+ *   so that same object comes back: a middleware, the transport and the
+ *   caller all see one timeout.
+ * - Any other timeout reason (`AbortSignal.timeout()` on the caller's signal)
+ *   is a timeout too: a new {@link TimeoutError} whose `cause` is that reason.
+ *   A timeout must never end as a silent cancellation.
+ * - Any other reason (a string, an `Error`, an object) is a cancellation: it
+ *   stays on `signal.reason` untouched, and the request settles with an
+ *   {@link AbortError}.
+ *
+ * Callers use it only for the failure the abort itself caused (see
+ * `settledFailure` in `client.ts`); an error a middleware threw for its own
+ * reasons passes through unchanged.
+ */
+export function abortErrorFor(signal: AbortSignal | undefined, request?: HttpRequest): RequestError {
+  const reason: unknown = signal?.reason
+  if (reason instanceof TimeoutError) return reason
+  if (isTimeoutReason(reason)) return new TimeoutError(undefined, request, { cause: reason })
+
+  return new AbortError(request)
 }
 
 /**
