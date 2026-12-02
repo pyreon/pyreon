@@ -391,6 +391,29 @@ describe('announcements', () => {
     expect(live()).toBe('2 results')
     expect(titles()).toEqual(['Acme', 'Acorn'])
   })
+
+  // #4932: a failed request drops the rows of the older query; <CommandError> says why, the live region announces it.
+  it('a failed request lists no stale rows, shows the error (hidden from assistive technology) and announces it', async () => {
+    const commands = registry(cmd('s', { title: 'Search customers…', children: (q) => (q === '' ? Promise.resolve([cmd('c1', { title: 'Acme' })]) : Promise.reject(new Error('offline'))) }))
+    await openWith(commands, { debounce: 0 })
+    await userEvent.keyboard('{Enter}')
+    await sleep()
+    expect(titles()).toEqual(['Acme'])
+    expect(dialog()!.querySelector('.pcmd-error')).toBeNull()
+    await userEvent.keyboard('x')
+    await sleep()
+    expect(titles()).toEqual([])
+    expect(input().getAttribute('aria-activedescendant') ?? '').toBe('')
+    const shown = dialog()!.querySelector<HTMLElement>('.pcmd-error')!
+    expect(shown.textContent).toBe('Failed: offline')
+    expect(shown.getAttribute('aria-hidden')).toBe('true')
+    expect(shown.getBoundingClientRect().height).toBeGreaterThan(0)
+    expect(dialog()!.querySelector('.pcmd-empty')).toBeNull()
+    expect(live()).toBe('Failed: offline')
+    await sleep(250) // the open animation (120 ms) blends the colours while it runs
+    const results = await axe.run(dialog()!, { rules: { region: { enabled: false } } })
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([])
+  })
 })
 
 describe('an inline source', () => {

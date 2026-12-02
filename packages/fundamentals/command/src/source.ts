@@ -6,7 +6,10 @@ import type { Command } from './types'
 export type SourceFn = (query: string, signal: AbortSignal) => readonly Command[] | Promise<readonly Command[]>
 
 export interface Source {
-  /** The commands of the latest answer. Kept while a newer request is pending, so the list does not flicker. */
+  /**
+   * The commands of the latest answer. Kept while a newer request is pending, so the list does not flicker; emptied when the
+   * request for the current query fails, so rows answering an older query are never listed (or run) next to its error.
+   */
   readonly results: Signal<readonly Command[]>
   /** `true` from the request until its answer (the debounce wait included). */
   readonly loading: Signal<boolean>
@@ -46,46 +49,55 @@ export function createSource(debounceMs: number): Source {
     controller = null
   }
 
-  function settle(mine: number, answer: () => void): void {
-    if (mine !== ticket) return
-    try {
-      answer()
-    } catch (thrown) {
-      error.set(thrown)
-    }
-    loading.set(false)
+  /** The request for the current query failed: its error replaces the rows, which answered an older query. */
+  function fail(thrown: unknown): void {
+    results.set([])
+    error.set(thrown)
   }
 
+  function settle(mine: number, answer: () => void): void {
+    if (mine !== ticket) return
+    batch(() => {
+      try {
+        answer()
+      } catch (thrown) {
+        fail(thrown)
+      }
+      loading.set(false)
+    })
+  }
+
+  /**
+   * Never throws and always ends in exactly one settle (or stays loading only while a real thenable is pending): a synchronous
+   * throw, a `null`/`undefined` or other non-array answer, a thenable whose `then` throws, a rejection and a resolved non-array
+   * all clear the rows and set `error`. The first outcome wins, as with a promise.
+   */
   function start(load: SourceFn, query: string, mine: number): void {
     timer = null
     const own = new AbortController()
     controller = own
-    let answer: readonly Command[] | Promise<readonly Command[]>
-    try {
-      answer = load(query, own.signal)
-    } catch (thrown) {
-      settle(mine, () => error.set(thrown))
-
-      return
-    }
-    if (typeof (answer as PromiseLike<unknown>).then !== 'function') {
+    let done = false
+    const succeed = (value: unknown): void => {
+      if (done) return
+      done = true
       settle(mine, () => {
-        results.set(asList(answer))
+        results.set(asList(value))
         error.set(undefined)
       })
-
-      return
     }
-    ;(answer as Promise<readonly Command[]>).then(
-      (list) =>
-        settle(mine, () => {
-          results.set(asList(list))
-          error.set(undefined)
-        }),
-      (thrown: unknown) => {
-        if (!own.signal.aborted) settle(mine, () => error.set(thrown))
-      },
-    )
+    const reject = (thrown: unknown): void => {
+      if (done) return
+      done = true
+      if (!own.signal.aborted) settle(mine, () => fail(thrown))
+    }
+    try {
+      const answer: unknown = load(query, own.signal)
+      const then = answer == null ? undefined : (answer as { then?: unknown }).then
+      if (typeof then !== 'function') succeed(answer)
+      else (then as PromiseLike<unknown>['then']).call(answer, succeed, reject)
+    } catch (thrown) {
+      reject(thrown)
+    }
   }
 
   return {

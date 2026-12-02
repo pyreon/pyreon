@@ -36,6 +36,43 @@
 // can drive native signals. The payload is a plain string. Same unified
 // `window.pyreonPostMessage(...)` API on web + iOS.
 //
+// ## When the bridge exists (document start, `pyreonready`)
+//
+// The bridge must exist before the page's first script, as on iOS (a
+// `WKUserScript` at document start): a page that checks for it while it starts
+// must find it (#4958). `evaluateJavascript` from a page-lifecycle callback gives
+// no ordering against the new document's scripts, so before every load it
+// starts the host registers the bridge with
+// `WebViewCompat.addDocumentStartJavaScript` (androidx.webkit), when
+// `WebViewFeature.DOCUMENT_START_SCRIPT` is supported, for the origin the load
+// is expected to land on (`pyreonWebViewExpectedOrigin`); a server redirect to
+// another origin registers it again for that origin's later documents. It runs
+// through `pyreonWebViewDocumentStartScript`, which keeps it to the main frame of
+// that origin (see "Origin scope").
+//
+// This file never imports androidx.webkit: it is compiled into every app that
+// depends on @pyreon/hooks, `<WebView>` or not. The calls live in the use-gated
+// dir `native/kotlin-webview`, which `pyreon-native wire` adds (with the
+// artifact and an R8 keep rule) only to an app that uses `WebView`; the host
+// finds it by class name (PyreonWebViewDocumentStart.kt).
+//
+// The bridge (and the download shim, which does not run at document start yet)
+// is still evaluated from `onPageStarted` / `onPageFinished` (a no-op for the
+// bridge where document start already defined it). That is the whole mechanism
+// without androidx.webkit, on a WebView without the feature, and for the first
+// document after a cross-origin redirect: there the bridge appears after the
+// page started, and it dispatches a `pyreonready` window event when it does. The readiness
+// contract, identical on every target: use `window.pyreonPostMessage` if it is a
+// function, otherwise wait for `pyreonready` (`connectWebHost` does this and
+// queues what is emitted meanwhile).
+//
+// A document-start bridge can post before `onPageStarted` pinned the origin of
+// the host's load; such messages are held (at most
+// `PYREON_WEBVIEW_HELD_MESSAGES_MAX`) and delivered once the page has started,
+// on the same origin check (`pyreonWebViewMessageRoute`). Each message carries
+// the id of the host load whose bridge sent it, so a message from the page
+// being replaced is not mistaken for one from the new page.
+//
 // ## DOM storage (`domStorage`)
 //
 // `WebSettings.domStorageEnabled` is `false` by default on Android, which
@@ -64,7 +101,9 @@
 // `PyreonWebViewError` when a main-frame load fails: `"load"` (offline, DNS,
 // refused, TLS: `onReceivedError`), `"http"` (a status of 400 or more:
 // `onReceivedHttpError`) or `"crash"` (the renderer kept dying and the host
-// stopped reloading, see `rendererGone`). A failed image or XHR is the page's
+// stopped reloading, see `rendererGone`). A download that could not be saved is
+// NOT an `onError` (the page is fine): it goes to `onDownloadError` (see
+// "Downloads"). A failed image or XHR is the page's
 // business, and a cancellation (`net::ERR_ABORTED`) is not an error. Android
 // still shows its own error page underneath; the app puts its screen over it.
 // A changed `reloadKey` loads `html` / `src` again (the way to retry: setting
@@ -103,12 +142,15 @@
 //   applied to every http(s) main-frame request in `shouldInterceptRequest` (an
 //   off-origin one gets an empty 204 and the page stays).
 //   Sub-frames navigate freely but never get the bridge or the data.
-// - `addJavascriptInterface` exposes `__pyreonNative` to EVERY frame and there
-//   is no per-frame filter without androidx.webkit, so the shim — evaluated in
-//   the main frame only, and only on the allowed origin — closes over a
-//   per-view random token that every message must carry; a cross-origin
-//   sub-frame cannot read it. Each message is also dropped unless the main
-//   frame still shows the allowed origin.
+// - `addJavascriptInterface` exposes `__pyreonNative` to EVERY frame and has
+//   no per-frame filter, so the shim — run in the main frame only, and only on
+//   the allowed origin — closes over a per-view random token that every message
+//   must carry; a cross-origin sub-frame cannot read it. Each message is also
+//   dropped unless the main frame still shows the allowed origin. A
+//   document-start script is injected into every frame its origin rules match
+//   (`*` for `file://`, which no rule can name), so the bridge carries its own
+//   guard (`pyreonWebViewDocumentStartScript`: top frame, expected origin) and
+//   reaches exactly the frames the evaluated shim reached.
 // - `data` is pushed, and a host-group relay evaluated, only while the main
 //   frame shows the allowed origin.
 // - No file access beyond `file:///android_asset/` (`allowFileAccess`,
@@ -116,7 +158,7 @@
 //   `allowContentAccess` all false), and a bundled `src` with a `..` segment,
 //   a scheme or a backslash is refused.
 //
-// ## Downloads (`onDownload` / `saveDownloads`)
+// ## Downloads (`onDownload` / `onDownloadError` / `saveDownloads`)
 //
 // An Android WebView with no `DownloadListener` drops every download: an
 // `<a download>` link, a `Content-Disposition: attachment` response and a type
@@ -140,15 +182,29 @@
 // - Otherwise saved, and reported only once that can happen: an `http(s)` URL
 //   when `DownloadManager` has queued it (public Downloads from API 29, the
 //   app's own Downloads directory before that without WRITE_EXTERNAL_STORAGE;
-//   a notification either way). The page's cookies go only to its own exact
+//   a notification either way). A queued download can still fail (a 404, the
+//   network, a full disk): the host watches `ACTION_DOWNLOAD_COMPLETE` for the
+//   downloads it queued, only while one is pending and the host composable
+//   exists (across a renderer swap, which replaces only the WebView), and
+//   reports a failed one (`pyreonDownloadManagerOutcome`) to `onDownloadError`. The page's cookies go only to its own exact
 //   origin: the host follows redirects itself first, because `DownloadManager`
-//   repeats a request's headers on every redirect. A `blob:` / `data:` URL
-//   exists only inside the page: the shim starts reading a `blob:` link AT THE
-//   CLICK (the common snippet revokes it right after `a.click()`), the page
-//   streams it over the bridge in 1 MB chunks into a cache file (memory stays
-//   at one chunk; 256 MB cap), and the system "save as" picker
-//   (`ACTION_CREATE_DOCUMENT`) lets the user choose where it goes. A read that
-//   fails is not reported.
+//   repeats a request's headers on every redirect. A `blob:` URL exists only
+//   inside the page: the shim keeps the Blob behind every URL the page mints
+//   (`URL.createObjectURL`) and takes it AT THE CLICK (the common snippet
+//   revokes the URL right after `a.click()`), the page streams it over the
+//   bridge in 1 MB chunks into a cache file (memory stays at one chunk; 256 MB
+//   cap), and the system "save as" picker (`ACTION_CREATE_DOCUMENT`) lets the
+//   user choose where it goes. The Blob is read with `FileReader`, not
+//   `fetch`, so a page CSP of `connect-src 'self'` does not block it (#4945;
+//   see "The page side of a blob: download" in PyreonWebChromePolicy.kt). A
+//   `data:` URL carries its bytes and is decoded by the host
+//   (`pyreonDecodeDataUrl`), then goes to the same picker.
+//   An allowed download that cannot be saved (an unreadable or CSP-blocked
+//   blob, too large, no cache space, DownloadManager refusing it or failing it
+//   after queueing, the chosen location not writable) is logged, and reported
+//   to `onDownloadError` (a `PyreonWebViewDownloadError` with a reason code)
+//   when the app passed one; it is never silent. The user cancelling the
+//   picker or the system download is not an error.
 //   Nothing is written where the user can see it without the user choosing it
 //   (the picker) or the system showing it (the DownloadManager notification).
 //
@@ -229,7 +285,8 @@ object PyreonWebViewRendering {
  * `sessionStorage` work in the hosted page; `false` opts out. [onDownload] is
  * called for each download the page starts, which the host then saves for the
  * user unless [saveDownloads] is `false` (read once at creation; see
- * "Downloads" in the file header). [onLoad] / [onError] report the main
+ * "Downloads" in the file header); [onDownloadError] gets each allowed
+ * download that could not be saved. [onLoad] / [onError] report the main
  * frame's load outcome, a changed [reloadKey] loads the page again, and
  * [backNavigation] sends system Back into the page's history (see the file
  * header).
@@ -248,6 +305,7 @@ fun PyreonWebView(
     onError: ((PyreonWebViewError) -> Unit)? = null,
     reloadKey: String? = null,
     backNavigation: Boolean = false,
+    onDownloadError: ((PyreonWebViewDownloadError) -> Unit)? = null,
 ) {
     // Per-view bridge state survives recomposition; the WebViewClient +
     // JS bridge (set once in `factory`) close over it, reading the latest
@@ -266,6 +324,10 @@ fun PyreonWebView(
     val chrome = rememberPyreonWebChrome()
     // A delayed reload after a renderer loss must not outlive the host.
     DisposableEffect(state) { onDispose { pyreonWebViewMainHandler.removeCallbacksAndMessages(state) } }
+    // Queued system downloads are watched for the host's whole life, across a
+    // renderer swap (whose onRelease only releases the old view); they stop
+    // being watched when the host itself leaves the composition (#4957).
+    DisposableEffect(chrome) { onDispose { chrome.dispose() } }
     // A new WebView after the renderer process is gone (see `rendererGone`).
     key(state.generation.intValue) {
         AndroidView(
@@ -284,7 +346,12 @@ fun PyreonWebView(
             onRelease = { view ->
                 PyreonWebViewGroups.leave(state)
                 // After a renderer loss the replacement may already be in `state`.
-                if (state.webView?.get() === view) state.webView = null
+                if (state.webView?.get() === view) {
+                    state.webView = null
+                    state.docStart = null
+                    state.docStartOrigin = null
+                    state.heldMessages.clear()
+                }
                 // A pending file chooser / permission / dialog / save must still be answered.
                 chrome.release()
                 // Page downloads still streaming are discarded with the view.
@@ -341,6 +408,7 @@ fun PyreonWebView(
                 state.onDownload = onDownload
                 state.onLoad = onLoad
                 state.onError = onError
+                state.onDownloadError = onDownloadError
                 val key = pyreonWebViewLoadKey(html, src, reloadKey)
                 if (state.loadedKey != key) {
                     // html/src changed → (re)load; onPageFinished pushes data. The
@@ -355,6 +423,10 @@ fun PyreonWebView(
                     // The app's new page starts a new history: Back must not return
                     // to the page the app replaced (see doUpdateVisitedHistory).
                     state.clearHistoryOnCommit = true
+                    // A new host load: its bridge carries a new id, and the page-side
+                    // scripts are registered for its document start BEFORE it begins.
+                    state.newLoad()
+                    pyreonWebViewArmDocumentStart(webView, state, pyreonWebViewExpectedOrigin(html, src))
                     if (!loadPyreonWebView(webView, html, src)) {
                         state.initialLoadPending = false
                         state.clearHistoryOnCommit = false
@@ -431,9 +503,14 @@ private fun pyreonHostClient(state: PyreonWebViewState, chrome: PyreonWebChrome)
             if (state.initialLoadPending) {
                 state.initialLoadPending = false
                 state.allowedOrigin = pyreonWebViewOrigin(url)
+                // A redirect landed elsewhere: this document missed the document-start
+                // scripts (the evaluation below covers it); its origin's later ones get them.
+                if (state.allowedOrigin != state.docStartOrigin) pyreonWebViewArmDocumentStart(view, state, state.allowedOrigin)
+                // What a document-start bridge posted before this point.
+                state.releaseHeldMessages()
             }
-            // Define the unified reverse-bridge API early so page
-            // scripts can call it — only on the allowed origin.
+            // The fallback where document start is unsupported or missed this
+            // document (a no-op where it ran) — only on the allowed origin.
             if (pyreonWebViewMayDeliver(url, state.allowedOrigin)) {
                 view.evaluateJavascript(state.bridgeShim(), null)
                 view.evaluateJavascript(pyreonWebViewDownloadShim(state.bridgeToken), null)
@@ -521,6 +598,10 @@ private fun pyreonHostClient(state: PyreonWebViewState, chrome: PyreonWebChrome)
             state.loaded = false
             state.allowedOrigin = null
             state.initialLoadPending = false
+            // The scripts were registered on the view that is gone.
+            state.docStart = null
+            state.docStartOrigin = null
+            state.heldMessages.clear()
             // The new view starts with no history.
             state.canGoBack.value = false
             state.failedUrl = null
@@ -631,6 +712,24 @@ private class PyreonWebViewState {
         downloadIntents.clear()
         downloadBusySinceMs = null
     }
+
+    var onDownloadError: ((PyreonWebViewDownloadError) -> Unit)? = null
+
+    /**
+     * An allowed download could not be saved: never silent (#4945). Always one
+     * `[Pyreon] <WebView>` log line (the runtime's logging convention), and
+     * `onDownloadError` when the app passed one. Never `onError`: that is the
+     * page's own load outcome, and the page is fine. Main thread only.
+     */
+    fun downloadFailed(download: PyreonWebViewDownload, problem: PyreonDownloadProblem) {
+        val message = pyreonWebViewDownloadFailure(download.filename, problem.why)
+        val handler = onDownloadError
+        android.util.Log.w(
+            "PyreonWebView",
+            "[Pyreon] <WebView>: $message" + (if (handler == null) " Pass onDownloadError to handle it." else ""),
+        )
+        handler?.invoke(PyreonWebViewDownloadError(download.url, download.filename, message, problem.reason))
+    }
     /** The hosted WebView — a sibling relay evaluates into it. */
     var webView: WeakReference<WebView>? = null
     /** The host group this page joined (null = none). */
@@ -658,11 +757,90 @@ private class PyreonWebViewState {
         return pyreonWebViewMayDeliver(view.url, allowedOrigin)
     }
 
+    /** The id of the host load in progress or shown; every bridge message carries it. */
+    @Volatile
+    var loadId: String = "0"
+    private var loads = 0
+
+    /** A new host load starts: messages from the page it replaces are no longer its own. */
+    fun newLoad() {
+        loads++
+        loadId = loads.toString()
+        heldMessages.clear()
+        heldOverflowLogged = false
+    }
+
+    /** The registered document-start scripts and the origin they are for (main thread). */
+    var docStart: PyreonWebViewScriptHandle? = null
+    var docStartOrigin: String? = null
+
+    /** Messages this load's bridge posted before its page started (main thread; bounded). */
+    val heldMessages = ArrayList<String>()
+    private var heldOverflowLogged = false
+
+    /** The main-thread decision for one message from the page (see [pyreonWebViewMessageRoute]). */
+    fun receive(message: String, load: String?) {
+        when (pyreonWebViewMessageRoute(initialLoadPending, load == loadId, mainFrameAllowed())) {
+            PyreonWebViewMessageRoute.DELIVER -> deliver(message)
+            PyreonWebViewMessageRoute.DROP -> {}
+            PyreonWebViewMessageRoute.HOLD -> {
+                if (heldMessages.size < PYREON_WEBVIEW_HELD_MESSAGES_MAX) {
+                    heldMessages.add(message)
+                } else if (!heldOverflowLogged) {
+                    heldOverflowLogged = true
+                    android.util.Log.w(
+                        "PyreonWebView",
+                        "[Pyreon] <WebView>: the page posted more than $PYREON_WEBVIEW_HELD_MESSAGES_MAX messages before it started loading; later ones were dropped. Post fewer during startup.",
+                    )
+                }
+            }
+        }
+    }
+
+    /** The page started: deliver what was held, on the usual origin check. */
+    fun releaseHeldMessages() {
+        if (heldMessages.isEmpty()) return
+        val held = heldMessages.toList()
+        heldMessages.clear()
+        for (message in held) if (mainFrameAllowed()) deliver(message)
+    }
+
+    private fun deliver(message: String) {
+        // Reserved host-group traffic is consumed and never forwarded.
+        if (!PyreonWebViewGroups.handle(message, this)) onMessage?.invoke(message)
+    }
+
     /** The unified `window.pyreonPostMessage(...)` reverse-bridge API (mirror of
      *  the iOS WKUserScript shim), closing over this view's [bridgeToken]. */
-    fun bridgeShim(): String =
-        "(function(){var n=window.__pyreonNative,t=${JSONObject.quote(bridgeToken)};" +
-            "window.pyreonPostMessage=function(m){n.postMessage(t,String(m));};})();"
+    fun bridgeShim(): String = pyreonWebViewBridgeShim(bridgeToken, loadId)
+}
+
+/**
+ * Register the bridge to run at the start of every main-frame document of
+ * [origin] (see "When the bridge exists"), replacing any registered before.
+ * Nothing happens when the app was built without `native/kotlin-webview` or the
+ * system WebView lacks `DOCUMENT_START_SCRIPT` (the `onPageStarted` evaluation is
+ * then the mechanism), or when [origin] is null. Main thread only.
+ */
+private fun pyreonWebViewArmDocumentStart(view: WebView, state: PyreonWebViewState, origin: String?) {
+    val documentStart = pyreonWebViewDocumentStart ?: return
+    if (!documentStart.isSupported()) return
+    // Re-registered per load too: the bridge carries the load's id.
+    state.docStart?.remove()
+    state.docStart = null
+    state.docStartOrigin = null
+    if (origin == null) return
+    val script = pyreonWebViewDocumentStartScript(origin, listOf(state.bridgeShim()))
+    state.docStart = try {
+        documentStart.add(view, script, pyreonWebViewDocumentStartRules(origin))
+    } catch (e: IllegalArgumentException) {
+        android.util.Log.w(
+            "PyreonWebView",
+            "[Pyreon] <WebView>: cannot run the bridge at document start for $origin (${e.message}); it is defined when the page starts instead, and announced with the pyreonready event.",
+        )
+        null
+    }
+    if (state.docStart != null) state.docStartOrigin = origin
 }
 
 /**
@@ -752,15 +930,18 @@ private class PyreonJsBridge(private val state: PyreonWebViewState, private val 
         val bytes = try {
             android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
         } catch (e: IllegalArgumentException) {
-            download.fail("not base64")
+            download.fail(PYREON_DOWNLOAD_FAILED_UNREADABLE, "the page sent a chunk that is not base64")
             return false
         }
         return download.append(bytes)
     }
 
-    /** The page finished a download's transfer (error null) or gave up (error set). */
+    /**
+     * The page finished a download's transfer (error null) or gave up (error
+     * set, with its `onDownloadError` reason code).
+     */
     @JavascriptInterface
-    fun downloadDone(token: String?, id: String?, mimeType: String?, error: String?) {
+    fun downloadDone(token: String?, id: String?, mimeType: String?, error: String?, reason: String?) {
         if (!pyreonWebViewTokenMatches(state.bridgeToken, token) || id == null) return
         mainHandler.post {
             val download = state.pageDownloads.remove(id) ?: return@post
@@ -769,31 +950,33 @@ private class PyreonJsBridge(private val state: PyreonWebViewState, private val 
             if (!complete || error != null || !state.mainFrameAllowed()) {
                 download.discard()
                 state.downloadBusySinceMs = null
-                android.util.Log.w(
-                    "PyreonWebView",
-                    "[Pyreon] <WebView>: the page could not hand over the download \"${download.info.filename}\" (${error ?: download.failure ?: "the page left its origin"}), so it was not saved or reported.",
-                )
+                // The host's own failure (it stopped the transfer) is the precise one.
+                val problem = download.failure
+                    ?: error?.let { PyreonDownloadProblem(pyreonDownloadFailedReason(reason), it) }
+                    ?: PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_NAVIGATED, "the page left its origin before the transfer ended")
+                state.downloadFailed(download.info, problem)
                 return@post
             }
             val info = if (download.info.mimeType.isEmpty() && !mimeType.isNullOrEmpty()) download.info.copy(mimeType = mimeType) else download.info
             state.onDownload?.invoke(info)
-            chrome.saveDownloadFile(info, download.file) { state.downloadBusySinceMs = null }
+            chrome.saveDownloadFile(info, download.file) { problem ->
+                state.downloadBusySinceMs = null
+                if (problem != null) state.downloadFailed(info, problem)
+            }
         }
     }
 
+    /** `window.pyreonPostMessage(m)`: the token, the id of the host load whose bridge sent it, the message. */
     @JavascriptInterface
-    fun postMessage(token: String?, message: String?) {
+    fun postMessage(token: String?, load: String?, message: String?) {
         if (message == null) return
         // A frame without the main-frame shim's token (any sub-frame, whatever
         // its origin) gets nothing through.
         if (!pyreonWebViewTokenMatches(state.bridgeToken, token)) return
-        mainHandler.post {
-            // ...and only while the main frame shows the allowed origin (read on
-            // the main thread: WebView.getUrl() is main-thread only).
-            if (!state.mainFrameAllowed()) return@post
-            // Reserved host-group traffic is consumed and never forwarded.
-            if (!PyreonWebViewGroups.handle(message, state)) state.onMessage?.invoke(message)
-        }
+        // ...and only while the main frame shows the allowed origin (read on the
+        // main thread: WebView.getUrl() is main-thread only), or held until this
+        // load's page has started.
+        mainHandler.post { state.receive(message, load) }
     }
 }
 
@@ -807,19 +990,19 @@ internal class PyreonPageDownload(val info: PyreonWebViewDownload, val file: jav
     private var bytes = 0L
     /** Why the transfer failed, once it has. */
     @Volatile
-    var failure: String? = null
+    var failure: PyreonDownloadProblem? = null
         private set
 
     @Synchronized
-    fun fail(reason: String) {
-        if (failure == null) failure = reason
+    fun fail(reason: String, why: String) {
+        if (failure == null) failure = PyreonDownloadProblem(reason, why)
     }
 
     @Synchronized
     fun append(chunk: ByteArray): Boolean {
         if (failure != null) return false
         if (bytes + chunk.size > PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES) {
-            failure = "larger than $PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES bytes"
+            fail(PYREON_DOWNLOAD_FAILED_TOO_LARGE, "larger than $PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES bytes")
             return false
         }
         return try {
@@ -827,7 +1010,7 @@ internal class PyreonPageDownload(val info: PyreonWebViewDownload, val file: jav
             bytes += chunk.size
             true
         } catch (e: java.io.IOException) {
-            failure = "the cache file cannot be written: ${e.message}"
+            fail(PYREON_DOWNLOAD_FAILED_STORAGE, "the cache file cannot be written: ${e.message}")
             false
         }
     }
@@ -838,7 +1021,7 @@ internal class PyreonPageDownload(val info: PyreonWebViewDownload, val file: jav
         try {
             out.close()
         } catch (e: java.io.IOException) {
-            fail("the cache file cannot be closed: ${e.message}")
+            fail(PYREON_DOWNLOAD_FAILED_STORAGE, "the cache file cannot be closed: ${e.message}")
         }
         return failure == null
     }
@@ -908,17 +1091,24 @@ private fun pyreonWebViewDownloadStart(
     }
     state.downloadBusySinceMs = now
     when (route) {
-        PyreonDownloadRoute.SYSTEM -> chrome.systemDownload(download, userAgent, state.allowedOrigin) { queued ->
-            state.downloadBusySinceMs = null
-            if (queued) state.onDownload?.invoke(download)
-        }
+        PyreonDownloadRoute.SYSTEM -> chrome.systemDownload(
+            download,
+            userAgent,
+            state.allowedOrigin,
+            queued = { problem ->
+                state.downloadBusySinceMs = null
+                if (problem == null) state.onDownload?.invoke(download) else state.downloadFailed(download, problem)
+            },
+            // Reported once queued; a queued download can still fail (a 404, the
+            // network, a full disk): DownloadManager says so when it ends.
+            finished = { problem -> if (problem != null) state.downloadFailed(download, problem) },
+        )
         PyreonDownloadRoute.PAGE -> {
             val pending = try {
-                val dir = java.io.File(view.context.cacheDir, "pyreon-downloads").apply { mkdirs() }
-                PyreonPageDownload(download, java.io.File.createTempFile("download-", ".part", dir))
+                PyreonPageDownload(download, pyreonDownloadCacheFile(view.context))
             } catch (e: java.io.IOException) {
                 state.downloadBusySinceMs = null
-                android.util.Log.w("PyreonWebView", "[Pyreon] <WebView>: cannot stage the download \"${download.filename}\": ${e.message}")
+                state.downloadFailed(download, PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_STORAGE, "the cache file cannot be created: ${e.message}"))
                 return
             }
             val id = state.newDownloadId()
@@ -926,8 +1116,72 @@ private fun pyreonWebViewDownloadStart(
             // The token goes only into the main frame of the allowed origin (checked above).
             view.evaluateJavascript(pyreonWebViewDownloadFetchScript(url, state.bridgeToken, id), null)
         }
+        PyreonDownloadRoute.INLINE -> {
+            // A `data:` URL carries its bytes: decoded here, never fetched by the
+            // page (a page fetch is subject to its CSP connect-src). Off the main
+            // thread: the URL can be large.
+            val context = view.context
+            Thread {
+                var file: java.io.File? = null
+                var type = ""
+                val problem: PyreonDownloadProblem? = try {
+                    val decoded = pyreonDecodeDataUrl(url)
+                    type = decoded.mimeType
+                    val bytes = decoded.bytes
+                    if (bytes == null) {
+                        PyreonDownloadProblem(decoded.reason, decoded.failure ?: "the data: URL could not be decoded")
+                    } else {
+                        val target = pyreonDownloadCacheFile(context)
+                        // Assigned BEFORE writing: a failed write must still delete it.
+                        file = target
+                        target.writeBytes(bytes)
+                        null
+                    }
+                } catch (e: Throwable) {
+                    // Anything, an OutOfMemoryError on a huge data: URL included:
+                    // uncaught on this thread it would end the app and leave the
+                    // host "busy" (no download until the stale timeout).
+                    file?.delete()
+                    file = null
+                    PyreonDownloadProblem(
+                        when (e) {
+                            is java.io.IOException -> PYREON_DOWNLOAD_FAILED_STORAGE
+                            is OutOfMemoryError -> PYREON_DOWNLOAD_FAILED_TOO_LARGE
+                            else -> PYREON_DOWNLOAD_FAILED_UNREADABLE
+                        },
+                        "the data: URL could not be decoded or written: ${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
+                val saved = file
+                val mime = type
+                // Always reached (every throwable is caught above): the busy flag is reset on every path.
+                pyreonWebViewMainHandler.post {
+                    if (problem != null || saved == null || !state.mainFrameAllowed()) {
+                        saved?.delete()
+                        state.downloadBusySinceMs = null
+                        state.downloadFailed(
+                            download,
+                            problem ?: PyreonDownloadProblem(PYREON_DOWNLOAD_FAILED_NAVIGATED, "the page left its origin before the file was ready"),
+                        )
+                        return@post
+                    }
+                    val info = if (download.mimeType.isEmpty()) download.copy(mimeType = mime) else download
+                    state.onDownload?.invoke(info)
+                    chrome.saveDownloadFile(info, saved) { saveProblem ->
+                        state.downloadBusySinceMs = null
+                        if (saveProblem != null) state.downloadFailed(info, saveProblem)
+                    }
+                }
+            }.start()
+        }
         PyreonDownloadRoute.UNSUPPORTED -> {}
     }
+}
+
+/** A fresh cache file for a download the user has not placed yet. */
+private fun pyreonDownloadCacheFile(context: Context): java.io.File {
+    val dir = java.io.File(context.cacheDir, "pyreon-downloads").apply { mkdirs() }
+    return java.io.File.createTempFile("download-", ".part", dir)
 }
 
 /** Push the latest JSON into `window.__pyreonData` + fire `pyreondata`. */

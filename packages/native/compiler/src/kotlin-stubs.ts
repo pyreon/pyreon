@@ -103,6 +103,19 @@ fun <T> derivedStateOf(block: () -> T): State<T> = MutableState(block())
 @Composable
 fun <T> remember(calculation: () -> T): T = calculation()
 
+// The keyed overloads (androidx.compose.runtime): a computed over props is remembered per key set.
+@Composable
+fun <T> remember(key1: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, key3: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(vararg keys: Any?, calculation: () -> T): T = calculation()
+
 // LaunchedEffect — used by PyreonSuspenseWrapper (PR-3.2). Stub
 // just invokes the block synchronously; runtime semantics are
 // irrelevant for stub-compilation.
@@ -1125,11 +1138,13 @@ fun PyreonGesture(
 // produces.
 @Composable
 @Suppress("UNUSED_PARAMETER")
-fun PyreonWebView(html: String? = null, src: String? = null, data: String? = null, onMessage: ((String) -> Unit)? = null, modifier: Modifier = Modifier, domStorage: Boolean = true, onDownload: ((PyreonWebViewDownload) -> Unit)? = null, saveDownloads: Boolean = true, onLoad: (() -> Unit)? = null, onError: ((PyreonWebViewError) -> Unit)? = null, reloadKey: String? = null, backNavigation: Boolean = false) {}
+fun PyreonWebView(html: String? = null, src: String? = null, data: String? = null, onMessage: ((String) -> Unit)? = null, modifier: Modifier = Modifier, domStorage: Boolean = true, onDownload: ((PyreonWebViewDownload) -> Unit)? = null, saveDownloads: Boolean = true, onLoad: (() -> Unit)? = null, onError: ((PyreonWebViewError) -> Unit)? = null, reloadKey: String? = null, backNavigation: Boolean = false, onDownloadError: ((PyreonWebViewDownloadError) -> Unit)? = null) {}
 
 data class PyreonWebViewDownload(val url: String, val filename: String, val mimeType: String)
 data class PyreonWebViewError(val kind: String, val code: Int, val description: String, val url: String)
 typealias WebViewError = PyreonWebViewError
+data class PyreonWebViewDownloadError(val url: String, val filename: String, val message: String, val reason: String)
+typealias WebViewDownloadError = PyreonWebViewDownloadError
 
 // PyreonJson — mirror of @pyreon/native-runtime-kotlin's PyreonJson.kt.
 // Stub so the kotlinc validate gate resolves \`PyreonJson.encode(signal)\`

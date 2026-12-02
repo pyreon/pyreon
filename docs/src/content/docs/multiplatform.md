@@ -1390,6 +1390,7 @@ every warning; treat any warning as "this construct is outside v1."
 | array literals + spreads | `[...xs, item]` → concatenation |
 | a component, `const`, helper or store EXPORTED by another `.tsx` file of the app | the app's files compile into one Swift module / Kotlin package. An exported binding ANOTHER COMPILED FILE IMPORTS AND USES (directly, or through a hook inlined into it) is declared module-visible (Swift `let` / internal, Kotlin `internal val`) and the importer reads it (#4968); every other export stays file-private, so two files exporting a common name (`TITLE`, `styles`, `config`) still build. An imported component's call site is lowered from the props its own file declares — `on*` callbacks, spreads, render props, children, Swift's declaration-order arguments, and its inline prop structs (#4969); a store imported from the file that defines it reads that file's singleton, inline (`useAuth().store.token()`, also inside a `bearer(() => …)` token) or bound (`const auth = useAuth()`) (#4953); a call of a module function or closure const (this file's or an imported one) keeps its call, unless a closer binding of that name shadows it where the call is written (a signal, computed, const, destructured prop, local function, callback or loop parameter, a handler's own local, a `catch` parameter), exactly as in TypeScript; a prop read as `props.x` shadows nothing. Resolved through named, default and aliased exports, re-exports, barrels and `tsconfig`/`jsconfig` `paths` + `baseUrl`, resolved as TypeScript resolves them (`extends`, and a solution-style `references` layout such as Vite's `tsconfig.app.json`; `module-index.ts`, `module-resolve.ts`). `native check --source=<file or subdirectory>` knows the whole app source tree (`--app-source`, else the package's `src/` or the top-level folder holding `--source`, such as `app/`) and reports only on what `--source` names. NAMED: an import under another name than the declaration's, a namespace import read as `UI.Panel`, a value from a `.ts` module or a `.tsx` outside the build, an import whose module or export is not found, and — by `build` / `check` — a module-visible name another file also declares (a redeclaration natively). Module `signal()` state stays file-local (named, see below) |
 | zero-param accessor arrows in condition positions | unwrap to their body (`when={() => cond()}`) |
+| BLOCK-bodied accessors (`each={() => { const kept = …; return kept }}`, `when`, a primitive's or `<WebView>`'s value prop, a text child, an invoked `(() => { …; return x })()`) | at the component's own JSX level, on `<For>` / `<Show>` / `<WebView>` or a primitive, a block whose every path returns a non-JSX value is lifted into a synthetic component `computed` and read from there (`block-accessor-lift.ts`; both targets, compiled by `native-block-accessor.test.ts`). Every reader of an accessor — the compiler's and every package plugin's (a chart host's `data`, a Flow `<path d>`) — goes through one helper (`accessorBody`, exported from `@pyreon/native-compiler/plugin-api`), so any block it cannot lower — inside a callback (a `<For>` row, a render prop), with a path that returns nothing, returning JSX on a path, or `async` — is NAMED on both targets, never read as `""` in silence (#4950). The emit still carries the empty value, so the warning is the fix's pointer. `native-block-accessor-readers.test.ts` parses the compiler's and every plugin's sources and fails on any other read of a zero-parameter arrow's `.body`. On Android a computed (lifted or written) that reads a prop or a plain `value` binding is `remember`ed keyed on them, so it recomputes when they change. On a USER component's prop a block arrow is never lifted and is passed through as a closure: right for a prop the component declares as a function. On a prop it declares as a VALUE (`title: string`, optional or not) the closure is a type error on both targets, so the shape is warned BY NAME on both (`<Label title>: a block-bodied arrow … is passed to \`title\`, which \`Label\` declares as a value`) and the native build fails until the statements move into a component-level `computed` or the arrow gets an expression body. A prop whose type the compiler cannot see (a component from another file) gets no such warning |
 | zero-arg accessors in TEXT/child position | both spellings resolve to the VALUE: the inline arrow `{() => shout()}` unwraps to its body, and a bare reference to a zero-arg function (`const shout = () => …` used as `{shout}`) is CALLED. Native has no accessor concept — the surrounding body re-runs — so the call is the equivalent. Scope is text/child position and arity zero: a bare reference in PROP position (`onPress={handler}`) stays a reference, and a function taking arguments is left alone |
 | a type imported from another source file (`import type { Item } from './Shared'`) | an alias, `interface`, string union or TS `enum` from a sibling `.tsx` types the importing file (its fields are known, through re-exports and the types it names in turn) and is DECLARED ONCE — not copied into every importer, which was an invalid redeclaration on both targets (#4949). A render callback handed to a sibling's component gets that component's declared parameter types. Who declares it is decided per TYPE by what the build compiles (its input set): a type whose home file is compiled is declared there; one from a module the build does not compile (a `.ts` module, a `.tsx` outside `--source`) by the first compiled file, in case-insensitive path order, that copies that type in — so files importing different types of one shared `types.ts` each declare their own; a file compiled on its own declares what it imports. `build` / `check` name two different types of one name, saying whether each file declares its own or imports one. An aliased type import is named, not resolved. `check --typecheck` compiles the whole app module (every file, the runtime and every installed package's co-located Swift) against the iOS simulator SDK (the macOS SDK when only Command Line Tools are installed, said in the result; a compiler that hangs or cannot start is a named result), so a co-located capability (`useFetch` → `PyreonFetch`) and a sibling's type are found (#4944) |
 
@@ -1685,6 +1686,37 @@ const selected = signal('')
 bar.addEventListener('click', () => window.pyreonPostMessage(region))
 ```
 
+**When the bridge exists.** Every host defines `window.pyreonPostMessage`
+before the page's first script wherever the platform allows it: iOS always (a
+document-start `WKUserScript`), Android when the system WebView supports
+androidx.webkit's document-start scripts (`WebViewCompat.addDocumentStartJavaScript`),
+and the web for `html` (the `srcdoc` starts with the bridge). Otherwise (a web
+`src` page, an Android WebView without that feature, the first page after a
+cross-origin redirect) it appears after the page started, and the host
+dispatches a `pyreonready` window event when it does. A page that posts while it
+starts therefore uses the bridge if it is a function and otherwise waits for
+that event; it never needs to poll, and `connectWebHost().emit` does it for you,
+keeping what it is given meanwhile:
+
+```js
+function whenHosted(cb) {
+  if (typeof window.pyreonPostMessage === 'function') cb()
+  else window.addEventListener('pyreonready', cb, { once: true })
+}
+whenHosted(() => window.pyreonPostMessage('ready'))
+```
+
+On Android the document-start bridge needs androidx.webkit, which
+`pyreon-native wire` adds (with an R8 keep rule) only to an app whose code
+uses `<WebView>`; an app without it builds and uses the late bridge plus
+`pyreonready`. An app module from create-multiplatform 0.54 or earlier (it does
+not read `pyreon-native.dependencies`) keeps building with the late bridge, and
+`wire` prints the Gradle lines that bring the document-start one in
+(androidx.webkit 1.18 needs compileSdk 33 and minSdk 24).
+On the web a `srcdoc` page inherits the app's Content-Security-Policy: under a
+`script-src` without `'unsafe-inline'` the bridge arrives on load (announced by
+`pyreonready`) instead of at document start.
+
 Together these make a webview-hosted chart a first-class interactive
 member of the native app: live native data flows in, user events flow
 back out. `packages/native/compiler/src/fixtures/showcase-analytics.tsx`
@@ -1731,20 +1763,26 @@ response, or a type the engine cannot display — calls
 `onDownload({ url, filename, mimeType })` and is then saved for the user: on
 iOS through a `WKDownload` and the share sheet (Save to Files, AirDrop, …), on
 Android through `DownloadManager` (http(s), with its notification) or, for a
-`blob:` / `data:` URL that only the page can read, by reading it in the page
-and opening the system "save as" picker. `saveDownloads={false}` leaves every
-download to `onDownload`. Without this both hosts silently dropped downloads.
+`blob:` URL that only the page can read, by reading the Blob in the page (not
+with `fetch`, so a page CSP of `connect-src 'self'` does not block it), and a
+`data:` URL decoded by the host, then the system "save as" picker.
+`saveDownloads={false}` leaves every download to `onDownload`. Without this both
+hosts silently dropped downloads. A download that cannot be saved calls
+`onDownloadError({ url, filename, message, reason })` (never `onError`, which
+stays the page's load outcome) and is logged either way; on Android that
+includes an `http(s)` download that fails after `DownloadManager` queued it.
 Downloads are scoped like the bridge: only the MAIN frame on the host's origin,
 after a user gesture there (one download per gesture, recorded on iOS by a
 script in an isolated content world the page cannot forge, on Android by the
 token-holding main-frame shim), one at a time; anything else is refused with a
 `[Pyreon] <WebView>` log and no `onDownload`. The `/webhost` screen's
 "Download CSV" export (a detached `<a download>` on a `blob:` URL revoked
-right after the click) is asserted in the device lanes: `onDownload` receives
-the page's file name and the share sheet / save picker opens. The `http(s)` →
+right after the click, on a page that sends `connect-src 'self'`) is asserted
+in the device lanes: `onDownload` receives the page's file name, the share
+sheet / save picker opens, and `onDownloadError` stays silent. The `http(s)` →
 `DownloadManager` path and the `Content-Disposition` / undisplayable-type
 routes are covered by the policy unit tests only. On the web the browser
-handles downloads in the iframe and the two props are ignored.
+handles downloads in the iframe and the download props are ignored.
 
 ### The `/webview` subpaths — web engines that cross by HOSTING
 

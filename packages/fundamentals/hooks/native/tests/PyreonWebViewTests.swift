@@ -31,6 +31,7 @@ enum PyreonWebViewTests {
         originScope()
         rendererGone()
         MainActor.assumeIsolated { backNavigation() }
+        MainActor.assumeIsolated { bridgeAtDocumentStart() }
         downloads()
         print("[PyreonWebViewTests] all assertions passed")
         #endif
@@ -65,6 +66,14 @@ enum PyreonWebViewTests {
     /// Downloads (#4828): which responses become downloads, and the name a
     /// download is saved under. Mirrored by `PyreonWebChromePolicyTest.kt`.
     static func downloads() {
+        // A failed download is never silent (#4945): the onError description, same text as Kotlin.
+        check(
+            pyreonWebViewDownloadFailure(filename: "export.csv", reason: "Failed to fetch.") == "the download \"export.csv\" was not saved: Failed to fetch.",
+            "failure text: \(pyreonWebViewDownloadFailure(filename: "export.csv", reason: "Failed to fetch."))"
+        )
+        check(pyreonDownloadFailedReasons == ["csp", "unreadable", "too-large", "fetch", "storage", "save", "navigated"], "the reason set, same as Kotlin and TS")
+        let e = PyreonWebViewDownloadError(url: "blob:x", filename: "a.csv", message: "m", reason: "fetch")
+        check(e.reason == "fetch" && e.filename == "a.csv", "onDownloadError carries the reason and the name")
         // Attachment wins over a displayable type; inline / absent follow the type.
         check(pyreonWebViewResponseIsDownload(canShowMIMEType: true, contentDisposition: "attachment; filename=\"a.csv\""), "attachment is a download")
         check(pyreonWebViewResponseIsDownload(canShowMIMEType: true, contentDisposition: " ATTACHMENT "), "bare attachment, any case")
@@ -254,6 +263,30 @@ enum PyreonWebViewTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         check(web.canGoForward && web.url?.fragment == nil, "a data-only update does not load the page again (a load drops the forward entry)")
         print("[PyreonWebViewTests] back navigation assertions passed")
+    }
+
+    /// #4958: the bridge exists before the page's FIRST script (a document-start
+    /// user script), so a page that checks for it while it starts finds it and
+    /// what it posts then reaches `onMessage`. The same page is the Android
+    /// device test `PyreonWebViewDocumentStartTest`.
+    @MainActor
+    static func bridgeAtDocumentStart() {
+        func spin(_ what: String, until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(20)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            check(done(), "timed out waiting for \(what)")
+        }
+        let coordinator = _PyreonWebViewCoordinator()
+        var got: [String] = []
+        coordinator.onMessage = { got.append($0) }
+        let web = _makePyreonWebView(coordinator: coordinator, domStorage: true)
+        let html = "<!doctype html><script>var t=typeof window.pyreonPostMessage;"
+            + "if(t==='function')window.pyreonPostMessage('startup:'+t);</script>"
+        _syncPyreonWebView(web, coordinator: coordinator, html: html, src: nil, data: nil, reloadKey: nil, backNavigation: false)
+        spin("the startup message") { !got.isEmpty }
+        check(got == ["startup:function"], "the page's first script saw the bridge and its message arrived (got \(got))")
+        check(_pyreonReverseBridgeShim.contains("pyreonready"), "the shim announces itself like the other hosts")
+        print("[PyreonWebViewTests] document-start bridge assertions passed")
     }
     #endif
 }
