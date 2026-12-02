@@ -166,7 +166,7 @@ The main entry re-exports everything from `/use-head` + `/provider` for ergonomi
 ## Caveats
 
 - `useHead()` called outside any `HeadProvider` / `renderWithHead` boundary is a **silent no-op** (does not throw).
-- Streaming SSR (`@pyreon/server` `mode: 'stream'`): `useHead()` registered before the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) is written into `<head>`. Anything registered later is applied on the client by an inline script carrying only what changed, which crawlers that do not run scripts never see. Register a page's title and SEO meta before its first await and outside Suspense.
+- Streaming SSR (`@pyreon/server` `mode: 'stream'`): `useHead()` registered before the render's first flush point (its first await outside Suspense, its first 4 KB, or the end of the shell) is written into `<head>`. Anything registered later is applied on the client by an inline script carrying only what changed, which crawlers that do not run scripts never see. Register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags.
 - Speculation Rules are a declarative HINT. Supported browsers prefetch/prerender at their discretion; non-supporting browsers ignore the tag. It is NOT a replacement for `RouterLink prefetch`, which warms loader data.
 
 ## Documentation

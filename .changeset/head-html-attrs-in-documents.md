@@ -13,6 +13,6 @@ Under ISR the attributes are part of the cached HTML: every visitor gets the att
 - `@pyreon/server`: `renderPage` returns `htmlAttrs` / `bodyAttrs`. `TemplateData` (for `processTemplate` / `processCompiledTemplate`) accepts them.
 - On the client, `htmlAttrs: { class }` on `<html>` / `<body>` now adds and removes only its own tokens, instead of replacing the template's class.
 
-Streaming mode (`ssr: { mode: 'stream' }`) still flushes the shell before the app renders and carries no `useHead()` output; there the attributes are applied after hydration, as before.
+Streaming mode (`ssr: { mode: 'stream' }`) writes them into the shell's tags too (see the streaming `useHead()` change, #5011).
 
 Upgrade note (`@pyreon/head`): `useHead({ htmlAttrs: { class } })` / `bodyAttrs: { class }` used to REPLACE the element's whole `class` on the client, dropping the template's classes. It now adds its tokens and later removes only the tokens it added, tracked in `data-pyreon-head-class`; a token that was already on the element (from the template or the app) is never removed by head. So a template class plus an overriding head class now yields BOTH classes, on the server and on the client: template `class="light"` with `htmlAttrs: { class: 'dark' }` gives `class="light dark"`, where the client used to end with just `dark`. If you relied on the replacement to clear a template class, remove that class from the template instead. A `true` value is now written as a bare attribute (`hidden`, not `hidden="true"`).

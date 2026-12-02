@@ -50,13 +50,15 @@ interface HeadDelta {
 //   appended. A created `<script>` runs when inserted, ONCE per delivery: a
 //   script whose key changed content is replaced (and so runs) once.
 // - `a` / `b`: the `<html>` / `<body>` rule of `dom.ts` `syncElementAttrs` +
-//   `syncClassTokens` (#5009): names head set before and no longer sets are
-//   removed (`data-pyreon-head-attrs`), `class` is a token list where head
-//   owns only the tokens it ADDED (`data-pyreon-head-class`), every other
-//   attribute is set. PARITY: until #5009 lands on main this is the only copy
-//   of that rule on this branch; after it lands, `dom.ts` carries the same
-//   rule and the two must agree (`stream-head-update.test.ts` locks this one).
-const APPLIER = `window.__PHS=function(p){var d=document,H=d.head,A=${JSON.stringify(HEAD_ATTR)},M=A+"-attrs",C=A+"-class";`
+//   `syncClassTokens`: names head set before and no longer sets are removed
+//   (`data-pyreon-head-attrs`), `class` is a token list where head owns only
+//   the tokens it ADDED (`data-pyreon-head-class`), every other attribute is
+//   set. It reads the markers the shell's tags carry (`applyDocumentAttrs`).
+//   PARITY: a second copy of `dom.ts`'s rule (this runs before any module, so
+//   it cannot import it); `stream-attrs-parity.test.ts` runs both over the same
+//   table of cases and fails when they diverge.
+/** @internal Exported for the parity test only. */
+export const APPLIER = `window.__PHS=function(p){var d=document,H=d.head,A=${JSON.stringify(HEAD_ATTR)},M=A+"-attrs",C=A+"-class";`
   + 'function q(k){return H.querySelector("["+A+"=\\""+(window.CSS&&CSS.escape?CSS.escape(k):k.replace(/["\\\\]/g,"\\\\$&"))+"\\"]")}'
   + 'if(p.t!==undefined)d.title=p.t;'
   + '(p.r||[]).forEach(function(k){var o=q(k);if(o)o.parentNode.removeChild(o)});'
@@ -78,21 +80,17 @@ const APPLIER = `window.__PHS=function(p){var d=document,H=d.head,A=${JSON.strin
 const SELF_REMOVE = 'var c=document.currentScript;if(c&&c.parentNode)c.parentNode.removeChild(c)'
 
 /**
- * `htmlAttrs` / `bodyAttrs` as the client may receive them: names lower-cased
- * (HTML attribute names are case-insensitive), the element renderer's value
- * rule (`null` / `undefined` / `false` skipped, `true` → `''`, anything else
- * `String()`-ed) and the head guard (no event handlers, no names that break the
- * attribute list), so the inline script can never set a handler or throw on a
- * malformed name. PARITY: #5009's `documentAttrName` / `documentAttrValue` are
- * this rule; after it lands, use them here.
+ * `htmlAttrs` / `bodyAttrs` as the client may receive them. The context's
+ * merge already applied the shared name and value rule (`documentAttrName` /
+ * `documentAttrValue`, the rule `applyDocumentAttrs` and `syncDom` read), so
+ * only the head guard is left (no event handlers, no names that break the
+ * attribute list): the inline script can never set a handler or throw on a
+ * malformed name.
  */
-function safeAttrs(attrs: Record<string, unknown>, tagName: string): Record<string, string> {
+function safeAttrs(attrs: Record<string, string>, tagName: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const key in attrs) {
-    const raw = attrs[key]
-    if (raw === null || raw === undefined || raw === false) continue
-    const k = key.toLowerCase()
-    const v = raw === true ? '' : String(raw)
+  for (const k in attrs) {
+    const v = attrs[k] as string
     if (isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) out[k] = v
   }
 
@@ -159,14 +157,26 @@ export interface StreamHead {
    * recorded as delivered. Never throws: a head that cannot be serialized (a
    * throwing `titleTemplate`) is reported through `onError` and the shell goes
    * out with no page head, as before #5011.
+   *
+   * `writeDocumentAttrs` receives the `htmlAttrs` / `bodyAttrs` registered so
+   * far, writes them into the shell's `<html>` / `<body>` start tags
+   * (`prepareDocumentAttrs`, with the ownership markers) and says which tags
+   * it wrote. Those are recorded as delivered; the others go out with the
+   * first update. Without it, both go out with the first update.
    */
-  shell(): string
+  shell(writeDocumentAttrs?: WriteDocumentAttrs): string
   /**
    * An inline script applying what changed since the last delivery, or `''`
    * when nothing did (or before `shell()`). Never throws.
    */
   update(): string
 }
+
+/** Writes the shell's `<html>` / `<body>` attributes; returns which of the two tags it wrote. */
+export type WriteDocumentAttrs = (
+  htmlAttrs: Record<string, string>,
+  bodyAttrs: Record<string, string>,
+) => { html: boolean; body: boolean }
 
 export interface StreamHeadOptions {
   /** The request's CSP nonce: stamped on every emitted script and on head `<script>` / `<style>` tags. */
@@ -193,8 +203,7 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
   let deliveredVersion = -1
   let deliveredTitle: string | undefined
   let deliveredTags = new Map<string, string>()
-  // The shell does not write <html> / <body> attributes (#5009 does that for
-  // string mode; see the PR), so they start undelivered.
+  // Until the shell writes them into its tags, the attributes are undelivered.
   let deliveredHtml = '{}'
   let deliveredBody = '{}'
 
@@ -234,15 +243,21 @@ export function createStreamHead(options: StreamHeadOptions = {}): StreamHead {
 
   return {
     context: ctx,
-    shell() {
+    shell(writeDocumentAttrs) {
       started = true
       try {
         const head = serializeHead(ctx.resolve(), ctx.resolveTitleTemplate(), nonce || undefined)
         const { title, tags } = snapshot(ctx, nonce)
         record(title, tags)
-        // Attributes are not in the shell: force the first update to look.
-        const attrs = Object.keys(ctx.resolveHtmlAttrs()).length + Object.keys(ctx.resolveBodyAttrs()).length
-        deliveredVersion = attrs > 0 ? -1 : version()
+        const htmlAttrs = ctx.resolveHtmlAttrs()
+        const bodyAttrs = ctx.resolveBodyAttrs()
+        const htmlKey = JSON.stringify(safeAttrs(htmlAttrs, 'html'))
+        const bodyKey = JSON.stringify(safeAttrs(bodyAttrs, 'body'))
+        const written = writeDocumentAttrs?.(htmlAttrs, bodyAttrs)
+        if (written?.html) deliveredHtml = htmlKey
+        if (written?.body) deliveredBody = bodyKey
+        // Attributes the shell's tags do not carry: the first update looks.
+        deliveredVersion = deliveredHtml !== htmlKey || deliveredBody !== bodyKey ? -1 : version()
 
         return head
       } catch (err) {

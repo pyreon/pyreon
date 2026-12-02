@@ -53,6 +53,7 @@ import {
   compileTemplate,
   DEFAULT_TEMPLATE,
   processCompiledTemplate,
+  shellDocumentAttrs,
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
 import { provideRequestLocals } from './middleware'
@@ -498,7 +499,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
  * then, where crawlers and link previews read it. Anything registered later is
  * delivered as a delta by an inline script (`interleave`) after the shell, after
  * each Suspense swap and at the end; a crawler that does not run scripts sees
- * the first chunk's head. `htmlAttrs` / `bodyAttrs` go out through that script.
+ * the first chunk's head. `htmlAttrs` / `bodyAttrs` registered by the first
+ * flush point are written into the shell's `<html>` / `<body>` tags, as in
+ * string mode; later changes go out through that script.
  */
 async function renderStreamResponse(
   app: ReturnType<typeof h>,
@@ -544,7 +547,10 @@ async function renderStreamResponse(
   let sawIsland = false
 
   // Use pre-split parts: [before-head, between-head-app, between-app-scripts, after-scripts]
-  const [p0, p1, p2, p3] = compiled.parts
+  const [, , p2, p3] = compiled.parts
+  // The shell's parts; `htmlAttrs` / `bodyAttrs` known at the shell are
+  // written into their `<html>` / `<body>` tags (`shellDocumentAttrs`).
+  let [p0, p1] = compiled.parts
   const appPreload = islandsOnly ? '' : preload.app
   // The head slot holds the preloads and then the page's head tags, as in
   // string mode. A page with no head keeps the exact bytes it had before.
@@ -559,7 +565,15 @@ async function renderStreamResponse(
     },
   })
   provide(HeadContext, head.context)
-  const renderShell = (): string => shellHead(head.shell())
+  const renderShell = (): string =>
+    shellHead(
+      head.shell((htmlAttrs, bodyAttrs) => {
+        const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
+        p0 = shell.p0
+        p1 = shell.p1
+        return shell
+      }),
+    )
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
   let shellSent = false

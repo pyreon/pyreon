@@ -148,18 +148,16 @@ describe('stream mode writes useHead() into <head> (#5011)', () => {
     expect(html.slice(html.indexOf('data-pyreon-head-stream'))).toContain('After await')
   })
 
-  it('htmlAttrs / bodyAttrs registered in the shell reach the client before the entry script', async () => {
+  it('htmlAttrs / bodyAttrs registered in the shell are in the first chunk\'s <html> / <body> tags, with no update script', async () => {
     function Page() {
       useHead({ htmlAttrs: { lang: 'cs' }, bodyAttrs: { 'data-page': 'home' } })
       return h('p', null, 'x')
     }
     const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: '/entry.js' })
-    const html = await (await handler(new Request('http://x/'))).text()
-    const script = html.indexOf('data-pyreon-head-stream')
-    expect(script).toBeGreaterThan(html.indexOf('<body'))
-    expect(script).toBeLessThan(html.indexOf('/entry.js'))
-    expect(html.slice(script)).toContain('"lang":"cs"')
-    expect(html.slice(script)).toContain('"data-page":"home"')
+    const [first, ...rest] = await chunks(await handler(new Request('http://x/')))
+    expect(first).toContain('<html lang="cs" data-pyreon-head-attrs="lang">')
+    expect(first).toContain('<body data-page="home" data-pyreon-head-attrs="data-page">')
+    expect([first, ...rest].join('')).not.toContain('data-pyreon-head-stream')
   })
 
   it('the 404 page streams its head too, with status 404', async () => {

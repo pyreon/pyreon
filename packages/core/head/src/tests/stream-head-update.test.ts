@@ -165,6 +165,33 @@ describe('<html> / <body> attributes (#5009 rule)', () => {
     expect(sh.update()).toBe('')
   })
 
+  it('attributes the shell wrote into its tags are delivered: no update until they change', () => {
+    const { sh, set } = stream()
+    set({ tags: [], htmlAttrs: { Lang: 'cs' }, bodyAttrs: { 'data-page': 'home' } })
+    const seen: unknown[] = []
+    sh.shell((html, body) => {
+      seen.push(html, body)
+      return { html: true, body: true }
+    })
+    // The writer gets the resolved attributes (the shared name rule applied).
+    expect(seen).toEqual([{ lang: 'cs' }, { 'data-page': 'home' }])
+    expect(sh.update()).toBe('')
+    set({ tags: [], htmlAttrs: { lang: 'en' }, bodyAttrs: { 'data-page': 'home' } })
+    const next = sh.update()
+    expect(next).toContain('"a":{"lang":"en"}')
+    expect(next).not.toContain('"b":')
+  })
+
+  it('a tag the shell could not write is delivered by the first update, the other is not', () => {
+    const { sh, set } = stream()
+    set({ tags: [], htmlAttrs: { lang: 'cs' }, bodyAttrs: { 'data-page': 'home' } })
+    sh.shell(() => ({ html: true, body: false }))
+    const first = sh.update()
+    expect(first).toContain('"b":{"data-page":"home"}')
+    expect(first).not.toContain('"a":')
+    expect(sh.update()).toBe('')
+  })
+
   it('class is a token list: template and app tokens stay, head removes only its own', () => {
     const { sh, set } = stream()
     document.documentElement.setAttribute('class', 'base')
