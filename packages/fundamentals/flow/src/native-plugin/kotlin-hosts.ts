@@ -2,7 +2,7 @@
  * The Kotlin flow hosts: `<Flow>`, the controls / minimap / background it consumes, the
  * custom edge paths and the `<FlowWebView>` host. Moved verbatim from the compiler's Kotlin emitter.
  */
-import { type ChildIR, type ExprIR, kotlinIdent, kotlinStr } from '@pyreon/native-compiler/plugin-api'
+import { accessorBody, type ChildIR, type ExprIR, kotlinIdent, kotlinStr } from '@pyreon/native-compiler/plugin-api'
 import { PALETTE_STROKE, planBaseEdge } from './base-edge'
 import { host } from './kotlin-facade'
 import { kotlinFlowParsedHandles, ktChartDouble } from './kotlin-literals'
@@ -179,8 +179,7 @@ export function emitKotlinStandaloneFlowControls(e: Extract<ExprIR, { kind: 'jsx
 
 export function emitKotlinFlowCustomPath(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   const attr = e.attrs.find((a) => a.kind === 'attr' && a.name === 'd')
-  let value = attr?.kind === 'attr' ? attr.value : undefined
-  if (value?.kind === 'arrow' && value.params.length === 0) value = value.body
+  const value = attr?.kind === 'attr' ? accessorBody(attr.value, host.warnOnce) : undefined
   // A structured helper result (`get*Path({...}).path`, or a local bound to
   // one) or the connection line's `path()` keeps its segments; any other `d`
   // is SVG path data, parsed at runtime into the same segments.

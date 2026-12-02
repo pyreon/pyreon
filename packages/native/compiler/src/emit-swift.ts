@@ -8,6 +8,7 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
+import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -26,6 +27,7 @@ import {
   lowerWebViewReloadKey,
   lowerWebViewSaveDownloads,
   WEBVIEW_DOWNLOAD_PARAM_TYPE,
+  webViewDownloadErrorParamType,
   webViewErrorParamType,
   type WebViewOptionEmit,
 } from './webview-options'
@@ -10146,6 +10148,7 @@ function emitSwiftWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
   const onLoad = e.attrs.find((a) => a.kind === 'event' && a.name === 'load')
   const onLoadArg = onLoad?.kind === 'event' ? `onLoad: ${emitSwiftAction(onLoad.handler, 0)}` : undefined
   const onError = e.attrs.find((a) => a.kind === 'event' && a.name === 'error')
+  const onDlError = e.attrs.find((a) => a.kind === 'event' && a.name === 'downloaderror')
   const onErrorArg =
     onError?.kind === 'event'
       ? `onError: ${emitSwiftMessageHandler(onError.handler, webViewErrorParamType(onError.handler.kind === 'arrow' ? onError.handler.paramTypes?.[0] : undefined))}`
@@ -10170,6 +10173,10 @@ function emitSwiftWebView(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
     onErrorArg,
     lowerWebViewReloadKey(e, options),
     lowerWebViewBackNavigation(e, options, growArg !== undefined),
+    // A download the host could not save (#4957): last in the initializer.
+    onDlError?.kind === 'event'
+      ? `onDownloadError: ${emitSwiftMessageHandler(onDlError.handler, webViewDownloadErrorParamType(onDlError.handler.kind === 'arrow' ? onDlError.handler.paramTypes?.[0] : undefined))}`
+      : undefined,
   ]
     .filter((a) => a !== undefined)
     .join(', ')
@@ -10309,8 +10316,7 @@ function dynamicWebViewAttr(
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
       const v = a.value
-      if (v.kind === 'arrow' && v.params.length === 0) return v.body
-      return v
+      return accessorBody(v, _emitWarnings)
     }
   }
 
@@ -12399,6 +12405,8 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       // `forClass` — both halves are reserved when used as identifiers).
       // An accessor passed uncalled to a `() => T` prop is a VALUE natively (`data`, a signal): pass it as a closure.
       const expected = isUserComponent ? _componentPropsMap.get(e.tag)?.find((p) => p.name === a.name)?.type : undefined
+      const blockOnValue = blockOnValuePropWarning(e.tag, a.name, a.value, expected && unwrapOptionalType(expected))
+      if (blockOnValue !== undefined && !_emitWarnings.includes(blockOnValue)) _emitWarnings.push(blockOnValue)
       // An enum-typed prop takes its case (`<Badge mode="on" />` → `mode: .on`), as every other typed position does.
       // A String into an enum prop is looked up by its raw value (`swiftIntoEnum`).
       const value = swiftAtStringPosition(
@@ -12730,7 +12738,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
  * emit-kotlin.ts.
  */
 function unwrapAccessorArrow(e: ExprIR): ExprIR {
-  return e.kind === 'arrow' && e.params.length === 0 ? e.body : e
+  return accessorBody(e, _emitWarnings)
 }
 
 /**

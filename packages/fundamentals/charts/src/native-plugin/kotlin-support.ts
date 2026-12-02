@@ -1,6 +1,6 @@
 import { CHART_MESSAGES_TYPE, plotFillAccessor, plotFillSpec, CHART_HOST_PALETTE, CHART_THEME_DEFAULT, CHART_THEME_FIELDS, chartDefaultLabel, chartEnterMs, chartHostAnimates, chartThemeFields, PLOT_MARK_OPTION_FIELDS, chartDouble, chartStaticFlag } from './hosts'
 import type { ChartHostTarget, ChartThemeText } from './hosts'
-import { kotlinIdent, kotlinStr, substituteIdentifier, type ExprIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { accessorBody, kotlinIdent, kotlinStr, substituteIdentifier, type ExprIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 import { host } from './kotlin-facade'
 
 // ---------------------------------------------------------------------------
@@ -47,13 +47,12 @@ export function kotlinChartEntrance(e: Extract<ExprIR, { kind: 'jsx-element' }>,
   return `PyreonChartEntrance(${ms}) { pyreonEntrance ->\n${pad}${inner(indent + 2)}\n${' '.repeat(indent)}}`
 }
 
-/** A JSX attr's value expression, unwrapping a zero-arg accessor arrow. */
+/** A JSX attr's value expression, unwrapping a zero-arg accessor arrow (a block one is named, `accessorBody`). */
 export function chartAttrExprKotlin(e: Extract<ExprIR, { kind: 'jsx-element' }>, name: string): ExprIR | undefined {
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
       const v = a.value
-      if (v.kind === 'arrow' && v.params.length === 0) return v.body
-      return v
+      return accessorBody(v, host.warnOnce)
     }
   }
   return undefined

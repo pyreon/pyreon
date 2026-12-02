@@ -18,7 +18,7 @@
  * Shared by both emitters so iOS and Android lower the same shapes.
  */
 import { resolveFlowPathPaint, SVG_INITIAL_PAINT, type FlowPathPaint } from './path-paint'
-import type { ExprIR } from '@pyreon/native-compiler/plugin-api'
+import { accessorBody, type ExprIR } from '@pyreon/native-compiler/plugin-api'
 
 type JsxElement = Extract<ExprIR, { kind: 'jsx-element' }>
 export type FlowSvgNumber = { kind: 'literal'; value: number } | { kind: 'expr'; expr: ExprIR }
@@ -104,7 +104,7 @@ function shapePath(e: JsxElement, warnings: string[]): ExprIR | undefined {
   switch (e.tag) {
     case 'path': {
       let d = attrValue(e, 'd')
-      if (d?.kind === 'arrow' && d.params.length === 0) d = d.body
+      if (d !== undefined) d = accessorBody(d, warnings)
       if (d === undefined) {
         warnings.push('A native Flow <svg> <path> needs a `d` attribute; it was dropped.')
         return undefined

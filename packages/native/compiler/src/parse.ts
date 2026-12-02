@@ -14,6 +14,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
+import { liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -3483,6 +3484,8 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     decls.push(...tail)
   }
   ctx.componentDeclRequests.clear()
+  // A block-bodied accessor at the component's JSX scope becomes a synthetic `computed` (#4950).
+  returnExpr = liftBlockAccessors(decls, returnExpr)
   warnLocalShadowsProp(name, props, decls, ctx)
 
   return { name, props, propsParamName, decls, returnExpr }

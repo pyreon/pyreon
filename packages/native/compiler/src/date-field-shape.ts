@@ -18,6 +18,7 @@
  *   named and not wired.
  */
 
+import { accessorBody } from './block-accessor-lift'
 import type { AttrIR, ExprIR } from './types'
 
 export type DateFieldKind = 'date' | 'time' | 'datetime'
@@ -91,7 +92,7 @@ export function resolveDateFieldShape(e: JsxElement, readStatic: ReadStatic): Da
       return undefined
     }
     const v = attr.value
-    return { kind: 'dynamic', expr: v.kind === 'arrow' && v.params.length === 0 ? v.body : v }
+    return { kind: 'dynamic', expr: accessorBody(v, warnings) }
   }
 
   const min = bound('min')

@@ -568,7 +568,7 @@ describe('async sources', () => {
     expect(p.status()).toBe('idle')
   })
 
-  it('an error is exposed and announced, the rows stay, and the next query recovers', async () => {
+  it('an error is exposed and announced, the rows of the older query are dropped, and the next query recovers', async () => {
     const answers: (() => Promise<Command[]>)[] = [() => Promise.resolve([cmd('ok')]), () => Promise.reject(new Error('offline')), () => Promise.resolve([cmd('back')])]
     registry.register(cmd('s', { children: () => answers.shift()!() }))
     const p = make({ debounce: 0 })
@@ -579,7 +579,7 @@ describe('async sources', () => {
     await Promise.resolve()
     expect(p.status()).toBe('error')
     expect(p.announcement()).toBe('Failed: offline')
-    expect(ids(p)).toEqual(['ok'])
+    expect(ids(p)).toEqual([])
     p.setQuery('xy')
     await Promise.resolve()
     await Promise.resolve()
@@ -752,6 +752,261 @@ describe('inline async sources (searched from the root while typing)', () => {
     q.open()
     q.setQuery('dup')
     expect(ids(q)).toEqual(['dup', 'fresh'])
+  })
+})
+
+// #4932: a source that fails for the query on screen must not keep listing (and offering to run) its answer to an older query.
+describe('a failed request drops the rows of older queries', () => {
+  const deferred = <T,>(): { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void } => {
+    let resolve!: (v: T) => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<T>((a, b) => {
+      resolve = a
+      reject = b
+    })
+
+    return { promise, resolve, reject }
+  }
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 4; i++) await Promise.resolve()
+  }
+  // Answers "ok", fails for anything else: the shape of the issue's reproducer.
+  const okOnly = (run = vi.fn()) => async (query: string): Promise<Command[]> => {
+    if (query === 'ok') return [cmd('okta', { title: 'Okta users', run })]
+    throw new Error('503 service unavailable')
+  }
+
+  it('inline: the failed source lists nothing, the old row is not active and cannot be run', async () => {
+    const run = vi.fn()
+    registry.register(cmd('source', { title: 'Datasets', inline: true, children: okOnly(run) }))
+    const p = make({ debounce: 0 })
+    p.open()
+    p.setQuery('ok')
+    await settle()
+    expect(p.results().map((r) => r.title)).toEqual(['Okta users'])
+    expect(p.activeId()).toBe('okta')
+    p.setQuery('okx')
+    await settle()
+    expect(p.status()).toBe('error')
+    expect((p.error() as Error).message).toBe('503 service unavailable')
+    expect(p.results().map((r) => r.title)).toEqual([])
+    expect(p.activeId()).toBe(null)
+    await p.runActive()
+    expect(run).not.toHaveBeenCalled()
+    expect(p.announcement()).toBe('Failed: 503 service unavailable')
+  })
+
+  it('page: the same, when the source is opened as its own page', async () => {
+    const run = vi.fn()
+    registry.register(cmd('source', { title: 'Datasets', children: okOnly(run) }))
+    const p = make({ debounce: 0 })
+    p.open('source')
+    p.setQuery('ok')
+    await settle()
+    expect(ids(p)).toEqual(['okta'])
+    p.setQuery('okx')
+    await settle()
+    expect(p.status()).toBe('error')
+    expect(ids(p)).toEqual([])
+    expect(p.activeId()).toBe(null)
+    await p.runActive()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('a synchronous throw, or an answer that is not an array, after a success drops the rows too', () => {
+    let mode: 'ok' | 'throw' | 'bad' = 'ok'
+    registry.register(cmd('s', { children: (() => (mode === 'ok' ? [cmd('row')] : mode === 'bad' ? 'nope' : (() => { throw new Error('boom') })())) as never }))
+    const p = make({ debounce: 0 })
+    p.open('s')
+    expect(ids(p)).toEqual(['row'])
+    mode = 'throw'
+    p.setQuery('a')
+    expect(p.status()).toBe('error')
+    expect(ids(p)).toEqual([])
+    mode = 'ok'
+    p.setQuery('ab')
+    expect(ids(p)).toEqual(['row'])
+    expect(p.status()).toBe('idle')
+    mode = 'bad'
+    p.setQuery('abc')
+    expect(String((p.error() as Error).message)).toContain('must return an array')
+    expect(ids(p)).toEqual([])
+  })
+
+  it('only the failing inline source loses its rows: the static commands and the other sources stay, and the active row moves to one that is left', async () => {
+    let fail = false
+    registry.register([
+      cmd('acme-settings', { title: 'Acme settings' }),
+      cmd('people', { title: 'People', inline: true, children: async () => [cmd('p1', { title: 'Acme person' })] }),
+      cmd('orders', { title: 'Orders', inline: true, children: async () => { if (fail) throw new Error('orders down'); return [cmd('o1', { title: 'Acme order' })] } }),
+    ])
+    const p = make({ debounce: 0 })
+    p.open()
+    p.setQuery('acme')
+    await settle()
+    expect(ids(p)).toEqual(['acme-settings', 'p1', 'o1'])
+    p.setActive('o1')
+    fail = true
+    p.setQuery('acm')
+    await settle()
+    expect(p.status()).toBe('error')
+    expect(ids(p)).toEqual(['acme-settings', 'p1'])
+    expect(p.groups().map((g) => g.id)).toEqual([undefined, '$source:people'])
+    expect(p.results().map((r) => r.index)).toEqual([0, 1])
+    expect(p.activeId()).toBe('acme-settings')
+  })
+
+  it('while the next request is pending after an error, nothing stale comes back; a success then lists its rows and clears the error', async () => {
+    const answers = [deferred<Command[]>(), deferred<Command[]>(), deferred<Command[]>()]
+    let i = 0
+    registry.register(cmd('s', { children: () => answers[i++]!.promise }))
+    const p = make({ debounce: 0 })
+    p.open('s')
+    answers[0]!.resolve([cmd('first')])
+    await settle()
+    p.setQuery('a')
+    answers[1]!.reject(new Error('down'))
+    await settle()
+    expect(ids(p)).toEqual([])
+    p.setQuery('ab')
+    expect(p.status()).toBe('loading')
+    expect(p.error()).toBeUndefined()
+    expect(ids(p)).toEqual([])
+    answers[2]!.resolve([cmd('second')])
+    await settle()
+    expect(p.status()).toBe('idle')
+    expect(ids(p)).toEqual(['second'])
+  })
+
+  it('a stale request settling late never touches the newer state: a late failure keeps the newer rows, a late success does not undo a newer failure', async () => {
+    const waiting = new Map<string, ReturnType<typeof deferred<Command[]>>>()
+    // The source ignores its AbortSignal on purpose: the ticket alone must keep the late answers out.
+    registry.register(cmd('s', { children: (q) => { const d = deferred<Command[]>(); waiting.set(q, d); return d.promise } }))
+    const p = make({ debounce: 0 })
+    p.open('s')
+    p.setQuery('a')
+    p.setQuery('ab')
+    waiting.get('ab')!.resolve([cmd('ab-row')])
+    await settle()
+    waiting.get('a')!.reject(new Error('late failure'))
+    waiting.get('')!.reject(new Error('late failure'))
+    await settle()
+    expect(p.status()).toBe('idle')
+    expect(ids(p)).toEqual(['ab-row'])
+    p.setQuery('abc')
+    p.setQuery('abcd')
+    waiting.get('abcd')!.reject(new Error('down'))
+    await settle()
+    waiting.get('abc')!.resolve([cmd('abc-row')])
+    await settle()
+    expect(p.status()).toBe('error')
+    expect((p.error() as Error).message).toBe('down')
+    expect(ids(p)).toEqual([])
+  })
+
+  it('an aborted request is not an error and drops nothing: the previous rows stay while the newer one loads', async () => {
+    const pending: ReturnType<typeof deferred<Command[]>>[] = []
+    registry.register(cmd('s', {
+      children: (q, signal) => {
+        if (q === '') return Promise.resolve([cmd('initial')])
+        const d = deferred<Command[]>()
+        signal.addEventListener('abort', () => d.reject(new DOMException('aborted', 'AbortError')))
+        pending.push(d)
+
+        return d.promise
+      },
+    }))
+    const p = make({ debounce: 0 })
+    p.open('s')
+    await settle()
+    p.setQuery('a')
+    p.setQuery('ab')
+    await settle()
+    expect(p.status()).toBe('loading')
+    expect(p.error()).toBeUndefined()
+    expect(ids(p)).toEqual(['initial'])
+    pending[1]!.resolve([cmd('ab-row')])
+    await settle()
+    expect(p.status()).toBe('idle')
+    expect(ids(p)).toEqual(['ab-row'])
+  })
+
+  // Every way out of a request ends settled: never a throw out of `request`, never `loading` stuck, never the old rows left.
+  describe('no answer leaves the palette loading with the old rows', () => {
+    type Answer = () => unknown
+    const shapes: [string, Answer, string][] = [
+      ['undefined (a forgotten return)', () => undefined, 'must return an array'],
+      ['null', () => null, 'must return an array'],
+      ['a number', () => 42, 'must return an array'],
+      ['a synchronous throw', () => { throw new Error('sync boom') }, 'sync boom'],
+      // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
+      ['a thenable whose then throws', () => ({ then() { throw new Error('then boom') } }), 'then boom'],
+      // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
+      ['a thenable whose then getter throws', () => ({ get then() { throw new Error('getter boom') } }), 'getter boom'],
+      ['a rejected promise', () => Promise.reject(new Error('rejected')), 'rejected'],
+      ['a promise of undefined', () => Promise.resolve(undefined), 'must return an array'],
+      ['a promise of null', () => Promise.resolve(null), 'must return an array'],
+    ]
+
+    const source = (answer: Answer) => {
+      let failing = false
+      registry.register(cmd('s', { children: (() => (failing ? answer() : [cmd('old')])) as never }))
+
+      return { fail: () => { failing = true } }
+    }
+
+    const expectFailed = (p: Palette, message: string): void => {
+      expect(p.status()).toBe('error')
+      expect(ids(p)).toEqual([])
+      expect(p.activeId()).toBe(null)
+      expect((p.error() as Error).message).toContain(message)
+    }
+
+    for (const [name, answer, message] of shapes) {
+      it(`${name}: no debounce`, async () => {
+        const s = source(answer)
+        const p = make({ debounce: 0 })
+        p.open('s')
+        expect(ids(p)).toEqual(['old'])
+        s.fail()
+        expect(() => p.setQuery('x')).not.toThrow()
+        await settle()
+        expectFailed(p, message)
+      })
+
+      it(`${name}: debounced, nothing escapes the timer`, async () => {
+        vi.useFakeTimers()
+        try {
+          const s = source(answer)
+          const p = make({ debounce: 50 })
+          p.open('s')
+          await vi.advanceTimersByTimeAsync(50)
+          expect(ids(p)).toEqual(['old'])
+          s.fail()
+          p.setQuery('x')
+          expect(p.status()).toBe('loading')
+          // A throw inside the timer callback would surface here as an error of advanceTimersByTime.
+          await vi.advanceTimersByTimeAsync(50)
+          await settle()
+          expectFailed(p, message)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+    }
+
+    it('a thenable that answers and then throws keeps its answer: the first outcome wins', async () => {
+      // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
+      const s = source(() => ({ then(ok: (v: unknown) => void) { ok([cmd('new')]); throw new Error('after') } }))
+      const p = make({ debounce: 0 })
+      p.open('s')
+      s.fail()
+      p.setQuery('x')
+      await settle()
+      expect(p.status()).toBe('idle')
+      expect(p.error()).toBeUndefined()
+      expect(ids(p)).toEqual(['new'])
+    })
   })
 })
 

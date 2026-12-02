@@ -17,7 +17,18 @@ import { stageWebBundle, webBundleOutSubdir, type WebBundleTarget } from './web-
 import { startLspServer } from './lsp'
 import { parseReport, symbolicate } from './symbolicate'
 import { scanFontDir } from './fonts'
-import { ANDROID_DEPENDENCIES_FILE, ANDROID_PROGUARD_FILE, gradleModuleProblem, renderAndroidDependenciesFile, renderAndroidProguardFile, renderAndroidSrcDirsFile, stageIosWiring, wireApp } from './wire'
+import {
+  ANDROID_DEPENDENCIES_FILE,
+  ANDROID_PROGUARD_FILE,
+  degradedWarning,
+  gradleModuleProblem,
+  gradleModuleTakes,
+  renderAndroidDependenciesFile,
+  renderAndroidProguardFile,
+  renderAndroidSrcDirsFile,
+  stageIosWiring,
+  wireApp,
+} from './wire'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createCompiler, type CompilerPlugin, type NativeCompiler, type TargetLanguage } from '@pyreon/native-compiler'
@@ -190,6 +201,12 @@ function parseArgs(argv: string[]): ParsedArgs {
 function usageError(message: string, fix = 'run pyreon-native --help for usage'): void {
   const t = createTerm({ isTTY: Boolean(process.stderr.isTTY) })
   console.error(finding(t, { severity: 'error', source: 'pyreon-native', message, fix }, { indent: 0, width: t.width }).join('\n'))
+}
+
+/** A non-fatal finding on stderr (the run still succeeds). */
+function usageWarning(message: string): void {
+  const t = createTerm({ isTTY: Boolean(process.stderr.isTTY) })
+  console.error(finding(t, { severity: 'warning', source: 'pyreon-native', message }, { indent: 0, width: t.width }).join('\n'))
 }
 
 // `--help` is a SUCCESSFUL request for help: it belongs on stdout with exit 0.
@@ -759,7 +776,11 @@ function runWire(parsed: ParsedArgs): number {
   }
   const o = outFor()
   if (!parsed.json) emit(wireHeader(o, appDir))
-  const wiring = wireApp(appDir, resolve(parsed.appSource ?? join(appDir, 'src')))
+  // The Android app module decides whether a DEGRADABLE opt-in can be wired: one that cannot take its artifacts
+  // gets the capability's fallback and a warning, not a failed build.
+  const androidModule = parsed.androidOut ? dirname(resolve(appDir, parsed.androidOut)) : undefined
+  const moduleTakes = androidModule === undefined ? undefined : gradleModuleTakes(androidModule)
+  const wiring = wireApp(appDir, resolve(parsed.appSource ?? join(appDir, 'src')), moduleTakes === undefined ? {} : { moduleTakes })
 
   let androidOut: string | undefined
   if (parsed.androidOut) {
@@ -770,6 +791,8 @@ function runWire(parsed: ParsedArgs): number {
     // written, so a capability the app stopped using leaves nothing behind.
     writeFileSync(join(dirname(androidOut), ANDROID_DEPENDENCIES_FILE), renderAndroidDependenciesFile(wiring))
     writeFileSync(join(dirname(androidOut), ANDROID_PROGUARD_FILE), renderAndroidProguardFile(wiring))
+    const degraded = degradedWarning(wiring, dirname(androidOut))
+    if (degraded !== undefined) usageWarning(degraded)
     const gradleProblem = gradleModuleProblem(wiring, dirname(androidOut))
     if (gradleProblem !== undefined) {
       usageError(gradleProblem, 'add both blocks from a new create-multiplatform app, then build again')
