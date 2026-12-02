@@ -132,6 +132,7 @@ function kotlinxClasspath(): string | undefined {
 }
 
 export const canRunSwift = (): boolean => isSwiftcAvailable() && process.platform === 'darwin'
+
 /**
  * Whether the real-kotlinx Kotlin runner can run here. Under `PYREON_REQUIRE_NATIVE_VALIDATE=1` (CI's native-validate
  * job, which downloads the pinned jars first) a missing toolchain THROWS: a `runIf` that quietly skips there is a gate

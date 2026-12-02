@@ -699,7 +699,7 @@ function kotlinIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: num
   }
   const first = kotlinEntryName(name, _enumCasesKotlin.get(name)?.values().next().value ?? '')
 
-  return enumFromRawValue('kotlin', name, first, raw, typeIsOptional(t), typeIsOptional(expected!))
+  return enumFromRawValue('kotlin', name, first, { text: raw, optional: typeIsOptional(t), wantOptional: typeIsOptional(expected!) })
 }
 
 /** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.rawValue` (enum-string.ts). */

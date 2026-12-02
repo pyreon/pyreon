@@ -18,30 +18,29 @@ import type { InferenceCtx } from './infer-type'
 import type { ExprIR } from './types'
 
 /**
- * The case of the enum `enumName` whose raw value is the String `raw` (already emitted), for a String written into an
+ * The case of the enum `enumName` whose raw value is the String `raw.text` (already emitted), for a String written into an
  * enum-typed position. A string that is no member of the union (only reachable through a cast, `x as Mode`) is the
  * union's FIRST member, `first` (its case name), on both targets: there is no third value to give it, and before #4972
- * such a line did not compile at all. `rawOptional`: `raw` is optional (the lookup maps over it); `wantOptional`: the
- * position accepts an absent value, else an absent one is `first` too.
+ * such a line did not compile at all. `raw.optional`: the String is optional (the lookup maps over it); `raw.wantOptional`:
+ * the position accepts an absent value, else an absent one is `first` too.
  */
 export function enumFromRawValue(
   target: 'swift' | 'kotlin',
   enumName: string,
   first: string,
-  raw: string,
-  rawOptional: boolean,
-  wantOptional: boolean,
+  raw: { text: string; optional: boolean; wantOptional: boolean },
 ): string {
+  const { text: rawText, optional: rawOptional, wantOptional } = raw
   if (target === 'swift') {
-    const lookup = `${enumName}(rawValue: ${rawOptional ? '$0' : raw}) ?? ${enumName}.${first}`
+    const lookup = `${enumName}(rawValue: ${rawOptional ? '$0' : rawText}) ?? ${enumName}.${first}`
     if (!rawOptional) return `(${lookup})`
 
-    return wantOptional ? `(${raw}).map { ${lookup} }` : `((${raw}).map { ${lookup} } ?? ${enumName}.${first})`
+    return wantOptional ? `(${rawText}).map { ${lookup} }` : `((${rawText}).map { ${lookup} } ?? ${enumName}.${first})`
   }
   const lookup = `{ pyreonRaw -> ${enumName}.entries.firstOrNull { it.rawValue == pyreonRaw } ?: ${enumName}.${first} }`
-  if (!rawOptional) return `(${raw}).let ${lookup}`
+  if (!rawOptional) return `(${rawText}).let ${lookup}`
 
-  return wantOptional ? `(${raw})?.let ${lookup}` : `((${raw})?.let ${lookup} ?: ${enumName}.${first})`
+  return wantOptional ? `(${rawText})?.let ${lookup}` : `((${rawText})?.let ${lookup} ?: ${enumName}.${first})`
 }
 
 /**

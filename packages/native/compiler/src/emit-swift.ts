@@ -651,7 +651,7 @@ function swiftIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: numb
   }
   const first = swiftCaseName(name, _enumCases.get(name)?.values().next().value ?? '')
 
-  return enumFromRawValue('swift', name, first, raw, typeIsOptional(t), typeIsOptional(expected!))
+  return enumFromRawValue('swift', name, first, { text: raw, optional: typeIsOptional(t), wantOptional: typeIsOptional(expected!) })
 }
 
 /**
