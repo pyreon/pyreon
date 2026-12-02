@@ -19,7 +19,7 @@ import { transform, validateKotlin, validateSwiftWithStubs } from './first-party
 
 /**
  * Cells that do not compile on at least one target, here AND on main (checked by compiling this matrix with main's
- * compiler: main fails 135 of its cells, this branch these 34 and no other). Each holds a value that IS the enum on
+ * compiler before its 26th use was added: main failed 135 cells, this branch these 34 and no other). Each holds a value that IS the enum on
  * main too (a `Mode` parameter, a struct field), read where a generic String collection or a String-typed expression
  * expects a String. They are pre-existing gaps, not part of this change; `recordUnionKey` (`Record<Mode, number>`
  * indexed by a String binding) fails on Swift for every holder on main as well.
