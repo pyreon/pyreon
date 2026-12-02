@@ -109,6 +109,8 @@ type AnyNode = any
 interface ParseCtx {
   warnings: string[]
   source: string
+  /** `dateIsShadowed`, read once per parse: it scans the whole source, and every call / `new` expression asks. */
+  dateShadowed?: boolean | undefined
   /** The file being parsed, for diagnostics that name a location. */
   filename?: string
   /** Component-local immutable literal bindings available to structural recognizers. */
@@ -5115,7 +5117,9 @@ const NUMBER_NAMESPACE_ALIASES: ReadonlySet<string> = new Set(['isNaN', 'isFinit
  * user's own `Date`: without the second spelling, `.getTime()` on the user's class lowered as a JS Date read.
  */
 function dateIsShadowed(ctx: ParseCtx): boolean {
-  return /\b(?:class|const|let|var|function|interface|type)\s+Date_?\b|\bimport\b[^;\n]*\bDate_?\b/.test(ctx.source)
+  ctx.dateShadowed ??= /\b(?:class|const|let|var|function|interface|type)\s+Date_?\b|\bimport\b[^;\n]*\bDate_?\b/.test(ctx.source)
+
+  return ctx.dateShadowed
 }
 
 /** Globals an inline guard may read without capturing anything from the component. */

@@ -43,7 +43,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
 import { createModuleIndex, importedDeclarations, importedItemNames, pathKey, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
-import { isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
+import { isAppImport, isRelative, mayImportAppModule, resolveModule, type ReadModule } from './module-resolve'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -168,13 +168,21 @@ export interface InlineHooksOptions {
 }
 
 export function inlineCustomHooks(source: string, filename: string, options: InlineHooksOptions = {}): InlineHooksResult | null {
-  if (!/\buse[A-Z0-9]\w*\s*(?:=|\(|<)/.test(source) && !/\bimport\b/.test(source)) return null
+  const declaresHook = /\buse[A-Z0-9]\w*\s*(?:=|\(|<)/.test(source)
+  if (!declaresHook && !/\bimport\b/.test(source)) return null
   const index =
     options.resolution?.index ??
     createModuleIndex({
       ...(options.readModule === undefined ? {} : { readModule: options.readModule }),
       ...(options.compiledModules === undefined ? {} : { compiledModules: options.compiledModules }),
     })
+  // Without a hook call or declaration of its own, only an import of an APP module by a file ON DISK gives this pass
+  // anything to do (an imported type, module state or render-prop component; each is read only from a file on disk).
+  // So a file with only package imports, or one compiled from memory, skips the parses and the `tsconfig` reads below.
+  if (!declaresHook) {
+    const caller = isAbsolute(filename) ? filename : resolve(filename)
+    if (index.readModule(caller) === undefined || !mayImportAppModule(source, (spec) => index.isAppImport(caller, spec))) return null
+  }
   const readModule = options.readModule ?? index.readModule
   const view = options.resolution?.view
   const readTypeModule = options.readTypeModule ?? (view === undefined ? readModule : (p: string) => index.source(p, view))

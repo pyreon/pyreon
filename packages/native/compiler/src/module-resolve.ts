@@ -100,6 +100,20 @@ export function isAppImport(fromFile: string, spec: string, readModule: ReadModu
   return claimed && aliasCandidates(spec, aliases).every((base) => moduleAt(base, readModule) === undefined)
 }
 
+/**
+ * Whether `source` may import an app module: some specifier spelled after `from` / `import` in its TEXT is one
+ * (`isApp`). A superset read without a parse (a spelling inside a comment or a string counts too), so a cross-file pass
+ * skips a file with only package imports (`@pyreon/primitives`) at the cost of a regex, exactly as it skipped a file
+ * without a relative import before aliases were read. A relative specifier answers before any config is read.
+ */
+export function mayImportAppModule(source: string, isApp: (spec: string) => boolean): boolean {
+  const specs = new Set<string>()
+  for (const m of source.matchAll(/\b(?:from|import)\s*(['"])([^'"\n]+)\1/g)) specs.add(m[2]!)
+  if ([...specs].some((spec) => isRelative(spec) || looksLikeAppAlias(spec))) return true
+
+  return [...specs].some(isApp)
+}
+
 /** One `paths` entry: the pattern and its targets, absolute (`*` kept for substitution). */
 interface PathPattern {
   readonly pattern: string

@@ -177,6 +177,8 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
  * `@pyreon/router`) never does, so most files skip the extra inlining pass.
  */
 function importsAppHook(source: string, filename: string, index: ModuleIndex): boolean {
+  // An imported hook's name is in the text: without one there is nothing to parse for.
+  if (!/\buse[A-Z0-9]/.test(source)) return false
   for (const imp of valueImports(source, filename)) {
     if (!imp.names.some((l) => /^use[A-Z0-9]/.test(l)) || !index.isAppImport(filename, imp.spec)) continue
     // The hook's module must itself import a VALUE from an app module for its inlining to bring one along.
