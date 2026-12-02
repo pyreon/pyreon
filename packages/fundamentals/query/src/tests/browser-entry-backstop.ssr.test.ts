@@ -43,6 +43,7 @@ const heldBy = (cache: CoreQueryCache, key: string) =>
   CoreQueryCache.prototype.getAll.call(cache).find((q) => q.queryKey[0] === key)?.state.data
 
 const { renderToString, runWithRequestContext } = await import('@pyreon/runtime-server')
+
 const as = <T>(user: string, fn: () => T | Promise<T>) =>
   visitor.run(user, () => runWithRequestContext(async () => fn()))
 

@@ -15,6 +15,7 @@ const ok = {
   import: './lib/index.js',
   types: './lib/types/index.d.ts',
 }
+
 const kinds = (cond: Record<string, unknown>) => conditionOrderViolations('p', '.', cond).map((v) => v.detail)
 
 describe('check-export-entries: condition order', () => {
