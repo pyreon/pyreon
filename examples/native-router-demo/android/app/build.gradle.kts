@@ -85,18 +85,18 @@ android {
     sourceSets {
         getByName("main") {
             kotlin {
-                srcDir("../../../../packages/native/runtime-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/native/router-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/fundamentals/form/native/kotlin")
-                srcDir("../../../../packages/fundamentals/store/native/kotlin")
-                srcDir("../../../../packages/fundamentals/state-tree/native/kotlin")
-                srcDir("../../../../packages/fundamentals/machine/native/kotlin")
-                srcDir("../../../../packages/fundamentals/i18n/native/kotlin")
-                srcDir("../../../../packages/fundamentals/permissions/native/kotlin")
-                srcDir("../../../../packages/fundamentals/query/native/kotlin")
-                srcDir("../../../../packages/fundamentals/storage/native/kotlin")
-                srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
-                srcDir("../../../../packages/fundamentals/hooks/native/kotlin-background")
+                directories.add("../../../../packages/native/runtime-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/native/router-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/fundamentals/form/native/kotlin")
+                directories.add("../../../../packages/fundamentals/store/native/kotlin")
+                directories.add("../../../../packages/fundamentals/state-tree/native/kotlin")
+                directories.add("../../../../packages/fundamentals/machine/native/kotlin")
+                directories.add("../../../../packages/fundamentals/i18n/native/kotlin")
+                directories.add("../../../../packages/fundamentals/permissions/native/kotlin")
+                directories.add("../../../../packages/fundamentals/query/native/kotlin")
+                directories.add("../../../../packages/fundamentals/storage/native/kotlin")
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin")
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin-background")
             }
         }
     }

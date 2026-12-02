@@ -12,6 +12,7 @@
 package com.pyreon.runtime
 
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -19,6 +20,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -27,7 +29,15 @@ object PyreonDateSerializer : KSerializer<Double> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("com.pyreon.runtime.PyreonDate", PrimitiveKind.STRING)
 
     override fun serialize(encoder: Encoder, value: Double) {
-        if (value.isFinite()) encoder.encodeString(pyreonDateISO(value)) else encoder.encodeNull()
+        when {
+            value.isFinite() -> encoder.encodeString(pyreonDateISO(value))
+            // An invalid date is JSON `null`, as `JSON.stringify` writes it, through
+            // the JSON encoder's stable element API.
+            encoder is JsonEncoder -> encoder.encodeJsonElement(JsonNull)
+            // Any other format (an app's CBOR / ProtoBuf / saved state of the
+            // generated models): that format's own null, as before.
+            else -> pyreonEncodeNull(encoder)
+        }
     }
 
     override fun deserialize(decoder: Decoder): Double {
@@ -44,6 +54,15 @@ object PyreonDateSerializer : KSerializer<Double> {
         return pyreonDateFrom(decoder.decodeString())
     }
 }
+
+/**
+ * `Encoder.encodeNull()` is the only way to write a null outside JSON, and it is
+ * still experimental API: without an opt-in it was a warning in every app that
+ * compiles this file (#4946). Opted into at this one call, and the JSON path
+ * above does not need it.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+private fun pyreonEncodeNull(encoder: Encoder) = encoder.encodeNull()
 
 /** A `Date[]` property: each element as one date. */
 object PyreonDateListSerializer : KSerializer<List<Double>> by ListSerializer(PyreonDateSerializer)
