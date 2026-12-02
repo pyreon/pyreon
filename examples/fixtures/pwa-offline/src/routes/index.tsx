@@ -1,6 +1,6 @@
 import { For, Show } from '@pyreon/core'
 import { useOnline } from '@pyreon/hooks'
-import { QueryClient, useMutation, useQuery } from '@pyreon/query'
+import { defineQueryClient, QueryClient, useMutation, useQuery } from '@pyreon/query'
 import { createSyncStoragePersister, PersistQueryClientProvider } from '@pyreon/query/persist'
 import { useInstallPrompt, useServiceWorkerUpdate } from '@pyreon/zero/client'
 import { signal } from '@pyreon/reactivity'
@@ -23,16 +23,10 @@ function createClient(): QueryClient {
   return client
 }
 
-// One client per app in the browser, so the persisted cache and the restored
-// mutations stay with the page across route changes. On the server (the
-// prerender, `zero dev`) one per render: a module-level client would be one
-// cache shared by every request.
-let browserClient: QueryClient | undefined
-function queryClient(): QueryClient {
-  if (typeof window === 'undefined') return createClient()
-  browserClient ??= createClient()
-  return browserClient
-}
+// One client for the app, so the persisted cache and the restored mutations
+// stay with the page across route changes. On the server (the prerender,
+// `zero dev`) it is request-scoped: every render gets its own cache.
+const getQueryClient = defineQueryClient(createClient)
 
 const noopPersister = {
   persistClient: () => undefined,
@@ -88,7 +82,7 @@ function Page() {
 }
 
 export default function Home() {
-  const client = queryClient()
+  const client = getQueryClient()
   return (
     <PersistQueryClientProvider client={client} persistOptions={{ persister, maxAge: Infinity }}>
       <Page />

@@ -1,4 +1,3 @@
-import { isServer } from '@pyreon/reactivity'
 import { _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
 import type {
   DehydratedState,
@@ -38,8 +37,11 @@ import {
 // server returns an empty state.
 //
 // The client's default caches are Pyreon's `QueryCache` / `MutationCache`,
-// request-scoped the same way, so a cache captured with `getQueryCache()` at
-// module scope is request-scoped too. A plain TanStack cache passed in is left
+// request-scoped the same way, and `getQueryCache()` returns that same object
+// inside a request too, so a cache captured at module scope or kept from a
+// request is request-scoped. No routed method hands user code a request's
+// private copy: a request's caches build queries and mutations with the user's
+// client, so the `client` in a `queryFn` / `mutationFn` context routes as well. A plain TanStack cache passed in is left
 // untouched: each request gets a cache built from it (its config, events
 // forwarded to its listeners); a reference to the plain cache itself is not
 // request-scoped (dev mode says so).
@@ -269,14 +271,47 @@ const clientKind = makeKind(
   [],
 )
 
+/**
+ * A request's cache builds its queries and mutations with the USER's client
+ * (the Pyreon instance its client stands in for), so the `client` TanStack
+ * passes to a `queryFn` / `mutationFn` / mutation callback is the routing
+ * instance, never the request's copy: kept past the request it reaches the
+ * caller's own request (or the instance), not this one. Options and defaults
+ * resolve through that instance's wrappers to the same request's client. A
+ * query still belongs to the cache that built it (`_building`).
+ */
+function buildOwned(core: Fn): Fn {
+  return function build(this: object, ...args: unknown[]): unknown {
+    const [client, ...rest] = args as [CoreQueryClient, ...unknown[]]
+    if (!_baseOf.has(this)) return core.call(this, client, ...rest)
+    const base = _baseOf.get(client)
+    const owner = base instanceof QueryClient ? base : client
+    if (!(this instanceof CoreQueryCache)) return core.call(this, owner, ...rest)
+    const outer = _building
+    _building = this
+    try {
+      return core.call(this, owner, ...rest)
+    } finally {
+      _building = outer
+    }
+  }
+}
+
 const queryCacheKind = makeKind(
   queryCacheProto,
-  process.env.NODE_ENV !== 'production' ? { get: devGet, notify: devNotify } : {},
+  {
+    build: buildOwned(queryCacheProto.build as Fn),
+    ...(process.env.NODE_ENV !== 'production' ? { get: devGet, notify: devNotify } : {}),
+  },
   // `Subscribable`'s constructor binds `subscribe` as an own field.
   ['config', 'listeners', 'subscribe'],
 )
 
-const mutationCacheKind = makeKind(mutationCacheProto, {}, ['config', 'listeners', 'subscribe'])
+const mutationCacheKind = makeKind(
+  mutationCacheProto,
+  { build: buildOwned(mutationCacheProto.build as Fn) },
+  ['config', 'listeners', 'subscribe'],
+)
 
 function kindOf(obj: object): Kind {
   return obj instanceof CoreQueryClient ? clientKind : obj instanceof CoreQueryCache ? queryCacheKind : mutationCacheKind
@@ -350,6 +385,11 @@ function deriveCache(cache: AnyCache, kind: Kind): AnyCache {
 function deriveClient(base: CoreQueryClient, request: RequestScope): CoreQueryClient {
   const defaultOptions = clientProto.getDefaultOptions.call(base)
   if (process.env.NODE_ENV !== 'production') devWarnDefaultData(base, defaultOptions.queries as Members | undefined)
+  if (process.env.NODE_ENV !== 'production' && base instanceof QueryClient) {
+    for (const cache of [clientProto.getQueryCache.call(base), clientProto.getMutationCache.call(base)]) {
+      if (!(cache instanceof QueryCache || cache instanceof MutationCache)) devWarnPlainCache(cache)
+    }
+  }
   const derived = Reflect.construct(
     CoreQueryClient,
     [
@@ -435,7 +475,34 @@ function _target(obj: object): object {
   return request === null || !_scoped.has(obj) ? obj : standIn(obj, request)
 }
 
+/** Set while a request's query cache builds a query: the cache that query belongs to (see `buildOwned`). */
+let _building: CoreQueryCache | null = null
+
+/**
+ * `getQueryCache` / `getMutationCache` on a Pyreon client: the instance's OWN
+ * cache when it is Pyreon's (it routes itself), so the same object comes back
+ * inside and outside a request, as in TanStack, and one obtained during a
+ * request and kept past it (a lazily loaded module's top level, `c ??= …`)
+ * never pins that request's copy. A plain TanStack cache cannot route itself:
+ * the request's copy is returned (a documented gap; dev warns).
+ */
+function wrapCacheGetter(name: string, impl: Fn): Fn {
+  return {
+    [name](this: object, ...args: unknown[]): unknown {
+      // TanStack's `Query` constructor reads `client.getQueryCache()`: a query
+      // built in a request's cache belongs to that cache.
+      if (_building !== null && name === 'getQueryCache') return _building
+      const own = impl.apply(this, args)
+      if (own instanceof QueryCache || own instanceof MutationCache) return own
+
+      return impl.apply(_target(this), args)
+    },
+  }[name]!
+}
+
 function wrapMethod(name: string, impl: Fn): Fn {
+  if (name === 'getQueryCache' || name === 'getMutationCache') return wrapCacheGetter(name, impl)
+
   return {
     [name](this: object, ...args: unknown[]): unknown {
       const target = _target(this)
@@ -487,6 +554,26 @@ function wrapChain(core: object, onto: object, impl: object): void {
 }
 
 /**
+ * Dev only: a plain TanStack cache given to a request-scoped client, reported
+ * once per cache where requests are served (a request reader is installed),
+ * at construction or at the first request that derives a cache from it.
+ * Browsers and workers never see it.
+ */
+function devWarnPlainCache(cache: AnyCache): void {
+  if (process.env.NODE_ENV !== 'production' && devOnce(cache, 'plain-cache')) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon] A QueryCache/MutationCache from `@tanstack/query-core` was passed to a QueryClient. Each server ' +
+        'request gets its own cache built from it (its config, events forwarded to its listeners), but the ' +
+        'cache object itself is not request-scoped: a reference to it kept at module scope, or obtained with ' +
+        '`getQueryCache()` during a request and kept, reads and writes a cache other requests reach, and a ' +
+        'subclass\'s overrides other than `notify` do not run per request. Import `QueryCache` / ' +
+        '`MutationCache` from `@pyreon/query` so a reference to the cache is request-scoped too.',
+    )
+  }
+}
+
+/**
  * The scoping rule for a cache given to a client. A Pyreon cache follows the
  * clients that use it, and they must agree: request-scoped clients get a
  * request-scoped cache, `shareAcrossRequests` clients a shared one; mixing the
@@ -500,18 +587,9 @@ function claim(cache: AnyCache, shared: boolean): void {
     if (
       process.env.NODE_ENV !== 'production' &&
       !shared &&
-      (_hasRequestOwnerReader() || isServer) &&
-      devOnce(cache, 'plain-cache')
+      _hasRequestOwnerReader()
     ) {
-      // oxlint-disable-next-line no-console
-      console.warn(
-        '[Pyreon] A QueryCache/MutationCache from `@tanstack/query-core` was passed to a QueryClient. Each server ' +
-          'request gets its own cache built from it (its config, events forwarded to its listeners), but the ' +
-          'cache object itself is not request-scoped: a reference to it kept at module scope and used directly ' +
-          'reads and writes one cache shared by every request, and a subclass\'s overrides other than `notify` ' +
-          'do not run per request. Import `QueryCache` / `MutationCache` from `@pyreon/query` so a captured ' +
-          'reference is request-scoped too.',
-      )
+      devWarnPlainCache(cache)
     }
 
     return

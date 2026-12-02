@@ -11,6 +11,7 @@ import { RouterView } from '@pyreon/router'
 import { createHandler } from '@pyreon/server'
 import { expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '../index'
+import { _hookClient } from '../request-client'
 
 const gc = (globalThis as { gc?: () => void }).gc
 
@@ -34,8 +35,10 @@ it('no request client, cache or query outlives its request (subscribers in place
       const pub = useQuery(() => ({ queryKey: ['public'], queryFn: async () => 'public-data', staleTime: 60_000 }))
       const big = useQuery(() => ({ queryKey: ['big'], queryFn: async () => new Array(1e4).fill('x') }))
       void useMutation({ mutationFn: async () => 1 }).mutateAsync(undefined)
-      refs.push(new WeakRef(client.getQueryCache()), new WeakRef(client.getMutationCache()))
-      const q = client.getQueryCache().find({ queryKey: ['public'] })
+      // The request's own caches (`getQueryCache()` returns the routing instance's).
+      const own = _hookClient(client)
+      refs.push(new WeakRef(own.getQueryCache()), new WeakRef(own.getMutationCache()))
+      const q = own.getQueryCache().find({ queryKey: ['public'] })
       if (q) refs.push(new WeakRef(q))
 
       return h('p', null, () => `${String(pub.data())}|${String(big.data()?.length)}`)

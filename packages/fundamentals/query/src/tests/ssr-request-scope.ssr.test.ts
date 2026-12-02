@@ -35,6 +35,7 @@ import {
   useQuery,
   useQueryClient,
 } from '../index'
+import { _hookClient } from '../request-client'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
@@ -340,7 +341,8 @@ describe('(7) per-request clients are released however the request ends', () => 
       const user = useRequestLocals().user as string
       const client = useQueryClient()
       client.setQueryData(['me'], secret(user))
-      caches.push(client.getQueryCache())
+      // The request's own cache (`getQueryCache()` returns the routing instance's).
+      caches.push(_hookClient(client).getQueryCache())
       if (user === 'thrower') throw new Error('render failed')
 
       return h(page(useQueryClient), null)

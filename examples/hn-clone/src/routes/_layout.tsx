@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
 import { RouterView, useRouter } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 import { I18nProvider, useI18n } from '@pyreon/i18n'
@@ -133,26 +133,30 @@ function SkipToContent() {
   )
 }
 
-export function layout() {
-  // Per render, not module-level: on a server one module-level client is one
-  // cache for every request (and every prerendered page). This layout has no
-  // loader, so it still runs only once per app in the browser.
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        // HN content updates slowly; 30s stale is plenty.
-        staleTime: 30_000,
-        refetchOnWindowFocus: false,
+// One client for the app. On the server it is request-scoped: every request
+// (and every prerendered page) gets its own cache, so one visitor's data never
+// reaches another.
+const getQueryClient = defineQueryClient(
+  () =>
+    new QueryClient({
+      defaultOptions: {
+        queries: {
+          // HN content updates slowly; 30s stale is plenty.
+          staleTime: 30_000,
+          refetchOnWindowFocus: false,
+        },
       },
-    },
-  })
+    }),
+)
+
+export function layout() {
   // useToggle returns `{ value, toggle, setTrue, setFalse }`.
   const sidebar = useToggle(false)
 
   return (
     <I18nProvider value={i18n}>
      <PermissionsProvider value={can}>
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={getQueryClient()}>
         <SkipToContent />
         <OfflineBanner />
         <HotkeysRegistry />

@@ -1,4 +1,5 @@
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useMutation,
@@ -127,19 +128,20 @@ function QueryContent() {
   )
 }
 
+// One client for the app. On the server it is request-scoped: every request
+// gets its own cache, so one visitor's data never reaches another.
+const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 5000 } } }),
+)
+
 export function QueryDemo() {
-  // Per mount, not module-level: this app renders on the server, where a
-  // module-level client is one cache shared by every request (see FeatureDemo).
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { staleTime: 5000 } },
-  })
   return (
     <div>
       <h2>Query</h2>
       <p class="desc">
         TanStack Query adapter. Reactive data fetching with caching, mutations, and invalidation.
       </p>
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={getQueryClient()}>
         <QueryContent />
       </QueryClientProvider>
     </div>
