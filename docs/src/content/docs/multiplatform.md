@@ -468,9 +468,12 @@ children's height is fine, and a list passed to a wrapper that renders its
 children inside its own `<Scroll>` is named. The fix it suggests depends on the shape:
 a list in a `<Scroll>` gets a `<Scroll>` of its own (or a fixed height); a list
 in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
-lazy list. Not yet seen: a component from ANOTHER file that renders a list, the
-content you pass into a component from another file (its frames are not known,
-so it is not judged, as before), and a scroller a plugin emits (the charts data
+lazy list. Content you pass into a component from ANOTHER file is judged as
+before (its frames are not known here): a `<For>` reached through the JSX
+children of a `<Scroll>` with other children is named, even when that component
+caps its height, and anywhere else (a `<For>` row, a render-prop callback, a
+conditional, a horizontal `<Scroll>`) it is not. Not yet seen: a component from
+another file that renders a list, and a scroller a plugin emits (the charts data
 view).
 
 ### Content

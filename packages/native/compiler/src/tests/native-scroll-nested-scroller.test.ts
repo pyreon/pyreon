@@ -206,8 +206,9 @@ describe('#4970: a scroller nested in an unbounded scroller of its axis is named
 })
 
 // A component imported from another file: its frames around the content it is given are not known here (#4994
-// resolves imported components; until then, and for any component this file cannot see). Unknown is not unbounded:
-// that content is judged exactly as before #4970 — not at all — where the same-file twin is judged by its frames.
+// resolves imported components; until then, and for any component this file cannot see). That content is judged
+// exactly as before #4970: by main's direct walk inside a kept <Scroll> (main's false positive on a capping wrapper
+// included), and not at all elsewhere, where the same-file twin is judged by its frames.
 describe('#4970: content passed into a component from another file is judged as on main', () => {
   const CLAMP_FILE = `import { Stack } from '@pyreon/primitives'
 import type { VNodeChild } from '@pyreon/core'
@@ -234,7 +235,6 @@ export function App() {
 
   it.each<[string, string]>([
     ['a <For> inside the imported Clamp inside a <For> row (the review probe)', app(`<For each={rows} by={(g) => g.id}>{(g) => <Stack><Text>{g.id}</Text><Clamp>${FOR}</Clamp></Stack>}</For>`)],
-    ['a <For> inside the imported Clamp inside a kept <Scroll>', app(`<Scroll><Text>h</Text><Clamp>${FOR}</Clamp></Scroll>`)],
     ['a <For> passed to the imported Clamp as a render callback, in a <For> row', app(`<For each={rows} by={(g) => g.id}>{(g) => <Clamp>{() => ${FOR}}</Clamp>}</For>`)],
     ['a same-file component wrapping a <For> in the imported Clamp, in a kept <Scroll>', app('<Scroll><Text>h</Text><Panel /></Scroll>', `function Panel() { return <Clamp>${FOR}</Clamp> }`)],
   ])('%s: silent', (_label, src) => {
@@ -244,6 +244,12 @@ export function App() {
   it('the same-file twin is judged by its frames, and a scroller outside the imported component still is', () => {
     expect(kotlinWarnings(inRow(`<Clamp>${FOR}</Clamp>`, CLAMP))).toEqual([])
     expect(project(app(`<For each={rows} by={(g) => g.id}>{(g) => <Stack><Clamp><Text>c</Text></Clamp>${FOR}</Stack>}</For>`))).toHaveLength(1)
+  })
+
+  it('inside a kept <Scroll>, a <For> in the imported Clamp is named as main named it', () => {
+    const w = project(app(`<Scroll><Text>h</Text><Clamp>${FOR}</Clamp></Scroll>`))
+    expect(w).toHaveLength(1)
+    expect(w[0]).toContain('A <For> (a LazyColumn) passed into <Clamp>')
   })
 })
 

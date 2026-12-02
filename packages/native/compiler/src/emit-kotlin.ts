@@ -9193,8 +9193,56 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // where that <For> is emitted, against the frame `withScrollRole` opened for this <Scroll> (`nestedScrollHazard`):
   // a direct walk of these children once missed every position but `<Stack>`s and fragments (#3294, #4970).
   const contentLines = e.children.map((c) => pad + emitKotlinChild(c, indent + 2)).join('\n')
+  if (!horizontal) unseenContentScrollHazard(e.children)
 
   return `${composable}(modifier = ${modifier}) {\n${contentLines}\n${' '.repeat(indent)}}`
+}
+
+/**
+ * Content passed into a component this file cannot see is emitted in `unknown` frames (`withUnseenComponentFrames`),
+ * so the emit-time rule never names a list in it. Inside a kept vertical `<Scroll>` it is judged as before #4970
+ * instead: main's direct walk of the `<Scroll>`'s JSX children (`lazyListInUnseenContent`) — no warning main gave
+ * there is lost, and none is added (main's `Clamp`-in-`<Scroll>` false positive included). One per `<Scroll>`.
+ */
+function unseenContentScrollHazard(children: readonly ChildIR[]): void {
+  const unseen = lazyListInUnseenContent(children, undefined)
+  if (unseen === undefined) return
+  const frame = _scrollFrames.findLast((f) => f.axis === 'vertical' && f.kind === 'scroll')
+  if (frame === undefined || frame.warned) return
+  frame.warned = true
+  _emitWarnings.push(nestedScrollWarning('vertical', 'list', 'scroll', `A <For> (a LazyColumn) passed into <${unseen}>`))
+}
+
+/**
+ * Main's `containsLazyListDeep`, unchanged in what it walks (JSX elements and fragments, any depth; a nested `<Scroll>`
+ * transparent only when it unwraps to its lone `<For>`), answering only for a list inside the content of a component
+ * this file cannot see: that component's tag. A list outside such content is the emit-time rule's.
+ */
+function lazyListInUnseenContent(children: readonly ChildIR[], unseen: string | undefined): string | undefined {
+  for (const c of children) {
+    if (c.kind !== 'expr') continue
+    const e = c.expr
+    if (e.kind === 'jsx-fragment') {
+      const found = lazyListInUnseenContent(e.children, unseen)
+      if (found !== undefined) return found
+    }
+    if (e.kind !== 'jsx-element') continue
+    if (e.tag === 'For' || e.tag === 'Scroll') {
+      const lone = e.children.filter((k) => k.kind === 'expr')
+      const unwraps =
+        e.tag === 'Scroll' &&
+        lone.length === 1 &&
+        lone[0]!.kind === 'expr' &&
+        isKotlinLazyListChild(lone[0]!.expr) &&
+        readStaticAttrKotlin(e, 'axis') !== 'horizontal'
+      if ((e.tag === 'For' || unwraps) && unseen !== undefined) return unseen
+      continue
+    }
+    const found = lazyListInUnseenContent(e.children, unseen ?? (isUnseenComponent(e.tag) ? e.tag : undefined))
+    if (found !== undefined) return found
+  }
+
+  return undefined
 }
 
 /**
