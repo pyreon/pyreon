@@ -103,6 +103,11 @@ describe('every real wait on the shell path is a flush point', () => {
 /**
  * The stream render functions and what each `await` in them may be. Anything
  * else must be preceded by `flushStream()` on the line before.
+ *
+ * What this cannot catch: a wait that is not an `await` (a `.then` chain whose
+ * result the shell does not wait for), an `await` in a function outside this
+ * list (add a stream render function here when you add one), and an `await`
+ * spread over several lines in a way that puts its expression on the next line.
  */
 const STREAM_FUNCTIONS = [
   'streamVNode',
@@ -113,7 +118,7 @@ const STREAM_FUNCTIONS = [
   'streamSuspenseBoundary',
 ]
 
-const ALLOWED_AWAITS: Array<[prefix: string, reason: string]> = [
+const RECURSION: Array<[prefix: string, reason: string]> = [
   ['streamNode(', 'recursion: the renderer flushes at the real waits below it'],
   ['streamPart(', 'recursion'],
   ['streamComponentNode(', 'recursion'],
@@ -124,8 +129,18 @@ const ALLOWED_AWAITS: Array<[prefix: string, reason: string]> = [
   ['_selectValueAls.run(', 'recursion inside the <select value> frame'],
   ['(code === undefined ? streamChildren()', 'recursion, optionally inside a namespace frame'],
   ['(p.ns === undefined ? streamNode(', 'recursion, optionally inside a namespace frame'],
-  ['Promise.race([', 'a Suspense boundary\'s own resolution against its timeout: runs after the shell, never on it'],
-  ['untilInDocument(', 'a resolved boundary waiting for its target to land: boundary resolution only'],
+]
+
+/**
+ * Real waits that never run on the shell path, each tied to the ONE function
+ * it may appear in and to a marker comment on the line before it in the
+ * source, so the same expression added anywhere else (or without the marker)
+ * still fails.
+ */
+const MARKER = '// shell-wait-scan: boundary-only'
+const BOUNDARY_ONLY: Array<[fn: string, prefix: string, reason: string]> = [
+  ['streamSuspenseBoundary', 'Promise.race([', 'the boundary\'s own resolution against its timeout: runs after the shell, never on it'],
+  ['streamSuspenseBoundary', 'untilInDocument(', 'a resolved boundary waiting for its target to land: boundary resolution only'],
 ]
 
 function functionBody(src: string, name: string): string {
@@ -143,23 +158,32 @@ function functionBody(src: string, name: string): string {
 describe('structural lock: no shell-path await without a flush', () => {
   const src = readFileSync(join(__dirname, '..', 'index.ts'), 'utf8')
 
-  it('every await in the stream render functions is recursion, boundary-only, or preceded by flushStream()', () => {
+  it('every await in the stream render functions is recursion, a marked boundary-only wait in its own function, or preceded by flushStream()', () => {
     const offenders: string[] = []
     const used = new Set<string>()
     let flushed = 0
     for (const name of STREAM_FUNCTIONS) {
       const lines = functionBody(src, name)
         .split('\n')
-        .filter((l) => l.trim() !== '' && !l.trim().startsWith('//'))
+        .filter((l) => l.trim() !== '')
       lines.forEach((line, i) => {
+        if (line.trim().startsWith('//')) return
+        // The previous code line (skipping comments) and the previous raw line.
+        let prev = i - 1
+        while (prev >= 0 && (lines[prev] as string).trim().startsWith('//')) prev--
         for (const m of line.matchAll(/\bawait\s+/g)) {
           const expr = line.slice((m.index as number) + m[0].length)
-          const allowed = ALLOWED_AWAITS.find(([prefix]) => expr.startsWith(prefix))
-          if (allowed) {
-            used.add(allowed[0])
+          const recursion = RECURSION.find(([prefix]) => expr.startsWith(prefix))
+          if (recursion) {
+            used.add(recursion[0])
             continue
           }
-          if ((lines[i - 1] ?? '').includes('flushStream()')) {
+          const boundary = BOUNDARY_ONLY.find(([fn, prefix]) => fn === name && expr.startsWith(prefix))
+          if (boundary && (lines[i - 1] ?? '').trim().startsWith(MARKER)) {
+            used.add(boundary[1])
+            continue
+          }
+          if ((lines[prev] ?? '').includes('flushStream()')) {
             flushed++
             continue
           }
@@ -171,6 +195,6 @@ describe('structural lock: no shell-path await without a flush', () => {
     // The four real waits (lazy chunk, async component, Promise child, async template hole).
     expect(flushed).toBe(4)
     // No stale entries in the allow-list.
-    expect(ALLOWED_AWAITS.map(([p]) => p).filter((p) => !used.has(p))).toEqual([])
+    expect([...RECURSION.map(([p]) => p), ...BOUNDARY_ONLY.map(([, p]) => p)].filter((p) => !used.has(p))).toEqual([])
   })
 })

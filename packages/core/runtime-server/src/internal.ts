@@ -8,4 +8,4 @@
  * compiler ABI and stay on the main `@pyreon/runtime-server` entry.
  */
 export { _setStreamFlushBytes } from './stream-flush'
-export { _renderPosition } from './render-position'
+export { _renderPosition, type RenderSlot } from './render-position'

@@ -20,7 +20,7 @@ import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HeadEntry, HeadTag } from '../context'
 import { createHeadContext, HeadProvider, useHead } from '../index'
-import { createStreamHead } from '../ssr'
+import { createStreamHead, type StreamPosition } from '../ssr'
 
 /** Run an update script the way the browser would (inline, no module). */
 function runInline(script: string): void {
@@ -382,7 +382,7 @@ describe('createStreamHead: entries resolve in render position order', () => {
   const title = (t: string): HeadEntry => ({ tags: [{ tag: 'title', key: 'title', children: t }] })
 
   it('a shared key goes to the later position in the tree, whatever the arrival order', () => {
-    const positions: Array<readonly number[] | undefined> = [[2], [0, 5], [0], undefined]
+    const positions: Array<StreamPosition | undefined> = [{ path: [2] }, { path: [0, 5] }, { path: [0] }, undefined]
     const sh = createStreamHead({ position: () => positions.shift() })
     const [late, nested, early, outside] = [Symbol('late'), Symbol('nested'), Symbol('early'), Symbol('outside')]
     sh.context.add(late, title('late'))
@@ -464,3 +464,51 @@ describe('one rejected attribute does not stop the update or strand the script',
     expect(el.isConnected).toBe(false)
   })
 })
+
+describe('createStreamHead: entries of a subtree that left the document are retracted', () => {
+  const title = (t: string, meta?: string): HeadEntry => ({
+    tags: [{ tag: 'title', key: 'title', children: t }, ...(meta ? [{ tag: 'meta', key: meta, props: { name: meta, content: '1' } } satisfies HeadTag] : [])],
+  })
+
+  it('a fallback never overrides an outside key; its own key is kept until it dies, then retracted', () => {
+    let fallbackLive = true
+    const positions: StreamPosition[] = [{ path: [0] }, { path: [1, 0], fallback: true, live: () => fallbackLive }]
+    const sh = createStreamHead({ position: () => positions.shift() })
+    sh.context.add(Symbol('shell'), title('Page'))
+    sh.context.add(Symbol('fallback'), title('Loading', 'fb'))
+    const shell = sh.shell()
+    expect(shell).toContain('<title>Page</title>')
+    expect(shell).toContain('name="fb"')
+    expect(sh.update()).toBe('')
+    fallbackLive = false
+    const update = sh.update()
+    expect(update).toContain('"r":["fb"]')
+    expect(update).not.toContain('"t":')
+    expect(sh.update()).toBe('')
+  })
+
+  it('the fallback rule holds whatever the arrival and tree order of the two', () => {
+    for (const order of [['fallback', 'shell'], ['shell', 'fallback']] as const) {
+      const pos: Record<string, StreamPosition> = { shell: { path: [5] }, fallback: { path: [0, 0], fallback: true } }
+      const queue = order.map((k) => pos[k])
+      const sh = createStreamHead({ position: () => queue.shift() })
+      for (const k of order) sh.context.add(Symbol(k), title(k === 'shell' ? 'Page' : 'Loading'))
+      expect(sh.shell(), order.join()).toContain('<title>Page</title>')
+    }
+  })
+
+  it('discarded content: its entries are retracted, the title falls back to the next live provider', () => {
+    let contentLive = true
+    const positions: StreamPosition[] = [{ path: [0] }, { path: [1, 1], live: () => contentLive }]
+    const sh = createStreamHead({ position: () => positions.shift() })
+    sh.context.add(Symbol('shell'), title('Page'))
+    sh.shell()
+    sh.context.add(Symbol('content'), title('Late', 'late'))
+    expect(sh.update()).toContain('"t":"Late"')
+    contentLive = false
+    const update = sh.update()
+    expect(update).toContain('"t":"Page"')
+    expect(update).toContain('"r":["late"]')
+  })
+})
+

@@ -400,14 +400,36 @@ interface RequestCtx {
   readonly inBoundary?: true
   /**
    * Render position in TREE order (`_renderPosition`): the path of the
-   * enclosing late Suspense boundaries' slots, and the next slot under it.
+   * enclosing late Suspense boundaries' slots, the next slot under it, and the
+   * subtree scope (a fallback or a boundary's content) it renders in.
+   * Replaced while a boundary's fallback renders.
    */
-  readonly position: RenderPosition
+  position: RenderPosition
 }
 
 interface RenderPosition {
   readonly path: readonly number[]
   next: number
+  readonly scope: PositionScope | undefined
+}
+
+/** A fallback or a boundary's content: `dead` once it is no longer in the document. */
+interface PositionScope {
+  dead: boolean
+  readonly fallback: boolean
+  readonly parent: PositionScope | undefined
+}
+
+function scopeLive(scope: PositionScope | undefined): boolean {
+  for (let s = scope; s !== undefined; s = s.parent) if (s.dead) return false
+
+  return true
+}
+
+function scopeInFallback(scope: PositionScope | undefined): boolean {
+  for (let s = scope; s !== undefined; s = s.parent) if (s.fallback) return true
+
+  return false
 }
 
 const _contextAls = new AsyncLocalStorage<RequestCtx>()
@@ -421,7 +443,7 @@ setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
 _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 
 function newRequestCtx(): RequestCtx {
-  return { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0 } }
+  return { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0, scope: undefined } }
 }
 
 /** The next render position under `req` (a slot in tree order). */
@@ -433,8 +455,10 @@ function takePosition(req: RequestCtx): readonly number[] {
 // tree-order position through this.
 _setRenderPositionReader(() => {
   const req = _contextAls.getStore()
+  if (req === undefined) return undefined
+  const { scope } = req.position
 
-  return req === undefined ? undefined : takePosition(req)
+  return { path: takePosition(req), fallback: scopeInFallback(scope), live: () => scopeLive(scope) }
 })
 
 /**
@@ -443,14 +467,13 @@ _setRenderPositionReader(() => {
  * render held inside the fork holds the request itself, and the owner scope
  * and registries are shared: releasing through the fork is releasing `req`.
  */
-function forkRequestCtx(req: RequestCtx): RequestCtx {
+function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
   return {
     stack: req.stack.slice(),
     scope: req.scope,
     registries: req.registries,
     inBoundary: true,
-    // The boundary's slot, taken where it sits in the tree.
-    position: { path: takePosition(req), next: 0 },
+    position,
     get holds() {
       return req.holds
     },
@@ -892,7 +915,10 @@ export interface RenderToStreamOptions {
    * boundary's children is not a flush point. A throwing `shellPrefix` is
    * logged and the stream goes on without a prefix.
    * `@pyreon/server`'s stream mode uses it for the document head.
-   * Unset, the stream is byte- and chunk-identical to before.
+   * Unset, the stream's bytes are unchanged. Its chunks are too, except that
+   * a `lazy()` whose chunk is still loading and a Promise child now flush what
+   * rendered before them (with or without `shellPrefix`), so such a shell
+   * sends one more, earlier chunk.
    *
    * Added in 0.56.
    */
@@ -1533,9 +1559,27 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   const placedIn = _bufferFrameAls.getStore()
   if (id === 0) enqueue(`<script${nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
 
+  // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
+  // inside an active `_contextAls` run, so `getStore()` is defined here.
+  /* v8 ignore next */
+  const req = _contextAls.getStore() ?? newRequestCtx()
+  // The boundary's slot, taken where it sits in the tree: its fallback renders
+  // under `[...slot, 0]`, its content under `[...slot, 1]`, each in its own
+  // scope, so what each registered (`useHead()`) can be dropped once that
+  // subtree leaves the document (`_renderPosition`).
+  const slot = takePosition(req)
+  const outer = req.position
+  const fallbackScope: PositionScope = { dead: false, fallback: true, parent: outer.scope }
+  const contentScope: PositionScope = { dead: false, fallback: false, parent: outer.scope }
+
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)
-  await streamNode(fallback ?? null, enqueue)
+  req.position = { path: [...slot, 0], next: 0, scope: fallbackScope }
+  try {
+    await streamNode(fallback ?? null, enqueue)
+  } finally {
+    req.position = outer
+  }
   enqueue('</div>')
 
   // The async resolution runs AFTER the shell: by then every ancestor
@@ -1544,10 +1588,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // copy of the stack as it is NOW, so a late child reads the providers of its
   // ancestors (router, head, theme, i18n), as it does in string mode and on
   // the client. Holds, owner scope and registries stay the request's own.
-  // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
-  // inside an active `_contextAls` run, so `getStore()` is defined here.
-  /* v8 ignore next */
-  const ctxStore = forkRequestCtx(_contextAls.getStore() ?? newRequestCtx())
+  const ctxStore = forkRequestCtx(req, { path: [...slot, 1], next: 0, scope: contentScope })
 
   // Queue async resolution — runs in parallel, emits to the main stream when done.
   // Errors are caught per-boundary so one failing Suspense doesn't abort the
@@ -1561,6 +1602,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
       // This boundary's resolved children are themselves a buffer: a boundary
       // nested inside them must wait until this template has been emitted.
       const ownFrame = openBufferFrame(undefined)
+      let swapped = false
       try {
         ctx.suspenseDepth++
         const buf: string[] = []
@@ -1578,6 +1620,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         } else {
           let timeoutId: ReturnType<typeof setTimeout> | undefined
           try {
+            // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
             result = await Promise.race([
               _bufferFrameAls
                 .run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s)))
@@ -1619,6 +1662,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
 
         // The target `<div>` may still be held in a buffer (a `<For>` row, an outer
         // boundary's template); a swap that runs before it lands finds nothing.
+        // shell-wait-scan: boundary-only (a resolved boundary waiting for its target)
         await untilInDocument(placedIn)
         if (ctx.signal?.aborted) return
 
@@ -1639,6 +1683,10 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
 
         mainEnqueue(`<template id="pyreon-t-${id}">${content}</template>`)
         mainEnqueue(`<script${nonceAttr}>__NS("pyreon-s-${id}","pyreon-t-${id}")</script>`)
+        // The fallback leaves the document with this swap: what it registered
+        // is retracted by the update written right after it.
+        swapped = true
+        fallbackScope.dead = true
         ctx.interleave()
         // The swap is ready — deliver it now, not with the next boundary.
         ctx.flush()
@@ -1651,6 +1699,14 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         }
         // Fallback stays visible — no swap script emitted
       } finally {
+        if (!swapped) {
+          // Timed out, threw or aborted: the fallback stays and the content
+          // never reaches the document, so what the content registered is
+          // retracted (nothing is written after an abort).
+          contentScope.dead = true
+          ctx.interleave()
+          ctx.flush()
+        }
         ctx.suspenseDepth--
         // On every exit — resolved, timed out, aborted or failed — so a boundary
         // nested in this one never waits forever (its swap then simply finds no

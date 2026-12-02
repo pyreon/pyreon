@@ -142,27 +142,70 @@ function comparePositions(a: readonly number[], b: readonly number[]): number {
 }
 
 /**
- * A head context that resolves its entries in RENDER POSITION order (`position`,
- * taken at an entry's first registration), not arrival order: late Suspense
- * boundaries resolve in any order, and a shared key (title, `description`,
- * `htmlAttrs.class`) must go to the entry string mode and the client give it
- * (the later one in the tree). Without `position`, arrival order, which equals
- * tree order for a synchronous render. It also counts registrations, so an
- * unchanged head skips the diff.
+ * Where a registering component sits in the render (`@pyreon/runtime-server`'s
+ * `_renderPosition`): its tree-order `path`, whether it is inside a Suspense
+ * `fallback`, and whether its subtree is still in the document (`live`).
  */
-function orderedHeadContext(position: (() => readonly number[] | undefined) | undefined): {
+export interface StreamPosition {
+  readonly path: readonly number[]
+  readonly fallback?: boolean | undefined
+  live?(): boolean
+}
+
+interface RankedEntry {
+  pos: StreamPosition
+  entry: HeadEntry
+}
+
+/** Non-fallback entries after fallback ones (a fallback never wins a key the rest provides), then tree order. */
+function compareEntries(a: RankedEntry, b: RankedEntry): number {
+  const f = (b.pos.fallback ? 1 : 0) - (a.pos.fallback ? 1 : 0)
+
+  return f !== 0 ? f : comparePositions(a.pos.path, b.pos.path)
+}
+
+/**
+ * A head context whose resolution is the head of the document AFTER every
+ * swap so far, as string mode and the client would compute it:
+ *
+ * - entries rank by RENDER POSITION (taken at an entry's first registration),
+ *   not arrival order, so a shared key (title, `description`,
+ *   `htmlAttrs.class`) goes to the later entry in the tree however late
+ *   boundaries resolve;
+ * - an entry whose subtree left the document (`live()` false: a fallback that
+ *   was swapped out, a boundary's content that timed out, threw or was
+ *   aborted) no longer counts, so the next update retracts it;
+ * - an entry inside a fallback never overrides one outside it; a key only a
+ *   fallback provides is kept while that fallback is on screen.
+ *
+ * Without `position`, arrival order, which equals tree order for a synchronous
+ * render. `version()` moves on every registration and every liveness change,
+ * so an unchanged head skips the diff.
+ */
+function orderedHeadContext(position: (() => StreamPosition | undefined) | undefined): {
   ctx: HeadContextValue
   version: () => number
 } {
-  const entries = new Map<symbol, { pos: readonly number[]; entry: HeadEntry }>()
+  const entries = new Map<symbol, RankedEntry>()
   let seq = 0
   let version = 0
+  let liveKey = ''
   let resolved: HeadContextValue | null = null
+  const live = (): RankedEntry[] => [...entries.values()].filter((e) => e.pos.live?.() !== false)
+  const checkLiveness = (): void => {
+    let key = ''
+    for (const e of entries.values()) key += e.pos.live?.() === false ? '0' : '1'
+    if (key !== liveKey) {
+      liveKey = key
+      version++
+      resolved = null
+    }
+  }
   const current = (): HeadContextValue => {
+    checkLiveness()
     if (resolved === null) {
       resolved = createHeadContext()
-      const sorted = [...entries.values()].sort((a, b) => comparePositions(a.pos, b.pos))
-      for (const { entry } of sorted) resolved.add(Symbol(), entry)
+      for (const { entry } of live().sort(compareEntries)) resolved.add(Symbol(), entry)
     }
 
     return resolved
@@ -174,7 +217,7 @@ function orderedHeadContext(position: (() => readonly number[] | undefined) | un
       const known = entries.get(id)
       if (known) known.entry = entry
       // Outside a render (no position), after everything ranked so far.
-      else entries.set(id, { pos: position?.() ?? [Number.MAX_SAFE_INTEGER, seq++], entry })
+      else entries.set(id, { pos: position?.() ?? { path: [Number.MAX_SAFE_INTEGER, seq++] }, entry })
     },
     remove(id) {
       version++
@@ -187,7 +230,13 @@ function orderedHeadContext(position: (() => readonly number[] | undefined) | un
     resolveBodyAttrs: () => current().resolveBodyAttrs(),
   }
 
-  return { ctx, version: () => version }
+  return {
+    ctx,
+    version: () => {
+      checkLiveness()
+      return version
+    },
+  }
 }
 
 /** What {@link createStreamHead} returns. */
@@ -226,13 +275,14 @@ export interface StreamHeadOptions {
   /** Receives a head that could not be serialized. Defaults to `console.error`. */
   onError?: ((err: unknown) => void) | undefined
   /**
-   * The render position of the registering component, in tree order
-   * (`@pyreon/runtime-server`'s `_renderPosition`). Entries are resolved in
-   * that order, so a shared key goes to the later entry in the tree, as in
-   * string mode and on the client, however late boundaries resolve. Without
-   * it, arrival order.
+   * Where the registering component sits in the render
+   * (`@pyreon/runtime-server/internal`'s `_renderPosition`). Entries resolve
+   * in tree order (a shared key goes to the later entry in the tree, as in
+   * string mode and on the client, however late boundaries resolve), entries
+   * of a subtree that left the document are retracted, and a fallback never
+   * overrides a key from outside it. Without it, arrival order.
    */
-  position?: (() => readonly number[] | undefined) | undefined
+  position?: (() => StreamPosition | undefined) | undefined
 }
 
 /**
