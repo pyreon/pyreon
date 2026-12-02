@@ -1885,8 +1885,15 @@ public final class PyreonDatabase {
 // key-first labelled write (write(key:value:)); a value-first or positional
 // emit must FAIL here, because with two String parameters a crossed call
 // would otherwise compile and silently store the secret under the wrong key.
+// The accessibility class (#4981): an explicit \`useSecureStorage({ accessibility })\`
+// lowers to \`PyreonSecureStorage(accessibility: .<case>)\`; the runtime's other
+// initialiser takes a backend, which the emit never writes.
+public enum PyreonSecureAccessibility: String {
+  case afterFirstUnlock, afterFirstUnlockThisDeviceOnly, whenUnlocked, whenUnlockedThisDeviceOnly, whenPasscodeSetThisDeviceOnly
+}
 public final class PyreonSecureStorage {
   public init() {}
+  public init(accessibility: PyreonSecureAccessibility) {}
   @discardableResult public func write(key: String, value: String) -> Bool { false }
   public func read(key: String) -> String? { nil }
   @discardableResult public func remove(key: String) -> Bool { false }

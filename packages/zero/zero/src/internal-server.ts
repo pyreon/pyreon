@@ -26,6 +26,7 @@ export { compareApiRoutePatterns } from './api-route-order'
 export { matchGlob } from './cache-glob'
 export { isCompressible } from './compression-filter'
 export { createIcoFromPngs } from './favicon-ico'
+export { _setFontFetchBackoffForTests } from './font-fetch-state'
 export {
   buildFontFace,
   emitFontDescriptorModule,

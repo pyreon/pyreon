@@ -3,8 +3,8 @@
  * of `PyreonOidcAuth` and the Compose factory, as the real runtimes declare it (`native/swift/PyreonOidcAuth.swift`,
  * `native/kotlin/.../PyreonOidcAuth.kt` + `PyreonOidcAndroid.kt`). They mirror the members the emit touches EXACTLY — a
  * superset stub masks real breakage, a narrower one manufactures it. The defaulted dependencies the real initialisers
- * also take (store, transport, browser, executor, clock) are never written by the emit, so they are not modelled; every
- * member the emit CAN produce is.
+ * also take (transport, browser, executor, clock) are never written by the emit, so they are not modelled; `store` is
+ * (for `sessionAccessibility`), and so is every other member the emit CAN produce.
  */
 import type { StubAugmentation } from '@pyreon/native-compiler/plugin-api'
 
@@ -13,6 +13,12 @@ export const AUTH_SWIFT_STUBS = `public enum PyreonOidcStatus {
     public static let signingIn = "signingIn"
     public static let signedIn = "signedIn"
     public static let error = "error"
+}
+// The session store the emit writes for \`sessionAccessibility\` (\`@pyreon/storage\`'s PyreonSecureStorage.swift, which an
+// app compiles with the auth sources). \`PyreonSecureAccessibility\` is in the compiler's base stubs.
+public protocol PyreonSecureBackend: AnyObject {}
+public final class KeychainSecureBackend: PyreonSecureBackend {
+    public init(service: String = "com.pyreon.securestorage", accessibility: PyreonSecureAccessibility = .afterFirstUnlockThisDeviceOnly) {}
 }
 public final class PyreonOidcAuth {
     public private(set) var status: String = PyreonOidcStatus.signedOut
@@ -23,7 +29,8 @@ public final class PyreonOidcAuth {
     public var isAuthenticated: Bool { status == PyreonOidcStatus.signedIn }
     public func claim(_ name: String) -> String? { nil }
     public init(issuer: String, clientId: String, redirectUri: String, scope: String = "openid profile email",
-                postLogoutRedirectUri: String? = nil, authorizationParams: [String: String] = [:]) {}
+                postLogoutRedirectUri: String? = nil, authorizationParams: [String: String] = [:],
+                store: PyreonSecureBackend = KeychainSecureBackend(service: "com.pyreon.auth")) {}
     public func signIn() {}
     public func refresh() {}
     public func start() {}
@@ -68,6 +75,7 @@ fun rememberPyreonOidcAuth(
   scope: String = "openid profile email",
   postLogoutRedirectUri: String? = null,
   authorizationParams: Map<String, String> = emptyMap(),
+  sessionAccessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
 ): PyreonOidcAuth = PyreonOidcAuth()
 `
 
