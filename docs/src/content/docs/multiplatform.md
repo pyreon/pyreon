@@ -452,12 +452,15 @@ vertical, `width` / `maxWidth` for horizontal, in every branch of a conditional
 style. A percentage, `minHeight` or a `height` prop on a `<Stack>` lowers to no
 native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
 `<Scroll>` (its scroll modifier comes first in the chain); put it on a `<Stack>`
-around it. The content of a `<Modal open>` (a `Dialog`, a window of its own)
+around it. It does bound the `<Scroll>`'s content: the size sits inside the
+scroll modifier, so a `<For>` among the children of a `<Scroll style={{ height: 300 }}>`
+is measured with a finite height and is not named. The content of a `<Modal open>` (a `Dialog`, a window of its own)
 is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
 
 `check` names the shape wherever the inner scroller sits: a nested element, a
-render-prop callback (`<Data>{(list) => <For …/>}</Data>`), a conditional, a
-slot, or a same-file component or view helper that renders one, judged by the
+render-prop callback (`<Data>{(list) => <For …/>}</Data>`, `Data` in the same file), a conditional, a
+slot, or a same-file component or view helper that renders one (a helper
+wherever it is called, or passed by reference as a render prop), judged by the
 same rule as the inline shape (#4970). Content you pass into a same-file
 component (`children`, a view slot, a render prop) is judged inside the frames
 that component puts around it: a list passed to a wrapper that caps its
@@ -465,8 +468,10 @@ children's height is fine, and a list passed to a wrapper that renders its
 children inside its own `<Scroll>` is named. The fix it suggests depends on the shape:
 a list in a `<Scroll>` gets a `<Scroll>` of its own (or a fixed height); a list
 in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
-lazy list. Not yet seen: a component from ANOTHER file that renders a list, and
-a scroller a plugin emits (the charts data view).
+lazy list. Not yet seen: a component from ANOTHER file that renders a list, the
+content you pass into a component from another file (its frames are not known,
+so it is not judged, as before), and a scroller a plugin emits (the charts data
+view).
 
 ### Content
 
