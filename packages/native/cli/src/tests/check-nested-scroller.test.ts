@@ -1,8 +1,7 @@
 // #4970 through `pyreon-native check`: the issue's screens — a `<For>` directly under `<Scroll>`, and the same `<For>`
 // inside a render-prop callback — emit a LazyColumn inside Column(Modifier.verticalScroll()) and crash at measure time
-// on Android. Both are reported when the render-prop component is in the SAME file. When it comes from ANOTHER file its
-// frames around the callback are unknown here (it might bound it), and unknown is not unbounded: that screen is judged
-// exactly as before #4970, not at all, until cross-file resolution (#4994) gives the check the component's IR.
+// on Android. Both are reported whether the render-prop component is in the SAME file or comes from ANOTHER compiled
+// file: the module index gives the check the imported component's IR, so its real frames around the callback decide.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +11,7 @@ import { check } from '../check'
 const root = mkdtempSync(join(tmpdir(), 'pyreon-native-nested-scroller-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-it('reports the nested LazyColumn on Android (same-file render prop included, imported one as before), nothing on iOS', () => {
+it('reports the nested LazyColumn on Android (same-file and imported render prop included), nothing on iOS', () => {
   const src = join(root, 'src')
   mkdirSync(src, { recursive: true })
   writeFileSync(
@@ -84,35 +83,44 @@ export function ViaRenderProp() {
   )
   const result = check({ source: src, targets: ['swift', 'kotlin'] })
   const crash = result.findings.filter((f) => f.message.includes('measured with an infinity maximum height'))
-  expect(crash.map((f) => `${f.target} ${f.file.split('/').pop()}`).sort()).toEqual(['kotlin Direct.tsx', 'kotlin SameFile.tsx'])
+  expect(crash.map((f) => `${f.target} ${f.file.split('/').pop()}`).sort()).toEqual(['kotlin Direct.tsx', 'kotlin SameFile.tsx', 'kotlin Screen.tsx'])
 })
 
-// Content passed into a component from ANOTHER file is judged exactly as on main in every position: inside a kept
-// <Scroll>, main's direct walk of its JSX children (so main's warnings stay, its `Clamp` false positive included);
-// in a <For> row, a conditional or a horizontal <Scroll> (positions this PR added), silent as on main. Main's verdicts
-// (crash warnings per screen) were taken from main's own compiler on these same files.
+// Content passed into a component from ANOTHER compiled file is judged by that component's real frames (the module
+// index gives the check its IR), exactly like a same-file component. `main` is main's verdict (crash warnings per
+// screen, taken from main's own compiler on these same files); `now` is this branch's. A package component (`Overlay`
+// from @pyreon/elements) is still unseen here and keeps main's direct walk inside a kept <Scroll>.
 const FOR = '<For each={rows} by={(r) => r.id}>{(r) => <Text>{r.id}</Text>}</For>'
 
-const CROSS_FILE: readonly (readonly [screen: string, body: string, mainWarnings: number])[] = [
-  ['TextCardFor', `<Scroll><Text>h</Text><Card>${FOR}</Card></Scroll>`, 1],
-  ['TextCardStackFor', `<Scroll><Text>h</Text><Card><Stack>${FOR}</Stack></Card></Scroll>`, 1],
-  ['CardTextFor', `<Scroll><Card><Text>c</Text>${FOR}</Card></Scroll>`, 1],
-  ['TextOverlayFor', `<Scroll><Text>h</Text><Overlay>${FOR}</Overlay></Scroll>`, 1],
-  ['TextOverlayStackFor', `<Scroll><Text>h</Text><Overlay><Stack>${FOR}</Stack></Overlay></Scroll>`, 1],
-  ['OverlayTextFor', `<Scroll><Overlay><Text>c</Text>${FOR}</Overlay></Scroll>`, 1],
-  ['CardUnwrappedScroll', `<Scroll><Text>h</Text><Card><Scroll>${FOR}</Scroll></Card></Scroll>`, 1],
-  ['ClampInScroll', `<Scroll><Text>h</Text><Clamp>${FOR}</Clamp></Scroll>`, 1],
-  ['ClampInForRow', `<For each={rows} by={(g) => g.id}>{(g) => <Stack><Text>{g.id}</Text><Clamp>${FOR}</Clamp></Stack>}</For>`, 0],
-  ['CardInConditional', `<Scroll><Text>h</Text>{rows.length > 0 && <Card>${FOR}</Card>}</Scroll>`, 0],
-  ['CardInHorizontal', '<Scroll axis="horizontal"><Text>h</Text><Card><Scroll axis="horizontal"><Text>i</Text></Scroll></Card></Scroll>', 0],
+const CROSS_FILE: readonly (readonly [screen: string, body: string, main: number, now: number])[] = [
+  ['TextCardFor', `<Scroll><Text>h</Text><Card>${FOR}</Card></Scroll>`, 1, 1],
+  ['TextCardStackFor', `<Scroll><Text>h</Text><Card><Stack>${FOR}</Stack></Card></Scroll>`, 1, 1],
+  ['CardTextFor', `<Scroll><Card><Text>c</Text>${FOR}</Card></Scroll>`, 1, 1],
+  ['TextOverlayFor', `<Scroll><Text>h</Text><Overlay>${FOR}</Overlay></Scroll>`, 1, 1],
+  ['TextOverlayStackFor', `<Scroll><Text>h</Text><Overlay><Stack>${FOR}</Stack></Overlay></Scroll>`, 1, 1],
+  ['OverlayTextFor', `<Scroll><Overlay><Text>c</Text>${FOR}</Overlay></Scroll>`, 1, 1],
+  ['CardUnwrappedScroll', `<Scroll><Text>h</Text><Card><Scroll>${FOR}</Scroll></Card></Scroll>`, 1, 1],
+  // `Clamp` caps its children at maxHeight 200: the LazyColumn gets a finite maximum, so main's warning was a false
+  // positive. Silent now, as the same-file `Clamp` already was.
+  ['ClampInScroll', `<Scroll><Text>h</Text><Clamp>${FOR}</Clamp></Scroll>`, 1, 0],
+  ['ClampInForRow', `<For each={rows} by={(g) => g.id}>{(g) => <Stack><Text>{g.id}</Text><Clamp>${FOR}</Clamp></Stack>}</For>`, 0, 0],
+  // `Card` adds no bound, so the list sits in the kept <Scroll>'s unbounded Column: the crash main missed because its
+  // walk did not enter a conditional.
+  ['CardInConditional', `<Scroll><Text>h</Text>{rows.length > 0 && <Card>${FOR}</Card>}</Scroll>`, 0, 1],
+  // A horizontal <Scroll> kept inside a horizontal <Scroll> through `Card` (no bound): infinite maximum WIDTH, the
+  // same crash on the other axis, which main never checked.
+  ['CardInHorizontal', '<Scroll axis="horizontal"><Text>h</Text><Card><Scroll axis="horizontal"><Text>i</Text></Scroll></Card></Scroll>', 0, 1],
+  // The issue's own screen (#4970) with `RowsData` imported: it renders its render prop in a plain <Stack>, so the
+  // <For> the callback returns is a LazyColumn inside the kept <Scroll>. Main missed it (render-prop callback).
   [
     'IssueRowsData',
     `<Scroll><Stack><RowsData>{(list: { id: string }[] | undefined) => list === undefined ? <Text>none</Text> : ${FOR.replace('each={rows}', 'each={list}')}}</RowsData></Stack></Scroll>`,
     0,
+    1,
   ],
 ]
 
-it('judges content passed into a component from another file exactly as main did', () => {
+it('judges content passed into a component from another compiled file by its real frames', () => {
   const src = join(root, 'cross')
   mkdirSync(src, { recursive: true })
   const head = `import { For } from '@pyreon/core'
@@ -138,6 +146,6 @@ export function ${screen}() { return ${body} }
   }
   const result = check({ source: src, targets: ['kotlin'] })
   const count = (screen: string): number =>
-    result.findings.filter((f) => f.file.endsWith(`/${screen}.tsx`) && f.message.includes('measured with an infinity maximum height')).length
-  expect(CROSS_FILE.map(([screen]) => [screen, count(screen)])).toEqual(CROSS_FILE.map(([screen, , main]) => [screen, main]))
+    result.findings.filter((f) => f.file.endsWith(`/${screen}.tsx`) && f.message.includes('measured with an infinity maximum')).length
+  expect(CROSS_FILE.map(([screen]) => [screen, count(screen)])).toEqual(CROSS_FILE.map(([screen, , , now]) => [screen, now]))
 })

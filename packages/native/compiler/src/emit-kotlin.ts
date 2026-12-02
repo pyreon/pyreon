@@ -1157,8 +1157,10 @@ export function emitKotlin(
       .map((md) => md.name),
   )
   _scrollFrames = []
-  _slotScrollFrames = collectSlotScrollFrames(components)
-  _scrollRenderers = collectScrollRenderers(components, _moduleViewHelpersKotlin, _slotScrollFrames)
+  // A component imported from a sibling is judged by its real frames, exactly like a same-file one (#4970).
+  const scrollComponents = [...importedComponents, ...components]
+  _slotScrollFrames = collectSlotScrollFrames(scrollComponents)
+  _scrollRenderers = collectScrollRenderers(scrollComponents, _moduleViewHelpersKotlin, _slotScrollFrames)
   // Module scope (free helper bodies, plugin module items) sees the file's
   // helper functions as CALLABLE, exactly as a component body does: without
   // this, a zero-argument helper called from another helper (`String(k())`)
@@ -8902,7 +8904,7 @@ type ScrollRole =
    * unless its own size caps its content again (`contentBounds`, a kept `<Scroll>`'s `style` size: see `scrollRole`).
    */
   | { kind: 'scroller'; axis: ScrollAxis; frame: 'scroll' | 'for'; inner: InnerScroller; contentBounds: readonly ScrollAxis[] }
-  /** A same-file component whose view holds scrollers that nothing inside it bounds. */
+  /** An app component (same-file, or a compiled sibling's) whose view holds scrollers that nothing inside it bounds. */
   | { kind: 'renders'; exposed: ExposedScrollers }
   /** A layout primitive with a definite maximum size along `axes`. */
   | { kind: 'bound'; axes: readonly ScrollAxis[] }
@@ -8915,14 +8917,14 @@ const NO_SCROLL_ROLE: ScrollRole = { kind: 'none' }
  * element that opened it has been emitted.
  */
 let _scrollFrames: { axis: ScrollAxis; kind: FrameKind; warned: boolean; via?: string }[] = []
-/** Same-file components and view helpers whose view renders scrollers nothing inside it bounds (transitively). */
+/** App components and view helpers whose view renders scrollers nothing inside it bounds (transitively). */
 let _scrollRenderers: ReadonlyMap<string, ExposedScrollers> = new Map()
-/** Per same-file component, per slot (`children`, a named slot, a render prop), the frames it puts around that slot. */
+/** Per app component, per slot (`children`, a named slot, a render prop), the frames it puts around that slot. */
 let _slotScrollFrames: ReadonlyMap<string, ReadonlyMap<string, SlotFrames>> = new Map()
 
 /**
  * What a frame does to the maximum along its axis: unbounded by a scroller (`scroll`, `for`), capped (`bounded`), or
- * decided by a component this file cannot see (`unknown`: an imported or plugin component, whose own frames around
+ * decided by a component this file cannot see (`unknown`: a package or plugin component, whose own frames around
  * the content it is given are not known here). `unknown` never warns: it is not evidence of an unbounded maximum,
  * and such content was never judged before #4970 either.
  */
@@ -8950,7 +8952,7 @@ function scrollUnwrapsToLazyList(e: Extract<ExprIR, { kind: 'jsx-element' }>): b
 }
 
 function scrollRole(e: Extract<ExprIR, { kind: 'jsx-element' }>, renderers: ReadonlyMap<string, ExposedScrollers>): ScrollRole {
-  if (_componentNames.has(e.tag)) {
+  if (isAppComponentKotlin(e.tag)) {
     const exposed = renderers.get(e.tag)
     return exposed === undefined ? NO_SCROLL_ROLE : { kind: 'renders', exposed }
   }
@@ -9018,7 +9020,7 @@ function renderedScrollHazards(exposed: ExposedScrollers, what: string): void {
 }
 
 /**
- * Emit the content a call site passes into `slot` of the same-file component `tag` inside the frames that component
+ * Emit the content a call site passes into `slot` of the app component `tag` inside the frames that component
  * puts around that slot — so `<For>{() => <Clamp><For/></Clamp>}</For>`, with `Clamp` capping its children's height,
  * is judged bounded, and a list passed into a component's own kept `<Scroll>` is named.
  */
@@ -9032,11 +9034,12 @@ function withSlotScrollFrames<T>(tag: string, slot: string, run: () => T): T {
 }
 
 /**
- * A component this file cannot see: an imported one (its IR is another file's) or one a plugin lowers. Its frames
- * around the content it is given are unknown, so that content is judged as before #4970: not at all.
+ * A component this file cannot see: one from a package or a module the build does not compile, or one a plugin lowers
+ * (a component a compiled sibling declares is an app component: its IR reaches this file through the module index).
+ * Its frames around the content it is given are unknown, so that content is judged as before #4970: not at all.
  */
 function isUnseenComponent(tag: string): boolean {
-  return /^[A-Z]/.test(tag) && !_componentNames.has(tag) && !isCanonicalPrimitive(tag) && !TRANSPARENT_BUILTIN_TAGS.has(tag)
+  return /^[A-Z]/.test(tag) && !isAppComponentKotlin(tag) && !isCanonicalPrimitive(tag) && !TRANSPARENT_BUILTIN_TAGS.has(tag)
 }
 
 /**
@@ -9096,11 +9099,11 @@ function nestedScrollWarning(axis: ScrollAxis, inner: InnerScroller, outer: 'scr
 }
 
 /**
- * Per same-file component and view helper (module-level, or a component's own local view function), the scrollers its
+ * Per app component (same-file, or one a compiled sibling declares) and view helper (module-level, or a component's own local view function), the scrollers its
  * view renders that nothing inside it bounds, by axis — `scrollRole` walked over the IR with the frames simulated, to
  * a fixed point so a component rendering a component that renders a list counts. A scroller with a frame of its own
  * axis above it inside the same view is decided there (warned or bounded) by the emit, so it is not exposed. Content
- * passed into a same-file component's slot is walked inside the frames that component puts around the slot
+ * passed into an app component's slot is walked inside the frames that component puts around the slot
  * (`collectSlotScrollFrames`, computed first), exactly as the emit opens them.
  */
 function collectScrollRenderers(
@@ -9132,7 +9135,7 @@ function collectScrollRenderers(
 }
 
 /**
- * Per same-file component, per slot prop (`children`, a named view slot, a render prop), the frames its view puts
+ * Per app component, per slot prop (`children`, a named view slot, a render prop), the frames its view puts
  * around every place it renders that slot, merged (`mergeSlotFrames`). A component's own local view functions are
  * followed, and a slot forwarded into another component's slot takes that component's frames too, to a fixed point
  * (bounded: a summary that has not settled after one round per component is left as it stands).
@@ -9259,7 +9262,7 @@ function walkScrollFrames(node: unknown, frames: SlotFrames, w: ScrollWalk): voi
   let inside = frames
   if (n.kind === 'jsx-element') {
     inside = elementScrollFrames(n, frames, w)
-    if (_componentNames.has(n.tag)) {
+    if (isAppComponentKotlin(n.tag)) {
       walkComponentSlots(n, inside, w)
       return
     }
@@ -9394,7 +9397,8 @@ function emitKotlinScrollBody(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
  * Content passed into a component this file cannot see is emitted in `unknown` frames (`withUnseenComponentFrames`),
  * so the emit-time rule never names a list in it. Inside a kept vertical `<Scroll>` it is judged as before #4970
  * instead: main's direct walk of the `<Scroll>`'s JSX children (`lazyListInUnseenContent`) — no warning main gave
- * there is lost, and none is added (main's `Clamp`-in-`<Scroll>` false positive included). One per `<Scroll>`.
+ * there is lost. One per `<Scroll>`. Only a package or plugin component is unseen: a compiled sibling's component is
+ * judged by its real frames like a same-file one, so an imported bounding wrapper (`Clamp`) is silent.
  */
 function unseenContentScrollHazard(children: readonly ChildIR[]): void {
   const unseen = lazyListInUnseenContent(children, undefined)
