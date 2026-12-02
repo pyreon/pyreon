@@ -46,6 +46,7 @@ function emitterSources(): string[] {
     }
   }
   walk(join(PACKAGES, 'native', 'compiler', 'src'))
+
   return out
 }
 
@@ -69,6 +70,11 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   'native/compiler/src/registry-lookup.ts': [
     ['persists under the key ${JSON.stringify(key)}', DIAGNOSTIC],
     ['const key = JSON.stringify([d.plugin, d.type])', STRUCTURAL],
+  ],
+  'native/compiler/src/enum-string.ts': [
+    ['const union = members.map((c) => JSON.stringify(c))', `${DIAGNOSTIC} (the members of the union in the non-member warning)`],
+    ['const first = JSON.stringify(', `${DIAGNOSTIC} (the first member in the non-member warning)`],
+    ['const v = JSON.stringify(value)', `${DIAGNOSTIC} (the non-member value in its warning)`],
   ],
   'native/compiler/src/optional-narrowing.ts': [
     ['const key = JSON.stringify(n.subject)', STRUCTURAL],
@@ -168,6 +174,7 @@ function scan(): { unlisted: string[]; unused: string[] } {
   const unused = Object.entries(ALLOWED).flatMap(([rel, entries]) =>
     entries.filter(([needle]) => !used.has(`${rel}::${needle}`)).map(([needle]) => `${rel} :: ${needle}`),
   )
+
   return { unlisted, unused }
 }
 

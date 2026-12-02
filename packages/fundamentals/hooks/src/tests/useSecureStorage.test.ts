@@ -8,7 +8,9 @@
 // KEY-FIRST write, null-not-undefined reads, idempotent remove, an
 // app-wide (module-scoped) store.
 
+import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { SECURE_ACCESSIBILITY } from '../native-plugin/containers'
 import { useSecureStorage } from '../useSecureStorage'
 
 describe('useSecureStorage (web half)', () => {
@@ -64,5 +66,54 @@ describe('useSecureStorage (web half)', () => {
     const s = useSecureStorage()
     expect(s.read('never-written')).toBeNull()
     expect(s.read('never-written')).not.toBeUndefined()
+  })
+})
+
+// #4981: one `accessibility` vocabulary on every surface. The TS union, the compiler's accepted set, the Swift
+// `PyreonSecureAccessibility` cases and the Kotlin enum entries are the same five names (the emit writes the TS value
+// verbatim as `.<case>` / `PyreonSecureAccessibility.<entry>`, so a rename on one side is a native build failure).
+describe('useSecureStorage accessibility option', () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+  const swiftCases = () => {
+    const body = read('../../../storage/native/swift/PyreonSecureStorage.swift').split('public enum PyreonSecureAccessibility')[1]!.split('public var keychainValue')[0]!
+    return [...body.matchAll(/^\s*case (\w+)$/gm)].map((m) => m[1])
+  }
+  const kotlinEntries = () => {
+    const body = read('../../../storage/native/kotlin/com/pyreon/runtime/PyreonSecureStorage.kt').split('public enum class PyreonSecureAccessibility {')[1]!.split('}')[0]!
+    return [...body.matchAll(/^\s*(\w+),$/gm)].map((m) => m[1])
+  }
+  const tsUnion = () => {
+    const body = read('../useSecureStorage.ts').split('export type SecureStorageAccessibility =')[1]!.split('\n\n')[0]!
+    return [...body.matchAll(/'(\w+)'/g)].map((m) => m[1])
+  }
+
+  it('the TS union, the compiler set and both runtimes name the same classes, in order', () => {
+    const ts = tsUnion()
+    expect(ts).toEqual([
+      'afterFirstUnlock',
+      'afterFirstUnlockThisDeviceOnly',
+      'whenUnlocked',
+      'whenUnlockedThisDeviceOnly',
+      'whenPasscodeSetThisDeviceOnly',
+    ])
+    expect([...SECURE_ACCESSIBILITY]).toEqual(ts)
+    expect(swiftCases()).toEqual(ts)
+    expect(kotlinEntries()).toEqual(ts)
+  })
+
+  it('both runtimes default to afterFirstUnlockThisDeviceOnly (the class that never leaves the device)', () => {
+    const swift = read('../../../storage/native/swift/PyreonSecureStorage.swift')
+    // The public backend initialiser — what `PyreonSecureStorage()` and the auth store construct.
+    expect(swift).toMatch(/public convenience init\(\s*service: String = "com\.pyreon\.securestorage",\s*accessibility: PyreonSecureAccessibility = \.afterFirstUnlockThisDeviceOnly\s*\)/)
+    expect(swift).not.toMatch(/= kSecAttrAccessibleAfterFirstUnlock\b(?!ThisDeviceOnly)/)
+    const kotlin = read('../../../storage/native/kotlin/com/pyreon/runtime/PyreonSecureStorageAndroid.kt')
+    expect(kotlin).toContain('accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,\n): PyreonSecureStorage')
+  })
+
+  it('the web store accepts the option and ignores it (process memory is never backed up)', () => {
+    const s = useSecureStorage({ accessibility: 'whenUnlockedThisDeviceOnly' })
+    expect(s.write('k', 'v')).toBe(true)
+    expect(useSecureStorage().read('k')).toBe('v')
+    s.remove('k')
   })
 })

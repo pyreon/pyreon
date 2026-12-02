@@ -453,10 +453,23 @@ fun Switch(
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>> = KSerializer::class)
 
-// The JSON key of a property whose Kotlin name had to be rewritten (the empty key, an unquotable one).
-@Target(AnnotationTarget.PROPERTY)
-@Retention(AnnotationRetention.RUNTIME)
+// An enum entry whose name is not its union value carries its wire name (emitKotlinEnum), and so does a
+// @Serializable property whose Kotlin name was rewritten (the empty key, an unquotable one; emitKotlinStruct). The
+// real annotation's targets exactly: a stub that accepts more would pass code the real one rejects.
+@Target(AnnotationTarget.PROPERTY, AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.BINARY)
 annotation class SerialName(val value: String)
+
+// kotlinx's opt-in marker for its experimental API, which \`@JsonNames\` is.
+@RequiresOptIn(level = RequiresOptIn.Level.WARNING)
+@Retention(AnnotationRetention.BINARY)
+annotation class ExperimentalSerializationApi
+
+// An enum entry whose 0.55 entry name differs from its wire name still reads the old name (emitKotlinEnum). Same
+// target as the real \`kotlinx.serialization.json.JsonNames\`.
+@ExperimentalSerializationApi
+@Target(AnnotationTarget.PROPERTY)
+annotation class JsonNames(vararg val names: String)
 
 // kotlinx's serializer interface, as far as an annotation names it.
 interface KSerializer<T>
@@ -2419,8 +2432,15 @@ class PyreonDatabase(backend: PyreonDatabaseBackend) {
 // PyreonSecureStorage — the secret store, mirrored key-first (the runtime's
 // write(key, value); value-first was removed as a crossed-positional hazard).
 interface PyreonSecureBackend
+@Suppress("EnumEntryName")
+enum class PyreonSecureAccessibility {
+  afterFirstUnlock, afterFirstUnlockThisDeviceOnly, whenUnlocked, whenUnlockedThisDeviceOnly, whenPasscodeSetThisDeviceOnly,
+}
 @Suppress("FunctionName")
-fun PyreonSecureStorage(context: Context): PyreonSecureStorage =
+fun PyreonSecureStorage(
+  context: Context,
+  accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
+): PyreonSecureStorage =
   PyreonSecureStorage(object : PyreonSecureBackend {})
 class PyreonSecureStorage(backend: PyreonSecureBackend) {
   fun write(key: String, value: String): Boolean = true

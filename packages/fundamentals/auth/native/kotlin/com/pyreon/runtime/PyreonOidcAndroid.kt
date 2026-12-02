@@ -168,6 +168,9 @@ public fun rememberPyreonOidcAuth(
     scope: String = "openid profile email",
     postLogoutRedirectUri: String? = null,
     authorizationParams: Map<String, String> = emptyMap(),
+    /** `useOidc({ sessionAccessibility })`: recorded on the Keystore store. Android keeps the session on the device
+     * whatever the class (the Keystore key is never backed up) and does not enforce an unlock requirement. */
+    sessionAccessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
 ): PyreonOidcAuth {
     val context = LocalContext.current.applicationContext
     val auth = remember(issuer, clientId, redirectUri) {
@@ -178,7 +181,7 @@ public fun rememberPyreonOidcAuth(
             scope = scope,
             postLogoutRedirectUri = postLogoutRedirectUri,
             authorizationParams = authorizationParams,
-            store = KeystoreSecureBackend(context, keyAlias = "pyreon.auth"),
+            store = KeystoreSecureBackend(context, keyAlias = "pyreon.auth", accessibility = sessionAccessibility),
             browser = PyreonActivityAuthBrowser(context),
             // Claimed in the effect below: a composition Compose abandons before effects run
             // (after `remember` ran) would otherwise hold a claim nothing releases.

@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { build, conditionalKotlinImports, findTsxFiles } from '../build'
+import { build, conditionalKotlinImports, findTsxFiles, importHeader } from '../build'
 import { parseAssetFilename, scanAssetDir } from '../assets'
 import { parseFontFilename, sanitizeFontResourceName, scanFontDir } from '../fonts'
 import { scanWebHostDir } from '../web-assets'
@@ -35,7 +35,8 @@ describe('conditionalKotlinImports — one arm per sub-package symbol', () => {
     ['focusable', 'Modifier.focusable()', 'androidx.compose.foundation.focusable'],
     ['coroutine launch', 'pyreonAsyncScope.launch { go() }', 'kotlinx.coroutines.launch'],
     ['encodeToString extension', 'Json.encodeToString(payload)', 'kotlinx.serialization.encodeToString'],
-    ['SerialName (a rewritten property keeps its JSON key)', '@Serializable\ndata class T(@SerialName("") var _empty: String)', 'kotlinx.serialization.SerialName'],
+    ['@JsonNames on an enum entry (0.55 legacy name)', '@SerialName("a/b") @JsonNames("a_b") `a_b`("a/b")', 'kotlinx.serialization.json.JsonNames'],
+    ['its opt-in marker', '@SerialName("a/b") @JsonNames("a_b") `a_b`("a/b")', 'kotlinx.serialization.ExperimentalSerializationApi'],
     ['border modifier', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.border'],
     ['BorderStroke', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.BorderStroke'],
     ['semantics role', 'Modifier.semantics { role = Role.Button }', 'androidx.compose.ui.semantics.Role'],
@@ -55,6 +56,14 @@ describe('conditionalKotlinImports — one arm per sub-package symbol', () => {
       expect(conditionalKotlinImports(PLAIN), 'absent for a plain emit').not.toContain(`import ${imp}`)
     })
   }
+
+  it('SerialName (a rewritten struct property keeps its JSON key) comes from the header, exactly once', () => {
+    // `importHeader('kotlin')` imports it unconditionally (enum entries and rewritten struct properties both use
+    // it), so no conditional arm may add a second copy.
+    const struct = '@Serializable\ndata class T(@SerialName("") var _empty: String)'
+    const all = importHeader('kotlin') + conditionalKotlinImports(struct)
+    expect(all.split('\n').filter((l) => l === 'import kotlinx.serialization.SerialName')).toHaveLength(1)
+  })
 
   it('the trailing-lambda AND paren forms both key the focus/key arms', () => {
     // The `.clickable(` vs `.clickable {` trap, applied to the arms that

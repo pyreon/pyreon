@@ -11,7 +11,7 @@
 //      unions and lifts to EnumIR.
 //   2. Swift emit — produces `enum Filter: String, Codable { case ... }` + .set
 //      call sites rewrite `"all"` → `.all`.
-//   3. Kotlin emit — produces `enum class Filter { ... }` + .set
+//   3. Kotlin emit — produces `enum class Filter(val rawValue: String) { ... }` + .set
 //      call sites rewrite `"all"` → `Filter.all` (qualified per Kotlin
 //      conventions).
 
@@ -136,7 +136,7 @@ describe('Kotlin emit — string-literal union enum', () => {
       `,
       { target: 'kotlin' },
     )
-    expect(out.code).toContain('enum class Filter { all, active, completed }')
+    expect(out.code).toContain('enum class Filter(val rawValue: String) { `all`("all"), `active`("active"), `completed`("completed"); override fun toString(): String = this.rawValue }')
     expect(out.code).toContain('var filter by remember { mutableStateOf(Filter.all) }')
   })
 

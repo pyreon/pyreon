@@ -13,10 +13,11 @@
 // (1) and (3) are asserted by EXECUTION: the struct the compiler EMITS and the SHIPPED runtime are compiled with swiftc /
 // kotlinc and run on the same inputs, and (3) against the corpus the feature package runs through the real web hook.
 
+import { canRunKotlin, kotlinToolchain } from './differential-harness'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ERROR_API, ERROR_CASES } from '../../../../fundamentals/feature/src/tests/native-error-corpus'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
@@ -163,37 +164,6 @@ function jvmPath(): string | undefined {
   }
 }
 
-/** The REAL kotlinx-serialization jars (local Gradle cache) + the compiler plugin kotlinc ships; undefined skips by name. */
-function kotlinxToolchain(): { classpath: string; plugin: string; stdlib: string } | undefined {
-  if (!isKotlincAvailable()) return undefined
-  let home: string
-  try {
-    home = join(dirname(realpathSync(execFileSync('which', ['kotlinc'], { encoding: 'utf8' }).trim())), '..')
-  } catch {
-    return undefined
-  }
-  const lib = [join(home, 'lib'), join(home, 'libexec', 'lib')].find((d) => existsSync(join(d, 'kotlin-stdlib.jar')))
-  if (lib === undefined) return undefined
-  const plugin = join(lib, 'kotlinx-serialization-compiler-plugin.jar')
-  const stdlib = join(lib, 'kotlin-stdlib.jar')
-  if (!existsSync(plugin) || !existsSync(stdlib)) return undefined
-  const cache = join(homedir(), '.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx')
-  const jar = (artifact: string, version: string): string | undefined => {
-    const dir = join(cache, artifact, version)
-    if (!existsSync(dir)) return undefined
-    for (const h of readdirSync(dir)) {
-      const f = join(dir, h, `${artifact}-${version}.jar`)
-      if (existsSync(f)) return f
-    }
-
-    return undefined
-  }
-  const core = jar('kotlinx-serialization-core-jvm', '1.9.0')
-  const json = jar('kotlinx-serialization-json-jvm', '1.9.0')
-  if (core === undefined || json === undefined) return undefined
-
-  return { classpath: `${core}:${json}`, plugin, stdlib }
-}
 
 const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64')
 const unb64 = (s: string): string => Buffer.from(s, 'base64').toString('utf8')
@@ -340,8 +310,8 @@ for json in cases {
     }
   }, 600_000)
 
-  const kx = kotlinxToolchain()
-  it.skipIf(kx === undefined || jvmPath() === undefined)('Kotlin decodes every case as the table says (real kotlinx-serialization)', () => {
+  const kx = kotlinToolchain()
+  it.skipIf(!canRunKotlin())('Kotlin decodes every case as the table says (real kotlinx-serialization)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-feature-decode-kotlin-'))
     try {
       writeFileSync(join(dir, 'cases.txt'), DECODE_CASES.map((c) => b64(c.json)).join('\n'))

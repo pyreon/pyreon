@@ -2,7 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { assetUrlPrefix } from './cache-headers'
 import { VERCEL_ADAPTER_OUTPUT } from './contract'
 import { patternToRegex } from './deploy-targets'
-import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, renderEdgeInit } from './edge-wrapper'
+import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit } from './edge-wrapper'
 import { materialize, stageClientThenServer } from './stage'
 import { escapeRegExp, listStaticFiles } from './static-files'
 import { validateBuildInputs } from './validate'
@@ -128,7 +128,7 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
         const edgeSrc = join(options.edgeServerEntry, '..')
         await materialize(edgeSrc, dir)
         const template = await readFile(join(edgeSrc, 'template.html'), 'utf-8').catch(() => '')
-        await writeFile(join(dir, EDGE_INIT_FILE), renderEdgeInit(template))
+        await writeFile(join(dir, EDGE_INIT_FILE), renderEdgeInit(template, 'vercel'))
         await writeFile(
           join(dir, 'index.js'),
           `import "./${EDGE_INIT_FILE}"
@@ -156,6 +156,8 @@ ${EDGE_HANDLER_BODY}
         // \`console.error\` (mirrors the cloudflare + netlify fix).
         const funcEntry = `
 import handler from "./entry-server.js"
+
+${platformCompressionLine('vercel')}
 
 export default async function vercelHandler(req) {
   try {

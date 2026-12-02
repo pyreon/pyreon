@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android:fullBackupContent (Android 11 and below). Everything is backed up
+     except useSecureStorage's encrypted file: its Keystore key never leaves the
+     device, so a copy is undecryptable anywhere else. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="pyreon_secure.xml" />
+</full-backup-content>

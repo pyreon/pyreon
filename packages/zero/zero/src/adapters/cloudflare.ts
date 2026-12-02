@@ -1,6 +1,7 @@
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { assetUrlPrefix, writeAssetCacheHeaders } from './cache-headers'
 import { CLOUDFLARE_ADAPTER_OUTPUT, EDGE_SERVER_SUBDIR, ADAPTER_RESERVED_OUTPUTS } from './contract'
+import { platformCompressionLine } from './edge-wrapper'
 import { stageClientThenServer } from './stage'
 import { listStaticFiles } from './static-files'
 import { validateBuildInputs } from './validate'
@@ -177,6 +178,7 @@ export function cloudflareAdapter(): Adapter {
 globalThis.__PYREON_SSR_TEMPLATE__ = ${JSON.stringify(builtTemplate)}
 
 const { default: handler } = await import("./${CLOUDFLARE_ADAPTER_OUTPUT.serverDir}/entry-server.js")
+${platformCompressionLine('cloudflare')}
 
 // Files from \`public/\` — served from the Pages asset store, never rendered.
 const STATIC_FILES = new Set(${JSON.stringify(staticFiles)})
