@@ -2831,14 +2831,15 @@ export const collections = {
   },
   {
     // @pyreon/query `./client` backstop (#5019): the `browser` build (no
-    // request scoping) running inside a server request, because a server build
-    // resolved the `browser` export condition.
+    // request scoping) in a process that serves requests, because a server
+    // build or a test runner resolved the `browser` export condition.
     pattern: /@pyreon\/query's browser build is running on a server/,
     diagnose: () => ({
       cause:
-        "A server bundle resolved the `browser` export condition of @pyreon/query, so it runs the browser build, which has no request scoping: a module-level `QueryClient` would be one cache for every visitor. It threw instead of sharing data. Its default entry (resolved by Node, Bun, Deno, Wrangler's `workerd` / `worker`, Vercel Edge's `edge-light`, and Vite SSR) is request-scoped.",
-      fix: "Resolve the default entry of @pyreon/query in the server build: remove `browser` from that build's resolve conditions (Vite: `ssr.resolve.conditions`; esbuild: `conditions`, or `platform: 'node'`), or add `workerd`, `worker` or `edge-light`, which @pyreon/query lists before `browser`. The client build keeps `browser`.",
-      fixCode: "// vite.config.ts: a webworker SSR target defaults to `browser`\nexport default defineConfig({\n  ssr: { target: 'webworker', resolve: { conditions: ['worker', 'module'] } },\n})",
+        "This process loaded the `browser` build of @pyreon/query AND the server renderer (@pyreon/runtime-server). The browser build has no request scoping, so a module-level `QueryClient` would be one cache for every visitor; instead every client, cache, hook and `dehydrate` throws, inside and outside requests. A bundler, runtime or test runner resolved the `browser` export condition for code that renders on the server. The default entry (Node, Bun, Deno, Vite SSR with @pyreon/vite-plugin on node and webworker targets, Wrangler's `workerd` / `worker`, Vercel Edge's `edge-light`) is request-scoped.",
+      fix: "Resolve the default entry there by adding the `pyreon-server` export condition, which @pyreon/query lists before `browser`. @pyreon/vite-plugin sets it for every SSR environment and for test runs (vitest, any `mode: 'test'`). Elsewhere: esbuild `conditions: ['pyreon-server', ...]` (or `platform: 'node'`); Rollup `@rollup/plugin-node-resolve` `exportConditions: ['pyreon-server']`; Jest `testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] }`; webpack `resolve.conditionNames`. The client build keeps `browser`.",
+      fixCode:
+        "// jest.config.js: a jsdom suite that also renders on the server\nexport default {\n  testEnvironment: 'jsdom',\n  testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] },\n}\n\n// esbuild server bundle for a Worker\nawait build({ platform: 'browser', conditions: ['pyreon-server', 'worker'] })",
     }),
   },
 ]

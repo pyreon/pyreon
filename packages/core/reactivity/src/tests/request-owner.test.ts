@@ -8,6 +8,7 @@ import {
 } from '../index'
 import {
   _hasRequestOwnerReader,
+  _onRequestOwnerReader,
   _requestOwner,
   _setRequestOwnerReader,
 } from '../internal'
@@ -90,5 +91,35 @@ describe('request owner reader', () => {
     })
     request.stop()
     own.stop()
+  })
+})
+
+describe('_onRequestOwnerReader', () => {
+  afterEach(() => _setRequestOwnerReader(null))
+
+  test('runs a waiter once, when a reader is installed, and drops it', () => {
+    const calls: string[] = []
+    _onRequestOwnerReader(() => calls.push('a'))
+    _onRequestOwnerReader(() => calls.push('b'))
+    expect(calls).toEqual([])
+    _setRequestOwnerReader(null)
+    expect(calls, 'clearing the reader is not installing one').toEqual([])
+    const request = effectScope()
+    _setRequestOwnerReader(() => request)
+    expect(calls).toEqual(['a', 'b'])
+    _setRequestOwnerReader(null)
+    _setRequestOwnerReader(() => request)
+    expect(calls, 'one-shot: not run again').toEqual(['a', 'b'])
+  })
+
+  test('runs at once when a reader is already installed (never queued)', () => {
+    const request = effectScope()
+    _setRequestOwnerReader(() => request)
+    let ran = 0
+    _onRequestOwnerReader(() => ran++)
+    expect(ran).toBe(1)
+    _setRequestOwnerReader(null)
+    _setRequestOwnerReader(() => request)
+    expect(ran).toBe(1)
   })
 })

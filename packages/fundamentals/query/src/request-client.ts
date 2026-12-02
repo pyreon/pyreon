@@ -650,10 +650,13 @@ export function installRequestScoping(): void {
   clientKind.scoped = QueryClient.prototype as unknown as Members
   queryCacheKind.scoped = QueryCache.prototype as unknown as Members
   mutationCacheKind.scoped = MutationCache.prototype as unknown as Members
-  // The browser build's backstop `build` (see `./client`): replaced by the
-  // per-request routing below.
-  delete (QueryCache.prototype as unknown as Members).build
-  delete (MutationCache.prototype as unknown as Members).build
+  // The browser build's backstop wrappers (see `_poison` in `./client`), if
+  // the renderer loaded before this install: replaced by the routing below.
+  for (const proto of [QueryClient.prototype, QueryCache.prototype, MutationCache.prototype]) {
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name !== 'constructor') delete (proto as unknown as Members)[name]
+    }
+  }
   // Route every TanStack member through `_target`. Enumerated from TanStack's
   // prototypes, so a method or accessor added in a later TanStack version is
   // covered too; `request-client-shape.test.ts` fails if TanStack moves state

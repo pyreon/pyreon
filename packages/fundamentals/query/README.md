@@ -50,7 +50,7 @@ const App = () => {
 
 ### How the server protection is delivered
 
-The request scoping is server-only code, so it ships only where requests are served. `@pyreon/query`'s default entry installs it at load, with no extra import: Node, Bun, Deno, Cloudflare Workers (`workerd` / `worker`), Vercel Edge (`edge-light`) and Vite SSR builds resolve that entry. Client bundles resolve the `browser` export condition and get the same classes and hooks without it. If a server build resolves `browser` anyway (a bundler targeting a worker with only browser conditions), the first request that reaches a client throws a `[Pyreon] … browser build is running on a server` error instead of sharing data: remove `browser` from that build's resolve conditions, or add `workerd`, `worker` or `edge-light`.
+The request scoping is server-only code, so it ships only where requests are served. `@pyreon/query`'s default entry installs it at load, with no extra import. Node, Bun, Deno, Cloudflare Workers (`workerd` / `worker`), Vercel Edge (`edge-light`), and Vite SSR and Vitest with `@pyreon/vite-plugin` (which set the `pyreon-server` condition, listed first) all resolve that entry. Client bundles resolve the `browser` export condition and get the same classes and hooks without it. If a process ends up with the browser build AND the server renderer (a bundler or test runner that resolved `browser` for server code), every client, cache, hook and `dehydrate` throws `[Pyreon] @pyreon/query's browser build is running on a server`, so nothing is shared. Add the `pyreon-server` export condition to that build (esbuild `conditions`, Rollup `exportConditions`, Jest `customExportConditions`).
 
 ## Performance vs `@tanstack/react-query`
 

@@ -23,6 +23,7 @@
   "exports": {
     ".": {
       "bun": "./src/index.ts",
+      "pyreon-server": "./lib/index.js",
       "workerd": "./lib/index.js",
       "worker": "./lib/index.js",
       "edge-light": "./lib/index.js",

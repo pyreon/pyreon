@@ -7,16 +7,17 @@ import { describe, expect, it } from 'vitest'
 import { diagnoseError } from '../diagnose'
 
 const THROWN =
-  "[Pyreon] @pyreon/query's browser build is running on a server, where its QueryClient is not " +
-  "request-scoped, so visitors could share data. The server build resolved the `browser` export condition: " +
-  'drop `browser` from its resolve conditions, or add `workerd`, `worker` or `edge-light`.'
+  "[Pyreon] @pyreon/query's browser build is running on a server, where it would share data between " +
+  'visitors. Resolve its default entry for server code and server-rendering tests: add the ' +
+  '`pyreon-server` export condition.'
 
 describe('diagnose: @pyreon/query browser build on a server', () => {
   it('explains the misresolved export condition and how to fix it', () => {
     const d = diagnoseError(THROWN)
-    expect(d?.cause).toContain('resolved the `browser` export condition of @pyreon/query')
-    expect(d?.fix).toContain('ssr.resolve.conditions')
-    expect(d?.fixCode).toContain("target: 'webworker'")
+    expect(d?.cause).toContain('resolved the `browser` export condition')
+    expect(d?.fix).toContain('`pyreon-server` export condition')
+    expect(d?.fix).toContain('customExportConditions')
+    expect(d?.fixCode).toContain("customExportConditions: ['pyreon-server', 'browser']")
   })
 
   it('the message is the one @pyreon/query throws (so the entry cannot drift from it)', () => {

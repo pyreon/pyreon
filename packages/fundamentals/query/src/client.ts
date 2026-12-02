@@ -1,4 +1,4 @@
-import { _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
+import { _hasRequestOwnerReader, _onRequestOwnerReader } from '@pyreon/reactivity/internal'
 import type {
   DehydratedState,
   DehydrateOptions,
@@ -18,19 +18,35 @@ import {
 // both package entries export these same objects, so `instanceof` and class
 // identity hold even if one process loads both.
 //
-// - The default entry (`.` under `import`, `workerd`, `worker`, `edge-light`,
-//   `deno`, and Bun / Node, which never match `browser`) also installs the
-//   server request scoping (`./request-client`): it wraps these prototypes and
-//   sets `_scoping`.
+// - The default entry (`.` under `pyreon-server`, `workerd`, `worker`,
+//   `edge-light`, `deno` and `import`; Node and Bun never match `browser`)
+//   also installs the server request scoping (`./request-client`): it wraps
+//   these prototypes and sets `_scoping`.
 // - The browser entry (`.` under the `browser` condition) is this module
 //   without the install, so a browser bundle carries none of the request
 //   scoping. No request is ever active in a browser.
 //
-// Backstop: when the scoping is NOT installed and a server request IS active,
-// a bundler resolved the browser entry for server code. Every place a request
-// reaches a client through Pyreon code (hooks, `useQueryClient`, `dehydrate`,
-// `defineQueryClient`, constructing a client, and a cache building a query or
-// mutation) then throws instead of sharing one client between visitors.
+// Backstop, decided per PROCESS, not per call site: the browser build in a
+// process that serves requests (a request-owner reader is installed, i.e.
+// `@pyreon/runtime-server` is loaded) while the scoping is not installed would
+// share every module-level client between visitors. In that state:
+// - every method of `QueryClient`, `QueryCache` and `MutationCache` (each one
+//   TanStack defines, so also what a plain TanStack cache given to a client is
+//   reached through), the hooks, `useQueryClient`, `dehydrate`, a
+//   `defineQueryClient` getter and the constructor throw the `[Pyreon]` error,
+//   inside and outside a request;
+// - the method wrappers are installed only when it happens (`_poison`, run by
+//   `_onRequestOwnerReader` at load or when the renderer loads later), so a
+//   browser, where no reader is ever installed, runs TanStack's methods
+//   unwrapped.
+// The state is checked on every call, never latched: if the default entry
+// installs the scoping later in the same process (a module runner that
+// evaluates this shared chunk before the default entry's body, or an app that
+// loads both entries), the wrappers are removed and everything works,
+// request-scoped. That is also why no error is raised at the moment the
+// reader appears: in a module runner (Vite dev SSR, vitest) the default
+// entry's install can come after the reader with I/O in between, so a timed
+// startup report would fire on a correctly configured server.
 
 /** Options for {@link QueryClient}: TanStack's, plus the server opt-out. */
 export interface QueryClientConfig extends CoreQueryClientConfig {
@@ -71,20 +87,17 @@ export function _installRequestScoping(scoping: RequestScoping): void {
 export const _scoped = new WeakSet<object>()
 
 /**
- * The browser build of `@pyreon/query` running inside a server request: its
- * clients are not request-scoped, so one visitor's data could reach another.
+ * The browser build in a process that serves requests (see the header).
  * Throws rather than share. Costs a browser one null check.
  */
 function _guard(): void {
-  if (_scoping === null && _requestOwner() !== null) _misresolved()
-}
-
-function _misresolved(): never {
-  throw new Error(
-    "[Pyreon] @pyreon/query's browser build is running on a server, where its QueryClient is not " +
-      "request-scoped, so visitors could share data. The server build resolved the `browser` export condition: " +
-      'drop `browser` from its resolve conditions, or add `workerd`, `worker` or `edge-light`.',
-  )
+  if (_scoping === null && _hasRequestOwnerReader()) {
+    throw new Error(
+      "[Pyreon] @pyreon/query's browser build is running on a server, where it would share data between " +
+        'visitors. Resolve its default entry for server code and server-rendering tests: add the ' +
+        '`pyreon-server` export condition.',
+    )
+  }
 }
 
 /**
@@ -107,49 +120,28 @@ function _misresolved(): never {
  */
 export class QueryClient extends CoreQueryClient {
   constructor(config: QueryClientConfig = {}) {
-    // The browser build constructed where requests are served (the server
-    // renderer is loaded): see `_guard`.
-    if (_scoping === null && _hasRequestOwnerReader()) _misresolved()
+    _guard()
     const { shareAcrossRequests, ...core } = config
     const shared = shareAcrossRequests === true
     const queryCache = core.queryCache ?? new QueryCache()
     const mutationCache = core.mutationCache ?? new MutationCache()
-    // `shareAcrossRequests` has no effect in a browser: only the server
-    // entry checks how the caches are shared.
     if (_scoping !== null) {
       _scoping.claim(queryCache, shared)
       _scoping.claim(mutationCache, shared)
+    } else if (shared) {
+      // No scoping installed yet: record the one thing it needs from a shared
+      // client (its Pyreon caches are not request-scoped), so a default entry
+      // installed later in the process keeps it shared.
+      _scoped.delete(queryCache)
+      _scoped.delete(mutationCache)
     }
     super({ ...core, queryCache, mutationCache })
     if (!shared) _scoped.add(this)
   }
 }
 
-/**
- * `build` with the backstop (see `_guard`): every query and mutation a client
- * creates or looks up goes through its cache's `build`, so a request that
- * reaches a browser-build client by any path (a loader calling a module-level
- * client directly included) throws. The server entry removes it and routes
- * `build` per request instead.
- */
-function guardedBuild(core: (this: object, ...args: unknown[]) => unknown) {
-  return function build(this: object, ...args: unknown[]): unknown {
-    _guard()
-
-    return core.apply(this, args)
-  }
-}
-
 /** TanStack's `QueryCache`, request-scoped on a server like {@link QueryClient} (so a subclass's overrides run per request). */
 export class QueryCache extends CoreQueryCache {
-  static {
-    Object.defineProperty(this.prototype, 'build', {
-      value: guardedBuild(CoreQueryCache.prototype.build as never),
-      writable: true,
-      configurable: true,
-    })
-  }
-
   constructor(config?: QueryCacheConfig) {
     super(config)
     _scoped.add(this)
@@ -158,17 +150,46 @@ export class QueryCache extends CoreQueryCache {
 
 /** TanStack's `MutationCache`, request-scoped on a server like {@link QueryClient}. */
 export class MutationCache extends CoreMutationCache {
+  // In the last class defined (so `_poison` may run at once when a reader is
+  // already installed; `this` stands for the binding not initialized yet), and
+  // in a static block, which a bundle keeps whenever the class is used.
   static {
-    Object.defineProperty(this.prototype, 'build', {
-      value: guardedBuild(CoreMutationCache.prototype.build as never),
-      writable: true,
-      configurable: true,
-    })
+    _onRequestOwnerReader(() => _poison(this))
   }
 
   constructor(config?: MutationCacheConfig) {
     super(config)
     _scoped.add(this)
+  }
+}
+
+/**
+ * The browser build where requests are served (see the header): give every
+ * method TanStack defines on the three classes a `_guard`ed wrapper. The
+ * default entry's install deletes them (`installRequestScoping`).
+ */
+function _poison(mutationCache: typeof MutationCache): void {
+  if (_scoping !== null) return
+  for (const [onto, core] of [
+    [QueryClient, CoreQueryClient],
+    [QueryCache, CoreQueryCache],
+    [mutationCache, CoreMutationCache],
+  ] as const) {
+    for (let at: object | null = core.prototype; at !== null && at !== Object.prototype; at = Object.getPrototypeOf(at)) {
+      for (const name of Object.getOwnPropertyNames(at)) {
+        const impl = Object.getOwnPropertyDescriptor(at, name)!.value as unknown
+        if (name === 'constructor' || typeof impl !== 'function' || Object.hasOwn(onto.prototype, name)) continue
+        Object.defineProperty(onto.prototype, name, {
+          value: function (this: object, ...args: unknown[]): unknown {
+            _guard()
+
+            return (impl as (...a: unknown[]) => unknown).apply(this, args)
+          },
+          writable: true,
+          configurable: true,
+        })
+      }
+    }
   }
 }
 

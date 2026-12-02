@@ -167,6 +167,7 @@ describe('@pyreon/query entries by export condition', () => {
     ['Wrangler / workerd', ['workerd', 'worker', 'browser']],
     ['Vercel Edge', ['edge-light', 'worker', 'browser']],
     ['Deno', ['deno', 'browser']],
+    ['the Pyreon server condition next to browser ones', ['pyreon-server', 'browser', 'module']],
   ])('%s conditions (which include `browser`) resolve the server entry', async (_label, conditions) => {
     const { code, resolved } = await bundle(USE_QUERY_ONLY, { platform: 'neutral', conditions })
     expect(resolved).toBe('lib/index.js')

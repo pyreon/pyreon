@@ -81,6 +81,7 @@ import { injectIslandNames, islandNameEdits } from './island-auto-name'
 import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { AS_SPLIT_RE, plainMarkerLocalNames } from './plain-markers'
 import { isPyreonPackageFile } from './pyreon-package-file'
+import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type TextEdit } from './source-map-chain'
 import type { CollapseResolver } from './rocketstyle-collapse'
 import { createFilter, defaultClientConditions } from 'vite'
@@ -745,6 +746,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
      * `inner-pyreon-options.ts` for that split.
      */
     api: { pyreonOptions: options ?? {} } satisfies PyreonPluginApi,
+
+    // Server environments (and test runs) resolve `pyreon-server` before a
+    // package's `browser` build: see `./server-condition`.
+    configEnvironment(name, config, env) {
+      return serverConditionFor(name, config, env)
+    },
 
     configResolved(resolved) {
       isProductionBuild = resolved.command === 'build' && resolved.isProduction

@@ -4,7 +4,7 @@
 // installs the scoping), so it runs exactly what a browser bundle runs.
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { QueryClient as CoreQueryClient } from '@tanstack/query-core'
+import { QueryCache as CoreQueryCache, QueryClient as CoreQueryClient } from '@tanstack/query-core'
 import { describe, expect, it } from 'vitest'
 import {
   defineQueryClient,
@@ -22,13 +22,14 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 describe('browser entry', () => {
   it('carries no request scoping: TanStack methods run unwrapped', () => {
     // The server entry defines a routing wrapper for every TanStack method on
-    // these prototypes; the browser entry defines none on the client and only
-    // the backstop `build` on the caches.
+    // these prototypes; in a browser (no request-owner reader, so no backstop
+    // wrappers either) the browser entry defines none.
     expect(Object.getOwnPropertyNames(QueryClient.prototype)).toEqual(['constructor'])
-    expect(Object.getOwnPropertyNames(QueryCache.prototype).sort()).toEqual(['build', 'constructor'])
-    expect(Object.getOwnPropertyNames(MutationCache.prototype).sort()).toEqual(['build', 'constructor'])
+    expect(Object.getOwnPropertyNames(QueryCache.prototype)).toEqual(['constructor'])
+    expect(Object.getOwnPropertyNames(MutationCache.prototype)).toEqual(['constructor'])
     const client = new QueryClient()
     expect(client.getQueryData).toBe(CoreQueryClient.prototype.getQueryData)
+    expect(client.getQueryCache().build).toBe(CoreQueryCache.prototype.build)
     expect(client.getQueryCache()).toBeInstanceOf(QueryCache)
   })
 
