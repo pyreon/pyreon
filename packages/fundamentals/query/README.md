@@ -33,7 +33,9 @@ function UserProfile(props: { id: string }) {
 }
 
 // One client for the app. On the server it is request-scoped: during a request
-// every call runs on that request's own cache. See "One client per request on
+// every call runs on that request's own cache, which starts empty: nothing written
+// outside a request reaches a page. Public data every request may start from goes
+// in through `prefetchForEveryRequest(options)`. See "One client per request on
 // the server" in the docs.
 const getQueryClient = defineQueryClient(() => new QueryClient())
 
