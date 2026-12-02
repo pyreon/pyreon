@@ -1729,20 +1729,26 @@ response, or a type the engine cannot display — calls
 `onDownload({ url, filename, mimeType })` and is then saved for the user: on
 iOS through a `WKDownload` and the share sheet (Save to Files, AirDrop, …), on
 Android through `DownloadManager` (http(s), with its notification) or, for a
-`blob:` / `data:` URL that only the page can read, by reading it in the page
-and opening the system "save as" picker. `saveDownloads={false}` leaves every
-download to `onDownload`. Without this both hosts silently dropped downloads.
+`blob:` URL that only the page can read, by reading the Blob in the page (not
+with `fetch`, so a page CSP of `connect-src 'self'` does not block it), and a
+`data:` URL decoded by the host, then the system "save as" picker.
+`saveDownloads={false}` leaves every download to `onDownload`. Without this both
+hosts silently dropped downloads. A download that cannot be saved calls
+`onDownloadError({ url, filename, message, reason })` (never `onError`, which
+stays the page's load outcome) and is logged either way; on Android that
+includes an `http(s)` download that fails after `DownloadManager` queued it.
 Downloads are scoped like the bridge: only the MAIN frame on the host's origin,
 after a user gesture there (one download per gesture, recorded on iOS by a
 script in an isolated content world the page cannot forge, on Android by the
 token-holding main-frame shim), one at a time; anything else is refused with a
 `[Pyreon] <WebView>` log and no `onDownload`. The `/webhost` screen's
 "Download CSV" export (a detached `<a download>` on a `blob:` URL revoked
-right after the click) is asserted in the device lanes: `onDownload` receives
-the page's file name and the share sheet / save picker opens. The `http(s)` →
+right after the click, on a page that sends `connect-src 'self'`) is asserted
+in the device lanes: `onDownload` receives the page's file name, the share
+sheet / save picker opens, and `onDownloadError` stays silent. The `http(s)` →
 `DownloadManager` path and the `Content-Disposition` / undisplayable-type
 routes are covered by the policy unit tests only. On the web the browser
-handles downloads in the iframe and the two props are ignored.
+handles downloads in the iframe and the download props are ignored.
 
 ### The `/webview` subpaths — web engines that cross by HOSTING
 

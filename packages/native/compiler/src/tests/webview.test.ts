@@ -182,3 +182,59 @@ export function App() {
     expect(r.ok, r.error).toBe(true)
   }, 180_000)
 })
+
+// #4957: a download that could not be saved has its own callback; `onError` stays the page's load outcome.
+describe('<WebView onDownloadError> (issue #4957)', () => {
+  const SRC = (attrs: string) => `import { signal } from '@pyreon/reactivity'
+import { Stack, Text, WebView } from '@pyreon/primitives'
+export function App() {
+  const last = signal('none')
+  return (
+    <Stack>
+      <WebView src="page.html" grow ${attrs} />
+      <Text>{last()}</Text>
+    </Stack>
+  )
+}`
+  const HANDLER = "onDownloadError={(e) => last.set(e.reason === 'csp' ? 'blocked' : e.filename + ':' + e.message)}"
+
+  it('lowers last in the Swift initializer (labels are positional), with the error type bound', () => {
+    const out = transformWithPlugins(SRC(`${HANDLER} onError={(e) => last.set(e.kind)}`), { target: 'swift' }).code
+    expect(out).toMatch(/onError: \{ e in .*\}, backNavigation: true, onDownloadError: \{ e in .*e\.reason == "csp".*e\.filename.*e\.message.* \}\)/)
+  })
+  it('kotlin: rides last, after backNavigation', () => {
+    const out = transformWithPlugins(SRC(HANDLER), { target: 'kotlin' }).code
+    expect(out).toMatch(/backNavigation = true, onDownloadError = \{ e -> .*e\.reason == "csp".*e\.filename.*e\.message.* \}\)/)
+  })
+  it('absent emits nothing', () => {
+    for (const t of ['swift', 'kotlin'] as const) expect(transformWithPlugins(SRC(''), { target: t }).code).not.toContain('onDownloadError')
+  })
+  it('a named handler annotated WebViewDownloadError gets the same field types', () => {
+    const src = `import { signal } from '@pyreon/reactivity'
+import { Stack, Text, WebView } from '@pyreon/primitives'
+import type { WebViewDownloadError } from '@pyreon/primitives'
+export function App() {
+  const last = signal('none')
+  return (
+    <Stack>
+      <WebView src="page.html" onDownloadError={(e: WebViewDownloadError) => last.set(e.reason.toUpperCase())} />
+      <Text>{last()}</Text>
+    </Stack>
+  )
+}`
+    expect(transformWithPlugins(src, { target: 'swift' }).code).toContain('e.reason.uppercased()')
+    expect(transformWithPlugins(src, { target: 'kotlin' }).code).toContain('e.reason.uppercase()')
+  })
+
+  const ALL = `onDownload={(d) => last.set(d.filename)} ${HANDLER} onError={(e) => last.set(e.kind)} saveDownloads={false} data-testid="dl"`
+  it.skipIf(!isSwiftcAvailable())('swift: compiles against the stub gate', () => {
+    const r = validateSwiftWithStubs(transformWithPlugins(SRC(ALL), { target: 'swift' }).code)
+    expect(r.skipped).not.toBe(true)
+    expect(r.ok, r.error).toBe(true)
+  }, 180_000)
+  it.skipIf(!isKotlincAvailable())('kotlin: compiles against the stub gate', () => {
+    const r = validateKotlin(transformWithPlugins(SRC(ALL), { target: 'kotlin' }).code)
+    expect(r.skipped).not.toBe(true)
+    expect(r.ok, r.error).toBe(true)
+  }, 180_000)
+})
