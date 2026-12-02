@@ -3931,6 +3931,16 @@
       "bytes": 675,
       "warnings": 0
     },
+    "golden-fixture:i18n-17.tsx|swift": {
+      "sha": "1158de137c3ae480567c83e332ac2f66fcc342bfae80593b7364e26fbecd27cc",
+      "bytes": 637,
+      "warnings": 0
+    },
+    "golden-fixture:i18n-17.tsx|kotlin": {
+      "sha": "258142d81dc69a29abf75136f0342cbcb95848fc36a44297a6c28212af52c3c0",
+      "bytes": 717,
+      "warnings": 0
+    },
     "golden-fixture:kinetic-01.tsx|swift": {
       "sha": "3d3402ee6327f09c839e96f15408abe78993cf9be7102a93ffc9c454ec0419db",
       "bytes": 1687,

@@ -1,6 +1,7 @@
 /**
  * The compile-gate stubs the `@pyreon/i18n` lowering's emit needs beyond the SwiftUI / Compose stub bundle: the
- * `PyreonI18n` container a `createI18n` declaration emits. They mirror the REAL runtimes (`@pyreon/i18n/native`)
+ * `PyreonI18n` container a `createI18n` declaration emits, and the `PyreonLocales` functions `preferredLocales()` /
+ * `matchLocale()` lower to. They mirror the REAL runtimes (`@pyreon/i18n/native`)
  * exactly — a superset stub masks real breakage, a narrower one manufactures it.
  *
  * Appended to the bundle only for an emit that names the type (see {@link i18nStubs}); the compiler never reads them.
@@ -60,8 +61,23 @@ class PyreonI18n(
 }
 `
 
-/** The `PyreonI18n` compile-gate stub, appended only to an emit that names the type. */
+export const LOCALES_SWIFT_STUBS = `public enum PyreonLocales {
+  public static func preferred() -> [String] { [] }
+  public static func match(_ requested: [String], _ supported: [String], _ defaultLocale: String) -> String { defaultLocale }
+}
+`
+
+export const LOCALES_KOTLIN_STUBS = `// PyreonLocales — real impl in @pyreon/i18n's native/kotlin/com/pyreon/runtime/PyreonLocales.kt.
+object PyreonLocales {
+  fun preferred(): List<String> = emptyList()
+  fun match(requested: List<String>, supported: List<String>, defaultLocale: String): String = defaultLocale
+}
+`
+
+/** The `PyreonI18n` / `PyreonLocales` compile-gate stubs, each appended only to an emit that names the type. */
 export const i18nStubs: StubAugmentation = {
-  swift: (source) => (/\bPyreonI18n\b/.test(source) ? I18N_SWIFT_STUBS : ''),
-  kotlin: (source) => (/\bPyreonI18n\b/.test(source) ? I18N_KOTLIN_STUBS : ''),
+  swift: (source) =>
+    (/\bPyreonI18n\b/.test(source) ? I18N_SWIFT_STUBS : '') + (/\bPyreonLocales\b/.test(source) ? LOCALES_SWIFT_STUBS : ''),
+  kotlin: (source) =>
+    (/\bPyreonI18n\b/.test(source) ? I18N_KOTLIN_STUBS : '') + (/\bPyreonLocales\b/.test(source) ? LOCALES_KOTLIN_STUBS : ''),
 }

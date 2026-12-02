@@ -113,6 +113,8 @@ export interface EmitContextBackendExtras {
   functionDeclaration(decl: Extract<DeclIR, { kind: 'function' }>): string
   /** An argument emitted against a known native parameter type. */
   argument(e: ExprIR, type: TypeIR | undefined, indent: number): string
+  /** A value as the String (or list of Strings) TypeScript reads: a string-union value as its member string (`enum-raw-string.ts`). */
+  asString(e: ExprIR, indent: number): string
   /** A member accessed from outside a target-observable class. */
   observableIdent(name: string): string
   /** Emit a callback with temporary local type and receiver bindings. */
@@ -236,6 +238,13 @@ export interface EmitContext {
   functionDeclaration(decl: Extract<DeclIR, { kind: 'function' }>): string
   /** Convert numeric arguments when the known parameter stores fractional values. */
   argument(e: ExprIR, type: TypeIR | undefined, at?: number): string
+  /**
+   * `e` for a native `String` / `[String]` parameter, read the way TypeScript reads it. A string-literal union is an
+   * enum natively, so a union-typed value (or list of them) becomes its ORIGINAL member strings: written as literals
+   * when they are known at compile time, else read at run time (Swift `.rawValue`; Kotlin a `when` over the union's
+   * members, since an entry's `.name` is not always its string). Any other value is emitted as {@link expr} would.
+   */
+  asString(e: ExprIR, at?: number): string
   /** The target's spelling for a member of an observable class. */
   observableIdent(name: string): string
 
@@ -462,6 +471,7 @@ export function createEmitContext(
     exprAs: (type, e, at = indent) => backend.exprAs(type, e, at),
     argument: (value, type, at = indent) =>
       (backend.argument ?? (() => missing('argument')))(value, type, at),
+    asString: (value, at = indent) => (backend.asString ?? (() => missing('asString')))(value, at),
     stringAttr: (el, name, at = indent) => backend.stringAttr(el, name, at),
     layoutModifiers: (el) => backend.layoutModifiers(el),
     action: (handler, at = indent) => backend.action(handler, at),

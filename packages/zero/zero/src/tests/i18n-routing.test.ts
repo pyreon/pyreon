@@ -40,6 +40,41 @@ describe('detectLocaleFromHeader', () => {
   it('strips region codes', () => {
     expect(detectLocaleFromHeader('cs-CZ', locales, 'en')).toBe('cs')
   })
+
+  // The choice is @pyreon/i18n's matchLocale, so the server agrees with a client's matchLocale(preferredLocales(), …).
+  // Each of these picked differently with the old base-language matcher (shown in the comment).
+  it('compares scripts: a Taiwanese reader gets Traditional, not the first zh-* configured', () => {
+    expect(detectLocaleFromHeader('zh-TW,zh;q=0.9,en;q=0.5', ['en', 'zh-Hans', 'zh-Hant'], 'en')).toBe('zh-Hant') // was zh-Hans
+    expect(detectLocaleFromHeader('zh-HK', ['zh-Hans', 'zh-Hant'], 'en')).toBe('zh-Hant') // was zh-Hans
+  })
+
+  it('follows CLDR parent locales and likely regions', () => {
+    expect(detectLocaleFromHeader('es-MX', ['en', 'es-ES', 'es-419'], 'en')).toBe('es-419') // was es-ES
+    expect(detectLocaleFromHeader('en-AU', ['en-US', 'en-GB'], 'en-US')).toBe('en-GB') // was en-US
+    expect(detectLocaleFromHeader('en-US', ['en-GB', 'en'], 'en-GB')).toBe('en') // was en-GB
+    expect(detectLocaleFromHeader('nb-NO,nb;q=0.9', ['en', 'no'], 'en')).toBe('no') // was en
+  })
+
+  it('keeps the header order among equal qualities, and q=0 means not acceptable', () => {
+    expect(detectLocaleFromHeader('cs;q=0.8,de;q=0.8', locales, 'en')).toBe('cs')
+    expect(detectLocaleFromHeader('de;q=0,cs;q=0.1', locales, 'en')).toBe('cs') // was de
+    expect(detectLocaleFromHeader('de;q=0', locales, 'en')).toBe('en') // was de
+    expect(detectLocaleFromHeader(' cs ; q=0.5 , de ; q = 0.9 ', locales, 'en')).toBe('de')
+    expect(detectLocaleFromHeader('*,cs;q=0.5', locales, 'en')).toBe('cs')
+  })
+
+  // validateLocale accepts identifiers that are no BCP 47 tag; an exact match detects them, as before the delegation.
+  it('detects a configured locale that is no BCP 47 tag on an exact (case-insensitive) match', () => {
+    for (const id of ['x-pirate', 'pt-br.v2', 'zh1', 'español', 'e', 'en-verylongvar']) {
+      expect(detectLocaleFromHeader(id, ['de', id], 'de'), id).toBe(id)
+    }
+    expect(detectLocaleFromHeader('X-Pirate;q=0.9', ['en', 'x-pirate'], 'en')).toBe('x-pirate')
+  })
+
+  it('reads a malformed header entry with an empty subtag by its language, as before', () => {
+    expect(detectLocaleFromHeader('en-', ['zh-CN', 'zh-TW', 'en'], 'zh-CN')).toBe('en')
+    expect(detectLocaleFromHeader('en--US', ['pt', 'en'], 'pt')).toBe('en')
+  })
 })
 
 describe('extractLocaleFromPath', () => {

@@ -928,6 +928,22 @@ open class Context {
 }
 `
 
+// android.os.LocaleList for @pyreon/i18n's PyreonLocales (co-located, whole-dir
+// service PyreonI18n or PyreonLocales) — EXACTLY what PyreonLocales.kt touches: the static
+// getDefault() and toLanguageTags(). The real class has a varargs
+// constructor, so the no-argument one here is not a superset. The behaviour
+// test replaces PyreonLocales.source, so these bodies never run.
+const ANDROID_OS_LOCALELIST_STUBS = `package android.os
+
+class LocaleList {
+  fun toLanguageTags(): String = ""
+  companion object {
+    @JvmStatic
+    fun getDefault(): LocaleList = LocaleList()
+  }
+}
+`
+
 const ANDROID_OS_STUBS = `package android.os
 
 object Build {
@@ -1905,6 +1921,14 @@ try {
     writeFileSync(androidxCoreContentPath, ANDROIDX_CORE_CONTENT_STUBS, 'utf8')
     writeFileSync(kotlinxCoroutinesPath, KOTLINX_COROUTINES_STUBS, 'utf8')
   }
+  // The i18n dir verifies whole-dir, under the service named after its FIRST file, and directory order is the
+  // filesystem's (APFS listed PyreonLocales.kt first), so both names select the stub.
+  const localeListPath = join(tempDir, 'AndroidOsLocaleList.kt')
+  const wantsLocaleList = SERVICE === 'PyreonI18n' || SERVICE === 'PyreonLocales'
+  if (wantsLocaleList) {
+    writeFileSync(localeListPath, ANDROID_OS_LOCALELIST_STUBS, 'utf8')
+  }
+  const localeListStubs = wantsLocaleList ? [localeListPath] : []
   // PyreonToast's auto-dismiss uses CoroutineScope.launch { delay(...) }.
   if (SERVICE === 'PyreonToast') {
     writeFileSync(kotlinxCoroutinesPath, KOTLINX_COROUTINES_STUBS, 'utf8')
@@ -2380,6 +2404,7 @@ try {
         ...appStateAndroidExtras,
         ...reducedMotionAndroidExtras,
         ...crashReporterAndroidExtras,
+        ...localeListStubs,
         ...SOURCE_FILES,
       ]
     : [
@@ -2418,6 +2443,7 @@ try {
         ...appStateAndroidExtras,
         ...reducedMotionAndroidExtras,
         ...crashReporterAndroidExtras,
+        ...localeListStubs,
         ...SOURCE_FILES,
         TEST_FILE,
       ]

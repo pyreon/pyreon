@@ -2008,6 +2008,8 @@ function LocaleSwitcher() {
 
 `I18nRoutingConfig`: `{ locales, defaultLocale, detectLocale?, cookieName?, strategy? }`. Strategy is `'prefix'` (every locale prefixed, including default) or `'prefix-except-default'` (default — default locale keeps clean URLs).
 
+The locale detected from `Accept-Language` (`detectLocaleFromHeader`, used by `i18nRouting`) is chosen by `@pyreon/i18n`'s `matchLocale`, the same CLDR-based matcher a client uses with `preferredLocales()`, so the server and the device agree. Entries are read in quality order (equal qualities keep the header's order); `q=0` means not acceptable and `*` is ignored. Scripts and CLDR parent locales count: a `zh-TW` reader gets `zh-Hant` rather than the first `zh-*` in `locales`, `es-MX` gets `es-419`, `en-AU` gets `en-GB`, `nb` gets `no`. See [i18n → Pick the starting locale](/docs/i18n#pick-the-starting-locale) for the full ranking.
+
 ## Request Locals
 
 Bridge middleware locals into the component tree:

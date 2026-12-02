@@ -176,6 +176,7 @@ import {
   spellsEnumCase,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
+import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import {
   enumBranchesAsString,
   enumFromRawValue,
@@ -448,6 +449,36 @@ let _activeComponentName = ''
 
 let _signalEnumTypes: Map<string, string> = new Map()
 let _activeEnumType: string | undefined
+
+/**
+ * Emit at a position whose native type is `String`: no enclosing enum context (`lang.set(…)` on a union signal, a
+ * union-typed seed or return) and no expected type may turn a string literal there into an enum case.
+ */
+function emitAtStringPosition(emit: () => string): string {
+  const prevEnum = _activeEnumType
+  _activeEnumType = undefined
+  try {
+    return withExpectedTypeKotlin(undefined, emit)
+  } finally {
+    _activeEnumType = prevEnum
+  }
+}
+
+/** `EmitContext.asString`: `value` for a native String / [String] parameter (`enum-raw-string.ts`). */
+function emitAsStringParameter(value: ExprIR, at: number): string {
+  return emitEnumAsString(
+    value,
+    enumRawStringEnv({
+      target: 'kotlin',
+      enums: _enumCasesKotlin,
+      infer: _kotlinExprInferCtx,
+      componentConsts: _componentValueConstExprsKotlin,
+      moduleConsts: _moduleConstExprsKotlin,
+      expr: (e) => emitAtStringPosition(() => emitKotlinExpr(e, at)),
+      stringLiteral: kotlinStr,
+    }),
+  )
+}
 
 /**
  * A struct field whose NATIVE type is a float — `Double` / `Float`, a float
@@ -1318,6 +1349,7 @@ export function emitKotlin(
   if (_needsKotlinKeepAliveWrapper) parts.push(KOTLIN_KEEP_ALIVE_WRAPPER)
   for (const cp of componentParts) parts.push(cp)
   _enumNames = new Set()
+  _enumCasesKotlin = new Map()
   _structFieldsToName = new Map()
   _synthExprStructs = []
   _synthExprStructKeys = new Map()
@@ -6296,6 +6328,7 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       action: emitKotlinAction,
       constExpr: (name) => _moduleConstExprsKotlin.get(name),
       argument: (value, type, at) => kotlinTypedArgument(value, type, at),
+      asString: emitAsStringParameter,
       colorScope: () => _colorScope ?? undefined,
       withColorScope: (el, emit) => {
         const outer = _colorScope

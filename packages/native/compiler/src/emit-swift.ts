@@ -184,6 +184,7 @@ import {
   namedEnum,
   spellsEnumCase,
 } from './infer-type'
+import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import type { EnumTyping } from './infer-type'
 import {
   enumBranchesAsString,
@@ -528,6 +529,36 @@ let _activeEnumType: string | undefined
 function swiftCaseName(enumName: string | undefined, value: string): string {
   const cases = enumName === undefined ? undefined : _enumCases.get(enumName)
   return enumCaseNames(cases?.has(value) === true ? [...cases] : [value], 'swift').get(value)!
+}
+
+/**
+ * Emit at a position whose native type is `String`: no enclosing enum context (`lang.set(…)` on a union signal, a
+ * union-typed seed or return) and no expected type may turn a string literal there into an enum case.
+ */
+function emitAtStringPosition(emit: () => string): string {
+  const prevEnum = _activeEnumType
+  _activeEnumType = undefined
+  try {
+    return withExpectedType(undefined, emit)
+  } finally {
+    _activeEnumType = prevEnum
+  }
+}
+
+/** `EmitContext.asString`: `value` for a native String / [String] parameter (`enum-raw-string.ts`). */
+function emitAsStringParameter(value: ExprIR, at: number): string {
+  return emitEnumAsString(
+    value,
+    enumRawStringEnv({
+      target: 'swift',
+      enums: _enumCases,
+      infer: _activeInferCtx,
+      componentConsts: _componentValueConstExprs,
+      moduleConsts: _moduleConstExprs,
+      expr: (e) => emitAtStringPosition(() => emitSwiftExpr(e, at)),
+      stringLiteral: swiftStr,
+    }),
+  )
 }
 
 /**
@@ -1571,6 +1602,7 @@ export function emitSwift(
   if (_needsSwiftThrown) parts.push(SWIFT_THROWN_PREAMBLE)
   for (const cp of componentParts) parts.push(cp)
   _enumNames = new Set()
+  _enumCases = new Map()
   _structFieldsToName = new Map()
   _synthExprStructs = []
   _synthExprStructKeys = new Map()
@@ -7600,6 +7632,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       handlerName: resolveFunctionHandler,
       constExpr: (name) => _moduleConstExprs.get(name),
       argument: (value, type, at) => swiftTypedArgument(value, type, at),
+      asString: emitAsStringParameter,
       colorScope: () => _colorScope ?? undefined,
       withColorScope: (el, emit) => {
         const outer = _colorScope
