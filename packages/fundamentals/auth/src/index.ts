@@ -12,7 +12,7 @@ registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
 export { codeChallengeS256, generateCodeVerifier } from './pkce'
 export { AuthError, beginAuthorization, discover, endSessionUrl, exchangeCode, parseCallback, refreshTokens, revokeToken } from './oidc'
-export type { ClientConfig, FetchLike, OidcMetadata, PendingFlow, TokenResponse } from './oidc'
+export type { ClientConfig, FetchLike, OidcMetadata, PendingFlow, RequestOptions, TokenResponse } from './oidc'
 export { createFlowBinding, readFlowBinding } from './binding'
 export type { FlowBindingOptions } from './binding'
 export { createGuard, safeReturnTo } from './guard'

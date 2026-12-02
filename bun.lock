@@ -1650,6 +1650,7 @@
         "@pyreon/hotkeys": "workspace:^",
       },
       "devDependencies": {
+        "@pyreon/compiler": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/i18n": "workspace:*",
         "@pyreon/manifest": "workspace:*",
@@ -2547,6 +2548,7 @@
       },
       "dependencies": {
         "@pyreon/native-compiler": "workspace:*",
+        "oxc-parser": "^0.159.0",
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",

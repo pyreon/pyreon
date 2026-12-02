@@ -49,7 +49,7 @@ export function CommandEmpty(props: { class?: string; children?: VNodeChild }): 
 
   return (
     <Show when={shown}>
-      <div class={props.class ?? 'pcmd-empty'}>{props.children ?? palette.messages.noResults}</div>
+      <div class={props.class ?? 'pcmd-empty'}>{props.children ?? (() => palette.messages.noResults)}</div>
     </Show>
   )
 }
@@ -60,7 +60,23 @@ export function CommandLoading(props: { class?: string; children?: VNodeChild })
   return (
     <Show when={() => palette.status() === 'loading'}>
       <div class={props.class ?? 'pcmd-loading'} aria-hidden="true">
-        {props.children ?? palette.messages.loading}
+        {props.children ?? (() => palette.messages.loading)}
+      </div>
+    </Show>
+  )
+}
+
+/**
+ * Why the rows are missing: the async source or the run failed. Hidden from assistive technology, because the live region
+ * already says it.
+ */
+export function CommandError(props: { class?: string; children?: VNodeChild }): VNodeChild {
+  const palette = usePalette()
+
+  return (
+    <Show when={() => palette.status() === 'error'}>
+      <div class={props.class ?? 'pcmd-error'} aria-hidden="true">
+        {props.children ?? (() => palette.messages.failed(palette.error()))}
       </div>
     </Show>
   )

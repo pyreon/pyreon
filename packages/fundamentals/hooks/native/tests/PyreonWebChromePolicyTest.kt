@@ -175,7 +175,7 @@ private fun downloads() {
     expect(pyreonWebViewDownloadRoute("https://x.test/a.pdf") == PyreonDownloadRoute.SYSTEM, "https → system")
     expect(pyreonWebViewDownloadRoute("HTTP://x.test/a") == PyreonDownloadRoute.SYSTEM, "scheme case")
     expect(pyreonWebViewDownloadRoute("blob:https://x.test/uuid") == PyreonDownloadRoute.PAGE, "blob → page")
-    expect(pyreonWebViewDownloadRoute("data:text/csv,a,b") == PyreonDownloadRoute.PAGE, "data → page")
+    expect(pyreonWebViewDownloadRoute("data:text/csv,a,b") == PyreonDownloadRoute.INLINE, "data → decoded by the host, never fetched by the page")
     for (no in listOf("file:///sdcard/x", "javascript:alert(1)", "content://x/y", "myapp://x", "", null)) {
         expect(pyreonWebViewDownloadRoute(no) == PyreonDownloadRoute.UNSUPPORTED, "$no is not downloaded")
     }
@@ -279,7 +279,76 @@ private fun downloads() {
     expect(fetchScript.contains("__pyreonDownloadBlobs") && fetchScript.contains("downloadChunk(t,i,"), "reads the click-time stash, streams chunks")
     val shim = pyreonWebViewDownloadShim("tok\"x")
     expect(shim.contains(pyreonJsString("tok\"x")), "shim quotes the token")
-    expect(shim.contains("fetch(h)") && shim.contains("navigator.userActivation"), "shim reads blobs at click time, under user activation")
+    expect(shim.contains("navigator.userActivation"), "shim takes blobs at click time, under user activation")
+    // #4945: the Blob is kept from URL.createObjectURL and read with FileReader,
+    // so a page CSP of connect-src 'self' cannot block it; fetch is only the
+    // fallback for a blob the shim did not see minted.
+    expect(
+        shim.startsWith(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS) &&
+            shim.endsWith("(window.__pyreonNative,${pyreonJsString("tok\"x")},$PYREON_WEBVIEW_KEPT_BLOBS_MAX,$PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES);"),
+        "shim = the script + its call, with the registry bounds",
+    )
+    // The registry is bounded (leak class C): entries and bytes, oldest first.
+    expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("R.size>K||S>Z") && PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("if(b.size>Z)return"), "kept Blobs are bounded")
+    // Every failure carries its onDownloadError reason, the page's as the bridge's fifth argument.
+    expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("'csp')") && PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("'too-large'"), "the page names csp / too-large")
+    expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("U.createObjectURL=function") && PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("R.get(h)"), "shim keeps minted Blobs")
+    expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.indexOf("R.get(h)") < PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.indexOf("fetch(h)"), "a kept Blob is used before any fetch")
+    expect(PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains("Content-Security-Policy"), "a CSP refusal says so")
+    expect(PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("FileReader") && PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("__pyreonDownloadRead"), "the transfer reads Blobs, through the shim's reader")
+    expect(!PYREON_WEBVIEW_DOWNLOAD_SHIM_JS.contains('$') && !PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains('$'), "the raw scripts interpolate nothing")
+    expect(PYREON_WEBVIEW_DOWNLOAD_FETCH_JS.contains("n.downloadDone(t,i,b.type||'',null,null)"), "a finished transfer has no error and no reason")
+    expect(fetchScript.endsWith(",\"1\",${pyreonJsString(hostile)},$PYREON_WEBVIEW_PAGE_DOWNLOAD_CHUNK_BYTES,$PYREON_WEBVIEW_PAGE_DOWNLOAD_MAX_BYTES);"), "fetch script call: $fetchScript")
+
+    // data: URLs are decoded by the host (#4945): a page fetch of one is subject to connect-src.
+    val csv = pyreonDecodeDataUrl("data:text/csv;charset=utf-8,a%2Cb%0A1,2")
+    expect(csv.failure == null && csv.mimeType == "text/csv" && String(csv.bytes!!) == "a,b\n1,2", "percent-encoded data: ${csv.failure}")
+    val b64 = pyreonDecodeDataUrl("DATA:application/octet-stream;BASE64 , aGVs bG8=")
+    expect(b64.failure == null && String(b64.bytes!!) == "hello" && b64.mimeType == "application/octet-stream", "base64, case and whitespace: ${b64.failure}")
+    expect(String(pyreonDecodeDataUrl("data:;base64,aGk").bytes!!) == "hi", "unpadded base64")
+    expect(pyreonDecodeDataUrl("data:,x").mimeType == "text/plain", "no type → text/plain")
+    expect(String(pyreonDecodeDataUrl("data:,100%25 %zz é").bytes!!) == "100% %zz é", "a bad escape stays; non-ASCII is UTF-8")
+    expect(pyreonDecodeDataUrl("data:text/plain;base64,@@@").failure != null, "invalid base64 fails")
+    expect(pyreonDecodeDataUrl("data:text/plain").failure != null, "no comma fails")
+    expect(pyreonDecodeDataUrl("data:,abcd", maxBytes = 3).failure == "larger than 3 bytes", "size cap")
+    expect(pyreonDecodeDataUrl("data:,abc", maxBytes = 3).failure == null, "at the cap")
+    expect(pyreonDecodeDataUrl("data:,abcd", maxBytes = 3).reason == PYREON_DOWNLOAD_FAILED_TOO_LARGE, "over the cap is too-large")
+    expect(pyreonDecodeDataUrl("data:text/plain;base64,@@@").reason == PYREON_DOWNLOAD_FAILED_UNREADABLE, "bad data is unreadable")
+    // The fragment is not part of the data (Fetch's URL parser drops it first, #4957).
+    val fragment = pyreonDecodeDataUrl("data:application/octet-stream;base64,aGk=#page=2")
+    expect(fragment.failure == null && String(fragment.bytes!!) == "hi", "base64 with a fragment: ${fragment.failure}")
+    val svg = pyreonDecodeDataUrl("data:image/svg+xml,<svg fill=\"#fff\"/>")
+    expect(String(svg.bytes!!) == "<svg fill=\"", "an unencoded # ends the data, as in a browser: ${String(svg.bytes!!)}")
+    expect(String(pyreonDecodeDataUrl("data:image/svg+xml,<svg fill=\"%23fff\"/>").bytes!!) == "<svg fill=\"#fff\"/>", "an encoded # is data")
+
+    // A failed download is never silent: the onError description says which and why.
+    expect(
+        pyreonWebViewDownloadFailure("export.csv", "Failed to fetch.") == "the download \"export.csv\" was not saved: Failed to fetch.",
+        "failure text: ${pyreonWebViewDownloadFailure("export.csv", "Failed to fetch.")}",
+    )
+    // Reasons: the page's own, or unreadable for anything it did not name.
+    expect(pyreonDownloadFailedReason("csp") == PYREON_DOWNLOAD_FAILED_CSP, "csp from the page")
+    expect(pyreonDownloadFailedReason("bogus") == PYREON_DOWNLOAD_FAILED_UNREADABLE && pyreonDownloadFailedReason(null) == PYREON_DOWNLOAD_FAILED_UNREADABLE, "unknown → unreadable")
+    expect(PYREON_DOWNLOAD_FAILED_REASONS == listOf("csp", "unreadable", "too-large", "fetch", "storage", "save", "navigated"), "the reason set (mirrors the TS union)")
+
+    // A queued DownloadManager download's end (STATUS_SUCCESSFUL 8, STATUS_FAILED 16).
+    expect(pyreonDownloadManagerOutcome(8, 0) == null, "success is no failure")
+    expect(pyreonDownloadManagerOutcome(16, 404) == (PYREON_DOWNLOAD_FAILED_FETCH to "the server answered 404"), "a 404")
+    expect(pyreonDownloadManagerOutcome(16, 1006)?.first == PYREON_DOWNLOAD_FAILED_STORAGE, "a full disk is storage")
+    expect(pyreonDownloadManagerOutcome(16, 1004)?.first == PYREON_DOWNLOAD_FAILED_FETCH, "a dropped connection is fetch")
+    expect(pyreonDownloadManagerOutcome(16, 1000)?.first == PYREON_DOWNLOAD_FAILED_FETCH, "unknown is fetch")
+
+    // Queued downloads (#4957): registered on the first, unregistered after the last, kept until dispose.
+    val queued = PyreonQueuedDownloads<String>()
+    expect(queued.add(1L, "a"), "the first queued download registers the receiver")
+    expect(!queued.add(2L, "b"), "a second one does not register again")
+    expect(queued.take(9L) == (null to false), "an id this host never queued is ignored")
+    expect(queued.take(1L) == ("a" to false), "one ended, one still pending")
+    expect(queued.take(2L) == ("b" to true), "the last one ended: unregister")
+    queued.add(3L, "c")
+    queued.dispose()
+    expect(queued.disposed && queued.size == 0, "dispose drops everything")
+    expect(!queued.add(4L, "d") && queued.size == 0, "nothing is watched after dispose (an enqueue still in flight)")
 }
 
 private fun rendererGone() {
@@ -331,6 +400,62 @@ private fun rendererGone() {
     expect(pyreonWebViewRendererGone(frame, PAGE, didCrash = true, nowMs = 20L) == null, "a loss in the reload frame does not reset the count")
 }
 
+// When the bridge exists (#4958): the document-start script, its scope and the
+// fate of a message posted before the host's load has started.
+private fun documentStart() {
+    // The expected origin of a host load, before redirects.
+    expect(pyreonWebViewExpectedOrigin("<p>x</p>", "https://a.test/x") == "file://", "inline html wins and is file://")
+    expect(pyreonWebViewExpectedOrigin(null, PAGE) == "file://", "a bundled page is file://")
+    expect(pyreonWebViewExpectedOrigin(null, "https://A.test:443/p?q") == "https://a.test", "a remote page: its origin")
+    expect(pyreonWebViewExpectedOrigin(null, "http://127.0.0.1:8791/webview/main") == "http://127.0.0.1:8791", "a port stays")
+    expect(pyreonWebViewExpectedOrigin(null, "../escape.html") == null, "a refused src loads nothing")
+    expect(pyreonWebViewExpectedOrigin(null, null) == null, "nothing to load")
+
+    // Origin rules: exact for http(s); file:// has no rule, so `*` plus the script's own guard.
+    expect(pyreonWebViewDocumentStartRules("https://a.test") == setOf("https://a.test"), "https origin is its own rule")
+    expect(pyreonWebViewDocumentStartRules("http://127.0.0.1:8791") == setOf("http://127.0.0.1:8791"), "http origin with port")
+    expect(pyreonWebViewDocumentStartRules("file://") == setOf("*"), "file:// needs the wildcard")
+
+    // The script: the guard wraps every part, values are JS string literals.
+    val bridge = pyreonWebViewBridgeShim("tok\"x", "7")
+    expect(bridge.startsWith(PYREON_WEBVIEW_BRIDGE_JS), "the bridge is the raw function")
+    expect(bridge.endsWith("(window,window.__pyreonNative,\"tok\\\"x\",\"7\");"), "token and load id are escaped literals")
+    val script = pyreonWebViewDocumentStartScript("https://a.test", listOf(bridge, "x()"))
+    expect(script.startsWith(PYREON_WEBVIEW_DOCUMENT_START_JS + "(window,\"https://a.test\",["), "the guard gets the origin")
+    expect(script.endsWith(",function(){x()}]);"), "each part is a function, in order")
+    expect(script.contains("function(){$bridge}"), "the bridge is the first part")
+    for (raw in listOf(PYREON_WEBVIEW_DOCUMENT_START_JS, PYREON_WEBVIEW_BRIDGE_JS)) {
+        expect(!raw.contains('$'), "a raw script has no template character (the JS test lifts it)")
+    }
+    expect(PYREON_WEBVIEW_DOCUMENT_START_JS.contains("w!==w.top"), "main frame only")
+    expect(PYREON_WEBVIEW_BRIDGE_JS.contains("pyreonready"), "the bridge announces itself")
+
+    // A message posted before the host's load started is held, not dropped.
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = true, fromCurrentLoad = true, mainFrameAllowed = false) == PyreonWebViewMessageRoute.HOLD,
+        "the new page posting at document start is held",
+    )
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = true, fromCurrentLoad = false, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DROP,
+        "the page being replaced is dropped, as before",
+    )
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = true, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DELIVER,
+        "on the allowed origin: delivered",
+    )
+    // The replaced page's pagehide / unload handler posts after the new page
+    // started, on the same origin (every inline html load is file://): not the new page's.
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = false, mainFrameAllowed = true) == PyreonWebViewMessageRoute.DROP,
+        "a message from a replaced load is dropped after the new page started too",
+    )
+    expect(
+        pyreonWebViewMessageRoute(initialLoadPending = false, fromCurrentLoad = true, mainFrameAllowed = false) == PyreonWebViewMessageRoute.DROP,
+        "off the allowed origin: dropped",
+    )
+    expect(PYREON_WEBVIEW_HELD_MESSAGES_MAX in 1..1024, "held messages are bounded")
+}
+
 private const val PAGE = "bridge.html"
 
 private fun loadOutcome() {
@@ -364,6 +489,7 @@ public fun main() {
     loadOutcome()
     rendererGone()
     originScope()
+    documentStart()
     downloads()
     fileChooserPlans()
     mediaPermissions()

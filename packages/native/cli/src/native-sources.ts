@@ -82,6 +82,12 @@ export interface KotlinOptInSource extends KotlinNativeSource {
   gradle: string[]
   /** Absolute path to the R8 rules file the release build must apply, when the capability needs one. */
   proguard?: string | undefined
+  /**
+   * The capability works, in a lesser form, without these sources (the base code finds them at runtime and falls
+   * back). An app module that cannot take the Gradle artifacts automatically then gets the fallback and a warning
+   * naming the lines to add, instead of a failed build. Default false: the capability needs its sources.
+   */
+  degradable?: boolean | undefined
 }
 
 export interface NativeSourceResolution {
@@ -118,7 +124,7 @@ export interface PyreonNativeField {
   swift?: PyreonNativeSwiftDecl | PyreonNativeSwiftDecl[] | string
   kotlin?: { dir: string } | { dir: string }[] | string
   /** Use-gated Kotlin dirs; see {@link KotlinOptInSource}. Paths are package-relative. */
-  kotlinOptIn?: { dir: string; whenUses: string[]; gradle?: string[]; proguard?: string }[]
+  kotlinOptIn?: { dir: string; whenUses: string[]; gradle?: string[]; proguard?: string; degradable?: boolean }[]
 }
 
 export interface PackageManifest {
@@ -276,7 +282,14 @@ function collectKotlinOptIn(name: string, pkgDir: string, native: PyreonNativeFi
       out.brokenDeclarations.push({ package: name, target: 'kotlin', dir: missing })
       continue
     }
-    ;(out.kotlinOptIn ??= []).push({ package: name, dir: full, whenUses: [...d.whenUses], gradle: [...(d.gradle ?? [])], proguard })
+    ;(out.kotlinOptIn ??= []).push({
+      package: name,
+      dir: full,
+      whenUses: [...d.whenUses],
+      gradle: [...(d.gradle ?? [])],
+      proguard,
+      degradable: d.degradable === true,
+    })
   }
 }
 

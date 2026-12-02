@@ -17,7 +17,13 @@ import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import { effect, runUntracked } from '@pyreon/reactivity'
 import { collectPassthroughAttrs } from './passthrough'
-import { parseWebHostGroupMessage, WEB_HOST_GROUP_RELAY_FN } from '../web-host-bridge'
+import {
+  parseWebHostGroupMessage,
+  webViewSrcdoc,
+  WEB_HOST_FRAME_BRIDGE_PROP,
+  WEB_HOST_GROUP_RELAY_FN,
+  WEB_HOST_READY_EVENT,
+} from '../web-host-bridge'
 import type { WebViewProps } from '../types/webview'
 
 /** A mounted host taking part in a host group (its iframe, read live). */
@@ -110,9 +116,12 @@ export function WebView(props: WebViewProps): VNode {
   }
   // Accessors, not values: a changed `html`/`src` reloads the page, as the
   // native hosts do, and `onLoad` below re-installs the bridge and re-pushes
-  // `data` for the new document. `html` wins over `src`, at every change.
+  // `data` for the new document. `html` wins over `src`, at every change. The
+  // `srcdoc` starts with the bridge prelude, so an `html` page finds
+  // `window.pyreonPostMessage` from its first script, as on iOS and Android
+  // (#4958); a `src` page gets it on load, announced with `pyreonready`.
   if (props.html !== undefined || props.src !== undefined) {
-    attrs.srcdoc = (): string | undefined => props.html
+    attrs.srcdoc = (): string | undefined => (props.html === undefined ? undefined : webViewSrcdoc(props.html))
     attrs.src = (): string | undefined => (props.html === undefined ? props.src : undefined)
   }
 
@@ -147,10 +156,28 @@ export function WebView(props: WebViewProps): VNode {
       }
     }
 
-    // Reverse bridge — define the unified `window.pyreonPostMessage(m)`
-    // API on the hosted page so it can send strings back to the host's
-    // `onMessage` callback (mirror of the iOS WKScriptMessageHandler /
-    // Android @JavascriptInterface).
+    // Reverse bridge — the unified `window.pyreonPostMessage(m)` API the
+    // hosted page sends strings back to the host's `onMessage` callback with
+    // (mirror of the iOS WKScriptMessageHandler / Android @JavascriptInterface).
+    // ONE function per host: the `srcdoc` prelude installs it at document start
+    // (read from the iframe, see WEB_HOST_FRAME_BRIDGE_PROP) and `onLoad`
+    // installs it where the prelude could not run (a `src` page).
+    const hostPost = (m: unknown): void => {
+      const message = String(m)
+      // Reserved host-group traffic is consumed here and never forwarded.
+      const groupMessage = parseWebHostGroupMessage(message)
+      if (groupMessage === null) {
+        ;(props as { onMessage?: (message: string) => void }).onMessage?.(message)
+      } else if ('join' in groupMessage) {
+        group = joinHostGroup(member, groupMessage.join, group)
+      } else if ('leave' in groupMessage) {
+        leaveHostGroup(member, group)
+        group = null
+      } else if (groupMessage.group === group) {
+        // A page may only relay into the group it joined.
+        relayHostGroup(member, group, groupMessage.message)
+      }
+    }
     const injectReverseBridge = (): void => {
       const win = frame?.contentWindow as
         | (Window & { pyreonPostMessage?: (m: unknown) => void })
@@ -158,22 +185,10 @@ export function WebView(props: WebViewProps): VNode {
         | undefined
       if (!win) return
       try {
-        win.pyreonPostMessage = (m: unknown): void => {
-          const message = String(m)
-          // Reserved host-group traffic is consumed here and never forwarded.
-          const groupMessage = parseWebHostGroupMessage(message)
-          if (groupMessage === null) {
-            ;(props as { onMessage?: (message: string) => void }).onMessage?.(message)
-          } else if ('join' in groupMessage) {
-            group = joinHostGroup(member, groupMessage.join, group)
-          } else if ('leave' in groupMessage) {
-            leaveHostGroup(member, group)
-            group = null
-          } else if (groupMessage.group === group) {
-            // A page may only relay into the group it joined.
-            relayHostGroup(member, group, groupMessage.message)
-          }
-        }
+        // Already installed at document start: nothing to announce again.
+        if (win.pyreonPostMessage === hostPost) return
+        win.pyreonPostMessage = hostPost
+        win.dispatchEvent(new Event(WEB_HOST_READY_EVENT))
       } catch {
         // Cross-origin iframe — can't define on the page's window.
       }
@@ -181,6 +196,8 @@ export function WebView(props: WebViewProps): VNode {
 
     attrs.ref = (el: HTMLIFrameElement | null): void => {
       frame = el
+      // Before the frame's document exists: what the srcdoc prelude reads.
+      if (el !== null) (el as HTMLIFrameElement & Record<typeof WEB_HOST_FRAME_BRIDGE_PROP, unknown>)[WEB_HOST_FRAME_BRIDGE_PROP] = hostPost
       if (el === null) {
         leaveHostGroup(member, group)
         group = null
@@ -225,7 +242,7 @@ export function WebView(props: WebViewProps): VNode {
         runUntracked(() => {
           if (frame === null) return
           loaded = false
-          if (props.html !== undefined) frame.setAttribute('srcdoc', props.html)
+          if (props.html !== undefined) frame.setAttribute('srcdoc', webViewSrcdoc(props.html))
           else if (props.src !== undefined) frame.setAttribute('src', props.src)
         })
       })
