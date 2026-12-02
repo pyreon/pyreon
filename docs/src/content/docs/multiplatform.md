@@ -435,6 +435,47 @@ targets agree on. `<Stack>` is a layout box, not a scroller, and the compiler
 does not warn here on purpose: the shape is ordinary and usually harmless, and
 a warning on every list would be noise.
 
+**A scroller inside an unbounded scroller is named.** Compose requires a
+scrollable to be measured with a bounded maximum along its own axis; otherwise
+it throws an `IllegalStateException` at measure time ("measured with an
+infinity maximum height"). Two things leave that maximum unbounded: the content
+of a `<Scroll>` that keeps its scroll modifier (it has more than a lone `<For>`),
+along its axis, and each row of a `<For>` (a `LazyColumn` item), vertically.
+So a `<For>` or a vertical `<Scroll>` inside either crashes, and so does a
+horizontal `<Scroll>` inside a horizontal one. A scroller of the OTHER axis is
+fine: a horizontal carousel inside a list row or a vertical page is the
+ordinary layout, and is not named.
+
+An element in between bounds the inner scroller when the emit gives it a
+definite maximum on that axis: `style={{ height: 240 }}` or `maxHeight` for
+vertical, `width` / `maxWidth` for horizontal, in every branch of a conditional
+style. A percentage, `minHeight` or a `height` prop on a `<Stack>` lowers to no
+native size and bounds nothing. A `<Scroll>`'s own `height` does not bound that
+`<Scroll>` (its scroll modifier comes first in the chain); put it on a `<Stack>`
+around it. It does bound the `<Scroll>`'s content: the size sits inside the
+scroll modifier, so a `<For>` among the children of a `<Scroll style={{ height: 300 }}>`
+is measured with a finite height and is not named. The content of a `<Modal open>` (a `Dialog`, a window of its own)
+is bounded. An eager list (`<List>` from `@pyreon/elements`) is not a scroller.
+
+`check` names the shape wherever the inner scroller sits: a nested element, a
+render-prop callback (`<Data>{(list) => <For …/>}</Data>`, `Data` in the same file), a conditional, a
+slot, or a same-file component or view helper that renders one (a helper
+wherever it is called, or passed by reference as a render prop), judged by the
+same rule as the inline shape (#4970). Content you pass into a same-file
+component (`children`, a view slot, a render prop) is judged inside the frames
+that component puts around it: a list passed to a wrapper that caps its
+children's height is fine, and a list passed to a wrapper that renders its
+children inside its own `<Scroll>` is named. The fix it suggests depends on the shape:
+a list in a `<Scroll>` gets a `<Scroll>` of its own (or a fixed height); a list
+in a `<For>` row gets a fixed height, or `<List>` to lay its rows out without a
+lazy list. Content you pass into a component from ANOTHER file is judged as
+before (its frames are not known here): a `<For>` reached through the JSX
+children of a `<Scroll>` with other children is named, even when that component
+caps its height, and anywhere else (a `<For>` row, a render-prop callback, a
+conditional, a horizontal `<Scroll>`) it is not. Not yet seen: a component from
+another file that renders a list, and a scroller a plugin emits (the charts data
+view).
+
 ### Content
 
 | Primitive | Web | iOS | Android |

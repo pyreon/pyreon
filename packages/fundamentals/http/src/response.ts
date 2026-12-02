@@ -203,13 +203,14 @@ export function applyValidator(
  * Read a clone's text under the request signal. Same reasoning as
  * `readUnderSignal`: a mock / custom transport's body is not wired to the
  * request signal, so without the race a hung error body outlives the
- * caller's `abort()` and the `timeout`. Rejects with a DOM-shaped
- * `AbortError`, which the client re-labels as `AbortError`/`TimeoutError`.
+ * caller's `abort()` and the `timeout`. Rejects with the signal's REASON
+ * (the request's own `TimeoutError`, or the caller's reason), which the
+ * client settles as that `TimeoutError` / an `AbortError`.
  */
 function readCloneUnderSignal(response: HttpResponse, signal: AbortSignal | undefined): Promise<string> {
   const clone = response.raw.clone()
   if (!signal) return clone.text()
-  const aborted = (): Error => Object.assign(new Error('The error-body read was aborted.'), { name: 'AbortError' })
+  const aborted = (): unknown => signal.reason
   if (signal.aborted) {
     void clone.body?.cancel().catch(noop)
     return Promise.reject(aborted())
@@ -235,8 +236,9 @@ function readCloneUnderSignal(response: HttpResponse, signal: AbortSignal | unde
 
 /**
  * Read an error response's body without consuming it: parsed JSON when it
- * parses, the text otherwise, `undefined` when empty or unreadable (a body
- * cut off by the request's own timeout included). Reads a CLONE, so the
+ * parses, the text otherwise, `undefined` when empty or unreadable. A read
+ * cut off by an abort or the request's own timeout rejects with the signal's
+ * reason instead — that is the request failing, not the body. Reads a CLONE, so the
  * caller can still read `error.response.raw`.
  */
 async function readErrorBody(
@@ -250,7 +252,11 @@ async function readErrorBody(
     text = await readCloneUnderSignal(response, signal)
   } catch (cause) {
     // An abort / timeout during the read is NOT "unreadable": it is the
-    // request being cancelled, and the client reports it as such.
+    // request being cancelled or timing out, and the client reports it as
+    // such. Decided by the SIGNAL, not the rejection's shape: a body `fetch`
+    // wired to the signal errors with its reason, which for a timeout is a
+    // `TimeoutError`, not anything named `AbortError`.
+    if (signal?.aborted) throw signal.reason
     if (isAbortError(cause)) throw cause
     return undefined
   }

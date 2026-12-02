@@ -225,7 +225,11 @@ stream.lastEventId()                   // persist it to resume later
   `StreamParseError` naming its line number. It never reconnects — there is no
   resume id, so a retry would replay.
 - **Cancellation**: `break`, `stream.close()` or `options.signal` abort the
-  request and cancel the body, so the server sees the socket close.
+  request and cancel the body, so the server sees the socket close. `ctx.signal`
+  aborts with an `AbortError` on `break` / `close()`, and with the external
+  signal's own reason when `options.signal` aborts. An `options.signal` that
+  times out (`AbortSignal.timeout()`) is not a close: the stream ends in
+  `error` and iteration throws a `TimeoutError`.
 - **`data: 'text'`** keeps each SSE event's `data` as a string instead of JSON.
 - `readEventStream(body)` / `readNdjson(body)` are the bare parsers, for a
   stream you manage yourself. They follow the WHATWG grammar: CR / LF / CRLF
@@ -302,6 +306,31 @@ RequestError                  base — catch this to cover everything
 ```
 
 `AbortError` is kept deliberately distinct: "the user navigated away" and "the API is down" demand opposite handling.
+
+### Timeout vs cancellation inside a middleware
+
+The request's signal says which one happened, the way `AbortSignal.timeout()` does.
+
+- **Timeout.** The client's `timeout` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeout` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
+- **Cancellation.** Any other `controller.abort(reason)` leaves `reason` on `req.signal.reason` unchanged, and the request settles with an `AbortError`.
+- **Which errors are re-labelled.** The default transport (`createFetchTransport`) never reports an abort as a `NetworkError`. The client re-labels only the failure the abort itself produced: the signal's reason, or an abort-shaped rejection. A custom transport that rejects with its own error while the signal is aborted (its own `NetworkError`, say) is passed through unchanged, and so is an error a middleware mapped the abort to.
+- **`retry()`** replays neither, because the timeout covers the whole call, backoff included. A mapper below `retry()` works too: retry rethrows the mapped error without a replay.
+- **`dedupe()`** settles each caller itself, on that caller's own signal, and aborts the shared request with an `AbortError` once every caller has left. A mapper **below** `dedupe()` never sees a caller's timeout or cancellation, so put error mappers first in `use`, above `dedupe()`.
+- **On iOS and Android** the native `retry` never replays a timeout either, but the native deadline applies per attempt (Swift: `URLRequest.timeoutInterval`, an idle timeout; Kotlin: OkHttp's `callTimeout`), so earlier attempts and backoff waits do not count against it.
+
+```ts
+const appErrors: HttpMiddleware = async (req, next) => {
+  try {
+    return await next(req)
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new AppError('no-answer') // e.cause is the caller's reason, if it was theirs
+    if (isAbortError(e)) throw e // a cancellation: never report it
+    throw new AppError('failed', { cause: e })
+  }
+}
+
+const api = createHttp({ use: [appErrors, dedupe(), retry()] })
+```
 
 An `HttpError` carries its decoded `body` (JSON when it parses, the text otherwise; read from a clone, so `response.raw` stays readable). Declare `errors` on an endpoint to validate and TYPE it by status:
 

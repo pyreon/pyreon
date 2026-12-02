@@ -1,0 +1,97 @@
+name: Scaffold Gradle (first configuration)
+
+# A FRESH create-multiplatform app (no gitignored `pyreon-native wire` output yet, the
+# state of a clone) must configure the Kotlin sources wire resolves on its FIRST Gradle
+# run. #4963 shipped a scaffold whose first assembleDebug compiled only the base runtimes;
+# the example apps list their source roots by hand, so no device lane can see this.
+#
+# `bun scripts/scaffold-first-gradle-config.ts` scaffolds an app that uses <WebView>
+# (co-located Kotlin in @pyreon/hooks), links its dependencies from this checkout, and
+# runs Gradle's CONFIGURATION phase once, then a second time with no node anywhere to
+# prove the IDE-sync fallback. Seconds of Gradle; nothing is compiled.
+#
+# Advisory, not a required check, and scoped by a TRIGGER-level `paths:` filter (a
+# required check would deadlock on it; see lathe-action-selftest.yml), so only a PR that
+# changes the scaffold, the CLI it runs, or this check can go red on it. Kept out of the
+# required `Android — gradlew` job on purpose: that job runs for example-app changes,
+# where a scaffold break would red an unrelated PR. Online with download retries
+# (scripts/native-gradle.sh), not --offline: the Gradle dependency cache it restores is
+# evicted within hours (see native-gradle.sh), and --offline would then fail on nothing.
+# The nightly run catches rot with no commit here (a plugin version that stops resolving).
+
+on:
+  pull_request:
+    paths:
+      - 'packages/zero/create-multiplatform/**'
+      - '!packages/zero/create-multiplatform/**/*.md'
+      - 'packages/native/cli/**'
+      - '!packages/native/cli/**/*.md'
+      - 'scripts/scaffold-first-gradle-config.ts'
+      - 'scripts/scaffold-native-smoke.ts'
+      - 'scripts/native-gradle.sh'
+      - '.github/workflows/scaffold-gradle.yml'
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scaffold-gradle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first-configuration:
+    name: Scaffold — first Gradle configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Same pinned distribution as native-device.yml (AGP 9.5 needs Gradle 9.6+).
+      GRADLE_VERSION: '9.9.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # JDK 17: the scaffold README's minimum.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+      - name: Cache the pinned Gradle distribution
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pyreon-dl/gradle
+          key: dl-gradle-${{ env.GRADLE_VERSION }}
+      - name: Install Gradle (pinned distribution + sha256)
+        env:
+          GRADLE_SHA256: 'd8a18a7a841dd5df825d35a685fad6f2d7f12ac0c280e57b67c27b4a520ba228'
+        run: |
+          set -euo pipefail
+          ZIP="$HOME/.cache/pyreon-dl/gradle/gradle-${GRADLE_VERSION}-bin.zip"
+          mkdir -p "$(dirname "$ZIP")"
+          [ -f "$ZIP" ] || curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
+            -o "$ZIP" "https://services.gradle.org/distributions/$(basename "$ZIP")"
+          echo "${GRADLE_SHA256}  ${ZIP}" | sha256sum -c -
+          unzip -q "$ZIP" -d "$HOME/gradle-dist"
+          echo "$HOME/gradle-dist/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
+      # Read-only: native-device.yml (main) is the one writer. The scaffold pins the
+      # examples' AGP and Kotlin, so a hit holds every plugin this configuration resolves.
+      - name: Restore Gradle dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/jars-9
+            ~/.gradle/caches/transforms-4
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
+          restore-keys: gradle-deps-${{ runner.os }}-
+      # Builds every workspace package's lib/ (the scaffold runs @pyreon/native-cli's bin).
+      - name: Install the workspace
+        run: bun install --frozen-lockfile
+      - name: First Gradle configuration of a fresh scaffold
+        run: bun scripts/scaffold-first-gradle-config.ts

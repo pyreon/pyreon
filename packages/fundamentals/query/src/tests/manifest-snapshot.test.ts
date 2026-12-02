@@ -27,6 +27,7 @@ describe('gen-docs — query snapshot', () => {
 
       \`\`\`typescript
       import {
+        defineQueryClient,
         QueryClient,
         QueryClientProvider,
         useQuery,
@@ -38,11 +39,13 @@ describe('gen-docs — query snapshot', () => {
         QuerySuspense,
       } from '@pyreon/query'
 
-      // 1. Create a QueryClient and mount the provider at the app root.
-      const client = new QueryClient()
+      // 1. Declare the client once. It is request-scoped on a server: during a
+      //    server request every call (hooks, loaders, dehydrate) runs on that
+      //    request's own cache. defineQueryClient is the lazy form of a module const.
+      const getQueryClient = defineQueryClient(() => new QueryClient())
 
       const App = () => (
-        <QueryClientProvider client={client}>
+        <QueryClientProvider client={getQueryClient()}>
           <Content />
         </QueryClientProvider>
       )
@@ -152,12 +155,13 @@ describe('gen-docs — query snapshot', () => {
     expect(keys).toContain('query/QueryErrorResetBoundary')
     expect(keys).toContain('query/useQueryErrorResetBoundary')
     expect(keys).toContain('query/useQueryClient')
+    expect(keys).toContain('query/QueryClient')
     expect(keys).toContain('query/PersistQueryClientProvider')
     expect(keys).toContain('query/useIsRestoring')
     expect(keys).toContain('query/QueryDevtools')
     expect(keys).toContain('query/Persistence subpath re-exports')
     expect(keys).toContain('query/TanStack core re-exports')
-    expect(keys.length).toBe(29)
+    expect(keys.length).toBe(31)
 
     // Spot-check flagship entry density
     const useQuery = record['query/useQuery']!

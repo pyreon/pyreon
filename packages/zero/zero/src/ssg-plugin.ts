@@ -27,7 +27,7 @@ import { recordSsgOutcome } from './ssg-outcome'
 import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { withSilent } from '@pyreon/reactivity'
+import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
@@ -1701,6 +1701,22 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         .update(await readFile(handlerPath))
         .digest('hex')
         .slice(0, 16)
+      // Everything this process registered BEFORE importing the bundle (what
+      // `vite.config.ts` and a `content.config.ts` loaded, zero itself) may
+      // register ONE more location: the bundle's own copy. The bundle's LAZY
+      // chunks (a route's `import()`, a markdown page's components) evaluate
+      // later, while `getStaticPaths` runs and pages render, outside the
+      // entry import's silent window: without the allowance, a package the
+      // build process had loaded tripped the sentinel the first time a page
+      // reached a chunk carrying its bundled copy (#5003, every page with a
+      // callout when `content.config.ts` imports `@pyreon/zero-content`).
+      // Detection stays ARMED for those renders: a third copy of an allowed
+      // package, or a second copy of anything else (a lazy chunk carrying its
+      // own `@pyreon/core`), still fails the page. `rebind`: a process that
+      // builds again (programmatic builds, `--watch`) imports a NEW bundle,
+      // and the previous build's copy is no longer the one in use. Worker
+      // renders (`ssg.workers`) start in a fresh realm and need no allowance.
+      allowSecondCopyOfRegistered({ rebind: true })
       const handlerMod = (await withSilent(
         () => import(/* @vite-ignore */ `${pathToFileURL(handlerPath).href}?v=${handlerHash}`),
       )) as HandlerMod

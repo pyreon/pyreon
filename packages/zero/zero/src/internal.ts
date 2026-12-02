@@ -29,6 +29,10 @@
 //   - client-safe helpers exported for their unit tests: `toRfc822`,
 //     `matchLocale`, `validateLocale`, `islandsOnlyNavigation`,
 //     `buildHydrationReport`
+//   - the code-generation helpers (`jsIdentifier` / `identifierPart`:
+//     user-controlled names → binding names; `jsStringLiteral`: strings →
+//     literals; `RESERVED_BINDING_WORDS`), exported for zero-content's parity
+//     test against its own copy (zero-content imports no zero internals)
 
 export {
   _actionDeclaringRoute,
@@ -61,4 +65,5 @@ export { _registerI18nConfig, _setLocaleStoreReader } from './i18n-routing-state
 export { _resetRateLimitWarning } from './rate-limit-state'
 export { islandsOnlyNavigation } from './islands-navigation'
 export { toRfc822 } from './seo-rss'
+export { identifierPart, jsIdentifier, jsStringLiteral, RESERVED_BINDING_WORDS } from './codegen-literal'
 export { _resetInitThemeForTests } from './theme-state'

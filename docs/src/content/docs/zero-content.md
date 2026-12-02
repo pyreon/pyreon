@@ -527,6 +527,7 @@ The decision is made at **build** time on a static site, so a scheduled entry go
 - `type: 'pages'` — routed under `/<collection>/<slug>` via zero's fs-router.
 - `type: 'data'` — not routed; query-only (blog metadata, author info, etc.).
 - Collection name → `src/content/<name>/` by default; override per-collection with `path:`.
+- A collection name is any string without `/`, `\` or control characters (and not `.` / `..`): `docs-en`, `docs.en`, `2024`, `über`, `100%` and even `constructor` all work, and the name you declare is the one `getCollection()` takes.
 - `<collection>/index.md` → slug `''` → route `/<collection>/` (not `/index/`).
 - Subdirectories nest into the slug (`docs/patterns/signals.md` → slug `patterns/signals`).
 - When two collection paths nest, the **longest** prefix that is an ancestor of a file wins — deterministic regardless of declaration order.
@@ -535,6 +536,7 @@ The decision is made at **build** time on a static site, so a scheduled entry go
 - Wrap each schema in `defineCollection` — the plugin needs the wrapper to know the collection name + type.
 - Don't `type: 'pages'` a collection that should not be routed (e.g. blog metadata queried for an index page) — use `type: 'data'`.
 - `content.config.{ts,mts,js,mjs}` lives at the project root and must `export default` the `defineConfig(...)` result; the plugin reads the default export.
+- The config is loaded through Vite (the dev server in dev, sharing the app's modules and plugins; a Vite module runner in a build), so its imports resolve like the app's: extensionless relative imports, index files, `.ts` / `.tsx` / `.mts`, and your `resolve.alias` / `resolve.tsconfigPaths`. A config that fails to load stops the build with the file and the original error's message and stack (in dev it is logged as an error, and an edit to the config or to any file it loaded reloads it). A `.cjs` file the config imports is loaded with Node's `require()` (in dev only for the config's own imports: an app `.cjs` module works in dev SSR only when the content config also imports it; otherwise it behaves as it always did); a `.js` file written as CommonJS fails with a hint to rename it to `.cjs` or convert it to ESM. `collections` may be left out of a config that only sets `components` or `mdxDir`; a config that declares nothing at all is a warning, and in development so is an unknown top-level key (a typo like `collection`).
 - A collection's `path` must point at a real directory — the default is `src/content/<name>`.
 :::
 
@@ -620,6 +622,8 @@ The plugin surfaces non-fatal compile warnings via Vite (with a clickable, root-
 - **Unknown code-fence meta token** — e.g. `highlight=2-3` warns rather than silently doing nothing (use `{2-3}`).
 - **Unhandled mdast node** — a markdown construct the pipeline doesn't yet emit warns at build time (and leaves a grep-able HTML comment) instead of dropping content silently.
 - **Missing `content.config`** — markdown under `src/content/` with no `content.config.{ts,mts,js,mjs}` triggers a one-time warning with a copy-paste minimal config.
+- **`content.config` that cannot load** — `[Pyreon] zero-content: Failed to load content config content.config.ts: <cause>` (followed by the original stack) fails the build (dev logs it); one that declares nothing warns. Earlier versions skipped such a config silently and built with every collection empty.
+- **`src/mdx/` file name that is not a component name** — an anonymous default export in `My-Widget.tsx` is not exposed (markdown cannot write `<My-Widget>`), and the plugin warns naming the file.
 - **Duplicate `src/mdx/` component name** — warns naming every colliding file.
 
 ## API Reference
