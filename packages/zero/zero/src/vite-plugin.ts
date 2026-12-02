@@ -1,3 +1,4 @@
+import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -1931,9 +1932,17 @@ async function renderSsr(
  */
 export function fillDevTemplate(
 	template: string,
-	result: { head: string; appHtml: string; loaderScript: string },
+	result: {
+		head: string;
+		appHtml: string;
+		loaderScript: string;
+		htmlAttrs?: Record<string, string> | undefined;
+		bodyAttrs?: Record<string, string> | undefined;
+	},
 ): string {
-	return template
+	// `useHead({ htmlAttrs, bodyAttrs })` into the template's own tags first,
+	// as production does (`injectIntoTemplate`, `processCompiledTemplate`).
+	return applyDocumentAttrs(template, result.htmlAttrs, result.bodyAttrs)
 		.replace("<!--pyreon-head-->", () => result.head)
 		.replace("<!--pyreon-app-->", () => result.appHtml)
 		.replace("<!--pyreon-scripts-->", () => result.loaderScript);

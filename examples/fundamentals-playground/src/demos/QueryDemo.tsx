@@ -1,4 +1,5 @@
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useMutation,
@@ -30,10 +31,6 @@ async function createUser(input: { name: string; email: string }): Promise<User>
   mockUsers = [...mockUsers, user]
   return user
 }
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 5000 } },
-})
 
 function QueryContent() {
   const client = useQueryClient()
@@ -131,6 +128,12 @@ function QueryContent() {
   )
 }
 
+// One client for the app. On the server it is request-scoped: every request
+// gets its own cache, so one visitor's data never reaches another.
+const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 5000 } } }),
+)
+
 export function QueryDemo() {
   return (
     <div>
@@ -138,7 +141,7 @@ export function QueryDemo() {
       <p class="desc">
         TanStack Query adapter. Reactive data fetching with caching, mutations, and invalidation.
       </p>
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={getQueryClient()}>
         <QueryContent />
       </QueryClientProvider>
     </div>

@@ -7,7 +7,7 @@
  * be conflated (see `errors.ts`).
  */
 
-import { AbortError, NetworkError, isAbortError } from './errors'
+import { AbortError, NetworkError, abortErrorFor, isAbortError } from './errors'
 import type { HttpRequest, HttpResponse, Transport } from './types'
 
 /** Wrap a WHATWG `Response` in the chain's response shape. */
@@ -81,6 +81,10 @@ export function createFetchTransport(fetchImpl?: typeof fetch): Transport {
       }
       return res
     } catch (cause) {
+      // `fetch` rejects with the signal's REASON, which need not be abort-shaped
+      // (our timeout's `TimeoutError`, a caller's `abort('left')`). Classify by
+      // the signal, so neither is ever reported as a network failure.
+      if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
       if (isAbortError(cause)) throw new AbortError(request)
       throw new NetworkError(cause, request)
     }

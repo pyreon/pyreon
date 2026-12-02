@@ -8,5 +8,9 @@ export default defineNodeConfig({
   // (the golden corpus plus the native-http / native-usequery / native-use-stream specs), which owns the swiftc
   // and kotlinc lanes — the same arrangement @pyreon/charts documents.
   coverageExclude: ['src/native-plugin.ts', 'src/native-plugin/**'],
+  // `--expose-gc`: `request-client-gc.ssr.test.ts` asserts that no per-request
+  // client, cache or query is retained by the module client (forwarded cache
+  // events, read-through) once the request ends; only a real collection shows it.
+  overrides: { test: { execArgv: ['--expose-gc'] } },
   coverageThresholds: { statements: 98, branches: 98, functions: 99, lines: 98 },
 })

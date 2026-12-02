@@ -36,7 +36,7 @@ describe('buildScaffold — AI agent files', () => {
 
   it('names only pyreon-native subcommands the scaffold scripts also use or the CLI documents', () => {
     expect(get('AGENTS.md')).toContain('npx pyreon-native check --source=src')
-    // `check` is the CLI's own verb; `build:ios` runs `pyreon-native build`.
-    expect(get('scripts/build-ios.sh')).toContain('pyreon-native build')
+    // `check` is the CLI's own verb; `build:ios` runs `pyreon-native build` (through `pyreon_native`).
+    expect(get('scripts/build-ios.sh')).toContain('pyreon_native build')
   })
 })

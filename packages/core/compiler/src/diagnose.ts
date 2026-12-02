@@ -1724,6 +1724,24 @@ import { TransitionGroup } from '@pyreon/runtime-dom'`,
           },
   },
   {
+    // `<Defer>` inline form (compiler `defer-inline.ts`, #5006): the child uses
+    // `await` / `yield`, which cannot move into the generated render-prop arrow.
+    pattern: /<Defer> inline form cannot move a child that uses `?await`? or `?yield`?/,
+    diagnose: () => ({
+      cause:
+        "The inline `<Defer>` form rewrites its child into a render-prop arrow so the child's module can load later. This child contains an `await` or `yield` that belongs to the enclosing async or generator function, and an arrow function cannot hold it, so the compiler left this `<Defer>` unchanged: the child is not split into its own chunk.",
+      fix: 'Await the value into a `const` before the JSX and pass that `const` to the child, so the child no longer contains `await`. Or use the explicit form: give `<Defer>` a `chunk` prop and a render-prop child.',
+      fixCode: `// before: <Defer when={open}><Chart data={await load()} /></Defer>
+const data = await load()
+
+return (
+  <Defer when={open}>
+    <Chart data={data} />
+  </Defer>
+)`,
+    }),
+  },
+  {
     // `<Defer>` (core `defer.ts`): its chunk load failed and no <ErrorBoundary>
     // encloses it, so the slot renders nothing. Listed before the generic
     // chunk-load entry: the logged line carries the browser's error too.

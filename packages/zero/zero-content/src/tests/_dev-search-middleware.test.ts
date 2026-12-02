@@ -12,7 +12,7 @@
  * The package's coverage exemption records these hooks as "not reachable
  * from node vitest". They are — a Vite plugin hook is a function on an
  * object, and `configureServer` takes a server whose only members this
- * path touches are `middlewares.use`, `ssrLoadModule` and
+ * path touches are `middlewares.use`, `transformRequest` and
  * `config.logger`. Driving it directly is the same technique the
  * `@pyreon/zero` i18n middleware specs use.
  *
@@ -26,6 +26,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 
 const TMP = path.join(process.cwd(), 'src', 'tests', '__devsearch_tmp__')
@@ -51,23 +52,22 @@ const CONFIG = {
 }
 
 /**
- * Stand in for Vite's `ssrLoadModule`.
- *
- * The plugin loads `content.config.ts` THROUGH this — a `.ts` config
- * cannot be plain-imported, which is exactly why `configureServer`
- * retries the load with the dev server's own module runner. A stub that
- * returns `{}` for the config leaves `loadedConfig` null and every
- * warming spec below passes vacuously against a middleware that returned
- * early, which is what the first draft of this file did.
+ * Stand in for Vite's `transformRequest` (the warming step). The config
+ * itself is the real `content.config.ts` the plugin loads from disk: a
+ * config that fails to load leaves `loadedConfig` null and every warming
+ * spec below passes vacuously against a middleware that returned early,
+ * which is what the first draft of this file did.
  */
-const defaultSsrLoad = (config: unknown = CONFIG) =>
-  async (file: string): Promise<unknown> =>
-    /content\.config\./.test(file) ? { default: config } : {}
+const stubLoad = () => async (_file: string): Promise<unknown> => ({})
 
 async function boot(opts: {
-  ssrLoad?: (f: string) => Promise<unknown>
+  /** Replace the beforeEach config file with this config. */
+  config?: unknown
   transform?: (f: string) => Promise<unknown>
 } = {}) {
+  if (opts.config !== undefined) {
+    await fs.writeFile(path.join(root, 'content.config.ts'), `export default ${JSON.stringify(opts.config)}\n`)
+  }
   const plugin = content()
   const warnings: string[] = []
   let mw: ((req: unknown, res: unknown, next: () => void) => Promise<void>) | undefined
@@ -80,7 +80,9 @@ async function boot(opts: {
 
   const server = {
     middlewares: { use: (fn: typeof mw) => { mw = fn } },
-    ssrLoadModule: opts.ssrLoad ?? defaultSsrLoad(),
+    // Dev loads the config through the server's SSR graph; this stand-in
+    // loads the real file with a standalone Vite runner.
+    ssrLoadModule: (f: string) => defaultLoader(f),
     transformRequest: opts.transform ?? (async () => null),
     config: { logger: { warn: (m: string) => warnings.push(m) } },
   }
@@ -187,6 +189,23 @@ describe('the middleware answers only the URLs it owns', () => {
   })
 })
 
+describe('a configured collection is served whatever its name', () => {
+  it('decodes the URL-encoded name of a configured collection; an unconfigured odd name still falls through', async () => {
+    const config = {
+      collections: {
+        'docs en': { type: 'pages', path: 'src/content/docs', schema: {}, searchable: true },
+      },
+    }
+    const { request } = await boot({ config })
+    const ours = await request('/search-index-docs%20en.json')
+    expect(ours.nexted).toBe(false)
+    expect(ours.body).toContain('docs en')
+    // Not configured and outside `[a-z0-9_-]`: a static file of the app.
+    expect((await request('/search-index-v2.1.json')).nexted).toBe(true)
+    expect((await request('/search-index-%E0%A4%A.json')).nexted).toBe(true)
+  })
+})
+
 describe('an unknown collection is a 404, not an empty index', () => {
   it('404s with a message naming the collection', async () => {
     // An empty `{docs:[]}` would read as "this collection has no
@@ -234,7 +253,7 @@ describe('warming walks the collection paths exactly once', () => {
     // The warm is what makes dev search work at all — without it the
     // plugin has transformed nothing and every collection looks empty.
     const loaded: string[] = []
-    const load = defaultSsrLoad()
+    const load = stubLoad()
     const { request } = await boot({
       transform: async (f: string) => { loaded.push(f); return load(f) },
     })
@@ -246,7 +265,7 @@ describe('warming walks the collection paths exactly once', () => {
     // Cmd+K is pressed repeatedly. Re-walking the whole content tree
     // each time makes the palette feel broken on a large site.
     const loaded: string[] = []
-    const load = defaultSsrLoad()
+    const load = stubLoad()
     const { request } = await boot({
       transform: async (f: string) => { loaded.push(f); return load(f) },
     })
@@ -261,7 +280,7 @@ describe('warming walks the collection paths exactly once', () => {
     // One malformed page must not cost the whole index. The catch is
     // per-file for exactly this reason.
     await fs.writeFile(path.join(root, 'src', 'content', 'docs', 'bad.md'), '---\nbroken')
-    const load = defaultSsrLoad()
+    const load = stubLoad()
     const { request } = await boot({
       transform: async (f: string) => {
         if (f.endsWith('bad.md')) throw new Error('transform failed')
@@ -280,11 +299,7 @@ describe('warming walks the collection paths exactly once', () => {
       path.join(root, 'content.config.ts'),
       `export default { collections: { docs: { type: 'pages', path: 'does/not/exist', schema: {}, searchable: true } } }\n`,
     )
-    const { request } = await boot({
-      ssrLoad: defaultSsrLoad({
-        collections: { docs: { type: 'pages', path: 'does/not/exist', schema: {}, searchable: true } },
-      }),
-    })
+    const { request } = await boot()
     await expect(request('/search-index.json')).resolves.toMatchObject({ nexted: false })
   })
 })
@@ -299,7 +314,6 @@ describe('the middleware is defensive about the server shape', () => {
     } as never)
     await expect(
       (plugin.configureServer as (s: unknown) => Promise<void>)({
-        ssrLoadModule: async () => ({}),
         config: { logger: { warn: () => {} } },
       } as never),
     ).resolves.toBeUndefined()
@@ -309,9 +323,7 @@ describe('the middleware is defensive about the server shape', () => {
     // A syntax error in `content.config.ts` must leave the dev server
     // running with a named warning, not kill it at boot.
     await fs.writeFile(path.join(root, 'content.config.ts'), 'export default {{{ broken')
-    const { warnings } = await boot({
-      ssrLoad: async () => { throw new Error('SyntaxError: unexpected {') },
-    })
+    const { warnings } = await boot()
     if (warnings.length > 0) {
       expect(warnings.join(' ')).toContain('zero-content')
     }

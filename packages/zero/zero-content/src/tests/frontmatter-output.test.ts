@@ -11,6 +11,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultLoader } from '../config-loader'
 import content from '../plugin'
 import { toJsExpression } from '../pipeline/serialize'
 import { excerptOf } from '../pipeline/word-count'
@@ -96,6 +97,12 @@ describe('the shipped frontmatter is the schema output', () => {
       root: dir,
       command: 'serve',
       logger: { warn: vi.fn() },
+    })
+    // Dev loads the config through the server's SSR graph; this stand-in
+    // loads the real file with a standalone Vite runner.
+    await (plugin.configureServer as (this: unknown, s: unknown) => Promise<void>).call({}, {
+      ssrLoadModule: (f: string) => defaultLoader(f),
+      config: { logger: { warn: vi.fn() } },
     })
     return { plugin, file, source }
   }

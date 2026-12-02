@@ -460,6 +460,8 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
         head: preloads ? `${preloads}\n${result.head}` : result.head,
         app: result.appHtml,
         scripts,
+        htmlAttrs: result.htmlAttrs,
+        bodyAttrs: result.bodyAttrs,
       })
 
       // PR-S6: HEAD requests must return the same headers + status as the

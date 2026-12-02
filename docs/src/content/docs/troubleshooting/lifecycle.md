@@ -412,6 +412,12 @@ Both emitters dispatch member calls through a `switch (prop)` with no `default:`
 
 ---
 
+### PMTC: an IR sentinel read as a value.
+
+A multi-statement arrow keeps its statements in `stmts` and an empty-literal `body` sentinel; every accessor position unwrapped a zero-parameter arrow to `body`, so a block-bodied accessor (`each={() => { const kept = …; return kept }}`, `when`, a text child) lowered to `""` on both targets with no warning (#4950). A sentinel field must never reach an emitter as data: read the real field, or name the shape. Fix: `block-accessor-lift.ts` lifts a component-scope block accessor (every path returning a non-JSX value) into a synthetic `computed`; every reader of a zero-parameter arrow's value — in the compiler AND in every package plugin — goes through ONE helper, `accessorBody` (exported from `plugin-api`; a plugin passes its context's `warnOnce`), which names whatever is left. Five compiler readers had each taken `.body` themselves, and fixing one left four silent; the review then found five more in the charts and flow plugins (`"".enumerated()`, `svgPath: ""`). `native-block-accessor-readers.test.ts` parses the compiler's and every `native-plugin` source and fails on any `.body` (or `{ body }`) read of a value narrowed to `kind === 'arrow'` with zero params, outside the helper. A block arrow on a user component's prop the component declares as a VALUE is named on both targets (`blockOnValuePropWarning`). Related: a Kotlin `derivedStateOf` that reads a prop or a plain `value` binding must be `remember`ed keyed on them, or it keeps the first composition's values. Lock: `native-block-accessor.test.ts`, `native-block-accessor-readers.test.ts`.
+
+---
+
 ### PMTC: a same-named native primitive with a narrower or different contract
 
 A lowering inherits the native primitive's rounding, units, locale and nullability, and the result compiles and silently differs on one target. Look up the primitive's contract; do not infer from the name. Instances: Kotlin's `String.substring` throws for a bound past the end or `start > end` where JS clamps and swaps (`title.substring(0, 10)` crashed Android; the generated chart engine's date formatter threw near the end of every pattern) — `pyreonSubstring`; Swift's `map`/`filter`/`reduce` are `rethrows`, so a throwing callback propagates, and lowering it to `fatalError` made iOS alone terminate (`RETHROWING_ARRAY_METHODS`).

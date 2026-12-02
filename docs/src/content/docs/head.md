@@ -66,27 +66,28 @@ For SSR, use `renderWithHead` which automatically creates and injects a head con
 ```tsx
 import { renderWithHead } from '@pyreon/head/ssr'
 
+import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
+
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
 
-const htmlAttrStr = Object.entries(htmlAttrs)
-  .map(([k, v]) => `${k}="${v}"`)
-  .join(' ')
-
-const bodyAttrStr = Object.entries(bodyAttrs)
-  .map(([k, v]) => `${k}="${v}"`)
-  .join(' ')
-
-const page = `<!DOCTYPE html>
-<html ${htmlAttrStr}>
+const template = `<!DOCTYPE html>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    ${head}
+    <!--head-->
   </head>
-  <body ${bodyAttrStr}>
-    <div id="app">${html}</div>
+  <body>
+    <div id="app"><!--app--></div>
   </body>
 </html>`
+
+// htmlAttrs / bodyAttrs go into the template's own <html> / <body> tags first.
+const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
 ```
+
+`@pyreon/server` and `@pyreon/zero` do this for you: SSR (string mode), SSG, ISR (a cache hit serves what was rendered), islands-only pages, the 404 page and `vite dev` all write the page's `htmlAttrs` / `bodyAttrs` into the template's tags. Streaming mode (`ssr: { mode: 'stream' }`) flushes the shell before the app renders and carries no `useHead()` output; there the attributes are applied after hydration.
 
 ## useHead
 
@@ -639,7 +640,13 @@ useHead({ htmlAttrs: { dir: 'rtl' } })
 // Result: <html lang="en" dir="rtl">
 ```
 
-On the client, attributes managed by Pyreon are tracked with a `data-pyreon-head-attrs` attribute. When a component unmounts and removes its attributes, previously managed attributes that are no longer needed are cleaned up.
+On the client, attributes managed by Pyreon are tracked with a `data-pyreon-head-attrs` attribute. When a component unmounts and removes its attributes, previously managed attributes that are no longer needed are cleaned up. A client navigation between routes in different languages therefore updates `<html lang>`.
+
+**Against the document template**, the page's value wins per attribute, and `class` is merged: the template's classes stay and the page's are added. A theme class on `<html>` survives `htmlAttrs: { class }`. The server and the client apply the same rule. Pyreon removes only the class tokens it added (the server records them in `data-pyreon-head-class` and the names it set in `data-pyreon-head-attrs`, and the client continues from there), so a class token head did not add (one in the template, or one your app toggles on `<html>` at runtime before head asks for it) is never removed by head. A token head added first is head's: if your app also toggles that same token, head removes it when the page that asked for it goes away. A template class and an overriding head class are both kept: template `class="light"` with `htmlAttrs: { class: 'dark' }` gives `class="light dark"`. Remove the class from the template if the page should decide it.
+
+Values follow the element renderer's rule: `null`, `undefined` and `false` mean no attribute, `true` is a bare attribute, anything else is converted with `String()`. Values are escaped, and names go through the same guard as head tags, so an event-handler attribute or a malformed name is dropped. Only the document's real `<html>` / `<body>` start tags are rewritten; a tag inside a comment, `<script>`, `<style>`, `<textarea>`, `<title>` or `<template>` is skipped. Attribute names are case-insensitive: `Class` and `LANG` are `class` and `lang`, on the server and the client.
+
+**Under ISR**, the attributes are part of the cached HTML: every visitor gets the attributes of the render that filled the cache. Do not derive them from per-request data (`lang` from `Accept-Language`, a theme from a cookie) on an ISR route; give each locale its own URL instead.
 
 ## Tag Deduplication and Priority
 
