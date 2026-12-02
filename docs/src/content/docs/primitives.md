@@ -1166,6 +1166,7 @@ page sends back.
 | `reloadKey` | `string \| number`; a change loads the page again |
 | `backNavigation` | `boolean`, default `true` with `grow`, else `false`; native only |
 | `onDownload` | `(download: { url, filename, mimeType }) => void`; native only |
+| `onDownloadError` | `(error: { url, filename, message, reason }) => void`; native only |
 | `saveDownloads` | `boolean`, default `true`; native only, literal value |
 
 ```tsx
@@ -1216,6 +1217,8 @@ export function ChartHost() {
   inside the view. `onError` gets a `WebViewError` when the page fails to load:
   `kind` is `'load'` (offline, DNS failure, connection refused, TLS), `'http'`
   (the server answered 400 or more; `code` is the status) or `'crash'` (above).
+  A download that could not be saved is not a load failure: it goes to
+  `onDownloadError` (see Downloads below).
   `code` is otherwise the platform's error code and `description` its message,
   so branch on `kind`. A failed image or request inside the page is not
   reported, and neither is a cancelled navigation. To retry, change
@@ -1281,15 +1284,24 @@ export function ChartHost() {
   | | `http(s)` | `blob:` / `data:` |
   | --- | --- | --- |
   | iOS | WebKit fetches it, then the share sheet (Save to Files, AirDrop, …) | same |
-  | Android | `DownloadManager` → Downloads, with the system notification | streamed from the page, then the system "save as" picker |
+  | Android | `DownloadManager` → Downloads, with the system notification | `blob:` streamed from the page, `data:` decoded by the host, then the system "save as" picker |
 
   Only the page the app loaded can download, and only for the user: a
   download must come from the MAIN frame on the host's origin, after a tap or
   key press there (each one allows a single download), and one at a time. A
   download from an iframe (an ad), without a gesture, or while another is in
   flight is refused with a `[Pyreon] <WebView>` log, and `onDownload` is not
-  called. `onDownload` fires once the file is ready to hand over; a download
-  that cannot be fetched or read is not reported.
+  called. `onDownload` fires once the file is ready to hand over. A download
+  that cannot be fetched, read or saved is never silent: `onDownloadError`
+  gets its `url`, `filename`, a `message` and a `reason` (`'csp'`,
+  `'unreadable'`, `'too-large'`, `'fetch'`, `'storage'`, `'save'` or
+  `'navigated'`), and the host logs a `[Pyreon] <WebView>` warning whether or
+  not you pass the prop. It is never an `onError`: the page itself is fine.
+  On Android an `http(s)` download reaches `onDownload` once `DownloadManager`
+  has queued it; if it then fails (a 404, the network, a full disk),
+  `onDownloadError` follows. Dismissing the share sheet or the "save as"
+  picker, or cancelling the system download, is the user's choice and is not
+  reported.
 
   `saveDownloads={false}` turns the saving off, so every allowed download only
   reaches `onDownload` (as it starts) and the app decides (open an `http(s)`
@@ -1297,19 +1309,32 @@ export function ChartHost() {
   Nothing is written where the user can see it without the user choosing it.
   On Android the page's cookies go only to its own origin (the host follows
   redirects itself before `DownloadManager` gets the URL), a `blob:` link is
-  read as it is clicked, so the usual `a.click(); URL.revokeObjectURL(url)`
-  works, and a `blob:` / `data:` download streams over in chunks (up to
-  256 MB). A `blob:` URL a page starts downloading without clicking a link is
+  taken as it is clicked, so the usual `a.click(); URL.revokeObjectURL(url)`
+  works, and a `blob:` download streams over in chunks (up to 256 MB). The
+  host keeps the Blob the page passed to `URL.createObjectURL` and reads it
+  with `FileReader`, so a page Content-Security-Policy with
+  `connect-src 'self'` (which refuses `fetch` of a `blob:` URL) does not stop
+  the download; iOS is not affected either, because WebKit reads the blob
+  itself. The exception is a blob URL minted before the host's script reached
+  the page (while its first scripts run) or in another frame or a worker: that
+  one is read with `fetch`, so under such a policy it fails with
+  `reason: 'csp'`. The host keeps at most 32 such Blobs (256 MB in all),
+  oldest first, so one evicted from a page that mints many without revoking
+  them through `URL.revokeObjectURL` fails the same way. Create the URL in the
+  click handler, or allow `blob:` in `connect-src`. A `data:` URL is decoded
+  by the host, so no CSP applies to it. A `blob:` URL a page starts downloading without clicking a link is
   refused (no gesture on a link). Before Android 10,
   `DownloadManager` saves into the app's own Downloads directory unless the
   app holds `WRITE_EXTERNAL_STORAGE`. On the web the browser downloads from
-  the `<iframe>` itself, with its own UI, and both props are ignored.
+  the `<iframe>` itself, with its own UI and errors, and `onDownload`,
+  `onDownloadError` and `saveDownloads` are ignored.
 
   ```tsx
   <WebView
     src="https://reports.example/q3"
     grow
     onDownload={(d) => lastExport.set(d.filename)}
+    onDownloadError={(e) => exportFailed.set(e.reason)}
   />
   ```
 

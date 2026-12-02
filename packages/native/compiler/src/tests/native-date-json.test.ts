@@ -14,7 +14,21 @@
 // non-canonical one (`2024-01-02T04:04:05+01:00`, no milliseconds) is re-written in canonical form.
 
 import { describe, expect, it } from 'vitest'
-import { canRunKotlin, canRunSwift, caseNames, mismatches, runKotlin, runSwift, runWeb } from './differential-harness'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  canRunKotlin,
+  canRunSwift,
+  caseNames,
+  jvmPath,
+  kotlinToolchain,
+  mismatches,
+  runKotlin,
+  runSwift,
+  runWeb,
+} from './differential-harness'
 import { transform } from './first-party-plugins'
 
 const CORPUS = `
@@ -64,5 +78,54 @@ describe('a Date field crosses JSON as the ISO string', () => {
 
   it.runIf(canRunKotlin())('Kotlin matches the web', () => {
     expect(mismatches(caseNames(CORPUS), runWeb(CORPUS), runKotlin(CORPUS))).toEqual([])
+  }, 600_000)
+
+  // #4946: the runtime compiles into every app, so it must not warn; and an invalid date is still the null of
+  // whatever format writes it — JSON `null`, and the format's own null for any other encoder (an app's CBOR,
+  // ProtoBuf or saved state of the generated models), never a throw.
+  it.runIf(canRunKotlin())('PyreonDateJson.kt compiles warning-free and writes null for an invalid date in any format', () => {
+    const kx = kotlinToolchain()!
+    const runtime = join(import.meta.dirname, '../../../runtime-kotlin/src/main/kotlin/com/pyreon/runtime')
+    const dir = mkdtempSync(join(tmpdir(), 'pyreon-date-json-'))
+    try {
+      writeFileSync(
+        join(dir, 'Main.kt'),
+        [
+          'package com.pyreon.runtime',
+          'import kotlinx.serialization.ExperimentalSerializationApi',
+          'import kotlinx.serialization.encoding.AbstractEncoder',
+          'import kotlinx.serialization.json.Json',
+          'import kotlinx.serialization.modules.EmptySerializersModule',
+          'import kotlinx.serialization.modules.SerializersModule',
+          '@OptIn(ExperimentalSerializationApi::class)',
+          'class Recorder : AbstractEncoder() {',
+          '  val out = StringBuilder()',
+          '  override val serializersModule: SerializersModule = EmptySerializersModule()',
+          '  override fun encodeValue(value: Any) { out.append("value:").append(value) }',
+          '  override fun encodeNull() { out.append("null") }',
+          '}',
+          'fun main() {',
+          '  println(Json.encodeToString(PyreonDateSerializer, Double.NaN))',
+          '  println(Json.encodeToString(PyreonDateSerializer, 0.0))',
+          '  println(Recorder().also { PyreonDateSerializer.serialize(it, Double.NaN) }.out)',
+          '  println(Recorder().also { PyreonDateSerializer.serialize(it, 0.0) }.out)',
+          '}',
+        ].join('\n'),
+      )
+      const files = ['PyreonDate.kt', 'PyreonDateValue.kt', 'PyreonNumber.kt', 'PyreonDateJson.kt'].map((f) => join(runtime, f))
+      const compiled = spawnSync(
+        'kotlinc',
+        [`-Xplugin=${kx.plugin}`, '-cp', kx.classpath, ...files, join(dir, 'Main.kt'), '-d', join(dir, 'out')],
+        { encoding: 'utf8' },
+      )
+      if (compiled.status !== 0) throw new Error(`does not compile:\n${compiled.stderr}`)
+      expect(compiled.stderr.split('\n').filter((l) => /PyreonDateJson\.kt:\d+:\d+: warning:/.test(l))).toEqual([])
+      const out = execFileSync(jvmPath()!, ['-cp', `${join(dir, 'out')}:${kx.classpath}:${kx.stdlib}`, 'com.pyreon.runtime.MainKt'], {
+        encoding: 'utf8',
+      })
+      expect(out.split('\n').slice(0, 4)).toEqual(['null', '"1970-01-01T00:00:00.000Z"', 'null', 'value:1970-01-01T00:00:00.000Z'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }, 600_000)
 })

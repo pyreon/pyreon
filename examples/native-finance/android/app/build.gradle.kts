@@ -81,15 +81,15 @@ android {
     sourceSets {
         getByName("main") {
             kotlin {
-                srcDir("../../../../packages/native/runtime-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/native/router-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
-                srcDir("../../../../packages/fundamentals/form/native/kotlin")
-                srcDir("../../../../packages/fundamentals/store/native/kotlin")
-                srcDir("../../../../packages/fundamentals/storage/native/kotlin")
-                srcDir("../../../../packages/fundamentals/query/native/kotlin")
-                srcDir("../../../../packages/fundamentals/http/native/kotlin")
-                srcDir("../../../../packages/core/sized-map/native/kotlin")
+                directories.add("../../../../packages/native/runtime-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/native/router-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin")
+                directories.add("../../../../packages/fundamentals/form/native/kotlin")
+                directories.add("../../../../packages/fundamentals/store/native/kotlin")
+                directories.add("../../../../packages/fundamentals/storage/native/kotlin")
+                directories.add("../../../../packages/fundamentals/query/native/kotlin")
+                directories.add("../../../../packages/fundamentals/http/native/kotlin")
+                directories.add("../../../../packages/core/sized-map/native/kotlin")
             }
         }
     }
