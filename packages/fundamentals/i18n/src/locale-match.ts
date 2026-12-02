@@ -49,7 +49,21 @@ const DIGITS = /^[0-9]+$/
  */
 const TAG_CHARS = /^[A-Za-z0-9_-]*$/
 /** ASCII whitespace only: `String.trim` differs between JS, Swift and Kotlin beyond it. */
-const OUTER_SPACE = /^[ \t\n\r]+|[ \t\n\r]+$/g
+const isAsciiSpace = (code: number): boolean => code === 32 || code === 9 || code === 10 || code === 13
+
+/**
+ * `raw` without its outer ASCII space (space, tab, LF, CR). A scan from each
+ * end, not a regular expression: `/[ \t\n\r]+$/` retries from every space in a
+ * long inner run, which is quadratic on a hostile `Accept-Language` header.
+ */
+function trimAsciiSpace(raw: string): string {
+  let start = 0
+  let end = raw.length
+  while (start < end && isAsciiSpace(raw.charCodeAt(start))) start++
+  while (end > start && isAsciiSpace(raw.charCodeAt(end - 1))) end--
+
+  return start === 0 && end === raw.length ? raw : raw.slice(start, end)
+}
 
 /**
  * A BCP 47 tag (or a POSIX-style `en_US`) with conventional casing, its
@@ -60,7 +74,7 @@ const OUTER_SPACE = /^[ \t\n\r]+|[ \t\n\r]+$/g
  * `en--US` still reads as its language.
  */
 function parseTag(raw: string, lenient: boolean): ParsedTag | undefined {
-  const trimmed = raw.replace(OUTER_SPACE, '')
+  const trimmed = trimAsciiSpace(raw)
   if (!TAG_CHARS.test(trimmed)) return undefined
   const parts = lowerParts(trimmed, lenient)
   const subtags: string[] = []
@@ -167,7 +181,7 @@ function regionChain(tag: ParsedTag): string[] {
  * ASCII letters lowercased, nothing else, so it is the same string on all three
  * platforms (`toLowerCase` would fold the Kelvin sign to `k`).
  */
-const rawKey = (raw: string): string => raw.replace(OUTER_SPACE, '').replace(/[A-Z]/g, (c) => c.toLowerCase())
+const rawKey = (raw: string): string => trimAsciiSpace(raw).replace(/[A-Z]/g, (c) => c.toLowerCase())
 
 /** Two scripts agree when they are equal or either is unknown. */
 const scriptsAgree = (a: ParsedTag, b: ParsedTag): boolean => a.script === b.script || a.script === '' || b.script === ''

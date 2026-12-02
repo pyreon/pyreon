@@ -169,3 +169,20 @@ describe('preferredLocales — browser', () => {
     expect(() => _resetPreferredLocalesWarning()).not.toThrow()
   })
 })
+
+describe('matchLocale: hostile whitespace stays linear', () => {
+  it('trims outer ASCII space on both sides and nothing else', () => {
+    expect(matchLocale([' \t\r\nde \t\r\n'], ['en', 'de'], 'en')).toBe('de')
+    expect(matchLocale(['d e'], ['en', 'de'], 'en')).toBe('en')
+  })
+
+  it('a long inner run of spaces does not blow up the match', () => {
+    // A trailing-space regular expression retries from every space of the run:
+    // 200,000 spaces took seconds. The scan is one pass.
+    const hostile = `${' '.repeat(200_000)}x${' '.repeat(200_000)}y`
+    const start = performance.now()
+
+    expect(matchLocale([hostile, 'de'], ['en', 'de', hostile], 'en')).toBe(hostile)
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+})
