@@ -128,20 +128,49 @@ function patchAttrs(el: Element, props: Record<string, string>): void {
   }
 }
 
+/**
+ * `class` on <html> / <body> is a token list shared with the template (a
+ * no-js marker) and the app (a theme switcher writing `classList`): head owns
+ * only the tokens it ADDED, recorded in `data-pyreon-head-class`, and removes
+ * only those. A token that was already present when head first asked for it
+ * belongs to whoever put it there and is never removed by head. The server
+ * writes the same marker (`applyDocumentAttrs`), so hydration starts from the
+ * server's ownership: a server `light` the client replaces with `dark` is
+ * removed, not orphaned.
+ */
+function syncClassTokens(el: Element, value: string | undefined): void {
+  const marker = `${ATTR}-class`
+  const previous = (el.getAttribute(marker) ?? '').split(' ').filter(Boolean)
+  const next = (value ?? '').split(/\s+/).filter(Boolean)
+  for (const t of previous) if (!next.includes(t)) el.classList.remove(t)
+  const owned: string[] = []
+  for (const t of next) {
+    if (!previous.includes(t) && el.classList.contains(t)) continue
+    el.classList.add(t)
+    owned.push(t)
+  }
+  if (owned.length > 0) el.setAttribute(marker, owned.join(' '))
+  else el.removeAttribute(marker)
+  if (el.getAttribute('class') === '') el.removeAttribute('class')
+}
+
 /** Sync pyreon-managed attributes on <html> or <body>. */
 function syncElementAttrs(el: Element, attrs: Record<string, string>): void {
   // Remove previously managed attrs that are no longer present
   const managed = el.getAttribute(`${ATTR}-attrs`)
   if (managed) {
     for (const name of managed.split(',')) {
-      if (name && !(name in attrs)) el.removeAttribute(name)
+      if (!name || name in attrs) continue
+      if (name === 'class') syncClassTokens(el, undefined)
+      else el.removeAttribute(name)
     }
   }
   const keys: string[] = []
   for (const [k, v] of Object.entries(attrs)) {
     if (!isHeadAttrSafe(k, v, el.tagName.toLowerCase(), (n) => isElementEventHandlerAttr(el, n))) continue
     keys.push(k)
-    if (el.getAttribute(k) !== v) el.setAttribute(k, v)
+    if (k === 'class') syncClassTokens(el, v)
+    else if (el.getAttribute(k) !== v) el.setAttribute(k, v)
   }
   if (keys.length > 0) {
     el.setAttribute(`${ATTR}-attrs`, keys.join(','))

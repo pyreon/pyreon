@@ -903,11 +903,11 @@ mount(
 )
 
 // Server setup — collects every useHead() call and serializes the head.
-// htmlAttrs / bodyAttrs are Record<string, string> — serialize to attribute strings:
+// htmlAttrs / bodyAttrs go into YOUR template's <html> / <body> tags:
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
-const attrs = (r: Record<string, string>) =>
-  Object.entries(r).map(([k, v]) => ` ${k}="${v}"`).join('')
-const page = `<!doctype html><html${attrs(htmlAttrs)}><head>${head}</head><body${attrs(bodyAttrs)}>${html}</body></html>`
+const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
 ```
 
 > **Key deduplication**: Tags with the same key replace each other (innermost wins). Meta keys: `name` → `property` → index. Link keys: `href + rel` → `rel` → index. Script keys: `src` → index. Style and noscript are unkeyed and always accumulated.
