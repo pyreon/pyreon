@@ -1,5 +1,44 @@
 # @pyreon/zero-content
 
+## 0.56.0
+
+### Minor Changes
+
+- [#5008](https://github.com/pyreon/pyreon/pull/5008) [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Fix three `content.config.ts` problems found migrating a real site to 0.55.
+
+  - A collection name is any string: `docs-en`, `docs.en`, `2024`, `class` or `über` no longer break the build with "Missing initializer in const declaration". Generated code turns every user-controlled name into a binding through one mangler (valid, non-reserved, collision-suffixed) and keeps the name you declared as the key `getCollection()` takes. The same mangler now covers `iconsPlugin` (an icon named `new.svg`, `create-icon.svg` or `icon.svg` produced a module that did not parse), and API-route import paths are escaped. A name with `/`, `\` or a control character (or `.` / `..`) is rejected at config load, because it becomes a file name. In default page URLs (sitemap, RSS, search documents) and the frontmatter schema `$id`, the collection name is now URL-encoded (`docs en` → `/docs%20en/…`); names made of letters, digits, `-`, `_`, `.` and `~` are unchanged.
+  - `content.config.ts` is loaded through Vite in a build too, so its imports resolve like the app's (extensionless relative imports, index files, `.tsx`, `resolve.alias`, `resolve.tsconfigPaths`). Dev loads the config through the dev server (sharing the app's modules and plugins) and a build through a standalone Vite runner, with the same import resolution and `.cjs` support; in dev an edit to any file the config loaded (not only the config itself, and also after a failed load) reloads it. A `.cjs` file the config imports is loaded with Node's `require()` once per load (default export plus its keys as named exports), as Node's own `import()` loaded it before; a `.js` file written as CommonJS fails with a hint to rename it to `.cjs` or convert it to ESM. `collections` may be left out of a config that only sets `components` or `mdxDir`; `collections: null` (or any other non-object) is still the named "must include a collections map" error. In development, an unknown top-level key (`collection`, `mdxdir`) is a warning naming the nearest valid key. A collection named `__proto__`, `constructor` or `toString` works like any other, and an undeclared one gets the normal "not defined" error. The collection metadata module id no longer uses `%` escapes (a name with `%` broke in dev): a character outside `[A-Za-z0-9_.~-]` is written `!HH`.
+  - SSG no longer fails with "Multiple instances of @pyreon/zero-content" on pages whose markdown uses a built-in component when `content.config.ts` imports `@pyreon/zero-content`. Before importing the SSR bundle, the prerender lets each package the build process already loaded register exactly one more copy (the bundle's); a third copy, or a second copy of any other package (a lazy chunk carrying its own `@pyreon/core`), still fails the page. `@pyreon/reactivity`: `allowSecondCopyOfRegistered()` takes `{ rebind: true }` (re-arm the slot for a process that imports a new bundle per build), and `registerSingleton` honours the allowance in production too, because `vite build` runs with `NODE_ENV=production` (23 B gzip on the minimal `signal` import).
+
+  **Upgrade note (`@pyreon/zero-content`, why this is a minor release).** A build whose `content.config.*` failed to load used to finish anyway, with every collection empty and no message: a site that only renders markdown and never calls `getCollection()` could carry a broken config for a long time without noticing. That build now stops with
+
+  ```
+  [Pyreon] zero-content: Failed to load content config content.config.ts: <the original error>
+      at <the original stack>
+  ```
+
+  The message and stack are the underlying error (from Vite's module runner, which resolves imports like the app). Fix the import or file it names. A config that only sets `components` or `mdxDir` may omit `collections`. If the site has no use for the file at all, delete it. To see the error without a full build, run `vite dev`: it logs the same error and reloads the config when you edit it.
+
+- [#4933](https://github.com/pyreon/pyreon/pull/4933) [`1be98a5`](https://github.com/pyreon/pyreon/commit/1be98a5296a3d4438eab847d6d9d074b973a7eac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `vite` is now a peer dependency of `@pyreon/zero`, `@pyreon/zero-cli` and `@pyreon/zero-content` (`^8.3.8`), no longer a regular dependency. Before, an app whose own `vite` resolved differently from Zero's got a second copy under `node_modules/@pyreon/zero/node_modules/vite`, and `zero build` failed in the SSR step with `Cannot redefine property: filter` ([#4926](https://github.com/pyreon/pyreon/issues/4926)).
+
+  **Breaking for apps that did not declare `vite` themselves** and relied on Zero installing it: add it to the app's `devDependencies` (`bun add -D vite`). Apps made with `create-zero` already declare it there. `devDependencies` is enough: nothing `@pyreon/zero` or `@pyreon/zero-content` loads at runtime imports Vite (the public-env loader in `@pyreon/zero/server` now imports it lazily, inside the build-time `config` hook), so a deployed server installed with `--production`, as the scaffolded Dockerfiles do, starts without it.
+
+  Upgrade: manual — add `vite` `^8.3.8` to the app's devDependencies if the app does not declare it yet.
+
+  When the client build ran on a different Vite copy than the one `@pyreon/zero` resolves, the SSR/SSG sub-build now forwards your plugins with fresh copies of their object-form hooks (`transform: { filter, handler }`), so it no longer crashes with two Vite copies installed. With one Vite (the normal case) your plugins are forwarded as the same objects, as before.
+
+  New `create-zero` and `create-multiplatform` apps install `vite` `^8.3.8` (was `^8.3.7`, which admitted a Vite below Zero's floor).
+
+### Patch Changes
+
+- Updated dependencies [[`7ee1a73`](https://github.com/pyreon/pyreon/commit/7ee1a73f6c4c8b44c8f46fa199537bba0c73e242), [`0763c38`](https://github.com/pyreon/pyreon/commit/0763c388e6ac6f4b6771203b6fa351b74c199da4), [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`680f22a`](https://github.com/pyreon/pyreon/commit/680f22a0a7a8e1e3e5f84e7616cf60183057cf7a), [`bf3d9f9`](https://github.com/pyreon/pyreon/commit/bf3d9f92225deb3d9fdc389d56eb1e68c6d23d27), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55), [`a07bbf3`](https://github.com/pyreon/pyreon/commit/a07bbf3c8de3d6a34413582274e905dfa6e87edf), [`1be98a5`](https://github.com/pyreon/pyreon/commit/1be98a5296a3d4438eab847d6d9d074b973a7eac)]:
+  - @pyreon/head@0.56.0
+  - @pyreon/zero@0.56.0
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+  - @pyreon/router@0.56.0
+  - @pyreon/runtime-dom@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

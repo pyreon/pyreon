@@ -1,5 +1,30 @@
 # @pyreon/compiler
 
+## 0.56.0
+
+### Patch Changes
+
+- [#5007](https://github.com/pyreon/pyreon/pull/5007) [`e0b2624`](https://github.com/pyreon/pyreon/commit/e0b26243c81a6be00c279e96939713b21042bc2a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An `await` (or `yield`) in JSX is now compiled as a value evaluated once, where the async component body runs. `<List items={await load()} />` inside an async component used to become `_rp(() => await load())`, which does not parse, so the build failed; DOM attributes, children, `<Show when>`, class and style objects, text fusion and both SSR emits had the same problem. The awaited expression is no longer wrapped, and an element tree holding one stays on the `h()` path. A signal read inside the awaited expression is read once with it; an `await` inside a nested function (an async handler) is unchanged. The `<Defer>` inline rewrite skips a child holding an `await`, with a `defer-inline/suspending-child` warning.
+
+- [#5013](https://github.com/pyreon/pyreon/pull/5013) [`680f22a`](https://github.com/pyreon/pyreon/commit/680f22a0a7a8e1e3e5f84e7616cf60183057cf7a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `diagnoseError` (and `pyreon doctor diagnose` / the MCP `diagnose` tool) explains two messages streaming SSR logs: a `renderToStream` `shellPrefix` / `interleave` hook that threw, and a streamed page's `useHead()` head that could not be serialized.
+
+- [#5021](https://github.com/pyreon/pyreon/pull/5021) [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/query`'s server request scoping no longer ships to browsers. The package has two entries with the same exports, classes and types: the default entry installs the request scoping at load, and the `browser` export condition resolves a build without it (browser bundles: about 5965 B to 4915 B gzipped). The default entry is what Node, Bun and Deno resolve, Vite SSR and Vitest through `@pyreon/vite-plugin`, and Cloudflare / Vercel Edge / Netlify Edge through `workerd`, `worker`, `edge-light` and `deno`. A plain custom server needs no extra import.
+
+  Behaviour changes:
+
+  - `@pyreon/query`: a process that loads the browser build AND `@pyreon/runtime-server`, even indirectly (a server bundle or a test runner that resolved `browser`), now throws `[Pyreon] @pyreon/query's browser build is running on a server` from every `QueryClient` / `QueryCache` / `MutationCache` method, hook, `useQueryClient`, `dehydrate`, `defineQueryClient` getter and constructor, inside and outside requests, including in purely client-side tests in that process. On main such a setup was request-scoped. `diagnoseError` from `@pyreon/compiler` explains it. Setups that need action, each fixed by adding the `pyreon-server` export condition where that code is bundled or resolved:
+    - esbuild `platform: 'browser'` for a Worker or server bundle: `conditions: ['pyreon-server']` (or `platform: 'node'` / `'neutral'`).
+    - Rollup with `@rollup/plugin-node-resolve` `browser: true`: `exportConditions: ['pyreon-server']`.
+    - webpack with a browser or webworker target for server code: `resolve.conditionNames: ['pyreon-server', '...']`.
+    - `Bun.build({ target: 'browser' })` for a Worker: `conditions: ['pyreon-server']`, or `target: 'bun'`.
+    - Vite `ssr.target: 'webworker'` WITHOUT `@pyreon/vite-plugin`: `ssr.resolve.conditions: ['pyreon-server', 'module', 'browser', 'development|production']`. With the plugin nothing is needed.
+    - Jest with `testEnvironment: 'jsdom'` (or any DOM test runner that does not run through `@pyreon/vite-plugin`) whose suite loads `@pyreon/runtime-server`: `testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] }`. Vitest with `@pyreon/vite-plugin` needs nothing, whatever `--mode`.
+  - `@pyreon/query`: the package's `exports` gain the conditions `pyreon-server`, `workerd`, `worker`, `edge-light`, `deno` and `browser`, and a `./browser` subpath. `sideEffects` now lists the default entry.
+  - `@pyreon/query`, browser build only: `shareAcrossRequests` has no effect there, as before. Giving one cache to a `shareAcrossRequests` client and a request-scoped one no longer throws when both clients are built through the browser build before the default entry loads (it still throws on a server, and when either client is built after it).
+  - `@pyreon/vite-plugin`: client builds keep Vite's default resolve conditions (`module`, `browser`, `development|production`) next to `bun`. Setting `resolve.conditions` to `['bun']` replaced them, so Pyreon client bundles resolved every dependency's server build instead of its `browser` build. Dependencies now resolve as in plain Vite, including their `development` builds in dev and `production` builds in a build.
+  - `@pyreon/vite-plugin`: every non-client environment (Vite SSR on node and on `ssr.target: 'webworker'`) gets the `pyreon-server` condition. So does the client environment when Vitest runs Vite (detected from the runner: `process.env.VITEST` on a dev server, whatever `--mode`), because a DOM test suite may also render on the server. A build never gets it on the client, whatever its `--mode` or `NODE_ENV`. A webworker SSR target without Zero now resolves `@pyreon/query`'s default entry.
+  - `@pyreon/reactivity`: new internal `_onRequestOwnerReader(fn)` (one-shot notification when `@pyreon/runtime-server` installs its request reader; every waiter runs even if one throws, then the first error is rethrown).
+
 ## 0.55.0
 
 ### Minor Changes

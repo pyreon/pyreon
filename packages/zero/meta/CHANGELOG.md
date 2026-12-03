@@ -1,5 +1,43 @@
 # @pyreon/meta
 
+## 0.56.0
+
+### Patch Changes
+
+- Updated dependencies [[`0d22010`](https://github.com/pyreon/pyreon/commit/0d22010e92bfaf3968904091ef8ebca17b959375), [`0763c38`](https://github.com/pyreon/pyreon/commit/0763c388e6ac6f4b6771203b6fa351b74c199da4), [`6f525d2`](https://github.com/pyreon/pyreon/commit/6f525d2284070642a7c76269c02b3019a60c5449), [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7), [`e64af0f`](https://github.com/pyreon/pyreon/commit/e64af0f6dc3782c0aeb7f3ce5c4b081d9e985b27), [`88aaa2e`](https://github.com/pyreon/pyreon/commit/88aaa2e1cad0d5e7d843cfa9dc2650ebf0b7dc6d), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`639ef85`](https://github.com/pyreon/pyreon/commit/639ef85dc77e559481ea44b1f91fab105e7fdabd), [`f1f1bd7`](https://github.com/pyreon/pyreon/commit/f1f1bd739e7841592a90cf3e617c40c85e143f59), [`b655e66`](https://github.com/pyreon/pyreon/commit/b655e6682beba269aec68185456575de74cb6dc4), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/flow@0.56.0
+  - @pyreon/dnd@0.56.0
+  - @pyreon/i18n@0.56.0
+  - @pyreon/validation@0.56.0
+  - @pyreon/charts@0.56.0
+  - @pyreon/store@0.56.0
+  - @pyreon/query@0.56.0
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/storage@0.56.0
+  - @pyreon/hooks@0.56.0
+  - @pyreon/feature@0.56.0
+  - @pyreon/code@0.56.0
+  - @pyreon/form@0.56.0
+  - @pyreon/hotkeys@0.56.0
+  - @pyreon/machine@0.56.0
+  - @pyreon/permissions@0.56.0
+  - @pyreon/rx@0.56.0
+  - @pyreon/state-tree@0.56.0
+  - @pyreon/table@0.56.0
+  - @pyreon/toast@0.56.0
+  - @pyreon/url-state@0.56.0
+  - @pyreon/attrs@0.56.0
+  - @pyreon/coolgrid@0.56.0
+  - @pyreon/elements@0.56.0
+  - @pyreon/kinetic@0.56.0
+  - @pyreon/kinetic-presets@0.56.0
+  - @pyreon/rocketstyle@0.56.0
+  - @pyreon/styler@0.56.0
+  - @pyreon/ui-core@0.56.0
+  - @pyreon/unistyle@0.56.0
+  - @pyreon/document@0.56.0
+  - @pyreon/virtual@0.56.0
+
 ## 0.55.0
 
 ### Patch Changes

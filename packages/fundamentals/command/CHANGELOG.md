@@ -1,5 +1,35 @@
 # @pyreon/command
 
+## 0.56.0
+
+### Minor Changes
+
+- [#5016](https://github.com/pyreon/pyreon/pull/5016) [`3868693`](https://github.com/pyreon/pyreon/commit/38686931e8dbe8672058b4ca67959b10e82481ba) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `palette.retry()` asks the async sources that failed for the current query again ([#4976](https://github.com/pyreon/pyreon/issues/4976)). Since a failed source drops its rows, it stayed failed until the user edited the query: typing the same query does not ask again. `retry()` re-runs only the sources that failed (the page's source, and each failed `inline: true` source), at once and without the debounce; sources that answered are not asked and their rows and the active row stay. The retried source is `'loading'` again with its error cleared, and it is a request like any other: a newer query, leaving the page or closing supersedes it, aborts its `AbortSignal` and ignores its late answer. A source that answers synchronously settles one task later, so "Loading…" shows and a repeated failure is announced again. It does nothing when nothing failed. A failed command run is never retried, and while it is the error on show (`error()` reports it first), `canRetry()` is `false` and `retry()` does nothing, so the button and the message always refer to the same failure. `palette.canRetry()` says whether there is something to retry.
+
+  `<CommandError retry />` adds a native Retry button (labelled by the new `messages.retry`, default "Retry", translatable like the other words) that appears only while the failure on show is a source's, is described by the message (`aria-describedby`), and moves focus back to the input when activated. `retry` is reactive. **The default dialog now shows this button under the error**: without it, the default dialog's error state (new in this release) was a dead end. In a layout of your own, `<CommandError />` is unchanged unless you pass `retry`. With `retry`, the error element is no longer `aria-hidden` as a whole (a focusable button must not sit in a hidden subtree): the message inside it is, and the live region still announces it.
+
+  Also fixed: leaving a page whose source had failed (Back, Escape, or closing the palette) kept that error, so the root reported `status()` `'error'` and announced "Failed: …" until the next request. Cancelling a source's request now drops its error with it. And a source that rejects or throws with no reason (`Promise.reject()`, `throw undefined`) used to end `'idle'` showing "No results", because `undefined` meant "no error": it is now an error with a `[Pyreon]` message, and can be retried.
+
+### Patch Changes
+
+- [#4948](https://github.com/pyreon/pyreon/pull/4948) [`14c08d0`](https://github.com/pyreon/pyreon/commit/14c08d05d6ef84c800a3c8b75e0d06e43c755baf) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The palette's own words can follow a locale switch ([#4937](https://github.com/pyreon/pyreon/issues/4937)). Every text field of `messages` (`label`, `placeholder`, `noResults`, `loading`, `recent`, `back`, `close`) now takes a string or an accessor, like `label` and `placeholder` already did. The palette resolves it when the word is rendered or announced, so `() => i18n.t('…')` updates open and closed palettes without remaking them: the query and the page stay. `palette.messages` resolves each field when it is read. A getter in `messages` is no longer read only once, and the default dialog, `<CommandEmpty>`, `<CommandLoading>`, the Recent heading and the live region read the words reactively. Plain strings work as before. The new `PaletteMessagesInput` type is the shape `messages` accepts.
+
+  Three things to know when upgrading:
+
+  - `palette.messages` is a read-only view (typed `Readonly<PaletteMessages>`): assigning to one of its fields throws. Pass `messages` to `createPalette` or `<CommandPalette>` instead.
+  - A function message (`results`, `unavailable`) is called without `this`. A method that read another field through `this` should close over the value instead.
+  - Code that reads `options.messages?.back` (or another text field) from `PaletteOptions` or `CommandPaletteProps` now gets a string or an accessor. Read the resolved word from `palette.messages`.
+
+- [#4940](https://github.com/pyreon/pyreon/pull/4940) [`d11691a`](https://github.com/pyreon/pyreon/commit/d11691ad3d73d4c4c769e61fd6d45d7dc94e5534) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An async source that fails for the current query no longer keeps listing the rows it returned for an earlier query. `results()` drops that source's rows when its request rejects, throws, or returns a non-array (`undefined` or `null` from a forgotten `return` included; that used to throw out of the request and leave the palette loading forever with the old rows), so they can no longer be made active or run next to the error; the other inline sources and the static commands keep theirs. The previous rows still stay while a newer request is pending, an aborted request is still not an error, and a superseded request that settles late is still ignored. The default dialog now shows the error with a new `<CommandError>` part (aria-hidden; the live region already announces it), instead of an empty list.
+
+  **Custom layouts:** if you pass your own children to `<CommandPalette>`, add `<CommandError />` to them. On a failed request the source's rows are now gone, so without it the palette shows an empty list instead of the failure.
+
+- [#4999](https://github.com/pyreon/pyreon/pull/4999) [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The API reference now says `openingWindows` and `SpecialHours` in `@pyreon/schedule`, and `openingWindows` from `@pyreon/schedule/fp`, were added in 0.55.0, the first release that has them. Before, it said 0.53.0, which was the default for every entry. The manifests of `@pyreon/calendar`, `@pyreon/money`, `@pyreon/schedule` and `@pyreon/upload` now let an entry set its own `since` instead of always getting the package default (0.53.0, the version each package was first published at). The entries added since 0.55.0 (`applyDocumentAttrs` and `prepareDocumentAttrs` in `@pyreon/head`, `CommandError` and `palette.retry` in `@pyreon/command`, `preferredLocales` and `matchLocale` in `@pyreon/i18n`) now carry `since: 'next'`, which the Version PR replaces with the version being released.
+- Updated dependencies [[`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+  - @pyreon/hotkeys@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes
