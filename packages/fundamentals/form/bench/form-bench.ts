@@ -43,7 +43,7 @@
 process.env.NODE_ENV = 'production'
 
 import { cpus, loadavg } from 'node:os'
-import { FormApi } from '@tanstack/form-core'
+import { FieldApi, FormApi } from '@tanstack/form-core'
 import { useForm } from '../src/index'
 
 // ─── isolated-cell harness ───────────────────────────────────────────────────
@@ -231,6 +231,7 @@ type Vals = {
   zip: string; country: string; age: number; score: number; newsletter: boolean; terms: boolean
 }
 const initial = (): Vals => ({ first: '', last: '', email: '', phone: '', street: '', city: '', zip: '', country: '', age: 0, score: 0, newsletter: false, terms: false })
+const FIELD_NAMES = Object.keys(initial())
 
 const IMPLS = ['pyreon', 'tanstack'] as const
 type ImplName = (typeof IMPLS)[number]
@@ -238,7 +239,30 @@ type Impl = Record<ImplName, () => void>
 
 const OPS: Record<string, { note?: string; make: () => Impl }> = {
   // ── Scenario 1 — form setup (create a 12-field form) ───────────────────
+  // Two rows, because the libraries do the work at different times. `useForm` builds the state of all 12 fields up
+  // front. TanStack's `FormApi` builds none: each field's state is created when its `FieldApi` mounts, which a
+  // rendered form with 12 inputs always does. The first row is the form object alone (TanStack's deferral shows as a
+  // win for it); the second is the complete form, what an app pays before the user can type.
+  'setup-12-fields, complete form (TanStack: + 12 FieldApi mounted)': {
+    note: 'the whole form ready to use: useForm vs FormApi + one mounted FieldApi per field',
+    make: () => ({
+      pyreon: () => {
+        const f = useForm({ initialValues: initial(), onSubmit: () => {} })
+        sink += f.fields.first ? 1 : 0
+      },
+      tanstack: () => {
+        const f = new FormApi({ defaultValues: initial() })
+        f.mount()
+        for (const name of FIELD_NAMES) {
+          const field = new FieldApi({ form: f, name: name as never })
+          field.mount()
+          sink += field.state.value === undefined ? 0 : 1
+        }
+      },
+    }),
+  },
   'setup-12-fields': {
+    note: 'the form object only: TanStack creates no field state here (it defers it to each FieldApi)',
     make: () => ({
       pyreon: () => {
         const f = useForm({ initialValues: initial(), onSubmit: () => {} })
