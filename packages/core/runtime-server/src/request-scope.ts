@@ -111,12 +111,13 @@ export function _holdResponseBody(response: Response, request: object): Response
   const scope = impl.open(request)
   const reader = body.getReader()
   let held = true
+  const signal = (request as { signal?: AbortSignal }).signal
   const release = (): void => {
     if (!held) return
     held = false
+    signal?.removeEventListener('abort', release)
     scope.release()
   }
-  const signal = (request as { signal?: AbortSignal }).signal
   if (signal?.aborted === true) release()
   else signal?.addEventListener('abort', release, { once: true })
   // `highWaterMark: 0`: pull the user's body only when the consumer reads,

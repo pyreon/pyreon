@@ -578,6 +578,21 @@ export function createISRHandler(
     }
   }
 
+  /**
+   * Store a revalidated page: its body is read inside the revalidation's own
+   * request scope, and a render that turned out per-visitor is not stored.
+   */
+  async function storeRevalidated(key: string, res: Response, scope: RequestScope, originalReq: Request) {
+    const html = await scope.run(() => res.text())
+    if (scope.run(() => perVisitorRefused(key))) return
+    const headers: Record<string, string> = {}
+    res.headers.forEach((v, k) => {
+      headers[k] = v
+    })
+    await store.set(key, { html, headers, timestamp: Date.now() })
+    await recordTags(key, originalReq)
+  }
+
   async function revalidate(url: URL, originalReq: Request) {
     // Re-derive key from the ORIGINAL request so cookies / headers /
     // query that varied the cache entry are preserved across revalidation.
@@ -596,7 +611,6 @@ export function createISRHandler(
     // hundreds of pending timer closures + rejection callbacks before
     // they self-clear.
     let timeoutId: ReturnType<typeof setTimeout> | undefined
-    let revalScope: RequestScope | undefined
     // PR-S5: per-revalidation AbortController. The timeout now ABORTS the
     // inner handler instead of just rejecting the Promise.race — without
     // this, a hung handler kept running after the race rejected, holding
@@ -658,38 +672,33 @@ export function createISRHandler(
       // The revalidation is its OWN request (it carries the trigger's headers,
       // so its middleware runs as that visitor): its own scope, entered for
       // the render and the body read, so the per-visitor check reads it.
-      revalScope = _openRequestScope(req)
-      const scoped = revalScope
-      const res = await Promise.race([
-        scoped.run(() => handler(req)),
-        new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(() => {
-            controller.abort()
-            reject(new Error('[Pyreon ISR] revalidation timeout'))
-          }, REVALIDATE_TIMEOUT_MS)
-        }),
-      ])
-      // Never overwrite a good stale entry with a bad re-render
-      // (5xx/3xx) or poison it with a Set-Cookie response.
-      // PR-S4: also disqualify per RFC 7234 cache directives + apply
-      // responseFilter as the final-say override. Filter runs BEFORE
-      // body consumption so the user can re-construct a Response.
-      // PR-S5: epoch guard — skip store.set() if revalidateNow /
-      // revalidateAll bumped the epoch while we were running. Without
-      // this, an in-flight revalidation started before the invalidator
-      // would re-populate the cache AFTER the delete, defeating the
-      // invalidation's intent.
-      const finalRes = config.responseFilter ? (config.responseFilter(res) ?? null) : res
-      if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
-        const html = await scoped.run(() => finalRes.text())
-        const headers: Record<string, string> = {}
-        finalRes.headers.forEach((v, k) => {
-          headers[k] = v
-        })
-        if (!scoped.run(() => perVisitorRefused(key))) {
-          await store.set(key, { html, headers, timestamp: Date.now() })
-          await recordTags(key, originalReq)
+      const scoped = _openRequestScope(req)
+      try {
+        const res = await Promise.race([
+          scoped.run(() => handler(req)),
+          new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(() => {
+              controller.abort()
+              reject(new Error('[Pyreon ISR] revalidation timeout'))
+            }, REVALIDATE_TIMEOUT_MS)
+          }),
+        ])
+        // Never overwrite a good stale entry with a bad re-render
+        // (5xx/3xx) or poison it with a Set-Cookie response.
+        // PR-S4: also disqualify per RFC 7234 cache directives + apply
+        // responseFilter as the final-say override. Filter runs BEFORE
+        // body consumption so the user can re-construct a Response.
+        // PR-S5: epoch guard — skip store.set() if revalidateNow /
+        // revalidateAll bumped the epoch while we were running. Without
+        // this, an in-flight revalidation started before the invalidator
+        // would re-populate the cache AFTER the delete, defeating the
+        // invalidation's intent.
+        const finalRes = config.responseFilter ? (config.responseFilter(res) ?? null) : res
+        if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
+          await storeRevalidated(key, finalRes, scoped, originalReq)
         }
+      } finally {
+        scoped.release()
       }
     } catch (err) {
       // An operator must be able to see a page that can no longer be
@@ -712,7 +721,6 @@ export function createISRHandler(
         }
       }
     } finally {
-      revalScope?.release()
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId)
         // Leak-class I diagnostic — emit one per cleared timer. Healthy

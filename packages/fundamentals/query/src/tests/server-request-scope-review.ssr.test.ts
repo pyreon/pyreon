@@ -21,24 +21,30 @@ const App = () => h(RouterView, null)
 // Cookie-auth middleware, the common shape: fills a session store for the
 // visitor and (a typical ISR setup) marks pages publicly cacheable.
 const useSession = defineStore('review-5012-session', () => ({ user: signal<string | null>(null) }))
+
 const auth: Middleware = (ctx: MiddlewareContext) => {
   const sid = ctx.req.headers.get('x-sid')
   if (sid) useSession().store.user.set(`user-of-${sid}`)
   ctx.headers.set('Cache-Control', 'public, max-age=0, s-maxage=60')
 }
+
 const PublicPage = () => h('p', null, 'blog post')
 const Greeting = () => h('p', null, `hello ${useSession().store.user() ?? 'guest'}`)
+
 const routes = [
   { path: '/blog', component: PublicPage },
   { path: '/me', component: Greeting },
 ]
+
 const as = (path: string, sid?: string) =>
   new Request(`http://x${path}`, sid ? { headers: { 'x-sid': sid } } : {})
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
+
 afterEach(() => warn.mockRestore())
 
 describe('B1: request state written before the render', () => {
@@ -161,6 +167,7 @@ describe('B2: work that outlives the response', () => {
             disposed()
             dispose()
           }
+
           return new Response(
             new ReadableStream({
               start() {
@@ -199,6 +206,7 @@ describe('B2: work that outlives the response', () => {
             disposed()
             dispose()
           }
+
           return new Response(new ReadableStream({ start() {} }))
         },
       ],
@@ -274,6 +282,7 @@ describe('B4: a store shared across requests on purpose', () => {
       const hits = useLimits().store.hits
       hits.set(hits() + 1)
       if (hits() > 2) return new Response('slow down', { status: 429 })
+
       return undefined
     }
     const Counter = () => h('p', null, `hits=${useLimits().store.hits()}`)

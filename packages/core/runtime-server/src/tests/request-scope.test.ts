@@ -207,6 +207,7 @@ describe('#5012 review: different requests, ended requests', () => {
       const bags = [stylerBag(), other.run(() => stylerBag()), sameReq.run(() => stylerBag())] as const
       other.release()
       sameReq.release()
+
       return bags
     })
     trigger.release()
@@ -285,7 +286,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     let ended = false
     const held = scope.run(() => {
       effect(() => {
-        if (ended) return
+        void ended
       })
       let n = 0
       const body = new ReadableStream<Uint8Array>({
@@ -296,6 +297,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
           else c.enqueue(new TextEncoder().encode(`${n}`))
         },
       })
+
       return _holdResponseBody(new Response(body, { status: 201, headers: { 'x-a': '1' } }), request)
     })
     const owner = scope.run(() => _requestOwner())
@@ -316,6 +318,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
       const scope = _openRequestScope(request)
       await scope.run(() => make(request))
       scope.release()
+
       return scope.run(() => seam().phase())
     }
     // error
