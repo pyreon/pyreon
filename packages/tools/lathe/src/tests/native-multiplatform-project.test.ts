@@ -428,6 +428,47 @@ describe('#4952.3: `nativeAuth` sends the app store’s token from every native 
       }
     }, 300_000)
 
+    // The runtimes take `token: () -> String?` (Swift and Kotlin): a logged-out store holds `null` / `undefined`.
+    const withToken = (type: string, initial: string) => STORE.replace("signal('')", `signal<${type}>(${initial})`)
+    it.each<[string, string]>([
+      ['string', "''"],
+      ['string | null', 'null'],
+      ['string | undefined', 'undefined'],
+      ['string | null | undefined', 'null'],
+    ])('a `%s` token passes `--strict-native` with no warning about it', async (type, initial) => {
+      const { code, files } = await strictNoToolchain(memoryFs({ 'openapi.json': TEXT, 'src/auth.ts': withToken(type, initial) }), section('./src/auth'))
+      expect(code).toBe(0)
+      for (const f of files) {
+        expect(f.verdict).toBe('lowers')
+        expect(f.warnings.join('\n')).not.toMatch(/nativeAuth/)
+      }
+    }, 300_000)
+
+    it.each<[string, string]>([
+      ['number | null', 'null'],
+      ['string | number', "''"],
+    ])('a `%s` token fails `--strict-native` by name', async (type, initial) => {
+      const { code, files } = await strictNoToolchain(memoryFs({ 'openapi.json': TEXT, 'src/auth.ts': withToken(type, initial) }), section('./src/auth'))
+      expect(code).toBe(1)
+      for (const f of files) expect(f.warnings.join('\n')).toMatch(/`token` is a .* in the store `useAuth`: a bearer token is a string/)
+    }, 300_000)
+
+    describe.skipIf(!hasSwiftc() || !hasKotlinc())('with swiftc and kotlinc', () => {
+      it.each<[string, string]>([
+        ['string | null', 'null'],
+        ['string | undefined', 'undefined'],
+      ])('a `%s` token compiles on both targets, with no warning about it', async (type, initial) => {
+        const fs = memoryFs({ 'openapi.json': TEXT, 'src/auth.ts': withToken(type, initial) })
+        const r = await run(parseArgv(['generate', '--json', '--dry-run', '--strict-native']), section('./src/auth'), fs)
+        const report = JSON.parse(r.stdout) as { projects: { verify: { files: { verdict: string; warnings: string[]; compiled?: unknown }[] } }[] }
+        expect(r.code).toBe(0)
+        for (const f of report.projects[0]?.verify.files ?? []) {
+          expect(f.compiled).toEqual({ ok: true, errors: [] })
+          expect(f.warnings.join('\n')).not.toMatch(/nativeAuth/)
+        }
+      }, 300_000)
+    })
+
     it('the right store and token pass `--strict-native` without swiftc / kotlinc', async () => {
       const { code, files } = await strictNoToolchain(memoryFs({ 'openapi.json': TEXT, 'src/auth.ts': STORE }), section('./src/auth'))
       expect(code).toBe(0)

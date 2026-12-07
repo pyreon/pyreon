@@ -23,10 +23,35 @@ interface ModuleItem {
   payload: unknown
 }
 
+/** The slice of the compiler's `TypeIR` this check reads. */
+interface TokenType {
+  kind?: string
+  branches?: readonly TokenType[]
+}
+
+/**
+ * Whether a token of `type` lowers into the runtimes' `bearer(token: () -> String?)`
+ * (Swift and Kotlin alike): a string, or a union whose every member other than
+ * `null` / `undefined` is a string (`signal<string | null>(null)`, the logged-out
+ * shape). An unknown type is left to the compile.
+ */
+function isTokenType(type: TokenType | undefined): boolean {
+  if (type?.kind === undefined || type.kind === 'string') return true
+  if (type.kind !== 'union') return false
+  const present = (type.branches ?? []).filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+
+  return present.length > 0 && present.every((b) => b.kind === 'string')
+}
+
+/** `string | null`, as the warning names a type. */
+function typeText(type: TokenType | undefined): string {
+  return type?.kind === 'union' ? (type.branches ?? []).map((b) => b.kind).join(' | ') : String(type?.kind)
+}
+
 /** The slice of the store plugin's `StoreIR` this check reads. */
 interface StoreDeclaration {
-  fields?: { name: string; type?: { kind?: string } }[]
-  computeds?: { name: string; type?: { kind?: string } }[]
+  fields?: { name: string; type?: TokenType }[]
+  computeds?: { name: string; type?: TokenType }[]
   methods?: { name: string }[]
 }
 
@@ -73,11 +98,10 @@ export function nativeAuthProblems(auth: ResolvedNativeAuth, items: readonly Mod
         'so this module does NOT compile. Name the store\'s token signal (`nativeAuth.bearer.token`).',
     ]
   }
-  const kind = member.type?.kind
-  if (kind !== undefined && kind !== 'string') {
+  if (!isTokenType(member.type)) {
     return [
-      `${head} reads \`${read}\`, and \`${auth.token}\` is a ${kind} in the store \`${auth.store}\`: a bearer token is a string, so this module does NOT compile. ` +
-        `Hold the token in a string signal (\`signal('')\`).`,
+      `${head} reads \`${read}\`, and \`${auth.token}\` is a ${typeText(member.type)} in the store \`${auth.store}\`: a bearer token is a string (or \`null\` / \`undefined\` when signed out), so this module does NOT compile. ` +
+        `Hold the token in a string signal (\`signal('')\`, or \`signal<string | null>(null)\`).`,
     ]
   }
 

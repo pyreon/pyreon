@@ -1237,6 +1237,7 @@ native plugin lowers:
 ```ts
 // src/auth.ts — the app's own store
 export const useAuth = defineStore('auth', () => ({ token: signal('') }))
+// or, signed out until a login sets it: ({ token: signal<string | null>(null) })
 
 // pyreon.config.ts
 lathe: {
@@ -1253,13 +1254,15 @@ import { useAuth } from '../auth'
 const api = createHttp({ baseUrl: 'https://api.example.com', schema: standardSchema, use: [bearer(() => useAuth().store.token())] })
 ```
 
+The token is a string signal, or one that is `null` / `undefined` while signed
+out (`signal<string | null>(null)`): both runtimes take `token: () -> String?`.
 The token is read on each request, an empty one sends no `Authorization`
 header, and `bearer` keeps it to the client's own origin, as on the web. `from`
 is a path relative to the project root; the modules import it relative to
 themselves, and `lathe generate` compiles it with them when it verifies the
 native output, checking the token read against the store as the store plugin
 declares it: a store hook `from` does not declare with `defineStore`, a `token`
-the store does not declare, or one that is not a string is named as a module
+the store does not declare, or one that is not a (nullable) string is named as a module
 that does NOT compile, with or without `swiftc` / `kotlinc`. A streaming
 operation stays web-only under `nativeAuth`, by
 name: the native stream runtime does not apply client middleware, so a native
