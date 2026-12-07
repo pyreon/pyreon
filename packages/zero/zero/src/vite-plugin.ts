@@ -7,6 +7,7 @@ import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
+import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
@@ -1553,14 +1554,31 @@ async function dispatchDevPipeline(
 		locals: {},
 	};
 	if (req.socket?.remoteAddress) ctx.locals.remoteAddress = req.socket.remoteAddress;
+	// This pipeline is the outermost entry in dev: it runs the request's
+	// response hooks, as `createServer` does in production. A reported error
+	// (a failed server action) reaches them marked as reported.
+	claimResponseHooks(webReq);
+	ctx.reportError = (err) => recordResponseError(webReq, err, true);
 
 	// `/api/*` that no pipeline middleware, fs API route or page route claimed belongs to the user's own dev middleware
 	// (`configureServer`, registered after Zero's) — the same W24 carve-out the SSR and 404 handlers apply. Answering
 	// 405 here swallowed every non-GET to it (`POST /api/send` of a plugin-hosted backend).
 	const apiOwnedDownstream =
 		url.pathname.startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
+	// Response hooks (a logger, compression) see every dev response, as
+	// production's `createServer` applies them: a pipeline answer here, a
+	// failure here, and whatever answers a request that falls through (the
+	// dev SSR render, Vite's SPA shell), observed when its response closes.
+	let answered: Response | void;
+	try {
+		answered = await runRequestPipeline(pipeline, ctx);
+	} catch (err) {
+		recordResponseError(webReq, err);
+		await applyResponseHooks(webReq, new Response(null, { status: 500 }));
+		throw err;
+	}
 	const response =
-		(await runRequestPipeline(pipeline, ctx)) ??
+		answered ??
 		// Nothing answered a non-GET/HEAD: production's handler replies
 		// 405/204 here. Page form actions (a route `action` export or
 		// `?_action=`) are pipeline middleware, so they answer first and
@@ -1568,9 +1586,12 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		sendWebResponse(res, response);
+		sendWebResponse(res, await applyResponseHooks(webReq, response));
 		return true;
 	}
+	res.once("close", () => {
+		void applyResponseHooks(webReq, new Response(null, { status: res.statusCode }));
+	});
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
 	// Headers a middleware set for the PAGE (CSP, security headers, cookies)
 	// apply to whatever answers next — the dev SSR render or Vite's SPA shell.
