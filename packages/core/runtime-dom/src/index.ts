@@ -73,7 +73,6 @@ export {
   _bindText,
   _setText,
   _bindProp,
-  _cond,
   _ref,
   _mountChild,
   _mountSlot,
@@ -87,6 +86,7 @@ export {
   _tpl,
   createTemplate,
 } from './template'
+export { _cond } from './cond'
 export { _dispose2, _dispose3, _dispose4, _disposeN } from './dispose-helpers'
 export type { TransitionProps } from './transition'
 export { Transition } from './transition'

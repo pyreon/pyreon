@@ -17,6 +17,7 @@ import { transformJSX_JS } from '../jsx'
 type NativeTransform = (code: string, filename: string, ssr: boolean, knownSignals: string[] | null) => { code: string }
 
 let nativeTransform: NativeTransform | null = null
+
 try {
   const here = dirname(fileURLToPath(import.meta.url))
   nativeTransform = (

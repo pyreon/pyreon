@@ -39,6 +39,7 @@ function slotAt(code: string): number {
   const cd = code.indexOf('_cond(')
   const i = ms === -1 ? cd : cd === -1 ? ms : Math.min(ms, cd)
   expect(i, `expected a slot mutation in\n\n${code}`).toBeGreaterThanOrEqual(0)
+
   return i
 }
 

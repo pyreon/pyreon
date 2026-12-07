@@ -21,7 +21,7 @@ describe('_cond in a real browser', () => {
     )
     const { container, unmount } = mountInBrowser(node as unknown as VNodeChild)
     await flush()
-    const input = container.querySelector('input') as HTMLInputElement
+    const input = container.querySelector('input')!
     input.focus()
     input.value = 'typed'
     n.set(7)
@@ -49,7 +49,7 @@ describe('_cond in a real browser', () => {
     )
     const { container, unmount } = mountInBrowser(node as unknown as VNodeChild)
     await flush()
-    const button = container.querySelector('button') as HTMLButtonElement
+    const button = container.querySelector('button')!
     button.click()
     await flush()
     n.set(9)

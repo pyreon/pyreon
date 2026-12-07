@@ -35,6 +35,7 @@ try {
 
 const IDENT = /^[A-Za-z_$][\w$]*$/
 const RUNTIME: Record<string, unknown> = { bindPolymorphicText }
+
 for (const ns of [reactivity, core, server, dom] as Record<string, unknown>[]) {
   for (const [k, v] of Object.entries(ns)) if (IDENT.test(k) && !(k in RUNTIME)) RUNTIME[k] = v
 }
@@ -85,7 +86,7 @@ for (const [name, compile] of backends) {
         const { host, out, kept, total } = await roundTrip(compile, src, { n })
         expect(out).toContain('_cond(')
         expect(kept).toBe(total)
-        const input = host.querySelector('input') as HTMLInputElement
+        const input = host.querySelector('input')!
         input.value = 'typed'
         n.set(7)
         expect(host.querySelector('input')).toBe(input)

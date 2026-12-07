@@ -33,6 +33,7 @@ try {
 
 const IDENT = /^[A-Za-z_$][\w$]*$/
 const RUNTIME: Record<string, unknown> = {}
+
 for (const ns of [reactivity, core, template, dom] as Record<string, unknown>[]) {
   for (const [k, v] of Object.entries(ns)) if (IDENT.test(k)) RUNTIME[k] = v
 }
@@ -110,7 +111,7 @@ for (const [name, compile] of backends) {
       const { App, out } = load(compile, `const App = () => <div>{S.n() > 5 ? <label><input class="big"/></label> : <span>small</span>}</div>`, { n })
       expect(out).toContain('_cond(')
       const { root } = mountApp(App)
-      const input = root.querySelector('input') as HTMLInputElement
+      const input = root.querySelector('input')!
       input.value = 'typed'
       n.set(7)
       expect(root.querySelector('input')).toBe(input)
@@ -128,7 +129,7 @@ for (const [name, compile] of backends) {
       const n = signal(6)
       const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <input class="big"/> : <span>small</span>}</div>`, { n })
       const { root } = mountApp(App)
-      const input = root.querySelector('input') as HTMLInputElement
+      const input = root.querySelector('input')!
       input.value = 'typed'
       n.set(7)
       expect(root.querySelector('input')).toBe(input)
@@ -241,7 +242,7 @@ for (const [name, compile] of backends) {
       const n = signal(6)
       const { App } = load(compile, showSrc('<label><input class="big"/></label>'), { n })
       const { root } = mountApp(App)
-      const input = root.querySelector('input') as HTMLInputElement
+      const input = root.querySelector('input')!
       input.value = 'typed'
       n.set(7)
       expect(root.querySelector('input')).toBe(input)
@@ -252,7 +253,7 @@ for (const [name, compile] of backends) {
       const n = signal(6)
       const { App } = load(compile, showSrc('<input class="big"/>'), { n })
       const { root } = mountApp(App)
-      const input = root.querySelector('input') as HTMLInputElement
+      const input = root.querySelector('input')!
       n.set(7)
       expect(root.querySelector('input')).toBe(input)
       n.set(1)
@@ -316,6 +317,7 @@ for (const [name, compile] of backends) {
           core.onUnmount(() => {
             unmounts++
           })
+
           return core.h('span', null, 'done')
         }
         const rows = signal(rowsOf(4))
@@ -395,6 +397,7 @@ for (const [name, compile] of backends) {
         core.onUnmount(() => {
           unmounts++
         })
+
         return core.h('p', null, 'p')
       }
       const n = signal(1)
