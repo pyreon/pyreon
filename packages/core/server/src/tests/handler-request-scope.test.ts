@@ -15,6 +15,7 @@ import { RouterView } from '@pyreon/router'
 import { describe, expect, it } from 'vitest'
 import { createHandler, useRequestLocals } from '../index'
 import type { Middleware } from '../middleware'
+import { onResponse } from '../response-hooks'
 
 type Owner = ReturnType<typeof _requestOwner>
 
@@ -144,5 +145,79 @@ describe('#5031 round 3: a per-visitor request never carries a shared-cache head
       expect(anon.headers.get('cache-control')).toBe('public, s-maxage=60')
       expect(anon.headers.get('x-pyreon-per-visitor')).toBeNull()
     }
+  })
+})
+
+describe.each(['string', 'stream'] as const)('createHandler (%s) — response hooks run INSIDE the request scope (#5012 + #4997)', (mode) => {
+  // What a hook saw: whether it ran in the scope its middleware ran in, the
+  // status and `Cache-Control` it was handed.
+  type Seen = { path: string; same: boolean; status: number; cacheControl: string | null }
+
+  function setup(extra: Middleware[] = []) {
+    const seen: Seen[] = []
+    const hookMw: Middleware = (ctx) => {
+      const mwOwner = _requestOwner()
+      onResponse(ctx, (response) => {
+        const owner = _requestOwner()
+        seen.push({
+          path: ctx.url.pathname,
+          same: owner !== null && owner === mwOwner,
+          status: response.status,
+          cacheControl: response.headers.get('cache-control'),
+        })
+
+        return response
+      })
+    }
+    const Who = createContext('guest')
+    const handler = createHandler({
+      App: () => h(RouterView, null),
+      routes: [{ path: '/', component: () => h('p', null, 'Hi ', useContext(Who)) }],
+      mode,
+      middleware: [
+        hookMw,
+        (ctx) => void ctx.headers.set('cache-control', 'public, s-maxage=60'),
+        (ctx) => {
+          if (ctx.req.headers.get('x-user')) pushContext(new Map([[Who.id, ctx.req.headers.get('x-user')]]))
+        },
+        (ctx) => (ctx.url.pathname === '/api' ? Response.json({ ok: true }) : undefined),
+        (ctx) => {
+          if (ctx.url.pathname === '/boom') throw new Error('boom')
+        },
+        ...extra,
+      ],
+    })
+
+    return { seen, handler }
+  }
+
+  it('a page, a middleware answer and a failing middleware: the hook reads the request scope', async () => {
+    const { seen, handler } = setup()
+    const origError = console.error
+    console.error = () => undefined
+    try {
+      for (const path of ['/', '/api', '/boom']) await (await handler(new Request(`http://x${path}`))).text()
+    } finally {
+      console.error = origError
+    }
+    expect(seen.map(({ path, same, status }) => ({ path, same, status }))).toEqual([
+      { path: '/', same: true, status: 200 },
+      { path: '/api', same: true, status: 200 },
+      { path: '/boom', same: true, status: 500 },
+    ])
+    expect(_requestOwner()).toBeNull()
+  })
+
+  it('hook order: the hook sees the per-visitor downgrade and the status as sent; the response keeps it', async () => {
+    const { seen, handler } = setup()
+    const alice = await handler(new Request('http://x/', { headers: { 'x-user': 'alice' } }))
+    expect(await alice.text()).toContain('alice')
+    expect(alice.headers.get('cache-control')).toBe('private')
+    const anon = await handler(new Request('http://x/'))
+    await anon.text()
+    expect(seen).toEqual([
+      { path: '/', same: true, status: 200, cacheControl: 'private' },
+      { path: '/', same: true, status: 200, cacheControl: 'public, s-maxage=60' },
+    ])
   })
 })

@@ -1,4 +1,4 @@
-import { h } from '@pyreon/core'
+import { createContext, h, pushContext, useContext } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
@@ -276,5 +276,35 @@ describe('loggerMiddleware', () => {
     } finally {
       _resetActions()
     }
+  })
+})
+
+describe('#5031 + #4997: a per-visitor request is logged once, with the status as sent', () => {
+  it.each(['createHandler', 'createServer'] as const)('%s: one line per request; the downgraded page keeps its 200 and `private`', async (entry) => {
+    const entries: LogEntry[] = []
+    const Who = createContext('guest')
+    const pageRoutes: RouteRecord[] = [{ path: '/', component: () => h('p', null, 'Hi ', useContext(Who)) }]
+    const middleware: Middleware[] = [
+      loggerMiddleware({ format: (e) => (entries.push({ ...e }), null) }),
+      (ctx) => void ctx.headers.set('cache-control', 'public, s-maxage=60'),
+      (ctx) => {
+        const who = ctx.req.headers.get('x-user')
+        if (who) pushContext(new Map([[Who.id, who]]))
+      },
+    ]
+    const handler =
+      entry === 'createHandler'
+        ? createHandler({ App: () => h(RouterView, null), routes: pageRoutes, middleware })
+        : createServer({ routes: pageRoutes, config: { mode: 'ssr' }, middleware })
+    const alice = await handler(new Request('http://localhost/', { headers: { 'x-user': 'alice' } }))
+    expect(await alice.text()).toContain('alice')
+    expect(alice.status).toBe(200)
+    expect(alice.headers.get('cache-control')).toBe('private')
+    expect(alice.headers.get('x-pyreon-per-visitor')).not.toBeNull()
+    await (await handler(new Request('http://localhost/'))).text()
+    expect(entries.map((e) => [e.path, e.status])).toEqual([
+      ['/', 200],
+      ['/', 200],
+    ])
   })
 })

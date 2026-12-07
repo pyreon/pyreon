@@ -10,15 +10,19 @@
  * checks the stores and clients that live in it.
  */
 import type { IncomingMessage } from 'node:http'
+import { constants, gunzipSync } from 'node:zlib'
 import { h } from '@pyreon/core'
+import { effect, signal } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { _openRequestScope } from '@pyreon/runtime-server/internal'
 import type { Middleware } from '@pyreon/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Form } from '../actions'
+import { compressionMiddleware } from '../compression'
 import { createServer } from '../entry-server'
 import { _defineActionWithId, _resetActions } from '../internal'
+import { onResponse } from '../response-hooks'
 import { inDevRequestScope } from '../vite-plugin'
 
 type Owner = ReturnType<typeof _requestOwner>
@@ -216,6 +220,162 @@ describe('createServer — one scope per request', () => {
     expect(res.status).toBe(200)
     expect(mwOwner).not.toBeNull()
     expect(loaderOwner).toBe(mwOwner)
+  })
+})
+
+describe('createServer — response hooks run INSIDE the request scope (#5012 + #4997)', () => {
+  /** A middleware whose response hook records whether it ran in its middleware's scope. */
+  function hookRecorder(seen: Array<{ id: string; same: boolean; status: number }>): Middleware {
+    return (ctx) => {
+      const mwOwner = _requestOwner()
+      onResponse(ctx, (response) => {
+        const owner = _requestOwner()
+        seen.push({ id: ctx.req.headers.get('x-id') ?? 'none', same: owner !== null && owner === mwOwner, status: response.status })
+
+        return response
+      })
+    }
+  }
+
+  it.each(['string', 'stream'] as const)('ssr (%s): a page, an API route and a failing API route', async (mode) => {
+    const seen: Array<{ id: string; same: boolean; status: number }> = []
+    const server = createServer({
+      routes: routes(() => undefined),
+      config: { mode: 'ssr', ssr: { mode } },
+      middleware: [hookRecorder(seen)],
+      apiRoutes: [
+        { pattern: '/api/x', module: { GET: async () => new Response('ok') } },
+        {
+          pattern: '/api/fail',
+          module: {
+            GET: async () => {
+              throw new Error('api boom')
+            },
+          },
+        },
+      ],
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    for (const [id, path] of [['page', '/'], ['api', '/api/x'], ['fail', '/api/fail']] as const) {
+      await (await server(new Request(`http://localhost${path}`, { headers: { 'x-id': id } }))).text()
+    }
+    expect(seen).toEqual([
+      { id: 'page', same: true, status: 200 },
+      { id: 'api', same: true, status: 200 },
+      { id: 'fail', same: true, status: 500 },
+    ])
+    expect(_requestOwner()).toBeNull()
+  })
+
+  it('isr: MISS and HIT run the hooks in the request scope; the background revalidation runs none', async () => {
+    const seen: Array<{ id: string; same: boolean; status: number }> = []
+    const server = createServer({
+      routes: routes(() => undefined),
+      config: { mode: 'isr', isr: { revalidate: 0.001 } },
+      middleware: [hookRecorder(seen)],
+    })
+    const miss = await server(new Request('http://localhost/', { headers: { 'x-id': 'miss' } }))
+    expect(miss.headers.get('x-isr-cache')).toBe('MISS')
+    await miss.text()
+    await sleep(5)
+    const stale = await server(new Request('http://localhost/', { headers: { 'x-id': 'stale' } }))
+    expect(stale.headers.get('x-isr-cache')).toBe('STALE')
+    await stale.text()
+    // The revalidation forwards the trigger's headers (x-id: stale) and runs
+    // the middleware again, but it is claimed: its hook never runs.
+    await sleep(20)
+    expect(seen).toEqual([
+      { id: 'miss', same: true, status: 200 },
+      { id: 'stale', same: true, status: 200 },
+    ])
+  })
+})
+
+describe('createServer + compressionMiddleware: a held server-sent-events body (#5012 + #4992)', () => {
+  /** An API route whose events an effect pushes after the handler returned. */
+  function sseServer(tick: ReturnType<typeof signal<number>>, runs: { n: number }) {
+    return createServer({
+      routes: routes(() => undefined),
+      config: { mode: 'ssr' },
+      middleware: [compressionMiddleware({ threshold: 0, encodings: ['gzip'] })],
+      apiRoutes: [
+        {
+          pattern: '/events',
+          module: {
+            GET: async () =>
+              new Response(
+                new ReadableStream<Uint8Array>({
+                  start(c) {
+                    effect(() => {
+                      const n = tick()
+                      runs.n++
+                      c.enqueue(new TextEncoder().encode(`data: ${n}\n\n`))
+                      if (n >= 2) c.close()
+                    })
+                  },
+                }),
+                { headers: { 'content-type': 'text/event-stream' } },
+              ),
+          },
+        },
+      ],
+    })
+  }
+  const get = () => new Request('http://localhost/events', { headers: { 'accept-encoding': 'gzip' } })
+  const decoded = (parts: Uint8Array[]) =>
+    gunzipSync(Buffer.concat(parts), { finishFlush: constants.Z_SYNC_FLUSH }).toString().replace(/\n\n/g, ' ').trim()
+
+  it('events arrive compressed one by one; the scope is released when the body ends', async () => {
+    const tick = signal(0)
+    const runs = { n: 0 }
+    const res = await sseServer(tick, runs)(get())
+    expect(res.headers.get('content-encoding')).toBe('gzip')
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+    const parts: Uint8Array[] = []
+    const next = async (): Promise<string> => {
+      for (;;) {
+        const r = await reader.read()
+        if (r.done) return 'done'
+        parts.push(r.value)
+        const text = decoded(parts)
+        if (text) return text
+      }
+    }
+    expect(await next()).toBe('data: 0')
+    tick.set(1)
+    // Read until event 1 decodes (it is flushed on its own, before event 2 exists).
+    let text = decoded(parts)
+    while (!text.includes('data: 1')) {
+      const r = await reader.read()
+      expect(r.done).toBe(false)
+      parts.push(r.value as Uint8Array)
+      text = decoded(parts)
+    }
+    expect(text).toBe('data: 0 data: 1')
+    tick.set(2)
+    for (;;) {
+      const r = await reader.read()
+      if (r.done) break
+      parts.push(r.value)
+    }
+    expect(gunzipSync(Buffer.concat(parts)).toString()).toBe('data: 0\n\ndata: 1\n\ndata: 2\n\n')
+    expect(runs.n).toBe(3)
+    tick.set(3)
+    expect(runs.n, 'the effect was disposed with its request').toBe(3)
+  })
+
+  it('a client cancel releases the scope', async () => {
+    const tick = signal(0)
+    const runs = { n: 0 }
+    const res = await sseServer(tick, runs)(get())
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+    await reader.read()
+    tick.set(1)
+    expect(runs.n).toBe(2) // held: the effect lives
+    await reader.cancel()
+    await sleep(5)
+    tick.set(1.5)
+    expect(runs.n, 'the effect was disposed with its request').toBe(2)
   })
 })
 
