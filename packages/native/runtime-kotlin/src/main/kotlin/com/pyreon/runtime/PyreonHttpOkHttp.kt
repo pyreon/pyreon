@@ -129,7 +129,8 @@ public object PyreonHttpOkHttp : PyreonHttpExecutor {
 
         val timeout = request.timeoutMs
         val client = if (timeout != null && timeout > 0) {
-            // newBuilder() shares the pool and dispatcher; only this call gets the deadline.
+            // newBuilder() shares the pool and dispatcher; only this call gets the deadline. `timeoutMs` is the time
+            // LEFT of the whole call's deadline (`PyreonHttpPipeline.run`), so this attempt ends at that deadline.
             sharedHttpClient.newBuilder().callTimeout(timeout, java.util.concurrent.TimeUnit.MILLISECONDS).build()
         } else {
             sharedHttpClient

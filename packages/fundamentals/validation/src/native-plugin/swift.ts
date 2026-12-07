@@ -310,6 +310,25 @@ function camelCase(s: string): string {
   return s[0]!.toLowerCase() + s.slice(1)
 }
 
+/** The part of a field `swiftOptionalOpen` reads: whether it is `T?`, and which JSON `null` it accepts. */
+type Presence = Pick<ZodSchemaDefnIR['fields'][number], 'optional' | 'nulls'>
+
+/**
+ * Open the block that reads an OPTIONAL field when it holds a value, binding it to `raw`; the caller closes it. What
+ * the web accepts in place of a value decides the condition (see `nulls`): an absent key is skipped unless the field
+ * is `.nullable()` alone (the key is required, so its absence throws), and an explicit JSON `null` (`NSNull` once
+ * decoded) is skipped, leaving nil, only when the field accepts one. A `null` the field does not accept falls into
+ * the block and fails the type check there, as on the web.
+ */
+function swiftOptionalOpen(lines: string[], field: Presence, key: string, expected: string): void {
+  if (field.nulls === 'nullable') {
+    lines.push(`        if input[${swiftStr(key)}] == nil {`)
+    lines.push(`            throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(key)}, expected: ${swiftStr(expected)})`)
+    lines.push(`        }`)
+  }
+  lines.push(`        if let raw = input[${swiftStr(key)}]${field.nulls !== undefined ? ', !(raw is NSNull)' : ''} {`)
+}
+
 /**
  * `parse()` for a `record` field: the input must be a `[String: Any]`, and EVERY value is read as the value type
  * (a nested object through its own `parse()`), with the value constraints applied per value. A missing optional
@@ -319,14 +338,15 @@ function emitSwiftRecordParse(
   lines: string[],
   field: FieldNames,
   t: Extract<ZodFieldType, { kind: 'record' }>,
-  optional: boolean,
+  presence: Presence,
 ): void {
   const name = field.key
   const b = field.local
   const mapType = swiftFieldType(t)
   const valueType = swiftRecordValueType(t)
+  const optional = presence.optional === true
   const ind = optional ? '            ' : '        '
-  if (optional) lines.push(`        if let raw = input[${swiftStr(name)}] {`)
+  if (optional) swiftOptionalOpen(lines, presence, name, mapType)
   lines.push(`${ind}guard let ${b}Raw = ${optional ? 'raw' : `input[${swiftStr(name)}]`} as? [String: Any] else {`)
   lines.push(`${ind}    throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(name)}, expected: ${swiftStr(mapType)})`)
   lines.push(`${ind}}`)
@@ -358,11 +378,11 @@ function emitSwiftRecordParse(
 }
 
 /** `parse()` for a nested object field: through the nested schema's own `parse()`. */
-function emitSwiftNestedObjectParse(lines: string[], field: FieldNames, schemaName: string, optional: boolean): void {
+function emitSwiftNestedObjectParse(lines: string[], field: FieldNames, schemaName: string, presence: Presence): void {
   const name = field.key
   const nestedType = `PyreonZodSchema_${schemaName}`
-  if (optional) {
-    lines.push(`        if let raw = input[${swiftStr(name)}] {`)
+  if (presence.optional === true) {
+    swiftOptionalOpen(lines, presence, name, nestedType)
     lines.push(
       `            guard let ${field.local}Raw = raw as? [String: Any] else {`,
     )
@@ -429,18 +449,19 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   // `[String: Any]` (decoded JSON map), type-check each field,
   // return the validated struct or throw PyreonSchemaError.
   lines.push(`    static func parse(_ input: [String: Any]) throws -> Self {`)
-  lines.push(`        var result = Self()`)
+  // `let` when no field is written (`z.object({})`): Swift warns on a `var` that is never mutated.
+  lines.push(`        ${zs.fields.length === 0 ? 'let' : 'var'} result = Self()`)
   for (const [i, f] of zs.fields.entries()) {
     const n = names[i]!
     const t = swiftFieldType(f.type, f.integer === true)
     // Gap 4 v3.2 — nested object field: route via the nested schema's
     // own parse() method.
     if (typeof f.type !== 'string' && f.type.kind === 'object') {
-      emitSwiftNestedObjectParse(lines, n, f.type.schemaName, f.optional === true)
+      emitSwiftNestedObjectParse(lines, n, f.type.schemaName, f)
       continue
     }
     if (typeof f.type !== 'string' && f.type.kind === 'record') {
-      emitSwiftRecordParse(lines, n, f.type, f.optional === true)
+      emitSwiftRecordParse(lines, n, f.type, f)
       continue
     }
     // Gap 4 v3.2 — array of objects field: route via per-element parse().
@@ -453,7 +474,7 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
       const nestedType = `PyreonZodSchema_${f.type.element.schemaName}`
       const arrayType = `[${nestedType}]`
       if (f.optional) {
-        lines.push(`        if let raw = input[${swiftStr(f.name)}] {`)
+        swiftOptionalOpen(lines, f, f.name, arrayType)
         lines.push(
           `            guard let ${n.local}Raw = raw as? [[String: Any]] else {`,
         )
@@ -480,8 +501,8 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
       continue
     }
     if (f.optional) {
-      // Optional field — missing → leave nil, present-but-wrong-type → throw
-      lines.push(`        if let raw = input[${swiftStr(f.name)}] {`)
+      // Optional field — no value (see `swiftOptionalOpen`) → leave nil, present-but-wrong-type → throw
+      swiftOptionalOpen(lines, f, f.name, t)
       lines.push(`            guard let ${n.local}Val = ${swiftRead('raw', t)} else {`)
       lines.push(
         `                throw PyreonSchemaError.missingOrWrongType(field: ${swiftStr(f.name)}, expected: ${swiftStr(t)})`,
@@ -542,26 +563,32 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   // so the two can never disagree about what a constraint means. Only STRING
   // fields are emitted: a form Field is a text input, and a non-string field is
   // not bound to one.
+  //
+  // Only a field with a check is a `case`, and with none the function is `return ""`: the `do` / `catch` exists to
+  // catch the checks' throws, and Swift warns on a `catch` no statement in its `do` can reach (#4951), once per schema.
   const _stringFields = zs.fields.filter((f) => f.type === 'string')
   if (_stringFields.length > 0) {
     lines.push(``)
     lines.push(`    /// "" when valid, else the violated rule — the PyreonForm validator shape.`)
     lines.push(`    static func validateField(_ field: String, _ value: String) -> String {`)
-    lines.push(`        do {`)
-    lines.push(`            switch field {`)
+    const cases: string[] = []
     for (const f of _stringFields) {
-      lines.push(`            case ${swiftStr(f.name)}:`)
       const guards: string[] = []
       emitSwiftScalarConstraints(guards, 'value', 'string', f.constraints, f.name, 16)
-      if (guards.length === 0) guards.push(`                break`)
-      lines.push(...guards)
+      if (guards.length === 0) continue
+      cases.push(`            case ${swiftStr(f.name)}:`, ...guards)
     }
-    lines.push(`            default: break`)
-    lines.push(`            }`)
-    lines.push(`        } catch let e as PyreonSchemaError {`)
-    lines.push(`            if case .constraintViolation(_, let rule) = e { return rule }`)
-    lines.push(`            return "invalid"`)
-    lines.push(`        } catch { return "invalid" }`)
+    if (cases.length > 0) {
+      lines.push(`        do {`)
+      lines.push(`            switch field {`)
+      lines.push(...cases)
+      lines.push(`            default: break`)
+      lines.push(`            }`)
+      lines.push(`        } catch let e as PyreonSchemaError {`)
+      lines.push(`            if case .constraintViolation(_, let rule) = e { return rule }`)
+      lines.push(`            return "invalid"`)
+      lines.push(`        } catch { return "invalid" }`)
+    }
     lines.push(`        return ""`)
     lines.push(`    }`)
   }

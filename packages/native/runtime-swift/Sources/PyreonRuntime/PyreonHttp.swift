@@ -57,12 +57,13 @@ public struct PyreonHttpRequest: Sendable {
     /// rather than held in memory (a picked video must not be read whole).
     /// Takes precedence over `body`.
     public var upload: PyreonHttpUpload?
-    /// The deadline in MILLISECONDS — `@pyreon/http`'s `timeout`, lowered to
-    /// `URLRequest.timeoutInterval`. `nil` leaves the platform default. A
-    /// request that runs past it fails (`URLError.timedOut`), so the caller
-    /// lands in its error state, as the web's `TimeoutError` does, and `retry`
-    /// never replays it. Unlike the web's whole-call deadline, Apple applies
-    /// it as an IDLE timeout per attempt.
+    /// The deadline in MILLISECONDS — `@pyreon/http`'s `timeout`. `nil` sets
+    /// none. As on the web it covers the WHOLE call (`PyreonHttpPipeline.run`):
+    /// every attempt `retry` makes and every backoff wait between them count
+    /// against it, and when it passes the attempt in flight is cancelled and
+    /// the call fails with `PyreonHttpTimeoutError`, the web's `TimeoutError`.
+    /// It is also each attempt's `URLRequest.timeoutInterval` (Apple's IDLE
+    /// timeout), so a stalled connection never outlives it either.
     public var timeoutMs: Double?
 
     public init(
@@ -208,6 +209,31 @@ public struct PyreonHttpMessageError: LocalizedError, CustomStringConvertible, E
 
     public var errorDescription: String? { message }
     /// `String(error)` on the web: `<name>: <message>`.
+    public var description: String { "\(name): \(message)" }
+}
+
+/// `@pyreon/http`'s `TimeoutError`: the request's `timeout` passed before the
+/// call settled. The message, name and `String(error)` are the web's, so one
+/// shared source shows the same text on both targets (`error.message` reads
+/// the message through `LocalizedError`). Mirrors the Kotlin
+/// `PyreonHttpTimeoutError`.
+public struct PyreonHttpTimeoutError: LocalizedError, CustomStringConvertible, Equatable {
+    /// The request's `timeout` in milliseconds.
+    public let timeoutMs: Double
+    public let message: String
+    /// The web error's `name`.
+    public let name: String = "TimeoutError"
+
+    /// The error for `method url` (the URL redacted as the web redacts it).
+    public init(timeoutMs: Double, method: String, url: String) {
+        self.timeoutMs = timeoutMs
+        let ms = timeoutMs.rounded() == timeoutMs && abs(timeoutMs) < 1e15 ? String(Int64(timeoutMs)) : String(timeoutMs)
+        self.message = "[Pyreon] \(method) \(PyreonHttpPipeline.redactURL(url)) timed out after \(ms)ms. "
+            + "Pass `timeout` to raise it, or `timeout: false` to disable."
+    }
+
+    public var errorDescription: String? { message }
+    /// `String(error)` on the web: `TimeoutError: <message>`.
     public var description: String { "\(name): \(message)" }
 }
 
@@ -480,13 +506,25 @@ public enum PyreonHttp {
         return urlRequest
     }
 
-    /// Execute `request` over the network and return a `PyreonHttpResponse`.
-    /// Real `URLSession` — compiles under `swift build`; a live round-trip
-    /// is integration/device territory, NOT asserted in the unit tests
-    /// (which cover `buildURLRequest` + the response helpers).
+    /// Execute `request` over the network and return a `PyreonHttpResponse`,
+    /// within its `timeoutMs` (see `PyreonHttpPipeline.run`). Real
+    /// `URLSession` — compiles under `swift build`; a live round-trip is
+    /// integration/device territory, NOT asserted in the unit tests (which
+    /// cover `buildURLRequest`, the response helpers and the pipeline).
     public static func send(
         _ request: PyreonHttpRequest,
         session: URLSession = .shared
+    ) async throws -> PyreonHttpResponse {
+        try await PyreonHttpPipeline.run(request, middleware: []) { req in
+            try await transmit(req, session: session)
+        }
+    }
+
+    /// ONE attempt over the network: the transport every `send` runs its
+    /// pipeline into.
+    static func transmit(
+        _ request: PyreonHttpRequest,
+        session: URLSession
     ) async throws -> PyreonHttpResponse {
         guard var urlRequest = buildURLRequest(request) else {
             throw PyreonHttpError.invalidURL(request.url)
@@ -517,7 +555,7 @@ public enum PyreonHttp {
         session: URLSession = .shared
     ) async throws -> PyreonHttpResponse {
         try await PyreonHttpPipeline.run(request, middleware: middleware) { req in
-            try await send(req, session: session)
+            try await transmit(req, session: session)
         }
     }
 
@@ -755,7 +793,17 @@ public enum PyreonHttpPipeline {
         init(_ request: PyreonHttpRequest) { self.request = request }
     }
 
-    /// Run `request` through `middleware` (outermost first) into `transport`.
+    /// Run `request` through `middleware` (outermost first) into `transport`,
+    /// within the request's `timeoutMs`.
+    ///
+    /// The deadline is the web client's: ONE timer for the whole call, started
+    /// before the outermost layer, so every attempt `retry` makes and every
+    /// backoff wait count against it. When it passes first, the chain is
+    /// cancelled (the attempt in flight, or the backoff wait) and the call
+    /// fails with `PyreonHttpTimeoutError`; the layers inside see a
+    /// cancellation, which `retry` never replays. When the chain settles
+    /// first, the timer is cancelled: it never outlives the call (leak class
+    /// I). Without a `timeoutMs` there is no timer and the chain runs as is.
     public static func run(
         _ request: PyreonHttpRequest,
         middleware: [PyreonHttpMiddleware],
@@ -763,7 +811,32 @@ public enum PyreonHttpPipeline {
         transport: Transport
     ) async throws -> PyreonHttpResponse {
         let box = Box(request)
-        return try await dispatch(0, box, middleware, env, transport)
+        guard let ms = request.timeoutMs, ms > 0 else {
+            return try await dispatch(0, box, middleware, env, transport)
+        }
+        let timedOut = { PyreonHttpTimeoutError(timeoutMs: ms, method: box.request.method.rawValue, url: box.request.url) }
+        return try await withoutActuallyEscaping(transport) { transport in
+            try await withThrowingTaskGroup(of: PyreonHttpResponse?.self) { group in
+                group.addTask { try await dispatch(0, box, middleware, env, transport) }
+                // `nil` is the deadline: the one child that returns no response.
+                group.addTask {
+                    try await env.sleep(ms)
+                    return nil
+                }
+                // Whichever settles first decides; the other is cancelled, and the
+                // group waits for it, so neither the timer nor the attempt outlives
+                // this call.
+                defer { group.cancelAll() }
+                do {
+                    if let response = try await group.next() ?? nil { return response }
+                    throw timedOut()
+                } catch let error as URLError where error.code == .timedOut {
+                    // Apple's idle timeout is the same `timeoutMs`: it fires when the
+                    // deadline does, on the first attempt.
+                    throw timedOut()
+                }
+            }
+        }
     }
 
     static func dispatch(
@@ -895,9 +968,11 @@ public enum PyreonHttpPipeline {
         return String(base[..<scheme.upperBound]) + String(rest[rest.index(after: at)...])
     }
 
-    /// A deadline that passed: `URLError.timedOut` (the request's `timeoutMs`,
-    /// or the platform's own timeout). Never replayed by `retry`.
+    /// A deadline that passed: `URLError.timedOut` (an attempt's idle timeout,
+    /// or the platform's own) or the call's `PyreonHttpTimeoutError`. Never
+    /// replayed by `retry`.
     static func isTimeout(_ error: Error) -> Bool {
+        if error is PyreonHttpTimeoutError { return true }
         if let urlError = error as? URLError, urlError.code == .timedOut { return true }
         return false
     }

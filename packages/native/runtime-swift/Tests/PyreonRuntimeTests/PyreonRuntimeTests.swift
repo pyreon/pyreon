@@ -356,10 +356,11 @@ final class PyreonRuntimeTests: XCTestCase {
     }
 
     func testMiddlewareRetryNeverReplaysATimeout() async throws {
+        // The platform's own timeout (no `timeoutMs`, so no call deadline: that one is PyreonHttpDeadlineTests').
         var attempts = 0
         do {
             _ = try await PyreonHttpPipeline.run(
-                PyreonHttpRequest(url: "/x", timeoutMs: 50), middleware: [.retry(PyreonRetryPolicy())], env: Recorder().env()
+                PyreonHttpRequest(url: "/x"), middleware: [.retry(PyreonRetryPolicy())], env: Recorder().env()
             ) { _ in attempts += 1; throw URLError(.timedOut) }
             XCTFail("a timeout must propagate")
         } catch let error as URLError {

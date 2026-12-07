@@ -1199,6 +1199,8 @@ export function myLibraryField<T>(schema: MyLibraryFieldSchema<T>): ValidateFn<T
 
 The adapters wrap JavaScript schema libraries (zod / valibot / arktype), so they run on the web only. On iOS and Android (PMTC), the declaration forms `zodSchema(z.object({…}))`, `valibotSchema(...)` and `arktypeSchema(...)` written in shared source are emitted as native field validators.
 
+A field that may hold no value follows the web on both targets: `.optional()` accepts an absent key and rejects an explicit JSON `null`, `.nullable()` accepts `null` but still requires the key, and `.nullish()` (or `.nullable().optional()`) accepts both. Natively each is an optional property (`T?`), so after parsing a `null` and an absent key are both nil: a `.nullish()` field does not remember which one it was, and encoding the struct back to JSON omits the field where the web writes `"f": null`.
+
 ## API Reference
 
 ### Zod

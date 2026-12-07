@@ -51,14 +51,54 @@ function kotlinRecordValueType(t: Extract<ZodFieldType, { kind: 'record' }>): st
   return t.value === 'string' ? 'String' : 'Boolean'
 }
 
-/** What the web accepts for one value (twin of `swiftRead`): any Number for a Double, any whole Number for an Int. */
+/**
+ * What the web accepts for one value (twin of `swiftRead`): any Number for a Double, any whole Number for an Int. A
+ * list is checked ELEMENT BY ELEMENT and is null when any element is of the wrong type: `as? List<String>` checks
+ * only that the value is a list (the JVM erases the element type, and kotlinc warns of an unchecked cast), so
+ * `["a", 1]` passed as a `List<String>` and failed later, outside `parse`, with a `ClassCastException`.
+ */
 function kotlinRead(e: string, t: string): string {
   if (t === 'Double') return `(${e} as? Number)?.toDouble()`
   if (t === KOTLIN_INT) {
     return `((${e} as? Number)?.let { n -> if (n is Double || n is Float) n.toDouble().takeIf { it % 1.0 == 0.0 && Math.abs(it) < 9.2E18 }?.toLong() else n.toLong() })`
   }
+  const element = /^List<(.+)>$/.exec(t)?.[1]
+  if (element !== undefined) return kotlinListRead(e, (el) => kotlinRead(el, element))
 
   return `(${e} as? ${t})`
+}
+
+/** A list whose every element `read` accepts, else null — no unchecked cast (see `kotlinRead`). */
+function kotlinListRead(e: string, read: (element: string) => string): string {
+  return `((${e} as? List<*>)?.let list@{ l -> l.map { el -> ${read('el')} ?: return@list null } })`
+}
+
+/**
+ * A JSON object as the `Map<String, Any?>` a schema's `parse` reads, else null. The keys are checked, so the one cast
+ * left is sound; it is suppressed where it is made rather than left as a kotlinc warning in every app build.
+ */
+function kotlinObjectRead(e: string): string {
+  return `((${e} as? Map<*, *>)?.takeIf { m -> m.keys.all { it is String } }?.let { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) })`
+}
+
+/** The part of a field the optional reads look at: whether it is `T?`, and which JSON `null` it accepts. */
+type Presence = Pick<ZodSchemaDefnIR['fields'][number], 'optional' | 'nulls'>
+
+/**
+ * The condition under which an OPTIONAL field holds a value (twin of `swiftOptionalOpen`): its key is present, and,
+ * when the field accepts a JSON `null` (see `nulls`), its value is not null. A `null` the field does not accept meets
+ * the condition and fails the type check, as on the web.
+ */
+function kotlinHasValue(field: Presence, key: string): string {
+  return field.nulls !== undefined ? `input[${kotlinStr(key)}] != null` : `input.containsKey(${kotlinStr(key)})`
+}
+
+/** A `.nullable()`-only field still REQUIRES its key: an absent one throws, as on the web (twin of the Swift check). */
+function kotlinRequireKey(lines: string[], field: Presence, key: string, expected: string): void {
+  if (field.nulls !== 'nullable') return
+  lines.push(
+    `            if (!input.containsKey(${kotlinStr(key)})) throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(key)}, ${kotlinStr(expected)})`,
+  )
 }
 
 function kotlinFieldInitial(t: ZodFieldType, integer = true): string {
@@ -77,8 +117,14 @@ function kotlinFieldInitial(t: ZodFieldType, integer = true): string {
 /**
  * Gap 4 v2.1 + v3 — emit Kotlin constraint-check guards for a scalar
  * value. Used at three call sites: required scalar field, optional
- * scalar field (with nullable-receiver `?.` syntax), and array-element
- * loop body (with `ruleSuffix: " (element)"` for clearer messages).
+ * scalar field, and array-element loop body (with `ruleSuffix:
+ * " (element)"` for clearer messages).
+ *
+ * An optional field's checks run only when it holds a value: they are
+ * wrapped in ONE `if (x != null) { … }`, inside which the `val` is
+ * smart-cast, so each check reads it as non-null. A `?.` or `!!` on it
+ * there is a kotlinc warning ("unnecessary safe call", "unnecessary
+ * non-null assertion") in every app build (#4951).
  */
 function emitKotlinScalarConstraints(
   lines: string[],
@@ -94,41 +140,23 @@ function emitKotlinScalarConstraints(
   const isString = t === 'string'
   const isNumber = t === 'number'
   if (!isString && !isNumber) return
+  if (nullableTarget) {
+    const checks: string[] = []
+    emitKotlinScalarConstraints(checks, targetName, t, constraints, fieldName, indent + 4, false, ruleSuffix)
+    if (checks.length === 0) return
+    const ind = ' '.repeat(indent)
+    lines.push(`${ind}if (${targetName} != null) {`, ...checks, `${ind}}`)
+    return
+  }
   const ind = ' '.repeat(indent)
   const c = constraints
-  // Nullable-receiver guards: `${target}?.length` returns Int? so we
-  // compare with `??`-aware logic. For optional fields, "null target"
-  // means "field absent" → constraint doesn't fire.
-  const dot = nullableTarget ? '?.' : '.'
-  const lenAccess = `${targetName}${dot}length`
+  const fail = (rule: string): string =>
+    `throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "${rule}${ruleSuffix}")`
   if (isString) {
-    if (c.min !== undefined) {
-      if (nullableTarget) {
-        lines.push(
-          `${ind}if (${targetName} != null && ${lenAccess}!! < ${c.min}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "min length ${c.min}${ruleSuffix}")`,
-        )
-      } else {
-        lines.push(
-          `${ind}if (${lenAccess} < ${c.min}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "min length ${c.min}${ruleSuffix}")`,
-        )
-      }
-    }
-    if (c.max !== undefined) {
-      if (nullableTarget) {
-        lines.push(
-          `${ind}if (${targetName} != null && ${lenAccess}!! > ${c.max}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "max length ${c.max}${ruleSuffix}")`,
-        )
-      } else {
-        lines.push(
-          `${ind}if (${lenAccess} > ${c.max}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "max length ${c.max}${ruleSuffix}")`,
-        )
-      }
-    }
-    if (c.email) lines.push(`${ind}${kotlinEmailCheck(c.email, targetName, nullableTarget, fieldName, ruleSuffix)}`)
+    if (c.min !== undefined) lines.push(`${ind}if (${targetName}.length < ${c.min}) ${fail(`min length ${c.min}`)}`)
+    if (c.max !== undefined) lines.push(`${ind}if (${targetName}.length > ${c.max}) ${fail(`max length ${c.max}`)}`)
+    if (c.email) lines.push(`${ind}${kotlinEmailCheck(c.email, targetName, fieldName, ruleSuffix)}`)
     if (c.url) {
-      const guard = nullableTarget ? `if (${targetName} != null) ` : ''
-      const v = `${targetName}${nullableTarget ? '!!' : ''}`
-      const fail = `throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "url${ruleSuffix}")`
       // The AUTHORING library's rule (see `UrlRule`), not one rule for all.
       const rule = c.url
       if (rule.kind === 'scheme') {
@@ -137,59 +165,32 @@ function emitKotlinScalarConstraints(
         // a scheme reproduces zod's rule (an absolute URL) while still
         // accepting "mailto:a@b.co" and "ftp://x.com" as zod does.
         lines.push(
-          `${ind}${guard}if ((try { java.net.URI(${v}).scheme } catch (_: Throwable) { null }) == null) ${fail}`,
+          `${ind}if ((try { java.net.URI(${targetName}).scheme } catch (_: Throwable) { null }) == null) ${fail('url')}`,
         )
       } else if (rule.kind === 'http') {
         // `@pyreon/validate`'s default: http(s) with a host, exactly.
-        lines.push(`${ind}${guard}if (!Regex(${kotlinStr(HTTP_URL_PATTERN)}).containsMatchIn(${v})) ${fail}`)
+        lines.push(`${ind}if (!Regex(${kotlinStr(HTTP_URL_PATTERN)}).containsMatchIn(${targetName})) ${fail('url')}`)
       } else {
         // `.url({ protocol })`: an absolute URI, then the scheme (the text
         // before the first colon) partially matched, as `RegExp.test()` is.
         const opts = rule.ignoreCase ? ', RegexOption.IGNORE_CASE' : ''
         lines.push(
-          `${ind}${guard}if (!Regex(${kotlinStr(URI_PATTERN)}).containsMatchIn(${v}) || !Regex(${kotlinStr(rule.source)}${opts}).containsMatchIn(${v}.substringBefore(':'))) ${fail}`,
+          `${ind}if (!Regex(${kotlinStr(URI_PATTERN)}).containsMatchIn(${targetName}) || !Regex(${kotlinStr(rule.source)}${opts}).containsMatchIn(${targetName}.substringBefore(':'))) ${fail('url')}`,
         )
       }
     }
     if (c.regex) {
-      const guard = nullableTarget ? `if (${targetName} != null) ` : ''
       // `containsMatchIn`, not `matches` — `RegExp.test()` is a PARTIAL
       // match on the web, and an anchored pattern still anchors.
       const opts = c.regex.ignoreCase ? ', RegexOption.IGNORE_CASE' : ''
-      const pattern = kotlinStr(c.regex.source)
-      lines.push(
-        `${ind}${guard}if (!Regex(${pattern}${opts}).containsMatchIn(${targetName}${nullableTarget ? '!!' : ''})) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "regex${ruleSuffix}")`,
-      )
+      lines.push(`${ind}if (!Regex(${kotlinStr(c.regex.source)}${opts}).containsMatchIn(${targetName})) ${fail('regex')}`)
     }
     if (c.uuid) {
-      const guard = nullableTarget ? `if (${targetName} != null) ` : ''
-      lines.push(
-        `${ind}${guard}try { java.util.UUID.fromString(${targetName}${nullableTarget ? '!!' : ''}) } catch (_: Throwable) { throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "uuid${ruleSuffix}") }`,
-      )
+      lines.push(`${ind}try { java.util.UUID.fromString(${targetName}) } catch (_: Throwable) { ${fail('uuid')} }`)
     }
   } else if (isNumber) {
-    if (c.min !== undefined) {
-      if (nullableTarget) {
-        lines.push(
-          `${ind}if (${targetName} != null && ${targetName}!! < ${c.min}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "min ${c.min}${ruleSuffix}")`,
-        )
-      } else {
-        lines.push(
-          `${ind}if (${targetName} < ${c.min}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "min ${c.min}${ruleSuffix}")`,
-        )
-      }
-    }
-    if (c.max !== undefined) {
-      if (nullableTarget) {
-        lines.push(
-          `${ind}if (${targetName} != null && ${targetName}!! > ${c.max}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "max ${c.max}${ruleSuffix}")`,
-        )
-      } else {
-        lines.push(
-          `${ind}if (${targetName} > ${c.max}) throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "max ${c.max}${ruleSuffix}")`,
-        )
-      }
-    }
+    if (c.min !== undefined) lines.push(`${ind}if (${targetName} < ${c.min}) ${fail(`min ${c.min}`)}`)
+    if (c.max !== undefined) lines.push(`${ind}if (${targetName} > ${c.max}) ${fail(`max ${c.max}`)}`)
   }
 }
 
@@ -302,24 +303,15 @@ function emitKotlinDiscriminatedUnion(zs: ZodSchemaDefnIR): string {
  * The Kotlin statement that throws when `target` fails the authoring library's
  * email rule (see `EmailRule`), not one rule for all.
  */
-function kotlinEmailCheck(
-  rule: EmailRule,
-  target: string,
-  nullable: boolean,
-  fieldName: string,
-  ruleSuffix: string,
-): string {
+function kotlinEmailCheck(rule: EmailRule, target: string, fieldName: string, ruleSuffix: string): string {
   const fail = `throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "email${ruleSuffix}")`
   if (rule.kind === 'zod') {
-    const guard = nullable ? `${target} != null && ` : ''
-    return `if (${guard}!Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,}$").matches(${target}${nullable ? '!!' : ''})) ${fail}`
+    return `if (!Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,}$").matches(${target})) ${fail}`
   }
   // `@pyreon/validate`'s grammar at its precision, IDN domains included.
-  const guard = nullable ? `if (${target} != null) ` : ''
-  const v = `${target}${nullable ? '!!' : ''}`
-  const len = rule.precision === 'rfc5322' ? `${v}.length > ${EMAIL_RFC5322_MAX_LENGTH} || ` : ''
+  const len = rule.precision === 'rfc5322' ? `${target}.length > ${EMAIL_RFC5322_MAX_LENGTH} || ` : ''
 
-  return `${guard}if (${len}!Regex(${kotlinStr(emailPattern(rule.precision))}).containsMatchIn(${v})) ${fail}`
+  return `if (${len}!Regex(${kotlinStr(emailPattern(rule.precision))}).containsMatchIn(${target})) ${fail}`
 }
 
 /**
@@ -331,14 +323,16 @@ function emitKotlinRecordParse(
   lines: string[],
   field: FieldNames,
   t: Extract<ZodFieldType, { kind: 'record' }>,
-  optional: boolean,
+  presence: Presence,
 ): void {
   const name = field.key
   const b = field.local
   const mapType = kotlinFieldType(t)
   const valueType = kotlinRecordValueType(t)
+  const optional = presence.optional === true
+  if (optional) kotlinRequireKey(lines, presence, name, mapType)
   const head = optional
-    ? `            val ${b}Val: ${mapType}? = if (input.containsKey(${kotlinStr(name)})) run {`
+    ? `            val ${b}Val: ${mapType}? = if (${kotlinHasValue(presence, name)}) run {`
     : `            val ${b}Val: ${mapType} = run {`
   lines.push(head)
   lines.push(
@@ -358,7 +352,7 @@ function emitKotlinRecordParse(
   }
   if (typeof t.value !== 'string') {
     lines.push(
-      `                    val ${b}Item = (${b}Entry as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(valueType)})`,
+      `                    val ${b}Item = ${kotlinObjectRead(`${b}Entry`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(valueType)})`,
     )
     lines.push(
       `                    ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = ${valueType}.parse(${b}Item)`,
@@ -378,21 +372,22 @@ function emitKotlinRecordParse(
 }
 
 /** `parse()` for a nested object field (twin of `emitSwiftNestedObjectParse`). */
-function emitKotlinNestedObjectParse(lines: string[], field: FieldNames, schemaName: string, optional: boolean): void {
+function emitKotlinNestedObjectParse(lines: string[], field: FieldNames, schemaName: string, presence: Presence): void {
   const name = field.key
   const nestedType = `PyreonZodSchema_${schemaName}`
-  if (optional) {
+  if (presence.optional === true) {
+    kotlinRequireKey(lines, presence, name, nestedType)
     lines.push(
-      `            val ${field.local}Val: ${nestedType}? = if (input.containsKey(${kotlinStr(name)})) {`,
+      `            val ${field.local}Val: ${nestedType}? = if (${kotlinHasValue(presence, name)}) {`,
     )
     lines.push(
-      `                val raw = (input[${kotlinStr(name)}] as? Map<String, Any?>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
+      `                val raw = ${kotlinObjectRead(`input[${kotlinStr(name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
     )
     lines.push(`                ${nestedType}.parse(raw)`)
     lines.push(`            } else null`)
   } else {
     lines.push(
-      `            val ${field.local}Raw = (input[${kotlinStr(name)}] as? Map<String, Any?>)`,
+      `            val ${field.local}Raw = ${kotlinObjectRead(`input[${kotlinStr(name)}]`)}`,
     )
     lines.push(
       `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
@@ -445,13 +440,13 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
     // accepted and a fractional, non-finite or out-of-range value is still a wrong type.
     const read = (e: string): string => kotlinRead(e, t)
     if (typeof f.type !== 'string' && f.type.kind === 'record') {
-      emitKotlinRecordParse(lines, n, f.type, f.optional === true)
+      emitKotlinRecordParse(lines, n, f.type, f)
       continue
     }
     // Gap 4 v3.2 — nested object field: route via the nested schema's
     // own parse() method.
     if (typeof f.type !== 'string' && f.type.kind === 'object') {
-      emitKotlinNestedObjectParse(lines, n, f.type.schemaName, f.optional === true)
+      emitKotlinNestedObjectParse(lines, n, f.type.schemaName, f)
       continue
     }
     // Gap 4 v3.2 — array of objects field: route via per-element parse().
@@ -463,18 +458,20 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
     ) {
       const nestedType = `PyreonZodSchema_${f.type.element.schemaName}`
       const arrayType = `List<${nestedType}>`
+      const objects = (e: string): string => kotlinListRead(e, kotlinObjectRead)
       if (f.optional) {
+        kotlinRequireKey(lines, f, f.name, arrayType)
         lines.push(
-          `            val ${n.local}Val: ${arrayType}? = if (input.containsKey(${kotlinStr(f.name)})) {`,
+          `            val ${n.local}Val: ${arrayType}? = if (${kotlinHasValue(f, f.name)}) {`,
         )
         lines.push(
-          `                val raw = (input[${kotlinStr(f.name)}] as? List<Map<String, Any?>>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(arrayType)})`,
+          `                val raw = ${objects(`input[${kotlinStr(f.name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(arrayType)})`,
         )
         lines.push(`                raw.map { ${nestedType}.parse(it) }`)
         lines.push(`            } else null`)
       } else {
         lines.push(
-          `            val ${n.local}Raw = (input[${kotlinStr(f.name)}] as? List<Map<String, Any?>>)`,
+          `            val ${n.local}Raw = ${objects(`input[${kotlinStr(f.name)}]`)}`,
         )
         lines.push(
           `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(arrayType)})`,
@@ -486,9 +483,10 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
       continue
     }
     if (f.optional) {
-      // Optional field: missing → null, present-but-wrong-type → throw
+      // Optional field: no value (see `kotlinHasValue`) → null, present-but-wrong-type → throw
+      kotlinRequireKey(lines, f, f.name, t)
       lines.push(
-        `            val ${n.local}Val: ${t}? = if (input.containsKey(${kotlinStr(f.name)})) ${read(`input[${kotlinStr(f.name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(t)}) else null`,
+        `            val ${n.local}Val: ${t}? = if (${kotlinHasValue(f, f.name)}) ${read(`input[${kotlinStr(f.name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(t)}) else null`,
       )
       // Gap 4 v3 — constraints on optional fields apply ONLY when present;
       // the null branch above leaves the field null untouched.
@@ -562,28 +560,33 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   // Reuses `emitKotlinScalarConstraints`, the same generator `parse()` uses, so
   // the two cannot disagree about what a constraint means. STRING fields only:
   // a form Field is a text input.
+  //
+  // Only a field with a check is a branch, and with none the function is `return ""` (the Swift twin's `catch` would
+  // otherwise be unreachable, #4951; the two keep one shape).
   const _kStringFields = zs.fields.filter((f) => f.type === 'string')
   if (_kStringFields.length > 0) {
     lines.push(``)
     lines.push(`        /** "" when valid, else the violated rule — the PyreonForm validator shape. */`)
     lines.push(`        fun validateField(field: String, value: String): String {`)
-    lines.push(`            try {`)
-    lines.push(`                when (field) {`)
+    const branches: string[] = []
     for (const f of _kStringFields) {
-      lines.push(`                    ${kotlinStr(f.name)} -> {`)
       const guards: string[] = []
       emitKotlinScalarConstraints(guards, 'value', 'string', f.constraints, f.name, 24, false)
-      if (guards.length === 0) guards.push(`                        Unit`)
-      lines.push(...guards)
-      lines.push(`                    }`)
+      if (guards.length === 0) continue
+      branches.push(`                    ${kotlinStr(f.name)} -> {`, ...guards, `                    }`)
     }
-    lines.push(`                    else -> Unit`)
-    lines.push(`                }`)
-    lines.push(`            } catch (e: PyreonSchemaError.ConstraintViolation) {`)
-    lines.push(`                return e.rule`)
-    lines.push(`            } catch (e: PyreonSchemaError) {`)
-    lines.push(`                return "invalid"`)
-    lines.push(`            }`)
+    if (branches.length > 0) {
+      lines.push(`            try {`)
+      lines.push(`                when (field) {`)
+      lines.push(...branches)
+      lines.push(`                    else -> Unit`)
+      lines.push(`                }`)
+      lines.push(`            } catch (e: PyreonSchemaError.ConstraintViolation) {`)
+      lines.push(`                return e.rule`)
+      lines.push(`            } catch (e: PyreonSchemaError) {`)
+      lines.push(`                return "invalid"`)
+      lines.push(`            }`)
+    }
     lines.push(`            return ""`)
     lines.push(`        }`)
   }

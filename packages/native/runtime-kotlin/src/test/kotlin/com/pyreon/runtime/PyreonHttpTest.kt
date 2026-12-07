@@ -258,6 +258,132 @@ fun testMiddlewareRetryNeverReplaysATimeout() {
     check(threw && attempts == 1) { "a timed-out request is never retried, as on the web: attempts=$attempts" }
 }
 
+// ── The call deadline (#4978): one for the whole call, as on the web ─────────
+//
+// The Swift twin is PyreonHttpDeadlineTests.swift. Time is VIRTUAL: the env's
+// sleep and the fake transport advance a clock, nothing sleeps for real.
+
+/** A clock the env's `sleep` advances; [sleeps] records each wait. */
+private class FakeClock {
+    var now = 0.0
+    val sleeps = mutableListOf<Double>()
+    fun env() = PyreonHttpPipelineEnv(
+        sleep = { ms -> sleeps += ms; now += ms },
+        random = { 0.5 },
+        now = { now },
+        log = { _, _ -> },
+        isDebug = false,
+    )
+}
+
+/**
+ * A transport whose attempts each take [latency] virtual ms and answer `statuses[attempt]` (`-1` = a network
+ * failure) — unless the attempt's `timeoutMs` is shorter, which cuts it off there with OkHttp's `callTimeout`
+ * exception, as the OkHttp default does. [timeouts] records the `timeoutMs` each attempt received.
+ */
+private class SlowTransport(val clock: FakeClock, val latency: Double, vararg val statuses: Int) {
+    val timeouts = mutableListOf<Long?>()
+    fun send(request: PyreonHttpRequest): PyreonHttpResponse {
+        val status = statuses[timeouts.size.coerceAtMost(statuses.size - 1)]
+        timeouts += request.timeoutMs
+        val limit = request.timeoutMs
+        if (limit != null && limit < latency) {
+            clock.now += limit
+            throw java.io.InterruptedIOException("timeout")
+        }
+        clock.now += latency
+        if (status < 0) throw java.io.IOException("offline")
+        return PyreonHttpResponse(status)
+    }
+}
+
+private fun runOrThrown(block: () -> PyreonHttpResponse): Any = try {
+    block()
+} catch (e: Throwable) {
+    e
+}
+
+fun testDeadlineTimeoutErrorIsTheWebTimeoutError() {
+    val e = PyreonHttpTimeoutError(1000, "GET", "https://u:p@a.dev/x?token=s#f")
+    // Byte for byte the web's message (the http package's abort-reason.test.ts pins the same string).
+    check(e.message == "[Pyreon] GET https://a.dev/x timed out after 1000ms. Pass `timeout` to raise it, or `timeout: false` to disable.") {
+        "the web's TimeoutError message: ${e.message}"
+    }
+    check(e.name == "TimeoutError" && e.toString() == "TimeoutError: ${e.message}") { "String(error): $e" }
+    check(e is java.io.InterruptedIOException) { "a timeout, by the type OkHttp's timeouts have" }
+}
+
+fun testDeadlineCoversRetriesAndBackoff() {
+    // Attempt 1 fails at 300; the 750 ms backoff would end at 1050, past the 1000 ms deadline, so the wait ends AT
+    // the deadline and the call fails there. Per attempt (before #4978): 300 + 750 + 300 + 1500 + 300 = 3150 ms,
+    // then the network error.
+    val clock = FakeClock()
+    val t = SlowTransport(clock, 300.0, -1, -1, -1)
+    val result = runOrThrown {
+        PyreonHttpPipeline.run(PyreonHttpRequest(url = "https://a.dev/x", timeoutMs = 1000), listOf(PyreonHttpMiddleware.Retry()), clock.env()) {
+            t.send(it)
+        }
+    }
+    check(result == PyreonHttpTimeoutError(1000, "GET", "https://a.dev/x")) { "the call's TimeoutError: $result" }
+    check(clock.now == 1000.0) { "fails AT the deadline: now=${clock.now}" }
+    check(t.timeouts == listOf<Long?>(1000L)) { "one attempt, given the whole deadline: ${t.timeouts}" }
+    check(clock.sleeps == listOf(700.0)) { "the backoff waits only the time left: ${clock.sleeps}" }
+}
+
+fun testDeadlineCutsTheAttemptInFlight() {
+    // Attempt 1 fails at 300, the backoff ends at 1050, and attempt 2 gets the 950 ms LEFT of the 2000 ms deadline:
+    // OkHttp's callTimeout cuts it at 2000.
+    val clock = FakeClock()
+    val t = SlowTransport(clock, 300.0, -1, 200)
+    val slow = SlowTransport(clock, 5000.0, 200)
+    var calls = 0
+    val result = runOrThrown {
+        PyreonHttpPipeline.run(PyreonHttpRequest(url = "https://a.dev/x", timeoutMs = 2000), listOf(PyreonHttpMiddleware.Retry()), clock.env()) {
+            if (++calls == 1) t.send(it) else slow.send(it)
+        }
+    }
+    check(result is PyreonHttpTimeoutError) { "the call's TimeoutError: $result" }
+    check((result as Throwable).cause is java.io.InterruptedIOException) { "the transport's timeout is its cause" }
+    check(clock.now == 2000.0) { "now=${clock.now}" }
+    check(t.timeouts == listOf<Long?>(2000L) && slow.timeouts == listOf<Long?>(950L)) { "the time left: ${t.timeouts} ${slow.timeouts}" }
+}
+
+fun testDeadlineNotReachedAndNoTimeout() {
+    val clock = FakeClock()
+    val t = SlowTransport(clock, 300.0, 503, 200)
+    val ok = PyreonHttpPipeline.run(PyreonHttpRequest(url = "/x", timeoutMs = 30_000), listOf(PyreonHttpMiddleware.Retry()), clock.env()) {
+        t.send(it)
+    }
+    check(ok.status == 200 && clock.sleeps == listOf(750.0)) { "inside the deadline nothing changes: ${clock.sleeps}" }
+    check(t.timeouts == listOf<Long?>(30_000L, 28_950L)) { "each attempt gets the time left: ${t.timeouts}" }
+
+    // No timeoutMs: no deadline, the transport gets none, the backoff is not bounded.
+    val free = FakeClock()
+    val f = SlowTransport(free, 60_000.0, 503, 503, 200)
+    val res = PyreonHttpPipeline.run(PyreonHttpRequest(url = "/x"), listOf(PyreonHttpMiddleware.Retry()), free.env()) { f.send(it) }
+    check(res.status == 200 && free.sleeps == listOf(750.0, 1500.0)) { "no deadline: ${free.sleeps}" }
+    check(f.timeouts == listOf<Long?>(null, null, null)) { "no timeoutMs reaches the transport: ${f.timeouts}" }
+}
+
+fun testDeadlineReachesTheExecutorWithNoMiddleware() {
+    // `PyreonHttp.send` with no middleware runs the same pipeline, so a call without `use: [...]` has the deadline too.
+    val seen = mutableListOf<Long?>()
+    val executor = object : PyreonHttpExecutor {
+        override fun send(request: PyreonHttpRequest): PyreonHttpResponse {
+            seen += request.timeoutMs
+            throw java.io.InterruptedIOException("timeout")
+        }
+    }
+    val result = try {
+        // A fallback, not `install`: an installed executor is process-wide and the resolution test expects none.
+        PyreonHttp.send(PyreonHttpRequest(url = "https://a.dev/x", timeoutMs = 5000), fallback = executor)
+    } catch (e: Throwable) {
+        e
+    }
+    check(result is PyreonHttpTimeoutError && (result as PyreonHttpTimeoutError).timeoutMs == 5000L) { "the call's TimeoutError: $result" }
+    check(seen.size == 1 && (seen[0] ?: 0L) in 1L..5000L) { "the executor got the time left: $seen" }
+}
+
 fun testMiddlewareRetryNetworkErrors() {
     val t = Scripted(-1, 200)
     check(
@@ -524,10 +650,15 @@ fun main() {
     testMiddlewareRetryAfterAndMaxDelay()
     testMiddlewareRetryNetworkErrors()
     testMiddlewareRetryNeverReplaysATimeout()
+    testDeadlineTimeoutErrorIsTheWebTimeoutError()
+    testDeadlineCoversRetriesAndBackoff()
+    testDeadlineCutsTheAttemptInFlight()
+    testDeadlineNotReachedAndNoTimeout()
     testMiddlewareOrderIsAnOnion()
     testMiddlewareLogger()
     // Before the executor-resolution test: `install` is process-wide.
     testMiddlewareThroughSend()
+    testDeadlineReachesTheExecutorWithNoMiddleware()
     testUploadFileStreamsIntoMultipart()
     testUploadFileRejectsUnreadable()
     testUploadReachesTheExecutor()

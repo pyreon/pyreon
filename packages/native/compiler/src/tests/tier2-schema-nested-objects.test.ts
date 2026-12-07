@@ -211,7 +211,8 @@ export const s = zodSchema(z.object({
 }))
 `
     const r = transform(src, { target: 'kotlin' })
-    expect(r.code).toContain('input["items"] as? List<Map<String, Any?>>')
+    // Each element checked to be a String-keyed map: no unchecked `as? List<Map<String, Any?>>`.
+    expect(r.code).toContain('((input["items"] as? List<*>)?.let list@{ l -> l.map { el -> ((el as? Map<*, *>)?.takeIf { m -> m.keys.all { it is String } }')
   })
 
   it('Kotlin: optional array of objects emits as List<_Item>? = null', () => {

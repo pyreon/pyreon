@@ -116,7 +116,8 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var tags: List<String>')
-    expect(r.code).toContain('input["tags"] as? List<String>')
+    // Element by element: `as? List<String>` is unchecked (kotlinc warns) and accepted `["a", 1]`.
+    expect(r.code).toContain('((input["tags"] as? List<*>)?.let list@{ l -> l.map { el -> (el as? String) ?: return@list null } })')
   })
 
   it('Kotlin: z.array(z.number()) emits List<Int>', () => {
@@ -130,7 +131,7 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var scores: List<Long>')
-    expect(r.code).toContain('input["scores"] as? List<Long>')
+    expect(r.code).toContain('((input["scores"] as? List<*>)?.let list@{ l -> l.map { el -> ((el as? Number)?.let')
   })
 
   it('Kotlin: z.array(z.boolean()) emits List<Boolean>', () => {
@@ -144,7 +145,7 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var flags: List<Boolean>')
-    expect(r.code).toContain('input["flags"] as? List<Boolean>')
+    expect(r.code).toContain('((input["flags"] as? List<*>)?.let list@{ l -> l.map { el -> (el as? Boolean) ?: return@list null } })')
   })
 
   it('Kotlin: .optional() field emits nullable type with null default', () => {
