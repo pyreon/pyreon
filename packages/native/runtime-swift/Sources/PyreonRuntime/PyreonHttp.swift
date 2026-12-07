@@ -766,6 +766,14 @@ public struct PyreonHttpPipelineEnv {
         self.isDebug = isDebug
     }
 
+    /// `ms` milliseconds as the nanoseconds `Task.sleep` takes, clamped: `UInt64(ms * 1_000_000)` traps past
+    /// `UInt64.max` (a `timeout` of `Number.MAX_SAFE_INTEGER` ms is 9e21 ns), and on NaN. About 584 years at most.
+    static func nanoseconds(_ ms: Double) -> UInt64 {
+        let limit = Double(UInt64.max / 1_000_000)
+        guard ms > 0 else { return 0 }
+        return UInt64(min(ms, limit) * 1_000_000)
+    }
+
     public static var live: PyreonHttpPipelineEnv {
         #if DEBUG
         let debug = true
@@ -774,7 +782,7 @@ public struct PyreonHttpPipelineEnv {
         #endif
         return PyreonHttpPipelineEnv(
             sleep: { ms in
-                if ms > 0 { try await Task.sleep(nanoseconds: UInt64(ms * 1_000_000)) }
+                if ms > 0 { try await Task.sleep(nanoseconds: PyreonHttpPipelineEnv.nanoseconds(ms)) }
             },
             random: { Double.random(in: 0..<1) },
             now: { Date().timeIntervalSince1970 * 1000 },
@@ -814,7 +822,12 @@ public enum PyreonHttpPipeline {
         guard let ms = request.timeoutMs, ms > 0 else {
             return try await dispatch(0, box, middleware, env, transport)
         }
-        let timedOut = { PyreonHttpTimeoutError(timeoutMs: ms, method: box.request.method.rawValue, url: box.request.url) }
+        // What the error names, captured BEFORE the children start: the chain child writes `box` (a layer may set a
+        // header) while it runs, and when the deadline wins the parent must not read the box the cancelled child may
+        // still be writing. The method and the URL are the request's own; no layer changes them.
+        let method = request.method.rawValue
+        let url = request.url
+        let timedOut = { PyreonHttpTimeoutError(timeoutMs: ms, method: method, url: url) }
         return try await withoutActuallyEscaping(transport) { transport in
             try await withThrowingTaskGroup(of: PyreonHttpResponse?.self) { group in
                 group.addTask { try await dispatch(0, box, middleware, env, transport) }

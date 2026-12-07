@@ -816,6 +816,12 @@ public class PyreonHttpPipelineEnv(
     public val now: () -> Double,
     public val log: (String, Double) -> Unit,
     public val isDebug: Boolean,
+    /**
+     * A MONOTONIC clock in milliseconds, for the call's deadline: a wall-clock step (NTP, the user changing the time)
+     * must not end or extend a call. Defaults to [now], so a test's fake clock drives both; the live env reads
+     * `System.nanoTime()`. [now] stays the wall clock, which an HTTP-date `Retry-After` is measured against.
+     */
+    public val clock: () -> Double = now,
 ) {
     public companion object {
         /**
@@ -838,6 +844,7 @@ public class PyreonHttpPipelineEnv(
                 now = { System.currentTimeMillis().toDouble() },
                 log = { line, ms -> println("$line (${Math.round(ms)}ms)") },
                 isDebug = debugBuild,
+                clock = { System.nanoTime() / 1_000_000.0 },
             )
     }
 }
@@ -870,11 +877,11 @@ public object PyreonHttpPipeline {
         val ms = request.timeoutMs
         if (ms == null || ms <= 0) return dispatch(0, Box(request), middleware, env, transport)
         val box = Box(request)
-        val deadline = env.now() + ms
+        val deadline = env.clock() + ms
         val timedOut = { PyreonHttpTimeoutError(ms, box.request.method.verb, box.request.url) }
         val bounded = PyreonHttpPipelineEnv(
             sleep = { wait ->
-                val left = deadline - env.now()
+                val left = deadline - env.clock()
                 if (wait >= left) {
                     env.sleep(maxOf(left, 0.0))
                     throw timedOut()
@@ -885,17 +892,20 @@ public object PyreonHttpPipeline {
             now = env.now,
             log = env.log,
             isDebug = env.isDebug,
+            clock = env.clock,
         )
         return dispatch(0, box, middleware, bounded) { req ->
-            val left = Math.ceil(deadline - env.now()).toLong()
+            val left = Math.ceil(deadline - env.clock()).toLong()
             if (left <= 0) throw timedOut()
             try {
                 transport(req.copy(timeoutMs = left))
             } catch (error: java.io.InterruptedIOException) {
-                // The attempt's `callTimeout` IS the deadline. A socket-level timeout (connect / read / write) is the
-                // deadline only once the time is up; before that it is the transport's own failure.
+                // The attempt's `callTimeout` (set to the time left) IS the deadline, and fires once it has passed; so
+                // does any other timeout that lands after it. Before the deadline an `InterruptedIOException` is not
+                // the call's timeout (a connect / read / write `SocketTimeoutException`, or the thread interrupted),
+                // and it is rethrown as it is.
                 if (error is PyreonHttpTimeoutError) throw error
-                if (error !is java.net.SocketTimeoutException || env.now() >= deadline) throw timedOut().apply { initCause(error) }
+                if (env.clock() >= deadline) throw timedOut().apply { initCause(error) }
                 throw error
             }
         }

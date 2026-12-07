@@ -367,21 +367,66 @@ fun testDeadlineNotReachedAndNoTimeout() {
 
 fun testDeadlineReachesTheExecutorWithNoMiddleware() {
     // `PyreonHttp.send` with no middleware runs the same pipeline, so a call without `use: [...]` has the deadline too.
+    // The executor behaves like OkHttp's callTimeout: it gives up once the `timeoutMs` it got has passed (real time,
+    // a short one: this path uses the live env).
     val seen = mutableListOf<Long?>()
     val executor = object : PyreonHttpExecutor {
         override fun send(request: PyreonHttpRequest): PyreonHttpResponse {
             seen += request.timeoutMs
+            Thread.sleep(request.timeoutMs ?: 0L)
             throw java.io.InterruptedIOException("timeout")
         }
     }
     val result = try {
         // A fallback, not `install`: an installed executor is process-wide and the resolution test expects none.
-        PyreonHttp.send(PyreonHttpRequest(url = "https://a.dev/x", timeoutMs = 5000), fallback = executor)
+        PyreonHttp.send(PyreonHttpRequest(url = "https://a.dev/x", timeoutMs = 50), fallback = executor)
     } catch (e: Throwable) {
         e
     }
-    check(result is PyreonHttpTimeoutError && (result as PyreonHttpTimeoutError).timeoutMs == 5000L) { "the call's TimeoutError: $result" }
-    check(seen.size == 1 && (seen[0] ?: 0L) in 1L..5000L) { "the executor got the time left: $seen" }
+    check(result is PyreonHttpTimeoutError && (result as PyreonHttpTimeoutError).timeoutMs == 50L) { "the call's TimeoutError: $result" }
+    check(seen.size == 1 && (seen[0] ?: 0L) in 1L..50L) { "the executor got the time left: $seen" }
+}
+
+fun testDeadlineInterruptBeforeTheDeadlineIsNotATimeout() {
+    // A thread interrupt (or any InterruptedIOException) BEFORE the deadline is not the call's timeout: it is rethrown
+    // as it is. Mapping every InterruptedIOException made an interrupted call report "timed out after 1000ms" at 0 ms.
+    val clock = FakeClock()
+    val interrupt = java.io.InterruptedIOException("interrupted")
+    val early = runOrThrown {
+        PyreonHttpPipeline.run(PyreonHttpRequest(url = "https://a.dev/x", timeoutMs = 1000), emptyList(), clock.env()) { throw interrupt }
+    }
+    check(early === interrupt) { "rethrown as it is: $early" }
+    // The same exception once the deadline has passed IS the deadline.
+    val late = runOrThrown {
+        PyreonHttpPipeline.run(PyreonHttpRequest(url = "https://a.dev/x", timeoutMs = 1000), emptyList(), clock.env()) {
+            clock.now += 1000.0
+            throw interrupt
+        }
+    }
+    check(late is PyreonHttpTimeoutError && (late as Throwable).cause === interrupt) { "the call's TimeoutError: $late" }
+}
+
+fun testDeadlineReadsTheMonotonicClock() {
+    // The deadline is measured on `clock`, not the wall clock `now`: a wall-clock step forward of an hour between two
+    // reads (NTP, the user) must not time the call out, and `now` stays what a Retry-After date is measured against.
+    var wall = 0.0
+    var mono = 0.0
+    val env = PyreonHttpPipelineEnv(
+        sleep = { ms -> mono += ms },
+        random = { 0.5 },
+        now = { wall.also { wall += 3_600_000.0 } },
+        log = { _, _ -> },
+        isDebug = false,
+        clock = { mono },
+    )
+    val seen = mutableListOf<Long?>()
+    val ok = PyreonHttpPipeline.run(PyreonHttpRequest(url = "/x", timeoutMs = 1000), emptyList(), env) {
+        seen += it.timeoutMs
+        mono += 10.0
+        PyreonHttpResponse(200)
+    }
+    check(ok.status == 200 && seen == listOf<Long?>(1000L)) { "the wall clock does not move the deadline: $seen" }
+    check(PyreonHttpPipelineEnv.live.clock().isFinite()) { "the live env has its own clock" }
 }
 
 fun testMiddlewareRetryNetworkErrors() {
@@ -659,6 +704,8 @@ fun main() {
     // Before the executor-resolution test: `install` is process-wide.
     testMiddlewareThroughSend()
     testDeadlineReachesTheExecutorWithNoMiddleware()
+    testDeadlineInterruptBeforeTheDeadlineIsNotATimeout()
+    testDeadlineReadsTheMonotonicClock()
     testUploadFileStreamsIntoMultipart()
     testUploadFileRejectsUnreadable()
     testUploadReachesTheExecutor()

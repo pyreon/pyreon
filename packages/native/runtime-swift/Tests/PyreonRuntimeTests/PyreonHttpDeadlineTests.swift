@@ -166,6 +166,18 @@ final class PyreonHttpDeadlineTests: XCTestCase {
         XCTAssertTrue(PyreonHttpPipeline.isTimeout(e), "retry never replays it")
     }
 
+    /// The live sleep's milliseconds → nanoseconds conversion never traps: `UInt64(ms * 1_000_000)` did for a
+    /// `timeout` past ~1.8e13 ms (`Number.MAX_SAFE_INTEGER` is 9e15), for infinity and for NaN.
+    func testSleepNanosecondsAreClamped() {
+        XCTAssertEqual(PyreonHttpPipelineEnv.nanoseconds(25), 25_000_000)
+        XCTAssertEqual(PyreonHttpPipelineEnv.nanoseconds(0.5), 500_000)
+        let cap = UInt64(Double(UInt64.max / 1_000_000) * 1_000_000)
+        XCTAssertEqual(PyreonHttpPipelineEnv.nanoseconds(9_007_199_254_740_991), cap)
+        XCTAssertEqual(PyreonHttpPipelineEnv.nanoseconds(.infinity), cap)
+        XCTAssertEqual(PyreonHttpPipelineEnv.nanoseconds(.nan), 0)
+        XCTAssertEqual(PyreonHttpPipelineEnv.nanoseconds(-5), 0)
+    }
+
     func testDeadlineCoversRetriesAndBackoff() async throws {
         // Attempt 1 fails at 300; the backoff is 750 (attempt 1, random 0.5), so the 1000 ms deadline passes DURING
         // the backoff. Per attempt (before #4978) the call went on: 300 + 750 + 300 + 1500 + 300 = 3150 ms, then failed
