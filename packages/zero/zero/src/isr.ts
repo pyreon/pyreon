@@ -3,6 +3,7 @@ import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
 import { islandSignaturesExpiring } from './server-island-token'
+import { claimResponseHooks } from './response-hooks'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 // Zero cost in prod (gate folds to `false`, optional-chain short-circuits).
@@ -623,6 +624,10 @@ export function createISRHandler(
           ;(req as unknown as Record<symbol, unknown>)[REMOTE_ADDRESS_KEY] = remote
         }
       }
+      // A request the server builds for itself: its response goes to the
+      // cache, never to a client, so no handler runs its response hooks (a
+      // compressing hook would cache an encoded body).
+      claimResponseHooks(req)
       // Bound the revalidation so a hung handler can't pin `key` in
       // `revalidating` forever. PR-S5: abort the inner handler via the
       // AbortController so its loaders / DB queries actually stop.

@@ -15,7 +15,7 @@ import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
-import { applyResponseHooks, recordResponseError } from './response-hooks'
+import { withResponseHooks } from './response-hooks'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -242,16 +242,6 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     options.config,
   )
 
-  // Every server error this server catches is recorded for the request's
-  // response hooks (a logger reports it with the 500), then forwarded to the
-  // app's own `onError`.
-  const userOnError = options.onError
-  const onError: ServerErrorHandler = (error, info) => {
-    recordResponseError(info.request, error)
-
-    return userOnError?.(error, info)
-  }
-
   let renderForAction: ((req: Request) => Promise<Response>) | null = null
   // Order is a security property — see `createRequestPipeline`. Dev runs
   // the SAME function (zero's dev middleware), so the two cannot drift.
@@ -304,7 +294,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
     ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
     ...(config.base && config.base !== '/' ? { base: config.base } : {}),
-    onError,
+    ...(options.onError ? { onError: options.onError } : {}),
     ...(clientPreload ? { clientPreload } : {}),
   })
 
@@ -324,7 +314,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
         ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
         ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
         ...(config.base && config.base !== '/' ? { base: config.base } : {}),
-        onError,
+        ...(options.onError ? { onError: options.onError } : {}),
         ...(clientPreload ? { clientPreload } : {}),
       }),
       options.routes,
@@ -356,7 +346,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
           ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
           ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
           ...(config.base && config.base !== '/' ? { base: config.base } : {}),
-          onError,
+          ...(options.onError ? { onError: options.onError } : {}),
         ...(clientPreload ? { clientPreload } : {}),
         }),
       isEndpoint,
@@ -383,6 +373,12 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // standalone shape as a final fallback. The canonical pattern is
   // `_404.tsx` inside a `_layout.tsx` directory — that goes through
   // PR L5's router-driven path and gets layout chrome for free.
+  // `withResponseHooks` (from `@pyreon/server`) claims the request at this,
+  // the OUTERMOST layer, so the response hooks middleware registered (a
+  // logger, compression) run on the FINAL response: outside the ISR cache
+  // (which stores identity bodies) and after `og:image` injection (which
+  // rewrites the HTML). The `createHandler`s composed inside see the request
+  // claimed and leave the hooks alone.
   if (!options.notFoundComponent) return withPipelineOptions(withResponseHooks(handler), options)
 
   const NotFound = options.notFoundComponent
@@ -410,32 +406,6 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
 
     return handler(req)
   }), options)
-}
-
-/**
- * Run the response hooks middleware registered for the request
- * (`response-hooks.ts`: compression) on the FINAL response — outside the ISR
- * cache (which stores identity bodies) and after `og:image` injection (which
- * rewrites the HTML), so every path a response can take passes through it.
- */
-function withResponseHooks(
-  handler: (req: Request) => Promise<Response>,
-): (req: Request) => Promise<Response> {
-  return async (req) => {
-    let response: Response
-    try {
-      response = await handler(req)
-    } catch (err) {
-      // No response to transform: the hooks still observe the failure (a
-      // logger reports the 500 and the error), then the error goes on to the
-      // runtime adapter, which answers it.
-      recordResponseError(req, err)
-      await applyResponseHooks(req, new Response(null, { status: 500 }))
-      throw err
-    }
-
-    return applyResponseHooks(req, response)
-  }
 }
 
 /**

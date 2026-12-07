@@ -1,10 +1,14 @@
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
+import { createHandler } from '@pyreon/server'
+import { RouterView } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
 import type { LogEntry, LoggerConfig } from '../logger'
 import { loggerMiddleware } from '../logger'
+import { _defineActionWithId, _resetActions } from '../internal'
+import { Form } from '../actions'
 
 // #4997: the logger logged from a microtask scheduled when the middleware ran,
 // before any response existed: no status, a duration of about 0. It now logs
@@ -52,15 +56,18 @@ function server(config: LoggerConfig = {}, extra: Middleware[] = [], ssrMode: 's
 
 let log: ReturnType<typeof vi.spyOn>
 let error: ReturnType<typeof vi.spyOn>
+let warn: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
   error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
 
 afterEach(() => {
   log.mockRestore()
   error.mockRestore()
+  warn.mockRestore()
 })
 
 const lines = () => log.mock.calls.map((c) => String(c[0]))
@@ -180,5 +187,94 @@ describe('loggerMiddleware', () => {
     })
     await sleep(5)
     expect(log).not.toHaveBeenCalled()
+  })
+
+  it('a plain @pyreon/server createHandler logs too: status, and a failing middleware with its 500', async () => {
+    const entries: LogEntry[] = []
+    const handler = createHandler({
+      App: () => h(RouterView, null),
+      routes,
+      middleware: [
+        loggerMiddleware({ format: (e) => (entries.push({ ...e }), null) }),
+        (ctx) => {
+          if (ctx.url.pathname === '/mw-fail') throw new Error('mw failed')
+        },
+      ],
+    })
+    await (await handler(new Request('http://localhost/'))).text()
+    const failed = await handler(new Request('http://localhost/mw-fail'))
+    expect(failed.status).toBe(500)
+    expect(entries.map((e) => [e.path, e.status])).toEqual([
+      ['/', 200],
+      ['/mw-fail', 500],
+    ])
+    expect(String(entries[1]?.error)).toContain('mw failed')
+  })
+
+  it('an error reported on a request that still succeeded is marked as reported, never logged as a failure', async () => {
+    const entries: LogEntry[] = []
+    const reporting: Middleware = (ctx) => {
+      if (ctx.url.pathname !== '/handled') return undefined
+      ctx.reportError?.(new Error('handled it'), 'reported')
+
+      return new Response('ok')
+    }
+    await server({ format: (e) => (entries.push({ ...e }), null) }, [reporting])(new Request('http://localhost/handled'))
+    expect(entries[0]).toMatchObject({ status: 200 })
+    expect(entries[0]?.error).toBeUndefined()
+    expect(String(entries[0]?.reportedError)).toContain('handled it')
+
+    await server({}, [reporting])(new Request('http://localhost/handled'))
+    expect(error).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]?.[0])).toMatch(/GET +\/handled 200 .*\(error reported\)$/)
+  })
+
+  it('ip: the socket address; X-Forwarded-For only with trustProxy (nth entry from the right)', async () => {
+    const entries: LogEntry[] = []
+    const req = () => {
+      const r = new Request('http://localhost/', { headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.9' } })
+      ;(r as unknown as Record<symbol, string>)[Symbol.for('pyreon.remoteAddress')] = '10.0.0.1'
+
+      return r
+    }
+    await server({ format: (e) => (entries.push({ ...e }), null) })(req())
+    await server({ format: (e) => (entries.push({ ...e }), null), trustProxy: 1 })(req())
+    await server({ format: (e) => (entries.push({ ...e }), null), trustProxy: 3 })(req())
+    expect(entries.map((e) => e.ip)).toEqual(['10.0.0.1', '203.0.113.9', '10.0.0.1'])
+  })
+
+  it('requests the server builds for itself are never logged: an ISR revalidation, a no-JS form re-render', async () => {
+    const entries: LogEntry[] = []
+    const logger = loggerMiddleware({ format: (e) => (entries.push({ ...e }), null) })
+    const isr = createServer({ routes, config: { mode: 'isr', isr: { revalidate: 0 } }, middleware: [logger] })
+    await (await isr(new Request('http://localhost/'))).text() // MISS
+    await sleep(5)
+    await (await isr(new Request('http://localhost/'))).text() // STALE: background revalidation
+    await sleep(50)
+    expect(entries.map((e) => `${e.method} ${e.path} ${e.status}`)).toEqual(['GET / 200', 'GET / 200'])
+
+    entries.length = 0
+    const action = _defineActionWithId('action_logger_test', async () => ({ ok: true }))
+    try {
+      const forms = createServer({
+        routes: [{ path: '/new', component: () => h(Form, { action }, h('input', { name: 't' })) }],
+        middleware: [logger],
+      })
+      const res = await forms(
+        new Request('http://localhost/new?_action=action_logger_test', {
+          method: 'POST',
+          body: new URLSearchParams({ t: 'x' }),
+          headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://localhost' },
+        }),
+      )
+      expect(res.status).toBe(200)
+      await res.text()
+      expect(entries.map((e) => `${e.method} ${e.path} ${e.status}`)).toEqual([
+        'POST /new?_action=action_logger_test 200',
+      ])
+    } finally {
+      _resetActions()
+    }
   })
 })

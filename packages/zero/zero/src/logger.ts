@@ -17,6 +17,7 @@
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
 
 export interface LoggerConfig {
@@ -42,6 +43,18 @@ export interface LoggerConfig {
    * Default: true in development, false in production.
    */
   colors?: boolean
+  /**
+   * How many reverse proxies sit in FRONT of this server, for `LogEntry.ip`.
+   * Same semantics as `rateLimitMiddleware`'s `trustProxy`: with `false`
+   * (default) forwarded headers are NOT read (a client can write any
+   * `X-Forwarded-For` it likes) and `ip` is the socket address; with `n` it is
+   * the `n`-th `X-Forwarded-For` entry from the right (the one your `n`-th
+   * proxy wrote), else `X-Real-IP`. Setting it on a server that is not behind
+   * that many proxies lets clients choose the logged address.
+   *
+   * Default: `false`
+   */
+  trustProxy?: boolean | number
 }
 
 export interface LogEntry {
@@ -58,10 +71,25 @@ export interface LogEntry {
   duration: number
   timestamp: Date
   userAgent?: string | undefined
-  /** The client's socket address, when the runtime adapter supplied one. */
+  /**
+   * The client's address. Without `trustProxy` it is the SOCKET address the
+   * node and bun adapters supply: behind a reverse proxy or load balancer
+   * that is the proxy's address, and it is `undefined` on the Vercel,
+   * Netlify, Cloudflare and Deno adapters (no socket address is handed to
+   * the app there). Forwarded headers are read only with `trustProxy`.
+   */
   ip?: string | undefined
-  /** The error the server caught while answering this request, if any. */
+  /**
+   * The error the request FAILED with: the server caught it and answered
+   * with an error status (a throwing middleware, API route or render).
+   */
   error?: unknown
+  /**
+   * An error reported through `ctx.reportError` (a failed server action)
+   * while the request was answered normally: `status` is what was sent.
+   * Not a failed request.
+   */
+  reportedError?: unknown
 }
 
 const COLORS = {
@@ -104,16 +132,27 @@ function defaultFormat(entry: LogEntry, colors: boolean): string {
   const dim = colors ? COLORS.dim : ''
   const reset = colors ? COLORS.reset : ''
 
-  return `  ${methodColor(entry.method, colors)} ${entry.path} ${statusColor(entry.status, colors)} ${dim}${dur}${reset}`
+  const reported = entry.error === undefined && entry.reportedError !== undefined ? ' (error reported)' : ''
+
+  return `  ${methodColor(entry.method, colors)} ${entry.path} ${statusColor(entry.status, colors)} ${dim}${dur}${reset}${reported}`
 }
 
-/** Print one entry: `console.error` with the error for a failed request, `console.log` otherwise. */
+/**
+ * Print one entry: `console.error` with the error for a failed request,
+ * `console.warn` with it for a reported error on a request that was answered
+ * normally, `console.log` otherwise.
+ */
 function emit(entry: LogEntry, config: LoggerConfig | undefined, colors: boolean): void {
   const line = config?.format ? config.format(entry) : defaultFormat(entry, colors)
   if (!line) return
   if (entry.error !== undefined) {
     // oxlint-disable-next-line no-console
     console.error(line, entry.error)
+    return
+  }
+  if (entry.reportedError !== undefined) {
+    // oxlint-disable-next-line no-console
+    console.warn(line, entry.reportedError)
     return
   }
   // oxlint-disable-next-line no-console
@@ -128,8 +167,15 @@ function emit(entry: LogEntry, config: LoggerConfig | undefined, colors: boolean
  * covers the other middleware too. The duration ends when the response is
  * produced (time to headers), not when a streamed body finishes; the logger
  * never holds or reads the response. A request that failed is logged with
- * its 500 and the error, through `console.error`. Runs from the response
- * hook `createServer` and `zero dev` apply to every response.
+ * its error status and the error, through `console.error`; an error reported
+ * through `ctx.reportError` on a request that was still answered (a failed
+ * server action) is logged with the status sent, marked as reported, through
+ * `console.warn`. An error while a STREAMED body is already sending is not on
+ * the line (the line was written when the response started); `onError`
+ * receives it with phase `'stream'`. Runs from the response hooks every
+ * entry applies: `createServer`, `zero dev` and `@pyreon/server`'s
+ * `createHandler`. Calling the middleware by hand outside them logs nothing:
+ * there is no response to report.
  *
  * @example
  * ```ts
@@ -149,13 +195,13 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
   const skip = config?.skip ?? ['/__', '/@', '/node_modules']
   const isDev = typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'
   const colors = config?.colors ?? isDev
+  const hops = trustedProxyHops(config?.trustProxy ?? false)
 
   return (ctx: MiddlewareContext) => {
     // Skip internal paths
     if (skip.some((p) => ctx.url.pathname.startsWith(p))) return
 
     const start = performance.now()
-    const remote = ctx.locals.remoteAddress
     const entry: LogEntry = {
       method: ctx.req.method ?? 'GET',
       path: ctx.path,
@@ -163,13 +209,14 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
       duration: 0,
       timestamp: new Date(),
       userAgent: ctx.req.headers.get('user-agent') ?? undefined,
-      ip: typeof remote === 'string' ? remote : undefined,
+      ip: trustedClientAddress(ctx, hops),
     }
 
-    onResponse(ctx, (response, _request, error) => {
+    onResponse(ctx, (response, _request, outcome) => {
       entry.status = response.status
       entry.duration = performance.now() - start
-      if (error !== undefined) entry.error = error
+      if (outcome?.error !== undefined) entry.error = outcome.error
+      if (outcome?.reported !== undefined) entry.reportedError = outcome.reported
       emit(entry, config, colors)
 
       return response

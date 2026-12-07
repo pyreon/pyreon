@@ -7,7 +7,7 @@ import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
-import { applyResponseHooks, recordResponseError } from "./response-hooks";
+import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
@@ -1554,6 +1554,11 @@ async function dispatchDevPipeline(
 		locals: {},
 	};
 	if (req.socket?.remoteAddress) ctx.locals.remoteAddress = req.socket.remoteAddress;
+	// This pipeline is the outermost entry in dev: it runs the request's
+	// response hooks, as `createServer` does in production. A reported error
+	// (a failed server action) reaches them marked as reported.
+	claimResponseHooks(webReq);
+	ctx.reportError = (err) => recordResponseError(webReq, err, true);
 
 	// `/api/*` that no pipeline middleware, fs API route or page route claimed belongs to the user's own dev middleware
 	// (`configureServer`, registered after Zero's) — the same W24 carve-out the SSR and 404 handlers apply. Answering
