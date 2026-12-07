@@ -698,6 +698,14 @@ export function createISRHandler(
           await storeRevalidated(key, finalRes, scoped, originalReq)
         }
       } finally {
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId)
+          // Leak-class I diagnostic — emit one per cleared timer. Healthy
+          // count = revalidation-attempts (every attempt should clear its
+          // timer in finally). A LOWER count than revalidations means
+          // clearTimeout failed to fire — the orphan-timer leak is back.
+          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('isr.revalidate.timerClear')
+        }
         scoped.release()
       }
     } catch (err) {
@@ -721,14 +729,6 @@ export function createISRHandler(
         }
       }
     } finally {
-      if (timeoutId !== undefined) {
-        clearTimeout(timeoutId)
-        // Leak-class I diagnostic — emit one per cleared timer. Healthy
-        // count = revalidation-attempts (every attempt should clear its
-        // timer in finally). A LOWER count than revalidations means
-        // clearTimeout failed to fire — the orphan-timer leak is back.
-        if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('isr.revalidate.timerClear')
-      }
       _endRender(ticket)
       revalidating.delete(key)
     }
