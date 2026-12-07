@@ -259,7 +259,7 @@
   },
   "dependencies": {
     "@capsizecss/core": "^4.1.3",
-    "@capsizecss/metrics": "^4.4.0",
+    "@capsizecss/metrics": "^4.5.0",
     "@capsizecss/unpack": "^4.0.1",
     "@pyreon/compiler": "workspace:^",
     "@pyreon/head": "workspace:^",
