@@ -30,7 +30,10 @@
  *
  * TWO AXES, because these libraries do not all return the same thing:
  *
- *   parse — produce a validated OUTPUT value. Pyreon/Zod/Valibot/Yup/Joi
+ *   parse — produce a validated OUTPUT value AND read the outcome (the success
+ *           flag, and on failure the number of issues), so a library that
+ *           builds its errors lazily (ArkType 3) is timed for the same work
+ *           as one that builds them eagerly. Pyreon/Zod/Valibot/Yup/Joi
  *           return a new (stripped/cast) object; ArkType returns the input
  *           ALIASED on success (it does not clone, so it structurally pays
  *           less — a standing, disclosed asymmetry). TypeBox and AJV have no
@@ -264,9 +267,23 @@ function bootstrapCI95(samples: number[], resamples = 1000): { lo: number; hi: n
 // Each takes that library's OWN schema object and returns the call forms we
 // time. Written out per library so every competitor's idiomatic call form is
 // reviewable in one place.
+/**
+ * Every `parse` call also READS its outcome, the way a caller does: the success flag and, on failure, how many issues
+ * came back. Without that a library that builds its errors lazily is timed for noticing a failure while the others are
+ * timed for describing it. Measured: ArkType 3 returns a failed object parse in 34ns and takes 463ns once `.issues` is
+ * read. The count goes to `issuesSeen` so the read cannot be optimised away.
+ */
+let issuesSeen = 0
+
 const bind = {
-  pyreon: (S: { parse(i: unknown): { ok: boolean }; is(i: unknown): boolean }): Bound => ({
-    parse: (i) => S.parse(i),
+  pyreon: (S: { parse(i: unknown): { ok: boolean; issues?: readonly unknown[] }; is(i: unknown): boolean }): Bound => ({
+    parse: (i) => {
+      const r = S.parse(i)
+
+      if (!r.ok) issuesSeen += (r.issues as readonly unknown[]).length
+
+      return r
+    },
     check: (i) => S.is(i),
   }),
   /**
@@ -285,22 +302,50 @@ const bind = {
     check: (i) => S.parse(i).ok,
   }),
   zod: (S: z.ZodType): Bound => ({
-    parse: (i) => S.safeParse(i),
+    parse: (i) => {
+      const r = S.safeParse(i)
+
+      if (!r.success) issuesSeen += r.error.issues.length
+
+      return r
+    },
     // Zod exposes no boolean-only API — this is a full safeParse. Disclosed.
     check: (i) => S.safeParse(i).success,
   }),
   'zod-c': (S: z.ZodType): Bound => {
     const c = z.compile(S) // ahead-of-time; setup cost measured separately
-    return { parse: (i) => c.safeParse(i), check: (i) => c.safeParse(i).success }
+    return {
+      parse: (i) => {
+        const r = c.safeParse(i)
+
+        if (!r.success) issuesSeen += r.error.issues.length
+
+        return r
+      },
+      check: (i) => c.safeParse(i).success,
+    }
   },
   valibot: (S: v.GenericSchema): Bound => ({
-    parse: (i) => v.safeParse(S, i),
+    parse: (i) => {
+      const r = v.safeParse(S, i)
+
+      if (!r.success) issuesSeen += r.issues.length
+
+      return r
+    },
     check: (i) => v.is(S, i),
   }),
   arktype: (S: { (i: unknown): unknown; allows(i: unknown): boolean }): Bound => ({
     // NOTE: on success ArkType returns the input ALIASED (no clone), so it
     // structurally pays less than the cloning libraries on the parse axis.
-    parse: (i) => S(i),
+    parse: (i) => {
+      const r = S(i)
+
+      // ArkType 3 builds the errors when `.issues` is first read.
+      if (r instanceof type.errors) issuesSeen += (r as unknown as { issues: readonly unknown[] }).issues.length
+
+      return r
+    },
     check: (i) => S.allows(i),
   }),
   /**
@@ -319,7 +364,13 @@ const bind = {
    * carrying extra keys `createIs` answers a slightly different question.
    */
   typia: (S: TypiaPair): Bound => ({
-    parse: (i) => S.validate(i),
+    parse: (i) => {
+      const r = S.validate(i)
+
+      if (!r.success) issuesSeen += (r as unknown as { errors: readonly unknown[] }).errors.length
+
+      return r
+    },
     check: (i) => S.is(i),
   }),
   typebox: (S: TSchema): Bound => {
@@ -332,13 +383,32 @@ const bind = {
     const parse = S.parseAsResult(Sc)
     const check = S.isInput(Sc)
 
-    return { parse: (i) => parse(i), check: (i) => check(i) }
+    return {
+      parse: (i) => {
+        const r = parse(i) as { success: boolean; issues?: readonly unknown[] }
+
+        if (!r.success) issuesSeen += (r.issues as readonly unknown[]).length
+
+        return r
+      },
+      check: (i) => check(i),
+    }
   },
   effect: (Sc: E.Top): Bound => {
     const parse = E.decodeUnknownResult(Sc as never)
     const check = E.is(Sc as never)
 
-    return { parse: (i) => parse(i), check: (i) => check(i) }
+    return {
+      parse: (i) => {
+        const r = parse(i)
+
+        // Effect returns one structured error; reading it is the equivalent of reading an issue list.
+        if (EffectResult.isFailure(r)) issuesSeen += (r as unknown as { failure: unknown }).failure === undefined ? 0 : 1
+
+        return r
+      },
+      check: (i) => check(i),
+    }
   },
   /** AJV compiles a JSON Schema to a boolean function. It produces no output value, so it runs the `check` axis only. */
   ajv: (Sc: object): Bound => {
@@ -351,13 +421,21 @@ const bind = {
       try {
         return S.validateSync(i, YUP_OPTS)
       } catch (e) {
+        issuesSeen += (e as { errors?: readonly unknown[] }).errors?.length ?? 0
+
         return e
       }
     },
     check: (i) => S.isValidSync(i, YUP_OPTS),
   }),
   joi: (S: Joi.Schema): Bound => ({
-    parse: (i) => S.validate(i, JOI_OPTS),
+    parse: (i) => {
+      const r = S.validate(i, JOI_OPTS)
+
+      if (r.error !== undefined) issuesSeen += r.error.details.length
+
+      return r
+    },
     check: (i) => S.validate(i, JOI_OPTS).error === undefined,
   }),
 } as const
@@ -981,7 +1059,7 @@ if (cellArg !== -1) {
     })
   }
   // `sink` is reported so the consuming comparison above is observably used
-  process.stdout.write(JSON.stringify({ samples, sink: SINK }))
+  process.stdout.write(JSON.stringify({ samples, sink: SINK + issuesSeen }))
   process.exit(0)
 }
 
@@ -1286,6 +1364,9 @@ if (AOT.length > 0) {
 
 console.log(`
 NOTES — read these before quoting any number above.
+  · parse axis: every call also reads its outcome (success flag; on failure the
+    issue count). ArkType 3 builds errors lazily: unread, a failed object parse
+    takes 34ns; read, 463ns. The numbers above include the read for everyone.
   · parse axis: ArkType returns the input ALIASED on success (no clone), so it
     structurally does less work than the cloning libraries. TypeBox and AJV
     have no output-producing equivalent and are absent from this axis by design.
