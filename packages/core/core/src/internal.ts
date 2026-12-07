@@ -23,7 +23,6 @@ export {
   setContextStackProvider,
 } from './context'
 export { _copyProp, _mergePropsExcept, _mergePropsOmit, _pickProps, REACTIVE_PROP } from './props'
-export { _gated, _isGated } from './show'
 export { _setSuspenseHydrating } from './suspense'
 export { isSafeImageDataUri } from './url-guard'
 export { _IslandIds, _nextIslandIdPrefix, _requestIdFrame, _resetIdCounter } from './unique-id'

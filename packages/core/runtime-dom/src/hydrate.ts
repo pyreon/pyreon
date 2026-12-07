@@ -28,7 +28,6 @@ import {
 import {
   dispatchToErrorBoundary,
   propagateError,
-  _isGated,
   _isVNodeLike,
   _setSuspenseHydrating,
   _runHooked,
@@ -40,7 +39,6 @@ import {
   getContextOwner,
   type RunCapture,
   type SubscriberHost,
-  runUntracked,
   runWithContextOwner,
   setContextOwner,
   setCurrentScope,
@@ -374,13 +372,6 @@ function soleAccessorChild(children: VNodeChild[] | undefined): (() => VNodeChil
  * captured work always lands somewhere.
  */
 function primeAccessor<T>(child: () => T): { initial: T; acc: () => T } {
-  // A GATED accessor (`_gated` in @pyreon/core) memoizes its branch, so a
-  // second call only re-reads its key: sample it untracked and hand the binding
-  // the accessor itself, whose first tracked call subscribes to the key and
-  // returns the sampled branch. Wrapping it would drop the brand the boundary
-  // keys its skip on. Its branch renders untracked and outside any inner-effect
-  // window, so there is no captured work to re-home.
-  if (_isGated(child)) return { initial: runUntracked(child), acc: child }
   const reads: SubscriberHost[] = []
   const run: RunCapture = { inner: null, cleanups: null }
   let initial: T
@@ -433,7 +424,6 @@ function hydrateSoleAccessorChild(
   // is in place rather than a double mount (mirrors the marker path).
   if (
     (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-    !_isGated(child) &&
     first !== null &&
     first.nodeType === Node.TEXT_NODE &&
     first.nextSibling === null
@@ -816,11 +806,8 @@ function hydrateReactiveChild(
       // value on its first run, so recovery is in-place rather than a
       // double-mount. Only the value is corrected; the mismatch is reported.
       const only = domNode.nextSibling
-      // A GATED accessor (`<Show>`, a compiled conditional) is never a text
-      // binding (see `mountAccessorChild`): its range is adopted below.
       if (
         (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-        !_isGated(child) &&
         only &&
         only.nodeType === Node.TEXT_NODE &&
         only.nextSibling === end
@@ -896,10 +883,7 @@ function hydrateReactiveChild(
     return [cleanup, domNode]
   }
 
-  if (
-    (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-    !_isGated(child)
-  ) {
+  if (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') {
     return hydrateReactiveText(
       child as () => string | number | boolean | null | undefined,
       domNode,

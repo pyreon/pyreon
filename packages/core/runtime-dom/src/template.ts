@@ -1,5 +1,5 @@
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { _gated, _isStructuralChild } from '@pyreon/core/internal'
+import { _isStructuralChild } from '@pyreon/core/internal'
 import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import {
   _effectOwned,
@@ -1999,6 +1999,27 @@ function condKey(v: unknown, b: CondBranch): unknown {
   return v ? true : b === 0 ? v : false
 }
 
+/**
+ * The accessor a hydrated `_cond` hands the slot hydrator: it returns the SAME
+ * branch value for as long as the key holds, rendering a branch (untracked)
+ * only when the key changes, so the boundary that adopts the server nodes
+ * (`mountReactive`, or a text binding) sees an unchanged value and keeps the
+ * branch. Its tracked reads are the test's. One key and one value per slot,
+ * released with it.
+ */
+function gatedAccessor(key: () => unknown, render: (k: unknown) => VNodeChild): () => VNodeChild {
+  let last: unknown = COND_UNSET
+  let value: VNodeChild = null
+  return () => {
+    const k = key()
+    if (!Object.is(k, last)) {
+      value = runUntracked(() => render(k))
+      last = k
+    }
+    return value
+  }
+}
+
 /** A branch's value for the general renderer (hydration's gated accessor). */
 function condValue(br: CondBranch, k: unknown): VNodeChild {
   if (br === 0) return k as VNodeChild
@@ -2038,11 +2059,12 @@ function condValue(br: CondBranch, k: unknown): VNodeChild {
  * catching a child throw re-runs it) is superseded by the nested run; the
  * outer run disposes what it built (`gen`, as `mountReactive`'s `generation`).
  *
- * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator a GATED
- * accessor over the same key (`_gated` in @pyreon/core): the server nodes of
- * the current branch are adopted through the same range handling `_mountSlot`
- * uses, and the boundary that owns them afterwards (`mountReactive`) skips
- * every re-run whose key is unchanged, exactly like a client mount.
+ * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator a gated
+ * accessor over the same key (`gatedAccessor`): the server nodes of the current
+ * branch are adopted through the same range handling `_mountSlot` uses, and the
+ * boundary that owns them afterwards skips every re-run that returns the value
+ * already mounted (`mountReactive`, the poly text core), so the branch is kept
+ * exactly like a client mount.
  *
  * @param sole - `1` when the slot is its element's sole child (see `_mountSlot`)
  * @param receiver - `this` for a depth-1 member test that is not a signal
@@ -2061,7 +2083,7 @@ export function _cond(
   if (_slotHydrator !== null) {
     const open = serverSlot(placeholder, sole)
     if (open !== undefined) {
-      const acc = _gated(() => condKey(read(), b), (k) => condValue(k ? a : b, k))
+      const acc = gatedAccessor(() => condKey(read(), b), (k) => condValue(k ? a : b, k))
       return _slotHydrator(acc as unknown as VNodeChild, parent, open)
     }
     // A MID slot whose server content was one text node, which the verifier

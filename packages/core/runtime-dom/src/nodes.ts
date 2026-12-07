@@ -1,5 +1,4 @@
 import type { VNode, VNodeChild } from '@pyreon/core'
-import { _isGated } from '@pyreon/core/internal'
 import {
   _abortOwnerFrame,
   _closeOwnerFrame,
@@ -208,15 +207,10 @@ export function mountReactive(
   // accessor result that must not read as "same as last time" on the first run.
   const NEVER_RAN: unique symbol = Symbol('pyreon.never-ran') as never
   let lastValue: unknown = NEVER_RAN
-  // A copy of the array mounted last time, kept ONLY when it holds a compiled
-  // template (`__isNative`). `value === lastValue` cannot tell "the same array,
+  // A copy of the array mounted last time. `value === lastValue` cannot tell "the same array,
   // unchanged" from "the same array, mutated in place" (`signal.trigger()`), so
   // the skip below also compares the elements against this snapshot.
   let lastItems: unknown[] | null = null
-  // A GATED accessor (`<Show>`, a hydrated compiled conditional — see `_gated`
-  // in @pyreon/core) returns the same object for as long as its condition's
-  // key holds, so for it identity IS "unchanged", whatever the value's kind.
-  const gated = _isGated(accessor)
 
   // Owned by the cleanup returned below, not the ambient scope (`_effectOwned`).
   const e = _effectOwned(() => {
@@ -270,11 +264,21 @@ export function mountReactive(
     // multi-child `<Show>`), and the same destruction applies to every one. The
     // array is skipped only when it is the same array AND every element is the
     // same object as when it was mounted — a mutated array re-mounts as always.
+    // ...and finally the rule is simply "the value already mounted": any value
+    // that is not an array (a VNode, a NativeItem, a primitive, nothing) is the
+    // same render when it is the same object, so it is skipped whatever its
+    // kind. A conditional boundary depends on it: `<Show>` hands back the same
+    // `children` object for as long as `when` stays truthy, and a compiled
+    // conditional's gated accessor (`_cond` hydration) the same branch value,
+    // so the mounted branch (DOM, component state, an input's value) is kept
+    // on a re-run that keeps the verdict. Before, only a NativeItem was kept,
+    // and a component or `h()` child was rebuilt on every re-run. An ARRAY is
+    // still compared element by element against its snapshot (kept only for
+    // every array mounted), so `trigger()` after an in-place mutation
+    // re-mounts and a multi-child `<Show>` keeps its children.
     if (
       value === lastValue &&
-      (gated ||
-        (value as { __isNative?: boolean } | null)?.__isNative === true ||
-        (lastItems !== null && sameItems(value as unknown[], lastItems)))
+      (lastItems !== null ? sameItems(value as unknown[], lastItems) : !Array.isArray(value))
     ) {
       if (process.env.NODE_ENV !== 'production') {
         _countSink.__pyreon_count__?.('runtime.mountReactive.identitySkip')
@@ -294,10 +298,7 @@ export function mountReactive(
     // Recorded only once the teardown has actually happened, so a throw from
     // `accessor()` above leaves the previous mount and its record intact.
     lastValue = value
-    lastItems =
-      Array.isArray(value) && value.some((v) => (v as { __isNative?: boolean } | null)?.__isNative === true)
-        ? value.slice()
-        : null
+    lastItems = Array.isArray(value) ? value.slice() : null
     // NOTE: `typeof value === 'function'` is a VALID accessor return — a nested
     // `() => VNodeChild` (the `{() => show() ? <A /> : null}` pattern), which
     // mountChild handles reactively. Do NOT warn on function returns.

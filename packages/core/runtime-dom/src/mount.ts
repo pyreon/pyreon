@@ -24,7 +24,6 @@ import {
   propagateError,
   _childText,
   _isStructuralChild,
-  _isGated,
   _isVNodeLike,
   _devMarkOwnerAlias,
   _runHooked,
@@ -1187,9 +1186,15 @@ export function createPolyTextCore(
   // the nested call owns the binding now, and keeping both left the outer
   // subtree on screen with no cleanup pointing at it.
   let applyGen = 0
+  // The structural value mounted now (`mode === 'sub'`). A re-run that hands
+  // back the SAME non-array object keeps the mount, as `mountReactive` does
+  // (an array may have been mutated in place): a `<Show>` whose fallback is
+  // text keeps its child here once it flipped to it.
+  let mountedValue: VNodeChild | undefined
 
   return {
     apply(v: VNodeChild): void {
+      if (mode === 'sub' && v === mountedValue && !Array.isArray(v)) return
       const myGen = ++applyGen
       if (isPolyTextish(v)) {
         if (mode === 'sub') {
@@ -1234,6 +1239,7 @@ export function createPolyTextCore(
         return
       }
       subCleanup = mounted
+      mountedValue = v
     },
     dispose(): void {
       if (mode === 'sub') {
@@ -1398,11 +1404,6 @@ function mountAccessorChild(
   parent: Node,
   anchor: Node | null,
 ): Cleanup {
-  // A GATED accessor (`<Show>`) keeps its branch while its condition's key
-  // holds, so it is never a text binding: the text path re-runs the accessor
-  // into a swap core that rebuilds a subtree on every run. Straight to the
-  // general boundary, which skips a re-run whose value is unchanged.
-  if (_isGated(child)) return handOffStructural(child, null, parent, anchor, undefined)
   const depthAtEntry = _elementDepth
   const ownerAtSetup = getContextOwner()
   // Built lazily, on the first non-text value (see `bindPolymorphicText`).

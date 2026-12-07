@@ -30,7 +30,7 @@ import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, test } from 'vitest'
 import { _applyProps, _setAttr, _setStyle, _setStyleOnce, bindPolymorphicText, mountChild, _bindProp} from '../index'
-import { _bindDirect, _bindText, _mountSlot, _textSlot, _setChild, _setChildAt, _tpl } from '../template'
+import { _bindDirect, _bindText, _mountSlot, _cond, _textSlot, _setChild, _setChildAt, _tpl } from '../template'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const RUNTIME_DEPS = {
@@ -45,6 +45,7 @@ const RUNTIME_DEPS = {
   _setStyleOnce,
   _setAttr,
   _mountSlot,
+  _cond,
   _textSlot,
   _setChild,
   _setChildAt,
@@ -100,7 +101,9 @@ describe('nested component setup — hooks frame', () => {
       'test.tsx',
     )
     expect(code).toContain('_tpl(')
-    expect(code).toContain('_mountSlot(')
+    // A conditional with pure branches is a _cond slot; its boundary mounts the
+    // branch at setup exactly as _mountSlot did.
+    expect(code).toContain('_cond(')
   })
 
   test("a parent's onMount survives a child mounting mid-setup", () => {

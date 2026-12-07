@@ -31,7 +31,7 @@ import { transformSync } from 'esbuild'
 import { Fragment, h, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
-import { _tpl, _bindText, _bindDirect, _mountSlot, _textSlot } from '../template'
+import { _tpl, _bindText, _bindDirect, _mountSlot, _cond, _textSlot } from '../template'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import {
   _applyProps,
@@ -75,6 +75,7 @@ const RUNTIME_DEPS = {
   _setStyleOnce,
   _setAttr,
   _mountSlot,
+  _cond,
   _textSlot,
   _rp,
   _rpd,
