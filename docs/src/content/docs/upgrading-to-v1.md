@@ -397,7 +397,7 @@ npm install                                                  # or bun install / 
 | [Scaffolded multiplatform apps](#scaffolded-multiplatform-apps) | create-multiplatform, native-cli | apps scaffolded with 0.55 or earlier (optional) |
 | [Fixes that change output without an upgrade step](#fixes-that-change-output-without-an-upgrade-step) | compiler, format, time, native-compiler, hooks, primitives, sized-map | none |
 
-### Security and privacy
+### Security and privacy in 0.56
 
 #### A `QueryClient` is request-scoped on the server
 
@@ -534,7 +534,7 @@ createAuth({
 
 **New: a deadline on every request to the provider.** Discovery, the key set, the code exchange, refresh and revocation fail with `timeout` after `timeoutMs` (default 30 000 ms; `createAuth({ timeoutMs })`, `useOidc({ timeoutMs })`). A stalled refresh used to leave every later `refresh()` pending forever; now it fails, keeps the session (status `error`) and the next `refresh()` sends a new request. A provider that rotates refresh tokens with reuse detection may have processed a refresh the client gave up on, so for a slow provider that rotates, raise `timeoutMs` well above its worst response time. On iOS and Android a transport timeout is now reported as `timeout`, not `network_error`. Details: [Auth](/docs/auth).
 
-### Server and rendering
+### Server and rendering in 0.56
 
 #### The server detects the locale with `matchLocale`
 
@@ -638,7 +638,7 @@ Static files can be precompressed at build time on the node and bun adapters wit
 
 **By hand:** fix the import or file the error names (run `vite dev` to see it without a full build), or delete a config the site does not use. The config is now loaded through Vite in a build too, so its imports resolve like the app's (extensionless relative imports, `resolve.alias`, `.tsx`). A config that only sets `components` or `mdxDir` may leave out `collections`. Collection names may now be any string (`docs-en`, `2024`, `class`); a name with `/`, `\` or a control character is rejected at load, and a name with characters outside letters, digits, `-`, `_`, `.` and `~` is URL-encoded in default page URLs (sitemap, RSS, search documents).
 
-### Fundamentals
+### Fundamentals in 0.56
 
 #### A timeout is a `TimeoutError`, also inside middleware
 
@@ -701,7 +701,7 @@ Three changes to `@pyreon/command`, each with its own step:
   ```
 - **Retry.** `palette.retry()` asks the sources that failed for the current query again, and `palette.canRetry()` says whether there is one. The default dialog shows a Retry button under the error; in your own layout, `<CommandError retry />` adds it. See [Pages and async sources](/docs/command#pages-and-async-sources).
 
-### Native targets
+### Native targets in 0.56
 
 #### Kotlin enums carry their string
 
