@@ -129,10 +129,10 @@ export function generatePackageJson(
       deps[dep] = pyreonVersion(dep)
     } else if (dep.startsWith('@tanstack/')) {
       deps[dep] = dep.includes('query')
-        ? '^5.107.1'
+        ? '^5.108.6'
         : dep.includes('table')
           ? '^9.3.1'
-          : '^3.19.11'
+          : '^3.19.17'
     } else if (dep === 'zod') {
       deps[dep] = '^4.6.7'
     }
