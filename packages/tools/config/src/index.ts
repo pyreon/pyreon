@@ -200,7 +200,12 @@ export interface LatheSection {
    */
   nativeAuth?: {
     bearer: {
-      /** The module that exports the store: relative to the project root, or a package / alias specifier. */
+      /**
+       * The app module that exports the store, as a path relative to the project
+       * root (`'./src/auth'`). A package or tsconfig-alias specifier is refused:
+       * Lathe compiles that file with the native modules to verify them, and it
+       * cannot locate the file from one.
+       */
       from: string
       /** The hook `defineStore` returned (`useAuth`). */
       store: string

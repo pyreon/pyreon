@@ -394,6 +394,46 @@ describe('#4952.3: `nativeAuth` sends the app store’s token from every native 
       }
     }, 300_000)
 
+    // Without a toolchain: `swiftc` / `kotlinc` used to be the only thing that caught a wrong name here.
+    const strictNoToolchain = async (fs: Fs, sec: LatheSection) => {
+      const before = process.env.PYREON_SKIP_NATIVE_VALIDATE
+      process.env.PYREON_SKIP_NATIVE_VALIDATE = '1'
+      try {
+        const r = await run(parseArgv(['generate', '--json', '--dry-run', '--strict-native']), sec, fs)
+        const report = JSON.parse(r.stdout) as { projects: { verify: { files: { verdict: string; warnings: string[] }[] } }[] }
+
+        return { code: r.code, files: report.projects[0]?.verify.files ?? [] }
+      } finally {
+        if (before === undefined) delete process.env.PYREON_SKIP_NATIVE_VALIDATE
+        else process.env.PYREON_SKIP_NATIVE_VALIDATE = before
+      }
+    }
+
+    it.each<[string, Partial<typeof AUTH.bearer>, string, RegExp]>([
+      ['a token the store does not declare', { token: 'tokn' }, STORE, /the store `useAuth` declares no `tokn` \(it declares `token`\), so this module does NOT compile/],
+      ['a store hook the module does not export', { store: 'useSession' }, STORE, /no `@pyreon\/store` store of that name is declared there/],
+      ['a token that is not a string', {}, STORE.replace("signal('')", 'signal(0)'), /`token` is a number in the store `useAuth`: a bearer token is a string/],
+      ['a hook that is not a store', {}, "export const useAuth = () => ({ store: { token: () => 'x' } })\n", /no `@pyreon\/store` store of that name/],
+    ])('%s fails `--strict-native` by name, without swiftc / kotlinc', async (_name, bearer, store, message) => {
+      const fs = memoryFs({ 'openapi.json': TEXT, 'src/auth.ts': store })
+      const sec = { ...section('./src/auth'), nativeAuth: { bearer: { ...AUTH.bearer, ...bearer } } }
+      const { code, files } = await strictNoToolchain(fs, sec)
+      expect(code).toBe(1)
+      expect(files.length).toBeGreaterThan(0)
+      for (const f of files) {
+        expect(f.verdict).toBe('broken')
+        const named = f.warnings.find((w) => message.test(w))
+        expect(named, f.warnings.join('\n')).toBeDefined()
+        expect(classifyWarning(named as string)).toBe('fatal')
+      }
+    }, 300_000)
+
+    it('the right store and token pass `--strict-native` without swiftc / kotlinc', async () => {
+      const { code, files } = await strictNoToolchain(memoryFs({ 'openapi.json': TEXT, 'src/auth.ts': STORE }), section('./src/auth'))
+      expect(code).toBe(0)
+      for (const f of files) expect(f.verdict).toBe('lowers')
+    }, 300_000)
+
     it('a store that exists is compiled with them: no warning about it', async () => {
       const fs = memoryFs({ 'openapi.json': TEXT, 'src/auth.ts': STORE })
       const r = await run(parseArgv(['generate', '--json', '--dry-run']), section('./src/auth'), fs)

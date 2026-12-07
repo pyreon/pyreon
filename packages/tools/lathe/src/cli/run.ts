@@ -867,8 +867,13 @@ async function runChecked(
     const needsNative = staticResult.files.some((f) =>
       f.path.endsWith(".native.tsx"),
     );
-    if (needsNative) native ??= resolveNativeCompiler();
-    const compiler = needsNative ? await native : undefined;
+    // A `nativeAuth` project gets a compiler of its own, which checks the token read against its store.
+    if (needsNative && !config.nativeAuth) native ??= resolveNativeCompiler();
+    const compiler = !needsNative
+      ? undefined
+      : config.nativeAuth
+        ? await resolveNativeCompiler({ nativeAuth: config.nativeAuth })
+        : await native;
     const verify = verifyNative(
       staticResult.files,
       compiler?.transform,

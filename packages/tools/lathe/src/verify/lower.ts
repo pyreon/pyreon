@@ -20,7 +20,9 @@
  * cannot run must not look like one that ran and succeeded.
  */
 
+import type { ResolvedNativeAuth } from '../core/config'
 import type { GeneratedFile } from '../emit/writer'
+import { nativeAuthCheck } from './native-auth'
 
 /**
  * `partial` — the module lowers, but PMTC DROPPED part of it (a field it
@@ -118,7 +120,7 @@ const LEAKS: readonly string[] = [
  * module that could not compile reported `lowers` (audit G1).
  */
 const WARNING_CLASSES: readonly [WarningClass, RegExp][] = [
-  ['fatal', /does NOT compile|reproduced VERBATIM|fails on a symbol|cannot find|unresolved reference|will not (?:build|link)/i],
+  ['fatal', /does NOT compile|reproduced VERBATIM|fails on a symbol|cannot find|unresolved reference|will not (?:build|link)|so the build fails/i],
   ['unlowered', /no recognized fields|silent-drop|stays web|call stays web|cannot be lowered|not lowered|is OMITTED/i],
   ['dropped', /\bdropping\b|dropping field|\bdropped\b/i],
 ]
@@ -623,7 +625,7 @@ export async function resolveTransform(): Promise<TransformFn | undefined> {
  * const report = verifyNative(files, transform, compile)
  * ```
  */
-export async function resolveNativeCompiler(): Promise<{
+export async function resolveNativeCompiler(checks: { nativeAuth?: ResolvedNativeAuth | undefined } = {}): Promise<{
   transform: TransformFn | undefined
   compile: NativeCompilers
   /**
@@ -636,7 +638,7 @@ export async function resolveNativeCompiler(): Promise<{
   try {
     const mod = (await import('@pyreon/native-compiler')) as {
       createModuleIndex?: NativeProject<unknown>['createModuleIndex']
-      createCompiler?: (config: { discovered: readonly unknown[] }) => {
+      createCompiler?: (config: { discovered: readonly unknown[]; plugins?: readonly unknown[] }) => {
         transform: TransformFn & NativeProject<unknown>['transform']
       }
       transform?: TransformFn
@@ -650,8 +652,10 @@ export async function resolveNativeCompiler(): Promise<{
     // fetched — exactly as `pyreon-native` discovers them. A library the project does not have simply
     // contributes nothing, and a lowering that depends on it then reports as unlowered.
     const { plugins, stubs } = await loadLibraryPlugins()
+    // `nativeAuth` is checked against the store as the store plugin declared it (`nativeAuthCheck`).
+    const own = checks.nativeAuth ? [nativeAuthCheck(checks.nativeAuth)] : []
     const compiler =
-      plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins }) : undefined
+      plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins, plugins: own }) : undefined
     const options = stubs.length > 0 ? { augment: stubs } : undefined
 
     return {
