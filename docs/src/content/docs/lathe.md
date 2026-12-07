@@ -1759,7 +1759,6 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
 | `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
-| `native-union` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds a `oneOf` / `anyOf` of different shapes (with or without a `discriminator`) — PMTC lowers a union to Swift `Any` / Kotlin `Any`, which neither platform decodes, so that model or component does not build for iOS / Android; the note names every such field, and `--strict-native` fails on it |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
 | `extra-tags` | choice | grouped under the first tag only |
@@ -1822,14 +1821,25 @@ never touched. Commit the manifest with the rest of the output.
   to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
   operation's component) holding it does not build; reported as
   `native-free-form-json`, naming each field.
-- **Unions do not reach native.** A `oneOf` / `anyOf` of different shapes,
-  with or without a `discriminator`, lowers to Swift `Any` / Kotlin `Any` in a
-  native module, so the model holding it does not build; reported as
-  `native-union`, naming each field. (`X | null` is an optional `X`, and a
-  union of string enums is a string; neither is reported.) The plain `swift` /
-  `kotlin` model plugins do declare a union, as an enum / sealed interface.
-  Both notes also reach the verifier: the module is `broken` and
+- **Unions the compiler cannot type do not reach native.** A `oneOf` /
+  `anyOf` of different shapes, with or without a `discriminator`, is typed
+  Swift `Any` / Kotlin `Any` in a native module, which neither platform
+  decodes, so the model holding it does not build. The compiler does not say
+  so; the verifier reads its output and names every `Any`-typed field of a
+  `Codable` struct / `@Serializable` class (`lathe: declaration \`Thing\`:
+  field \`shape\` is \`Any\` …`), so the module is `broken` and
   `--strict-native` fails, whether or not `swiftc` / `kotlinc` are installed.
+  A union the compiler collapses to one type is not reported, because it
+  builds: a string or a `uuid` string, a string or a string enum, the same
+  `$ref` twice, two integer enums (`X | null` is an optional `X`). The plain
+  `swift` / `kotlin` model plugins do declare a union, as an enum / sealed
+  interface. The module's schema, which the web build also validates every
+  response with, accepts every member of the union.
+- **A compile that ran outranks a prediction.** When `swiftc` / `kotlinc`
+  compile a module, a warning that predicts a failure that compile could have
+  caught no longer counts against it (it is still reported). One the stub
+  compile cannot see (`kotlinc` runs without the kotlinx.serialization plugin:
+  "does NOT compile on the real build") still does.
 - **Model keys a native struct cannot declare.** A model with both `x-m` and
   `xM` (one Swift property, `xM`), or `a` and `A` (one Kotlin getter, `getA`),
   or a property named `_`, `CodingKeys` (Swift) or `Companion` (Kotlin, whose

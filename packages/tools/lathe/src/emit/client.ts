@@ -79,10 +79,8 @@ import {
   claim as claimNativeName,
   isNullableStruct,
   isStructType,
-  nativeGaps,
   nativeModelType,
   nativeView,
-  type NativeGap,
   type NativeHoist,
 } from "./native-types";
 import { dialectOf, type ValidatorName } from "./validator";
@@ -105,11 +103,6 @@ export interface ClientOptions {
   responseValidation?: ResponseValidation | undefined;
   /** Native modules only: the store whose token every native request sends (`nativeAuth`). */
   nativeAuth?: ResolvedNativeAuth | undefined;
-  /**
-   * Native modules only: called with a module's path and a warning for each
-   * position it declares that has no native type (`nativeGaps`).
-   */
-  onGap?: ((path: string, warning: string) => void) | undefined;
 }
 
 export const CLIENT_FILE = "client.ts";
@@ -1484,30 +1477,6 @@ function capNativeModelNames(doc: IrDocument): IrDocument {
   };
 }
 
-/** The gaps (`nativeGaps`) in what an operation's native component decodes and sends. */
-export function operationGaps(op: IrOperation, where: string, models: ReadonlyMap<string, IrType>): NativeGap[] {
-  const gaps: NativeGap[] = [];
-  // A stream-only operation's native component decodes the EVENT; its `response` is the raw stream.
-  if (op.response && !isStreamOnly(op)) nativeGaps(nativeView(op.response, models), `${where} response`, gaps);
-  if (op.body?.type) nativeGaps(nativeView(op.body.type, models), `${where} body`, gaps);
-  if (op.stream?.event) nativeGaps(nativeView(op.stream.event, models), `${where} event`, gaps);
-
-  return gaps;
-}
-
-/**
- * A gap as the verifier reads it: a "does NOT compile" warning naming the
- * declaration, so the module's verdict is `broken` and `--strict-native` fails,
- * whether or not `swiftc` / `kotlinc` are on the machine (#4974).
- */
-function gapWarning(gap: NativeGap, declaration: string): string {
-  const what =
-    gap.kind === "union"
-      ? "a `oneOf` / `anyOf` of different shapes, which PMTC lowers to `Any`"
-      : "free-form JSON, which PMTC lowers to `Any`";
-  return `lathe: declaration \`${declaration}\`: \`${gap.path}\` is ${what} (not \`Codable\` in Swift, no serializer in Kotlin), so this module does NOT compile (note \`native-${gap.kind === "union" ? "union" : "free-form-json"}\`).`;
-}
-
 /** Module-scope names a native module binds itself (imports, clients), which `nativeAuth.bearer.store` must not take. */
 const NATIVE_MODULE_BINDINGS = new Set([
   "api", "bearer", "createHttp", "standardSchema", "useQuery", "useMutation", "useStream", "zodSchema", "z", "s",
@@ -1739,11 +1708,6 @@ export function emitNativeModules(
         f.line(`export type ${h.name} = ${tsType(h.type, 0, true, true)}`);
       }
       f.line(`export type ${model.name} = ${tsType(declared, 0, true, true)}`);
-      if (structural) {
-        for (const gap of nativeGaps(nativeModelType(model.name, model.type, modelTypes), model.name)) {
-          opts.onGap?.(path, gapWarning(gap, model.name));
-        }
-      }
     }
 
     for (const op of ops) {
@@ -1758,13 +1722,6 @@ export function emitNativeModules(
       f.line(
         `export const ${op.id} = ${client}.endpoint(${q(`${op.method} ${op.path}`)}${cfg})`,
       );
-    }
-
-    // What a component decodes or sends INLINE (a `$ref` to a struct model is reported at the model, above).
-    for (const op of [...dataOps, ...mutationOps, ...streamOps]) {
-      for (const gap of operationGaps(op, `${op.method} ${op.path}`, modelTypes)) {
-        opts.onGap?.(path, gapWarning(gap, capNativeTypeName(`${typeIdent(op.id)}${dataOps.includes(op) ? "Data" : mutationOps.includes(op) ? "Mutation" : "Stream"}`)));
-      }
     }
 
     // Data components. A component body is the ONLY place `useQuery` lowers —

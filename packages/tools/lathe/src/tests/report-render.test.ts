@@ -42,7 +42,6 @@ const result = (over: Partial<GenerateResult> = {}): GenerateResult => ({
   // silently, which is how the shape drifted in the first place.
   surface: { version: 2, title: 'API', operations: {}, models: {}, aliases: {}, usage: {} },
   documents: [],
-  nativeGaps: new Map(),
   ...over,
 })
 

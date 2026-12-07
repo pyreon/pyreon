@@ -25,7 +25,6 @@ import {
   isMutation,
   nativeMutationBlocker,
   nativeStreamBlocker,
-  operationGaps,
   emitWebEndpoints,
   emitWebQueries,
 } from "../emit/client";
@@ -41,11 +40,11 @@ import { emitSchemas, emitTypes } from "../emit/schema";
 import { emitWebhooks } from '../emit/webhooks'
 import { banner, jsonLiteral, type GeneratedFile } from "../emit/writer";
 import type { ResolvedConfig } from "./config";
-import type { IrDocument, IrNote, IrNoteCode, IrOperation, IrType, Reach } from "./ir";
+import type { IrDocument, IrNote, IrOperation, IrType, Reach } from "./ir";
 import { collectRefNames, usesBigInt, visitTypes } from "./walk";
 import { reachableModels } from "./graph";
 import { byCodeUnit } from "./order";
-import { isNullableStruct, isStructType, nativeGaps, nativeModelType, type NativeGap } from "../emit/native-types";
+import { isNullableStruct, isStructType, nativeModelType, nativeView } from "../emit/native-types";
 import {
   loadOpenApi,
   parsePagination,
@@ -88,14 +87,6 @@ export interface GenerateResult {
    * spec that `$ref`s other files. Watchers regenerate when any changes.
    */
   documents: string[]
-  /**
-   * Per native module (`<tag>.native.tsx`): a warning for each position it
-   * declares that has no native type (free-form JSON, a union). Pass it to
-   * `verifyNative`, which counts each as a "does NOT compile" warning, so the
-   * verdict and `--strict-native` do not depend on `swiftc` / `kotlinc` being
-   * installed.
-   */
-  nativeGaps: ReadonlyMap<string, readonly string[]>
 }
 
 /**
@@ -157,7 +148,7 @@ function* pipeline(
   assertInt64Validation(doc);
   if (config.target === "multiplatform") {
     noteInt64Native(doc);
-    noteNativeGaps(doc, reachOf(doc, config));
+    noteNativeFreeForm(doc, reachOf(doc, config));
   }
   // Frozen from here on, with or without plugins: every emitter reads, none
   // writes, and a plugin is held to the same rule.
@@ -167,7 +158,6 @@ function* pipeline(
   if (config.plugins.includes("queries")) assertHookNames(doc);
   const native = config.target === "multiplatform";
   const files: GeneratedFile[] = [];
-  const nativeGapWarnings = new Map<string, string[]>();
   const reach = reachOf(doc, config);
   const head = banner(doc.title, doc.version);
   const push = (f: { build: (b: string) => GeneratedFile }): void => {
@@ -242,7 +232,6 @@ function* pipeline(
       baseUrl: config.baseUrl,
       validator: config.validator,
       nativeAuth: config.nativeAuth,
-      onGap: (path, warning) => nativeGapWarnings.set(path, [...(nativeGapWarnings.get(path) ?? []), warning]),
     }))
       push(f);
   }
@@ -317,7 +306,7 @@ function* pipeline(
     // breaks the moment anything imports it as a module.
     contents: `${jsonLiteral(surface, 2)}\n`,
   });
-  return { doc, files, reach, surface, documents, nativeGaps: nativeGapWarnings };
+  return { doc, files, reach, surface, documents };
 }
 
 /**
@@ -439,17 +428,14 @@ function noteInt64Native(doc: IrDocument): void {
 }
 
 /**
- * A free-form JSON value, and a `oneOf` / `anyOf` of different shapes, have no
- * native type. The web holds them as `unknown` and a TypeScript union; PMTC
- * lowers both to Swift `Any` (not `Codable`) and Kotlin `Any` (no
- * kotlinx.serialization serializer), without a warning, so a model a native
- * module declares with one does not build, and without `swiftc` / `kotlinc` on
- * the machine nothing said which field it was (#4974 for the union). Reported
- * per model, naming every such field, for the models the native modules
- * actually carry. The native modules also hand the same gaps to the verifier
- * (`nativeGaps`), so `--strict-native` fails on them.
+ * A free-form JSON value has no native type. The web holds it as `unknown`;
+ * PMTC lowers `unknown` to Swift `Any` (not `Codable`) and Kotlin `Any?` (no
+ * kotlinx.serialization serializer), so a model a native module declares with
+ * one does not build — and without `swiftc` / `kotlinc` on the machine nothing
+ * said which field it was. Reported per model, naming every such field, for
+ * the models the native modules actually carry.
  */
-function noteNativeGaps(
+function noteNativeFreeForm(
   doc: IrDocument,
   reach: ReadonlyMap<string, { reach: Reach; reason?: string }>,
 ): void {
@@ -464,51 +450,82 @@ function noteNativeGaps(
   for (const name of [...reachableModels(doc, roots)].sort(byCodeUnit)) {
     const type = models.get(name);
     if (!isStructType(type) && !isNullableStruct(type)) continue;
-    const gaps = nativeGaps(nativeModelType(name, type as IrType, models), name);
-    for (const note of gapNotes(gaps, `the native \`${name}\``, "keep the operations that return it web-only")) {
-      (doc.notes as IrNote[]).push({ code: note.code, at: source.get(name) ?? "#/components/schemas", message: note.message });
-    }
+    const paths: string[] = [];
+    freeFormPaths(nativeModelType(name, type as IrType, models), name, paths);
+    if (paths.length === 0) continue;
+    (doc.notes as IrNote[]).push({
+      code: "native-free-form-json",
+      at: source.get(name) ?? "#/components/schemas",
+      message:
+        `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
+        "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
+        `so the native \`${name}\` does not build. Give the value a schema, or keep the operations that return it web-only.`,
+    });
   }
+  noteOperationFreeForm(doc, models, reach);
+}
+
+/**
+ * The models are not the only roots: a native component also names the response, the request body and the stream
+ * event of its operation directly, and those may hold free-form JSON INLINE (a bare `{ type: object }` response) or
+ * through an alias the native view expands in place (`$ref Bags` → `{ meta: unknown }[]`). A `$ref` to a struct
+ * model stays a name in the view, so what the model walk reports is not reported twice.
+ */
+function noteOperationFreeForm(
+  doc: IrDocument,
+  models: ReadonlyMap<string, IrType>,
+  reach: ReadonlyMap<string, { reach: Reach; reason?: string }>,
+): void {
   for (const op of doc.operations) {
     if (reach.get(op.id)?.reach !== "web+native") continue;
     const where = `${op.method} ${op.path}`;
-    const gaps = operationGaps(op, where, models);
-    for (const note of gapNotes(gaps, `the native component for \`${where}\``, "keep the operation web-only")) {
-      (doc.notes as IrNote[]).push({ code: note.code, at: op.source?.at ?? "#/paths", message: note.message });
-    }
+    const paths = operationFreeFormPaths(op, where, models);
+    if (paths.length === 0) continue;
+    (doc.notes as IrNote[]).push({
+      code: "native-free-form-json",
+      at: op.source?.at ?? "#/paths",
+      message:
+        `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
+        "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
+        `so the native component for \`${where}\` does not build. Give the value a schema, or keep the operation web-only.`,
+    });
   }
 }
 
-/** One note per kind of gap, naming every path of that kind. */
-function gapNotes(
-  gaps: readonly NativeGap[],
-  subject: string,
-  remedy: string,
-): { code: IrNoteCode; message: string }[] {
-  const out: { code: IrNoteCode; message: string }[] = [];
-  const list = (paths: string[]): string =>
-    `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"}`;
-  const free = gaps.filter((g) => g.kind === "free-form").map((g) => g.path);
-  if (free.length > 0) {
-    out.push({
-      code: "native-free-form-json",
-      message:
-        `${list(free)} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
-        "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
-        `so ${subject} does not build. Give the value a schema, or ${remedy}.`,
-    });
-  }
-  const unions = gaps.filter((g) => g.kind === "union").map((g) => g.path);
-  if (unions.length > 0) {
-    out.push({
-      code: "native-union",
-      message:
-        `${list(unions)} a \`oneOf\` / \`anyOf\` of different shapes. PMTC has no native type for a union (it lowers one to Swift \`Any\`, which is not \`Codable\`, and Kotlin \`Any\`, which kotlinx.serialization cannot decode), ` +
-        `so ${subject} does not build. Give the value one shape (a \`patches\` entry), ${remedy}, or use the \`swift\` / \`kotlin\` model plugins, which declare a union as an enum.`,
-    });
-  }
+/** The free-form paths of what an operation's native component decodes and sends. */
+function operationFreeFormPaths(op: IrOperation, where: string, models: ReadonlyMap<string, IrType>): string[] {
+  const paths: string[] = [];
+  // A stream-only operation's native component decodes the EVENT; its `response` is the raw stream.
+  if (op.response && !isStreamOnly(op)) freeFormPaths(nativeView(op.response, models), `${where} response`, paths);
+  if (op.body?.type) freeFormPaths(nativeView(op.body.type, models), `${where} body`, paths);
+  if (op.stream?.event) freeFormPaths(nativeView(op.stream.event, models), `${where} event`, paths);
 
-  return out;
+  return paths;
+}
+
+/** Where a native model view holds `unknown`: `Model.field`, `[]` for an array item, `{}` for a map value. */
+function freeFormPaths(type: IrType, at: string, into: string[]): void {
+  // A `ref` names another struct model, which is checked on its own.
+  switch (type.kind) {
+    case "unknown":
+      into.push(at);
+      break;
+    case "nullable":
+      freeFormPaths(type.inner, at, into);
+      break;
+    case "array":
+      freeFormPaths(type.items, `${at}[]`, into);
+      break;
+    case "union":
+      for (const o of type.options) freeFormPaths(o, at, into);
+      break;
+    case "object":
+      for (const f of type.fields) freeFormPaths(f.type, `${at}.${f.name}`, into);
+      if (type.additional) freeFormPaths(type.additional, `${at}{}`, into);
+      break;
+    default:
+      break;
+  }
 }
 
 /**

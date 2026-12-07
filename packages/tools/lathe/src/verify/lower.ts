@@ -193,11 +193,10 @@ export interface NativeProject<Index> {
 /** What `verifyNative` knows besides the files themselves. */
 export interface VerifyContext<Index = unknown> {
   /**
-   * Per module path, Lathe's own warnings (`GenerateResult.nativeGaps`): the
-   * positions it declares with no native type, which PMTC lowers to `Any`
-   * without a word.
+   * Per module path, the caller's own warnings, classified like the
+   * compiler's (the CLI's: the `nativeAuth` store file does not exist).
    */
-  gaps?: ReadonlyMap<string, readonly string[]> | undefined
+  warnings?: ReadonlyMap<string, readonly string[]> | undefined
   project?: NativeProject<Index> | undefined
 }
 
@@ -222,10 +221,12 @@ export interface NativeCompilers {
  * one bundled here — the version that will actually build the app is the only
  * one whose verdict means anything. `compile`, when given, runs the emitted
  * source through `swiftc` / `kotlinc`: a compile error is the strongest
- * evidence there is, and it outranks every heuristic below. `context.gaps`
- * (`GenerateResult.nativeGaps`) adds Lathe's own warnings per module, and
- * `context.project` compiles the modules as files of the app, with the app
- * files they import.
+ * evidence there is, and it outranks every heuristic below; a SUCCESSFUL compile
+ * outranks them too (`settle`). The emitted source is read for a field typed
+ * `Any` in a `Codable` / `@Serializable` declaration (`undecodableFields`): the
+ * compiler's own decision, which it makes without a warning. `context.warnings`
+ * adds the caller's warnings per module, and `context.project` compiles the
+ * modules as files of the app, with the app files they import.
  */
 export function verifyNative<Index = unknown>(
   files: GeneratedFile[],
@@ -246,7 +247,7 @@ export function verifyNative<Index = unknown>(
     }
   }
 
-  const { gaps, project } = context
+  const { warnings: extra, project } = context
   const out: FileVerdict[] = []
   const emitted: Record<'swift' | 'kotlin', string[]> = { swift: [], kotlin: [] }
   const app = project ? appBuild(native, project) : undefined
@@ -254,7 +255,7 @@ export function verifyNative<Index = unknown>(
     for (const target of ['swift', 'kotlin'] as const) {
       const run = () => (app ? app.transform(file, target) : transform(file.contents, { target }))
       const verdict = verifyFile(file, target, run, {
-        gaps: gaps?.get(file.path) ?? [],
+        warnings: extra?.get(file.path) ?? [],
         compileOne: compile?.[target],
         compileWith: target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles,
         companions: () => app?.companionCode(target) ?? [],
@@ -290,8 +291,8 @@ function compileTogether(
 
 /** How one module is compiled, and what Lathe adds to its warnings. */
 interface FileChecks {
-  /** `GenerateResult.nativeGaps` for this module. */
-  gaps: readonly string[]
+  /** The caller's warnings for this module (`VerifyContext.warnings`). */
+  warnings: readonly string[]
   compileOne: CompileFn | undefined
   compileWith: CompileFilesFn | undefined
   /** The companions' emitted code for this target (empty without a project). */
@@ -310,9 +311,8 @@ function verifyFile(
   try {
     const r = run()
     code = r.code
-    // What Lathe knows the module declares with no native type (`GenerateResult.nativeGaps`): PMTC lowers it
-    // to `Any` without a word, so it is counted here as the "does NOT compile" it is.
-    warnings = [...r.warnings, ...checks.gaps]
+    // A field the compiler typed `Any` is its own decision, made without a warning: read off what it emitted.
+    warnings = [...r.warnings, ...undecodableFields(r.code, target), ...checks.warnings]
   } catch (err) {
     return {
       file: {
@@ -328,14 +328,12 @@ function verifyFile(
   }
   const markers = MARKERS.filter((m) => code.includes(m))
   const leaked = LEAKS.filter((l) => code.includes(l))
-  const declarations = declarationVerdicts(warnings)
   // With companions, a module is compiled WITH them (it names what they declare), never alone.
   const companions = checks.companions()
   const compiled =
     companions.length > 0 ? runCompile(checks.compileWith, [code, ...companions]) : runCompile(checks.compileOne, code)
-  let verdict = decide(markers, leaked, warnings, file.contents)
-  for (const d of declarations) verdict = worse(verdict, d.verdict)
-  if (compiled && 'ok' in compiled && !compiled.ok) verdict = 'broken'
+  const declarations = declarationVerdicts(counted(warnings, compiled))
+  const verdict = settle(decide(markers, leaked, warnings, file.contents), declarations, compiled)
 
   return { file: { path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled }, code }
 }
@@ -400,6 +398,144 @@ function runCompile<T extends string | readonly string[]>(
   } catch (err) {
     return { skipped: `compile threw: ${(err as Error).message}` }
   }
+}
+
+/**
+ * A fatal warning about what the compile that ran does not check. Kotlin is
+ * compiled against stubs WITHOUT the kotlinx.serialization plugin, so what that
+ * plugin generates (a serializer, the companion) is invisible to it, and PMTC
+ * and Lathe say "does NOT compile on the real build" for exactly that.
+ */
+const BEYOND_STUB_COMPILE = /on the real build/i
+
+/**
+ * The warnings that count towards a verdict. A compile that RAN and SUCCEEDED
+ * outranks every fatal warning it could have caught: such a warning predicts a
+ * failure the compile just disproved. One it could not have caught
+ * (`BEYOND_STUB_COMPILE`) still counts. Every warning is still REPORTED.
+ */
+function counted(warnings: readonly string[], compiled: FileVerdict['compiled']): readonly string[] {
+  if (!compiled || !('ok' in compiled) || !compiled.ok) return warnings
+
+  return warnings.filter((w) => classifyWarning(w) !== 'fatal' || BEYOND_STUB_COMPILE.test(w))
+}
+
+/**
+ * The ONE place a module's verdict is settled: the lowering checks (`decide`),
+ * then each declaration's counted warnings (`counted`), then the compile, whose
+ * failure is final.
+ */
+function settle(
+  lowering: Verdict,
+  declarations: readonly DeclarationVerdict[],
+  compiled: FileVerdict['compiled'],
+): Verdict {
+  if (compiled && 'ok' in compiled && !compiled.ok) return 'broken'
+  let verdict = lowering
+  for (const d of declarations) verdict = worse(verdict, d.verdict)
+
+  return verdict
+}
+
+const UNDECODABLE_WHY =
+  'The native compiler types a value that has no single native type as `Any`: a `oneOf` / `anyOf` of different shapes, or free-form JSON. ' +
+  'Give it one shape (a `patches` entry), or keep the operations that carry it web-only.'
+
+/**
+ * Every stored field the compiler typed `Any` (alone or inside a generic) in a
+ * declaration that must decode: a Swift `Codable` struct or class, a Kotlin
+ * `@Serializable` class. Swift's `Any` is not `Codable`, and kotlinx.serialization
+ * has no serializer for it, so the module does not build, and the compiler says
+ * nothing (#4974).
+ *
+ * Read off the EMITTED source, so it is exactly the compiler's decision: a union
+ * the compiler collapses to one type (`string | uuid`, the same `$ref` twice, two
+ * integer enums) is not reported, and needs no prediction here.
+ */
+export function undecodableFields(code: string, target: 'swift' | 'kotlin'): string[] {
+  const found = target === 'swift' ? swiftAnyFields(code) : kotlinAnyFields(code)
+
+  return found.map(({ owner, field, type }) =>
+    target === 'swift'
+      ? `lathe: declaration \`${owner}\`: field \`${field}\` is \`${type}\` in the emitted Swift, and \`Any\` is not \`Codable\`, so this module does NOT compile. ${UNDECODABLE_WHY}`
+      : `lathe: declaration \`${owner}\`: field \`${field}\` is \`${type}\` in the emitted Kotlin, and kotlinx.serialization has no serializer for \`Any\`, so this module does NOT compile on the real build (the stub compile does not run the serialization plugin). ${UNDECODABLE_WHY}`,
+  )
+}
+
+interface AnyField {
+  owner: string
+  field: string
+  type: string
+}
+
+const MENTIONS_ANY = /\bAny\b/
+
+/** `Any`-typed stored properties at the top level of a `Codable` / `Decodable` struct or class. */
+function swiftAnyFields(code: string): AnyField[] {
+  const out: AnyField[] = []
+  const lines = code.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const head = /^\s*(?:(?:public|internal|private|fileprivate)\s+)?(?:final\s+)?(?:struct|class)\s+(\w+)\s*:\s*([^{]*)\{\s*$/.exec(
+      lines[i] as string,
+    )
+    if (!head || !/\b(?:Codable|Decodable)\b/.test(head[2] as string)) continue
+    let depth = 1
+    for (let j = i + 1; j < lines.length && depth > 0; j++) {
+      const line = lines[j] as string
+      if (depth === 1) {
+        const field = /^\s*(?:(?:public|internal|private|fileprivate)\s+)?(?:var|let)\s+(`?\w+`?)\s*:\s*(.+?)(?:\s+=.*)?\s*$/.exec(line)
+        if (field && MENTIONS_ANY.test(field[2] as string)) {
+          out.push({ owner: head[1] as string, field: field[1] as string, type: (field[2] as string).trim() })
+        }
+      }
+      depth += (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0)
+    }
+  }
+
+  return out
+}
+
+/** `Any`-typed constructor properties of a plain `@Serializable` class (one with no custom serializer). */
+function kotlinAnyFields(code: string): AnyField[] {
+  const out: AnyField[] = []
+  const head = /@Serializable\s+(?:(?:public|internal|private)\s+)?(?:data\s+)?class\s+(\w+)\s*\(/g
+  for (let m = head.exec(code); m !== null; m = head.exec(code)) {
+    const params = splitTopLevel(code, m.index + m[0].length)
+    for (const param of params) {
+      const p = /^\s*((?:@[\w.]+(?:\([^)]*\))?\s+)*)(?:(?:public|internal|private|override)\s+)*(?:val|var)\s+(`[^`]+`|\w+)\s*:\s*([\s\S]+?)(?:\s+=[\s\S]*)?\s*$/.exec(
+        param,
+      )
+      // `@Contextual` hands the field to a serializer registered at run time: not this compile's concern.
+      if (!p || /@Contextual\b/.test(p[1] as string) || !MENTIONS_ANY.test(p[3] as string)) continue
+      out.push({ owner: m[1] as string, field: p[2] as string, type: (p[3] as string).replace(/\s+/g, ' ').trim() })
+    }
+  }
+
+  return out
+}
+
+/** The comma-separated items from `start` to the `)` that closes the list, split at depth 0. */
+function splitTopLevel(code: string, start: number): string[] {
+  const items: string[] = []
+  let depth = 0
+  let from = start
+  for (let i = start; i < code.length; i++) {
+    const c = code[i]
+    if (c === '(' || c === '<' || c === '[' || c === '{') depth++
+    else if (c === '>' && code[i - 1] === '-') continue
+    else if (c === ')' || c === '>' || c === ']' || c === '}') {
+      if (depth === 0) {
+        items.push(code.slice(from, i))
+        break
+      }
+      depth--
+    } else if (c === ',' && depth === 0) {
+      items.push(code.slice(from, i))
+      from = i + 1
+    }
+  }
+
+  return items.filter((item) => item.trim().length > 0)
 }
 
 /** Group warnings by the declaration they name; each takes its worst class. */

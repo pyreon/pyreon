@@ -874,7 +874,7 @@ async function runChecked(
       compiler?.transform,
       compiler?.compile,
       {
-        gaps: withMissingStore(fs, config, staticResult.nativeGaps, staticResult.files),
+        warnings: missingStoreWarnings(fs, config, staticResult.files),
         project: nativeProject(fs, config, compiler?.app),
       },
     );
@@ -1066,18 +1066,17 @@ function storeModule(fs: Fs, from: string): string | undefined {
 }
 
 /**
- * `nativeGaps`, plus one fatal warning per native module when the store
- * `nativeAuth` names does not exist: every module imports it, so none builds.
+ * One fatal warning per native module when the store `nativeAuth` names does
+ * not exist: every module imports it, so none builds.
  */
-function withMissingStore(
+function missingStoreWarnings(
   fs: Fs,
   config: ResolvedConfig,
-  gaps: ReadonlyMap<string, readonly string[]>,
   files: readonly { path: string }[],
-): ReadonlyMap<string, readonly string[]> {
+): ReadonlyMap<string, readonly string[]> | undefined {
   const auth = config.nativeAuth;
-  if (!auth || storeModule(fs, auth.from) !== undefined) return gaps;
-  const out = new Map(gaps);
+  if (!auth || storeModule(fs, auth.from) !== undefined) return undefined;
+  const out = new Map<string, string[]>();
   const warning = `lathe: \`nativeAuth.bearer.from\` \`${auth.from}\` does not exist (tried ${MODULE_EXTENSIONS.filter(Boolean).join(", ")}), so the store this module imports is missing and the module does NOT compile.`;
   for (const f of files) if (f.path.endsWith(".native.tsx")) out.set(f.path, [...(out.get(f.path) ?? []), warning]);
 
