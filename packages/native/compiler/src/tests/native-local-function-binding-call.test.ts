@@ -20,6 +20,7 @@ import { Button, Stack, Text } from '@pyreon/primitives'
 function stamp(): string { return 'x' }
 function other(): string { return 'y' }
 `
+
 const app = (body: string, press = 'run'): string => `${HEAD}export function App() {
   const out = signal('')
   const n = signal(1)

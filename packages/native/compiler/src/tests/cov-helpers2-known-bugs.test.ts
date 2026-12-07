@@ -410,10 +410,11 @@ export function App() {
 }`
 
   it('is named today, on both targets', () => {
-    for (const target of ['swift', 'kotlin'] as const)
+    for (const target of ['swift', 'kotlin'] as const) {
       expect(transform(THROWING_EFFECT, { target }).warnings.join('\n'), target).toContain(
         'An `effect()` body, which can throw, is not inside a `try`/`catch`',
       )
+    }
   })
 
   it.fails('Swift: a run is not `try!` (a throw does not terminate the app)', () => {

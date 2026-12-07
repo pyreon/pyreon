@@ -16,8 +16,9 @@ describe('check-coverage --deadline-minutes', () => {
   it('parses whole minutes and rejects anything else', () => {
     expect(parseDeadlineMinutes(undefined)).toBe(null)
     expect(parseDeadlineMinutes('--deadline-minutes=40')).toBe(2_400_000)
-    for (const bad of ['', '0', '-5', '1.5', '40m', ' 40'])
+    for (const bad of ['', '0', '-5', '1.5', '40m', ' 40']) {
       expect(() => parseDeadlineMinutes(`--deadline-minutes=${bad}`)).toThrow(/positive whole number/)
+    }
   })
 
   const timedOut = { timedOut: true }

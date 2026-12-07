@@ -165,11 +165,12 @@ const timeoutFor = (pkg: string): number =>
 export function parseDeadlineMinutes(arg: string | undefined): number | null {
   if (arg === undefined) return null
   const raw = arg.slice('--deadline-minutes='.length)
-  if (!/^[1-9]\d*$/.test(raw))
+  if (!/^[1-9]\d*$/.test(raw)) {
     throw new Error(
       `[Pyreon] --deadline-minutes takes a positive whole number of minutes, got "${raw}". ` +
         'Pass e.g. --deadline-minutes=40, or leave it out for the default deadlines.',
     )
+  }
   return Number(raw) * 60_000
 }
 
@@ -189,8 +190,9 @@ export function coverageExitCode(input: {
 }): 0 | 1 | 3 {
   const { failingResults, problems, otherFailures, bounded } = input
   if (!failingResults && !otherFailures && problems.length === 0) return 0
-  if (bounded && !failingResults && !otherFailures && problems.every((p) => p.timedOut))
+  if (bounded && !failingResults && !otherFailures && problems.every((p) => p.timedOut)) {
     return COVERAGE_EXIT_DEADLINE_ONLY
+  }
   return 1
 }
 

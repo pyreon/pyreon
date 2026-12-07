@@ -104,10 +104,11 @@ export function planTabs(e: JsxElement): { tabs: TabPlan[]; warnings: string[] }
   }
   // Nothing to build a tab bar from: both targets render nothing (Android a comment, iOS an `EmptyView`), so say so
   // rather than ship a screen that silently lost its navigation.
-  if (tabs.length === 0)
+  if (tabs.length === 0) {
     warnings.push(
       '<Tabs>: no usable <Tab> entries, so it renders NOTHING on iOS/Android. Write each <Tab value="…" label="…"> directly inside it.',
     )
+  }
   return { tabs, warnings }
 }
 

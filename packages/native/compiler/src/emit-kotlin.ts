@@ -1028,8 +1028,9 @@ function emitKotlinFunctionValue(e: ExprIR, indent: number): string {
 
     return `if (${cond}) ${emitKotlinFunctionValue(u.then, indent)} else ${emitKotlinFunctionValue(u.otherwise, indent)}`
   }
-  if (u.kind === 'logical' && u.op === '??' && (refersToFunDecl(u.left) || refersToFunDecl(u.right)))
+  if (u.kind === 'logical' && u.op === '??' && (refersToFunDecl(u.left) || refersToFunDecl(u.right))) {
     return `(${emitKotlinFunctionValue(u.left, indent)} ?: ${emitKotlinFunctionValue(u.right, indent)})`
+  }
 
   return emitKotlinExpr(e, indent)
 }
@@ -3410,8 +3411,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       // `g = go` into a function-holding local: a `fun` is referenced as `::go`.
-      if (s.op === '=' && s.target.kind === 'identifier' && _functionNames.has(s.target.name) && refersToFunDecl(s.value))
+      if (s.op === '=' && s.target.kind === 'identifier' && _functionNames.has(s.target.name) && refersToFunDecl(s.value)) {
         return `${emitKotlinExpr(s.target, indent)} = ${emitKotlinFunctionValue(s.value, indent)}`
+      }
       const value = emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).

@@ -49,10 +49,11 @@ export const PROBE_FIXTURES = ['01-stateless.tsx', '02-signal.tsx', '04-event.ts
 
 if (import.meta.main) {
   const dir = process.env.PYREON_VALIDATE_CACHE_DIR
-  if (!dir)
+  if (!dir) {
     throw new Error(
       '[Pyreon] native-verdict-cache-warmth needs PYREON_VALIDATE_CACHE_DIR: the directory the suite reads verdicts from.',
     )
+  }
   // Loaded here, not at the top: the helpers above stay importable by their
   // unit test without pulling in the compiler and every first-party plugin.
   const { transform, validateKotlin, validateSwiftWithStubs } = await import(

@@ -186,9 +186,9 @@ class ScopeWalker {
     const frame = new Map<string, ScopeBinding>()
     for (const s of stmts) {
       // A function type may be optional (`let g: (() => string) | undefined`), as the emitters' `bindsFunction` reads it.
-      if (s.kind === 'let')
+      if (s.kind === 'let') {
         frame.set(s.name, callableIf(unparenExpr(s.expr).kind === 'arrow' || typeIsFunctionOrOptionalFunction(s.declaredType)))
-      else if (s.kind === 'declare') frame.set(s.name, callableIf(typeIsFunctionOrOptionalFunction(s.declaredType)))
+      } else if (s.kind === 'declare') frame.set(s.name, callableIf(typeIsFunctionOrOptionalFunction(s.declaredType)))
     }
     const inner = [...chain, frame]
     for (const s of stmts) this.statement(s, inner)

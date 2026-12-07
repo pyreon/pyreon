@@ -803,8 +803,9 @@ export function exprIsFunctionValued(
     if (nullishOk && x.kind === 'identifier' && x.name === 'undefined') return true
     if (x.kind === 'arrow') return true
     if (x.kind === 'identifier' && isFunction(x)) return true
-    if (x.kind === 'ternary')
-      return (fn(x.then, true) && fn(x.otherwise, true)) && (fn(x.then, false) || fn(x.otherwise, false))
+    if (x.kind === 'ternary') {
+      return fn(x.then, true) && fn(x.otherwise, true) && (fn(x.then, false) || fn(x.otherwise, false))
+    }
     if (x.kind === 'logical' && x.op !== '&&') return fn(x.left, false) && fn(x.right, true)
 
     return unwrapOptionalType(inferType(x, ctx)).kind === 'function'
