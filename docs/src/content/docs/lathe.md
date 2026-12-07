@@ -419,15 +419,29 @@ with a `Model` suffix when its name is a type the generated file itself writes
 derived from the printers' own output, so it cannot fall behind them. The same
 applies to a type an app module routinely uses (`Data`, `URL`, `View`,
 `Result`, `List`, `Error`, `Date`, `Any`), which a model in the same module
-would shadow. This rule starts from the spec's name, not from the TypeScript
-one: the TypeScript client calls a model `Error` `Error_`, and natively it is
-`ErrorModel`; a name only TypeScript reserves (`Record`, `Promise`) keeps its
-spelling.
+would shadow, and to a type Kotlin has in scope in every file without an import
+(`Function`, `Math`, `Record`): an app that imports the models with a wildcard
+would otherwise reach the model for `Math.max(…)`. A library's type (`Request`,
+`Response`) is not reserved.
 
-Type names are PascalCase, as in the TypeScript client: `UserID` is `UserId`
-and `pet-owner` is `PetOwner`. The JSON is unaffected. A name too long for a
-class file is shortened to 96 characters, the rest replaced by a digest of the
-whole name.
+The rule starts from the spec's name, never from the TypeScript one: the
+TypeScript client calls a model `Error` `Error_` and `ApiConfig`
+`ApiConfigModel`, and natively they are `ErrorModel` and `ApiConfig`. Type
+names are PascalCase, as in the TypeScript client: `UserID` is `UserId`,
+`pet-owner` is `PetOwner`, and `Error_` is `Error`, so `ErrorModel`. The JSON
+is unaffected.
+
+When two models want one name, a spec name that IS its native name claims it
+first (a spec's own `ErrorModel` stays `ErrorModel`), then a spec name already
+in PascalCase (`Error`), then any other spelling (`error`, `ERROR`, `Error_`);
+each later one takes the first free `2`, `3`, … (`ErrorModel2`), whatever order
+the spec declares them in. A `naming.model` rename is the native name too.
+
+A name is shortened only when a class file Kotlin writes for it would exceed
+255 bytes (`<Name>$$serializer.class` for a struct, `<Name>$Companion.class` for
+an enum or union, `<Union>$<Case>.class` for a union's case): it keeps the
+longest prefix that fits and a digest of the whole name. Every name that fits
+keeps its spelling.
 
 Property and case names are camelCase. A name that is a Swift or Kotlin
 keyword gets a `_` suffix (`nil_`, `fallthrough_`, `class_`). A key with no
@@ -1212,7 +1226,6 @@ send byte-identical requests. Mocks sit at the BOTTOM of every library — the
 fetch client's fetch, axios's `adapter`, ky's `fetch` option — so interceptors
 and auth run on a mocked request exactly as on a real one.
 
-
 ### Native credentials
 
 A native module (`target: 'multiplatform'`) is compiled ahead of time, so it
@@ -1244,9 +1257,14 @@ The token is read on each request, an empty one sends no `Authorization`
 header, and `bearer` keeps it to the client's own origin, as on the web. `from`
 is a path relative to the project root; the modules import it relative to
 themselves, and `lathe generate` compiles it with them when it verifies the
-native output. A streaming operation stays web-only under `nativeAuth`, by
+native output, checking the token read against the store as the store plugin
+declares it: a store hook `from` does not declare with `defineStore`, a `token`
+the store does not declare, or one that is not a string is named as a module
+that does NOT compile, with or without `swiftc` / `kotlinc`. A streaming
+operation stays web-only under `nativeAuth`, by
 name: the native stream runtime does not apply client middleware, so a native
 stream would open without the token.
+
 ### Serialization the spec states
 
 - **Query `style` / `explode`** — CSV (`form`, `explode: false`), space- and
@@ -1840,6 +1858,16 @@ never touched. Commit the manifest with the rest of the output.
   caught no longer counts against it (it is still reported). One the stub
   compile cannot see (`kotlinc` runs without the kotlinx.serialization plugin:
   "does NOT compile on the real build") still does.
+- **Long names in native modules.** A model, a named inline type
+  (`<Op>Response` / `Body` / `Result` / `Event`) or a data / mutation component
+  is shortened only when the longest class file Kotlin writes for it would
+  exceed 255 bytes: `PyreonZodSchema_<Name>Value$Companion.class` for a model,
+  `<Name>$$serializer.class` for an inline type, and `<File>Kt$<Name>$1$1$1.class`
+  for a data component (six levels for a mutation), where `<File>Kt` is the
+  module's own file class (`Pet_store_nativeKt` for the `pet-store` tag), so a
+  long tag leaves less room. A stream component compiles to no class of its
+  own. A tag so long that its file class leaves no room for any name (over
+  about 220 bytes) is not handled.
 - **Model keys a native struct cannot declare.** A model with both `x-m` and
   `xM` (one Swift property, `xM`), or `a` and `A` (one Kotlin getter, `getA`),
   or a property named `_`, `CodingKeys` (Swift) or `Companion` (Kotlin, whose

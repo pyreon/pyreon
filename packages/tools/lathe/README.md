@@ -598,7 +598,10 @@ header, and `bearer` keeps it to the client's own origin, as on the web. `from`
 is a path relative to the project root (like `output`); the modules import it
 relative to themselves, and `lathe generate` compiles it WITH them when it
 verifies the native output (a missing file is reported as a module that does
-not compile). A streaming operation stays web-only under `nativeAuth`, by name:
+not compile), and checks the token read against the store as the store plugin
+declares it: a store hook `from` does not declare with `defineStore`, a `token`
+the store does not declare, or one that is not a string is named as a module
+that does NOT compile, with or without `swiftc` / `kotlinc`. A streaming operation stays web-only under `nativeAuth`, by name:
 the native stream runtime does not apply client middleware, so a native stream
 would open without the token. The web client is unchanged: it still takes its
 credential from `configureApi({ use: [auth.<scheme>(…)] })`.
@@ -734,8 +737,8 @@ Real, current, and reported per-operation rather than papered over:
 | property names that are not plain identifiers or collide (`x-rate-limit`, `2fa`, `class`, `Type`, `Self`, `URL`, the empty name, a 260-character one, two names that spell alike) | lowers — each is spelled as an identifier (the empty name is `_empty`, `Type` / `Protocol` are backticked in Swift) and keeps its JSON key (Swift `CodingKeys`, Kotlin `@SerialName`); synthesized type names are unique in the module and at most 96 characters (a digest replaces the rest); in the native SCHEMA struct a key that two keys spell alike, or that names something the struct itself declares or calls, is renamed (`_2` / a trailing `_`). Kotlin upgrade note: a rewritten key (`posts.edit`, once `posts_edit`) now decodes under its original key, so data an app SAVED under the old spelling no longer decodes |
 | in a MODEL (its own struct): two property names one Swift property spells (`x-m` and `xM`) or one Kotlin getter (`a` and `A`), a property named `_`, `CodingKeys` (Swift) or `Companion` (Kotlin) | **does not build natively** — the model's struct cannot rename a field without changing the type the app reads, so the native compiler names the keys in a "does NOT compile" warning (verdict `broken`); rename one in the spec |
 | free-form JSON (no schema, a bare `type: object`, `additionalProperties: true`) | **does not build natively** — PMTC lowers `unknown` to Swift `Any` / Kotlin `Any?`, which neither platform decodes; a `native-free-form-json` note names every such field, whether it sits in a model or in an operation's own response, request body or stream event, and the verifier counts it as "does NOT compile" (verdict `broken`, so `--strict-native` fails with or without `swiftc` / `kotlinc`) |
-| a `oneOf` / `anyOf` of different shapes as a field, an array item or an operation's own response (with or without a `discriminator`) | **does not build natively** — PMTC lowers a union to Swift `Any` / Kotlin `Any`, with no warning of its own; a `native-union` note names every such field, and the verifier counts it as "does NOT compile", as for free-form JSON. `X \| null` (an optional `X`) and a union of string enums (a string) are not unions here. The plain `swift` / `kotlin` model plugins do declare a union (an `indirect enum` / `sealed interface`) |
-| a component, operation or property name long enough that a type named after it would exceed a class file name (`kotlinc` writes `<Name>.class`, at most 255 bytes) | lowers — every type and component a native module declares is at most 96 characters, the rest replaced by a digest of the whole name (`Llll…_02df66a5`); the web modules keep the spec's name |
+| a `oneOf` / `anyOf` of different shapes as a field, an array item or an operation's own response (with or without a `discriminator`) | **does not build natively** — PMTC types a value with no single native type as Swift `Any` / Kotlin `Any`, with no warning of its own. The verifier reads the emitted Swift / Kotlin and names every `Any`-typed field of a `Codable` struct / `@Serializable` class as "does NOT compile" (verdict `broken`, so `--strict-native` fails with or without `swiftc` / `kotlinc`). A union PMTC collapses to one type builds and is not reported: a string or a `uuid` string, a string or a string enum, the same `$ref` twice, two integer enums, `X \| null`. The module's schema accepts every member (the WEB build of the module validates its responses with it). The plain `swift` / `kotlin` model plugins do declare a union (an `indirect enum` / `sealed interface`) |
+| a component, operation or property name long enough that a class Kotlin writes for it would exceed a file name (255 bytes) | lowers — a name is shortened only when the LONGEST class file Kotlin writes for it would not fit: `<Name>$$serializer.class` for a struct, `PyreonZodSchema_<Name>Value$Companion.class` for a native module's model, `<File>Kt$<Name>$1$1$1.class` for a data component (six levels for a mutation), counted in UTF-8 bytes and with the module's own file class (`Pet_store_nativeKt` for the `pet-store` tag). It keeps the longest prefix that fits and a digest of the whole name (`Llll…_02df66a5`); every name that fits keeps its spelling. The web modules keep the spec's name. Not handled: a TAG so long that its file class leaves no room (over about 220 bytes) |
 | `POST`/`PUT`/`PATCH`/`DELETE` with a JSON body (or none) and a typed JSON response (or no content) | lowers — the tag module gets a `<Op>Mutation` component: `useMutation<T, E, Vars>(op.mutation())`, which PMTC lowers to the native `PyreonMutation` runtime. `children(mutate, data, isPending, error)` receives the trigger (`data` only when the response is typed); path parameters and the body (`json`, required even where the spec makes it optional) are props, read when `mutate` is called. A success refreshes what the web hook refreshes — natively each target is a URL root (`GET:<url up to its first path param>`) that also covers the paths below it; only targets in the same tag can be named, since the module is one file |
 | a write with a form / multipart / text / binary body, a non-JSON response, a required query / header / cookie parameter, a path parameter named `json` / `children`, or its hook turned off | **web-only** — a native mutation sends path parameters and a JSON body only; the reach report names which |
 | a stream-only `GET` (SSE / NDJSON) with a typed event, or SSE read as `data: 'text'` | lowers — the tag module gets a `<Op>Stream` component (`useStream` over `@pyreon/http/stream`), which PMTC lowers to the native `PyreonStream` runtime: the same wire parser, reconnect with backoff and `Last-Event-ID`, reopened when a path parameter changes |
@@ -1063,15 +1066,26 @@ with a `Model` suffix when its name is a type the generated file itself writes
 derived from the printers' own output, so it cannot fall behind them. The same
 applies to a type an app module routinely uses (`Data`, `URL`, `View`,
 `Result`, `List`, `Error`, `Date`, `Any`), which a model in the same module
-would shadow. This rule starts from the spec's name, not from the TypeScript
-one: the TypeScript client calls a model `Error` `Error_` (a global the
-generated TypeScript spells), and natively it is `ErrorModel`; a name only
-TypeScript reserves (`Record`, `Promise`) keeps its spelling.
+would shadow, and to a type Kotlin has in scope in every file WITHOUT an import
+(`Function`, `Math` and `Record`, from `kotlin.*` / `java.lang.*`): an app that
+imports the models with a wildcard would otherwise reach the model for
+`Math.max(…)`. A library's type (`Request`, `Response`) is not reserved.
 
-Type names are PascalCase, as in the TypeScript client: `UserID` is `UserId`
-and `pet-owner` is `PetOwner`. The JSON is unaffected (a type name never
-reaches the wire). A name too long for a class file is shortened to 96
-characters, the rest replaced by a digest of the whole name.
+The rule starts from the spec's name, never from the TypeScript one: the
+TypeScript client calls a model `Error` `Error_` (a global the generated
+TypeScript spells) and `ApiConfig` `ApiConfigModel` (a name it binds), and
+natively they are `ErrorModel` and `ApiConfig`. Type names are PascalCase, as
+in the TypeScript client: `UserID` is `UserId`, `pet-owner` is `PetOwner`, and
+`Error_` is `Error`, so `ErrorModel`. The JSON is unaffected (a type name never
+reaches the wire).
+
+When two models want one name, a spec name that IS its native name claims it
+first (a spec's own `ErrorModel` stays `ErrorModel`), then a spec name already
+in PascalCase (`Error`), then any other spelling (`error`, `ERROR`, `Error_`);
+each later one takes the first free `2`, `3`, … (`ErrorModel2`). The result does
+not depend on the order the spec declares them in. A `naming.model` rename is
+the native name too. A name is shortened only when a class file Kotlin writes
+for it would exceed 255 bytes (see the table above).
 
 Property and case names are camelCase. A name that is a Swift or Kotlin
 keyword gets a `_` suffix (`nil_`, `fallthrough_`, `class_`). A key with no
