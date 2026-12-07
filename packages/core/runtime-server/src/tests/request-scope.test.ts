@@ -450,6 +450,23 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     expect(await plain.text()).toBe('p')
   })
 
+  it('_releaseResponseBody from a SECOND copy of the module releases a body the first copy held (zero dev)', async () => {
+    // `zero dev` holds through Vite's SSR copy and releases through the
+    // config-side copy (`applyResponseHooks`): the held set is shared.
+    vi.resetModules()
+    const second = await import('../request-scope')
+    expect(second._releaseResponseBody).not.toBe(_releaseResponseBody)
+    const request = new Request('http://localhost/')
+    const scope = _openRequestScope(request)
+    let cancelled = 0
+    const held = scope.run(() => _holdResponseBody(new Response(new ReadableStream({ cancel: () => void cancelled++ }), SSE), request))
+    scope.release()
+    second._releaseResponseBody(held)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(cancelled).toBe(1)
+    expect(scope.run(() => seam().phase())).toBe(0)
+  })
+
   it('_sharedCacheControl: per-visitor requests lose shared-cache directives; others and outside a request unchanged', async () => {
     expect(_sharedCacheControl('public, s-maxage=60')).toBe('public, s-maxage=60')
     const scope = _openRequestScope(new Request('http://localhost/'))

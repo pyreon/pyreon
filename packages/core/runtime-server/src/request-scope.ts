@@ -227,8 +227,15 @@ export function _holdResponseBody(response: Response, request: object): Response
   return out
 }
 
-/** Responses {@link _holdResponseBody} returned holding their request. Weak. */
-const _heldResponses = new WeakSet<Response>()
+/**
+ * Responses {@link _holdResponseBody} returned holding their request. Weak,
+ * and registry-keyed on `globalThis`: `zero dev` holds a body through Vite's
+ * SSR copy of this module and releases a replaced one through the config-side
+ * copy (`applyResponseHooks`), so both copies must see the same set.
+ */
+const _heldResponses: WeakSet<Response> = ((globalThis as unknown as Record<symbol, WeakSet<Response> | undefined>)[
+  Symbol.for('pyreon.request.heldResponses')
+] ??= new WeakSet<Response>())
 
 /**
  * Release the hold {@link _holdResponseBody} put on `response`'s request when
