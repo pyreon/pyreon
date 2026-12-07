@@ -60,9 +60,9 @@
     "@pyreon/runtime-dom": "workspace:^"
   },
   "dependencies": {
-    "@tiptap/core": "^3.34.0",
-    "@tiptap/pm": "^3.34.0",
-    "@tiptap/starter-kit": "^3.34.0",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
     "@pyreon/primitives": "workspace:^"
   },
   "devDependencies": {

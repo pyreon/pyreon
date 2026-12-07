@@ -119,7 +119,7 @@
     "@pyreon/validation": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@pyreon/zero": "workspace:^",
-    "@tanstack/query-core": "^5.107.1",
+    "@tanstack/query-core": "^5.108.6",
     "@vitest/browser-playwright": "^5.1.0",
     "arktype": "^2.2.9",
     "axios": "^1.21.1",
