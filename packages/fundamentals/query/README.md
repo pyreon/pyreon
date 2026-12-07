@@ -33,8 +33,10 @@ function UserProfile(props: { id: string }) {
 }
 
 // One client for the app. On the server it is request-scoped: during a request
-// every call runs on that request's own cache, which starts empty: what code
-// outside a request writes is never rendered by a request. For public data
+// every call runs on that request's own cache, which starts empty. A request is
+// its middleware, API routes, server actions, loaders and render (one scope per
+// request); what code outside a request (startup, jobs) writes is never
+// rendered by a request. For public data
 // every request may read, memoise the `queryFn` or use a second client created
 // with `shareAcrossRequests: true`. See "One client per request on the server" in the docs.
 const getQueryClient = defineQueryClient(() => new QueryClient())

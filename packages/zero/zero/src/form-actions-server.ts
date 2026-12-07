@@ -20,6 +20,7 @@ import type { RouteRecord } from '@pyreon/router'
 import { safeRedirectLocation } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { useRequestLocals } from '@pyreon/server'
+import { _linkSubrequest } from '@pyreon/runtime-server/internal'
 import type { Action, ActionOutcome, ResolvedActionOptions } from './actions-core'
 import { _resolveAction, checkActionOrigin, readActionPayload, runActionHandler } from './actions-core'
 import type { ActionSnapshot, EnhancedActionResponse } from './form'
@@ -192,6 +193,9 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     headers.delete('content-type')
     headers.delete('content-length')
     const getReq = new Request(getUrl, { method: 'GET', headers })
+    // The same visitor's request: its re-render shares the POST's request
+    // scope, so it reads what the action wrote to request-scoped state.
+    _linkSubrequest(getReq, ctx.req)
     carried.set(getReq, { snapshot, locals: { ...ctx.locals }, headers: new Headers(ctx.headers) })
 
     const page = await opts.render(getReq)

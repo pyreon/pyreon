@@ -37,8 +37,8 @@ import {
   serializeLoaderData,
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
-import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
-import { _renderPosition } from '@pyreon/runtime-server/internal'
+import { renderToStream } from '@pyreon/runtime-server'
+import { _inRequestScope, _openRequestScope, _renderPosition } from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
   hasIslandToHydrate,
@@ -287,7 +287,21 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     islands: renderModulePreloads(clientPreload?.islands),
   }
 
-  return async function handler(req: Request): Promise<Response> {
+  // ONE request scope for the whole request (#5012): middleware, API routes,
+  // server actions, loaders and the render all run inside it, so a
+  // request-scoped store or `QueryClient` written by a middleware is what this
+  // request's render reads, and never what another request reads. Opened here
+  // (or joined, when an outer entry such as zero's `createServer` already
+  // opened it for this request) before any user code runs; released when the
+  // response has been produced. A streamed page holds it until the stream
+  // ends (`renderToStream`).
+  function handler(req: Request): Promise<Response> {
+    const scope = _openRequestScope(req)
+
+    return scope.run(() => handle(req)).finally(scope.release)
+  }
+
+  async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const path = url.pathname + url.search
 
@@ -364,7 +378,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       // per-boundary emission is structurally different from the string
       // renderer that `renderPage` centralizes. Preload + redirect handling
       // here mirror renderPage's semantics.
-      return runWithRequestContext(async () => {
+      return _inRequestScope(async () => {
         try {
           provideRequestLocals(ctx.locals)
           // Resolve lazy COMPONENTS into the cache AND run loaders before the
@@ -483,6 +497,8 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       })
     }
   }
+
+  return handler
 }
 
 /**

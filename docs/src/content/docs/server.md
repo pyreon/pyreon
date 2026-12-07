@@ -136,6 +136,16 @@ Every incoming request goes through these steps:
 6. **Template injection** — head tags, app HTML, and scripts are injected into the HTML template.
 7. **Response** — a `Response` with `text/html` content type is returned.
 
+#### One request scope per request
+
+The whole request runs inside **one request scope**, opened before the first middleware runs: middleware, API routes, server actions, loaders, the render and (in `@pyreon/zero`) response hooks. Every request-scoped primitive behaves the same in each of them: a `defineStore` store, a module-level `QueryClient` from `@pyreon/query`, `useCookie` / `useStorage`, a state-tree hook, `provide()`, and the owner of an `effect()` / `computed()` created there. So what a middleware writes to a store is what that request's loader and render read, and two requests never share one (before 0.56, middleware, API routes and actions ran outside any request, so such a write reached every other request instead).
+
+- **When it ends.** When the handler has produced its `Response`; a streamed page holds it until the stream has been sent, failed or been cancelled by the client. Then the request's effects are disposed and its stores and caches released.
+- **Work that outlives the response** (a promise you do not await, a timer, an API route body streamed after the handler returned) keeps running in **its own** request's scope, after it ended: it still reads and writes that request's state, never another request's, and effects it creates are not disposed for it. Do process-wide work (a job, a cache refresh) outside requests, and process-wide state in a plain module variable or a `signal()` rather than a store.
+- **Requests the server makes for itself.** An ISR background revalidation is its own request with its own scope, never the scope of the visitor who triggered it. A `@pyreon/zero` form action's re-render is part of the action's request and shares its scope.
+- **State shared between requests on purpose** (a counter, an in-memory cache in a store written from an API route) is per request now. Keep it in a module-level variable or `signal()`, or for query data a client created with `shareAcrossRequests: true`.
+- A store written by middleware is part of the request's store state, which the page serializes for hydration. Mark a store that holds secrets `defineStore(id, setup, { ssr: false })`, or keep the secret in `ctx.locals`.
+
 ### Basic example — Bun
 
 ```ts title="server.ts"

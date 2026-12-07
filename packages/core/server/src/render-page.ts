@@ -46,7 +46,7 @@ import {
   serializeLoaderData,
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
-import { runWithRequestContext } from '@pyreon/runtime-server'
+import { _inRequestScope } from '@pyreon/runtime-server/internal'
 import { provideRequestLocals, useRequestLocals } from './middleware'
 
 /**
@@ -196,9 +196,11 @@ export type RenderPageResult =
  * Render one page to composable parts. See the module docstring for what
  * belongs here vs in the callers.
  *
- * Runs the WHOLE sequence — including `preloadRoute` — inside
- * `runWithRequestContext`, matching the production handler's semantic
- * (loaders observe per-request context/store isolation). A preload
+ * Runs the WHOLE sequence — including `preloadRoute` — inside the request's
+ * scope: the one a server entry (`createHandler`, zero's server and dev
+ * server) opened for the request, so loaders and the render see what that
+ * request's middleware wrote to request-scoped state; or, called outside any
+ * server request (SSG, a test), a fresh scope of its own per call. A preload
  * rejection that is not a `redirect()` rethrows to the caller's error
  * handling (handler → 500, SSG → `errors[]`, dev → Vite error overlay).
  */
@@ -208,7 +210,7 @@ export async function renderPage(
   path: string,
   options: RenderPageOptions = {},
 ): Promise<RenderPageResult> {
-  return runWithRequestContext(async () => {
+  return _inRequestScope(async () => {
     if (options.locals) provideRequestLocals(options.locals)
 
     try {
@@ -289,7 +291,7 @@ export async function renderPage(
 
     // SSR store-state hydration — decoupled bridge (set by @pyreon/store on
     // import; one null check when the app uses no stores). Runs INSIDE
-    // runWithRequestContext so it snapshots the per-request store registry.
+    // the request's scope so it snapshots the per-request store registry.
     // Appended to loaderScript so all consumers (handler / SSG / dev) inject it
     // with no caller change; the same safe `</script>`-escaping serializer.
     const dehydrateStores = (

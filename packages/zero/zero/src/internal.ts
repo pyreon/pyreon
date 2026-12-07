@@ -34,6 +34,10 @@
 //     literals; `RESERVED_BINDING_WORDS`), exported for zero-content's parity
 //     test against its own copy (zero-content imports no zero internals)
 
+// For zero's dev server, which loads this module through Vite's SSR graph and
+// opens each request's scope (#5012) with the `@pyreon/runtime-server` instance
+// the app sees. Resolved from here, so an app need not depend on it directly.
+export { _openRequestScope } from '@pyreon/runtime-server/internal'
 export {
   _actionDeclaringRoute,
   _actionStub,

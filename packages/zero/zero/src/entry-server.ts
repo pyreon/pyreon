@@ -3,6 +3,7 @@ import type { ComponentFn } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import type { ClientStartPreload, Middleware, ServerErrorHandler } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
+import { _openRequestScope } from '@pyreon/runtime-server/internal'
 import type { CreateActionMiddlewareOptions } from './actions-core'
 import { createActionRerenderMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
@@ -373,12 +374,12 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // standalone shape as a final fallback. The canonical pattern is
   // `_404.tsx` inside a `_layout.tsx` directory — that goes through
   // PR L5's router-driven path and gets layout chrome for free.
-  if (!options.notFoundComponent) return withPipelineOptions(withResponseHooks(handler), options)
+  if (!options.notFoundComponent) return withPipelineOptions(withRequestScope(withResponseHooks(handler)), options)
 
   const NotFound = options.notFoundComponent
   const hasRouteTreeNotFound = routeTreeHasNotFound(options.routes)
 
-  return withPipelineOptions(withResponseHooks(async (req: Request) => {
+  return withPipelineOptions(withRequestScope(withResponseHooks(async (req: Request) => {
     // Route-tree notFoundComponent present → handler handles 404 via
     // resolveRoute's `isNotFound` fallback (PR L5). Skip the legacy
     // wrapper entirely — handler.ts sets status 404 + renders layout
@@ -399,7 +400,26 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     }
 
     return handler(req)
-  }), options)
+  })), options)
+}
+
+/**
+ * Open the request's scope (#5012) at the OUTERMOST layer, before anything of
+ * the app runs: the middleware chain the ISR gate runs in front of the cache,
+ * API routes, server actions, the render and the response hooks all share it
+ * (`createHandler` inside joins it for the same request). Every deploy adapter
+ * (node, bun, edge workers, Vercel, Netlify) calls this handler, so each gets
+ * it. A request the server builds for itself is its own request: an ISR
+ * background revalidation renders in a scope of its own, never its trigger's.
+ */
+function withRequestScope(
+  handler: (req: Request) => Promise<Response>,
+): (req: Request) => Promise<Response> {
+  return (req) => {
+    const scope = _openRequestScope(req)
+
+    return scope.run(() => handler(req)).finally(scope.release)
+  }
 }
 
 /**

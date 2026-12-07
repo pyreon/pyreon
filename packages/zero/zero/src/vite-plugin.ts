@@ -703,15 +703,18 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 							headers: reqHeaders,
 						});
 
-						renderSsr(
-							server,
-							root,
-							req.originalUrl ?? pathname,
-							pathname,
-							webReq,
-							// Middleware `locals` (auth user, CSP nonce, …) reach
-							// the page render exactly as in the production handler.
-							devPipelineCtx(req)?.locals,
+						// In the request's scope, which the dev pipeline opened (#5012).
+						inDevRequestScope(req, () =>
+							renderSsr(
+								server,
+								root,
+								req.originalUrl ?? pathname,
+								pathname,
+								webReq,
+								// Middleware `locals` (auth user, CSP nonce, …) reach
+								// the page render exactly as in the production handler.
+								devPipelineCtx(req)?.locals,
+							),
 						).then(
 							(result) => {
 								if (result === null) return next();
@@ -821,13 +824,15 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				)
 					return next();
 
-				handle404(
-					server,
-					routesDir,
-					pathname,
-					res,
-					root,
-					req.originalUrl ?? pathname,
+				inDevRequestScope(req, () =>
+					handle404(
+						server,
+						routesDir,
+						pathname,
+						res,
+						root,
+						req.originalUrl ?? pathname,
+					),
 				).then(
 					(handled) => {
 						if (!handled) next();
@@ -1395,6 +1400,42 @@ const DEV_PIPELINE_CTX = Symbol.for("pyreon.zero.devPipelineCtx");
 
 type DevPipelineCtx = import("@pyreon/server").MiddlewareContext;
 
+/** Where a dev request's scope (#5012) is stashed for the page renderer. */
+const DEV_REQUEST_SCOPE = Symbol.for("pyreon.zero.devRequestScope");
+
+type DevRequestScope = import("@pyreon/runtime-server/internal").RequestScope;
+
+/**
+ * Run `fn` in the request scope the dev pipeline opened for `req`, so the dev
+ * page render (and the 404 render) share it with the request's middleware, as
+ * in production. Outside one (a request the pipeline skipped) `fn` runs as is
+ * and `renderPage` opens a scope of its own.
+ */
+export function inDevRequestScope<T>(req: IncomingMessage, fn: () => T): T {
+	const scope = (req as unknown as Record<symbol, DevRequestScope | undefined>)[DEV_REQUEST_SCOPE];
+
+	return scope ? scope.run(fn) : fn();
+}
+
+/**
+ * Open the dev request's scope with `open` from Vite's SSR module graph (the
+ * `@pyreon/runtime-server` instance the app's stores and clients see) and keep
+ * it until the response is finished or the connection closes: the pipeline
+ * runs in one Connect middleware and the page render in a later one.
+ */
+function openDevRequestScope(
+	open: (request: object) => DevRequestScope,
+	req: IncomingMessage,
+	res: ServerResponse,
+	webReq: Request,
+): DevRequestScope {
+	const scope = open(webReq);
+	(req as unknown as Record<symbol, DevRequestScope>)[DEV_REQUEST_SCOPE] = scope;
+	res.once("close", scope.release);
+
+	return scope;
+}
+
 /** The pipeline context the dev pipeline ran for this request, if any. */
 export function devPipelineCtx(req: IncomingMessage): DevPipelineCtx | undefined {
 	return (req as unknown as Record<symbol, DevPipelineCtx | undefined>)[DEV_PIPELINE_CTX];
@@ -1507,15 +1548,18 @@ async function dispatchDevPipeline(
 	res: ServerResponse,
 	proxyOwned: boolean,
 ): Promise<boolean> {
-	const [routesMod, mwMod, apiMod, pipelineMod, entryOptions] = await Promise.all([
+	const [routesMod, mwMod, apiMod, pipelineMod, internalMod, entryOptions] = await Promise.all([
 		ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID),
 		ssrLoadModuleQuiet(server, VIRTUAL_MIDDLEWARE_ID),
 		ssrLoadModuleQuiet(server, VIRTUAL_API_ROUTES_ID),
 		ssrLoadModuleQuiet(server, "@pyreon/zero/pipeline"),
+		ssrLoadModuleQuiet(server, "@pyreon/zero/internal"),
 		loadEntryPipelineOptions(server, root),
 	]);
 	const { createRequestPipeline, pageMethodResponse, readCarriedActionState, runRequestPipeline } =
 		pipelineMod as unknown as typeof import("./pipeline");
+	// The pipeline module loads the renderer, which installs the scope.
+	const { _openRequestScope } = internalMod as unknown as typeof import("./internal");
 	const pipeline = createRequestPipeline({
 		// A no-JS action post re-renders its page through the dev renderer
 		// directly — never back through this pipeline, whose middleware
@@ -1544,6 +1588,7 @@ async function dispatchDevPipeline(
 		res.end("Bad Request");
 		return true;
 	}
+	const scope = openDevRequestScope(_openRequestScope, req, res, webReq);
 	const url = new URL(webReq.url);
 	const ctx: DevPipelineCtx = {
 		req: webReq,
@@ -1560,7 +1605,7 @@ async function dispatchDevPipeline(
 	const apiOwnedDownstream =
 		url.pathname.startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
 	const response =
-		(await runRequestPipeline(pipeline, ctx)) ??
+		(await scope.run(() => runRequestPipeline(pipeline, ctx))) ??
 		// Nothing answered a non-GET/HEAD: production's handler replies
 		// 405/204 here. Page form actions (a route `action` export or
 		// `?_action=`) are pipeline middleware, so they answer first and

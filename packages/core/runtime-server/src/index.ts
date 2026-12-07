@@ -27,6 +27,7 @@ import {
   setContextStackProvider,
 } from '@pyreon/core/internal'
 import { _setRenderPositionReader } from './render-position'
+import { _parentRequest, _setRequestScopeImpl, type RequestScope } from './request-scope'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-server
@@ -405,6 +406,14 @@ interface RequestCtx {
    * Replaced while a boundary's fallback renders.
    */
   position: RenderPosition
+  /**
+   * The `Request` a server entry opened this scope for (`_openRequestScope`);
+   * undefined for a bare render or `runWithRequestContext`. A nested entry for
+   * the same request joins the scope instead of opening its own.
+   */
+  readonly request?: object
+  /** The styler SSR bag a server entry's scope runs in (see `withStylerSSRScope`). */
+  readonly styler?: Record<string, unknown>
 }
 
 interface RenderPosition {
@@ -442,8 +451,11 @@ const _fallbackStack: Map<symbol, unknown>[] = []
 setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
 _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 
-function newRequestCtx(): RequestCtx {
-  return { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0, scope: undefined } }
+function newRequestCtx(request?: object, styler?: Record<string, unknown>): RequestCtx {
+  const req: RequestCtx = { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0, scope: undefined } }
+  if (request === undefined) return req
+
+  return { ...req, request, styler: styler ?? {} }
 }
 
 /** The next render position under `req` (a slot in tree order). */
@@ -473,6 +485,7 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
     scope: req.scope,
     registries: req.registries,
     inBoundary: true,
+    ...(req.request === undefined ? {} : { request: req.request }),
     position,
     get holds() {
       return req.holds
@@ -636,19 +649,74 @@ function tryAutoWireRegistryIsolation(seam: RegistrySeam): void {
  * able to answer `undefined` for its own scope independently.
  */
 function openRequest<T>(fn: (req: RequestCtx) => T): T {
-  const req = newRequestCtx()
-  let call = (): T => _contextAls.run(req, fn, req)
+  const req = withRegistries(newRequestCtx())
+
+  return enterRequest(req, () => fn(req))
+}
+
+/** Give `req` a fresh per-request registry for every isolatable package that is loaded. */
+function withRegistries(req: RequestCtx): RequestCtx {
   for (const seam of _registrySeams) {
     if (!seam.active) tryAutoWireRegistryIsolation(seam)
-    if (!seam.active) continue
-    const map = new Map<string, unknown>()
-    req.registries.push([seam, map])
+    if (seam.active) req.registries.push([seam, new Map<string, unknown>()])
+  }
+
+  return req
+}
+
+/** Run `fn` inside `req`: its context, its registries and (an entry's) styler bag. */
+function enterRequest<T>(req: RequestCtx, fn: () => T): T {
+  let call = (): T => _contextAls.run(req, fn)
+  for (const [seam, map] of req.registries) {
     const inner = call
     call = () => seam.als.run(map, inner)
   }
+  const styler = req.styler
+  if (styler === undefined) return call()
 
-  return call()
+  return _stylerSSRAls.run(styler, call)
 }
+
+// The server entries' request scope (`request-scope.ts`, #5012).
+_setRequestScopeImpl({
+  open(request: object): RequestScope {
+    const active = _contextAls.getStore()
+    const joins =
+      active !== undefined &&
+      active.request !== undefined &&
+      (active.request === request || active.request === _parentRequest(request))
+    // Joining holds the active request; opening holds the new one (`holds: 1`).
+    // An entry for ANOTHER request inside this one (an ISR background
+    // revalidation) never joins: it gets its own scope, its own registries.
+    const req = joins
+      ? holdRequest(active)
+      : withRegistries(newRequestCtx(request, _stylerSSRAls.getStore()))
+    let held = true
+
+    return {
+      run: (fn) => enterRequest(req, fn),
+      release: () => {
+        if (!held) return
+        held = false
+        // Inside the request, like a render's own release: disposers that look
+        // up request-scoped state (a request's query cache emptying itself)
+        // must find this request's, whatever context the release comes from
+        // (a promise settling, a Node `close` event).
+        enterRequest(req, () => releaseRequest(req))
+      },
+    }
+  },
+  async join<T>(fn: () => Promise<T>): Promise<T> {
+    const active = _contextAls.getStore()
+    if (active?.request === undefined) return runWithRequestContext(fn)
+    holdRequest(active)
+    try {
+      return await fn()
+    } finally {
+      releaseRequest(active)
+    }
+  },
+})
 
 /** Render `root` under `req`, which the caller holds; release it when the render ends. */
 function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {

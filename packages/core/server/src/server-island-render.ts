@@ -18,7 +18,8 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+import { renderToString } from '@pyreon/runtime-server'
+import { _inRequestScope } from '@pyreon/runtime-server/internal'
 import { decodeIslandProps } from './island-codec'
 import { provideRequestLocals } from './middleware'
 import { getRegisteredServerIslands } from './server-island'
@@ -66,7 +67,7 @@ export async function renderServerIslandFragment(
     typeof mod === 'function' ? mod : (mod as { default: ComponentFn }).default
   ) as ComponentFn
 
-  const html = await runWithRequestContext(async () => {
+  const html = await _inRequestScope(async () => {
     provideRequestLocals(locals)
     return renderToString(h(Component, props as never))
   })

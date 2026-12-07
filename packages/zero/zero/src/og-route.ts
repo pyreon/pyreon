@@ -39,7 +39,8 @@ import type { VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, preloadRoute, resolveRoute } from '@pyreon/router'
-import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+import { renderToString } from '@pyreon/runtime-server'
+import { _inRequestScope } from '@pyreon/runtime-server/internal'
 import type { Middleware } from '@pyreon/server'
 import {
   absoluteOgUrl,
@@ -119,7 +120,7 @@ export async function renderRouteOgSvg(
   request?: Request,
 ): Promise<string | null> {
   if (!routeHasOg(routes, path)) return null
-  return runWithRequestContext(async () => {
+  return _inRequestScope(async () => {
     const router = createRouter({ routes, mode: 'history', url: path }) as ReturnType<typeof createRouter> & {
       // `RouterInstance._loaderData` (router types.ts) — the internal type is
       // not exported from @pyreon/router's entry; the SSG entry reads the
