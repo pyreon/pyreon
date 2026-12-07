@@ -174,7 +174,6 @@ function makeOp(kind: Kind, k: number) {
 
 await runRivalBench<Id>({
   title: '@pyreon/dnd vs dnd-kit (@dnd-kit/dom) — ⚠ happy-dom',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

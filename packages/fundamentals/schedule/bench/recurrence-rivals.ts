@@ -91,7 +91,6 @@ function build(id: Id): Api {
 
 await runRivalBench<Id>({
   title: '@pyreon/schedule vs rrule and rrule-temporal (RFC 5545 recurrence)',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

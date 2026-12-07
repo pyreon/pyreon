@@ -148,7 +148,6 @@ const TYPED = PREFIX.flatMap(([q]) => keystrokes(q))
 
 await runRivalBench<Id>({
   title: '@pyreon/command matcher vs command-score (cmdk), fuse.js, match-sorter, fuzzysort, fzf and uFuzzy (5,000 commands)',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

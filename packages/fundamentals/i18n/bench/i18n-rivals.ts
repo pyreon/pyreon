@@ -208,7 +208,6 @@ const NAMES = ['Ada', 'Grace', 'Linus', 'Barbara']
 
 await runRivalBench<Id>({
   title: '@pyreon/i18n vs i18next / FormatJS / vue-i18n / Lingui / Paraglide',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

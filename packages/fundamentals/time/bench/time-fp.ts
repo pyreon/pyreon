@@ -71,7 +71,6 @@ function gate(): void {
 
 await runRivalBench<Id>({
   title: '@pyreon/time/fp: composition overhead vs direct calls',
-  file: import.meta.path,
   pyreon: 'direct',
   arms: ARMS,
   sink: () => sink,

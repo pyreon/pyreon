@@ -89,7 +89,6 @@ function prefilled(id: Id): Cache {
 
 await runRivalBench<Id>({
   title: '@pyreon/sized-map vs lru-cache, mnemonist LRUCache and quick-lru (capacity 1,000)',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

@@ -94,7 +94,6 @@ function d3World(): World {
 
 await runRivalBench<Id>({
   title: '@pyreon/charts map geometry vs d3-geo (Equal Earth, Natural Earth 1:110m)',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

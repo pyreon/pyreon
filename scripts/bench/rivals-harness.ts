@@ -35,8 +35,10 @@
  * verdict needs two runs with disjoint CIs on a quiet machine.
  */
 import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { cpus, loadavg, totalmem } from 'node:os'
+import { dirname, join } from 'node:path'
 import { clusterBootstrapCI95, medianOf } from '../../examples/benchmark/cluster-bootstrap'
 
 /** `Bun.version` under bun; absent under node. */
@@ -95,8 +97,12 @@ export interface OpSpec<I extends string> {
 
 export interface RivalBench<I extends string> {
   title: string
-  /** `import.meta.path` of the bench file (re-entered as the child). */
-  file: string
+  /**
+   * The bench file, re-entered as the child. Optional: by default the script the runtime is executing
+   * (`process.argv[1]`), which is right under bun and under node. `import.meta.path` exists only in bun, so a bench
+   * that passes it breaks when bundled for node.
+   */
+  file?: string | undefined
   pyreon: I
   arms: readonly Arm<I>[]
   ops: Record<string, OpSpec<I>>
@@ -140,11 +146,20 @@ function banner(): string {
   return `${engine} · ${process.platform}/${process.arch} · ${cpus()[0]?.model ?? 'cpu?'} · ${ram} · loadavg ${load} · NODE_ENV=${process.env.NODE_ENV}`
 }
 
+/**
+ * The installed version of `pkg` as seen from `file`. Node refuses `pkg/package.json` when the package's `exports` do not
+ * list it (bun does not), so the fallback reads the nearest `node_modules/<pkg>/package.json` walking up from the file.
+ */
 function versionOf(file: string, pkg: string): string {
   try {
     return (createRequire(file)(`${pkg}/package.json`) as { version: string }).version
   } catch {
-    return '?'
+    for (let dir = dirname(file); ; dir = dirname(dir)) {
+      const candidate = join(dir, 'node_modules', pkg, 'package.json')
+
+      if (existsSync(candidate)) return (JSON.parse(readFileSync(candidate, 'utf8')) as { version: string }).version
+      if (dirname(dir) === dir) return '?'
+    }
   }
 }
 
@@ -184,6 +199,7 @@ export function assertNotRespawned(env: Record<string, string | undefined>): voi
 }
 
 export async function runRivalBench<I extends string>(cfg: RivalBench<I>): Promise<void> {
+  const file = cfg.file ?? (process.argv[1] as string)
   const args = process.argv.slice(2).filter((a) => !a.startsWith('--'))
 
   // ── child: time ONE (op, arm) cell ───────────────────────────────────────
@@ -201,7 +217,7 @@ export async function runRivalBench<I extends string>(cfg: RivalBench<I>): Promi
   if (process.env.NODE_ENV !== 'production') {
     assertNotRespawned(process.env)
     const r = run(
-      [process.execPath, ...process.execArgv, cfg.file, ...process.argv.slice(2)],
+      [process.execPath, ...process.execArgv, file, ...process.argv.slice(2)],
       { ...process.env, NODE_ENV: 'production', PYREON_BENCH_RESPAWNED: '1' },
       true,
     )
@@ -214,7 +230,7 @@ export async function runRivalBench<I extends string>(cfg: RivalBench<I>): Promi
   console.log(
     `versions: ${cfg.arms
       .filter((a) => a.pkg)
-      .map((a) => `${a.label} = ${a.pkg}@${versionOf(cfg.file, a.pkg as string)}`)
+      .map((a) => `${a.label} = ${a.pkg}@${versionOf(file, a.pkg as string)}`)
       .join(' · ')}`,
   )
   console.log(
@@ -237,7 +253,7 @@ export async function runRivalBench<I extends string>(cfg: RivalBench<I>): Promi
       const order = [...arms.slice(k), ...arms.slice(0, k)]
       for (const arm of order) {
         const proc = run(
-          [process.execPath, ...process.execArgv, cfg.file, 'cell', op, arm, ...(QUICK ? ['--quick'] : [])],
+          [process.execPath, ...process.execArgv, file, 'cell', op, arm, ...(QUICK ? ['--quick'] : [])],
           { ...process.env, NODE_ENV: 'production' },
           false,
         )

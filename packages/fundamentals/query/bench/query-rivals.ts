@@ -197,7 +197,6 @@ async function harness(id: Id): Promise<Harness> {
 
 await runRivalBench<Id>({
   title: '@pyreon/query vs react-query / SWR / Apollo Client — ⚠ happy-dom',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,
