@@ -45,6 +45,7 @@ function kotlinSchemaRuntime(): string {
   if (!stripped.includes('sealed class PyreonSchemaError') || !stripped.includes('fun pyreonSchemaJson')) {
     throw new Error('kotlinSchemaRuntime: the strip removed what the schema harness needs')
   }
+
   return stripped
 }
 
@@ -78,9 +79,10 @@ export function runSwiftSchema(code: string, main: string): { out: string[]; war
         { encoding: 'utf8' },
       )
     } catch (e) {
-      throw new Error(`the Swift emit does not compile:\n${String((e as { stdout?: unknown }).stdout ?? e)}`)
+      throw new Error(`the Swift emit does not compile:\n${String((e as { stdout?: unknown }).stdout ?? e)}`, { cause: e })
     }
     const out = execFileSync(join(dir, 'run'), { encoding: 'utf8' }).trimEnd().split('\n')
+
     return { out, warnings: diagnosticsFor(log, 'main.swift') }
   })
 }
@@ -103,11 +105,12 @@ export function runKotlinSchema(code: string, main: string): { out: string[]; wa
         },
       )
     } catch (e) {
-      throw new Error(`the Kotlin emit does not compile:\n${String((e as { stdout?: unknown }).stdout ?? e)}`)
+      throw new Error(`the Kotlin emit does not compile:\n${String((e as { stdout?: unknown }).stdout ?? e)}`, { cause: e })
     }
     const out = execFileSync(java, ['-cp', join(dir, 'out.jar'), 'com.pyreon.runtime.MainKt'], { encoding: 'utf8' })
       .trimEnd()
       .split('\n')
+
     return { out, warnings: diagnosticsFor(log, 'Main.kt') }
   })
 }

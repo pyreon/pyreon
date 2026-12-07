@@ -44,6 +44,7 @@ interface Kind {
 }
 
 const q = '"\\""'
+
 const KINDS: readonly Kind[] = [
   { name: 'string', schema: 'X.string()', value: 'v', wrong: 7, swift: `${q} + x + ${q}`, kotlin: `${q} + x + ${q}` },
   { name: 'number', schema: 'X.number()', value: 1.5, wrong: 'v', swift: '"\\(x)"', kotlin: 'x.toString()' },
@@ -136,6 +137,7 @@ const ZOD_SRC = `import { zodSchema } from '@pyreon/validation'
 import { z } from 'zod'
 ${KINDS.flatMap((k) => MODIFIERS.map((mod, m) => `export const ${binding(k, m)} = zodSchema(z.object(${shapeOf(k, mod).replace(/X\./g, 'z.')}))`)).join('\n')}
 `
+
 const S_SRC = `import { s } from '@pyreon/validate'
 ${KINDS.flatMap((k) => MODIFIERS.map((mod, m) => `export const ${binding(k, m)} = s.object(${shapeOf(k, mod).replace(/X\./g, 's.')})`)).join('\n')}
 `
@@ -157,10 +159,12 @@ function webSchemas(lib: 'z' | 's'): Map<string, (x: unknown) => { ok: true; val
         }
         const r = (schema as { parse: (x: unknown) => { ok: boolean; value?: unknown; issues?: { path?: (string | number)[] }[] } }).parse(x)
         if (r.ok) return { ok: true, value: r.value }
+
         return { ok: false, field: String(r.issues?.[0]?.path?.[depth]) }
       })
     }
   }
+
   return out
 }
 
@@ -172,6 +176,7 @@ function webVerdicts(lib: 'z' | 's'): string[] {
     if (!r.ok) return `fail:${r.field}`
     const parsed = r.value as { f?: unknown; box?: { f?: unknown } }
     const f = c.kind.nested ? parsed.box?.f : parsed.f
+
     return `ok:${f === null || f === undefined ? 'nil' : JSON.stringify(f)}`
   })
 }

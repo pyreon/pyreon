@@ -424,6 +424,50 @@ function swiftSchemaCodingKeys(names: readonly FieldNames[], pad: string): strin
   ]
 }
 
+/**
+ * Per-FIELD validation, so `useForm({ schema })` can wire the schema into the form (see the comment inside).
+ */
+function emitSwiftValidateField(lines: string[], zs: ZodSchemaDefnIR): void {
+  // Per-FIELD validation, so `useForm({ schema })` can wire the schema into the
+  // form. `PyreonForm` takes `[String: (String) -> String]` ("" = valid), and
+  // without this the option was dropped SILENTLY: `isValid` stayed true on
+  // native for input the web rejected. Found by the iOS device gate.
+  //
+  // Reuses `emitSwiftScalarConstraints` — the same generator `parse()` uses —
+  // so the two can never disagree about what a constraint means. Only STRING
+  // fields are emitted: a form Field is a text input, and a non-string field is
+  // not bound to one.
+  //
+  // Only a field with a check is a `case`, and with none the function is `return ""`: the `do` / `catch` exists to
+  // catch the checks' throws, and Swift warns on a `catch` no statement in its `do` can reach (#4951), once per schema.
+  const _stringFields = zs.fields.filter((f) => f.type === 'string')
+  if (_stringFields.length > 0) {
+    lines.push(``)
+    lines.push(`    /// "" when valid, else the violated rule — the PyreonForm validator shape.`)
+    lines.push(`    static func validateField(_ field: String, _ value: String) -> String {`)
+    const cases: string[] = []
+    for (const f of _stringFields) {
+      const guards: string[] = []
+      emitSwiftScalarConstraints(guards, 'value', 'string', f.constraints, f.name, 16)
+      if (guards.length === 0) continue
+      cases.push(`            case ${swiftStr(f.name)}:`, ...guards)
+    }
+    if (cases.length > 0) {
+      lines.push(`        do {`)
+      lines.push(`            switch field {`)
+      lines.push(...cases)
+      lines.push(`            default: break`)
+      lines.push(`            }`)
+      lines.push(`        } catch let e as PyreonSchemaError {`)
+      lines.push(`            if case .constraintViolation(_, let rule) = e { return rule }`)
+      lines.push(`            return "invalid"`)
+      lines.push(`        } catch { return "invalid" }`)
+    }
+    lines.push(`        return ""`)
+    lines.push(`    }`)
+  }
+}
+
 export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   // Gap 4 v3.3 — discriminated union: emit as a Swift enum with
   // associated values. Each variant case wraps the variant's struct
@@ -554,44 +598,7 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
   lines.push(`        catch let e as PyreonSchemaError { return .failure(e) }`)
   lines.push(`        catch { return .failure(.unknown) }`)
   lines.push(`    }`)
-  // Per-FIELD validation, so `useForm({ schema })` can wire the schema into the
-  // form. `PyreonForm` takes `[String: (String) -> String]` ("" = valid), and
-  // without this the option was dropped SILENTLY: `isValid` stayed true on
-  // native for input the web rejected. Found by the iOS device gate.
-  //
-  // Reuses `emitSwiftScalarConstraints` — the same generator `parse()` uses —
-  // so the two can never disagree about what a constraint means. Only STRING
-  // fields are emitted: a form Field is a text input, and a non-string field is
-  // not bound to one.
-  //
-  // Only a field with a check is a `case`, and with none the function is `return ""`: the `do` / `catch` exists to
-  // catch the checks' throws, and Swift warns on a `catch` no statement in its `do` can reach (#4951), once per schema.
-  const _stringFields = zs.fields.filter((f) => f.type === 'string')
-  if (_stringFields.length > 0) {
-    lines.push(``)
-    lines.push(`    /// "" when valid, else the violated rule — the PyreonForm validator shape.`)
-    lines.push(`    static func validateField(_ field: String, _ value: String) -> String {`)
-    const cases: string[] = []
-    for (const f of _stringFields) {
-      const guards: string[] = []
-      emitSwiftScalarConstraints(guards, 'value', 'string', f.constraints, f.name, 16)
-      if (guards.length === 0) continue
-      cases.push(`            case ${swiftStr(f.name)}:`, ...guards)
-    }
-    if (cases.length > 0) {
-      lines.push(`        do {`)
-      lines.push(`            switch field {`)
-      lines.push(...cases)
-      lines.push(`            default: break`)
-      lines.push(`            }`)
-      lines.push(`        } catch let e as PyreonSchemaError {`)
-      lines.push(`            if case .constraintViolation(_, let rule) = e { return rule }`)
-      lines.push(`            return "invalid"`)
-      lines.push(`        } catch { return "invalid" }`)
-    }
-    lines.push(`        return ""`)
-    lines.push(`    }`)
-  }
+  emitSwiftValidateField(lines, zs)
   // Standalone-validation: the web-faithful result shape. `s.object({ … })
   // .safeParse(x)` returns `{ success, data }` on the web, but Swift's `Result`
   // carries no `.success` Bool — so an inline-validated schema also gets a

@@ -114,6 +114,51 @@ function kotlinFieldInitial(t: ZodFieldType, integer = true): string {
   return 'emptyList()'
 }
 
+/** The string checks of `emitKotlinScalarConstraints`, on a non-null `targetName`. */
+function emitKotlinStringChecks(
+  lines: string[],
+  targetName: string,
+  c: ZodFieldConstraints,
+  ind: string,
+  fail: (rule: string) => string,
+): void {
+  if (c.min !== undefined) lines.push(`${ind}if (${targetName}.length < ${c.min}) ${fail(`min length ${c.min}`)}`)
+  if (c.max !== undefined) lines.push(`${ind}if (${targetName}.length > ${c.max}) ${fail(`max length ${c.max}`)}`)
+  if (c.email) lines.push(`${ind}${kotlinEmailCheck(c.email, targetName, fail('email'))}`)
+  if (c.url) {
+    // The AUTHORING library's rule (see `UrlRule`), not one rule for all.
+    const rule = c.url
+    if (rule.kind === 'scheme') {
+      // zod: `URI(...)` PARSES; it does not validate. It accepts "not a
+      // url", "x.com" and "/relative", all of which zod rejects. Requiring
+      // a scheme reproduces zod's rule (an absolute URL) while still
+      // accepting "mailto:a@b.co" and "ftp://x.com" as zod does.
+      lines.push(
+        `${ind}if ((try { java.net.URI(${targetName}).scheme } catch (_: Throwable) { null }) == null) ${fail('url')}`,
+      )
+    } else if (rule.kind === 'http') {
+      // `@pyreon/validate`'s default: http(s) with a host, exactly.
+      lines.push(`${ind}if (!Regex(${kotlinStr(HTTP_URL_PATTERN)}).containsMatchIn(${targetName})) ${fail('url')}`)
+    } else {
+      // `.url({ protocol })`: an absolute URI, then the scheme (the text
+      // before the first colon) partially matched, as `RegExp.test()` is.
+      const opts = rule.ignoreCase ? ', RegexOption.IGNORE_CASE' : ''
+      lines.push(
+        `${ind}if (!Regex(${kotlinStr(URI_PATTERN)}).containsMatchIn(${targetName}) || !Regex(${kotlinStr(rule.source)}${opts}).containsMatchIn(${targetName}.substringBefore(':'))) ${fail('url')}`,
+      )
+    }
+  }
+  if (c.regex) {
+    // `containsMatchIn`, not `matches` — `RegExp.test()` is a PARTIAL
+    // match on the web, and an anchored pattern still anchors.
+    const opts = c.regex.ignoreCase ? ', RegexOption.IGNORE_CASE' : ''
+    lines.push(`${ind}if (!Regex(${kotlinStr(c.regex.source)}${opts}).containsMatchIn(${targetName})) ${fail('regex')}`)
+  }
+  if (c.uuid) {
+    lines.push(`${ind}try { java.util.UUID.fromString(${targetName}) } catch (_: Throwable) { ${fail('uuid')} }`)
+  }
+}
+
 /**
  * Gap 4 v2.1 + v3 — emit Kotlin constraint-check guards for a scalar
  * value. Used at three call sites: required scalar field, optional
@@ -153,41 +198,7 @@ function emitKotlinScalarConstraints(
   const fail = (rule: string): string =>
     `throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "${rule}${ruleSuffix}")`
   if (isString) {
-    if (c.min !== undefined) lines.push(`${ind}if (${targetName}.length < ${c.min}) ${fail(`min length ${c.min}`)}`)
-    if (c.max !== undefined) lines.push(`${ind}if (${targetName}.length > ${c.max}) ${fail(`max length ${c.max}`)}`)
-    if (c.email) lines.push(`${ind}${kotlinEmailCheck(c.email, targetName, fieldName, ruleSuffix)}`)
-    if (c.url) {
-      // The AUTHORING library's rule (see `UrlRule`), not one rule for all.
-      const rule = c.url
-      if (rule.kind === 'scheme') {
-        // zod: `URI(...)` PARSES; it does not validate. It accepts "not a
-        // url", "x.com" and "/relative", all of which zod rejects. Requiring
-        // a scheme reproduces zod's rule (an absolute URL) while still
-        // accepting "mailto:a@b.co" and "ftp://x.com" as zod does.
-        lines.push(
-          `${ind}if ((try { java.net.URI(${targetName}).scheme } catch (_: Throwable) { null }) == null) ${fail('url')}`,
-        )
-      } else if (rule.kind === 'http') {
-        // `@pyreon/validate`'s default: http(s) with a host, exactly.
-        lines.push(`${ind}if (!Regex(${kotlinStr(HTTP_URL_PATTERN)}).containsMatchIn(${targetName})) ${fail('url')}`)
-      } else {
-        // `.url({ protocol })`: an absolute URI, then the scheme (the text
-        // before the first colon) partially matched, as `RegExp.test()` is.
-        const opts = rule.ignoreCase ? ', RegexOption.IGNORE_CASE' : ''
-        lines.push(
-          `${ind}if (!Regex(${kotlinStr(URI_PATTERN)}).containsMatchIn(${targetName}) || !Regex(${kotlinStr(rule.source)}${opts}).containsMatchIn(${targetName}.substringBefore(':'))) ${fail('url')}`,
-        )
-      }
-    }
-    if (c.regex) {
-      // `containsMatchIn`, not `matches` — `RegExp.test()` is a PARTIAL
-      // match on the web, and an anchored pattern still anchors.
-      const opts = c.regex.ignoreCase ? ', RegexOption.IGNORE_CASE' : ''
-      lines.push(`${ind}if (!Regex(${kotlinStr(c.regex.source)}${opts}).containsMatchIn(${targetName})) ${fail('regex')}`)
-    }
-    if (c.uuid) {
-      lines.push(`${ind}try { java.util.UUID.fromString(${targetName}) } catch (_: Throwable) { ${fail('uuid')} }`)
-    }
+    emitKotlinStringChecks(lines, targetName, c, ind, fail)
   } else if (isNumber) {
     if (c.min !== undefined) lines.push(`${ind}if (${targetName} < ${c.min}) ${fail(`min ${c.min}`)}`)
     if (c.max !== undefined) lines.push(`${ind}if (${targetName} > ${c.max}) ${fail(`max ${c.max}`)}`)
@@ -303,8 +314,7 @@ function emitKotlinDiscriminatedUnion(zs: ZodSchemaDefnIR): string {
  * The Kotlin statement that throws when `target` fails the authoring library's
  * email rule (see `EmailRule`), not one rule for all.
  */
-function kotlinEmailCheck(rule: EmailRule, target: string, fieldName: string, ruleSuffix: string): string {
-  const fail = `throw PyreonSchemaError.ConstraintViolation(${kotlinStr(fieldName)}, "email${ruleSuffix}")`
+function kotlinEmailCheck(rule: EmailRule, target: string, fail: string): string {
   if (rule.kind === 'zod') {
     return `if (!Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,}$").matches(${target})) ${fail}`
   }
@@ -404,6 +414,48 @@ function emitKotlinNestedObjectParse(lines: string[], field: FieldNames, schemaN
  */
 function kotlinClassKeyword(zs: ZodSchemaDefnIR): string {
   return zs.fields.length === 0 ? 'class' : 'data class'
+}
+
+/** The Kotlin `validateField` (see the comment inside). */
+function emitKotlinValidateField(lines: string[], zs: ZodSchemaDefnIR): void {
+  // Per-FIELD validation — the Kotlin mirror of the Swift `validateField`, so
+  // `useForm({ schema })` can wire the schema into the form. PyreonForm takes
+  // `Map<String, (String) -> String>` ("" = valid); without this the option was
+  // dropped SILENTLY and `isValid` stayed true for input the web rejects.
+  //
+  // Reuses `emitKotlinScalarConstraints`, the same generator `parse()` uses, so
+  // the two cannot disagree about what a constraint means. STRING fields only:
+  // a form Field is a text input.
+  //
+  // Only a field with a check is a branch, and with none the function is `return ""` (the Swift twin's `catch` would
+  // otherwise be unreachable, #4951; the two keep one shape).
+  const _kStringFields = zs.fields.filter((f) => f.type === 'string')
+  if (_kStringFields.length > 0) {
+    lines.push(``)
+    lines.push(`        /** "" when valid, else the violated rule — the PyreonForm validator shape. */`)
+    lines.push(`        fun validateField(field: String, value: String): String {`)
+    const branches: string[] = []
+    for (const f of _kStringFields) {
+      const guards: string[] = []
+      emitKotlinScalarConstraints(guards, 'value', 'string', f.constraints, f.name, 24, false)
+      if (guards.length === 0) continue
+      branches.push(`                    ${kotlinStr(f.name)} -> {`, ...guards, `                    }`)
+    }
+    if (branches.length > 0) {
+      lines.push(`            try {`)
+      lines.push(`                when (field) {`)
+      lines.push(...branches)
+      lines.push(`                    else -> Unit`)
+      lines.push(`                }`)
+      lines.push(`            } catch (e: PyreonSchemaError.ConstraintViolation) {`)
+      lines.push(`                return e.rule`)
+      lines.push(`            } catch (e: PyreonSchemaError) {`)
+      lines.push(`                return "invalid"`)
+      lines.push(`            }`)
+    }
+    lines.push(`            return ""`)
+    lines.push(`        }`)
+  }
 }
 
 export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
@@ -552,44 +604,7 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
   lines.push(`                kotlin.Result.failure(e)`)
   lines.push(`            }`)
   lines.push(`        }`)
-  // Per-FIELD validation — the Kotlin mirror of the Swift `validateField`, so
-  // `useForm({ schema })` can wire the schema into the form. PyreonForm takes
-  // `Map<String, (String) -> String>` ("" = valid); without this the option was
-  // dropped SILENTLY and `isValid` stayed true for input the web rejects.
-  //
-  // Reuses `emitKotlinScalarConstraints`, the same generator `parse()` uses, so
-  // the two cannot disagree about what a constraint means. STRING fields only:
-  // a form Field is a text input.
-  //
-  // Only a field with a check is a branch, and with none the function is `return ""` (the Swift twin's `catch` would
-  // otherwise be unreachable, #4951; the two keep one shape).
-  const _kStringFields = zs.fields.filter((f) => f.type === 'string')
-  if (_kStringFields.length > 0) {
-    lines.push(``)
-    lines.push(`        /** "" when valid, else the violated rule — the PyreonForm validator shape. */`)
-    lines.push(`        fun validateField(field: String, value: String): String {`)
-    const branches: string[] = []
-    for (const f of _kStringFields) {
-      const guards: string[] = []
-      emitKotlinScalarConstraints(guards, 'value', 'string', f.constraints, f.name, 24, false)
-      if (guards.length === 0) continue
-      branches.push(`                    ${kotlinStr(f.name)} -> {`, ...guards, `                    }`)
-    }
-    if (branches.length > 0) {
-      lines.push(`            try {`)
-      lines.push(`                when (field) {`)
-      lines.push(...branches)
-      lines.push(`                    else -> Unit`)
-      lines.push(`                }`)
-      lines.push(`            } catch (e: PyreonSchemaError.ConstraintViolation) {`)
-      lines.push(`                return e.rule`)
-      lines.push(`            } catch (e: PyreonSchemaError) {`)
-      lines.push(`                return "invalid"`)
-      lines.push(`            }`)
-    }
-    lines.push(`            return ""`)
-    lines.push(`        }`)
-  }
+  emitKotlinValidateField(lines, zs)
   // Standalone-validation: the web-faithful `{ success, data }` result.
   // Kotlin's `Result` carries no `.success` Bool, so an inline-validated
   // schema also gets `safeParseResult` → `PyreonParseResult<T>`.
