@@ -118,7 +118,7 @@ describe('a non-GET stream is a TRIGGERED native component', () => {
   it('takes `enabled` and the body as `json`, and gates the stream on the accessor', () => {
     const ai = mod('ai.native.tsx')
     expect(ai).toContain(
-      'export function CompleteStream(props: { room: string; enabled: boolean; json: CompleteRequest; children: (events: readonly SseEvent<Token>[]) => unknown })',
+      'export function CompleteStream(props: { room: string; enabled: boolean; json: CompleteRequest; children: (events: readonly SseEvent<Token>[]) => VNodeChild }): VNodeChild {',
     )
     expect(ai).toContain('complete({ params: { room: props.room }, json: props.json, signal: c.signal, headers: c.headers })')
     expect(ai).toContain('{ enabled: () => props.enabled },')

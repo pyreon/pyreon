@@ -89,6 +89,8 @@ export interface TypecheckOptions {
   extra?: Record<string, string>
   /** `noUnusedLocals` + `noUnusedParameters` — common app settings. */
   noUnused?: boolean
+  /** Check the native modules (`*.native.tsx`) too, as an app that renders them on the web does. */
+  native?: boolean
 }
 
 export interface TypecheckResult {
@@ -108,7 +110,7 @@ export function typecheckSpec(
   const root = join(ROOT, name)
   rmSync(root, { recursive: true, force: true })
   const files = result.files.filter(
-    (f) => /\.tsx?$/.test(f.path) && !f.path.endsWith('.native.tsx'),
+    (f) => /\.tsx?$/.test(f.path) && (options.native === true || !f.path.endsWith('.native.tsx')),
   )
   const written: string[] = []
   const write = (path: string, contents: string): void => {

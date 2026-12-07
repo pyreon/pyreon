@@ -80,6 +80,22 @@ function title(w: string): string {
 }
 
 /**
+ * The name a model had before {@link typeIdent} suffixed it for TypeScript:
+ * `Error_` -> `Error`, `Any_` -> `Any`. Any other name is returned as is.
+ *
+ * The `_` is a TypeScript rule (a model must not shadow a global the generated
+ * TS spells, or a keyword). The `swift` / `kotlin` plugins write no TypeScript
+ * and apply their OWN rule to the name (`Error` -> `ErrorModel`, #4943), so
+ * they start from this one rather than inherit a suffix meant for another
+ * language.
+ */
+export function unreservedTypeName(name: string): string {
+  if (!name.endsWith('_')) return name
+  const stem = name.slice(0, -1)
+  return RESERVED.has(stem) || TYPE_RESERVED.has(stem) ? stem : name
+}
+
+/**
  * Make a string safe to use as a bare identifier on every target.
  *
  * A leading digit is prefixed rather than dropped (`2fa` -> `_2fa`), because

@@ -418,7 +418,16 @@ with a `Model` suffix when its name is a type the generated file itself writes
 (`Hashable`, `CodingKeys`, `TagKey`, `Json`, `Suppress`, …). That set is
 derived from the printers' own output, so it cannot fall behind them. The same
 applies to a type an app module routinely uses (`Data`, `URL`, `View`,
-`Result`, `List`), which a model in the same module would shadow.
+`Result`, `List`, `Error`, `Date`, `Any`), which a model in the same module
+would shadow. This rule starts from the spec's name, not from the TypeScript
+one: the TypeScript client calls a model `Error` `Error_`, and natively it is
+`ErrorModel`; a name only TypeScript reserves (`Record`, `Promise`) keeps its
+spelling.
+
+Type names are PascalCase, as in the TypeScript client: `UserID` is `UserId`
+and `pet-owner` is `PetOwner`. The JSON is unaffected. A name too long for a
+class file is shortened to 96 characters, the rest replaced by a digest of the
+whole name.
 
 Property and case names are camelCase. A name that is a Swift or Kotlin
 keyword gets a `_` suffix (`nil_`, `fallthrough_`, `class_`). A key with no
@@ -1203,6 +1212,41 @@ send byte-identical requests. Mocks sit at the BOTTOM of every library — the
 fetch client's fetch, axios's `adapter`, ky's `fetch` option — so interceptors
 and auth run on a mocked request exactly as on a real one.
 
+
+### Native credentials
+
+A native module (`target: 'multiplatform'`) is compiled ahead of time, so it
+cannot read what the web client is handed at run time through `configureApi`.
+`nativeAuth` names the app's `@pyreon/store` store instead, and every client in
+every native module is written with the literal middleware `@pyreon/http`'s
+native plugin lowers:
+
+```ts
+// src/auth.ts — the app's own store
+export const useAuth = defineStore('auth', () => ({ token: signal('') }))
+
+// pyreon.config.ts
+lathe: {
+  input: './openapi.json',
+  target: 'multiplatform',
+  nativeAuth: { bearer: { from: './src/auth', store: 'useAuth', token: 'token' } },
+}
+```
+
+```ts
+// src/gen/items.native.tsx (generated)
+import { bearer } from '@pyreon/http/middleware'
+import { useAuth } from '../auth'
+const api = createHttp({ baseUrl: 'https://api.example.com', schema: standardSchema, use: [bearer(() => useAuth().store.token())] })
+```
+
+The token is read on each request, an empty one sends no `Authorization`
+header, and `bearer` keeps it to the client's own origin, as on the web. `from`
+is a path relative to the project root; the modules import it relative to
+themselves, and `lathe generate` compiles it with them when it verifies the
+native output. A streaming operation stays web-only under `nativeAuth`, by
+name: the native stream runtime does not apply client middleware, so a native
+stream would open without the token.
 ### Serialization the spec states
 
 - **Query `style` / `explode`** — CSV (`form`, `explode: false`), space- and
@@ -1449,6 +1493,7 @@ Paths passed on the command line are relative to the working directory.
 | `format` | `(code: string, path: string) => string \| Promise<string>` | — | Format every generated source file before it is written AND before `lathe check` compares — so committed, formatted output is not reported stale. Receives the file's path so a formatter can pick its parser. Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) and the `swift` / `kotlin` model files are never passed. Must be deterministic, like everything else here. |
 | `strictNative` | `boolean` | `false` | Fail the run when a generated native module does not lower. |
 | `nativeModels` | `NativeModelsConfig` | — | Options for the `swift` and `kotlin` plugins, which write the spec's models as plain native types -- `swift/Models.swift` (`Codable` structs) and `kotlin/Models.kt` (kotlinx.serialization `@Serializable` data classes) -- for an iOS / Android app with its own networking. No Pyreon runtime is involved; point Xcode / Gradle at those files. |
+| `nativeAuth` | `NativeAuthConfig` | — | The credential the generated NATIVE modules send (`target: 'multiplatform'`). |
 | `projects` | `{ name, input, …any key above }[]` | — | Several specs in one run, each with its own output and target. |
 {/* gen:lathe-config:end */}
 
@@ -1714,6 +1759,7 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
 | `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
+| `native-union` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds a `oneOf` / `anyOf` of different shapes (with or without a `discriminator`) — PMTC lowers a union to Swift `Any` / Kotlin `Any`, which neither platform decodes, so that model or component does not build for iOS / Android; the note names every such field, and `--strict-native` fails on it |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
 | `extra-tags` | choice | grouped under the first tag only |
@@ -1776,6 +1822,14 @@ never touched. Commit the manifest with the rest of the output.
   to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
   operation's component) holding it does not build; reported as
   `native-free-form-json`, naming each field.
+- **Unions do not reach native.** A `oneOf` / `anyOf` of different shapes,
+  with or without a `discriminator`, lowers to Swift `Any` / Kotlin `Any` in a
+  native module, so the model holding it does not build; reported as
+  `native-union`, naming each field. (`X | null` is an optional `X`, and a
+  union of string enums is a string; neither is reported.) The plain `swift` /
+  `kotlin` model plugins do declare a union, as an enum / sealed interface.
+  Both notes also reach the verifier: the module is `broken` and
+  `--strict-native` fails, whether or not `swiftc` / `kotlinc` are installed.
 - **Model keys a native struct cannot declare.** A model with both `x-m` and
   `xM` (one Swift property, `xM`), or `a` and `A` (one Kotlin getter, `getA`),
   or a property named `_`, `CodingKeys` (Swift) or `Companion` (Kotlin, whose

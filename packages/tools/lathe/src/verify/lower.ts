@@ -162,6 +162,45 @@ type TransformFn = (source: string, options: { target: 'swift' | 'kotlin' }) => 
   warnings: string[]
 }
 
+/**
+ * The app the native modules are compiled into, for modules that import the
+ * app's own code (`nativeAuth` imports its store). Without it each module is
+ * transformed and compiled alone, and the store it names exists nowhere.
+ */
+export interface NativeProject<Index> {
+  /** The absolute directory the generated files are written to. */
+  outputDir: string
+  /** App files the generated modules import, by ABSOLUTE path, compiled with them. */
+  companions: readonly GeneratedFile[]
+  /**
+   * `@pyreon/native-compiler`'s `createModuleIndex`: one index per target over
+   * the modules and companions, which is how the compiler resolves an import
+   * of another file of the app.
+   */
+  createModuleIndex: (options: {
+    compiledModules: readonly string[]
+    readModule: (absolutePath: string) => string | undefined
+  }) => Index
+  /** The compiler's `transform`, given a file's absolute path and the build's index. */
+  transform: (source: string, options: { target: 'swift' | 'kotlin'; filename: string; moduleIndex: Index }) => {
+    code: string
+    warnings: string[]
+  }
+  /** Reads any other file the compiler asks for (a `tsconfig.json`); `undefined` when it does not exist. */
+  readFile?: ((absolutePath: string) => string | undefined) | undefined
+}
+
+/** What `verifyNative` knows besides the files themselves. */
+export interface VerifyContext<Index = unknown> {
+  /**
+   * Per module path, Lathe's own warnings (`GenerateResult.nativeGaps`): the
+   * positions it declares with no native type, which PMTC lowers to `Any`
+   * without a word.
+   */
+  gaps?: ReadonlyMap<string, readonly string[]> | undefined
+  project?: NativeProject<Index> | undefined
+}
+
 /** A platform compile of emitted native source — `@pyreon/native-compiler`'s validators. */
 export type CompileFn = (code: string) => { ok: boolean; skipped?: boolean; skipReason?: string; error?: string }
 
@@ -183,12 +222,16 @@ export interface NativeCompilers {
  * one bundled here — the version that will actually build the app is the only
  * one whose verdict means anything. `compile`, when given, runs the emitted
  * source through `swiftc` / `kotlinc`: a compile error is the strongest
- * evidence there is, and it outranks every heuristic below.
+ * evidence there is, and it outranks every heuristic below. `context.gaps`
+ * (`GenerateResult.nativeGaps`) adds Lathe's own warnings per module, and
+ * `context.project` compiles the modules as files of the app, with the app
+ * files they import.
  */
-export function verifyNative(
+export function verifyNative<Index = unknown>(
   files: GeneratedFile[],
   transform: TransformFn | undefined,
   compile?: NativeCompilers,
+  context: VerifyContext<Index> = {},
 ): VerifyReport {
   const native = files.filter((f) => f.path.endsWith('.native.tsx'))
   if (native.length === 0) {
@@ -203,16 +246,20 @@ export function verifyNative(
     }
   }
 
+  const { gaps, project } = context
   const out: FileVerdict[] = []
   const emitted: Record<'swift' | 'kotlin', string[]> = { swift: [], kotlin: [] }
+  const app = project ? appBuild(native, project) : undefined
   for (const file of native) {
     for (const target of ['swift', 'kotlin'] as const) {
       let code = ''
       let warnings: string[] = []
       try {
-        const r = transform(file.contents, { target })
+        const r = app ? app.transform(file, target) : transform(file.contents, { target })
         code = r.code
-        warnings = r.warnings
+        // What Lathe knows the module declares with no native type (`GenerateResult.nativeGaps`): PMTC lowers it
+        // to `Any` without a word, so it is counted here as the "does NOT compile" it is.
+        warnings = [...r.warnings, ...(gaps?.get(file.path) ?? [])]
       } catch (err) {
         out.push({
           path: file.path,
@@ -229,7 +276,12 @@ export function verifyNative(
       const markers = MARKERS.filter((m) => code.includes(m))
       const leaked = LEAKS.filter((l) => code.includes(l))
       const declarations = declarationVerdicts(warnings)
-      const compiled = runCompile(compile?.[target], code)
+      // With companions, a module is compiled WITH them (it names what they declare), never alone.
+      const companions = app?.companionCode(target) ?? []
+      const compiled =
+        companions.length > 0
+          ? runCompile(target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles, [code, ...companions])
+          : runCompile(compile?.[target], code)
       let verdict = decide(markers, leaked, warnings, file.contents)
       for (const d of declarations) verdict = worse(verdict, d.verdict)
       if (compiled && 'ok' in compiled && !compiled.ok) verdict = 'broken'
@@ -243,11 +295,51 @@ export function verifyNative(
       // Only when every module transformed: a transform that threw is already
       // `broken`, and compiling the rest would report a partial set as a module.
       if (emitted[target].length !== native.length) continue
-      const compiled = runCompile(fn, emitted[target])
+      const compiled = runCompile(fn, [...emitted[target], ...(app?.companionCode(target) ?? [])])
       if (compiled) modules.push({ target, compiled })
     }
   }
   return modules.length > 0 ? { ran: true, files: out, modules } : { ran: true, files: out }
+}
+
+/**
+ * The modules transformed as files of the app: each under its real path, with
+ * one module index per target over the modules and the companions, reading
+ * the generated files from memory (they may not be written yet) and anything
+ * else through `readFile`. The companions are transformed once per target; their
+ * own warnings are the app's, not the module's, and are not reported here.
+ */
+function appBuild<Index>(native: readonly GeneratedFile[], project: NativeProject<Index>) {
+  const abs = (path: string): string => `${project.outputDir.replace(/\/+$/, '')}/${path}`
+  const memory = new Map<string, string>()
+  for (const f of native) memory.set(abs(f.path), f.contents)
+  for (const c of project.companions) memory.set(c.path, c.contents)
+  const compiledModules = [...memory.keys()]
+  const readModule = (path: string): string | undefined => memory.get(path) ?? project.readFile?.(path)
+  const indexes = new Map<'swift' | 'kotlin', Index>()
+  const indexFor = (target: 'swift' | 'kotlin'): Index => {
+    const cached = indexes.get(target)
+    if (cached !== undefined) return cached
+    const index = project.createModuleIndex({ compiledModules, readModule })
+    indexes.set(target, index)
+    return index
+  }
+  const companions = new Map<'swift' | 'kotlin', string[]>()
+
+  return {
+    transform: (file: GeneratedFile, target: 'swift' | 'kotlin') =>
+      project.transform(file.contents, { target, filename: abs(file.path), moduleIndex: indexFor(target) }),
+    companionCode: (target: 'swift' | 'kotlin'): string[] => {
+      let codes = companions.get(target)
+      if (codes === undefined) {
+        codes = project.companions.map(
+          (c) => project.transform(c.contents, { target, filename: c.path, moduleIndex: indexFor(target) }).code,
+        )
+        companions.set(target, codes)
+      }
+      return codes
+    },
+  }
 }
 
 function runCompile<T extends string | readonly string[]>(
@@ -354,10 +446,19 @@ export async function resolveTransform(): Promise<TransformFn | undefined> {
 export async function resolveNativeCompiler(): Promise<{
   transform: TransformFn | undefined
   compile: NativeCompilers
+  /**
+   * The compiler as a cross-file build uses it, for `NativeProject`. Absent on
+   * a compiler that predates cross-file builds; the modules are then verified
+   * one at a time.
+   */
+  app?: Pick<NativeProject<unknown>, 'createModuleIndex' | 'transform'> | undefined
 }> {
   try {
     const mod = (await import('@pyreon/native-compiler')) as {
-      createCompiler?: (config: { discovered: readonly unknown[] }) => { transform: TransformFn }
+      createModuleIndex?: NativeProject<unknown>['createModuleIndex']
+      createCompiler?: (config: { discovered: readonly unknown[] }) => {
+        transform: TransformFn & NativeProject<unknown>['transform']
+      }
       transform?: TransformFn
       validateSwiftWithStubs?: (code: string, options?: unknown) => ReturnType<CompileFn>
       validateKotlin?: (code: string, options?: unknown) => ReturnType<CompileFn>
@@ -373,6 +474,10 @@ export async function resolveNativeCompiler(): Promise<{
       plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins }) : undefined
     const options = stubs.length > 0 ? { augment: stubs } : undefined
     return {
+      app:
+        compiler !== undefined && typeof mod.createModuleIndex === 'function'
+          ? { createModuleIndex: mod.createModuleIndex, transform: compiler.transform }
+          : undefined,
       transform: compiler?.transform ?? (typeof mod.transform === 'function' ? mod.transform : undefined),
       compile: {
         swift: typeof mod.validateSwiftWithStubs === 'function' ? (code) => mod.validateSwiftWithStubs!(code, options) : undefined,
@@ -401,12 +506,20 @@ async function loadLibraryPlugins(): Promise<{ plugins: unknown[]; stubs: unknow
     () => import('@pyreon/query/native-plugin' as string),
     () => import('@pyreon/validate/native-plugin' as string),
     () => import('@pyreon/validation/native-plugin' as string),
+    // The app's own state, which a generated module reads when it sends a token (`nativeAuth`).
+    () => import('@pyreon/store/native-plugin' as string),
+    () => import('@pyreon/reactivity/native-plugin' as string),
   ]
   for (const load of loaders) {
     try {
       const m = await load()
       if (m.default !== undefined) plugins.push(m.default)
       if (m.queryStubs !== undefined) stubs.push(m.queryStubs)
+      // The store's singleton conforms to a runtime protocol the compile stubs declare.
+      if (m.storePlugin !== undefined) {
+        const own = (m.storePlugin as { stubs?: unknown }).stubs
+        if (own !== undefined) stubs.push(own)
+      }
     } catch {
       // not installed: that library's lowering is simply absent
     }

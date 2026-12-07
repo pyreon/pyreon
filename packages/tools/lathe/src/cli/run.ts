@@ -37,6 +37,7 @@ import {
   resolveNativeCompiler,
   verifyNative,
   worstVerdict,
+  type NativeProject,
 } from "../verify/lower";
 import { closest } from "../core/suggest";
 import { byTag } from "../emit/client";
@@ -872,6 +873,10 @@ async function runChecked(
       staticResult.files,
       compiler?.transform,
       compiler?.compile,
+      {
+        gaps: withMissingStore(fs, config, staticResult.nativeGaps, staticResult.files),
+        project: nativeProject(fs, config, compiler?.app),
+      },
     );
     // The static reach says what SHOULD lower; the verifier says what did.
     const moduleOps = new Map<string, string[]>();
@@ -1050,6 +1055,64 @@ function report(runs: RunOutcome[], argv: Argv, elapsedMs: number): RunResult {
     },
   );
   return { code, stdout, stderr: '', documents: documentsOf(runs) }
+}
+
+/** The extensions an extensionless import resolves through, in the native compiler's order. */
+const MODULE_EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx', '/index.js', '/index.jsx'];
+
+/** The file `nativeAuth.bearer.from` names, the way an extensionless import resolves; `undefined` when none exists. */
+function storeModule(fs: Fs, from: string): string | undefined {
+  return MODULE_EXTENSIONS.map((ext) => `${from}${ext}`).find((p) => /\.[cm]?[jt]sx?$/.test(p) && fs.exists(p));
+}
+
+/**
+ * `nativeGaps`, plus one fatal warning per native module when the store
+ * `nativeAuth` names does not exist: every module imports it, so none builds.
+ */
+function withMissingStore(
+  fs: Fs,
+  config: ResolvedConfig,
+  gaps: ReadonlyMap<string, readonly string[]>,
+  files: readonly { path: string }[],
+): ReadonlyMap<string, readonly string[]> {
+  const auth = config.nativeAuth;
+  if (!auth || storeModule(fs, auth.from) !== undefined) return gaps;
+  const out = new Map(gaps);
+  const warning = `lathe: \`nativeAuth.bearer.from\` \`${auth.from}\` does not exist (tried ${MODULE_EXTENSIONS.filter(Boolean).join(", ")}), so the store this module imports is missing and the module does NOT compile.`;
+  for (const f of files) if (f.path.endsWith(".native.tsx")) out.set(f.path, [...(out.get(f.path) ?? []), warning]);
+
+  return out;
+}
+
+/**
+ * The app the native modules are verified in, when they import its code: the
+ * `nativeAuth` store, compiled with them so the token closure resolves. Needs
+ * an fs that resolves absolute paths and a compiler with cross-file builds;
+ * without either the modules are verified one at a time, as before.
+ */
+function nativeProject(
+  fs: Fs,
+  config: ResolvedConfig,
+  app: Pick<NativeProject<unknown>, "createModuleIndex" | "transform"> | undefined,
+): NativeProject<unknown> | undefined {
+  const auth = config.nativeAuth;
+  const { resolve } = fs;
+  if (!auth || !app || !resolve) return undefined;
+  const found = storeModule(fs, auth.from);
+  const readFile = (path: string): string | undefined => {
+    try {
+      return fs.exists(path) ? fs.read(path) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  return {
+    outputDir: resolve.call(fs, config.output),
+    companions: found ? [{ path: resolve.call(fs, found), contents: fs.read(found) }] : [],
+    ...app,
+    readFile,
+  };
 }
 
 /** `lathe pull`'s cache directory, when there is a `node_modules` to hold it. */

@@ -39,8 +39,9 @@
  */
 
 import type { IrDocument, IrField, IrLiteral, IrModel, IrType } from '../core/ir'
-import { camel, pascal } from '../core/naming'
+import { camel, pascal, unreservedTypeName } from '../core/naming'
 import { kotlinEntry, nativeIdent, swiftCaseIdent } from './native-identifiers'
+import { capNativeTypeName } from './native-types'
 import { SWIFT_JSON_VALUE, SWIFT_LATHE_JSON } from './native-swift-support'
 import type { GeneratedFile } from './writer'
 import { CONTROL_CHARS, safeBlockComment, safeLineComment } from './writer'
@@ -150,10 +151,15 @@ class Namer {
    * Claim `want`, or the first free `want2`, `want3`…. Compared
    * case-insensitively: two Swift types differing only in case are legal, but
    * a reader confuses them and a case-insensitive file system does not care.
+   *
+   * Shortened first (`capNativeTypeName`): Kotlin writes each class to
+   * `<Name>.class`, and a spec component named with 260 characters made
+   * `kotlinc` fail writing it (#4974).
    */
   claim(want: string): string {
-    let name = want
-    for (let i = 2; this.taken.has(name.toLowerCase()); i++) name = `${want}${i}`
+    const base = capNativeTypeName(want)
+    let name = base
+    for (let i = 2; this.taken.has(name.toLowerCase()); i++) name = `${base}${i}`
     this.taken.add(name.toLowerCase())
 
     return name
@@ -185,7 +191,10 @@ class Lowerer {
   constructor(ir: IrDocument, reserved: ReadonlySet<string>) {
     this.namer = new Namer(reserved)
     for (const m of ir.models) {
-      this.modelName.set(m.name, this.namer.claim(reserved.has(m.name) ? `${m.name}Model` : m.name))
+      // From the name BEFORE TypeScript's `_` suffix (`Error_` -> `Error`): the native rule renames a clashing name
+      // `<Name>Model`, and inheriting the TS suffix made `Error` the one model that came out `Error_` (#4943).
+      const base = unreservedTypeName(m.name)
+      this.modelName.set(m.name, this.namer.claim(reserved.has(base) ? `${base}Model` : base))
     }
     this.models = new Map(ir.models.map((m) => [m.name, m]))
   }

@@ -482,6 +482,7 @@ export type IrNoteCode =
   | 'int64-precision'
   | 'int64-native'
   | 'native-free-form-json'
+  | 'native-union'
   | 'missing-operation-id'
   | 'multiple-content-types'
   | 'no-servers'
@@ -541,6 +542,9 @@ export const NOTE_SEVERITY: Readonly<Record<IrNoteCode, IrNoteSeverity>> = {
   // in a model a native module declares: PMTC has no type that decodes
   // arbitrary JSON, so that model does not build for iOS / Android.
   'native-free-form-json': 'loss',
+  // A `oneOf` / `anyOf` of different shapes in a model a native module declares:
+  // PMTC lowers a union to `Any`, so that model does not build (#4974).
+  'native-union': 'loss',
   'missing-operation-id': 'choice',
   'multiple-content-types': 'choice',
   'no-servers': 'loss',
