@@ -81,8 +81,8 @@
     "@pyreon/store": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
-    "arktype": "^2.2.9",
-    "valibot": "^1.5.0",
+    "arktype": "^3.0.4",
+    "valibot": "^1.6.0",
     "zod": "^4.6.7"
   },
   "engines": {

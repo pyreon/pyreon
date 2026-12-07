@@ -63,7 +63,7 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "robot3": "1.4.0",
-    "xstate": "^5.33.4"
+    "xstate": "^5.33.5"
   },
   "engines": {
     "node": ">=22"
