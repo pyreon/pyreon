@@ -28,6 +28,7 @@ import {
 } from '@pyreon/core/internal'
 import { _setRenderPositionReader } from './render-position'
 import { _parentRequest, _setRequestScopeImpl, type RequestScope } from './request-scope'
+import { REGISTRY_SEAMS, type RegistrySeamDef } from './registry-seams'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-server
@@ -566,61 +567,19 @@ function releaseRequest(req: RequestCtx): void {
 //
 // Activated lazily, per render — see `tryAutoWireRegistryIsolation`.
 
-interface RegistrySeam {
-  /** The `globalThis` property the owning package publishes its setter on. */
-  readonly seamKey: string
-  /**
-   * The `globalThis` property the owning package publishes its registry
-   * DISPOSER on, called with a request's map when the request ends. Only a
-   * package whose entries own something beyond the map (a store's own
-   * `effectScope` and plugin cleanups) needs one: dropping the map would leave
-   * those subscribed to whatever outlives the request.
-   */
-  readonly disposeKey?: string
-  /** What the request's entries are, for the per-visitor decision (#5012): `store`, `storage`, `state-tree`. */
-  readonly name: string
-  /**
-   * How state middleware writes into this registry BEFORE the render makes
-   * the request per-visitor (#5031 review). REQUIRED, so a new request-scoped
-   * registry cannot be added without deciding it:
-   * - `'tracks-writes'`: the package marks the request itself when an entry
-   *   is WRITTEN before the render (`__PYREON_REQUEST_PHASE__.perVisitor`),
-   *   and denies serialising it (`@pyreon/store`).
-   * - `'any-entry'`: any entry present when the render begins marks it (the
-   *   package cannot tell a read from a write; nothing it holds is serialised
-   *   into the page).
-   */
-  readonly preRender: 'tracks-writes' | 'any-entry'
+interface RegistrySeam extends RegistrySeamDef {
   readonly als: AsyncLocalStorage<Map<string, unknown>>
   active: boolean
 }
 
 const _storeAls = new AsyncLocalStorage<Map<string, unknown>>()
 
-const _registrySeams: RegistrySeam[] = [
-  {
-    seamKey: '__PYREON_STORE_SET_REGISTRY_PROVIDER__',
-    disposeKey: '__PYREON_STORE_DISPOSE_REGISTRY__',
-    name: 'store',
-    preRender: 'tracks-writes',
-    als: _storeAls,
-    active: false,
-  },
-  {
-    seamKey: '__PYREON_STORAGE_SET_REGISTRY_PROVIDER__',
-    name: 'storage',
-    preRender: 'any-entry',
-    als: new AsyncLocalStorage<Map<string, unknown>>(),
-    active: false,
-  },
-  {
-    seamKey: '__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__',
-    name: 'state-tree',
-    preRender: 'any-entry',
-    als: new AsyncLocalStorage<Map<string, unknown>>(),
-    active: false,
-  },
-]
+// The store's ALS is shared with `configureStoreIsolation` (its explicit path).
+const _registrySeams: RegistrySeam[] = REGISTRY_SEAMS.map((def, i) => ({
+  ...def,
+  als: i === 0 ? _storeAls : new AsyncLocalStorage<Map<string, unknown>>(),
+  active: false,
+}))
 
 /** The store's seam — `configureStoreIsolation` is its public, explicit path. */
 const _storeSeam = _registrySeams[0] as RegistrySeam
@@ -800,11 +759,6 @@ function preRenderChannel(req: RequestCtx): string | undefined {
   if (req.stack.length > 1) return 'context provided before the render (provide() / pushContext in middleware)'
 
   return undefined
-}
-
-/** @internal test-only — the request-scoped registries and their per-visitor policy (lock test). */
-export function __registrySeamPoliciesForTesting(): [string, string][] {
-  return _registrySeams.map((seam) => [seam.name, seam.preRender])
 }
 
 /** Ended server-request owner scopes, for the dev warning below. Dev only; weak. */

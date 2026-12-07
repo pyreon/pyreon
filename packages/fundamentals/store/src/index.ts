@@ -92,11 +92,11 @@ import {
 } from '@pyreon/validation'
 
 export { setRegistryProvider as setStoreRegistryProvider } from './registry'
-export { dehydrateStores, hydrateStores } from './hydration'
+export { dehydrateStores, hydrateStores, type StoreStateKey } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry, getSharedRegistry } from './registry'
-import { consumeHydration, devCheckPreRenderUse, markStoreServerOptions, trackStoreCreated } from './hydration'
+import { consumeHydration, devCheckPreRenderUse, markStoreServerOptions, type StoreStateKey, trackStoreCreated } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -196,15 +196,6 @@ export function addStorePlugin(plugin: StorePlugin): () => void {
     if (i !== -1) _plugins.splice(i, 1)
   }
 }
-
-/**
- * The state fields of a setup store's result `T`: its keys holding a signal
- * (computeds and actions are not state).
- */
-export type StoreStateKey<T> = {
-  [K in keyof T]: T[K] extends Signal<unknown> ? K : never
-}[keyof T] &
-  string
 
 /** Per-store options for the setup-function form of `defineStore`. */
 export interface StoreOptions<T extends Record<string, unknown> = Record<string, unknown>> {

@@ -28,11 +28,13 @@ const Session = model({ state: { user: '' } }).actions((self: { user: { set(v: s
     self.user.set(u)
   },
 }))
+
 const useSession = Session.asHook('channels-session')
 const Who = createContext<string>('guest')
 
 type Channel = { name: string; mw: Middleware; Page: () => VNodeChild; reason: string }
 const email = (ctx: { req: Request }) => ctx.req.headers.get('x-forwarded-email')
+
 const channels: Channel[] = [
   {
     name: 'state-tree',
@@ -64,9 +66,11 @@ const channels: Channel[] = [
 ]
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
+
 afterEach(() => warn.mockRestore())
 
 describe('every pre-render channel marks the request per-visitor', () => {

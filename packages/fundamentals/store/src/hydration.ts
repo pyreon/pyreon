@@ -20,6 +20,7 @@
 // exactly once (boot-time one-shot); a later `resetStore` + re-create starts
 // from the store's own `setup()` initial values, not stale boot state.
 
+import type { Signal } from '@pyreon/reactivity'
 import { isObjectLiteral } from './plain-object'
 import { getRegistry } from './registry'
 
@@ -36,6 +37,15 @@ interface HydratableStore {
 // hot-path check below is then a single null compare, so the store-create path
 // pays ~nothing when SSR hydration isn't used.
 let _hydrationData: Record<string, Record<string, unknown>> | null = null
+
+/**
+ * The state fields of a setup store's result `T`: its keys holding a signal
+ * (computeds and actions are not state). What `sendToPage` may list.
+ */
+export type StoreStateKey<T> = {
+  [K in keyof T]: T[K] extends Signal<unknown> ? K : never
+}[keyof T] &
+  string
 
 // Stores declared `ssr: false` — never serialized into the page, never seeded
 // from a server snapshot. Keyed by the store's api OBJECT (not its id) so the

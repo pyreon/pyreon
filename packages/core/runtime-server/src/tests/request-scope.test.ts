@@ -9,7 +9,8 @@ import { createContext, h, provide, useContext } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { describe, expect, it, vi } from 'vitest'
-import { __registrySeamPoliciesForTesting, renderToStream, renderToString, runWithRequestContext } from '../index'
+import { renderToStream, renderToString, runWithRequestContext } from '../index'
+import { REGISTRY_SEAMS } from '../registry-seams'
 import {
   _beginRender,
   _holdResponseBody,
@@ -479,7 +480,7 @@ describe('#5031 round 3: every request-scoped channel has a per-visitor decision
     // serialising them; 'any-entry': any entry marks). `@pyreon/query` (no
     // registry seam) marks its own fetches and writes; context frames are
     // covered by the stack-depth check below.
-    expect(__registrySeamPoliciesForTesting()).toEqual([
+    expect(REGISTRY_SEAMS.map((seam) => [seam.name, seam.preRender])).toEqual([
       ['store', 'tracks-writes'],
       ['storage', 'any-entry'],
       ['state-tree', 'any-entry'],
