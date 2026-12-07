@@ -73,6 +73,7 @@ export {
   _bindText,
   _setText,
   _bindProp,
+  _cond,
   _ref,
   _mountChild,
   _mountSlot,

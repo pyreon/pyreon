@@ -694,6 +694,7 @@ struct Ctx<'a> {
     needs_apply_props_import: bool,
     needs_bind_spread_import: bool,
     needs_mount_slot_import: bool,
+    needs_cond_import: bool,
     needs_text_slot_import: bool,
     /// `_mountChild` — the APPEND form of an absorbed COMPONENT child
     /// (`templatize_component_children`), used when nothing static follows it.
@@ -994,6 +995,7 @@ impl<'a> Ctx<'a> {
             needs_apply_props_import: false,
             needs_bind_spread_import: false,
             needs_mount_slot_import: false,
+            needs_cond_import: false,
             needs_text_slot_import: false,
             needs_mount_child_import: false,
             props_names: FxHashSet::default(),
@@ -1150,6 +1152,9 @@ impl<'a> Ctx<'a> {
             }
             if self.needs_mount_slot_import {
                 imports.push("_mountSlot");
+            }
+            if self.needs_cond_import {
+                imports.push("_cond");
             }
             if self.needs_text_slot_import {
                 imports.push("_textSlot");
@@ -2344,6 +2349,10 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
                         _ => a.as_expression().map_or(false, |e| is_dynamic(e, ctx)),
                     })
             }
+            // `sig?.set` by reference — a stable function, not a reactive read,
+            // exactly like the non-optional `sig.set` arm below. Mirrors JS
+            // `isSignalMethodRef`, which sees through the optional member.
+            ChainElement::StaticMemberExpression(m) if is_signal_method_ref(m, ctx, &[]) => false,
             ChainElement::StaticMemberExpression(m) => is_dynamic(&m.object, ctx),
             ChainElement::ComputedMemberExpression(m) => {
                 is_dynamic(&m.object, ctx) || is_dynamic(&m.expression, ctx)
@@ -9284,6 +9293,11 @@ fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     for hole in &holes {
         if let Some(child) = find_jsx_element_by_span(el, hole.start, hole.end) {
             handle_jsx_element(child, ctx);
+        } else if let Some(e) = find_cond_arm_by_span(&el.children, hole.start, hole.end) {
+            // A `_cond` arm (`emit_cond_child`): the branch JSX of a conditional
+            // child, walked like the rest of that child would have been.
+            // Mirrors jsx.ts `walkUnslicedExpr(hole)` on the arm.
+            walk_preserved_child_expr(e, false, ctx);
         } else if let Some(e) = find_jsx_child_expr_by_span(&el.children, hole.start, hole.end) {
             // An expression child that builds JSX (`process_one_child`): walked
             // like the h() path's unsliced expression child. Its JSX is never
@@ -9687,6 +9701,7 @@ struct TemplateBuilder {
     needs_apply_props: bool,
     needs_bind_spread: bool,
     needs_mount_slot: bool,
+    needs_cond: bool,
     needs_mount_child: bool,
     needs_bind: bool,
     needs_bind_poly: bool,
@@ -9732,6 +9747,7 @@ impl TemplateBuilder {
             needs_apply_props: false,
             needs_bind_spread: false,
             needs_mount_slot: false,
+            needs_cond: false,
             needs_mount_child: false,
             needs_bind: false,
             needs_bind_poly: false,
@@ -9935,6 +9951,9 @@ fn build_template_call(
     }
     if tb.needs_mount_slot {
         ctx.needs_mount_slot_import = true;
+    }
+    if tb.needs_cond {
+        ctx.needs_cond_import = true;
     }
     if tb.needs_mount_child {
         ctx.needs_mount_child_import = true;
@@ -11397,6 +11416,258 @@ fn child_node_accessor_tb(
 /// sole while SSR marks them. Mirrors jsx.ts `processOneChild` byte-for-byte:
 /// it decides the `sole` flag handed to `_mountSlot` and whether a lone
 /// reactive text may take the `firstChild` fast form.
+/// A `_cond` arm (see `emit_cond_child`). Mirrors jsx.ts `condArm`.
+enum CondArm {
+    /// Encoded text: `null`, a literal thunk, or a static HTML string literal.
+    Text(String),
+    /// The branch JSX, preserved as a walked hole and emitted as a thunk.
+    Hole(Span),
+}
+
+/// Mirrors jsx.ts `condArm`.
+fn cond_arm(raw: &Expression, ctx: &mut Ctx) -> Option<CondArm> {
+    let b = unwrap_type_layers(raw);
+    match b {
+        Expression::Identifier(id) => {
+            if id.name == "undefined" {
+                Some(CondArm::Text("null".to_string()))
+            } else {
+                None
+            }
+        }
+        Expression::NullLiteral(_) | Expression::BooleanLiteral(_) => Some(CondArm::Text("null".to_string())),
+        Expression::StringLiteral(_) | Expression::NumericLiteral(_) => {
+            Some(CondArm::Text(format!("() => {}", ctx.slice(b.span()))))
+        }
+        Expression::JSXElement(el) => {
+            if !cond_el_pure(el, ctx) {
+                return None;
+            }
+            match static_branch_html(el, ctx) {
+                Some(h) => Some(CondArm::Text(h)),
+                None => Some(CondArm::Hole(b.span())),
+            }
+        }
+        Expression::JSXFragment(frag) => {
+            if !cond_children_pure(&frag.children, ctx) {
+                return None;
+            }
+            Some(CondArm::Hole(b.span()))
+        }
+        _ => None,
+    }
+}
+
+/// Mirrors jsx.ts `condJsxPure` for an element.
+fn cond_el_pure(el: &JSXElement, ctx: &mut Ctx) -> bool {
+    for attr in &el.opening_element.attributes {
+        let a = match attr {
+            JSXAttributeItem::Attribute(a) => a,
+            JSXAttributeItem::SpreadAttribute(_) => return false,
+        };
+        match &a.value {
+            None | Some(JSXAttributeValue::StringLiteral(_)) => {}
+            Some(JSXAttributeValue::Element(e)) => {
+                if !cond_el_pure(e, ctx) {
+                    return false;
+                }
+            }
+            Some(JSXAttributeValue::Fragment(f)) => {
+                if !cond_children_pure(&f.children, ctx) {
+                    return false;
+                }
+            }
+            Some(JSXAttributeValue::ExpressionContainer(c)) => {
+                if let Some(e) = jsx_expr_as_expression(&c.expression) {
+                    let name = jsx_attr_name(&a.name);
+                    if (name == "key" || name == "ref" || is_event_handler(&name)) && is_dynamic(e, ctx) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    cond_children_pure(&el.children, ctx)
+}
+
+/// Mirrors jsx.ts `condJsxPure`'s child loop.
+fn cond_children_pure(children: &[JSXChild], ctx: &mut Ctx) -> bool {
+    for c in children {
+        match c {
+            JSXChild::Spread(_) => return false,
+            JSXChild::Element(e) => {
+                if !cond_el_pure(e, ctx) {
+                    return false;
+                }
+            }
+            JSXChild::Fragment(f) => {
+                if !cond_children_pure(&f.children, ctx) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Mirrors jsx.ts `isStaticDomJsx`.
+fn is_static_dom_jsx(el: &JSXElement) -> bool {
+    if is_component_element(el) {
+        return false;
+    }
+    for attr in &el.opening_element.attributes {
+        let a = match attr {
+            JSXAttributeItem::Attribute(a) => a,
+            JSXAttributeItem::SpreadAttribute(_) => return false,
+        };
+        match &a.value {
+            None | Some(JSXAttributeValue::StringLiteral(_)) => {}
+            _ => return false,
+        }
+        let name = jsx_attr_name(&a.name);
+        if name == "key" || name == "ref" || name == "dangerouslySetInnerHTML" || is_event_handler(&name) {
+            return false;
+        }
+    }
+    for c in &el.children {
+        match c {
+            JSXChild::Text(_) => {}
+            JSXChild::Element(e) => {
+                if !is_static_dom_jsx(e) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Mirrors jsx.ts `staticBranchHtml`.
+fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
+    if ctx.wrapped_jsx_depth > 0 || is_self_closing(el) || is_svg_root_tag(jsx_tag_name(el)) {
+        return None;
+    }
+    if !is_static_dom_jsx(el) {
+        return None;
+    }
+    let mut holes: Vec<Span> = Vec::new();
+    let call = build_template_call(el, ctx, &mut holes, false)?;
+    let inner = call.strip_prefix("_tpl(")?.strip_suffix(", () => null)")?;
+    if !inner.starts_with('"') || !inner.ends_with('"') {
+        return None;
+    }
+    Some(inner.to_string())
+}
+
+/// The `_cond` arm whose JSX sits at `start..end` inside a conditional child of
+/// this template (see `emit_cond_child`), searched like
+/// `find_jsx_child_expr_by_span`.
+fn find_cond_arm_by_span<'a>(children: &'a [JSXChild<'a>], start: u32, end: u32) -> Option<&'a Expression<'a>> {
+    for child in children {
+        match child {
+            JSXChild::ExpressionContainer(c) => {
+                if let Some(e) = jsx_expr_as_expression(&c.expression) {
+                    let arms: [Option<&Expression>; 2] = match unwrap_type_layers(e) {
+                        Expression::ConditionalExpression(ce) => [Some(&ce.consequent), Some(&ce.alternate)],
+                        Expression::LogicalExpression(le) if le.operator == LogicalOperator::And => {
+                            [Some(&le.right), None]
+                        }
+                        _ => [None, None],
+                    };
+                    for arm in arms.into_iter().flatten() {
+                        let u = unwrap_type_layers(arm);
+                        if u.span().start == start && u.span().end == end {
+                            return Some(u);
+                        }
+                    }
+                }
+            }
+            JSXChild::Element(c) => {
+                if let Some(found) = find_cond_arm_by_span(&c.children, start, end) {
+                    return Some(found);
+                }
+            }
+            JSXChild::Fragment(frag) => {
+                if let Some(found) = find_cond_arm_by_span(&frag.children, start, end) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A conditional child as a `_cond` branch primitive. Mirrors jsx.ts
+/// `emitCondChild` byte-for-byte (see there for the encodings).
+fn emit_cond_child(
+    expr: &Expression,
+    parent_ref: &str,
+    child_node_idx: usize,
+    sole: bool,
+    tb: &mut TemplateBuilder,
+    ctx: &mut Ctx,
+) -> bool {
+    let (test, cons, alt): (&Expression, &Expression, Option<&Expression>) = match expr {
+        Expression::ConditionalExpression(ce) => (&ce.test, &ce.consequent, Some(&ce.alternate)),
+        Expression::LogicalExpression(le) if le.operator == LogicalOperator::And => (&le.left, &le.right, None),
+        _ => return false,
+    };
+    // The test's OWN verdict: `is_dynamic` caches by start offset, and the test
+    // shares its start with the conditional, whose verdict is cached first.
+    // Mirrors jsx.ts `_isDynamicImpl(test)`.
+    if !is_dynamic_impl(test, ctx) || contains_jsx_in_expr(test) {
+        return false;
+    }
+    let a = match cond_arm(cons, ctx) {
+        Some(a) => a,
+        None => return false,
+    };
+    let b = match alt {
+        None => CondArm::Text("0".to_string()),
+        Some(alt) => match cond_arm(alt, ctx) {
+            Some(b) => b,
+            None => return false,
+        },
+    };
+    let t = unwrap_type_layers(test);
+    let mut receiver = String::new();
+    let test_arg = match try_direct_signal_ref(t, true, ctx) {
+        Some((r, is_member, recv)) if !is_member || recv.is_some() => {
+            if let Some(rv) = recv {
+                receiver = rv;
+            }
+            r
+        }
+        _ => format!("() => ({})", slice_expr(t, ctx)),
+    };
+    let arm_arg = |arm: CondArm, tb: &mut TemplateBuilder| -> String {
+        match arm {
+            CondArm::Text(t) => t,
+            CondArm::Hole(sp) => format!("() => ({})", tb.register_hole(sp)),
+        }
+    };
+    let a_arg = arm_arg(a, tb);
+    let b_arg = arm_arg(b, tb);
+    tb.needs_cond = true;
+    let placeholder = tb.hoist_placeholder_ref(parent_ref, child_node_idx);
+    let d = tb.next_disp();
+    let tail = if !receiver.is_empty() {
+        format!(", {}, {}", if sole { 1 } else { 0 }, receiver)
+    } else if sole {
+        ", 1".to_string()
+    } else {
+        String::new()
+    };
+    tb.bind_lines.push(format!(
+        "const {} = _cond({}, {}, {}, {}, {}{})",
+        d, test_arg, a_arg, b_arg, parent_ref, placeholder, tail
+    ));
+    true
+}
+
 fn process_one_child(
     child: &FlatChild,
     var_name: &str,
@@ -11540,6 +11811,12 @@ fn process_one_child(
             let expr_is_direct_jsx =
                 matches!(expr, Expression::JSXElement(_) | Expression::JSXFragment(_));
             if contains_jsx_in_expr(expr) && (!expr_is_direct_jsx || was_type_wrapped) {
+                if is_reactive
+                    && !ctx.foreign_holes.contains(&raw_expr.span().start)
+                    && emit_cond_child(expr, parent_ref, child_node_idx, sole, tb, ctx)
+                {
+                    return Some("<!>".to_string());
+                }
                 tb.needs_mount_slot = true;
                 let placeholder = tb.hoist_placeholder_ref(parent_ref, child_node_idx);
                 let d = tb.next_disp();

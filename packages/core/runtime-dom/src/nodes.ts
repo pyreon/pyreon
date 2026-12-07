@@ -1,4 +1,5 @@
 import type { VNode, VNodeChild } from '@pyreon/core'
+import { _isGated } from '@pyreon/core/internal'
 import {
   _abortOwnerFrame,
   _closeOwnerFrame,
@@ -212,6 +213,10 @@ export function mountReactive(
   // unchanged" from "the same array, mutated in place" (`signal.trigger()`), so
   // the skip below also compares the elements against this snapshot.
   let lastItems: unknown[] | null = null
+  // A GATED accessor (`<Show>`, a hydrated compiled conditional — see `_gated`
+  // in @pyreon/core) returns the same object for as long as its condition's
+  // key holds, so for it identity IS "unchanged", whatever the value's kind.
+  const gated = _isGated(accessor)
 
   // Owned by the cleanup returned below, not the ambient scope (`_effectOwned`).
   const e = _effectOwned(() => {
@@ -267,7 +272,8 @@ export function mountReactive(
     // same object as when it was mounted — a mutated array re-mounts as always.
     if (
       value === lastValue &&
-      ((value as { __isNative?: boolean } | null)?.__isNative === true ||
+      (gated ||
+        (value as { __isNative?: boolean } | null)?.__isNative === true ||
         (lastItems !== null && sameItems(value as unknown[], lastItems)))
     ) {
       if (process.env.NODE_ENV !== 'production') {

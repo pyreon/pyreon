@@ -635,6 +635,26 @@ describe('JS syntax and optional native parity — export forms', () => {
   test('export const with signal', () => compare('export const view = <div>{count()}</div>'))
 })
 
+describe('JS syntax and optional native parity — compiled conditional branch (_cond)', () => {
+  // Every `_cond` encoding and fallback; exact emits are in cond-branch-emit.test.ts.
+  for (const src of [
+    `const App = (props) => <For each={props.rows} by={(r) => r.id}>{(row) => <tr><td>{row.done() ? <span class="d">done</span> : <em>todo</em>}</td></tr>}</For>`,
+    `const App = (props) => <For each={props.rows} by={(r) => r.id}>{(row) => <p><b/>{row.done() && <i>a</i>}</p>}</For>`,
+    `const App = (props) => <div>{props.n > 5 ? <i class={props.c}>a</i> : <Comp v={props.v}/>}</div>`,
+    `const App = (props) => <div>{props.on ? <>a<b/></> : "none"}{props.on ? 3 : undefined}</div>`,
+    `const App = (props) => <div>{props.on ? <input class="big"/> : <circle r="1"></circle>}</div>`,
+    `const App = (props) => <div>{props.on ? <button onClick={mk(props.x)}>b</button> : null}</div>`,
+    `const App = (props) => <div>{props.on ? <i {...props}>b</i> : null}{props.on ? a() : <b/>}{props.x || <b/>}</div>`,
+    `const App = (props) => <div>{props.on ? <i>a</i> : props.x ? <b>b</b> : null}</div>`,
+    `const App = (props) => <svg><g>{props.on ? <circle r="1"/> : null}</g></svg>`,
+  ]) {
+    it(src.slice(0, 80), () => compare(src))
+  }
+  it('known signals (bare and called tests)', () => {
+    compareWithSignals(`const App = () => <div>{on ? <i>a</i> : null}{on() && <b>b</b>}</div>`, ['on'])
+  })
+})
+
 describe('JS syntax and optional native parity — control flow', () => {
   test('if statement before JSX', () =>
     compare(`

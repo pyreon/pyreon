@@ -29,6 +29,19 @@
  */
 import { transformJSX_JS } from '../jsx'
 
+/**
+ * Index of the first slot mutation: `_mountSlot`, or `_cond` for a conditional
+ * child with pure branches (it inserts its branch before the `<!>`, so the same
+ * capture-before-mutation ordering applies).
+ */
+function slotAt(code: string): number {
+  const ms = code.indexOf('_mountSlot(')
+  const cd = code.indexOf('_cond(')
+  const i = ms === -1 ? cd : cd === -1 ? ms : Math.min(ms, cd)
+  expect(i, `expected a slot mutation in\n\n${code}`).toBeGreaterThanOrEqual(0)
+  return i
+}
+
 /** Index of the first occurrence of `needle`, asserting it exists. */
 function idx(code: string, needle: string): number {
   const i = code.indexOf(needle)
@@ -49,14 +62,15 @@ export function App() {
     const { code } = transformJSX_JS(src, 'test.tsx')
     // The placeholder arg is a hoisted const, not an inline walk.
     idx(code, 'const __p0 = __root.firstChild;')
-    idx(code, '_mountSlot(() => (banner() ? ')
+    // A conditional with static branches lowers to `_cond` (static HTML arms).
+    idx(code, '_cond(banner, "<b>on</b>", "<span>off</span>", __root, __p0)')
     expect(code).toContain('__root, __p0)')
     expect(code).not.toContain('_mountSlot(() => (banner() ? <b>on</b> : <span>off</span>), __root, __root.firstChild)')
     // The static sibling's ref walk is evaluated BEFORE the slot mounts.
     expect(idx(code, 'const __e0 = __p0.nextSibling;')).toBeLessThan(
-      idx(code, '_mountSlot('),
+      slotAt(code),
     )
-    expect(idx(code, 'const __p0 = ')).toBeLessThan(idx(code, '_mountSlot('))
+    expect(idx(code, 'const __p0 = ')).toBeLessThan(slotAt(code))
     // The mutation still references the hoisted const.
     idx(code, '_setStyleOnce(__e0, styles.card);')
   })
@@ -73,7 +87,7 @@ export function App() {
     const { code } = transformJSX_JS(src, 'test.tsx')
     const p0 = idx(code, 'const __p0 = __root.firstChild;')
     const p1 = idx(code, 'const __p1 = __p0.nextSibling;')
-    const firstSlot = idx(code, '_mountSlot(')
+    const firstSlot = slotAt(code)
     // Both placeholders resolved against the PRISTINE clone, before either
     // slot mutates the child list.
     expect(p0).toBeLessThan(firstSlot)
@@ -99,7 +113,7 @@ export function App() {
     idx(code, 'const __p0 = __root.firstChild;')
     idx(code, '_mountSlot(show && ')
     expect(idx(code, 'const __e0 = __p0.nextSibling;')).toBeLessThan(
-      idx(code, '_mountSlot('),
+      slotAt(code),
     )
     // The computed `id={"a" + "b"}` binds on the hoisted `__e0` ref via the
     // runtime `_setAttr` normalizer (this test's point is the ref-hoist ORDER).
@@ -116,7 +130,7 @@ export function App() {
 }
 `
     const { code } = transformJSX_JS(src, 'test.tsx')
-    const slot = idx(code, '_mountSlot(')
+    const slot = slotAt(code)
     expect(idx(code, 'const __e0 = __p0.nextSibling;')).toBeLessThan(slot)
     expect(idx(code, 'const __t1 = __e0.firstChild;')).toBeLessThan(slot)
     idx(code, 'const __d1 = _bindText(zoom, __t1);')
@@ -132,7 +146,7 @@ export function App() {
 }
 `
     const { code } = transformJSX_JS(src, 'test.tsx')
-    const slot = idx(code, '_mountSlot(')
+    const slot = slotAt(code)
     // The reactive-text child's placeholder walk is captured in phase 1
     // (against the pristine clone), not inlined after the slot ran. The
     // consumer changed — `_textSlot` replaced an inlined `replaceChild` so the
@@ -155,7 +169,7 @@ export function App() {
 }
 `
     const { code } = transformJSX_JS(src, 'test.tsx')
-    const slot = idx(code, '_mountSlot(')
+    const slot = slotAt(code)
     const p1 = idx(code, 'const __p1 = __p0.nextSibling.nextSibling;')
     expect(p1).toBeLessThan(slot)
     idx(code, '_setChildAt(__root, __p1, title);')

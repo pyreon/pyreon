@@ -1546,6 +1546,7 @@ export function transformJSX_JS(
   let needsApplyPropsImportGlobal = false
   let needsBindSpreadImportGlobal = false
   let needsMountSlotImportGlobal = false
+  let needsCondImportGlobal = false
   let needsTextSlotImportGlobal = false
   let needsMountComponentImportGlobal = false
   let needsCxImportGlobal = false
@@ -5932,6 +5933,7 @@ export function transformJSX_JS(
     if (needsApplyPropsImportGlobal) runtimeDomImports.push('_applyProps')
     if (needsBindSpreadImportGlobal) runtimeDomImports.push('_bindSpread')
     if (needsMountSlotImportGlobal) runtimeDomImports.push('_mountSlot')
+    if (needsCondImportGlobal) runtimeDomImports.push('_cond')
     if (needsTextSlotImportGlobal) runtimeDomImports.push('_textSlot')
     if (needsMountComponentImportGlobal) runtimeDomImports.push('_mountChild')
     if (needsBindPolyImportGlobal) runtimeDomImports.push('bindPolymorphicText')
@@ -6295,6 +6297,93 @@ export function transformJSX_JS(
     return count
   }
 
+  /**
+   * A `_cond` arm (see `emitCondChild`): its encoded text, the JSX node to
+   * preserve as a walked hole (emitted as a thunk), or null when evaluating it
+   * could make an eager reactive read. A nullish/boolean literal renders
+   * nothing; a string/number literal is a thunk over its source; JSX
+   * qualifies when `condJsxPure` holds, and a fully static single-root element
+   * is its template HTML. Mirrors `cond_arm` in native/src/lib.rs.
+   */
+  function condArm(raw: N): string | N | null {
+    const b = unwrapTypeLayers(raw)
+    if (b.type === 'Identifier') return b.name === 'undefined' ? 'null' : null
+    if (b.type === 'NullLiteral' || b.type === 'BooleanLiteral') return 'null'
+    if (b.type === 'StringLiteral' || b.type === 'NumericLiteral') return `() => ${code.slice(b.start, b.end)}`
+    if (b.type === 'Literal') {
+      if (b.value === null || typeof b.value === 'boolean') return b.regex ? null : 'null'
+      if (typeof b.value === 'string' || typeof b.value === 'number') return `() => ${code.slice(b.start, b.end)}`
+      return null
+    }
+    if (b.type !== 'JSXElement' && b.type !== 'JSXFragment') return null
+    if (!condJsxPure(b)) return null
+    return (b.type === 'JSXElement' && staticBranchHtml(b)) || b
+  }
+
+  /**
+   * Does evaluating this JSX make no eager reactive read? Every attribute and
+   * child expression the emit DEFERS when it is dynamic (a template binding, an
+   * `_rp` prop, a `() =>` child or h() attribute, a nested slot) is fine. The
+   * values evaluated as written — `key`, `ref`, `on*` handlers — must be
+   * static (`isDynamic`), and a spread is refused (its argument is evaluated
+   * eagerly). Mirrors `cond_jsx_pure` in native/src/lib.rs.
+   */
+  function condJsxPure(node: N): boolean {
+    if (node.type === 'JSXElement') {
+      for (const a of jsxAttrs(node)) {
+        if (a.type !== 'JSXAttribute') return false
+        const v = a.value
+        if (!v) continue
+        if (v.type === 'JSXElement' || v.type === 'JSXFragment') {
+          if (!condJsxPure(v)) return false
+          continue
+        }
+        if (v.type !== 'JSXExpressionContainer' || v.expression.type === 'JSXEmptyExpression') continue
+        const nm = jsxAttrName(a)
+        if ((nm === 'key' || nm === 'ref' || EVENT_RE.test(nm)) && isDynamic(v.expression)) return false
+      }
+    }
+    for (const c of jsxChildren(node)) {
+      if (c.type === 'JSXSpreadChild') return false
+      if ((c.type === 'JSXElement' || c.type === 'JSXFragment') && !condJsxPure(c)) return false
+    }
+
+    return true
+  }
+
+  /** Fully static DOM subtree: literal/valueless attributes, text, static elements. */
+  function isStaticDomJsx(node: N): boolean {
+    if (isComponentElement(node)) return false
+    for (const a of jsxAttrs(node)) {
+      if (a.type !== 'JSXAttribute') return false
+      if (a.value && a.value.type !== 'StringLiteral' && a.value.type !== 'Literal') return false
+      const nm = jsxAttrName(a)
+      if (nm === 'key' || nm === 'ref' || nm === 'dangerouslySetInnerHTML' || EVENT_RE.test(nm)) return false
+    }
+    for (const c of jsxChildren(node)) {
+      if (c.type === 'JSXText') continue
+      if (c.type !== 'JSXElement' || !isStaticDomJsx(c)) return false
+    }
+
+    return true
+  }
+
+  /**
+   * The template HTML of a branch that templates with NO binding (`_tpl(html,
+   * () => null)`), as a string literal — or null. Same gates as
+   * `tryTemplateEmit` (a self-closing element stays on h()), no SVG root (its
+   * HTML parses only inside an `<svg>` wrapper). `buildTemplateCall` on a fully
+   * static subtree registers nothing and sets no import flag.
+   */
+  function staticBranchHtml(node: N): string | null {
+    if (wrappedJsxDepth > 0 || isSelfClosing(node) || SVG_ROOT_TAGS.has(jsxTagName(node))) return null
+    if (!isStaticDomJsx(node)) return null
+    const call = buildTemplateCall(node, [], false)
+    if (call === null || !call.startsWith('_tpl("') || !call.endsWith('", () => null)')) return null
+
+    return call.slice(5, -13)
+  }
+
   function buildTemplateCall(node: N, holesOut?: N[], remountable = false): string | null {
     // Two-phase emission (PZ-08 fix). `refLines` (phase 1) holds every
     // PRISTINE-CLONE node capture: element ref walks (`const __eN = …`),
@@ -6343,6 +6432,7 @@ export function transformJSX_JS(
     let needsApplyPropsImport = false
     let needsBindSpreadImport = false
     let needsMountSlotImport = false
+    let needsCondImport = false
     let needsTextSlotImport = false
     let needsMountComponentImport = false
     let needsCxImport = false
@@ -7749,6 +7839,66 @@ export function transformJSX_JS(
     }
 
     /**
+     * A conditional child (`{T ? A : B}`, `{T && A}`) as a `_cond` branch
+     * primitive instead of `_mountSlot(() => (…))`: one boundary on the test
+     * that keeps the mounted branch while the test's truthiness holds (runtime
+     * `_cond`). Emitted ONLY when evaluating each branch provably makes no
+     * eager reactive read (`condArm`), because a branch is built once per flip,
+     * untracked; anything else keeps the `_mountSlot` emit. Encodings:
+     *   - test: a bare signal/accessor call passes the function itself, with
+     *     `_bindText`'s receiver rule (`tryDirectSignalRef`: `row.done()` →
+     *     `row.done`, receiver `row`); anything else a thunk.
+     *   - branch: a fully static single-root element → its template HTML
+     *     string; a nullish/boolean literal → `null`; the false side of `&&` →
+     *     `0` (the test's own falsy value renders, as `{0 && <X/>}` shows `0`);
+     *     any other pure branch → a thunk over its walked hole.
+     * Returns false (nothing emitted, nothing registered) when the shape does
+     * not qualify. Mirrors `emit_cond_child` in native/src/lib.rs.
+     */
+    function emitCondChild(expr: N, parentRef: string, childNodeIdx: number, sole: boolean): boolean {
+      let test: N
+      let cons: N
+      let alt: N | null
+      if (expr.type === 'ConditionalExpression') {
+        test = expr.test
+        cons = expr.consequent
+        alt = expr.alternate
+      } else if (expr.type === 'LogicalExpression' && expr.operator === '&&') {
+        test = expr.left
+        cons = expr.right
+        alt = null
+      } else return false
+      // The test's OWN verdict: `isDynamic` caches by start offset, and the
+      // test shares its start with the conditional, whose verdict is cached
+      // first (`unwrapAccessor`).
+      if (!_isDynamicImpl(test) || containsJSXInExpr(test)) return false
+      const a = condArm(cons)
+      if (a === null) return false
+      const b = alt === null ? '0' : condArm(alt)
+      if (b === null) return false
+      // Both arms qualify: from here on the emit is committed (holes register).
+      const t = unwrapTypeLayers(test)
+      const direct = tryDirectSignalRef(t, true)
+      let testArg: string
+      let receiver = ''
+      if (direct !== null && (!direct.isMember || direct.receiver !== null)) {
+        testArg = direct.ref
+        if (direct.receiver !== null) receiver = direct.receiver
+      } else testArg = `() => (${sliceExpr(t)})`
+      const armArg = (arm: string | N): string =>
+        typeof arm === 'string' ? arm : `() => (${registerHole(arm)})`
+      const aArg = armArg(a)
+      const bArg = armArg(b)
+      needsCondImport = true
+      const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
+      const d = nextDisp()
+      const tail = receiver !== '' ? `, ${sole ? 1 : 0}, ${receiver}` : sole ? ', 1' : ''
+      bindLines.push(`const ${d} = _cond(${testArg}, ${aArg}, ${bArg}, ${parentRef}, ${placeholder}${tail})`)
+
+      return true
+    }
+
+    /**
      * @param sole - This child is the element's SOLE meaningful JSX child by the
      *   SSR emit's own predicate (`ssrSoleChild`) — the construct for which
      *   runtime-server elides the `<!--$-->` range markers (`_escSole`). The
@@ -7902,6 +8052,7 @@ export function transformJSX_JS(
       const exprIsDirectJSX = childExpr.type === 'JSXElement' || childExpr.type === 'JSXFragment'
       const wasTypeWrapped = childExpr !== child.expression
       if (containsJSXInExpr(childExpr) && (!exprIsDirectJSX || wasTypeWrapped)) {
+        if (tplWalk && isReactive && emitCondChild(childExpr, parentRef, childNodeIdx, sole)) return '<!>'
         needsMountSlotImport = true
         const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
         const d = nextDisp()
@@ -8059,6 +8210,7 @@ export function transformJSX_JS(
     if (needsApplyPropsImport) needsApplyPropsImportGlobal = true
     if (needsBindSpreadImport) needsBindSpreadImportGlobal = true
     if (needsMountSlotImport) needsMountSlotImportGlobal = true
+    if (needsCondImport) needsCondImportGlobal = true
     if (needsTextSlotImport) needsTextSlotImportGlobal = true
     if (needsMountComponentImport) needsMountComponentImportGlobal = true
     if (needsCxImport) needsCxImportGlobal = true

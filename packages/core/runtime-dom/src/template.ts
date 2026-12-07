@@ -1,9 +1,12 @@
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { _isStructuralChild } from '@pyreon/core/internal'
-import { getContextOwner } from '@pyreon/reactivity'
+import { _gated, _isStructuralChild } from '@pyreon/core/internal'
+import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import {
+  _effectOwned,
+  _frameReads,
   _noopDispose,
   _rdCloseBindingFrame,
+  _rdDropBinding,
   _rdLabelBinding,
   _rdLabelDirect,
   _rdNodeId,
@@ -33,7 +36,16 @@ import {
   devAdoptedTextWrite,
   reportTextWrite,
 } from './hydration-debug'
-import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, ownByScope, type PolyTextCore } from './mount'
+import {
+  bindPolymorphicText,
+  createPolyTextCore,
+  mountChild,
+  mountChildAsUnit,
+  mountOwned,
+  ownByScope,
+  type PolyTextCore,
+} from './mount'
+import { detachNode } from './nodes'
 import { _bindEvent } from './props'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
@@ -1038,56 +1050,7 @@ export function _tpl(
 ): NativeItem {
   if ((flags & TPL_REMOUNTABLE) !== 0) return new RemountableItem(html, bind, flags & TPL_SVG_ROOT, key)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl')
-  let tpl = _tplCache.get(html)
-  if (!tpl) {
-    tpl = document.createElement('template')
-    if ((flags & TPL_SVG_ROOT) !== 0) {
-      // Parse inside an `<svg>` wrapper so root + descendants land in the SVG
-      // namespace, then MOVE the parsed children into the cache template's
-      // content — moving preserves `namespaceURI`, and the cloned root inherits it.
-      const wrapper = document.createElement('template')
-      wrapper.innerHTML = `<svg>${html}</svg>`
-      const svg = wrapper.content.firstElementChild
-      if (svg) {
-        while (svg.firstChild) tpl.content.appendChild(svg.firstChild)
-      } else {
-        tpl.innerHTML = html
-      }
-    } else {
-      tpl.innerHTML = html
-    }
-    // Strip the compiler's mount-hole declarations BEFORE the template is
-    // reachable by any clone or signature walk, so the attribute is invisible
-    // to user DOM. Guarded by a string test: a build without
-    // `templatizeComponentChildren` never contains one and pays a single
-    // `includes` per newly parsed template.
-    if (html.includes(HOLE_ATTR)) stripMarkers(tpl.content, HOLE_ATTR, _tplHoleEls)
-    // Same guard for the dangerouslySetInnerHTML declarations. NOTE the two
-    // `includes` probes cannot confuse each other: HOLE_ATTR is baked as a
-    // bare valueless attribute and HTML_ATTR likewise, and neither string is
-    // a substring of the other ("data-pyreon-hole" vs "data-pyreon-html").
-    if (html.includes(HTML_ATTR)) stripMarkers(tpl.content, HTML_ATTR, _tplHtmlEls)
-    // Remember the root to clone. `buildTpl` runs once per ROW, and reading
-    // `tpl.content.firstElementChild` there costs two DOM getter calls per
-    // clone for a node that never changes once parsed (markers are stripped
-    // above, before this point). A JS field read replaces both.
-    //
-    // The clone source is a copy OWNED BY THE PAGE DOCUMENT (#4390). A clone of
-    // `tpl.content` belongs to the template's inert document (no
-    // `defaultView`) until it is inserted, and compiled refs and binds run on
-    // the clone before that: a ref read `el.ownerDocument.defaultView` as
-    // `null` (`@pyreon/virtual` never observed scroll), where an h()-built
-    // element is the page document's from `createElement`. Importing the root
-    // ONCE here makes every clone the page document's, with nothing added per
-    // clone and no adoption walk on insertion. `tpl.content` stays as parsed:
-    // the adoption verifier's signature walk reads it.
-    const parsed = tpl.content.firstElementChild
-    ;(tpl as CachedTemplate)._root = parsed === null ? null : (document.importNode(parsed, true) as Element)
-    // FIFO eviction — drop the oldest entry once we hit the cap. Map iteration
-    // order is insertion order, so `keys().next()` is the oldest.
-    if (_tplCache.size >= TPL_CACHE_MAX) _tplCache.delete(_tplCache.keys().next().value as string)
-    _tplCache.set(html, tpl)
-  }
+  const tpl = tplOf(html, flags)
   // Cache-HIT is a no-op — no LRU touch. The previous `delete + set` re-insert
   // cost 2 Map ops per call and dominated the hot path (a 10,000-row create paid
   // 20,000 Map ops on LRU bookkeeping alone). FIFO can evict a frequently-used
@@ -1119,6 +1082,65 @@ export function _tpl(
   }
 
   return buildTpl(tpl, html, bind)
+}
+
+/**
+ * The parsed template for `html`, from the cache or parsed now (see `_tpl`).
+ * Shared by `_tpl` and `_cond`'s static branches, so one HTML string is parsed
+ * once and cloned from one root whichever helper meets it first.
+ */
+function tplOf(html: string, flags: number): CachedTemplate {
+  let tpl = _tplCache.get(html)
+  if (tpl !== undefined) return tpl
+  tpl = document.createElement('template')
+  if ((flags & TPL_SVG_ROOT) !== 0) {
+    // Parse inside an `<svg>` wrapper so root + descendants land in the SVG
+    // namespace, then MOVE the parsed children into the cache template's
+    // content — moving preserves `namespaceURI`, and the cloned root inherits it.
+    const wrapper = document.createElement('template')
+    wrapper.innerHTML = `<svg>${html}</svg>`
+    const svg = wrapper.content.firstElementChild
+    if (svg) {
+      while (svg.firstChild) tpl.content.appendChild(svg.firstChild)
+    } else {
+      tpl.innerHTML = html
+    }
+  } else {
+    tpl.innerHTML = html
+  }
+  // Strip the compiler's mount-hole declarations BEFORE the template is
+  // reachable by any clone or signature walk, so the attribute is invisible
+  // to user DOM. Guarded by a string test: a build without
+  // `templatizeComponentChildren` never contains one and pays a single
+  // `includes` per newly parsed template.
+  if (html.includes(HOLE_ATTR)) stripMarkers(tpl.content, HOLE_ATTR, _tplHoleEls)
+  // Same guard for the dangerouslySetInnerHTML declarations. NOTE the two
+  // `includes` probes cannot confuse each other: HOLE_ATTR is baked as a
+  // bare valueless attribute and HTML_ATTR likewise, and neither string is
+  // a substring of the other ("data-pyreon-hole" vs "data-pyreon-html").
+  if (html.includes(HTML_ATTR)) stripMarkers(tpl.content, HTML_ATTR, _tplHtmlEls)
+  // Remember the root to clone. `buildTpl` runs once per ROW, and reading
+  // `tpl.content.firstElementChild` there costs two DOM getter calls per
+  // clone for a node that never changes once parsed (markers are stripped
+  // above, before this point). A JS field read replaces both.
+  //
+  // The clone source is a copy OWNED BY THE PAGE DOCUMENT (#4390). A clone of
+  // `tpl.content` belongs to the template's inert document (no
+  // `defaultView`) until it is inserted, and compiled refs and binds run on
+  // the clone before that: a ref read `el.ownerDocument.defaultView` as
+  // `null` (`@pyreon/virtual` never observed scroll), where an h()-built
+  // element is the page document's from `createElement`. Importing the root
+  // ONCE here makes every clone the page document's, with nothing added per
+  // clone and no adoption walk on insertion. `tpl.content` stays as parsed:
+  // the adoption verifier's signature walk reads it.
+  const parsed = tpl.content.firstElementChild
+  ;(tpl as CachedTemplate)._root = parsed === null ? null : (document.importNode(parsed, true) as Element)
+  // FIFO eviction — drop the oldest entry once we hit the cap. Map iteration
+  // order is insertion order, so `keys().next()` is the oldest.
+  if (_tplCache.size >= TPL_CACHE_MAX) _tplCache.delete(_tplCache.keys().next().value as string)
+  _tplCache.set(html, tpl)
+
+  return tpl
 }
 
 /**
@@ -1870,6 +1892,19 @@ export { _markMidSlotText, _parkSlotRange, _takeParkedRange } from './slot-brand
 
 export { _setSlotHydrator, type SlotHydrator } from './parked-text'
 
+/**
+ * Where an ADOPTED slot's server content starts, or `undefined` for a clone's
+ * inert `<!>` (see `_mountSlot` for the three adopted states and why their
+ * order is load-bearing): the slot's `<!--$-->` (parked or in place), or `null`
+ * for a SOLE slot whose markers SSR elided.
+ */
+function serverSlot(placeholder: Node, sole: unknown): Comment | null | undefined {
+  if (placeholder != null && isRangeOpen(placeholder) && hasParkedRange(placeholder)) return placeholder as Comment
+  if (sole && !isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)) return null
+  if (placeholder != null && isRangeOpen(placeholder)) return placeholder as Comment
+  return undefined
+}
+
 export function _mountSlot(
   children: VNodeChild | VNodeChild[],
   parent: Node,
@@ -1917,15 +1952,8 @@ export function _mountSlot(
   // carries `sole` — a mid slot has content after it — and takes the clone
   // path below like any `_textSlot`-shaped placeholder that reached here.
   if (_slotHydrator !== null) {
-    if (placeholder != null && isRangeOpen(placeholder) && hasParkedRange(placeholder)) {
-      return _slotHydrator(children, parent, placeholder as Comment)
-    }
-    if (sole === true && !isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)) {
-      return _slotHydrator(children, parent, null)
-    }
-    if (placeholder != null && isRangeOpen(placeholder)) {
-      return _slotHydrator(children, parent, placeholder as Comment)
-    }
+    const open = serverSlot(placeholder, sole)
+    if (open !== undefined) return _slotHydrator(children, parent, open)
   }
   if (children == null || children === false || children === true) {
     parent.removeChild(placeholder)
@@ -1940,4 +1968,179 @@ export function _mountSlot(
   parent.removeChild(placeholder)
 
   return cleanup
+}
+
+// ─── Compiled conditional branch (`_cond`) ───────────────────────────────────
+
+/**
+ * A `_cond` branch, as the compiler encodes it: a single-root element's static
+ * HTML (the compiler proved it has no binding), a thunk building the branch,
+ * `null` for nothing, or `0` — the false side of `T && A`, which renders the
+ * test's own falsy value (`0 && <X/>` shows `0`, as `{0}` does).
+ */
+export type CondBranch = string | (() => VNodeChild) | null | 0
+
+/** A `_cond` test: a signal or computed (direct tier), or any callable. */
+export type CondTest = (() => unknown) & {
+  _v?: unknown
+  direct?: (fn: () => void) => () => void
+}
+
+/** Never equal to a key: the boundary has mounted nothing yet. */
+const COND_UNSET = {}
+const NULL_BIND = (): null => null
+
+/**
+ * What a `_cond` boundary compares between runs. Truthiness for `T ? A : B`;
+ * for `T && A` a falsy value is ITSELF the key, since `0` and `''` render
+ * differently while both are falsy.
+ */
+function condKey(v: unknown, b: CondBranch): unknown {
+  return v ? true : b === 0 ? v : false
+}
+
+/** A branch's value for the general renderer (hydration's gated accessor). */
+function condValue(br: CondBranch, k: unknown): VNodeChild {
+  if (br === 0) return k as VNodeChild
+  if (typeof br === 'string') return _tpl(br, NULL_BIND) as unknown as VNodeChild
+  return br === null ? null : br()
+}
+
+/**
+ * Compiler-emitted conditional child: `{T ? A : B}` and `{T && A}` inside a
+ * template, when the compiler proved that evaluating either branch makes no
+ * reactive read (a template, a component whose props are deferred, a literal).
+ *
+ * One boundary reads `test` and compares the branch's KEY (`condKey`) with what
+ * is mounted: unchanged, it does nothing, so the mounted branch keeps its DOM,
+ * its state and its bindings (`{n() > 5 ? <input/> : <span/>}` keeps the input,
+ * and its typed value, when `n` goes 6 → 7). On a change it builds the other
+ * branch — UNTRACKED, under the context owner captured here, as
+ * `mountReactive` mounts — and swaps it in before the template's own `<!>`,
+ * which stays in the DOM as the anchor: no extra marker, no classification.
+ *
+ * - A static HTML branch is a clone of the shared template cache (`tplOf`);
+ *   nothing is allocated per instance beyond the node.
+ * - A thunk whose value is a compiled template (one root) is inserted as is;
+ *   any other value (a component, a fragment, text, an array) is mounted
+ *   through `mountOwned`, whose cleanup removes what it mounted.
+ * - `test` with `.direct` (a signal or computed: the compiler passes
+ *   `row.done` for `{row.done() ? …}`, with the receiver rule `_bindText`
+ *   uses) and branches that run no user code subscribe directly: no effect.
+ *   Otherwise one effect-grade boundary (`_effectOwned`) owns the reads.
+ *
+ * Teardown disposes the branch's bindings and leaves its nodes: `_cond` is only
+ * emitted inside a template's bind, so its anchor and branch are inside the
+ * template root and leave with it (the `mountChildAsUnit` contract). A flip
+ * removes the old branch through `detachNode`, so a bulk-detach window skips it.
+ *
+ * Re-entrancy: a branch whose build or mount writes `test` (an ErrorBoundary
+ * catching a child throw re-runs it) is superseded by the nested run; the
+ * outer run disposes what it built (`gen`, as `mountReactive`'s `generation`).
+ *
+ * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator a GATED
+ * accessor over the same key (`_gated` in @pyreon/core): the server nodes of
+ * the current branch are adopted through the same range handling `_mountSlot`
+ * uses, and the boundary that owns them afterwards (`mountReactive`) skips
+ * every re-run whose key is unchanged, exactly like a client mount.
+ *
+ * @param sole - `1` when the slot is its element's sole child (see `_mountSlot`)
+ * @param receiver - `this` for a depth-1 member test that is not a signal
+ *   (`row.isDone()`), as `_bindText`'s fourth argument
+ */
+export function _cond(
+  test: CondTest,
+  a: CondBranch,
+  b: CondBranch,
+  parent: Node,
+  placeholder: Node,
+  sole?: 0 | 1,
+  receiver?: object,
+): () => void {
+  const read = (): unknown => (receiver === undefined ? test() : test.call(receiver))
+  if (_slotHydrator !== null) {
+    const open = serverSlot(placeholder, sole)
+    if (open !== undefined) {
+      const acc = _gated(() => condKey(read(), b), (k) => condValue(k ? a : b, k))
+      return _slotHydrator(acc as unknown as VNodeChild, parent, open)
+    }
+  }
+  if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
+  const owner = getContextOwner()
+  let key: unknown = COND_UNSET
+  let node: Node | null = null
+  let cl: (() => void) | null = null
+  let gen = 0
+  const update = (v: unknown): void => {
+    const k = condKey(v, b)
+    if (Object.is(k, key)) {
+      if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond.keep')
+      return
+    }
+    const my = ++gen
+    const br = v ? a : b
+    let n: Node | null = null
+    let c: (() => void) | null = null
+    let value: VNodeChild = null
+    if (typeof br === 'string') n = ((tplOf(br, 0) as CachedTemplate)._root as Element).cloneNode(true)
+    else if (br === 0) value = v as VNodeChild
+    else if (br !== null) {
+      value = runUntracked(() => runWithContextOwner(owner, br))
+      if ((value as NativeItem | null)?.__isNative === true) {
+        // `el` before `cleanup`: a re-mountable item rebuilds on a later read.
+        n = (value as unknown as NativeItem).el
+        c = (value as unknown as NativeItem).cleanup ?? null
+        value = null
+      }
+      // The build re-entered this boundary (it wrote `test`): the nested run
+      // owns the slot now.
+      if (my !== gen) {
+        if (c !== null) runUntracked(c)
+        return
+      }
+    }
+    key = k
+    if (cl !== null) runUntracked(cl)
+    if (node !== null) detachNode(node)
+    cl = null
+    node = null
+    const p = placeholder.parentNode as Node
+    if (n !== null) p.insertBefore(n, placeholder)
+    else if (value != null && typeof value !== 'boolean') {
+      const v2 = value
+      c = runUntracked(() => runWithContextOwner(owner, () => mountOwned(v2, p, placeholder)))
+      if (my !== gen) {
+        runUntracked(c)
+        return
+      }
+    }
+    node = n
+    cl = c
+  }
+  if (typeof test.direct === 'function' && typeof a !== 'function' && typeof b !== 'function') {
+    update(test._v)
+    const unsub = test.direct(() => update(test._v))
+    if (process.env.NODE_ENV !== 'production') _rdLabelDirect(unsub, 1, 'child', parent)
+    return unsub
+  }
+  // Dev: a test that tracked nothing on its first run can never re-run, so its
+  // graph node is dropped instead of labelled (the dead-binding rule).
+  let first = true
+  let dead = false
+  const e = _effectOwned(() => {
+    update(read())
+    if (process.env.NODE_ENV !== 'production' && first) {
+      first = false
+      dead = _frameReads()?.length === 0
+    }
+  })
+  if (process.env.NODE_ENV !== 'production') {
+    if (dead) _rdDropBinding(e)
+    else _rdLabelBinding(e, 'child', parent, undefined, 1)
+  }
+
+  return () => {
+    e.dispose()
+    if (cl !== null) runUntracked(cl)
+  }
 }

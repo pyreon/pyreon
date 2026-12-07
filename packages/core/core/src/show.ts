@@ -1,4 +1,49 @@
+import { runUntracked } from '@pyreon/reactivity'
 import type { Props, VNode, VNodeChild, VNodeChildAtom } from './types'
+
+// ─── Gated accessor ───────────────────────────────────────────────────────────
+
+/** Brand on a gated accessor (see `_gated`). `Symbol.for`, so two copies of
+ *  `@pyreon/core` in one bundle still recognise each other's accessors. */
+const GATED: unique symbol = Symbol.for('pyreon.gated') as never
+
+/**
+ * @internal A conditional branch as an accessor that KEEPS its value while the
+ * condition's key is unchanged: the accessor every conditional boundary
+ * (`<Show>`, a compiled `T ? A : B` / `T && A` adopted by hydration) hands the
+ * renderer.
+ *
+ * Each call reads `key()` (tracked: these reads are the boundary's
+ * dependencies) and returns the value it rendered for that key. `render` runs
+ * only when the key changes, UNTRACKED: a branch is a value, and the reads it
+ * makes belong to the bindings it builds, not to the boundary. So while the key
+ * holds, every call returns the SAME object, and the renderer skips the
+ * teardown and remount for a branded accessor whose value is unchanged
+ * (`mountReactive`'s identity skip). Before, a re-run with the same verdict
+ * rebuilt a VNode branch (a component, a self-closing `<input/>`), so an input
+ * lost its value and a component re-ran its setup.
+ *
+ * Holds one value and one key per accessor, released with it: no cache.
+ */
+export function _gated<K>(key: () => K, render: (k: K) => VNodeChild): () => VNodeChild {
+  let last: unknown = GATED
+  let value: VNodeChild = null
+  const acc = (): VNodeChild => {
+    const k = key()
+    if (Object.is(k, last)) return value
+    const v = runUntracked(() => render(k))
+    last = k
+    value = v
+    return v
+  }
+  ;(acc as unknown as Record<symbol, true>)[GATED] = true
+  return acc
+}
+
+/** @internal Is `fn` an accessor built by `_gated`? */
+export function _isGated(fn: unknown): boolean {
+  return (fn as Record<symbol, unknown> | null)?.[GATED] === true
+}
 
 // ─── Show ─────────────────────────────────────────────────────────────────────
 
@@ -36,11 +81,13 @@ function callWhen(when: unknown): unknown {
  * )
  */
 export function Show(props: ShowProps): VNode | null {
-  // Returns a reactive accessor; the renderer unwraps it at mount time.
-  return ((): VNodeChildAtom =>
-    (callWhen(props.when)
-      ? (props.children ?? null)
-      : (props.fallback ?? null)) as VNodeChildAtom) as unknown as VNode
+  // Returns a reactive accessor; the renderer unwraps it at mount time. Gated
+  // on the TRUTHINESS of `when`: a re-run that keeps the verdict keeps the
+  // mounted branch, whatever kind of child it holds (see `_gated`).
+  return _gated(
+    () => !!callWhen(props.when),
+    (on) => (on ? (props.children ?? null) : (props.fallback ?? null)) as VNodeChildAtom,
+  ) as unknown as VNode
 }
 
 // ─── Switch / Match ───────────────────────────────────────────────────────────

@@ -1,0 +1,389 @@
+/**
+ * Compiled conditional children (`{T ? A : B}`, `{T && A}`) lower to `_cond`,
+ * a branch primitive that KEEPS the mounted branch while the test's truthiness
+ * is unchanged, and `<Show>` keeps any kind of child on the same rule. Before,
+ * every re-run of the condition rebuilt the branch (`_mountSlot` →
+ * `mountReactive`), so `{n() > 5 ? <input/> : <span/>}` recreated the input on
+ * 6 → 7, and `<Show>` rebuilt every child that was not a compiled template.
+ *
+ * Real source through each compiler backend, lowered to `h()`, mounted.
+ */
+import { createRequire } from 'node:module'
+import { transformJSX_JS } from '@pyreon/compiler'
+import * as core from '@pyreon/core'
+import * as reactivity from '@pyreon/reactivity'
+import { signal } from '@pyreon/reactivity'
+import { transformSync } from 'esbuild'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as dom from '../index'
+import * as template from '../template'
+
+type Backend = (source: string) => string
+
+const backends: [string, Backend][] = [['JavaScript', (source) => transformJSX_JS(source, 'cond.tsx').code]]
+
+try {
+  const native = createRequire(import.meta.url)('../../../compiler/native/pyreon-compiler.node') as {
+    transformJsx: (source: string, filename: string, ssr: boolean, known: null) => { code: string }
+  }
+  backends.push(['Rust', (source) => native.transformJsx(source, 'cond.tsx', false, null).code])
+} catch {
+  // The JavaScript backend runs without the optional addon; Rust runs when built.
+}
+
+const IDENT = /^[A-Za-z_$][\w$]*$/
+const RUNTIME: Record<string, unknown> = {}
+for (const ns of [reactivity, core, template, dom] as Record<string, unknown>[]) {
+  for (const [k, v] of Object.entries(ns)) if (IDENT.test(k)) RUNTIME[k] = v
+}
+
+function load(compile: Backend, src: string, S: Record<string, unknown> = {}) {
+  const out = compile(src)
+  const body = transformSync(out.replace(/^import\s.*$/gm, ''), {
+    loader: 'tsx',
+    jsx: 'transform',
+    jsxFactory: 'h',
+    jsxFragment: 'Fragment',
+  }).code
+  const scope = { ...RUNTIME, S }
+  const App = new Function(...Object.keys(scope), `${body}\nreturn App`)(...Object.values(scope)) as (
+    p: unknown,
+  ) => unknown
+
+  return { App, out }
+}
+
+const mounted: (() => void)[] = []
+const g = globalThis as { __pyreon_count__?: ((name: string, n?: number) => void) | undefined }
+let counts: Record<string, number> = {}
+let prevSink: typeof g.__pyreon_count__
+
+beforeEach(() => {
+  counts = {}
+  prevSink = g.__pyreon_count__
+  g.__pyreon_count__ = (name, n = 1) => {
+    counts[name] = (counts[name] ?? 0) + n
+  }
+})
+
+afterEach(() => {
+  for (const c of mounted.splice(0)) c()
+  g.__pyreon_count__ = prevSink
+  document.body.innerHTML = ''
+})
+
+function mountApp(App: (p: unknown) => unknown, props: Record<string, unknown> = {}) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const unmount = dom.mount(core.h(App as never, props), container)
+  let done = false
+  const dispose = () => {
+    if (done) return
+    done = true
+    unmount()
+    container.remove()
+  }
+  mounted.push(dispose)
+
+  return { root: container, dispose }
+}
+
+const strip = (html: string) => html.replace(/<!--[^>]*-->/g, '')
+
+for (const [name, compile] of backends) {
+  describe(`compiled conditional branch (${name})`, () => {
+    it('lowers the maplist row cell to _cond with a direct test and static HTML branches', () => {
+      const { out } = load(
+        compile,
+        `const App = (props) => <table><tbody><For each={props.rows} by={(r) => r.id}>{(row) => (
+          <tr><td class="status">{row.done() ? <span class="done">done</span> : <em class="todo">todo</em>}</td></tr>
+        )}</For></tbody></table>`,
+      )
+      expect(out).toContain(
+        '_cond(row.done, "<span class=\\"done\\">done</span>", "<em class=\\"todo\\">todo</em>", __e0, __p0, 1, row)',
+      )
+      expect(out).not.toContain('_mountSlot')
+    })
+
+    it('keeps a templated branch (identity, typed value) while the truthiness holds', () => {
+      const n = signal(6)
+      const { App, out } = load(compile, `const App = () => <div>{S.n() > 5 ? <label><input class="big"/></label> : <span>small</span>}</div>`, { n })
+      expect(out).toContain('_cond(')
+      const { root } = mountApp(App)
+      const input = root.querySelector('input') as HTMLInputElement
+      input.value = 'typed'
+      n.set(7)
+      expect(root.querySelector('input')).toBe(input)
+      expect(input.value).toBe('typed')
+      n.set(2)
+      expect(root.querySelector('input')).toBeNull()
+      expect(strip(root.innerHTML)).toBe('<div><span>small</span></div>')
+      n.set(9)
+      const again = root.querySelector('input')
+      expect(again).not.toBeNull()
+      expect(again).not.toBe(input)
+    })
+
+    it('keeps a plain-VNode branch (a self-closing <input/>) while the truthiness holds', () => {
+      const n = signal(6)
+      const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <input class="big"/> : <span>small</span>}</div>`, { n })
+      const { root } = mountApp(App)
+      const input = root.querySelector('input') as HTMLInputElement
+      input.value = 'typed'
+      n.set(7)
+      expect(root.querySelector('input')).toBe(input)
+      expect(input.value).toBe('typed')
+    })
+
+    it('keeps a component branch (no second setup) while the truthiness holds; its props stay reactive', () => {
+      let setups = 0
+      function Panel(props: { label: string }) {
+        setups++
+        return core.h('p', null, () => props.label)
+      }
+      const n = signal(6)
+      const label = signal('a')
+      const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <S.Panel label={S.label()}/> : null}</div>`, { n, label, Panel })
+      const { root } = mountApp(App)
+      expect(strip(root.innerHTML)).toBe('<div><p>a</p></div>')
+      n.set(7)
+      label.set('b')
+      expect(setups).toBe(1)
+      expect(strip(root.innerHTML)).toBe('<div><p>b</p></div>')
+      n.set(0)
+      expect(strip(root.innerHTML)).toBe('<div></div>')
+      n.set(8)
+      expect(setups).toBe(2)
+      expect(strip(root.innerHTML)).toBe('<div><p>b</p></div>')
+    })
+
+    it('a component branch mounted by a flip resolves ancestor context', () => {
+      const Ctx = core.createContext('none')
+      function Provider(props: { children?: unknown }) {
+        core.provide(Ctx, 'provided')
+        return props.children as never
+      }
+      function Reader() {
+        return core.h('b', null, core.useContext(Ctx))
+      }
+      const on = signal(false)
+      const { App } = load(compile, `const App = () => <S.Provider><div>{S.on() ? <S.Reader/> : <i>off</i>}</div></S.Provider>`, { on, Provider, Reader })
+      const { root } = mountApp(App)
+      expect(strip(root.innerHTML)).toBe('<div><i>off</i></div>')
+      on.set(true)
+      expect(strip(root.innerHTML)).toBe('<div><b>provided</b></div>')
+    })
+
+    it('flips both ways repeatedly and nested conditionals keep their own branch', () => {
+      const a = signal(1)
+      const b = signal(1)
+      const { App } = load(
+        compile,
+        `const App = () => <main>{S.a() ? <section>{S.b() > 0 ? <i>pos</i> : <u>neg</u>}</section> : <p>none</p>}</main>`,
+        { a, b },
+      )
+      const { root } = mountApp(App)
+      const section = root.querySelector('section')
+      const i = root.querySelector('i')
+      b.set(2)
+      expect(root.querySelector('i')).toBe(i)
+      a.set(3)
+      expect(root.querySelector('section')).toBe(section)
+      for (let k = 0; k < 4; k++) {
+        a.set(0)
+        expect(strip(root.innerHTML)).toBe('<main><p>none</p></main>')
+        a.set(1)
+        expect(strip(root.innerHTML)).toBe('<main><section><i>pos</i></section></main>')
+        b.set(-1)
+        expect(strip(root.innerHTML)).toBe('<main><section><u>neg</u></section></main>')
+        b.set(1)
+      }
+    })
+
+    it('`T && A` renders the falsy test value exactly as before (0, NaN shown; "", null, false, undefined not)', () => {
+      const v = signal<unknown>(0)
+      const { App, out } = load(compile, `const App = () => <div>{S.v() && <b>yes</b>}</div>`, { v })
+      expect(out).toMatch(/_cond\(.*, "<b>yes<\/b>", 0, /)
+      const { root } = mountApp(App)
+      const text = () => root.querySelector('div')!.textContent
+      const table: [unknown, string][] = [
+        [0, '0'],
+        ['', ''],
+        [Number.NaN, 'NaN'],
+        [null, ''],
+        [false, ''],
+        [undefined, ''],
+        [1, 'yes'],
+        [0, '0'],
+        [true, 'yes'],
+        [Number.NaN, 'NaN'],
+        [0, '0'],
+      ]
+      expect(text()).toBe('0')
+      for (const [value, shown] of table) {
+        v.set(value)
+        expect(text()).toBe(shown)
+      }
+    })
+
+    it('a branch whose handler reads a signal eagerly keeps today\'s _mountSlot emit', () => {
+      const { out } = load(compile, `const App = () => <div>{S.on() ? <button onClick={S.make(S.x())}>b</button> : null}</div>`)
+      expect(out).not.toContain('_cond(')
+      expect(out).toContain('_mountSlot(')
+    })
+  })
+
+  describe(`<Show> keeps any child while \`when\` stays truthy (${name})`, () => {
+    const showSrc = (child: string) =>
+      `const App = () => <div><Show when={() => S.n() > 5} fallback={<span>small</span>}>${child}</Show></div>`
+
+    it('templated child', () => {
+      const n = signal(6)
+      const { App } = load(compile, showSrc('<label><input class="big"/></label>'), { n })
+      const { root } = mountApp(App)
+      const input = root.querySelector('input') as HTMLInputElement
+      input.value = 'typed'
+      n.set(7)
+      expect(root.querySelector('input')).toBe(input)
+      expect(input.value).toBe('typed')
+    })
+
+    it('self-closing (h()) child', () => {
+      const n = signal(6)
+      const { App } = load(compile, showSrc('<input class="big"/>'), { n })
+      const { root } = mountApp(App)
+      const input = root.querySelector('input') as HTMLInputElement
+      n.set(7)
+      expect(root.querySelector('input')).toBe(input)
+      n.set(1)
+      expect(strip(root.innerHTML)).toBe('<div><span>small</span></div>')
+      n.set(9)
+      expect(root.querySelector('input')).not.toBe(input)
+    })
+
+    it('component child', () => {
+      let setups = 0
+      function Panel() {
+        setups++
+        return core.h('p', null, 'panel')
+      }
+      const n = signal(6)
+      const { App } = load(compile, showSrc('<S.Panel/>'), { n, Panel })
+      mountApp(App)
+      n.set(7)
+      n.set(8)
+      expect(setups).toBe(1)
+    })
+  })
+
+  describe(`_cond inside list rows (${name})`, () => {
+    function rowsOf(n: number) {
+      return Array.from({ length: n }, (_, i) => ({ id: i + 1, label: signal(`r${i + 1}`), done: signal<unknown>(i % 2 === 0 ? 1 : 0) }))
+    }
+
+    for (const shape of ['For', 'map'] as const) {
+      const src =
+        shape === 'For'
+          ? `const App = (props) => <table><tbody><For each={props.rows} by={(r) => r.id}>{(row) => (
+              <tr><td>{row.label()}</td><td>{row.done() ? <S.Badge/> : <em>todo</em>}</td></tr>
+            )}</For></tbody></table>`
+          : `const App = (props) => <table><tbody>{props.rows().map((row) => (
+              <tr key={row.id}><td>{row.label()}</td><td>{row.done() ? <S.Badge/> : <em>todo</em>}</td></tr>
+            ))}</tbody></table>`
+
+      it(`${shape}: a label write re-runs nothing else; removal disposes a branch once; clear-all works`, () => {
+        let unmounts = 0
+        function Badge() {
+          core.onUnmount(() => {
+            unmounts++
+          })
+          return core.h('span', null, 'done')
+        }
+        const rows = signal(rowsOf(4))
+        let listRuns = 0
+        const each = () => {
+          listRuns++
+          return rows()
+        }
+        const { App, out } = load(compile, src, { Badge })
+        expect(out).toContain('_cond(row.done')
+        const { root } = mountApp(App, { rows: shape === 'For' ? core._rp(each) : each })
+        expect(root.querySelectorAll('span').length).toBe(2)
+        const runsBefore = listRuns
+        counts = {}
+        rows.peek()[1]!.label.set('changed')
+        expect(root.querySelectorAll('tr')[1]!.firstElementChild!.textContent).toBe('changed')
+        // The M-E2 question: no list re-run, no effect run, no branch rebuilt.
+        expect(listRuns).toBe(runsBefore)
+        expect(counts['reactivity.effectRun'] ?? 0).toBe(0)
+        expect(counts['runtime.cond'] ?? 0).toBe(0)
+        expect(counts['runtime.tpl'] ?? 0).toBe(0)
+        // A same-truthiness write (1 → 2) keeps the branch.
+        const badge = root.querySelector('span')
+        rows.peek()[0]!.done.set(2)
+        expect(root.querySelector('span')).toBe(badge)
+        // Remove row 1 (a Badge branch): its branch is disposed exactly once.
+        rows.set(rows.peek().slice(1))
+        expect(unmounts).toBe(1)
+        expect(root.querySelectorAll('tr').length).toBe(3)
+        // Clear all (bulk detach): the remaining Badge disposes once.
+        rows.set([])
+        expect(unmounts).toBe(2)
+        expect(root.querySelectorAll('tr').length).toBe(0)
+      })
+    }
+  })
+
+  describe(`_cond re-entrancy and cleanup (${name})`, () => {
+    it('a branch whose setup flips the test is superseded; its cleanup runs once', () => {
+      const n = signal(0)
+      let unmounts = 0
+      function Flipper() {
+        core.onUnmount(() => {
+          unmounts++
+        })
+        n.set(0)
+        return core.h('b', null, 'flipper')
+      }
+      const { App } = load(compile, `const App = () => <div>{S.n() > 0 ? <S.Flipper/> : <span>zero</span>}</div>`, { n, Flipper })
+      const { root, dispose } = mountApp(App)
+      n.set(1)
+      expect(strip(root.innerHTML)).toBe('<div><span>zero</span></div>')
+      expect(unmounts).toBe(1)
+      dispose()
+      expect(unmounts).toBe(1)
+    })
+
+    it('an ErrorBoundary around a throwing branch shows its fallback and recovers on a flip', () => {
+      const on = signal(false)
+      function Thrower(): never {
+        throw new Error('boom')
+      }
+      const { App } = load(
+        compile,
+        `const App = () => <div><ErrorBoundary fallback={(e) => <p>caught</p>}><div>{S.on() ? <S.Thrower/> : <span>ok</span>}</div></ErrorBoundary></div>`,
+        { on, Thrower },
+      )
+      const { root } = mountApp(App)
+      expect(strip(root.innerHTML)).toContain('<span>ok</span>')
+      on.set(true)
+      expect(strip(root.innerHTML)).toContain('caught')
+    })
+
+    it('a component branch is unmounted exactly once on teardown', () => {
+      let unmounts = 0
+      function Panel() {
+        core.onUnmount(() => {
+          unmounts++
+        })
+        return core.h('p', null, 'p')
+      }
+      const n = signal(1)
+      const { App } = load(compile, `const App = () => <div>{S.n() ? <S.Panel/> : null}</div>`, { n, Panel })
+      const { dispose } = mountApp(App)
+      n.set(2)
+      dispose()
+      expect(unmounts).toBe(1)
+    })
+  })
+}

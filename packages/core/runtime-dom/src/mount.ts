@@ -24,6 +24,7 @@ import {
   propagateError,
   _childText,
   _isStructuralChild,
+  _isGated,
   _isVNodeLike,
   _devMarkOwnerAlias,
   _runHooked,
@@ -1397,6 +1398,11 @@ function mountAccessorChild(
   parent: Node,
   anchor: Node | null,
 ): Cleanup {
+  // A GATED accessor (`<Show>`) keeps its branch while its condition's key
+  // holds, so it is never a text binding: the text path re-runs the accessor
+  // into a swap core that rebuilds a subtree on every run. Straight to the
+  // general boundary, which skips a re-run whose value is unchanged.
+  if (_isGated(child)) return handOffStructural(child, null, parent, anchor, undefined)
   const depthAtEntry = _elementDepth
   const ownerAtSetup = getContextOwner()
   // Built lazily, on the first non-text value (see `bindPolymorphicText`).

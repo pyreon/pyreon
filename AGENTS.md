@@ -97,6 +97,7 @@ What is reactive depends on where a signal is read:
 - **`const` derived from props** is inlined at JSX use sites and stays reactive; `let`/`var` from props do not.
 - **Spread**: `<Comp {...rest}>` and `<div {...rest}>` both preserve reactivity. Hand-written `Object.assign` or `{ ...source }` does not — use `mergeProps`/`splitProps`, or copy property DESCRIPTORS with `Object.getOwnPropertyDescriptors` + `defineProperty` (`configurable: true`).
 - **Early returns** in a component body run once. `if (loading()) return <Skeleton/>` pins the component to that branch; use `<Show>` or return an accessor.
+- **Conditional branches are kept while the verdict holds.** A compiled `{T ? A : B}` / `{T && A}` child and `<Show>` rebuild their branch only when the condition's truthiness flips; a re-run with the same truthiness keeps the mounted branch (DOM, component state, an input's value). A branch component that copies a prop at setup therefore keeps that copy: read props reactively.
 
 ### JSX and context
 
