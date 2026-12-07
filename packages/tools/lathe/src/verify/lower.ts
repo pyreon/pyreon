@@ -340,6 +340,14 @@ function verifyFile(
   return { file: { path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled }, code }
 }
 
+/** `dir` without its trailing `/`s: a scan, not `/\/+$/`, which backtracks on a long run of `/` (CodeQL js/polynomial-redos). */
+export function trimTrailingSlashes(dir: string): string {
+  let end = dir.length
+  while (end > 0 && dir.charCodeAt(end - 1) === 47) end--
+
+  return dir.slice(0, end)
+}
+
 /**
  * The modules transformed as files of the app: each under its real path, with
  * one module index per target over the modules and the companions, reading
@@ -348,7 +356,7 @@ function verifyFile(
  * own warnings are the app's, not the module's, and are not reported here.
  */
 function appBuild<Index>(native: readonly GeneratedFile[], project: NativeProject<Index>) {
-  const abs = (path: string): string => `${project.outputDir.replace(/\/+$/, '')}/${path}`
+  const abs = (path: string): string => `${trimTrailingSlashes(project.outputDir)}/${path}`
   const memory = new Map<string, string>()
   for (const f of native) memory.set(abs(f.path), f.contents)
   for (const c of project.companions) memory.set(c.path, c.contents)
@@ -472,25 +480,69 @@ interface AnyField {
 
 const MENTIONS_ANY = /\bAny\b/
 
+/*
+ * The emitted source is read WITHOUT backtracking regular expressions: it can
+ * be megabytes and carries spec-controlled identifiers and comments, so every
+ * step below is a linear scan (`indexOf`, `split` on one character class,
+ * anchored single-token tests).
+ */
+
+/** Words of `text`, split on whitespace runs. */
+const words = (text: string): string[] => text.split(/\s+/).filter((w) => w.length > 0)
+
+const IDENT = /^\w+$/
+const SWIFT_MODIFIERS = new Set(['public', 'internal', 'private', 'fileprivate', 'final'])
+const KOTLIN_MODIFIERS = new Set(['public', 'internal', 'private', 'override', 'data'])
+
+/** `text` after its leading `modifiers` and then `keyword`s (one of them), or `undefined` when it does not start so. */
+function afterKeyword(text: string, modifiers: ReadonlySet<string>, keywords: readonly string[]): string | undefined {
+  let rest = text.trimStart()
+  for (;;) {
+    const space = rest.search(/\s/)
+    if (space < 0) return undefined
+    const word = rest.slice(0, space)
+    rest = rest.slice(space).trimStart()
+    if (keywords.includes(word)) return rest
+    if (!modifiers.has(word)) return undefined
+  }
+}
+
+/** `name: Type = default` -> its name and type (default dropped), or `undefined` when it is not that shape. */
+function nameAndType(text: string, name: RegExp): { name: string; type: string } | undefined {
+  const colon = text.indexOf(':')
+  if (colon < 0) return undefined
+  const id = text.slice(0, colon).trim()
+  if (!name.test(id)) return undefined
+  let type = text.slice(colon + 1)
+  const eq = type.indexOf('=')
+  if (eq >= 0) type = type.slice(0, eq)
+  type = words(type).join(' ')
+
+  return type.length > 0 ? { name: id, type } : undefined
+}
+
 /** `Any`-typed stored properties at the top level of a `Codable` / `Decodable` struct or class. */
 function swiftAnyFields(code: string): AnyField[] {
   const out: AnyField[] = []
   const lines = code.split('\n')
   for (let i = 0; i < lines.length; i++) {
-    const head = /^\s*(?:(?:public|internal|private|fileprivate)\s+)?(?:final\s+)?(?:struct|class)\s+(\w+)\s*:\s*([^{]*)\{\s*$/.exec(
-      lines[i] as string,
-    )
-    if (!head || !/\b(?:Codable|Decodable)\b/.test(head[2] as string)) continue
+    const line = (lines[i] as string).trim()
+    if (!line.endsWith('{')) continue
+    const declared = afterKeyword(line.slice(0, -1), SWIFT_MODIFIERS, ['struct', 'class'])
+    const colon = declared?.indexOf(':') ?? -1
+    if (declared === undefined || colon < 0) continue
+    const owner = declared.slice(0, colon).trim()
+    const conformances = words(declared.slice(colon + 1).replace(/,/g, ' '))
+    if (!IDENT.test(owner) || !conformances.some((c) => c === 'Codable' || c === 'Decodable')) continue
     let depth = 1
     for (let j = i + 1; j < lines.length && depth > 0; j++) {
-      const line = lines[j] as string
+      const body = lines[j] as string
       if (depth === 1) {
-        const field = /^\s*(?:(?:public|internal|private|fileprivate)\s+)?(?:var|let)\s+(`?\w+`?)\s*:\s*(.+?)(?:\s+=.*)?\s*$/.exec(line)
-        if (field && MENTIONS_ANY.test(field[2] as string)) {
-          out.push({ owner: head[1] as string, field: field[1] as string, type: (field[2] as string).trim() })
-        }
+        const stored = afterKeyword(body, SWIFT_MODIFIERS, ['var', 'let'])
+        const field = stored === undefined ? undefined : nameAndType(stored, /^`?\w+`?$/)
+        if (field && MENTIONS_ANY.test(field.type)) out.push({ owner, field: field.name, type: field.type })
       }
-      depth += (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0)
+      depth += (body.match(/\{/g)?.length ?? 0) - (body.match(/\}/g)?.length ?? 0)
     }
   }
 
@@ -500,20 +552,44 @@ function swiftAnyFields(code: string): AnyField[] {
 /** `Any`-typed constructor properties of a plain `@Serializable` class (one with no custom serializer). */
 function kotlinAnyFields(code: string): AnyField[] {
   const out: AnyField[] = []
-  const head = /@Serializable\s+(?:(?:public|internal|private)\s+)?(?:data\s+)?class\s+(\w+)\s*\(/g
-  for (let m = head.exec(code); m !== null; m = head.exec(code)) {
-    const params = splitTopLevel(code, m.index + m[0].length)
-    for (const param of params) {
-      const p = /^\s*((?:@[\w.]+(?:\([^)]*\))?\s+)*)(?:(?:public|internal|private|override)\s+)*(?:val|var)\s+(`[^`]+`|\w+)\s*:\s*([\s\S]+?)(?:\s+=[\s\S]*)?\s*$/.exec(
-        param,
-      )
+  const marker = '@Serializable'
+  for (let at = code.indexOf(marker); at >= 0; at = code.indexOf(marker, at + marker.length)) {
+    // A plain `@Serializable` only: `@Serializable(with = …)` names its own serializer.
+    const after = code.slice(at + marker.length, at + marker.length + 512)
+    if (!/^\s/.test(after)) continue
+    const open = after.indexOf('(')
+    const declared = open < 0 ? undefined : afterKeyword(after.slice(0, open), KOTLIN_MODIFIERS, ['class'])
+    const owner = declared?.trim()
+    if (owner === undefined || !IDENT.test(owner)) continue
+    for (const param of splitTopLevel(code, at + marker.length + open + 1)) {
       // `@Contextual` hands the field to a serializer registered at run time: not this compile's concern.
-      if (!p || /@Contextual\b/.test(p[1] as string) || !MENTIONS_ANY.test(p[3] as string)) continue
-      out.push({ owner: m[1] as string, field: p[2] as string, type: (p[3] as string).replace(/\s+/g, ' ').trim() })
+      let rest = param.trim()
+      let contextual = false
+      while (rest.startsWith('@')) {
+        const end = annotationEnd(rest)
+        if (rest.slice(1, end).split('(')[0] === 'Contextual') contextual = true
+        rest = rest.slice(end).trimStart()
+      }
+      const stored = afterKeyword(rest, KOTLIN_MODIFIERS, ['val', 'var'])
+      const field = stored === undefined ? undefined : nameAndType(stored, /^(?:`[^`]+`|\w+)$/)
+      if (!contextual && field && MENTIONS_ANY.test(field.type)) out.push({ owner, field: field.name, type: field.type })
     }
   }
 
   return out
+}
+
+/** Where the annotation at the start of `text` (`@Name` or `@Name(…)`) ends. */
+function annotationEnd(text: string): number {
+  let depth = 0
+  for (let i = 1; i < text.length; i++) {
+    const c = text[i] as string
+    if (c === '(') depth++
+    else if (c === ')') depth--
+    else if (depth === 0 && /\s/.test(c)) return i
+  }
+
+  return text.length
 }
 
 /** The comma-separated items from `start` to the `)` that closes the list, split at depth 0. */
