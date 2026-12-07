@@ -785,6 +785,39 @@ export function typeContainsFunction(t: TypeIR): boolean {
   return false
 }
 
+/**
+ * Whether `e` evaluates to a FUNCTION (possibly optional), so a binding it initialises or is assigned is CALLED by
+ * `name()`, never read bare the way a signal's `count()` lowers. Decided by what the expression evaluates to, not by a
+ * list of initialiser spellings: a closure, a name the emitter knows binds a function (`isFunction`: a handler, a
+ * helper, a callable prop, an earlier local bound the same way), a ternary or `??` / `||` whose every operand is one
+ * (`c ? f : g`; a nullish literal may stand in for one side), or any expression the inference types as a function.
+ */
+export function exprIsFunctionValued(
+  e: ExprIR,
+  isFunction: (ref: Extract<ExprIR, { kind: 'identifier' }>) => boolean,
+  ctx: InferenceCtx,
+): boolean {
+  const fn = (x: ExprIR, nullishOk: boolean): boolean => {
+    while (x.kind === 'paren') x = x.inner
+    if (nullishOk && x.kind === 'literal' && x.value === null) return true
+    if (nullishOk && x.kind === 'identifier' && x.name === 'undefined') return true
+    if (x.kind === 'arrow') return true
+    if (x.kind === 'identifier' && isFunction(x)) return true
+    if (x.kind === 'ternary')
+      return (fn(x.then, true) && fn(x.otherwise, true)) && (fn(x.then, false) || fn(x.otherwise, false))
+    if (x.kind === 'logical' && x.op !== '&&') return fn(x.left, false) && fn(x.right, true)
+
+    return unwrapOptionalType(inferType(x, ctx)).kind === 'function'
+  }
+
+  return fn(e, false)
+}
+
+/** A declared type that is a function, or an optional one (`(() => string) | undefined`). */
+export function typeIsFunctionOrOptionalFunction(t: TypeIR | undefined): boolean {
+  return t !== undefined && unwrapOptionalType(t).kind === 'function'
+}
+
 export function typeIsOptional(t: TypeIR): boolean {
   if (t.kind === 'null' || t.kind === 'undefined') return true
   return (

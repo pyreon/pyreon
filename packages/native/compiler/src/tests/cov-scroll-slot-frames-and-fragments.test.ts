@@ -3,18 +3,21 @@
 // 1. A JSX FRAGMENT as a child (`<Stack><><A/><B/></></Stack>`) was not recognised as a view: both targets
 //    stringified it (`Text(verbatim: "\(pyreonOptionalText(Group { … }, ""))")`, `Text(text = "${…Column { … }…}")`),
 //    which compiles on neither, with a misleading "use <For>" warning. It is now transparent, as on the web: SwiftUI's
-//    `Group`, and on Compose its children in the parent's place (a `Column` would stack them inside a row).
+//    `Group`, and on Compose its children in the parent's place (a `Column` would stack them inside a row), also as a
+//    BRANCH of a ternary child (`if (c) { A; B } else { C }`). Both targets compiled: a validator with its toolchain
+//    missing skips, except under PYREON_REQUIRE_NATIVE_VALIDATE=1 (the CI job), where it fails.
 // 2. The nested-scroller frames of a slot a component renders in TWO places (#4985, `mergeSlotFrames`): a scroller
 //    frame in either place wins, whichever comes first; it is bounded only when both places bound it. A local view
 //    function rendering the slot is followed (`walkScrollCall`), and a list passed into a component this file cannot
 //    see (a package's) inside a kept <Scroll> is named once per <Scroll>.
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin } from './first-party-plugins'
-import { isKotlincAvailable } from '../validate'
+import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 describe('a fragment child is views, not text', () => {
-  const SRC = `import { Stack, Text } from '@pyreon/primitives'
+  const SRC = `import { signal } from '@pyreon/reactivity'
+import { Inline, Stack, Text } from '@pyreon/primitives'
 export function App() {
+  const on = signal(true)
   return (
     <Stack>
       <Text>Header</Text>
@@ -22,31 +25,37 @@ export function App() {
         <Text>a</Text>
         <Text>b</Text>
       </>
-      <Stack direction="horizontal">
+      <Inline>
         <Text>c</Text>
         <><Text>d</Text><Text>e</Text></>
-      </Stack>
+      </Inline>
+      <Inline>
+        {on() ? <><Text>f</Text><Text>g</Text></> : <Text>h</Text>}
+      </Inline>
     </Stack>
   )
 }`
 
-  it('Swift: a Group in the view builder, no stringification and no warning', () => {
+  it('Swift: a Group in the view builder, no stringification and no warning, and it compiles', () => {
     const { code, warnings } = transform(SRC, { target: 'swift' })
     expect(code).not.toContain('pyreonOptionalText')
     expect(code).toMatch(/Text\("Header"\)\n\s+Group \{\n\s+Text\("a"\)\n\s+Text\("b"\)\n\s+\}/)
     expect(warnings).toEqual([])
+    const r = validateSwiftWithStubs(code)
+    expect(r.ok, r.error).toBe(true)
   })
 
-  it('Kotlin: the children in the parent`s place (also inside a row), and it compiles', () => {
+  it('Kotlin: the children in the parent`s place (inside a row, and as a ternary branch), and it compiles', () => {
     const { code, warnings } = transform(SRC, { target: 'kotlin' })
     expect(code).not.toContain('pyreonOptionalText')
     expect(code).toMatch(/Text\(text = "Header"\)\n(\s+)Text\(text = "a"\)\n\1Text\(text = "b"\)/)
     expect(code).toMatch(/Text\(text = "c"\)\n(\s+)Text\(text = "d"\)\n\1Text\(text = "e"\)/)
+    // A fragment BRANCH: its children in the row, not a `Column` that would stack them.
+    expect(code).toMatch(/Row \{\n(\s+)if \(on\) \{\n\s+Text\(text = "f"\)\n\s+Text\(text = "g"\)\n\1\} else \{\n\s+Text\(text = "h"\)\n\1\}/)
+    expect(code).not.toContain('Column {\n      Text(text = "f")')
     expect(warnings).toEqual([])
-    if (isKotlincAvailable()) {
-      const r = validateKotlin(code)
-      expect(r.ok, r.error).toBe(true)
-    }
+    const r = validateKotlin(code)
+    expect(r.ok, r.error).toBe(true)
   })
 })
 

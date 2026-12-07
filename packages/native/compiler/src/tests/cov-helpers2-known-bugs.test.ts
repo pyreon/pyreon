@@ -386,3 +386,44 @@ export function App() {
     expect(sw).toContain('o.rows.count')
   })
 })
+
+// ───────────────────────────────────────────────────────────────────────────
+// An `effect()` body that THROWS terminates the app natively
+// ───────────────────────────────────────────────────────────────────────────
+//
+// On the web an effect that throws is reported and the app keeps running. Natively the run is `try!` on Swift
+// (`.onAppear` / `.onChange(of:) { try! __pyEffect0() }`) and an uncaught exception inside `DisposableEffect` on
+// Kotlin, so the first throw ends the app. It is NAMED (the uncaught-throw warning), not silent, and it is a
+// deliberate both-targets-agree contract today; it stays locked here because it is not the web's behaviour. The fix
+// needs a native error-reporting path in both runtimes (none exists), then a catch around each run.
+describe('a throwing effect() keeps the app running, as on the web', () => {
+  const THROWING_EFFECT = `import { signal, effect } from '@pyreon/reactivity'
+import { Stack, Text } from '@pyreon/primitives'
+export function App() {
+  const s = signal('ok')
+  const out = signal(0)
+  effect(() => {
+    if (s() === 'bad') throw new Error(s())
+    out.set(1)
+  })
+  return (<Stack><Text>{String(out())}</Text></Stack>)
+}`
+
+  it('is named today, on both targets', () => {
+    for (const target of ['swift', 'kotlin'] as const)
+      expect(transform(THROWING_EFFECT, { target }).warnings.join('\n'), target).toContain(
+        'An `effect()` body, which can throw, is not inside a `try`/`catch`',
+      )
+  })
+
+  it.fails('Swift: a run is not `try!` (a throw does not terminate the app)', () => {
+    const sw = transform(THROWING_EFFECT, { target: 'swift' }).code
+    expect(sw).toContain('.onChange(of: s) {')
+    expect(sw).not.toContain('try! __pyEffect0()')
+  })
+
+  it.fails('Kotlin: a run inside DisposableEffect catches what the body throws', () => {
+    const kt = transform(THROWING_EFFECT, { target: 'kotlin' }).code
+    expect(kt).toMatch(/DisposableEffect\(s\) \{\n\s+try \{\n\s+__pyEffect0\(\)/)
+  })
+})

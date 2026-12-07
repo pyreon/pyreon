@@ -175,6 +175,8 @@ import {
   annotatedBindingType,
   namedEnum,
   spellsEnumCase,
+  exprIsFunctionValued,
+  typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
@@ -908,6 +910,8 @@ function isContainerMutableStateField(obj: string, p: string): boolean {
 
 /** G2: every function decl name (Parser-A). Mirrors emit-swift's set. */
 let _functionNames: Set<string> = new Set()
+/** This component's function declarations: local `fun`s, so a reference used as a VALUE is `::name`. */
+let _componentFunNamesK: Set<string> = new Set()
 /** File-scope helper-function names (persists across the whole emit) — seeded
  * into each component's `_functionNames` so a `dbl(21)` call resolves as a
  * free-function call regardless of which component emits it. */
@@ -991,6 +995,43 @@ function isHelperFunctionRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'ide
   if (_componentScopes === undefined || !_scopeModuleFunctions.has(x.name)) return !_kotlinExprInferCtx.locals.has(x.name)
 
   return _componentScopes.resolve(x.name, x).kind === 'module'
+}
+
+/** Whether `x` names a function declared with `fun` (a top-level helper or a component handler) where it is written. */
+function isFunDeclRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identifier' }> {
+  if (x.kind !== 'identifier') return false
+  // Read before the helper check: its type guard narrows `x` to `never` on the false branch.
+  const { name } = x
+
+  return isHelperFunctionRefKotlin(x) || (_componentFunNamesK.has(name) && !_kotlinExprInferCtx.locals.has(name))
+}
+
+/** Whether a value names a `fun`, directly or as a branch of `?:` / `??`: it then needs `emitKotlinFunctionValue`. */
+function refersToFunDecl(e: ExprIR): boolean {
+  const u = unparenExpr(e)
+  if (isFunDeclRefKotlin(u)) return true
+  if (u.kind === 'ternary') return refersToFunDecl(u.then) || refersToFunDecl(u.otherwise)
+
+  return u.kind === 'logical' && u.op === '??' && (refersToFunDecl(u.left) || refersToFunDecl(u.right))
+}
+
+/**
+ * A function-valued expression in a VALUE position (a binding's initialiser, an assignment). A function declared with
+ * `fun` is referenced as `::go`: the bare name is "function invocation 'go()' expected". A lambda `val` (a handler's
+ * own `const f = () => …`) is a value already and is emitted as written.
+ */
+function emitKotlinFunctionValue(e: ExprIR, indent: number): string {
+  const u = unparenExpr(e)
+  if (isFunDeclRefKotlin(u)) return `::${kotlinIdent(u.name)}`
+  if (u.kind === 'ternary' && (refersToFunDecl(u.then) || refersToFunDecl(u.otherwise))) {
+    const cond = kotlinCondition(u.cond, (x) => emitKotlinExpr(x, indent))
+
+    return `if (${cond}) ${emitKotlinFunctionValue(u.then, indent)} else ${emitKotlinFunctionValue(u.otherwise, indent)}`
+  }
+  if (u.kind === 'logical' && u.op === '??' && (refersToFunDecl(u.left) || refersToFunDecl(u.right)))
+    return `(${emitKotlinFunctionValue(u.left, indent)} ?: ${emitKotlinFunctionValue(u.right, indent)})`
+
+  return emitKotlinExpr(e, indent)
 }
 
 /**
@@ -1871,6 +1912,7 @@ function emitKotlinComponent(c: ComponentIR): string {
       ? []
       : c.props.flatMap((p) => (p.type.kind === 'function' ? [[p.name, p.type.params.length] as const] : [])),
   )
+  _componentFunNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'function' ? [d.name] : [])))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _valueArgFnNames = componentNamesTakingAValue(c, _valueArgHelperNames)
   _serviceBindingsKotlin = bindServices(c.decls)
@@ -1963,6 +2005,9 @@ function emitKotlinComponent(c: ComponentIR): string {
   // widening the body still reads `let acc = 0` as Int.
   registerComponentFnReturns(c.decls, inferCtx)
   _kotlinExprInferCtx = inferCtx
+  // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }`
+  // as a handler), never read bare.
+  for (const d of c.decls) if (d.kind === 'value' && isFunctionValuedHere(d.expr)) _functionNames.add(d.name)
   // Pass 1: walk decls — emits decl bodies AND discovers synthesized
   // types from decl annotations. The actual decl text is buffered into
   // `declTexts` so it can be emitted later inside the function body
@@ -2300,6 +2345,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
         ? d.type
         : undefined
+    if (refersToFunDecl(d.expr)) return `val ${kotlinIdent(d.name)} = ${emitKotlinFunctionValue(d.expr, 0)}`
     const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
 
     return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
@@ -2704,14 +2750,18 @@ function isClosureInit(e: ExprIR): boolean {
 }
 
 /**
- * Whether a `let` binds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
- * `count()` lowers to: a closure literal, a function-typed annotation, or another function in scope by name
- * (`const cb = f`). The last two were emitted as `cb`, a closure where a value was expected.
+ * Whether a binding holds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
+ * `count()` lowers to. By its declared type (a function, optional or not) or by what its initialiser evaluates to
+ * (`exprIsFunctionValued`): `const cb = c() ? f : g` and `let g: (() => string) | undefined` were emitted as `cb`, a
+ * closure where a value was expected.
  */
 function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
-  const e = unparenExpr(s.expr)
+  return typeIsFunctionOrOptionalFunction(s.declaredType) || isFunctionValuedHere(s.expr)
+}
 
-  return e.kind === 'arrow' || s.declaredType?.kind === 'function' || (e.kind === 'identifier' && isFunctionInScope(e.name, e))
+/** `exprIsFunctionValued` with this emitter's view of which names are functions where `e` is written. */
+function isFunctionValuedHere(e: ExprIR): boolean {
+  return exprIsFunctionValued(e, (ref) => isFunctionInScope(ref.name, ref), _kotlinExprInferCtx)
 }
 
 /** A statement list with the early-return guard lowered (`val x = a.b ?: run { return 0 }`). */
@@ -3260,10 +3310,22 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     case 'declare':
       _kotlinExprInferCtx.locals.set(s.name, s.declaredType)
       // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
-      if (s.declaredType.kind === 'function') _functionNames.add(s.name)
-      return `var ${kotlinIdent(s.name)}: ${kotlinType(s.declaredType, ctx)}`
+      if (typeIsFunctionOrOptionalFunction(s.declaredType)) _functionNames.add(s.name)
+      // An OPTIONAL starts as `undefined` on the web, so a path that never assigns it reads absent; Kotlin has no
+      // implicit null (Swift's `var x: T?` does), and the bare declaration was "variable 'x' must be initialized".
+      return `var ${kotlinIdent(s.name)}: ${kotlinType(s.declaredType, ctx)}${typeIsOptional(s.declaredType) ? ' = null' : ''}`
     case 'let':
-      if (bindsFunction(s)) _functionNames.add(s.name)
+      if (bindsFunction(s)) {
+        _functionNames.add(s.name)
+        // A function's value: `::go` for a `fun`. An OPTIONAL annotation is kept (`var cb: (() -> String)? = ::go`), so a
+        // later `cb = undefined` has a nullable binding to write; otherwise the reference types itself.
+        if (refersToFunDecl(s.expr)) {
+          const fnAnn =
+            s.declaredType !== undefined && typeIsOptional(s.declaredType) ? `: ${kotlinType(s.declaredType, ctx)}` : ''
+
+          return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${fnAnn} = ${emitKotlinFunctionValue(s.expr, indent)}`
+        }
+      }
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `val`.
     {
@@ -3347,6 +3409,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       }
     }
     case 'assign': {
+      // `g = go` into a function-holding local: a `fun` is referenced as `::go`.
+      if (s.op === '=' && s.target.kind === 'identifier' && _functionNames.has(s.target.name) && refersToFunDecl(s.value))
+        return `${emitKotlinExpr(s.target, indent)} = ${emitKotlinFunctionValue(s.value, indent)}`
       const value = emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
@@ -11474,6 +11539,25 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
     const inner = emitKotlinChild({ kind: 'expr', expr: c.expr.right }, indent + 2)
 
     return `if (${cond}) {\n${pad}${inner}\n${' '.repeat(indent)}}`
+  }
+  // `{c ? <><A/><B/></> : <C/>}`: a fragment BRANCH is transparent too. The expression form wrapped it in a `Column`,
+  // which inside a `Row` stacked A and B vertically where the web and SwiftUI's `Group` keep them in the row. Each
+  // branch becomes a block of children in the parent's place (`if (c) { A; B } else { C }`). A ternary whose branch
+  // reads an optional kotlinc cannot smart-cast keeps its `when (val …)` lowering.
+  {
+    const t = unparenExpr(c.expr)
+    if (
+      t.kind === 'ternary' &&
+      (unparenExpr(t.then).kind === 'jsx-fragment' || unparenExpr(t.otherwise).kind === 'jsx-fragment') &&
+      emitKotlinNarrowedTernary(t, indent) === null
+    ) {
+      const cond = kotlinCondition(t.cond, (x) => emitKotlinExpr(x, indent))
+      const pad = ' '.repeat(indent + 2)
+      const branch = (x: ExprIR): string =>
+        `{\n${pad}${emitKotlinChild({ kind: 'expr', expr: unparenExpr(x) }, indent + 2)}\n${' '.repeat(indent)}}`
+
+      return `if (${cond}) ${branch(t.then)} else ${branch(t.otherwise)}`
+    }
   }
 
   return emitKotlinExpr(c.expr, indent)

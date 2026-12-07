@@ -46,8 +46,10 @@ const TRIGGERS = ['sAssign', 'sWhile', 'sDo', 'sItems', 'sTo', 'sSwitch', 'sCase
 describe('effect(fn) triggers through every statement kind', () => {
   it('Swift: one .onChange(of:) per signal read anywhere in the body, and none for the written signal', () => {
     const { code } = transform(SRC, { target: 'swift' })
-    // The body can throw, so the function is `throws` and each run is `try!`.
-    for (const name of TRIGGERS) expect(code, name).toContain(`.onChange(of: ${name}) { try! __pyEffect0() }`)
+    // Only the TRIGGERS are this file's subject. How a run is called is not: this body can throw, and a throwing run
+    // terminates the app natively where the web keeps running (named by a warning; locked as a known gap in
+    // cov-helpers2-known-bugs.test.ts, "a throwing effect() keeps the app running").
+    for (const name of TRIGGERS) expect(code, name).toMatch(new RegExp(`\\.onChange\\(of: ${name}\\) \\{ (?:try! )?__pyEffect0\\(\\) \\}`))
     expect(code).not.toContain('.onChange(of: out)')
   })
 

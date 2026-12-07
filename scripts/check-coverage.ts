@@ -143,8 +143,56 @@ const PACKAGE_TIMEOUT_MS = 600_000
  * enforced — raising it buys a measurement, it does not paper over one.
  */
 const NATIVE_TIMEOUT_MS = 3_600_000
+/** Set once at entry from `--deadline-minutes=` (see `parseDeadlineMinutes`). */
+let deadlineOverrideMs: number | null = null
 const timeoutFor = (pkg: string): number =>
-  pkg === '@pyreon/native-compiler' ? NATIVE_TIMEOUT_MS : PACKAGE_TIMEOUT_MS
+  deadlineOverrideMs ??
+  (pkg === '@pyreon/native-compiler' ? NATIVE_TIMEOUT_MS : PACKAGE_TIMEOUT_MS)
+
+/**
+ * `--deadline-minutes=N`: a BOUNDED ATTEMPT. Every selected package gets N
+ * minutes, and a run whose only problem is that a package ran out of time exits
+ * `COVERAGE_EXIT_DEADLINE_ONLY` (3) instead of 1, so the caller can fall back
+ * to an uninstrumented test run and keep the job inside its own budget.
+ *
+ * Exists for the required `Validate emitted Swift + Kotlin` job
+ * (`native-validate.yml`), which measures `@pyreon/native-compiler` on pull
+ * requests: there a deadline means "the floor was not measured on this run",
+ * not "a test failed", and a PR whose tests all pass must not go red for it.
+ * Without the flag nothing changes: the default deadlines apply and a timeout
+ * fails the run, as `Coverage (Native)` / `Coverage (Full)` need.
+ */
+export function parseDeadlineMinutes(arg: string | undefined): number | null {
+  if (arg === undefined) return null
+  const raw = arg.slice('--deadline-minutes='.length)
+  if (!/^[1-9]\d*$/.test(raw))
+    throw new Error(
+      `[Pyreon] --deadline-minutes takes a positive whole number of minutes, got "${raw}". ` +
+        'Pass e.g. --deadline-minutes=40, or leave it out for the default deadlines.',
+    )
+  return Number(raw) * 60_000
+}
+
+export const COVERAGE_EXIT_DEADLINE_ONLY = 3
+
+/**
+ * The process exit code. 3 only under `--deadline-minutes` and only when every
+ * problem is a package that ran out of time: nothing was measured below its
+ * floor, no test was seen failing, no wiring is broken. Anything else that
+ * fails is 1, with or without the flag.
+ */
+export function coverageExitCode(input: {
+  failingResults: boolean
+  problems: readonly Pick<CoverageProblem, 'timedOut'>[]
+  otherFailures: boolean
+  bounded: boolean
+}): 0 | 1 | 3 {
+  const { failingResults, problems, otherFailures, bounded } = input
+  if (!failingResults && !otherFailures && problems.length === 0) return 0
+  if (bounded && !failingResults && !otherFailures && problems.every((p) => p.timedOut))
+    return COVERAGE_EXIT_DEADLINE_ONLY
+  return 1
+}
 
 /**
  * The vitest CLI entry, run under `node` (see the spawn comment in
@@ -1005,12 +1053,6 @@ export async function runCoverage(
           ...process.env,
           PYREON_COVERAGE_RUN: '1',
           PYREON_COVERAGE_STATUS_FILE: statusPath,
-          // The native-compiler suite spawns real swiftc/kotlinc per file.
-          // Its vitest config runs files serially only under this flag (the
-          // native TEST cells set it); a coverage run that leaves it unset
-          // starts one JVM per worker on top of V8 instrumentation, and
-          // that stampede is what pinned `Coverage (Full)` at its cap.
-          ...(pkgName === '@pyreon/native-compiler' ? { PYREON_NATIVE_COMPILER_SERIAL: '1' } : {}),
           // A required binary that exists but fails to LOAD must fail the
           // suite, not quietly shrink it (see NATIVE_BINARY_REQUIREMENTS).
           ...NATIVE_BINARY_REQUIREMENTS[pkgName]?.env,
@@ -1587,6 +1629,10 @@ const isFloorOnly = process.argv.includes('--floor-only')
 const onlyArg = process.argv.find((a) => a.startsWith('--only='))
 const skipArg = process.argv.find((a) => a.startsWith('--skip='))
 const onlyNames = onlyArg ? parseNameList(onlyArg.slice('--only='.length)) : null
+deadlineOverrideMs = parseDeadlineMinutes(
+  process.argv.find((a) => a.startsWith('--deadline-minutes=')),
+)
+const isBounded = deadlineOverrideMs !== null
 
 const allPackages = collectPackages()
 const selection = selectPackages(allPackages, onlyArg ?? null, skipArg ?? null)
@@ -1688,6 +1734,12 @@ const hasFailures =
   sortedProblems.length > 0 ||
   staleDeclarations.length > 0 ||
   unwiredPackages.length > 0
+const exitCode = coverageExitCode({
+  failingResults: sorted.some(isFailingResult),
+  problems: sortedProblems,
+  otherFailures: staleDeclarations.length > 0 || unwiredPackages.length > 0,
+  bounded: isBounded,
+})
 
 // Build report
 const reportLines: string[] = [
@@ -1798,7 +1850,10 @@ if (isCI) {
     }
   }
   for (const p of sortedProblems) {
-    console.log(`::error::${describeProblem(p).replace(/\n\s*/g, ' ')}`)
+    // A bounded attempt that only ran out of time is the caller's to handle
+    // (exit 3): an error annotation would mark a job red that then passes.
+    const level = exitCode === COVERAGE_EXIT_DEADLINE_ONLY ? 'warning' : 'error'
+    console.log(`::${level}::${describeProblem(p).replace(/\n\s*/g, ' ')}`)
   }
 
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -1807,7 +1862,7 @@ if (isCI) {
 }
 
 if (hasFailures) {
-  process.exit(1)
+  process.exit(exitCode)
 }
 
 } // end `isEntry` gate

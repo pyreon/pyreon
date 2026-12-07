@@ -1,6 +1,6 @@
 // Coverage: emit-kotlin.ts / emit-swift.ts `<Tabs>` arms the tab suites do not write: a `<Tab>` whose label is an
 // EXPRESSION and that has no icon or test id (router tabs and plain tabs), plain tabs selected through `value` +
-// `onChange`, an empty `<Tabs>`, and a `<Tabs router>` naming something other than the tab-bar router (named, and
+// `onChange`, an empty `<Tabs>` (named: it renders nothing natively), and a `<Tabs router>` naming something other than the tab-bar router (named, and
 // rendered as nothing rather than mis-bound).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -60,6 +60,11 @@ export function App() {
     expect(swift.code).toContain('PyreonTabItem(value: "b", label: label),')
     expect(kotlin.code).toContain('onSelect = { v -> tab = v },')
     expect(kotlin.code).toContain('PyreonTabItem(value = "b", label = label),')
+    // An empty <Tabs> renders nothing on either target (Android a comment, iOS an `EmptyView`): the tab bar is built
+    // at compile time from literal <Tab> children. It is NAMED, once per <Tabs>, never silent.
     expect(kotlin.code).toContain('// <Tabs> with no <Tab> entries renders nothing on Android')
+    expect(swift.code).toContain('EmptyView()')
+    const EMPTY = '<Tabs>: no usable <Tab> entries, so it renders NOTHING on iOS/Android. Write each <Tab value="…" label="…"> directly inside it.'
+    for (const r of [swift, kotlin]) expect(r.warnings).toEqual([EMPTY])
   })
 })

@@ -360,26 +360,37 @@ jobs:
     # 2026-11-12: the suite's files now run in parallel (four workers, a Kotlin
     # compiler JVM each), so the two lanes get separate budgets.
     #
-    # Pull requests, pushes and dispatches: 70. Sum of the worst MEASURED time
-    # of each part, times the runner-speed spread measured across identical
-    # work (1.85x: one uncached file took 28.6 s and 52.7 s on two runners):
+    # Pull requests, pushes and dispatches: 90, re-derived 2026-12-07 from CI
+    # measurements of this job (the 2026-11-12 sum above it assumed 16.5 min for
+    # an all-cold test step; the uncached nightly has since measured 38-44 min,
+    # once 65.5). The test step now takes one of three paths (see it below):
     #
-    #   tests, every Swift verdict cold, parallel (#4486)   16.5
-    #   co-located native sources, cold                      8.1
-    #   lib/ rebuild of all 77 packages (stale lib cache)    3.9
-    #   Kotlin package unit tests, cold                      2.8
-    #   registry-snippet compile, cold                       0.7
-    #   Swift toolchain install                              0.6
-    #   everything else (checkout, JDK, install, smokes)     1.4
-    #                                                       ----
-    #                                                       34.0 x 1.85 = 63
+    #   job start -> test step, worst of 12 PR runs                  6.2
+    #   warmth probe (seconds warm; 8 cold compiles cold, ~2)         0.5 / 2
+    #   after the test step: warm 2.3 worst, cold (nightly) 13.5
     #
-    # The same cold work took 59.9 min of tests (64.0 min job) serially.
+    #   A. warm, under coverage. Warm plain test step 4.6-15.1 min. The
+    #      instrumentation cost is not yet measured on THIS job: main's warm
+    #      `Coverage (Native)` step (10.5-13.6 min) is about the same as this
+    #      job's warm plain step, so x1.5 is a margin, not a measurement:
+    #      6.2 + 0.5 + 15.1 x 1.5 + 2.3                             = 32
+    #   B. cold (the probe says so): the plain suite, as on main before this.
+    #      A cold PR replays what is still valid and dedupes within the run,
+    #      so the uncached nightly bounds it (44.3 typical, 65.5 worst):
+    #      6.2 + 2 + 44.3 + 13.5 = 66; with the worst night         = 87
+    #   C. warm by the probe but the coverage attempt hits its 40-minute
+    #      deadline: rerun plain. Everything compiled in those 40 minutes is
+    #      cached, so the rerun is the remainder of a cold run (at x2
+    #      instrumentation, 44.3 - 20 = 24.3):
+    #      6.2 + 0.5 + 40 + 24.3 + 13.5                              = 85
     #
-    # The uncached nightly keeps 120: its last five serial runs took 60-102
-    # min, and it has not run in parallel yet. Re-derive it from the first
-    # nightly after this lands, with the same sum.
-    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 70 }}
+    # 90 covers all three; path A, the normal one, runs at 2.8x headroom and
+    # its coverage attempt at 40 / 22.7 = 1.8x. If warm runs approach the
+    # 40-minute deadline, that is real growth to fix, not a number to raise.
+    #
+    # The uncached nightly keeps 120: its test step took 38-44 min on five of
+    # the last six nights (65.5 once) and its job 53-80 min.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 90 }}
     permissions:
       contents: read
     steps:
@@ -390,6 +401,16 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
+
+      - name: Setup Node (coverage runs vitest under node)
+        # check-coverage.ts spawns vitest under `node` (bun's inspector lacks the
+        # V8 coverage API). Pinned to the version `Coverage (Native)` and
+        # `Coverage (Full)` use (ci-main.yml), so this job's floor verdict cannot
+        # diverge from main's by Node major alone, nor by whatever the runner
+        # image ships on PATH that day.
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
 
       - name: Cache the pinned Swift toolchain tarball
         # Immutable, sha256-pinned tarball: caching it removes a live dependency on
@@ -618,6 +639,20 @@ jobs:
             echo "${pair#*:}  ${JAR}" | sha256sum -c -
           done
 
+      - name: Probe the compile-verdict cache (warm or cold)
+        # A restored cache can still be COLD: a verdict key folds in the
+        # compiler version, the exact stub text and the exact emitted bytes, so
+        # a stub edit or a SWIFT_VERSION / KOTLIN_VERSION bump misses on every
+        # lookup although the restore "hit". This replays eight fixture
+        # validations exactly as the suite runs them and counts the misses
+        # (scripts/native-verdict-cache-warmth.ts). The test step reads it.
+        id: warmth
+        if: github.event_name != 'schedule'
+        env:
+          PYREON_REQUIRE_NATIVE_VALIDATE: '1'
+          PYREON_VALIDATE_CACHE_DIR: ${{ github.workspace }}/.cache/pyreon-native-validate
+        run: bun scripts/native-verdict-cache-warmth.ts
+
       - name: Run native-compiler tests with validation REQUIRED
         # PYREON_REQUIRE_NATIVE_VALIDATE=1 promotes the "skip when tool
         # absent" path to a HARD FAIL. With swiftc + kotlinc both
@@ -631,27 +666,52 @@ jobs:
         # compiler release changing strictness, which is this schedule's whole
         # purpose — a cache hit would mask exactly that.
         #
-        # Pull requests, the merge queue and pushes run the suite UNDER COVERAGE
-        # (`check-coverage.ts`, the same gate `Coverage (Native)` applies on
-        # main), so a change that takes the package under its floor fails HERE,
-        # before it merges. `Coverage (Native)` runs on push to main only, and
-        # six native PRs that were each green there took the floor down together
-        # (2026-12, statements 95.91 / branches 92.98 against 96 / 94). This is
-        # the job that already runs every file of the suite, so measuring here
-        # costs V8 instrumentation, not a second run. The uncached nightly keeps
-        # the plain run: its cold duration is past the gate's 60-minute ceiling
-        # for this package, and the nightly exists to re-derive verdicts.
+        # With a WARM verdict cache, pull requests and pushes run the suite
+        # UNDER COVERAGE (`check-coverage.ts`, the same gate `Coverage (Native)`
+        # applies on main), so a PR that takes the package under its floor on
+        # its own merge ref fails here. `Coverage (Native)` runs on push to main
+        # only, and six native PRs that were each green took the floor down
+        # together (2026-12, statements 95.91 / branches 92.98 against 96 / 94).
+        # This narrows that class; it does not close it. There is no merge
+        # queue, so two PRs that each stay above the floor on the same base can
+        # still sum below it on main, where `Coverage (Native)` remains the gate
+        # that catches it. Under light PR CI (`vars.PR_CI_MODE == 'light'`) this
+        # job does not run on pull requests at all.
+        #
+        # The coverage attempt must never fail a PR whose tests pass:
+        #   - cold cache (the probe above): a cold run under coverage does not
+        #     fit the budget (see timeout-minutes), so it runs the plain suite
+        #     and warns that the floor was not measured.
+        #   - the attempt hits `--deadline-minutes` (check-coverage exits 3 for
+        #     "only ran out of time"): warn, and rerun the plain suite, which
+        #     replays every verdict the attempt already compiled. Its result is
+        #     the step's result.
+        # Any other check-coverage failure (a test, the floor, wiring) fails.
         env:
           PYREON_REQUIRE_NATIVE_VALIDATE: '1'
           PYREON_VALIDATE_CACHE_DIR: ${{ github.workspace }}/.cache/pyreon-native-validate
           PYREON_VALIDATE_NO_CACHE: ${{ github.event_name == 'schedule' && '1' || '0' }}
           EVENT_NAME: ${{ github.event_name }}
+          CACHE_COLD: ${{ steps.warmth.outputs.cold }}
         run: |
+          plain() { bun run --filter='@pyreon/native-compiler' test; }
           if [ "$EVENT_NAME" = schedule ]; then
-            bun run --filter='@pyreon/native-compiler' test
-          else
-            bun scripts/check-coverage.ts --only=@pyreon/native-compiler
+            plain
+            exit $?
           fi
+          if [ "$CACHE_COLD" != false ]; then
+            echo "::warning::@pyreon/native-compiler coverage floor NOT measured on this run: the compile-verdict cache is cold (cold=${CACHE_COLD:-unset}; a stub, toolchain or wide emit change), and a cold run under coverage does not fit this job's budget. Running the suite uninstrumented; main's Coverage (Native) remains the gate for the floor."
+            plain
+            exit $?
+          fi
+          rc=0
+          bun scripts/check-coverage.ts --only=@pyreon/native-compiler --deadline-minutes=40 || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::@pyreon/native-compiler coverage floor NOT measured on this run: the coverage attempt hit its 40-minute deadline. Rerunning the suite uninstrumented (verdicts compiled so far are cached); main's Coverage (Native) remains the gate for the floor."
+            plain
+            exit $?
+          fi
+          exit "$rc"
 
       - name: Native coverage — COMPILE every registry snippet (KOTLIN)
         # The Kotlin half of the compile gate, and the reason it needs its own

@@ -184,6 +184,8 @@ import {
   annotatedBindingType,
   namedEnum,
   spellsEnumCase,
+  exprIsFunctionValued,
+  typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import type { EnumTyping } from './infer-type'
@@ -2339,6 +2341,9 @@ function emitSwiftComponent(c: ComponentIR): string {
     // pyreonRouter. Mark _usesRouter so the View struct gets the
     // injection in its body.
   }
+  // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }` as
+  // a handler), never read bare: after the loop, so a function declared below the value is known.
+  for (const d of c.decls) if (d.kind === 'value' && isFunctionValuedHere(d.expr)) _functionNames.add(d.name)
   const lines: string[] = []
   // `swiftIdent` backtick-escapes Swift-reserved keywords. Pyreon
   // user code commonly exports functions named `guard` (route guard
@@ -3599,14 +3604,18 @@ function isClosureInit(e: ExprIR): boolean {
 }
 
 /**
- * Whether a `let` binds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
- * `count()` lowers to: a closure literal, a function-typed annotation, or another function in scope by name
- * (`const cb = f`). The last two were emitted as `cb`, a closure where a value was expected.
+ * Whether a binding holds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
+ * `count()` lowers to. By its declared type (a function, optional or not) or by what its initialiser evaluates to
+ * (`exprIsFunctionValued`): `const cb = c() ? f : g` and `let g: (() => string) | undefined` were emitted as `cb`, a
+ * closure where a value was expected.
  */
 function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
-  const e = unparenExpr(s.expr)
+  return typeIsFunctionOrOptionalFunction(s.declaredType) || isFunctionValuedHere(s.expr)
+}
 
-  return e.kind === 'arrow' || s.declaredType?.kind === 'function' || (e.kind === 'identifier' && isFunctionInScope(e.name, e))
+/** `exprIsFunctionValued` with this emitter's view of which names are functions where `e` is written. */
+function isFunctionValuedHere(e: ExprIR): boolean {
+  return exprIsFunctionValued(e, (ref) => isFunctionInScope(ref.name, ref), _exprInferCtx)
 }
 
 /**
@@ -4152,7 +4161,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       _activeInferCtx.locals.set(s.name, s.declaredType)
       _exprInferCtx.locals.set(s.name, s.declaredType)
       // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
-      if (s.declaredType.kind === 'function') _functionNames.add(s.name)
+      if (typeIsFunctionOrOptionalFunction(s.declaredType)) _functionNames.add(s.name)
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
       if (bindsFunction(s)) _functionNames.add(s.name)
