@@ -94,6 +94,7 @@ import { ssrPlugin } from "./ssr-plugin";
 import { themeScript } from "./theme";
 import { clientFlagsPlugin, mayDeclareIslandsOnly, rulesDeclareHydrate } from "./client-flags-plugin";
 import { serializeServerConfig } from "./server-config";
+import { applyResponseHooks, recordResponseError } from "./response-hooks";
 import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
@@ -1559,8 +1560,20 @@ async function dispatchDevPipeline(
 	// 405 here swallowed every non-GET to it (`POST /api/send` of a plugin-hosted backend).
 	const apiOwnedDownstream =
 		url.pathname.startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
+	// Response hooks (a logger, compression) see every dev response, as
+	// production's `createServer` applies them: a pipeline answer here, a
+	// failure here, and whatever answers a request that falls through (the
+	// dev SSR render, Vite's SPA shell), observed when its response closes.
+	let answered: Response | void;
+	try {
+		answered = await runRequestPipeline(pipeline, ctx);
+	} catch (err) {
+		recordResponseError(webReq, err);
+		await applyResponseHooks(webReq, new Response(null, { status: 500 }));
+		throw err;
+	}
 	const response =
-		(await runRequestPipeline(pipeline, ctx)) ??
+		answered ??
 		// Nothing answered a non-GET/HEAD: production's handler replies
 		// 405/204 here. Page form actions (a route `action` export or
 		// `?_action=`) are pipeline middleware, so they answer first and
@@ -1568,9 +1581,12 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		sendWebResponse(res, response);
+		sendWebResponse(res, await applyResponseHooks(webReq, response));
 		return true;
 	}
+	res.once("close", () => {
+		void applyResponseHooks(webReq, new Response(null, { status: res.statusCode }));
+	});
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
 	// Headers a middleware set for the PAGE (CSP, security headers, cookies)
 	// apply to whatever answers next — the dev SSR render or Vite's SPA shell.

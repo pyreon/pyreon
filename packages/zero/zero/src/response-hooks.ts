@@ -24,10 +24,42 @@ import type { MiddlewareContext } from '@pyreon/server'
 // bundled copies of this module (a middleware import and the server entry)
 // share it, as `RequestLocalsCtx` does in `@pyreon/server`.
 
-/** Transform a request's final response (return it unchanged to pass). */
-export type ResponseHook = (response: Response, request: Request) => Response | Promise<Response>
+/**
+ * Transform a request's final response (return it unchanged to pass). `error`
+ * is the error the server caught while answering this request (a throwing
+ * middleware, API route, action or render, answered with a 500), if any.
+ */
+export type ResponseHook = (
+  response: Response,
+  request: Request,
+  error?: unknown,
+) => Response | Promise<Response>
 
 const REGISTRY = Symbol.for('pyreon.zero.responseHooks')
+const ERRORS = Symbol.for('pyreon.zero.responseErrors')
+
+/** Errors caught while answering a request, for its hooks. Collected with the request. */
+function errorMap(): WeakMap<Request, unknown> {
+  const g = globalThis as unknown as Record<symbol, WeakMap<Request, unknown> | undefined>
+  let map = g[ERRORS]
+  if (!map) {
+    map = new WeakMap()
+    g[ERRORS] = map
+  }
+
+  return map
+}
+
+/**
+ * Record the error the server caught while answering `req` (the first one
+ * wins), so the request's response hooks receive it. Only for a request that
+ * has hooks: nothing is kept otherwise.
+ */
+export function recordResponseError(req: Request, error: unknown): void {
+  if (!hookMap().has(req)) return
+  const errors = errorMap()
+  if (!errors.has(req)) errors.set(req, error)
+}
 
 function hookMap(): WeakMap<Request, ResponseHook[]> {
   const g = globalThis as unknown as Record<symbol, WeakMap<Request, ResponseHook[]> | undefined>
@@ -69,10 +101,13 @@ export async function applyResponseHooks(req: Request, response: Response): Prom
   const list = map.get(req)
   if (!list) return response
   map.delete(req)
+  const errors = errorMap()
+  const error = errors.get(req)
+  errors.delete(req)
   let out = response
   for (const hook of list) {
     try {
-      out = await hook(out, req)
+      out = await hook(out, req, error)
     } catch (err) {
       if (out.bodyUsed || out.body?.locked === true) {
         // oxlint-disable-next-line no-console

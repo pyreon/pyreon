@@ -1,7 +1,10 @@
 /**
  * Request logging middleware.
  *
- * Logs HTTP requests with method, path, status, and duration.
+ * Logs each request once its response exists: method, path, status and
+ * duration (from the logger's middleware to the final response being
+ * produced, so time to the response headers: a streamed body is still being
+ * sent). A request that failed with an error is logged with it.
  * Supports custom formatters and log levels.
  *
  * @example
@@ -14,6 +17,7 @@
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { onResponse } from './response-hooks'
 
 export interface LoggerConfig {
   /**
@@ -43,10 +47,21 @@ export interface LoggerConfig {
 export interface LogEntry {
   method: string
   path: string
+  /** The final response's HTTP status (a 500 for a request that failed). */
+  status: number
+  /**
+   * Milliseconds from the logger's middleware to the final response being
+   * produced (after ISR, compression and every other response hook that runs
+   * before the logger's). Time to the response headers: a streamed body may
+   * still be sending.
+   */
   duration: number
   timestamp: Date
   userAgent?: string | undefined
+  /** The client's socket address, when the runtime adapter supplied one. */
   ip?: string | undefined
+  /** The error the server caught while answering this request, if any. */
+  error?: unknown
 }
 
 const COLORS = {
@@ -72,6 +87,13 @@ function methodColor(method: string, colors: boolean): string {
   }
 }
 
+function statusColor(status: number, colors: boolean): string {
+  if (!colors) return String(status)
+  const color = status >= 500 ? COLORS.red : status >= 400 ? COLORS.yellow : status >= 300 ? COLORS.cyan : COLORS.green
+
+  return `${color}${status}${COLORS.reset}`
+}
+
 function defaultFormat(entry: LogEntry, colors: boolean): string {
   const dur = entry.duration < 1
     ? '<1ms'
@@ -82,15 +104,32 @@ function defaultFormat(entry: LogEntry, colors: boolean): string {
   const dim = colors ? COLORS.dim : ''
   const reset = colors ? COLORS.reset : ''
 
-  return `  ${methodColor(entry.method, colors)} ${entry.path} ${dim}${dur}${reset}`
+  return `  ${methodColor(entry.method, colors)} ${entry.path} ${statusColor(entry.status, colors)} ${dim}${dur}${reset}`
+}
+
+/** Print one entry: `console.error` with the error for a failed request, `console.log` otherwise. */
+function emit(entry: LogEntry, config: LoggerConfig | undefined, colors: boolean): void {
+  const line = config?.format ? config.format(entry) : defaultFormat(entry, colors)
+  if (!line) return
+  if (entry.error !== undefined) {
+    // oxlint-disable-next-line no-console
+    console.error(line, entry.error)
+    return
+  }
+  // oxlint-disable-next-line no-console
+  console.log(line)
 }
 
 /**
  * Request logging middleware.
  *
- * Logs incoming requests with method, path, and duration.
- * Runs in middleware phase — logs timing from middleware start to
- * microtask completion (approximate request duration).
+ * Logs each request once, when its final response exists: method, path,
+ * status and duration. Put it FIRST in the middleware list so the duration
+ * covers the other middleware too. The duration ends when the response is
+ * produced (time to headers), not when a streamed body finishes; the logger
+ * never holds or reads the response. A request that failed is logged with
+ * its 500 and the error, through `console.error`. Runs from the response
+ * hook `createServer` and `zero dev` apply to every response.
  *
  * @example
  * ```ts
@@ -99,7 +138,7 @@ function defaultFormat(entry: LogEntry, colors: boolean): string {
  *
  * // Custom format
  * loggerMiddleware({
- *   format: (e) => `${e.method} ${e.path} (${e.duration}ms)`,
+ *   format: (e) => `${e.method} ${e.path} ${e.status} (${e.duration}ms)`,
  * })
  * ```
  */
@@ -116,29 +155,24 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
     if (skip.some((p) => ctx.url.pathname.startsWith(p))) return
 
     const start = performance.now()
-
+    const remote = ctx.locals.remoteAddress
     const entry: LogEntry = {
       method: ctx.req.method ?? 'GET',
       path: ctx.path,
+      status: 0,
       duration: 0,
       timestamp: new Date(),
       userAgent: ctx.req.headers.get('user-agent') ?? undefined,
+      ip: typeof remote === 'string' ? remote : undefined,
     }
 
-    // Use queueMicrotask to log after the middleware chain completes
-    queueMicrotask(() => {
+    onResponse(ctx, (response, _request, error) => {
+      entry.status = response.status
       entry.duration = performance.now() - start
+      if (error !== undefined) entry.error = error
+      emit(entry, config, colors)
 
-      if (config?.format) {
-        const line = config.format(entry)
-        if (line) {
-          // oxlint-disable-next-line no-console
-          console.log(line)
-        }
-      } else {
-        // oxlint-disable-next-line no-console
-        console.log(defaultFormat(entry, colors))
-      }
+      return response
     })
   }
 }

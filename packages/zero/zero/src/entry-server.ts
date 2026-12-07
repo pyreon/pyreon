@@ -15,7 +15,7 @@ import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
-import { applyResponseHooks } from './response-hooks'
+import { applyResponseHooks, recordResponseError } from './response-hooks'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -242,6 +242,16 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     options.config,
   )
 
+  // Every server error this server catches is recorded for the request's
+  // response hooks (a logger reports it with the 500), then forwarded to the
+  // app's own `onError`.
+  const userOnError = options.onError
+  const onError: ServerErrorHandler = (error, info) => {
+    recordResponseError(info.request, error)
+
+    return userOnError?.(error, info)
+  }
+
   let renderForAction: ((req: Request) => Promise<Response>) | null = null
   // Order is a security property — see `createRequestPipeline`. Dev runs
   // the SAME function (zero's dev middleware), so the two cannot drift.
@@ -294,7 +304,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
     ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
     ...(config.base && config.base !== '/' ? { base: config.base } : {}),
-    ...(options.onError ? { onError: options.onError } : {}),
+    onError,
     ...(clientPreload ? { clientPreload } : {}),
   })
 
@@ -314,7 +324,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
         ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
         ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
         ...(config.base && config.base !== '/' ? { base: config.base } : {}),
-        ...(options.onError ? { onError: options.onError } : {}),
+        onError,
         ...(clientPreload ? { clientPreload } : {}),
       }),
       options.routes,
@@ -346,7 +356,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
           ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
           ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
           ...(config.base && config.base !== '/' ? { base: config.base } : {}),
-          ...(options.onError ? { onError: options.onError } : {}),
+          onError,
         ...(clientPreload ? { clientPreload } : {}),
         }),
       isEndpoint,
@@ -411,7 +421,21 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
 function withResponseHooks(
   handler: (req: Request) => Promise<Response>,
 ): (req: Request) => Promise<Response> {
-  return async (req) => applyResponseHooks(req, await handler(req))
+  return async (req) => {
+    let response: Response
+    try {
+      response = await handler(req)
+    } catch (err) {
+      // No response to transform: the hooks still observe the failure (a
+      // logger reports the 500 and the error), then the error goes on to the
+      // runtime adapter, which answers it.
+      recordResponseError(req, err)
+      await applyResponseHooks(req, new Response(null, { status: 500 }))
+      throw err
+    }
+
+    return applyResponseHooks(req, response)
+  }
 }
 
 /**
