@@ -94,7 +94,10 @@ interface Bindings {
   readonly values: Set<string>
   /** Namespace imports of the app's own modules: `M.Task` names the sibling's `Task`. */
   readonly namespaces: Set<string>
-  /** Whether the file names a sibling's reserved export without binding it (`import { Task as Todo }`, a re-export). */
+  /**
+   * Whether the file names a reserved export without binding it: a sibling's (`import { Task as Todo }`, a re-export)
+   * or its own under another name (`export { local as Task }`).
+   */
   siblingExports: boolean
 }
 
@@ -141,6 +144,10 @@ function collectBindings(body: readonly Node[]): Bindings {
       for (const sp of top.specifiers ?? []) {
         if (isSwiftReservedName(sp.local?.name) || isSwiftReservedName(sp.exported?.name)) b.siblingExports = true
       }
+    } else if (top.type === 'ExportNamedDeclaration' && !top.declaration) {
+      // `export { local as Task }`: every importer spells the export `Task_`, so this file must too, even when it
+      // binds no reserved name of its own.
+      for (const sp of top.specifiers ?? []) if (isSwiftReservedName(sp.exported?.name)) b.siblingExports = true
     } else bindDeclaration(b, top.type === 'ExportNamedDeclaration' || top.type === 'ExportDefaultDeclaration' ? top.declaration : top)
   }
 
@@ -246,12 +253,18 @@ class Renamer {
     if (member?.type === 'Identifier' && isSwiftReservedName(member.name)) this.edit(member, member.name)
   }
 
-  /** A type position: the leftmost name of a (qualified) type reference. */
+  /**
+   * A type position: the leftmost name of a (qualified) type reference. An `extends` / `implements` clause holds an
+   * EXPRESSION (`M.Data` is a `MemberExpression` there, a `TSQualifiedName` in a type reference), read the same way.
+   */
   private typePosition(n: Node): void {
     if (n?.type === 'Identifier') this.renameIf(n, this.b.types)
     else if (n?.type === 'TSQualifiedName') {
       this.typePosition(n.left)
       this.namespaceMember(n.left, n.right)
+    } else if (n?.type === 'MemberExpression' && !n.computed) {
+      this.typePosition(n.object)
+      this.namespaceMember(n.object, n.property)
     }
   }
 
@@ -393,11 +406,14 @@ function declaredSwiftTypes(code: string): Set<string> {
 export function synthesizedReservedRenames(code: string, keep: ReadonlySet<string>, suffix: string): Map<string, string> {
   const declared = declaredSwiftTypes(code)
   const renames = new Map<string, string>()
+  // A name an earlier rename took is taken too: `Task` and `Task_` must not both become `Task___`.
+  const taken = new Set<string>()
   for (const name of declared) {
     if (!isSwiftReservedName(name) || keep.has(name)) continue
     let to = suffix === '' ? `${name}_` : `${name}${suffix}`
-    while (declared.has(to) || keep.has(to)) to += '_'
+    while (declared.has(to) || keep.has(to) || taken.has(to)) to += '_'
     renames.set(name, to)
+    taken.add(to)
   }
 
   return renames

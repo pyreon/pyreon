@@ -1,5 +1,6 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { sharedBucketWarning } from './rate-limit-state'
+import { trustedClientAddress, trustedProxyHops } from './client-address'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
 
@@ -178,33 +179,11 @@ const SHARED_BUCKET_KEY = 'shared'
  * so an undeclared chain has no trustworthy element at all.
  */
 function makeDefaultKeyFn(trustProxy: boolean | number): (ctx: MiddlewareContext) => string {
-  const hops = trustProxy === true ? 1 : trustProxy === false ? 0 : Math.floor(trustProxy)
+  const hops = trustedProxyHops(trustProxy)
 
   return (ctx: MiddlewareContext): string => {
-    if (hops > 0) {
-      const forwarded = ctx.req.headers.get('x-forwarded-for')
-      if (forwarded) {
-        const chain = forwarded
-          .split(',')
-          .map((part) => part.trim())
-          .filter((part) => part.length > 0)
-        // n-th from the RIGHT: the entry the n-th trusted proxy wrote.
-        // A chain shorter than the declared hop count means the config does
-        // not describe reality — fall through rather than reach leftward
-        // into entries the client wrote.
-        const entry = chain[chain.length - hops]
-        if (entry !== undefined) return entry
-      }
-      // `X-Real-IP` carries a single value written by the nearest proxy.
-      const realIp = ctx.req.headers.get('x-real-ip')?.trim()
-      if (realIp) return realIp
-    }
-
-    // A host adapter may publish the transport peer here; nothing in the
-    // request can forge it. `MiddlewareContext` carries no socket of its
-    // own, so this is the only peer that is ever reachable.
-    const peer = ctx.locals['remoteAddress']
-    if (typeof peer === 'string' && peer.length > 0) return peer
+    const address = trustedClientAddress(ctx, hops)
+    if (address !== undefined) return address
 
     if (!sharedBucketWarning.warned) {
       sharedBucketWarning.warned = true

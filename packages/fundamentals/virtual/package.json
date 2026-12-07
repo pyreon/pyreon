@@ -45,7 +45,7 @@
     "@pyreon/reactivity": "workspace:^"
   },
   "dependencies": {
-    "@tanstack/virtual-core": "^3.19.11"
+    "@tanstack/virtual-core": "^3.19.17"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
