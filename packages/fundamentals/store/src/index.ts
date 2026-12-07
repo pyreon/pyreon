@@ -55,7 +55,6 @@ import {
   type Computed,
   effectScope,
   type EffectScope,
-  isServer,
   registerSingleton,
   signal as createSignal,
   type Signal,
@@ -96,7 +95,7 @@ export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry, getSharedRegistry } from './registry'
-import { consumeHydration, markStoreSsrExcluded, trackStoreUse } from './hydration'
+import { consumeHydration, devCheckPreRenderUse, markStoreSendToPage, markStoreSsrExcluded, trackStoreCreated } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -197,8 +196,17 @@ export function addStorePlugin(plugin: StorePlugin): () => void {
   }
 }
 
+/**
+ * The state fields of a setup store's result `T`: its keys holding a signal
+ * (computeds and actions are not state).
+ */
+export type StoreStateKey<T> = {
+  [K in keyof T]: T[K] extends Signal<unknown> ? K : never
+}[keyof T] &
+  string
+
 /** Per-store options for the setup-function form of `defineStore`. */
-export interface StoreOptions {
+export interface StoreOptions<T extends Record<string, unknown> = Record<string, unknown>> {
   /**
    * Include this store in the SSR state payload (`window.__PYREON_STORE_STATE__`)
    * and seed it from that payload on the client. Default `true`.
@@ -225,6 +233,25 @@ export interface StoreOptions {
    * when a request ends.
    */
   readonly shareAcrossRequests?: boolean
+  /**
+   * The ONLY state fields of this store written into a server-rendered page
+   * (`window.__PYREON_STORE_STATE__`), and the opt-in that sends a store
+   * created BEFORE the page render at all.
+   *
+   * On a server, a store created before the render (by middleware, an API
+   * route or an action: a session an auth middleware filled) is never
+   * written into the page, even when the render reads it, unless it declares
+   * `sendToPage`: the page renders with it, the browser starts it from
+   * `setup()`'s values. Declare the fields the browser may see, never the
+   * whole store: `{ sendToPage: ['user'] }` beside an `accessToken` keeps the
+   * token on the server. A store the render itself creates serialises whole
+   * unless `sendToPage` narrows it. `ssr: false` wins over it.
+   *
+   * For per-visitor data the page needs, passing it through the route LOADER
+   * is the recommended pattern: loader data is serialised because the loader
+   * returned it.
+   */
+  readonly sendToPage?: readonly StoreStateKey<T>[]
 }
 
 // ─── Schema-driven store types (Tier A.1 + A.2) ──────────────────────────────
@@ -497,7 +524,7 @@ function deepMerge(target: unknown, source: unknown): unknown {
 export function defineStore<T extends Record<string, unknown>>(
   id: string,
   setup: () => T,
-  options?: StoreOptions,
+  options?: StoreOptions<T>,
 ): () => StoreApi<T> {
   if (process.env.NODE_ENV !== 'production' && typeof setup !== 'function') {
     throw new Error(
@@ -507,7 +534,7 @@ export function defineStore<T extends Record<string, unknown>>(
   }
   const shared = options?.shareAcrossRequests === true
 
-  return defineSetupStore(id, setup, !shared && options?.ssr !== false, shared) as () => StoreApi<T>
+  return defineSetupStore(id, setup, !shared && options?.ssr !== false, shared, options?.sendToPage) as () => StoreApi<T>
 }
 
 /**
@@ -768,6 +795,35 @@ const EMPTY_EVENTS: MutationInfo['events'] = Object.freeze([]) as unknown as Mut
  */
 const _warnedRedefinedIds = new Set<string>()
 
+// Dev only (#5012 review): a `shareAcrossRequests` store whose setup calls a
+// per-request store's hook captures THAT request's instance for the life of
+// the process (every later request then reads the first visitor's store).
+let _sharedSetupId: string | null = null
+const _warnedSharedSetup: Set<string> | null = process.env.NODE_ENV !== 'production' ? new Set() : null
+
+function inSharedSetup<R>(id: string, create: () => R): R {
+  const prev = _sharedSetupId
+  _sharedSetupId = id
+  try {
+    return create()
+  } finally {
+    _sharedSetupId = prev
+  }
+}
+
+function devCheckSharedSetup(id: string, registry: Map<string, unknown>): void {
+  const sharedId = _sharedSetupId
+  if (sharedId === null || registry === getSharedRegistry() || _warnedSharedSetup!.has(sharedId)) return
+  _warnedSharedSetup!.add(sharedId)
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] defineStore("${sharedId}", …, { shareAcrossRequests: true }): its setup uses the per-request store ` +
+      `"${id}". The shared store is created once, so it keeps the FIRST request's "${id}" for the life of the ` +
+      `process and every later request reads that visitor's state. Call useStore() for "${id}" where it is used ` +
+      '(inside an action or a computed of a per-request store), not in the shared setup.',
+  )
+}
+
 /**
  * Existing setup-function-based store implementation. Unchanged from the
  * pre-schema version; the schema-mode pipeline synthesises a setup
@@ -780,9 +836,11 @@ function defineSetupStore<T extends Record<string, unknown>>(
   setup: () => T,
   ssr = true,
   shared = false,
+  sendToPage?: readonly string[],
 ): () => StoreApi<T> {
   return function useStore(): StoreApi<T> {
     const registry = shared ? getSharedRegistry() : getRegistry()
+    if (process.env.NODE_ENV !== 'production' && !shared) devCheckSharedSetup(id, registry)
     // Single lookup — the registry never stores `undefined`, so `get` doubles
     // as the membership check (saves the second Map hash on every hook call).
     const cached = registry.get(id)
@@ -806,7 +864,7 @@ function defineSetupStore<T extends Record<string, unknown>>(
           )
         }
       }
-      if (isServer && !shared) trackStoreUse(id, cached as object, registry)
+      if (process.env.NODE_ENV !== 'production' && !shared) devCheckPreRenderUse(id, cached as object)
       return cached as StoreApi<T>
     }
 
@@ -814,7 +872,8 @@ function defineSetupStore<T extends Record<string, unknown>>(
     // so the counter measures FRESH store creations, not registry lookups.
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.defineStore')
 
-    const api = new SetupStore<T>(id, setup)
+    const api =
+      process.env.NODE_ENV !== 'production' && shared ? inSharedSetup(id, () => new SetupStore<T>(id, setup)) : new SetupStore<T>(id, setup)
 
     if (process.env.NODE_ENV !== 'production') {
       // Non-enumerable dev-only stamp powering the redefinition diagnostic on
@@ -825,8 +884,9 @@ function defineSetupStore<T extends Record<string, unknown>>(
     // Mark BEFORE `consumeHydration` so a client-only store ignores the server
     // snapshot, and before any render can dehydrate it.
     if (!ssr) markStoreSsrExcluded(api)
+    if (sendToPage !== undefined) markStoreSendToPage(api, sendToPage)
     registry.set(id, api)
-    if (isServer && !shared) trackStoreUse(id, api, registry)
+    if (!shared) trackStoreCreated(id, api)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber
     // can attach, so it hits the fast no-subscriber patch path.

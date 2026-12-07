@@ -76,38 +76,94 @@ export function _inRequestScope<T>(fn: () => Promise<T>, request?: object): Prom
 }
 
 /**
- * Mark the start of the active request's PAGE render (before its loaders).
- * Request-scoped state touched before this point was written by middleware,
- * an API route or an action: a store the render never reads is not
- * serialised into the page, and one it reads makes the page per-visitor
- * (`_requestPerVisitor`). No-op outside a server entry's request.
+ * Mark the start of the active request's render (a page, a server-island
+ * fragment, an OG image, the data endpoint's loaders). Request-scoped state
+ * created or written before this point (by middleware, an API route or an
+ * action: a session store, a warmed query) is never written into what the
+ * render sends to the browser unless the app opts in for that store or query,
+ * and it marks the request per-visitor (`_requestPerVisitor`). No-op outside a
+ * server entry's request.
  */
 export function _beginRender(): void {
   impl?.beginRender()
 }
 
 /**
- * Why the active request's page is per-visitor: the first request-scoped
- * state its render read that was touched before the render (`store "id"`,
- * `query client`), or `undefined`. A shared cache (zero's ISR) must not store
- * such a page under a key that is not per visitor.
+ * Why the active request is per-visitor: the first request-scoped state that
+ * was created or written before its render (`store "id"`, `the query
+ * client`), or `undefined`. Known before the render starts, so it can decide
+ * headers that go out before the body. Every cache the framework owns or
+ * advises (ISR, the `Cache-Control` of pages, OG images, server-island
+ * fragments) asks this, through {@link _sharedCacheControl} for headers.
  */
 export function _requestPerVisitor(): string | undefined {
   return impl?.perVisitor()
 }
 
 /**
- * Keep the active request's scope open while `response`'s body is being sent:
- * an API route's `ReadableStream` / server-sent-events body that pushes after
- * the handler returned still runs in its request (its effects live, its
- * stores and query cache readable) until the body ends, errors or is
- * cancelled (a client disconnect), or `request.signal` aborts. The user's
- * stream is pulled inside the scope. A response with no body, or outside a
- * server entry's request, is returned as is.
+ * The `Cache-Control` a response of the active request may carry. When the
+ * request is per-visitor ({@link _requestPerVisitor}), the directives that let
+ * a SHARED cache (a CDN) store it are removed (`public`, `s-maxage`,
+ * `proxy-revalidate`) and `private` is added: the browser may still cache it,
+ * a CDN must not replay it to the next visitor. Otherwise (or with no header)
+ * `value` is returned unchanged.
+ */
+export function _sharedCacheControl(value: string | null): string | null {
+  if (value === null || _requestPerVisitor() === undefined) return value
+  const kept = value
+    .split(',')
+    .map((t) => t.trim())
+    .filter((t) => {
+      const name = t.split('=')[0]!.trim().toLowerCase()
+
+      return t !== '' && name !== 'public' && name !== 's-maxage' && name !== 'proxy-revalidate' && name !== 'private'
+    })
+
+  return ['private', ...kept].join(', ')
+}
+
+/** Is `response` a server-sent-events stream? Reads ONLY its headers (see `_holdResponseBody`). */
+function isEventStream(response: Response): boolean {
+  const type = response.headers.get('content-type')
+
+  return type !== null && type.trimStart().toLowerCase().startsWith('text/event-stream')
+}
+
+/**
+ * Backstop for a held body nobody ever reads (a wrapper that answers with a
+ * different response, an in-process caller that drops it): when the held
+ * stream is garbage, its request is released. The explicit paths (end,
+ * error, cancel, `request.signal` abort) release first in every other case.
+ */
+const _unreadBodies: FinalizationRegistry<() => void> | undefined =
+  typeof FinalizationRegistry === 'function' ? new FinalizationRegistry((release) => release()) : undefined
+
+/**
+ * Keep the active request's scope open while a SERVER-SENT-EVENTS body
+ * (`Content-Type: text/event-stream`) is being sent: the stream an API route
+ * returns pushes after the handler returned (from an `effect()`, a
+ * subscription), and still runs in its request (its effects live, its stores
+ * and query cache readable) until the body ends, errors or is cancelled (a
+ * client disconnect), `request.signal` aborts, or the held stream is dropped
+ * unread. The user's stream is pulled inside the scope.
+ *
+ * Every other response is returned AS IS (the same object), and its body is
+ * never touched: reading `.body` of a string, `Blob`, `ArrayBuffer`,
+ * `FormData` or `Bun.file` response makes Bun drop its implicit
+ * `Content-Type`, its `Content-Length` and its sendfile / `Range` path, and
+ * re-wrapping it sends HEAD responses chunked. Only the headers are read to
+ * decide (not even those for a HEAD request, which sends no body: reading
+ * them makes Bun add a Content-Type to the HEAD answer). Outside a server
+ * entry's request, the response is returned as is.
  */
 export function _holdResponseBody(response: Response, request: object): Response {
+  // A HEAD answer sends no body: nothing to hold, and the response is not
+  // touched at all (reading its headers makes Bun add the GET's Content-Type).
+  if (impl === undefined || (request as { method?: string }).method === 'HEAD' || !isEventStream(response)) {
+    return response
+  }
   const body = response.body
-  if (impl === undefined || body === null) return response
+  if (body === null) return response
   const scope = impl.open(request)
   const reader = body.getReader()
   let held = true
@@ -116,10 +172,9 @@ export function _holdResponseBody(response: Response, request: object): Response
     if (!held) return
     held = false
     signal?.removeEventListener('abort', release)
+    _unreadBodies?.unregister(release)
     scope.release()
   }
-  if (signal?.aborted === true) release()
-  else signal?.addEventListener('abort', release, { once: true })
   // `highWaterMark: 0`: pull the user's body only when the consumer reads,
   // never ahead (a body nobody reads is never started).
   const stream = new ReadableStream<Uint8Array>({
@@ -142,8 +197,37 @@ export function _holdResponseBody(response: Response, request: object): Response
       return scope.run(() => reader.cancel(reason))
     },
   }, { highWaterMark: 0 })
+  if (signal?.aborted === true) release()
+  else {
+    signal?.addEventListener('abort', release, { once: true })
+    // The STREAM, not the response: a server reading the body holds the
+    // stream (through its reader) even after it dropped the response object.
+    _unreadBodies?.register(stream, release, release)
+  }
 
-  return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers })
+  const out = new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers })
+  _heldResponses.add(out)
+
+  return out
+}
+
+/** Responses {@link _holdResponseBody} returned holding their request. Weak. */
+const _heldResponses = new WeakSet<Response>()
+
+/**
+ * Release the hold {@link _holdResponseBody} put on `response`'s request when
+ * the response is REPLACED and nobody reads it (a response hook that answers
+ * with a different response): its body is cancelled, which ends the hold. A
+ * replacement that reads it (a compression hook piping the body) has locked
+ * it, and the hold then ends with that read. Any other response is left
+ * alone (its body is never touched).
+ */
+export function _releaseResponseBody(response: Response): void {
+  if (!_heldResponses.has(response)) return
+  const body = response.body
+  if (body === null || body.locked || response.bodyUsed) return
+  _heldResponses.delete(response)
+  body.cancel('replaced').catch(() => {})
 }
 
 /** Registry-keyed, so a second bundled copy of this module links the same way. */

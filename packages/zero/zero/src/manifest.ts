@@ -333,6 +333,7 @@ app.post('/api/webhooks/posts-changed', async () => {
   return Response.json({ dropped })
 })`,
       mistakes: [
+        'Expecting any custom `cacheKey` to cache per-user pages: since 0.56 a custom key lifts the per-visitor refusals (credentialed requests, `Vary: Cookie`, request state a middleware created before the render) only when the config also declares `cacheKeyPerVisitor: true`; a key by locale or device stays shared, so such pages render uncached. Declare it only when the key includes the visitor (a session or user id)',
         'Treating the returned handler as a plain function — it ALSO carries `.revalidateNow(key)` and `.revalidateAll()` methods. Webhook-driven invalidation is the canonical way to bust the cache; waiting for the TTL is the fallback',
         'Calling `.revalidateAll()` against a store that does not implement `clear()` — throws a clear error. External stores (Redis with TTL-only) must opt in by implementing the method',
         'Expecting `revalidateNow(key)` against a store without `delete?()` to physically drop the entry — returns `{ dropped: false }` honestly; such stores rely on TTL for eviction',

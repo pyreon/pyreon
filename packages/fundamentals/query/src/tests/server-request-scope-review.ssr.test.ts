@@ -12,7 +12,7 @@ import { createHandler, renderPage } from '@pyreon/server'
 import { defineStore } from '@pyreon/store'
 import { createServer } from '@pyreon/zero/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { QueryClient } from '../index'
+import { dehydrate, QueryClient } from '../index'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const storeState = (html: string): string => html.match(/__PYREON_STORE_STATE__=([^<]*)/)?.[1] ?? '(none)'
@@ -48,31 +48,146 @@ beforeEach(() => {
 afterEach(() => warn.mockRestore())
 
 describe('B1: request state written before the render', () => {
-  it('a store only middleware touched is not serialised; an ISR HIT carries no foreign state', async () => {
+  it('a page whose middleware created a store is neither cached nor sent it; an anonymous HIT carries no foreign state', async () => {
     const handler = createServer({ routes, config: { mode: 'isr', isr: { revalidate: 60 } }, middleware: [auth] })
     const alice = await handler(as('/blog', 'alice'))
     const aliceHtml = await alice.text()
-    expect(alice.headers.get('x-isr-cache')).toBe('MISS')
+    expect(alice.headers.get('x-isr-cache')).toBe('BYPASS')
     expect(storeState(aliceHtml)).toBe('(none)')
+    // The app's `public` is downgraded: a CDN must not replay it either.
+    expect(alice.headers.get('cache-control')).toBe('private, max-age=0')
+    expect((await handler(as('/blog'))).headers.get('x-isr-cache')).toBe('MISS')
     const anon = await handler(as('/blog'))
     expect(anon.headers.get('x-isr-cache')).toBe('HIT')
+    expect(anon.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=60')
     expect(await anon.text()).not.toContain('alice')
   })
 
-  it('a page whose render reads a middleware-written store hydrates with it and is NOT cached', async () => {
+  it('deny by default: a render reading a middleware-filled store renders it, never serialises it, warns, is not cached', async () => {
     const handler = createServer({ routes, config: { mode: 'isr', isr: { revalidate: 60 } }, middleware: [auth] })
     const alice = await handler(as('/me', 'alice'))
     const html = await alice.text()
     expect(alice.headers.get('x-isr-cache')).toBe('BYPASS')
     expect(html).toContain('hello user-of-alice')
-    // The client needs it to hydrate consistently with the HTML.
-    expect(storeState(html)).toContain('user-of-alice')
-    expect(warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('[Pyreon ISR] Not caching'))).toBe(true)
+    expect(storeState(html)).toBe('(none)')
+    const says = (text: string) => warn.mock.calls.some((c: unknown[]) => String(c[0]).includes(text))
+    expect(says('Store "review-5012-session" was filled before the page render')).toBe(true)
+    // The app's `public` became `private` (so ISR's own check refuses it too).
+    expect(alice.headers.get('cache-control')).toBe('private, max-age=0')
     const anon = await handler(as('/me'))
     expect(anon.headers.get('x-isr-cache')).not.toBe('HIT')
     const anonHtml = await anon.text()
     expect(anonHtml).toContain('hello guest')
     expect(anonHtml).not.toContain('alice')
+  })
+
+  it('finding 4: createHandler downgrades an app-set public Cache-Control for a per-visitor request, string AND stream', async () => {
+    for (const mode of ['string', 'stream'] as const) {
+      const handler = createHandler({ App, routes, middleware: [auth], mode })
+      const alice = await handler(as('/blog', 'alice'))
+      await alice.text()
+      expect(alice.headers.get('cache-control')).toBe('private, max-age=0')
+      const anon = await handler(as('/blog'))
+      await anon.text()
+      expect(anon.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=60')
+    }
+  })
+
+  it('review #2 (A1): only the sendToPage fields of a middleware-filled store reach the page; the token never does', async () => {
+    const useAuth = defineStore(
+      'review-5012-auth',
+      () => ({ user: signal<string | null>(null), accessToken: signal<string | null>(null) }),
+      { sendToPage: ['user'] },
+    )
+    const useLeaky = defineStore('review-5012-leaky', () => ({ email: signal<string | null>(null), token: signal<string | null>(null) }))
+    const fill: Middleware = (ctx) => {
+      const email = ctx.req.headers.get('x-sid')
+      useAuth().store.user.set(email)
+      useAuth().store.accessToken.set(`SECRET-TOKEN-${email}`)
+      useLeaky().store.email.set(email)
+      useLeaky().store.token.set(`SECRET-LEAKY-${email}`)
+    }
+    const Page = () => h('p', null, `Hello ${useAuth().store.user() ?? 'guest'} ${useLeaky().store.email() ?? ''}`)
+    for (const mode of ['string', 'stream'] as const) {
+      const handler = createHandler({ App, routes: [{ path: '/', component: Page }], middleware: [fill], mode })
+      const html = await (await handler(as('/', 'alice@x'))).text()
+      expect(html).toContain('Hello alice@x alice@x')
+      // Stream mode writes no store state at all (as on main).
+      expect(storeState(html)).toBe(mode === 'string' ? '{"review-5012-auth":{"user":"alice@x"}}' : '(none)')
+      expect(html).not.toContain('SECRET')
+    }
+  })
+
+  it('review #2 (A2): the documented dehydrate(client) recipe in the render never serialises a middleware-only query', async () => {
+    const client = new QueryClient()
+    const warm: Middleware = (ctx) => {
+      client.setQueryData(['internal'], { serviceKey: `SECRET-SVC-${ctx.req.headers.get('x-sid')}` })
+      client.setQueryData(['viewer'], { name: 'alice' })
+      client.setQueryData(['refetched'], 'stale-from-middleware')
+    }
+    const pages = (dehydrateOptions: Parameters<typeof dehydrate>[1]) => {
+      const QueryState = () => h('pre', null, JSON.stringify(dehydrate(client, dehydrateOptions)))
+      const Page = () => {
+        client.setQueryData(['public'], 'hello') // the render's own data
+        client.setQueryData(['refetched'], 'fresh-from-render')
+        return h('div', null, h('p', null, String(client.getQueryData(['internal']) !== undefined)), h(QueryState, null))
+      }
+      return createHandler({ App, routes: [{ path: '/', component: Page }], middleware: [warm] })
+    }
+    const keys = (html: string) =>
+      (JSON.parse(html.match(/<pre>([^<]*)<\/pre>/)![1]!.replace(/&quot;/g, '"')) as { queries: { queryHash: string }[] }).queries
+        .map((q) => q.queryHash)
+        .sort()
+    const denied = await (await pages({})(as('/', 'alice'))).text()
+    expect(denied).not.toContain('SECRET-SVC')
+    expect(keys(denied)).toEqual(['["public"]', '["refetched"]'])
+    // Explicit opt-in for one query filled before the render.
+    const opted = await (
+      await pages({ shouldDehydrateBeforeRender: (q) => q.queryKey[0] === 'viewer' })(as('/', 'alice'))
+    ).text()
+    expect(keys(opted)).toEqual(['["public"]', '["refetched"]', '["viewer"]'])
+    expect(opted).not.toContain('SECRET-SVC')
+  })
+
+  it('finding 1: a custom cacheKey (per locale) keeps the per-visitor refusal unless it is declared per visitor', async () => {
+    const useSid = defineStore('review-5012-sid', () => ({ user: signal<string | null>(null), token: signal<string | null>(null) }))
+    const cookieAuth: Middleware = (ctx) => {
+      const m = /sid=(\w+)/.exec(ctx.req.headers.get('cookie') ?? '')
+      if (m) {
+        useSid().store.user.set(m[1]!)
+        useSid().store.token.set(`TOKEN-${m[1]}`)
+      }
+    }
+    const Hello = () => h('p', null, `Hello ${useSid().store.user() ?? 'guest'}`)
+    const byLocale = (req: Request) => `${new URL(req.url).pathname}|${req.headers.get('accept-language') ?? ''}`
+    const visit = (sid: string) => new Request('http://x/', { headers: { cookie: `sid=${sid}`, 'accept-language': 'en' } })
+    const shared = createServer({
+      routes: [{ path: '/', component: Hello }],
+      config: { mode: 'isr', isr: { revalidate: 60, cacheKey: byLocale } },
+      middleware: [cookieAuth],
+    })
+    const a = await shared(visit('alice'))
+    expect(a.headers.get('x-isr-cache')).toBe('BYPASS')
+    expect(await a.text()).toContain('Hello alice')
+    const b = await shared(visit('bob'))
+    expect(b.headers.get('x-isr-cache')).not.toBe('HIT')
+    const bt = await b.text()
+    expect(bt).toContain('Hello bob')
+    expect(bt).not.toContain('alice')
+    // Declared per visitor (the key includes the session): cached per visitor.
+    const perVisitor = createServer({
+      routes: [{ path: '/', component: Hello }],
+      config: {
+        mode: 'isr',
+        isr: { revalidate: 60, cacheKeyPerVisitor: true, cacheKey: (req) => `${byLocale(req)}|${req.headers.get('cookie')}` },
+      },
+      middleware: [cookieAuth],
+    })
+    expect((await perVisitor(visit('alice'))).headers.get('x-isr-cache')).toBe('MISS')
+    expect((await perVisitor(visit('bob'))).headers.get('x-isr-cache')).toBe('MISS')
+    const again = await perVisitor(visit('alice'))
+    expect(again.headers.get('x-isr-cache')).toBe('HIT')
+    expect(await again.text()).toContain('Hello alice')
   })
 
   it('a background revalidation (run with the trigger visitor headers) never caches a per-visitor page', async () => {
@@ -177,6 +292,7 @@ describe('B2: work that outlives the response', () => {
                 })
               },
             }),
+            { headers: { 'content-type': 'text/event-stream' } },
           )
         },
       ],
@@ -207,7 +323,7 @@ describe('B2: work that outlives the response', () => {
             dispose()
           }
 
-          return new Response(new ReadableStream({ start() {} }))
+          return new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })
         },
       ],
     })
@@ -216,6 +332,43 @@ describe('B2: work that outlives the response', () => {
     expect(disposed).not.toHaveBeenCalled()
     gone.abort()
     expect(disposed).toHaveBeenCalledTimes(1)
+  })
+
+  it('finding 6: an SSE body dropped unread is released when it is garbage (backstop), and a JSON answer holds nothing', async () => {
+    const gc = (globalThis as { gc?: () => void }).gc
+    expect(gc, 'run with --expose-gc (packages/fundamentals/query/vitest.config.ts)').toBeTypeOf('function')
+    const disposed = vi.fn()
+    const useDropped = defineStore('review-5012-dropped', () => ({ n: signal(0) }))
+    const watch = (): void => {
+      const api = useDropped()
+      const dispose = api.dispose.bind(api)
+      api.dispose = () => {
+        disposed()
+        dispose()
+      }
+    }
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [
+        (ctx) => {
+          watch()
+          if (ctx.url.pathname === '/api/json') return Response.json({ ok: true })
+          return new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })
+        },
+      ],
+    })
+    await handler(new Request('http://x/api/json'))
+    expect(disposed).toHaveBeenCalledTimes(1) // released with the response: nothing held
+    await (async () => {
+      await handler(new Request('http://x/api/sse'))
+    })()
+    expect(disposed).toHaveBeenCalledTimes(1) // held: nobody read or cancelled it
+    for (let i = 0; i < 20 && disposed.mock.calls.length < 2; i++) {
+      gc!()
+      await sleep(10)
+    }
+    expect(disposed).toHaveBeenCalledTimes(2)
   })
 
   it('a timer scheduled by middleware runs after the response with released state, never another request', async () => {

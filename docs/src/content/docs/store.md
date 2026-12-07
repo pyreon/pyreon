@@ -1477,7 +1477,7 @@ With `AsyncLocalStorage`, each request's `als.run(new Map(), ...)` creates a new
 
 ### Keeping a store out of the page — `ssr: false`
 
-After an SSR render, the stores the render used are serialized into the page as `window.__PYREON_STORE_STATE__` so the client can hydrate it. Inside a `@pyreon/server` / `@pyreon/zero` request, a store that only middleware, an API route or an action touched (never read by the render or its loaders) is NOT serialized; a store the render reads that was touched before the render makes the page per-visitor, so zero's ISR does not cache it (see [one request scope per request](/docs/server#one-request-scope-per-request)). Outside such a request (SSG, a bare render) every store in the registry is serialized. A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
+After an SSR render, the stores in the request registry are serialized into the page as `window.__PYREON_STORE_STATE__` so the client can hydrate them. Inside a `@pyreon/server` / `@pyreon/zero` request the rule is **deny by default**: a store created BEFORE the page render (by middleware, an API route or an action, such as a session an auth middleware filled) is NOT serialized, even when the render reads it, unless it declares `sendToPage` (below); it also makes the request per-visitor, so zero's ISR and CDNs do not cache the page (see [one request scope per request](/docs/server#one-request-scope-per-request)). Outside such a request (SSG, a bare render) every store in the registry is serialized. A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
 
 ```ts
 const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
@@ -1487,6 +1487,20 @@ const useSecrets = defineSchemaStore('secrets', { schema: Secrets, initial, ssr:
 ```
 
 An `ssr: false` store is never serialized, and on the client it ignores any incoming server snapshot, so it always starts from its own `setup()` values. `dehydrateStores(filter)` remains available for an app-wide filter.
+
+### Sending only some fields — `sendToPage`
+
+`sendToPage` lists the ONLY state fields of a store that are written into the page, and it is the opt-in that sends a store your middleware filled before the render:
+
+```ts
+const useAuth = defineStore(
+  'auth',
+  () => ({ user: signal<string | null>(null), accessToken: signal<string | null>(null) }),
+  { sendToPage: ['user'] }, // typed: only state (signal) keys of the setup result
+)
+```
+
+An auth middleware fills `user` and `accessToken`; the page renders "Hello alice" and the browser receives `{ auth: { user: 'alice' } }`, never the token. Without `sendToPage` the store renders on the server but is not sent at all; the browser then starts it from `setup()`'s values (text rendered from it can change on hydration, and dev warns, naming the store). The recommended pattern for per-visitor data a page needs is the route **loader**: return what the page needs from the loader (its data is serialized because you returned it) and keep the session store server-only.
 
 ### Sharing a store across server requests — `shareAcrossRequests`
 
@@ -1569,7 +1583,7 @@ Define a store with a unique ID and a setup function.
 
 - **`id`** (`string`) -- Unique identifier for the store. Must be unique across the application.
 - **`setup`** (`() => T`) -- Factory function that returns the store's public API. Runs once per store lifetime (until reset). `T` must extend `Record<string, unknown>`.
-- **`options`** (`StoreOptions`, optional) -- `{ ssr?: boolean; shareAcrossRequests?: boolean }`. `ssr: false` keeps the store out of the SSR state payload and makes it ignore an incoming server snapshot. `shareAcrossRequests: true` gives every server request the same instance (process-wide state such as a rate limiter; never per-visitor data; never serialized).
+- **`options`** (`StoreOptions<T>`, optional) -- `{ ssr?: boolean; shareAcrossRequests?: boolean; sendToPage?: readonly StoreStateKey<T>[] }`. `sendToPage` lists the only state fields written into a server-rendered page, and opts in a store filled before the render. `ssr: false` keeps the store out of the SSR state payload and makes it ignore an incoming server snapshot. `shareAcrossRequests: true` gives every server request the same instance (process-wide state such as a rate limiter; never per-visitor data; never serialized; its setup must not call a per-request store's hook, dev warns).
 - **Returns** `() => StoreApi<T>` -- A hook function that returns the `StoreApi` wrapping the singleton store state.
 
 ### `defineSchemaStore(id, config)`

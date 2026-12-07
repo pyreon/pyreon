@@ -152,14 +152,19 @@ u.store.age.set(-1)                         // direct write — bypasses validat
     {
       name: 'StoreOptions',
       kind: 'type',
-      signature: 'interface StoreOptions { readonly ssr?: boolean; readonly shareAcrossRequests?: boolean }',
+      signature:
+        'interface StoreOptions<T extends Record<string, unknown> = Record<string, unknown>> { readonly ssr?: boolean; readonly shareAcrossRequests?: boolean; readonly sendToPage?: readonly StoreStateKey<T>[] }',
       summary:
-        'Per-store options, the third argument of `defineStore`. `ssr: false` keeps the store out of the SSR state payload (`window.__PYREON_STORE_STATE__`) and makes it ignore an incoming server snapshot. `shareAcrossRequests: true` gives every server request the SAME instance (one per process, as in a browser) for deliberately process-wide state: a counter, an in-memory cache, rate-limit state written from middleware. Without it, each server request (middleware, API routes, actions, render) gets its own instance, so such state resets per request. A shared store is never serialized into a page and is not disposed when a request ends.',
+        'Per-store options, the third argument of `defineStore`. `ssr: false` keeps the store out of the SSR state payload (`window.__PYREON_STORE_STATE__`) and makes it ignore an incoming server snapshot. `shareAcrossRequests: true` gives every server request the SAME instance (one per process, as in a browser) for deliberately process-wide state: a counter, an in-memory cache, rate-limit state written from middleware. Without it, each server request (middleware, API routes, actions, render) gets its own instance, so such state resets per request. A shared store is never serialized into a page and is not disposed when a request ends. `sendToPage: [fields]` lists the ONLY state fields written into a server-rendered page, and opts in a store created BEFORE the page render (by middleware, an API route or an action), which is otherwise never serialized even when the render reads it (deny by default; the browser then starts it from `setup()`\'s values, dev warns). Prefer passing per-visitor data through the route loader.',
       example: `const useSession = defineStore('session', () => ({ user: signal<string | null>(null) }), { ssr: false })
-const useLimits = defineStore('rate-limits', () => ({ hits: signal(0) }), { shareAcrossRequests: true })`,
+const useLimits = defineStore('rate-limits', () => ({ hits: signal(0) }), { shareAcrossRequests: true })
+// An auth middleware fills it; the page may see \`user\`, never \`accessToken\`:
+const useAuth = defineStore('auth', () => ({ user: signal(''), accessToken: signal('') }), { sendToPage: ['user'] })`,
       mistakes: [
         'Putting per-visitor data (a session, a user, a token) in a `shareAcrossRequests` store: every request reads and writes the same instance, so one visitor sees another\'s data',
         'Keeping a rate limiter or request counter in a plain store written from middleware: on a server it is per request, so it never limits. Declare it `shareAcrossRequests: true`',
+        'Expecting a store an auth middleware filled to reach the browser because the page reads it: it renders on the server but is not serialized unless it declares `sendToPage` (deny by default), so the client starts from `setup()`\'s values. List only the fields the browser may see (never a token)',
+        'Calling a per-request store\'s hook inside a `shareAcrossRequests` store\'s setup: the shared store keeps the FIRST request\'s instance for the life of the process (dev warns)',
       ],
       seeAlso: ['defineStore', 'dehydrateStores'],
       since: 'next',

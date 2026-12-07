@@ -26,6 +26,7 @@
  * this request as `page` (`routingPathname`), so the declaring page's auth
  * ran before this middleware; a forged `page` never verifies.
  */
+import { _requestPerVisitor } from '@pyreon/runtime-server/internal'
 import type { Middleware } from '@pyreon/server'
 import {
   getRegisteredServerIslands,
@@ -151,8 +152,11 @@ export function createServerIslandMiddleware(
         // credentials) let through must not be replayed by a shared cache to
         // a visitor those gates would refuse — the island's own `cache`
         // applies only to ungated, anonymous fragments.
+        // Nor one whose request's middleware created request-scoped state
+        // before the fragment rendered (a session store; #5012).
         'Cache-Control':
-          ctx.locals[ROUTE_MIDDLEWARE_RAN] === true
+          _requestPerVisitor() !== undefined
+          || ctx.locals[ROUTE_MIDDLEWARE_RAN] === true
           || ctx.req.headers.has('cookie')
           || ctx.req.headers.has('authorization')
             ? 'private, no-store'

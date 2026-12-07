@@ -502,14 +502,19 @@ The default cache key is `url.pathname + url.search` — query strings affect th
 
 **Auth-gated content is fail-safe by default.** When no `cacheKey` is configured, a request that arrives with a `Cookie` or `Authorization` header is **not cached** — unless the response explicitly opts in with `Cache-Control: public`. So a loader that reads `cookie` / `Authorization` and renders per-user HTML re-renders each request instead of leaking one user's page to the next visitor. This closes the case where a plain `200 text/html` personalized render (no `Set-Cookie`, no `Vary`) was previously stored under the URL alone. The build additionally warns at compile time for an ISR-mode route whose loader/middleware/guard source reads those headers without a custom `cacheKey` **function**, and the runtime fires a one-per-handler warning — in dev **and production** — the first time it refuses a credentialed request, so the misconfiguration is visible where a CMS/webhook runs.
 
-To **cache** a personalized page, supply a `cacheKey` that varies on the session identifier (you take ownership of per-user keying, and the request-credential refusal is skipped):
+To **cache** a personalized page, supply a `cacheKey` that varies on the session identifier AND declare it per visitor with `cacheKeyPerVisitor: true` (you take ownership of per-user keying; the request-credential, `Vary: Cookie` and per-visitor-state refusals are then skipped):
 
 ```ts
+cacheKeyPerVisitor: true,
 cacheKey: (req) => {
   const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
   return `${new URL(req.url).pathname}::${session}`
 }
 ```
+
+A custom `cacheKey` WITHOUT `cacheKeyPerVisitor` (by locale, by device) is treated as shared by many visitors: credentialed requests, `Vary: Cookie` responses and pages whose middleware created request state before the render (a session store, a warmed query) are not cached under it, because alice's page would be served to bob (before 0.56 any custom key lifted these refusals; a per-user key must now declare it). It still owns `Vary` on other headers, so a locale key with `Vary: Accept-Language` caches.
+
+**Per-visitor request state.** A request whose middleware, API route or action created or wrote request-scoped state before the render (a `defineStore` store, a module-level `QueryClient` query) is per-visitor: ISR does not cache it under a key that is not declared per visitor, and a `public` `Cache-Control` on the page becomes `private` so a CDN does not replay it either. Keep such state out of the middleware of pages you want cached, or declare process-wide state `shareAcrossRequests: true`.
 
 To cache a page that is genuinely the same for every visitor even when the request carries credentials, mark the response `Cache-Control: public`.
 

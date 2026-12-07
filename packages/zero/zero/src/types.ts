@@ -135,6 +135,7 @@ export interface ISRConfig {
    * // Vary cache by session cookie (auth-gated pages):
    * isr: {
    *   revalidate: 60,
+   *   cacheKeyPerVisitor: true,
    *   cacheKey: (req) => {
    *     const url = new URL(req.url)
    *     const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
@@ -168,6 +169,29 @@ export interface ISRConfig {
    * isr: { revalidate: 60, cacheKey: 'path-only' }
    */
   cacheKey?: ((req: Request) => string) | 'path-only'
+  /**
+   * Declare that your `cacheKey` function includes the VISITOR's identity
+   * (a session id, a user id), so a per-visitor page may be cached under it.
+   * Default `false`.
+   *
+   * Without it a custom `cacheKey` is treated as shared by many visitors (a
+   * key by locale or device is): a request that arrived with `Cookie` /
+   * `Authorization` (unless the response is `Cache-Control: public`), a
+   * response with `Vary: Cookie` / `Authorization`, and a request whose
+   * middleware, API route or action created request-scoped state before the
+   * render (a session store, a warmed query) are not cached. Before 0.56 any
+   * custom `cacheKey` lifted these refusals; an app that keys per user must
+   * now declare it, or those pages render uncached (a warning says so).
+   * Ignored without a `cacheKey` function.
+   *
+   * @example
+   * isr: {
+   *   revalidate: 60,
+   *   cacheKey: (req) => `${new URL(req.url).pathname}::${sessionId(req) ?? 'anon'}`,
+   *   cacheKeyPerVisitor: true,
+   * }
+   */
+  cacheKeyPerVisitor?: boolean
   /**
    * On background-revalidation TIMEOUT, drop the stale cache entry so the
    * NEXT request renders fresh (a cache miss) instead of serving the stale

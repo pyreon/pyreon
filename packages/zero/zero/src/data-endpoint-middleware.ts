@@ -25,7 +25,7 @@ import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
-import { _inRequestScope } from '@pyreon/runtime-server/internal'
+import { _beginRender, _inRequestScope } from '@pyreon/runtime-server/internal'
 
 const DATA_PREFIX = '/_pyreon/data'
 
@@ -97,6 +97,7 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
 
     const router = createRouter({ routes, mode: 'history', url: path })
     return _inRequestScope(async () => {
+      _beginRender()
       provideRequestLocals(ctx.locals)
       let result: ServerLoadersResult
       try {

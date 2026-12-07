@@ -1,14 +1,15 @@
 import { _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
 import type { DehydratedState, DehydrateOptions } from '@tanstack/query-core'
 import {
+  defaultShouldDehydrateQuery,
   dehydrate as coreDehydrate,
   MutationCache as CoreMutationCache,
   QueryCache as CoreQueryCache,
   QueryClient as CoreQueryClient,
 } from '@tanstack/query-core'
-import { _claimed, _installRequestScoping, _scoped, MutationCache, QueryCache, QueryClient } from './client'
+import { _claimed, _installRequestScoping, _scoped, MutationCache, type PyreonDehydrateOptions, QueryCache, QueryClient } from './client'
 
-export type { QueryClientConfig } from './client'
+export type { PyreonDehydrateOptions, QueryClientConfig } from './client'
 export { _hookClient, _requestClient, defineQueryClient, dehydrate, MutationCache, QueryCache, QueryClient } from './client'
 
 // ─── A QueryClient is request-scoped on a server (#4998) ────────────────────
@@ -328,6 +329,10 @@ function standIn(base: object, request: RequestScope): object {
     // and observers. TanStack's own `clear`: a user override is not cleanup.
     const clear = (kind.request as { clear: (this: object) => void }).clear
     request.add(() => clear.call(created))
+    // A request's query cache: record which queries were filled before its render (#5012).
+    if (created instanceof CoreQueryCache) {
+      ;(queryCacheProto.subscribe as (this: object, listener: typeof trackPhase) => () => void).call(created, trackPhase)
+    }
   }
 
   return own
@@ -452,8 +457,21 @@ function devOutside(obj: object, name: string, impl: Fn, args: unknown[]): unkno
   }
 }
 
-/** Request stand-ins used before their request's page render started (#5012). Weak. */
-const _usedBeforeRender = new WeakSet<object>()
+/** The object a call on `obj` runs on: this request's stand-in during a server request, otherwise `obj`. */
+function _target(obj: object): object {
+  const request = _requestOwner()
+
+  return request === null || !_scoped.has(obj) ? obj : standIn(obj, request)
+}
+
+// ─── Queries filled before the page render (#5012) ──────────────────────────
+// Deny by default: a query a request's middleware, API route or action created
+// or filled BEFORE the page render (a warmed permissions query fetched with a
+// service key) is never dehydrated into that page, even by the app's own
+// `dehydrate(client)` inside the render, unless `shouldDehydrateBeforeRender`
+// lets it through. A query the render itself fetched (its data written during
+// the render) dehydrates as before. Creating or filling one before the render
+// marks the request per-visitor (no shared cache stores the page).
 
 /** The request phase seam `@pyreon/runtime-server` publishes (see `@pyreon/store`'s hydration.ts). */
 interface RequestPhaseSeam {
@@ -461,23 +479,27 @@ interface RequestPhaseSeam {
   perVisitor(what: string): void
 }
 
-/** The object a call on `obj` runs on: this request's stand-in during a server request, otherwise `obj`. */
-function _target(obj: object): object {
-  const request = _requestOwner()
-  if (request === null || !_scoped.has(obj)) return obj
-  const own = standIn(obj, request)
-  // A request's client used by middleware / an API route / an action BEFORE
-  // the page render, then used by the render: the page shows what that code
-  // put there (per-visitor data), so zero's ISR must not cache it under a
-  // URL-only key (#5012).
-  const seam = (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
-  if (seam !== undefined) {
-    const phase = seam.phase()
-    if (phase === 1) _usedBeforeRender.add(own)
-    else if (phase === 2 && _usedBeforeRender.has(own)) seam.perVisitor('the query client')
-  }
+function phaseSeam(): RequestPhaseSeam | undefined {
+  return (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
+}
 
-  return own
+/** Queries whose current data was created or written before their request's render. Weak. */
+const _filledBeforeRender = new WeakSet<object>()
+
+/** A request query cache's event: record what was created or filled before the render. */
+function trackPhase(event: { type: string; query: object; action?: { type: string } }): void {
+  const seam = phaseSeam()
+  if (seam === undefined) return
+  const phase = seam.phase()
+  const filled = event.type === 'added' || (event.type === 'updated' && event.action?.type === 'success')
+  if (!filled) return
+  if (phase === 1) {
+    _filledBeforeRender.add(event.query)
+    seam.perVisitor('the query client')
+  } else if (phase === 2 && event.type === 'updated') {
+    // The render fetched it again: its data is the render's own now.
+    _filledBeforeRender.delete(event.query)
+  }
 }
 
 /** Set while a request's query cache builds a query: the cache that query belongs to (see `buildOwned`). */
@@ -615,7 +637,8 @@ function claim(cache: AnyCache, shared: boolean): void {
  * OUTSIDE any request a request-scoped client is shared by every caller there,
  * so it returns an empty state (dev mode warns).
  */
-function scopedDehydrate(client: CoreQueryClient, options: DehydrateOptions): DehydratedState {
+function scopedDehydrate(client: CoreQueryClient, options: PyreonDehydrateOptions): DehydratedState {
+  if (_requestOwner() !== null && phaseSeam()?.phase() === 2) return coreDehydrate(client, renderOptions(client, options))
   if (!_scoped.has(client) || _requestOwner() !== null || !_hasRequestOwnerReader()) {
     return coreDehydrate(client, options)
   }
@@ -629,6 +652,26 @@ function scopedDehydrate(client: CoreQueryClient, options: DehydrateOptions): De
   }
 
   return { mutations: [], queries: [] }
+}
+
+/**
+ * `dehydrate`'s options during a server request's RENDER: a query filled before
+ * the render is left out unless `shouldDehydrateBeforeRender` accepts it; every
+ * other query goes through the usual filter (the caller's, the client's
+ * default, TanStack's).
+ */
+function renderOptions(client: CoreQueryClient, options: PyreonDehydrateOptions): DehydrateOptions {
+  const base =
+    options.shouldDehydrateQuery ??
+    client.getDefaultOptions().dehydrate?.shouldDehydrateQuery ??
+    defaultShouldDehydrateQuery
+  const before = options.shouldDehydrateBeforeRender
+
+  return {
+    ...options,
+    shouldDehydrateQuery: (query) =>
+      (!_filledBeforeRender.has(query) || (before !== undefined && before(query))) && base(query),
+  }
 }
 
 /**

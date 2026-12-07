@@ -1,3 +1,4 @@
+import { _releaseResponseBody } from '@pyreon/runtime-server/internal'
 import type { MiddlewareContext } from '@pyreon/server'
 
 // ─── response-hooks.ts ──────────────────────────────────────────────────────
@@ -72,7 +73,11 @@ export async function applyResponseHooks(req: Request, response: Response): Prom
   let out = response
   for (const hook of list) {
     try {
-      out = await hook(out, req)
+      const next = await hook(out, req)
+      // A held server-sent-events body the hook replaced without reading it
+      // would keep its request scope open: release it (#5012).
+      if (next !== out) _releaseResponseBody(out)
+      out = next
     } catch (err) {
       if (out.bodyUsed || out.body?.locked === true) {
         // oxlint-disable-next-line no-console

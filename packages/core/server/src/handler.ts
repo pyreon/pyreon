@@ -38,7 +38,14 @@ import {
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream } from '@pyreon/runtime-server'
-import { _beginRender, _holdResponseBody, _inRequestScope, _openRequestScope, _renderPosition } from '@pyreon/runtime-server/internal'
+import {
+  _beginRender,
+  _holdResponseBody,
+  _inRequestScope,
+  _openRequestScope,
+  _renderPosition,
+  _sharedCacheControl,
+} from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
   hasIslandToHydrate,
@@ -233,6 +240,21 @@ function logServerError(what: string, path: string, err: unknown): void {
 }
 
 /**
+ * A page's headers with a shared-cache `Cache-Control` the app set downgraded
+ * to `private` when the request is per-visitor: its middleware created
+ * request-scoped state before the render (a session store), so a CDN must not
+ * replay the page to the next visitor (#5012). Known before the render
+ * starts, so a streamed page's headers get it too.
+ */
+function privateIfPerVisitor(headers: Headers): Headers {
+  const value = headers.get('cache-control')
+  const next = _sharedCacheControl(value)
+  if (next !== null && next !== value) headers.set('cache-control', next)
+
+  return headers
+}
+
+/**
  * Hand an error to the user's `onError` hook. The hook must never turn one
  * failed request into a second failure (or an unhandled rejection that exits
  * a Node server), so a throw or a rejection is caught and logged. Not awaited
@@ -410,7 +432,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             router,
             compiled,
             clientEntryTag,
-            ctx.headers,
+            privateIfPerVisitor(ctx.headers),
             req.signal,
             suspenseTimeoutMs,
             streamStatus,
@@ -487,10 +509,10 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       // corresponding GET but with NO body. The renderer ran (loaders fire,
       // head/scripts compute, status decided); the body is stripped here.
       if (method === 'HEAD') {
-        return new Response(null, { status: result.status, headers: ctx.headers })
+        return new Response(null, { status: result.status, headers: privateIfPerVisitor(ctx.headers) })
       }
 
-      return new Response(fullHtml, { status: result.status, headers: ctx.headers })
+      return new Response(fullHtml, { status: result.status, headers: privateIfPerVisitor(ctx.headers) })
     } catch (err) {
       logServerError('SSR render failed', path, err)
       callOnError(onError, err, req, 'render')

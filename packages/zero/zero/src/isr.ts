@@ -375,28 +375,40 @@ export function createISRHandler(
   // key (it varies by nothing user-specific), so it stays subject to
   // both refusals exactly like the default.
   const hasCacheKey = typeof config.cacheKey === 'function'
+  // A custom key is per-visitor only when the config SAYS so (#5012 review):
+  // a key that varies by locale or device is still shared by every visitor
+  // with that locale, so it must not lift the per-visitor refusals (the
+  // request-credential one, `Vary: Cookie` / `Authorization`, and request
+  // state created before the render). Before, ANY function lifted them.
+  const perVisitorKey = hasCacheKey && config.cacheKeyPerVisitor === true
+  if (process.env.NODE_ENV !== 'production' && config.cacheKeyPerVisitor === true && !hasCacheKey) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon ISR] `cacheKeyPerVisitor: true` has no effect without a `cacheKey` function: the default and ' +
+        "`'path-only'` keys never include the visitor. Supply `cacheKey: (req) => ...` keyed on the visitor.",
+    )
+  }
 
-  // Disqualifier 7 (#5012), checked once the body has been rendered (a
-  // streamed render reads state while it streams): the render READ
-  // request-scoped state that this request's middleware, API route or action
-  // touched before it (a session store an auth middleware filled). The page
-  // then shows per-visitor data, whatever its headers say. Under a URL-only
-  // key it would be served to the next visitor, so it is not cached; a custom
-  // `cacheKey` owns per-visitor keying, as for the credential refusal. Must
-  // run inside the request's scope (it reads the active request).
+  // Disqualifier 7 (#5012): this request's middleware, API route or action
+  // created or wrote request-scoped state before the render (a session store
+  // an auth middleware filled, a warmed query). The page may show it whatever
+  // its headers say, so under a key that is not per visitor it is not cached
+  // (it would be served to the next visitor). Only a `cacheKey` declared
+  // `cacheKeyPerVisitor: true` lifts it. Must run inside the request's scope
+  // (it reads the active request).
   let warnedPerVisitor = false
   function perVisitorRefused(key: string): boolean {
     const reason = _requestPerVisitor()
-    if (reason === undefined || hasCacheKey) return false
+    if (reason === undefined || perVisitorKey) return false
     if (process.env.NODE_ENV !== 'production' && !warnedPerVisitor) {
       warnedPerVisitor = true
       // oxlint-disable-next-line no-console
       console.warn(
-        `[Pyreon ISR] Not caching ${key}: its render read ${reason}, which this request's middleware, API route ` +
-          'or action set before the render (per-visitor state, such as a session). The cached page would show this ' +
-          "visitor's data to the next one. To cache it: supply `cacheKey: (req) => ...` keyed on the visitor, read " +
-          'that state only on the client, or (for state that is the same for everyone) declare the store with ' +
-          '`shareAcrossRequests: true`.',
+        `[Pyreon ISR] Not caching ${key}: this request's middleware, API route or action created ${reason} before ` +
+          'the render (per-visitor state, such as a session). The cached page could show this visitor\'s data to the ' +
+          'next one. To cache it: supply `cacheKey: (req) => ...` keyed on the visitor AND declare ' +
+          '`cacheKeyPerVisitor: true`, keep that state out of this route\'s middleware, or (for state that is the ' +
+          'same for everyone) declare the store with `shareAcrossRequests: true`.',
       )
     }
 
@@ -428,69 +440,68 @@ export function createISRHandler(
     // OR auth-bearing token is being communicated. Either way, per-user.
     if (res.headers.has('authorization')) return false
 
-    if (!hasCacheKey) {
-      // Explicit public opt-in — a whole-token `public` directive in
-      // Cache-Control. This is the developer's affirmation that the render
-      // is safe to share across users; it lifts the request-credential
-      // refusal below (and only that — Set-Cookie / private / no-store
-      // above already returned).
-      const isExplicitlyPublic = cc
-        .split(',')
-        .map((t) => t.trim())
-        .includes('public')
+    // Explicit public opt-in — a whole-token `public` directive in
+    // Cache-Control. This is the developer's affirmation that the render
+    // is safe to share across users; it lifts the request-credential
+    // refusal below (and only that — Set-Cookie / private / no-store
+    // above already returned).
+    const isExplicitlyPublic = cc
+      .split(',')
+      .map((t) => t.trim())
+      .includes('public')
 
-      // Vary: Cookie / Vary: Authorization → response varies per-user.
-      // Safe when user opted into per-user caching via `cacheKey`; otherwise
-      // sharing across users via `pathname`-only key is a leak.
-      const vary = res.headers.get('vary')?.toLowerCase() ?? ''
-      // Match whole tokens to avoid false-positives on field names like
-      // `Vary: Accept-Cookie-Format` (hypothetical but defensive).
-      const varyTokens = vary.split(',').map((t) => t.trim())
-      if (varyTokens.includes('cookie') || varyTokens.includes('authorization') || varyTokens.includes('*')) {
-        if (process.env.NODE_ENV !== 'production') {
-          console.warn(
-            '[Pyreon ISR] Response has `Vary: Cookie` (or Authorization / *) ' +
-              'but no `cacheKey` is configured — refusing to cache to prevent ' +
-              'cross-user data leak. Supply `cacheKey: (req) => ...` keyed on the ' +
-              'cookie identity to enable per-user caching for this page.',
-          )
-        }
-        return false
+    // Match whole tokens to avoid false-positives on field names like
+    // `Vary: Accept-Cookie-Format` (hypothetical but defensive).
+    const vary = res.headers.get('vary')?.toLowerCase() ?? ''
+    const varyTokens = vary.split(',').map((t) => t.trim())
+
+    // Vary: Cookie / Vary: Authorization → response varies per-user. Safe
+    // only under a key declared per visitor (`cacheKeyPerVisitor`).
+    if (!perVisitorKey && (varyTokens.includes('cookie') || varyTokens.includes('authorization') || varyTokens.includes('*'))) {
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn(
+          '[Pyreon ISR] Response has `Vary: Cookie` (or Authorization / *) ' +
+            'but no per-visitor `cacheKey` is configured — refusing to cache to prevent ' +
+            'cross-user data leak. Supply `cacheKey: (req) => ...` keyed on the ' +
+            'cookie identity and declare `cacheKeyPerVisitor: true` to enable per-user caching for this page.',
+        )
       }
+      return false
+    }
 
-      // Any other varying request header (Origin, Accept-Language, …) is not
-      // part of the key either, so one requester's variant — a CORS
-      // `Access-Control-Allow-Origin`, a language — would be replayed to all.
-      // Accept-Encoding is the harmless exception: the handler's body is
-      // uncompressed, and compression happens downstream per request.
-      if (varyTokens.some((t) => t !== '' && t !== 'accept-encoding')) return false
+    // Any other varying request header (Origin, Accept-Language, …) is not
+    // part of the DEFAULT key, so one requester's variant — a CORS
+    // `Access-Control-Allow-Origin`, a language — would be replayed to all.
+    // A custom key may include it. Accept-Encoding is the harmless exception:
+    // the handler's body is uncompressed, and compression happens downstream.
+    if (!hasCacheKey && varyTokens.some((t) => t !== '' && t !== 'accept-encoding')) return false
 
-      // PR-S6 fail-safe: the request itself carried credentials and the
-      // developer did not mark the response public. This is exactly the
-      // shape that leaks Alice's rendered-under-her-cookie HTML to an
-      // anonymous visitor via the URL-only key, and it's invisible to the
-      // response-header checks above (a plain 200 text/html). Refuse.
-      const reqHasCredentials = req.headers.has('cookie') || req.headers.has('authorization')
-      if (reqHasCredentials && !isExplicitlyPublic) {
-        // Fires in PRODUCTION too (deduped per-handler) — a live
-        // misconfiguration the operator must see. See the module-level
-        // _warnedCredentialRefusalHandlers doc for the rationale.
-        if (!_warnedCredentialRefusalHandlers.has(deriveKey)) {
-          _warnedCredentialRefusalHandlers.add(deriveKey)
-          // oxlint-disable-next-line no-console
-          console.warn(
-            '[Pyreon ISR] A request arrived with a Cookie/Authorization header, '
-            + 'no `cacheKey` is configured, and the response is not marked '
-            + '`Cache-Control: public` — refusing to cache it. The URL-only default '
-            + 'key would otherwise serve this per-user render to other visitors '
-            + '(a cross-user data leak). To fix: supply `cacheKey: (req) => ...` '
-            + 'keyed on the user identity for personalized pages, or set '
-            + '`Cache-Control: public` if this page is genuinely the same for '
-            + 'everyone. See https://docs.pyreon.com/zero#isr-handler-runtime.',
-          )
-        }
-        return false
+    // PR-S6 fail-safe: the request itself carried credentials and the
+    // developer did not mark the response public. This is exactly the
+    // shape that leaks Alice's rendered-under-her-cookie HTML to an
+    // anonymous visitor through a key that is not per visitor (the URL, or a
+    // custom key by locale), and it's invisible to the response-header
+    // checks above (a plain 200 text/html). Refuse.
+    const reqHasCredentials = req.headers.has('cookie') || req.headers.has('authorization')
+    if (!perVisitorKey && reqHasCredentials && !isExplicitlyPublic) {
+      // Fires in PRODUCTION too (deduped per-handler) — a live
+      // misconfiguration the operator must see. See the module-level
+      // _warnedCredentialRefusalHandlers doc for the rationale.
+      if (!_warnedCredentialRefusalHandlers.has(deriveKey)) {
+        _warnedCredentialRefusalHandlers.add(deriveKey)
+        // oxlint-disable-next-line no-console
+        console.warn(
+          '[Pyreon ISR] A request arrived with a Cookie/Authorization header, '
+          + 'no per-visitor `cacheKey` is configured, and the response is not marked '
+          + '`Cache-Control: public` — refusing to cache it. A key that does not include the visitor '
+          + 'would otherwise serve this per-user render to other visitors '
+          + '(a cross-user data leak). To fix: supply `cacheKey: (req) => ...` '
+          + 'keyed on the user identity and declare `cacheKeyPerVisitor: true` for personalized pages, or set '
+          + '`Cache-Control: public` if this page is genuinely the same for '
+          + 'everyone. See https://docs.pyreon.com/zero#isr-handler-runtime.',
+        )
       }
+      return false
     }
 
     return true
@@ -798,7 +809,7 @@ export function createISRHandler(
     // and only when the request carries no credentials under the default
     // key, the same rule that decides whether a render may be shared at all.
     const coalescable =
-      hasCacheKey || !(req.headers.has('cookie') || req.headers.has('authorization'))
+      perVisitorKey || !(req.headers.has('cookie') || req.headers.has('authorization'))
     if (coalescable) {
       const pending = inflight.get(key)
       if (pending) {

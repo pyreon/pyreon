@@ -10,7 +10,16 @@ import { effect, signal } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
-import { _beginRender, _holdResponseBody, _inRequestScope, _linkSubrequest, _openRequestScope, _requestPerVisitor } from '../internal'
+import {
+  _beginRender,
+  _holdResponseBody,
+  _inRequestScope,
+  _linkSubrequest,
+  _openRequestScope,
+  _releaseResponseBody,
+  _requestPerVisitor,
+  _sharedCacheControl,
+} from '../internal'
 
 const Ctx = createContext<string>('default')
 
@@ -278,6 +287,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
   })
 
   const read = async (res: Response): Promise<string> => new Response(res.body).text()
+  const SSE = { headers: { 'content-type': 'text/event-stream; charset=utf-8' } }
 
   it('_holdResponseBody: holds the request until the body ends; the body is pulled in the request scope', async () => {
     const request = new Request('http://localhost/')
@@ -298,7 +308,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
         },
       })
 
-      return _holdResponseBody(new Response(body, { status: 201, headers: { 'x-a': '1' } }), request)
+      return _holdResponseBody(new Response(body, { status: 201, headers: { 'x-a': '1', 'content-type': 'text/event-stream' } }), request)
     })
     const owner = scope.run(() => _requestOwner())
     scope.release()
@@ -325,7 +335,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     expect(
       await phaseAfter(async (request) => {
         const held = _holdResponseBody(
-          new Response(new ReadableStream({ pull: () => Promise.reject(new Error('broken')) })),
+          new Response(new ReadableStream({ pull: () => Promise.reject(new Error('broken')) }), SSE),
           request,
         )
         await expect(read(held)).rejects.toThrow('broken')
@@ -335,7 +345,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     let cancelled = 0
     expect(
       await phaseAfter(async (request) => {
-        const held = _holdResponseBody(new Response(new ReadableStream({ cancel: () => void cancelled++ })), request)
+        const held = _holdResponseBody(new Response(new ReadableStream({ cancel: () => void cancelled++ }), SSE), request)
         await held.body!.cancel('gone')
       }),
     ).toBe(0)
@@ -346,7 +356,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     const request = new Request('http://localhost/', { signal: gone.signal })
     const scope = _openRequestScope(request)
     scope.run(() => {
-      heldAbort = _holdResponseBody(new Response(new ReadableStream({})), request)
+      heldAbort = _holdResponseBody(new Response(new ReadableStream({}), SSE), request)
     })
     scope.release()
     expect(scope.run(() => seam().phase())).toBe(1)
@@ -358,7 +368,7 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     dead.abort()
     expect(
       await phaseAfter(async (r) => {
-        _holdResponseBody(new Response(new ReadableStream({})), r)
+        _holdResponseBody(new Response(new ReadableStream({}), SSE), r)
       }, dead.signal),
     ).toBe(0)
   })
@@ -366,5 +376,97 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
   it('_holdResponseBody: a response with no body is returned as is', () => {
     const res = new Response(null, { status: 204 })
     expect(_holdResponseBody(res, new Request('http://localhost/'))).toBe(res)
+  })
+
+  it('_holdResponseBody: anything but server-sent events is returned AS IS, its body never touched (Bun wire, #5031 review)', async () => {
+    const request = new Request('http://localhost/')
+    const scope = _openRequestScope(request)
+    const bodies: [string, () => Response][] = [
+      ['string', () => new Response('hello')],
+      ['json', () => Response.json({ a: 1 })],
+      ['blob', () => new Response(new Blob(['b'], { type: 'a/b' }))],
+      ['buffer', () => new Response(new Uint8Array([1]).buffer)],
+      ['form', () => new Response(new URLSearchParams('a=1'))],
+      ['stream', () => new Response(new ReadableStream({ start: (c) => c.close() }))],
+      ['ndjson', () => new Response(new ReadableStream({ start: (c) => c.close() }), { headers: { 'content-type': 'application/x-ndjson' } })],
+    ]
+    for (const [, make] of bodies) {
+      const res = make()
+      // A getter spy: the decision must not read `.body` (Bun then drops the
+      // implicit Content-Type and the sendfile / Range path).
+      let bodyRead = false
+      const body = Object.getOwnPropertyDescriptor(Response.prototype, 'body')!
+      Object.defineProperty(res, 'body', { get() { bodyRead = true; return body.get!.call(this) }, configurable: true })
+      expect(scope.run(() => _holdResponseBody(res, request))).toBe(res)
+      expect(bodyRead).toBe(false)
+    }
+    // Nothing held: the opener's release ends the request.
+    scope.release()
+    expect(scope.run(() => seam().phase())).toBe(0)
+  })
+
+  it('_holdResponseBody: a HEAD request’s answer (no body sent) is returned as is, not even its headers read', () => {
+    const request = new Request('http://localhost/', { method: 'HEAD' })
+    const scope = _openRequestScope(request)
+    const res = new Response(new ReadableStream({}), SSE)
+    let headersRead = false
+    const headers = Object.getOwnPropertyDescriptor(Response.prototype, 'headers')!
+    Object.defineProperty(res, 'headers', { get() { headersRead = true; return headers.get!.call(this) }, configurable: true })
+    expect(scope.run(() => _holdResponseBody(res, request))).toBe(res)
+    expect(headersRead).toBe(false)
+    scope.release()
+    expect(scope.run(() => seam().phase())).toBe(0)
+  })
+
+  it('_releaseResponseBody: a held body REPLACED unread ends its hold; one a replacement pipes keeps it; others untouched', async () => {
+    const request = new Request('http://localhost/')
+    const scope = _openRequestScope(request)
+    let cancelled = 0
+    const held = scope.run(() => _holdResponseBody(new Response(new ReadableStream({ cancel: () => void cancelled++ }), SSE), request))
+    scope.release()
+    expect(scope.run(() => seam().phase())).toBe(1)
+    _releaseResponseBody(held)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(scope.run(() => seam().phase())).toBe(0)
+    expect(cancelled).toBe(1)
+    _releaseResponseBody(held) // idempotent
+    // Piped by the replacement (compression): still held until that read ends.
+    const request2 = new Request('http://localhost/')
+    const scope2 = _openRequestScope(request2)
+    const held2 = scope2.run(() =>
+      _holdResponseBody(new Response(new ReadableStream({ start: (c) => { c.enqueue(new TextEncoder().encode('x')); c.close() } }), SSE), request2),
+    )
+    scope2.release()
+    const piped = new Response(held2.body!.pipeThrough(new TransformStream()))
+    _releaseResponseBody(held2)
+    expect(scope2.run(() => seam().phase())).toBe(1)
+    expect(await piped.text()).toBe('x')
+    expect(scope2.run(() => seam().phase())).toBe(0)
+    // Not held: never touched.
+    const plain = new Response('p')
+    _releaseResponseBody(plain)
+    expect(await plain.text()).toBe('p')
+  })
+
+  it('_sharedCacheControl: per-visitor requests lose shared-cache directives; others and outside a request unchanged', async () => {
+    expect(_sharedCacheControl('public, s-maxage=60')).toBe('public, s-maxage=60')
+    const scope = _openRequestScope(new Request('http://localhost/'))
+    const [clean, marked] = await scope.run(async () => {
+      const before = _sharedCacheControl('public, max-age=0, s-maxage=60')
+      seam().perVisitor('store "session"')
+
+      return [
+        before,
+        [
+          _sharedCacheControl('public, max-age=0, s-maxage=60, stale-while-revalidate=60'),
+          _sharedCacheControl('Public,S-MaxAge=5, proxy-revalidate'),
+          _sharedCacheControl('private, max-age=10'),
+          _sharedCacheControl(null),
+        ],
+      ]
+    })
+    expect(clean).toBe('public, max-age=0, s-maxage=60')
+    expect(marked).toEqual(['private, max-age=0, stale-while-revalidate=60', 'private', 'private, max-age=10', null])
+    scope.release()
   })
 })

@@ -15,6 +15,8 @@ export {
   _inRequestScope,
   _linkSubrequest,
   _openRequestScope,
+  _releaseResponseBody,
   _requestPerVisitor,
+  _sharedCacheControl,
   type RequestScope,
 } from './request-scope'

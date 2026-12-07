@@ -40,7 +40,7 @@ import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, preloadRoute, resolveRoute } from '@pyreon/router'
 import { renderToString } from '@pyreon/runtime-server'
-import { _inRequestScope } from '@pyreon/runtime-server/internal'
+import { _beginRender, _inRequestScope, _requestPerVisitor } from '@pyreon/runtime-server/internal'
 import type { Middleware } from '@pyreon/server'
 import {
   absoluteOgUrl,
@@ -121,6 +121,9 @@ export async function renderRouteOgSvg(
 ): Promise<string | null> {
   if (!routeHasOg(routes, path)) return null
   return _inRequestScope(async () => {
+    // The card's loaders and render are the render: state the request's
+    // middleware created before is per-visitor (#5012).
+    _beginRender()
     const router = createRouter({ routes, mode: 'history', url: path }) as ReturnType<typeof createRouter> & {
       // `RouterInstance._loaderData` (router types.ts) — the internal type is
       // not exported from @pyreon/router's entry; the SSG entry reads the
@@ -212,7 +215,10 @@ export function createOgImageMiddleware(
     // A shared cache sits AFTER the origin's gates: a `public` image rendered
     // for a request the page's middleware admitted (or from a loader that read
     // the caller's credentials) would be replayed by the CDN to everyone.
+    // So is one whose middleware created request-scoped state before the
+    // render (a session store a loader may read; #5012).
     const personal =
+      _requestPerVisitor() !== undefined ||
       ctx.locals[ROUTE_MIDDLEWARE_RAN] === true ||
       ctx.req.headers.has('cookie') ||
       ctx.req.headers.has('authorization')

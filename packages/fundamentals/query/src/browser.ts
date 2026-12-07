@@ -60,7 +60,7 @@ export {
 
 export type { QueryClientProviderProps } from './query-client'
 export { QueryClientContext, QueryClientProvider, useQueryClient } from './query-client'
-export type { QueryClientConfig } from './client'
+export type { PyreonDehydrateOptions, QueryClientConfig } from './client'
 export { defineQueryClient, dehydrate, MutationCache, QueryCache, QueryClient } from './client'
 export type { HydrationBoundaryProps } from './hydration-boundary'
 export { HydrationBoundary } from './hydration-boundary'

@@ -3,6 +3,7 @@ import type {
   DehydratedState,
   DehydrateOptions,
   MutationCacheConfig,
+  Query,
   QueryCacheConfig,
   QueryClientConfig as CoreQueryClientConfig,
 } from '@tanstack/query-core'
@@ -63,6 +64,23 @@ export interface QueryClientConfig extends CoreQueryClientConfig {
 
 type AnyCache = CoreQueryCache | CoreMutationCache
 
+/**
+ * `dehydrate`'s options: TanStack's, plus the opt-in for queries filled before
+ * a server request's page render.
+ */
+export interface PyreonDehydrateOptions extends DehydrateOptions {
+  /**
+   * On a server, during a request's page render: which queries that were
+   * created or filled BEFORE the render (by middleware, an API route or an
+   * action) may be dehydrated into the page. Default: none (deny by default,
+   * so a query warmed with a service key or a visitor's token never reaches
+   * the HTML because the render called `dehydrate(client)`). A query the render
+   * itself fetched is unaffected. The usual `shouldDehydrateQuery` still
+   * applies to the queries this accepts. Ignored outside a server render.
+   */
+  shouldDehydrateBeforeRender?: (query: Query) => boolean
+}
+
 /** @internal What the server entry installs (see `./request-client`). */
 export interface RequestScoping {
   /** The client a hook drives its observer with (see {@link _hookClient}). */
@@ -70,7 +88,7 @@ export interface RequestScoping {
   /** The client `useQueryClient` returns (see {@link _requestClient}). */
   requestClient(client: CoreQueryClient): CoreQueryClient
   /** {@link dehydrate}, request-aware. */
-  dehydrate(client: CoreQueryClient, options: DehydrateOptions): DehydratedState
+  dehydrate(client: CoreQueryClient, options: PyreonDehydrateOptions): DehydratedState
   /** A cache given to a client: the scoping rule (see `./request-client`). */
   claim(cache: AnyCache, shared: boolean): void
 }
@@ -210,7 +228,7 @@ function _poison(mutationCache: typeof MutationCache): void {
  * so it returns an empty state (dev mode warns). To dehydrate a page's data,
  * call it inside the same `runWithRequestContext` as the render.
  */
-export function dehydrate(client: CoreQueryClient, options: DehydrateOptions = {}): DehydratedState {
+export function dehydrate(client: CoreQueryClient, options: PyreonDehydrateOptions = {}): DehydratedState {
   if (_scoping !== null) return _scoping.dehydrate(client, options)
   _guard()
 

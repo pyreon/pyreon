@@ -277,6 +277,8 @@ describe('createISRHandler', () => {
       })
       const handler = createISRHandler(inner, {
         revalidate: 60,
+        // The key includes the visitor (the cookie): declared, so per-visitor pages cache.
+        cacheKeyPerVisitor: true,
         cacheKey: (req) => {
           const url = new URL(req.url)
           const session
@@ -324,6 +326,8 @@ describe('createISRHandler', () => {
       })
       const handler = createISRHandler(inner, {
         revalidate: 0, // immediately stale
+        // The key includes the visitor (the cookie): declared, so per-visitor pages cache.
+        cacheKeyPerVisitor: true,
         cacheKey: (req) => {
           const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
           return `${new URL(req.url).pathname}::${session}`
@@ -364,6 +368,8 @@ describe('createISRHandler', () => {
         // this test now supplies the cookie-varying cacheKey the feature is
         // designed for — the invariant under test (revalidateRequest REPLACES
         // the background request) is unchanged.
+        // The key includes the visitor (the cookie): declared, so per-visitor pages cache.
+        cacheKeyPerVisitor: true,
         cacheKey: (req) =>
           `${new URL(req.url).pathname}::${req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'}`,
         revalidateRequest: (req) =>
@@ -1023,6 +1029,8 @@ describe('PR-S4: isCacheable extended HTTP-cache-directive checks', () => {
     const inner = mkResponse('<html>v</html>', { vary: 'Cookie' })
     const handler = createISRHandler(inner, {
       revalidate: 60,
+      // The key includes the visitor (the cookie): declared, so per-visitor pages cache.
+      cacheKeyPerVisitor: true,
       cacheKey: (req) => `${new URL(req.url).pathname}::${req.headers.get('cookie') ?? 'anon'}`,
     })
 
@@ -1212,6 +1220,8 @@ describe('PR-S6: request-credential-aware fail-safe default', () => {
     const inner = personalizedHandler()
     const handler = createISRHandler(inner, {
       revalidate: 60,
+      // The key includes the visitor (the cookie): declared, so per-visitor pages cache.
+      cacheKeyPerVisitor: true,
       cacheKey: (req) =>
         `${new URL(req.url).pathname}::${req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'}`,
     })

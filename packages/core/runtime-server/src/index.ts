@@ -417,8 +417,8 @@ interface RequestCtx {
   /**
    * A server entry's request state (#5012), shared by reference with every
    * fork of the request: whether its page render has started (`_beginRender`),
-   * the first request-scoped state the render read that was touched BEFORE it
-   * (`perVisitor`: the page shows per-visitor data), and whether it ended.
+   * the first request-scoped state created or written BEFORE it (`perVisitor`:
+   * the request is per-visitor), and whether it ended.
    */
   readonly entry?: EntryState
 }
@@ -780,9 +780,10 @@ if (process.env.NODE_ENV !== 'production') {
 // and must know whether the page render has started (`@pyreon/store`,
 // `@pyreon/query`), without depending on this package. `phase()`: 0 outside a
 // server entry's request (or after it ended), 1 before its page render, 2
-// during it. `perVisitor(what)`: the render read request-scoped state that was
-// touched before it, so the page shows per-visitor data (zero's ISR refuses
-// to cache it; see `_requestPerVisitor`).
+// during it. `perVisitor(what)`: request-scoped state was created or written
+// before the render (by middleware, an API route or an action), so the
+// request is per-visitor: never written into the page unless opted in, and no
+// shared cache may store it (see `_requestPerVisitor`, `_sharedCacheControl`).
 ;(globalThis as { __PYREON_REQUEST_PHASE__?: unknown }).__PYREON_REQUEST_PHASE__ = {
   phase(): number {
     const entry = _contextAls.getStore()?.entry
