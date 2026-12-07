@@ -491,16 +491,17 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
 })
 
 describe('#5031 round 3: every request-scoped channel has a per-visitor decision', () => {
-  it('LOCK: the registries a request isolates, and how each marks a request written before its render', () => {
-    // Adding a request-scoped registry fails here until its pre-render policy
-    // is decided ('tracks-writes': the package marks writes and denies
-    // serialising them; 'any-entry': any entry marks). `@pyreon/query` (no
-    // registry seam) marks its own fetches and writes; context frames are
+  it('LOCK: the registries a request isolates, and what each adds to the read-time rule', () => {
+    // Adding a request-scoped registry fails here until it is decided whether
+    // its values notify writes (`watchWrites`) and whether its package can
+    // call an entry inert (`inertKey`). The rule itself (the render looking up
+    // an entry created before it marks the request) applies to every one.
+    // `@pyreon/query` (no registry seam) reports its own; context frames are
     // covered by the stack-depth check below.
-    expect(REGISTRY_SEAMS.map((seam) => [seam.name, seam.preRender])).toEqual([
-      ['store', 'tracks-writes'],
-      ['storage', 'any-entry'],
-      ['state-tree', 'any-entry'],
+    expect(REGISTRY_SEAMS.map((seam) => [seam.name, seam.watchWrites === true, seam.inertKey ?? null])).toEqual([
+      ['store', true, null],
+      ['storage', false, '__PYREON_STORAGE_ENTRY_INERT__'],
+      ['state-tree', false, null],
     ])
   })
 
@@ -531,7 +532,7 @@ describe('#5031 round 3: every request-scoped channel has a per-visitor decision
     expect(reason).toBeUndefined()
   })
 
-  it('registries: an any-entry registry with an entry marks; a tracks-writes registry (the store) leaves it to the package', async () => {
+  it('registries (#5031 round 4): an entry created before the render marks only when the render looks it up', async () => {
     const g = globalThis as Record<string, unknown>
     const providers: Record<string, () => Map<string, unknown> | undefined> = {}
     for (const key of ['__PYREON_STORE_SET_REGISTRY_PROVIDER__', '__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__']) {
@@ -539,19 +540,86 @@ describe('#5031 round 3: every request-scoped channel has a per-visitor decision
         providers[key] = provider
       }
     }
-    const scope = _openRequestScope(new Request('http://localhost/'))
-    const reasons = await scope.run(async () => {
-      providers.__PYREON_STORE_SET_REGISTRY_PROVIDER__!()!.set('session', {})
-      const storeOnly = _requestPerVisitor()
-      providers.__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__!()!.set('cart', {})
+    const tree = () => providers.__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__!()!
+    const run = async (lookup: boolean, streaming: boolean) => {
+      const scope = _openRequestScope(new Request('http://localhost/'))
+      try {
+        return await scope.run(async () => {
+          tree().set('cart', {}) // middleware creates it
+          tree().get('cart') // …and reads it: before the render, not a mark
+          const before = _requestPerVisitor()
+          _beginRender(streaming)
+          tree().set('own', {}) // the render's own entry
+          tree().get('own')
+          if (lookup) tree().get('cart')
 
-      return [storeOnly, _requestPerVisitor()]
-    })
-    scope.release()
-    expect(reasons).toEqual([undefined, 'state-tree "cart"'])
+          return [before, _requestPerVisitor()]
+        })
+      } finally {
+        scope.release()
+      }
+    }
+    expect(await run(false, false)).toEqual([undefined, undefined])
+    expect(await run(true, false)).toEqual([undefined, 'state-tree "cart"'])
+    // A streamed page decides before its body renders: any entry created before it.
+    expect(await run(false, true)).toEqual([undefined, 'state-tree "cart"'])
+  })
+
+  it('an inert probe keeps an entry the package calls inert from marking, asked when the decision is made', async () => {
+    const g = globalThis as Record<string, unknown>
+    let provider: () => Map<string, unknown> | undefined = () => undefined
+    g.__PYREON_STORAGE_SET_REGISTRY_PROVIDER__ = (p: typeof provider) => {
+      provider = p
+    }
+    g.__PYREON_STORAGE_ENTRY_INERT__ = (_key: string, value: unknown) => (value as { pristine?: boolean }).pristine === true
+    try {
+      const scope = _openRequestScope(new Request('http://localhost/'))
+      const reasons = await scope.run(async () => {
+        const absent = { pristine: true }
+        provider()!.set('entry:cookie:sid', absent)
+        _beginRender()
+        provider()!.get('entry:cookie:sid')
+        const inert = _requestPerVisitor()
+        absent.pristine = false // written later (an un-awaited `.set()`)
+
+        return [inert, _requestPerVisitor()]
+      })
+      scope.release()
+      expect(reasons).toEqual([undefined, 'storage "entry:cookie:sid"'])
+    } finally {
+      delete g.__PYREON_STORAGE_ENTRY_INERT__
+    }
+  })
+
+  it('production sends only the channel kind in the header; development the full reason', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect(_perVisitorHeaderValue('storage "entry:cookie:sid"')).toBe('storage')
+      expect(_perVisitorHeaderValue('context provided before the render (provide() / pushContext in middleware)')).toBe('context')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(_perVisitorHeaderValue('storage "entry:cookie:sid"')).toBe('storage "entry:cookie:sid"')
   })
 
   it('the reason header value is printable ASCII', () => {
     expect(_perVisitorHeaderValue('store "s\u00e9ssion"\n')).toBe('store "s?ssion"?')
+  })
+})
+
+describe('a second copy of request-scope.ts (zero aliases the package to a path) reaches the loaded renderer', () => {
+  it('opens a real scope: middleware locals provided in it reach a render', async () => {
+    const path = '../request-scope.ts?second-copy'
+    const copy = (await import(/* @vite-ignore */ path)) as typeof import('../request-scope')
+    const scope = copy._openRequestScope(new Request('http://localhost/copy'))
+    const [owner, html] = await scope.run(async () => {
+      provide(Ctx, 'from-middleware')
+      const Read = () => h('p', null, useContext(Ctx))
+
+      return [_requestOwner(), await renderToString(h(Read, null))] as const
+    })
+    scope.release()
+    expect(owner).not.toBeNull()
+    expect(html).toContain('from-middleware')
   })
 })

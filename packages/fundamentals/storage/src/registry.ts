@@ -34,6 +34,13 @@ export interface RegistryEntry<T = unknown> {
    * re-serialize each other's value forever.
    */
   applyExternal?: (value: T) => void
+  /**
+   * Server only: a cookie entry whose cookie the request did not send and that
+   * nothing has written. It holds the app's default, not visitor data, so a
+   * render reading it does not make the request per-visitor (#5031 review).
+   * Cleared by the first `.set()`.
+   */
+  pristine?: boolean
 }
 
 // Default: module-level singleton — correct for a browser, where one process
@@ -96,6 +103,12 @@ if (isServer) {
       ) => void
     }
   ).__PYREON_STORAGE_SET_REGISTRY_PROVIDER__ = setRegistryProvider
+  // The inert probe `@pyreon/runtime-server` asks before a request-scoped
+  // entry created before the render makes the request per-visitor: a cookie
+  // the request did not send and nothing wrote holds no visitor data.
+  ;(
+    globalThis as { __PYREON_STORAGE_ENTRY_INERT__?: (key: string, value: unknown) => boolean }
+  ).__PYREON_STORAGE_ENTRY_INERT__ = (_key, value) => (value as RegistryEntry | undefined)?.pristine === true
 }
 
 // The per-request map holds TWO kinds of value, under disjoint key prefixes:
@@ -154,20 +167,23 @@ export function setEntry<T>(
   defaultValue: T,
   options?: StorageOptions<T>,
   applyExternal?: (value: T) => void,
-): void {
+): RegistryEntry<T> {
   // Cast through `RegistryEntry` (T → unknown): `options` carries contravariant
   // callbacks (`serializer`/`migrate`) so `StorageOptions<T>` isn't structurally
   // assignable to the map's `StorageOptions<unknown>` slot under
   // `exactOptionalPropertyTypes` — the registry is internally untyped by design
   // (`getEntry<T>` casts back on read).
-  getRegistry().set(registryKey(backend, key), {
+  const entry = {
     signal,
     defaultValue,
     backend,
     refCount: 1,
     options,
     applyExternal,
-  } as RegistryEntry)
+  } as RegistryEntry<T>
+  getRegistry().set(registryKey(backend, key), entry)
+
+  return entry
 }
 
 /**

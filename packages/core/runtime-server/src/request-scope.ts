@@ -41,11 +41,25 @@ export interface RequestScope {
 interface RequestScopeImpl {
   open(request: object): RequestScope
   join<T>(fn: () => Promise<T>, request?: object): Promise<T>
-  beginRender(): void
+  beginRender(streaming: boolean): void
   perVisitor(): string | undefined
 }
 
-let impl: RequestScopeImpl | undefined
+/**
+ * Where the renderer installs the implementation: REGISTRY-keyed on
+ * `globalThis`, not a module variable. A server bundle can load this module
+ * twice (zero's build aliases `@pyreon/runtime-server` to a path, so the
+ * renderer's `./request-scope` and the `./internal` subpath other packages
+ * import resolve to two module ids): with a module variable, the copy that
+ * server entries call never saw the implementation, so every request ran with
+ * no scope at all (middleware locals never reached the page). Every copy now
+ * reaches the renderer that is loaded.
+ */
+const IMPL: unique symbol = Symbol.for('pyreon.request.scopeImpl') as never
+
+function getImpl(): RequestScopeImpl | undefined {
+  return (globalThis as unknown as Record<symbol, RequestScopeImpl | undefined>)[IMPL]
+}
 
 /**
  * Open the scope for `request`, or join the active one when it was opened for
@@ -54,6 +68,7 @@ let impl: RequestScopeImpl | undefined
  * the stream ends).
  */
 export function _openRequestScope(request: object): RequestScope {
+  const impl = getImpl()
   if (impl !== undefined) return impl.open(request)
 
   /* v8 ignore next 2 -- the renderer installs `impl` when it loads; every caller loads it */
@@ -69,6 +84,7 @@ export function _openRequestScope(request: object): RequestScope {
  * rendering a page for someone else), never sees the active request's state.
  */
 export function _inRequestScope<T>(fn: () => Promise<T>, request?: object): Promise<T> {
+  const impl = getImpl()
   if (impl !== undefined) return impl.join(fn, request)
 
   /* v8 ignore next -- see `_openRequestScope` */
@@ -77,29 +93,35 @@ export function _inRequestScope<T>(fn: () => Promise<T>, request?: object): Prom
 
 /**
  * Mark the start of the active request's render (a page, a server-island
- * fragment, an OG image, the data endpoint's loaders). Request-scoped state
- * written before this point (by middleware, an API route or an
- * action: a session store, a warmed query) is never written into what the
- * render sends to the browser unless the app opts in for that store or query,
- * and it marks the request per-visitor (`_requestPerVisitor`). No-op outside a
+ * fragment, an OG image, the data endpoint's loaders). From here on, the
+ * render LOOKING UP request-scoped state created before this point (by
+ * middleware, an API route or an action: a session store, a warmed query, a
+ * cookie the request sent) marks the request per-visitor
+ * (`_requestPerVisitor`), and that state is never written into what the
+ * render sends to the browser unless the app opts in for it. `streaming`: the
+ * response's headers go out before its body renders, so every header decision
+ * for it uses the conservative check (any such state exists). No-op outside a
  * server entry's request.
  */
-export function _beginRender(): void {
-  impl?.beginRender()
+export function _beginRender(streaming = false): void {
+  getImpl()?.beginRender(streaming)
 }
 
 /**
- * Why the active request is per-visitor: the first request-scoped channel
- * middleware wrote before its render (`store "id"`, `the query client`,
- * `state-tree "id"`, `storage "key"`, a context frame), or `undefined`. Stores
- * and queries report their own WRITES; a state-tree / storage registry entry
- * or a context frame present before the render counts as written. Known before the render starts, so it can decide
- * headers that go out before the body. Every cache the framework owns or
- * advises (ISR, the `Cache-Control` of pages, OG images, server-island
- * fragments) asks this, through {@link _sharedCacheControl} for headers.
+ * Why the active request is per-visitor, or `undefined`. The reason starts
+ * with its channel kind: `store "id"`, `query "hash"`, `storage "key"`,
+ * `state-tree "id"`, `context …`. One rule for every channel (#5031 review
+ * round 4): the RENDER read request-scoped state created before it (however
+ * that state was written), a store created before it was written, or
+ * middleware provided a context frame. Before the render (a cache HIT that
+ * never renders) it reports what is known so far; for a streamed render
+ * (`_beginRender(true)`), any request-scoped state created before the render.
+ * Every cache the framework owns or advises (ISR, the `Cache-Control` of
+ * pages, OG images, server-island fragments) asks this, through
+ * {@link _sharedCacheControl} for headers.
  */
 export function _requestPerVisitor(): string | undefined {
-  return impl?.perVisitor()
+  return getImpl()?.perVisitor()
 }
 
 /**
@@ -111,9 +133,37 @@ export function _requestPerVisitor(): string | undefined {
  */
 export const PER_VISITOR_HEADER = 'x-pyreon-per-visitor'
 
-/** {@link _requestPerVisitor} as a header value (printable ASCII only). */
+/**
+ * {@link _requestPerVisitor} as a header value (printable ASCII only). In
+ * production only the channel kind is sent (`store`, `query`, `storage`,
+ * `state-tree`, `context`): a store id or a storage key can name a session
+ * cookie or carry a user id, and response headers reach intermediaries' logs.
+ * The detailed reason stays in development and in the server-side warning.
+ */
 export function _perVisitorHeaderValue(reason: string): string {
-  return reason.replace(/[^\x20-\x7e]/g, '?')
+  const value = process.env.NODE_ENV !== 'production' ? reason : reason.split(' ', 1)[0]!
+
+  return value.replace(/[^\x20-\x7e]/g, '?')
+}
+
+/**
+ * Apply {@link _sharedCacheControl} to `headers` in place, naming the reason
+ * in {@link PER_VISITOR_HEADER} when it downgraded them. True when it did.
+ * `known`: a reason already decided for this response (an ISR HIT of a page
+ * that was per-visitor when it rendered, its stored header value): the
+ * downgrade applies whatever the active request says. Throws when `headers`
+ * is immutable (a `Response.redirect`'s).
+ */
+export function _privateIfPerVisitor(headers: Headers, known?: string): boolean {
+  const value = headers.get('cache-control')
+  const reason = known ?? _requestPerVisitor()
+  if (value === null || reason === undefined) return false
+  const next = stripShared(value)
+  if (next === value) return false
+  headers.set('cache-control', next)
+  headers.set(PER_VISITOR_HEADER, known ?? _perVisitorHeaderValue(reason))
+
+  return true
 }
 
 /**
@@ -126,6 +176,12 @@ export function _perVisitorHeaderValue(reason: string): string {
  */
 export function _sharedCacheControl(value: string | null): string | null {
   if (value === null || _requestPerVisitor() === undefined) return value
+
+  return stripShared(value)
+}
+
+/** `value` without the directives that let a shared cache store it, `private` first. */
+function stripShared(value: string): string {
   const kept = value
     .split(',')
     .map((t) => t.trim())
@@ -175,6 +231,7 @@ const _unreadBodies: FinalizationRegistry<() => void> | undefined =
 export function _holdResponseBody(response: Response, request: object): Response {
   // A HEAD answer sends no body: nothing to hold, and the response is not
   // touched at all (reading its headers makes Bun add the GET's Content-Type).
+  const impl = getImpl()
   if (impl === undefined || (request as { method?: string }).method === 'HEAD' || !isEventStream(response)) {
     return response
   }
@@ -272,5 +329,5 @@ export function _parentRequest(request: object): object | undefined {
 
 /** @internal Installed once by the renderer, which owns the request context. */
 export function _setRequestScopeImpl(next: RequestScopeImpl): void {
-  impl = next
+  ;(globalThis as unknown as Record<symbol, RequestScopeImpl | undefined>)[IMPL] = next
 }

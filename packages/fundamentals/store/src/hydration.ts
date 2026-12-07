@@ -52,33 +52,32 @@ export type StoreStateKey<T> = {
 // mark dies with the instance: a WeakSet has no eviction contract to get wrong.
 const _ssrExcluded = new WeakSet<object>()
 
-// ─── What a server page serialises (#5012) ──────────────────────────────────
+// ─── What a server page serialises (#5012, #5031 review round 4) ─────────────
 //
 // On a server, each request runs in ONE request scope from its middleware to
 // its response, so its store registry also holds stores that middleware, an
-// API route or an action created BEFORE the page render. The rule is deny by
-// default for pre-render WRITES: a store whose state was WRITTEN before the
-// render (a session store an auth middleware filled, with the user AND their
-// access token) is never written into the page, whether or not the render
-// reads it, and stays denied even if the render writes it again (a pre-render
-// field such as a token may survive), unless the store opts in with
-// `sendToPage: [fields]` (and then only those fields). The page still RENDERS
-// with it; the browser starts that store from its own `setup()` values. Such a
-// write also marks the request per-visitor, so no shared cache (ISR, a CDN
-// told `public`) stores the page.
+// API route or an action created BEFORE the page render. Whether such a store
+// holds the visitor's data cannot be told from how it was written: middleware
+// can fill it with `set`, by mutating a signal's object in place, through a
+// plain field, or with a write that lands after the render began. So the rule
+// is about WHERE the store was created, not how it was written:
 //
-// A store middleware only CREATED or READ (a guard reading a cart count) is
-// still at its initial state when the render begins: it is treated exactly
-// like a store the render created (serialised, never marks), so an app whose
-// loader fills it behaves as before.
+// - a store created before the render is never written into the page unless
+//   it opts in with `sendToPage: [fields]` (and then only those fields), even
+//   when the render reads it. The page still RENDERS with it; the browser
+//   starts that store from its own `setup()` values.
+// - the render looking it up (`useStore()`), or a `sendToPage` store being
+//   serialised, marks the request per-visitor, so no shared cache (ISR, a CDN
+//   told `public`) stores the page. `@pyreon/runtime-server` records which
+//   registry entries were created before the render and marks the lookup; a
+//   store created before the render is also watched, so a write to one the
+//   page reaches through `ctx.locals` marks it too.
 //
-// "Written" = a change notification from one of the store's signals while the
-// request is before its render: `set` / `update` / `patch` / `reset` to a
-// DIFFERENT value. Writing the value a field already holds (`user = null` on a
-// store that starts `null`) notifies nothing, so it is not a write, and the
-// state still equals its initial values: nothing per-visitor is in it.
-// Mutating a signal's object IN PLACE without `set` is invisible to the store
-// (as to every subscriber) and is not tracked.
+// Consequence: middleware that merely creates or reads a store the render
+// reads (a guard reading a session that is empty for anonymous visitors)
+// makes every such page per-visitor. Create request stores in middleware only
+// when there is visitor data to put in them, or pass the data through the
+// route loader.
 //
 // The request phase comes from `@pyreon/runtime-server`'s seam; outside a
 // server entry's request (a browser, SSG, a bare render) there is no phase and
@@ -86,38 +85,14 @@ const _ssrExcluded = new WeakSet<object>()
 interface RequestPhaseSeam {
   phase(): number
   perVisitor(what: string): void
+  preRender(registry: Map<string, unknown>, key: string): boolean
 }
 
-interface WatchableStore {
-  subscribe(callback: () => void): () => void
-}
-
-/** Store instances whose state was written in a request before its render. Weak. */
-const _beforeRender = new WeakSet<object>()
 /** Per store instance, the only state fields written into a page (`sendToPage`). Weak. */
 const _sendToPage = new WeakMap<object, readonly string[]>()
 
 function phaseSeam(): RequestPhaseSeam | undefined {
   return (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
-}
-
-/**
- * @internal — called by `defineStore` when it CREATES a request store. Before
- * the render, watch the store until its first write (deny + mark) or until the
- * render begins (then it is the render's, untouched). Gated on the request
- * phase only (never on `typeof document`: a server may register DOM globals).
- */
-export function trackStoreCreated(id: string, api: object): void {
-  const seam = phaseSeam()
-  if (seam === undefined || seam.phase() !== 1) return
-  const off = (api as WatchableStore).subscribe(() => {
-    if (seam.phase() === 1) {
-      _beforeRender.add(api)
-      seam.perVisitor(`store "${id}"`)
-    }
-    // One verdict per store: written before the render, or the render's own.
-    off()
-  })
 }
 
 /** @internal — a new store's `ssr` and `sendToPage` options, recorded by `defineStore`. */
@@ -131,20 +106,22 @@ const _warnedPreRenderRead = new WeakSet<object>()
 
 /**
  * @internal dev only — `defineStore`'s hook reports every use of an existing
- * store. A RENDER using a store WRITTEN before it renders with server state
+ * store. A RENDER using a store created before it renders with server state
  * the browser never receives: say so, once per store definition.
  */
-export function devCheckPreRenderUse(id: string, api: object, definition: object): void {
-  if (!_beforeRender.has(api) || _sendToPage.has(api) || _warnedPreRenderRead.has(definition)) return
-  if (phaseSeam()?.phase() !== 2) return
+export function devCheckPreRenderUse(id: string, api: object, definition: object, registry: Map<string, unknown>): void {
+  if (_sendToPage.has(api) || _warnedPreRenderRead.has(definition)) return
+  const seam = phaseSeam()
+  if (seam === undefined || seam.phase() !== 2 || !seam.preRender(registry, id)) return
   _warnedPreRenderRead.add(definition)
   if (process.env.NODE_ENV !== 'production') {
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] Store "${id}" was written before the page render (by middleware, an API route or an action) and is ` +
+      `[Pyreon] Store "${id}" was created before the page render (by middleware, an API route or an action) and is ` +
         "read by the render. Its state is NOT sent to the browser, which starts it from setup()'s initial values, so " +
-        'text rendered from it can change on hydration. Pass the fields the page needs through the route loader ' +
-        `(recommended), or declare them on the store: defineStore("${id}", setup, { sendToPage: ['field'] }).`,
+        'text rendered from it can change on hydration, and the page is per-visitor (no shared cache stores it). Pass ' +
+        'the fields the page needs through the route loader (recommended), or declare them on the store: ' +
+        `defineStore("${id}", setup, { sendToPage: ['field'] }).`,
     )
   }
 }
@@ -158,10 +135,9 @@ export function devCheckPreRenderUse(id: string, api: object, definition: object
  * Stores defined with `{ ssr: false }` or `{ shareAcrossRequests: true }`
  * are always skipped. A store declared with `sendToPage: [fields]` writes
  * only those fields. Inside a server request (`@pyreon/server` /
- * `@pyreon/zero`), a store WRITTEN before the page render (by middleware, an
+ * `@pyreon/zero`), a store CREATED before the page render (by middleware, an
  * API route or an action) is skipped unless it declares `sendToPage`, even
- * when the render reads it: deny by default. One middleware only created or
- * read is serialised like a store the render created.
+ * when the render reads it, however it was written: deny by default.
  *
  * @param filter optional `(id) => boolean` to scope which stores are dehydrated
  *   — exclude server-only / sensitive stores from the client payload, e.g.
@@ -196,16 +172,20 @@ export function dehydrateStores(
   const registry = getRegistry()
   // Inside a server entry's request (phase 1 or 2): deny what was created
   // before the render unless the store opted in (see above).
-  const inRequest = (phaseSeam()?.phase() ?? 0) !== 0
+  const seam = phaseSeam()
+  const inRequest = seam !== undefined && seam.phase() !== 0
   const out: Record<string, Record<string, unknown>> = {}
   for (const [id, api] of registry) {
     const fields = _sendToPage.get(api as object)
-    if (inRequest && fields === undefined && _beforeRender.has(api as object)) continue
+    const preRender = inRequest && seam.preRender(registry, id)
+    if (preRender && fields === undefined) continue
     // `ssr: false` stores (sessions, tokens, anything user-private) are never
     // inlined into the HTML — the per-store opt-out the app-wide `filter`
     // could only express from the server entry, far from the store itself.
     if (_ssrExcluded.has(api as object)) continue
     if (filter && !filter(id)) continue
+    // A pre-render store's opted-in fields reach the page: it is per-visitor.
+    if (preRender) seam.perVisitor(`store "${id}"`)
     // `.state` already returns a fresh snapshot object of the signal values.
     const state = (api as HydratableStore).state
     out[id] = fields === undefined ? state : pick(state, fields)

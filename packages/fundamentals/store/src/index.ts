@@ -96,7 +96,7 @@ export { dehydrateStores, hydrateStores, type StoreStateKey } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry, getSharedRegistry } from './registry'
-import { consumeHydration, devCheckPreRenderUse, markStoreServerOptions, type StoreStateKey, trackStoreCreated } from './hydration'
+import { consumeHydration, devCheckPreRenderUse, markStoreServerOptions, type StoreStateKey } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -228,13 +228,15 @@ export interface StoreOptions<T extends Record<string, unknown> = Record<string,
   /**
    * The ONLY state fields of this store written into a server-rendered page
    * (`window.__PYREON_STORE_STATE__`), and the opt-in that sends a store
-   * WRITTEN before the page render at all.
+   * CREATED before the page render at all.
    *
-   * On a server, a store WRITTEN before the render (by middleware, an API
-   * route or an action: a session an auth middleware filled) is never
-   * written into the page, even when the render reads it, unless it declares
-   * `sendToPage`: the page renders with it, the browser starts it from
-   * `setup()`'s values. Declare the fields the browser may see, never the
+   * On a server, a store created before the render (by middleware, an API
+   * route or an action: a session an auth middleware filled, however it was
+   * written, in place or not) is never written into the page, even when the
+   * render reads it, unless it declares `sendToPage`: the page renders with
+   * it, the browser starts it from `setup()`'s values. The render reading such
+   * a store makes the page per-visitor (no shared cache stores it), with or
+   * without `sendToPage`. Declare the fields the browser may see, never the
    * whole store: `{ sendToPage: ['user'] }` beside an `accessToken` keeps the
    * token on the server. A store the render itself creates serialises whole
    * unless `sendToPage` narrows it. `ssr: false` wins over it.
@@ -831,7 +833,7 @@ function defineSetupStore<T extends Record<string, unknown>>(
           )
         }
       }
-      if (process.env.NODE_ENV !== 'production' && !shared) devCheckPreRenderUse(id, cached as object, setup)
+      if (process.env.NODE_ENV !== 'production' && !shared) devCheckPreRenderUse(id, cached as object, setup, registry)
       return cached as StoreApi<T>
     }
 
@@ -852,7 +854,6 @@ function defineSetupStore<T extends Record<string, unknown>>(
     // snapshot, and before any render can dehydrate it.
     markStoreServerOptions(api, ssr, sendToPage)
     registry.set(id, api)
-    if (!shared) trackStoreCreated(id, api)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber
     // can attach, so it hits the fast no-subscriber patch path.

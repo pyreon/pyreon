@@ -31,13 +31,7 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { REMOTE_ADDRESS } from '@pyreon/server'
-import {
-  _holdResponseBody,
-  _perVisitorHeaderValue,
-  _requestPerVisitor,
-  _sharedCacheControl,
-  PER_VISITOR_HEADER,
-} from '@pyreon/runtime-server/internal'
+import { _holdResponseBody, _privateIfPerVisitor, PER_VISITOR_HEADER } from '@pyreon/runtime-server/internal'
 import { recordResponseError } from './response-hooks'
 
 type RequestHandler = (req: Request) => Promise<Response>
@@ -81,13 +75,9 @@ function applyMiddlewareHeaders(res: Response, headers: Headers): Response {
   }
   // A `public` this request's middleware set, on a request whose middleware
   // also wrote per-visitor state, is downgraded as for a rendered page (#5012).
-  const cc = out.get('cache-control')
-  const shared = _sharedCacheControl(cc)
-  if (shared !== null && shared !== cc) {
-    out.set('cache-control', shared)
-    out.set(PER_VISITOR_HEADER, _perVisitorHeaderValue(_requestPerVisitor() ?? ''))
-    changed = true
-  }
+  // A page that was per-visitor when it rendered (cached under a key
+  // declared per visitor, its stored header names why) stays private too.
+  if (_privateIfPerVisitor(out, res.headers.get(PER_VISITOR_HEADER) ?? undefined)) changed = true
   const cookies = headers.getSetCookie()
   if (cookies.length > 0) {
     out.delete('set-cookie')

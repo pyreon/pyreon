@@ -43,11 +43,8 @@ import {
   _holdResponseBody,
   _inRequestScope,
   _openRequestScope,
-  _perVisitorHeaderValue,
+  _privateIfPerVisitor,
   _renderPosition,
-  _requestPerVisitor,
-  _sharedCacheControl,
-  PER_VISITOR_HEADER,
 } from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
@@ -245,19 +242,13 @@ function logServerError(what: string, path: string, err: unknown): void {
 
 /**
  * A page's headers with a shared-cache `Cache-Control` the app set downgraded
- * to `private` when the request is per-visitor: its middleware created
- * request-scoped state before the render (a session store), so a CDN must not
- * replay the page to the next visitor (#5012). Known before the render
- * starts, so a streamed page's headers get it too.
+ * to `private` when the request is per-visitor: its render read request-scoped
+ * state created before it (a session store middleware filled), so a CDN must
+ * not replay the page to the next visitor (#5012). A streamed page decides
+ * before its body renders, on the conservative check (`_beginRender(true)`).
  */
 function privateIfPerVisitor(headers: Headers): Headers {
-  const value = headers.get('cache-control')
-  const next = _sharedCacheControl(value)
-  if (next !== null && next !== value) {
-    headers.set('cache-control', next)
-    // Say why, so a cache that switched off is diagnosable in production.
-    headers.set(PER_VISITOR_HEADER, _perVisitorHeaderValue(_requestPerVisitor() ?? ''))
-  }
+  _privateIfPerVisitor(headers)
 
   return headers
 }
@@ -331,8 +322,8 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // Hook order: the per-visitor `Cache-Control` downgrade is applied when
   // `handle` builds the page response, BEFORE the hooks run, so a hook
   // (compression reads `no-transform`) sees the final header and the logger
-  // logs the status as sent. No framework hook writes `Cache-Control`, so a
-  // hook never undoes the downgrade (`handler-response-hooks.test.ts`).
+  // logs the status as sent; `applyResponseHooks` applies it once more to the
+  // final response, so a hook that sets `public` cannot undo it.
   // The hooks run for every request this handler claims first; an outer entry
   // (zero's `createServer`) that claimed the request runs them itself.
   const hooked = withResponseHooks(handle)
@@ -428,7 +419,8 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       // renderer that `renderPage` centralizes. Preload + redirect handling
       // here mirror renderPage's semantics.
       return _inRequestScope(async () => {
-        _beginRender()
+        // Streamed: the headers go out before the body renders.
+        _beginRender(true)
         try {
           provideRequestLocals(ctx.locals)
           // Resolve lazy COMPONENTS into the cache AND run loaders before the

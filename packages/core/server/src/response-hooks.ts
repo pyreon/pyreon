@@ -1,4 +1,4 @@
-import { _releaseResponseBody } from '@pyreon/runtime-server/internal'
+import { _privateIfPerVisitor, _releaseResponseBody } from '@pyreon/runtime-server/internal'
 import type { MiddlewareContext } from './middleware'
 
 // ─── response-hooks.ts ──────────────────────────────────────────────────────
@@ -146,7 +146,27 @@ export async function applyResponseHooks(req: Request, response: Response): Prom
     }
   }
 
-  return out
+  return keepPrivate(out)
+}
+
+/**
+ * The per-visitor `Cache-Control` downgrade, applied again to the FINAL
+ * response (#5031 review): a hook that set `public` on a per-visitor
+ * request's response must not undo it. Runs inside the request's scope (every
+ * entry calls `applyResponseHooks` there). Immutable headers (a
+ * `Response.redirect`) are copied onto a new response only when they change.
+ */
+function keepPrivate(response: Response): Response {
+  try {
+    _privateIfPerVisitor(response.headers)
+
+    return response
+  } catch {
+    const headers = new Headers(response.headers)
+    if (!_privateIfPerVisitor(headers)) return response
+
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+  }
 }
 
 /**

@@ -220,3 +220,26 @@ describe('response hooks release a held body they replace (finding 6)', () => {
   })
 })
 
+
+describe('response hooks cannot undo the per-visitor downgrade (#5031 review round 4, finding 4)', () => {
+  it('a hook that sets public on a per-visitor request: the final response is private again', async () => {
+    const hook = (res: Response) => {
+      const headers = new Headers(res.headers)
+      headers.set('cache-control', 'public, s-maxage=60')
+      return new Response(res.body, { status: res.status, headers })
+    }
+    const run = (perVisitor: boolean) => {
+      const req = new Request('http://x/p')
+      return inRequest(req, perVisitor, async () => {
+        onResponse(ctxFor(req), hook)
+        return applyResponseHooks(req, new Response('page', { headers: { 'cache-control': 'private' } }))
+      })
+    }
+    const marked = await run(true)
+    expect(marked.headers.get('cache-control')).toBe('private')
+    expect(marked.headers.get('x-pyreon-per-visitor')).toBe('store "session"')
+    expect(await marked.text()).toBe('page')
+    // An anonymous request keeps what the hook chose.
+    expect((await run(false)).headers.get('cache-control')).toBe('public, s-maxage=60')
+  })
+})

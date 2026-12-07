@@ -16,6 +16,7 @@ export {
   _linkSubrequest,
   _openRequestScope,
   _perVisitorHeaderValue,
+  _privateIfPerVisitor,
   _releaseResponseBody,
   _requestPerVisitor,
   _sharedCacheControl,

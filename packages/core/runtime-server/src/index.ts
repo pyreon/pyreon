@@ -418,16 +418,137 @@ interface RequestCtx {
   /**
    * A server entry's request state (#5012), shared by reference with every
    * fork of the request: whether its page render has started (`_beginRender`),
-   * the first request-scoped state created or written BEFORE it (`perVisitor`:
-   * the request is per-visitor), and whether it ended.
+   * why the request is per-visitor, and whether it ended.
    */
   readonly entry?: EntryState
 }
 
 interface EntryState {
+  /** The page render has started (`_beginRender`). */
   rendering: boolean
-  perVisitor: string | undefined
+  /** A streamed render: its headers go out before its body renders (the conservative check). */
+  streaming: boolean
   ended: boolean
+  /**
+   * Why the request is per-visitor, once known (sticky): the render looked up
+   * request-scoped state created before it, a store created before it was
+   * written, or a context frame was provided before it.
+   */
+  perVisitor: string | undefined
+  /**
+   * The first request-scoped entry a package that keeps its own per-request
+   * state (`@pyreon/query`'s caches) created before the render. Only the
+   * conservative check of a streamed page reads it.
+   */
+  preRenderEntry: string | undefined
+  /**
+   * Pre-render entries the render looked up in a registry with an inert probe
+   * (`RegistrySeamDef.inertKey`), with the value it got: they mark the request
+   * unless still inert when the request is asked.
+   */
+  readonly pendingReads: Map<RequestRegistry, Map<string, unknown>>
+}
+
+/**
+ * A server entry's per-request registry (#5031 review round 4). Records which
+ * keys were created BEFORE the render; the render looking one up (`get`)
+ * marks the request per-visitor. However middleware put a visitor's data into
+ * such an entry (a `set`, an in-place mutation, a plain field, a write still
+ * in flight), the page that READS it is per-visitor.
+ */
+class RequestRegistry extends Map<string, unknown> {
+  /** Keys created before the render (and not since deleted or replaced by the render). */
+  readonly pre: Set<string> = new Set()
+
+  constructor(
+    readonly seam: RegistrySeam,
+    readonly entry: EntryState,
+  ) {
+    super()
+  }
+
+  override set(key: string, value: unknown): this {
+    const entry = this.entry
+    if (!entry.ended) {
+      if (entry.rendering) this.pre.delete(key)
+      else {
+        this.pre.add(key)
+        if (this.seam.watchWrites === true) watchWrites(entry, `${this.seam.name} "${key}"`, value)
+      }
+    }
+
+    return super.set(key, value)
+  }
+
+  override get(key: string): unknown {
+    const value = super.get(key)
+    if (value !== undefined && this.entry.rendering && !this.entry.ended && this.pre.has(key)) {
+      readBeforeRender(this, key, value)
+    }
+
+    return value
+  }
+
+  override delete(key: string): boolean {
+    this.pre.delete(key)
+
+    return super.delete(key)
+  }
+
+  /** The value under `key` without counting as a lookup. */
+  peek(key: string): unknown {
+    return super.get(key)
+  }
+}
+
+/** The render looked up `key`, created before it: mark the request (or, for an inert-capable registry, decide when asked). */
+function readBeforeRender(map: RequestRegistry, key: string, value: unknown): void {
+  const entry = map.entry
+  if (entry.perVisitor !== undefined) return
+  if (map.seam.inertKey === undefined) {
+    entry.perVisitor = `${map.seam.name} "${key}"`
+    return
+  }
+  let reads = entry.pendingReads.get(map)
+  if (reads === undefined) entry.pendingReads.set(map, (reads = new Map()))
+  reads.set(key, value)
+}
+
+/** Is `value` (under `key` in `seam`'s registry) an entry that cannot hold visitor data, per its package's probe? */
+function isInert(seam: RegistrySeam, key: string, value: unknown): boolean {
+  if (seam.inertKey === undefined) return false
+  const probe = (globalThis as unknown as Record<string, unknown>)[seam.inertKey]
+
+  return typeof probe === 'function' && (probe as (key: string, value: unknown) => boolean)(key, value) === true
+}
+
+/** The first pre-render entry the render looked up that is not inert now. */
+function pendingReadReason(entry: EntryState): string | undefined {
+  for (const [map, reads] of entry.pendingReads) {
+    for (const [key, value] of reads) if (!isInert(map.seam, key, value)) return `${map.seam.name} "${key}"`
+  }
+
+  return undefined
+}
+
+/**
+ * Watch a store created before the render: its first change notification
+ * while the request is live marks the request (`watchWrites`). Covers a store
+ * the page reaches without a registry lookup (through `ctx.locals`).
+ */
+function watchWrites(entry: EntryState, reason: string, value: unknown): void {
+  const subscribe = (value as { subscribe?: unknown } | null)?.subscribe
+  if (typeof subscribe !== 'function') return
+  let off: (() => void) | undefined
+  let fired = false
+  const onWrite = (): void => {
+    if (fired) return
+    fired = true
+    if (!entry.ended) entry.perVisitor ??= reason
+    off?.()
+  }
+  off = (subscribe as (this: unknown, cb: () => void) => () => void).call(value, onWrite)
+  if (fired) off()
 }
 
 interface RenderPosition {
@@ -468,7 +589,14 @@ _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 function newRequestCtx(request?: object, styler?: Record<string, unknown>): RequestCtx {
   const req: RequestCtx = { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0, scope: undefined } }
   if (request === undefined) return req
-  const entry: EntryState = { rendering: false, perVisitor: undefined, ended: false }
+  const entry: EntryState = {
+    rendering: false,
+    streaming: false,
+    ended: false,
+    perVisitor: undefined,
+    preRenderEntry: undefined,
+    pendingReads: new Map(),
+  }
 
   return { ...req, request, styler: styler ?? {}, entry }
 }
@@ -655,7 +783,9 @@ function openRequest<T>(fn: (req: RequestCtx) => T): T {
 function withRegistries(req: RequestCtx): RequestCtx {
   for (const seam of _registrySeams) {
     if (!seam.active) tryAutoWireRegistryIsolation(seam)
-    if (seam.active) req.registries.push([seam, new Map<string, unknown>()])
+    if (!seam.active) continue
+    // A server entry's registries record what was created before its render.
+    req.registries.push([seam, req.entry === undefined ? new Map<string, unknown>() : new RequestRegistry(seam, req.entry)])
   }
 
   return req
@@ -676,20 +806,29 @@ function enterRequest<T>(req: RequestCtx, fn: () => T): T {
 
 // The server entries' request scope (`request-scope.ts`, #5012).
 _setRequestScopeImpl({
-  beginRender(): void {
+  beginRender(streaming: boolean): void {
     const req = _contextAls.getStore()
     const entry = req?.entry
     if (entry === undefined || entry.rendering) return
+    entry.perVisitor ??= contextChannel(req as RequestCtx)
     entry.rendering = true
-    entry.perVisitor ??= preRenderChannel(req as RequestCtx)
+    entry.streaming = streaming
   },
   perVisitor(): string | undefined {
     const req = _contextAls.getStore()
     const entry = req?.entry
     if (entry === undefined) return undefined
-    // Before the render (a cache HIT never renders) the channels are read
-    // now; `beginRender` fixes them for the rest of the request.
-    return entry.perVisitor ?? (entry.rendering ? undefined : preRenderChannel(req as RequestCtx))
+    if (entry.perVisitor === undefined) {
+      // Before the render (a cache HIT never renders): what is known so far
+      // (writes, context frames). From the render on: what it looked up, plus
+      // for a streamed page every entry created before it (its headers went
+      // out before the body could look anything up).
+      entry.perVisitor = !entry.rendering
+        ? contextChannel(req as RequestCtx)
+        : (pendingReadReason(entry) ?? (entry.streaming ? anyPreRenderEntry(req as RequestCtx) : undefined))
+    }
+
+    return entry.perVisitor
   },
   open(request: object): RequestScope {
     const active = _contextAls.getStore()
@@ -741,24 +880,27 @@ _setRequestScopeImpl({
   },
 })
 
+/** A context frame middleware pushed (`provide()` / `pushContext`) above the request's own first frame. */
+function contextChannel(req: RequestCtx): string | undefined {
+  return req.stack.length > 1 ? 'context provided before the render (provide() / pushContext in middleware)' : undefined
+}
+
 /**
- * The request-scoped channel, other than those that track their own writes
- * (`@pyreon/store`, `@pyreon/query`), through which state written before the
- * render reaches it (#5031 review): an entry in a registry declared
- * `'any-entry'` (a state-tree hook, `@pyreon/storage`), or a context frame
- * middleware pushed (`provide()` / `pushContext`) above the request's own
- * first frame. `undefined` when there is none.
+ * The conservative check a streamed page's headers need (they go out before
+ * its body renders): any request-scoped entry created before the render that
+ * its package does not call inert, in a registry here or in a package that
+ * keeps its own (`preRenderEntry`, `@pyreon/query`).
  */
-function preRenderChannel(req: RequestCtx): string | undefined {
+function anyPreRenderEntry(req: RequestCtx): string | undefined {
   for (const [seam, map] of req.registries) {
-    if (seam.preRender !== 'any-entry' || map.size === 0) continue
-    const key = map.keys().next().value as string
-
-    return `${seam.name} "${key}"`
+    if (!(map instanceof RequestRegistry)) continue
+    for (const key of map.pre) {
+      const value = map.peek(key)
+      if (value !== undefined && !isInert(seam, key, value)) return `${seam.name} "${key}"`
+    }
   }
-  if (req.stack.length > 1) return 'context provided before the render (provide() / pushContext in middleware)'
 
-  return undefined
+  return req.entry?.preRenderEntry
 }
 
 /** Ended server-request owner scopes, for the dev warning below. Dev only; weak. */
@@ -784,13 +926,16 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 // The request phase seam (#5012) for packages that keep request-scoped state
-// and must know whether the page render has started (`@pyreon/store`,
-// `@pyreon/query`), without depending on this package. `phase()`: 0 outside a
-// server entry's request (or after it ended), 1 before its page render, 2
-// during it. `perVisitor(what)`: request-scoped state was created or written
-// before the render (by middleware, an API route or an action), so the
-// request is per-visitor: never written into the page unless opted in, and no
-// shared cache may store it (see `_requestPerVisitor`, `_sharedCacheControl`).
+// (`@pyreon/store`, `@pyreon/query`), without depending on this package.
+// `phase()`: 0 outside a server entry's request (or after it ended), 1 before
+// its page render, 2 during it. `perVisitor(what)`: the render read state
+// created before it (or such state was written), so the request is
+// per-visitor: no shared cache may store it (see `_requestPerVisitor`,
+// `_sharedCacheControl`). `createdBeforeRender(what)`: a package that keeps
+// its own per-request state created an entry before the render (the
+// conservative check of a streamed page). `preRender(map, key)`: was `key`
+// created in the request's registry `map` before the render (a store denied
+// from the page unless it opts in).
 ;(globalThis as { __PYREON_REQUEST_PHASE__?: unknown }).__PYREON_REQUEST_PHASE__ = {
   phase(): number {
     const entry = _contextAls.getStore()?.entry
@@ -800,7 +945,14 @@ if (process.env.NODE_ENV !== 'production') {
   },
   perVisitor(what: string): void {
     const entry = _contextAls.getStore()?.entry
-    if (entry !== undefined && entry.perVisitor === undefined) entry.perVisitor = what
+    if (entry !== undefined && !entry.ended) entry.perVisitor ??= what
+  },
+  createdBeforeRender(what: string): void {
+    const entry = _contextAls.getStore()?.entry
+    if (entry !== undefined && !entry.ended && !entry.rendering) entry.preRenderEntry ??= what
+  },
+  preRender(map: Map<string, unknown>, key: string): boolean {
+    return map instanceof RequestRegistry && map.pre.has(key)
   },
 }
 

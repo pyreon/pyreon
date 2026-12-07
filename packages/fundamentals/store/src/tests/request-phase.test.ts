@@ -1,51 +1,96 @@
 // @vitest-environment node
 //
-// #5012 review: on a server, a store created BEFORE the page render is never
-// serialised into the page unless it declares `sendToPage` (deny by default),
-// and creating one reports the request as per-visitor. Driven through the request-phase seam `@pyreon/runtime-server`
-// publishes (`__PYREON_REQUEST_PHASE__`), faked here.
+// #5012 / #5031 review: on a server, a store created BEFORE the page render is
+// never serialised into the page unless it declares `sendToPage` (deny by
+// default), and the render READING it (or a write to it) reports the request
+// as per-visitor, however its data got there. Driven through the real
+// `@pyreon/runtime-server` request scope.
 import { signal } from '@pyreon/reactivity'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defineSchemaStore, defineStore, dehydrateStores, setStoreRegistryProvider } from '../index'
+import '@pyreon/runtime-server'
+import { _beginRender, _openRequestScope, _requestPerVisitor } from '@pyreon/runtime-server/internal'
+import { describe, expect, it, vi } from 'vitest'
+import { defineSchemaStore, defineStore, dehydrateStores } from '../index'
 
-type Seam = { phase(): number; perVisitor(what: string): void }
-const g = globalThis as { __PYREON_REQUEST_PHASE__?: Seam }
-
-function fakeRequest() {
-  const registry = new Map<string, unknown>()
-  const reasons: string[] = []
-  let phase = 1
-  g.__PYREON_REQUEST_PHASE__ = { phase: () => phase, perVisitor: (what) => void reasons.push(what) }
-  setStoreRegistryProvider(() => registry)
-
-  return { registry, reasons, render: () => (phase = 2), end: () => (phase = 0) }
+interface Req {
+  /** Start the page render (`_beginRender`). */
+  render(): void
+  /** Why the request is per-visitor so far. */
+  reason(): string | undefined
 }
 
-afterEach(() => {
-  delete g.__PYREON_REQUEST_PHASE__
-  setStoreRegistryProvider(() => undefined)
-})
+/** Run `fn` inside a server entry's request scope, as `createHandler` does. */
+async function inRequest(fn: (req: Req) => void | Promise<void>): Promise<void> {
+  const scope = _openRequestScope(new Request('http://x/'))
+  try {
+    await scope.run(async () => fn({ render: () => _beginRender(), reason: () => _requestPerVisitor() }))
+  } finally {
+    scope.release()
+  }
+}
 
 describe('store use per request phase', () => {
-  it('deny by default: a store WRITTEN before the render is never serialised, even when the render reads it', () => {
+  it('deny by default: a store created before the render is never serialised, even when the render reads it', async () => {
     const useSession = defineStore('phase-session', () => ({ user: signal<string | null>(null) }))
     const useSecret = defineStore('phase-secret', () => ({ token: signal('t') }))
     const useView = defineStore('phase-view', () => ({ tab: signal('home') }))
-    const req = fakeRequest()
-    useSession().store.user.set('alice') // middleware
-    useSecret().store.token.set('tok-alice') // middleware, never rendered
-    req.render()
-    expect(useSession().store.user()).toBe('alice') // the layout renders it
-    useView() // created by the render
-    // Known before the render: each store middleware wrote.
-    expect(req.reasons).toEqual(['store "phase-session"', 'store "phase-secret"'])
-    expect(dehydrateStores()).toEqual({ 'phase-view': { tab: 'home' } })
-    // After the request ended (or outside one) the whole registry is serialised, as before.
-    req.end()
-    expect(Object.keys(dehydrateStores()).sort()).toEqual(['phase-secret', 'phase-session', 'phase-view'])
+    await inRequest((req) => {
+      useSession().store.user.set('alice') // middleware
+      useSecret().store.token.set('tok-alice') // middleware, never rendered
+      // Known before the render: the first store middleware wrote.
+      expect(req.reason()).toBe('store "phase-session"')
+      req.render()
+      expect(useSession().store.user()).toBe('alice') // the layout renders it
+      useView() // created by the render
+      expect(dehydrateStores()).toEqual({ 'phase-view': { tab: 'home' } })
+    })
   })
 
-  it('sendToPage: opts a pre-render store in, with ONLY the listed fields (a token beside them stays on the server)', () => {
+  it('#5031 round 4: the render READING a store created before it marks the request, however it was written (S1–S3)', async () => {
+    const useInPlace = defineStore('phase-inplace', () => ({ session: signal<{ user: string | null }>({ user: null }) }))
+    const useSameRef = defineStore('phase-sameref', () => ({ session: signal<{ user: string | null }>({ user: null }) }))
+    const usePlain = defineStore('phase-plain', () => ({ meta: { user: '' }, n: signal(0) }))
+    for (const [use, write] of [
+      [useInPlace, () => (useInPlace().store.session().user = 'alice')],
+      [useSameRef, () => useSameRef().store.session.update((s) => ((s.user = 'alice'), s))],
+      [usePlain, () => (usePlain().store.meta.user = 'alice')],
+    ] as const) {
+      await inRequest((req) => {
+        write()
+        req.render()
+        // No change notification: nothing known yet. The page reads it:
+        expect(req.reason()).toBeUndefined()
+        use()
+        expect(req.reason()).toMatch(/^store "phase-/)
+        expect(dehydrateStores()).toEqual({})
+      })
+    }
+  })
+
+  it('a store created before the render that the render never reads, never written, does not mark', async () => {
+    const useGuard = defineStore('phase-guard', () => ({ user: signal<string | null>(null) }))
+    const usePage = defineStore('phase-page', () => ({ n: signal(1) }))
+    await inRequest((req) => {
+      expect(useGuard().store.user()).toBeNull() // an auth guard reads it
+      req.render()
+      usePage()
+      expect(req.reason()).toBeUndefined()
+      expect(dehydrateStores()).toEqual({ 'phase-page': { n: 1 } })
+    })
+  })
+
+  it('a write that lands after the render began (S4) is still a store created before the render', async () => {
+    const useLate = defineStore('phase-late', () => ({ user: signal<string | null>(null) }))
+    await inRequest(async (req) => {
+      const s = useLate()
+      const late = Promise.resolve().then(() => s.store.user.set('alice'))
+      req.render()
+      await late
+      expect(req.reason()).toBe('store "phase-late"')
+      expect(dehydrateStores()).toEqual({})
+    })
+  })
+
+  it('sendToPage: opts a pre-render store in, with ONLY the listed fields (a token beside them stays on the server)', async () => {
     const useAuth = defineStore(
       'phase-auth',
       () => ({ user: signal<string | null>(null), accessToken: signal<string | null>(null) }),
@@ -55,50 +100,61 @@ describe('store use per request phase', () => {
       // A listed name that is not state (a stale list) is skipped.
       sendToPage: ['items', 'gone' as 'items'],
     })
-    const req = fakeRequest()
-    useAuth().store.user.set('alice')
-    useAuth().store.accessToken.set('SECRET')
-    req.render()
-    useCart().store.items.set(['apple'])
-    expect(dehydrateStores()).toEqual({ 'phase-auth': { user: 'alice' }, 'phase-cart': { items: ['apple'] } })
-    req.end()
-    // Outside a request the field list still applies.
-    expect(dehydrateStores()['phase-auth']).toEqual({ user: 'alice' })
+    await inRequest((req) => {
+      useAuth().store.user.set('alice')
+      useAuth().store.accessToken.set('SECRET')
+      req.render()
+      useCart().store.items.set(['apple'])
+      expect(dehydrateStores()).toEqual({ 'phase-auth': { user: 'alice' }, 'phase-cart': { items: ['apple'] } })
+      expect(req.reason()).toBe('store "phase-auth"')
+    })
   })
 
-  it('dev: a render reading a pre-render store (not sendToPage) warns once, naming the store and the fixes', () => {
+  it('a pre-render sendToPage store only read (never written) marks the request when serialised', async () => {
+    const useView = defineStore('phase-view-sent', () => ({ tab: signal('home') }), { sendToPage: ['tab'] })
+    await inRequest((req) => {
+      useView()
+      req.render()
+      expect(req.reason()).toBeUndefined()
+      expect(dehydrateStores()).toEqual({ 'phase-view-sent': { tab: 'home' } })
+      expect(req.reason()).toBe('store "phase-view-sent"')
+    })
+  })
+
+  it('dev: a render reading a pre-render store (not sendToPage) warns once, naming the store and the fixes', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const useMe = defineStore('phase-me', () => ({ name: signal('bob') }))
     const useOk = defineStore('phase-me-ok', () => ({ name: signal('bob') }), { sendToPage: ['name'] })
-    const req = fakeRequest()
-    useMe().store.name.set('alice')
-    useMe() // middleware using it again: not the render, no warning
-    useOk().store.name.set('alice')
-    expect(warn).not.toHaveBeenCalled()
-    req.render()
-    useMe()
-    useMe()
-    useOk()
+    await inRequest((req) => {
+      useMe().store.name.set('alice')
+      useMe() // middleware using it again: not the render, no warning
+      useOk().store.name.set('alice')
+      expect(warn).not.toHaveBeenCalled()
+      req.render()
+      useMe()
+      useMe()
+      useOk()
+    })
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]![0])).toContain('Store "phase-me" was written before the page render')
+    expect(String(warn.mock.calls[0]![0])).toContain('Store "phase-me" was created before the page render')
     expect(String(warn.mock.calls[0]![0])).toContain("sendToPage: ['field']")
     warn.mockRestore()
   })
 
-  it('dev: a shareAcrossRequests store whose setup uses a per-request store warns once (it would keep the first request’s)', () => {
+  it('dev: a shareAcrossRequests store whose setup uses a per-request store warns once (it would keep the first request’s)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const usePerReq = defineStore('phase-per-req', () => ({ v: signal(1) }))
     const useSharedBad = defineStore('phase-shared-bad', () => ({ inner: signal(usePerReq()) }), {
       shareAcrossRequests: true,
     })
-    fakeRequest()
-    useSharedBad()
-    useSharedBad()
+    await inRequest(() => {
+      useSharedBad()
+      useSharedBad()
+    })
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0]![0])).toContain('"phase-shared-bad"')
     expect(String(warn.mock.calls[0]![0])).toContain('"phase-per-req"')
     // Outside a request (one registry for all) there is nothing to capture.
-    setStoreRegistryProvider(() => undefined)
     const useSharedOk = defineStore('phase-shared-ok', () => ({ inner: signal(usePerReq()) }), {
       shareAcrossRequests: true,
     })
@@ -107,49 +163,41 @@ describe('store use per request phase', () => {
     warn.mockRestore()
   })
 
-  it('a store middleware only WROTE serialises nothing and marks the request per-visitor before the render', () => {
+  it('a store middleware only WROTE serialises nothing and marks the request per-visitor before the render', async () => {
     const useOnlyMw = defineStore('phase-only-mw', () => ({ n: signal(1) }))
-    const req = fakeRequest()
-    useOnlyMw().store.n.set(2)
-    expect(req.reasons).toEqual(['store "phase-only-mw"'])
-    req.render()
-    expect(dehydrateStores()).toEqual({})
+    await inRequest((req) => {
+      useOnlyMw().store.n.set(2)
+      expect(req.reason()).toBe('store "phase-only-mw"')
+      req.render()
+      expect(dehydrateStores()).toEqual({})
+    })
   })
 
-  it('#5031 round 3: a store middleware only CREATED or READ is the render’s: serialised, never marks (probeC3)', () => {
+  it('#5031 round 4: a store middleware only created or READ is denied, and marks once the render reads it (probeC3)', async () => {
     const useCart = defineStore('phase-read-cart', () => ({ items: signal<string[]>([]) }))
-    const req = fakeRequest()
-    expect(useCart().store.items()).toEqual([]) // a guard reads it
-    req.render()
-    useCart().store.items.set(['from-loader']) // the loader fills it
-    expect(req.reasons).toEqual([])
-    expect(dehydrateStores()).toEqual({ 'phase-read-cart': { items: ['from-loader'] } })
+    await inRequest((req) => {
+      expect(useCart().store.items()).toEqual([]) // a guard reads it
+      req.render()
+      useCart().store.items.set(['from-loader']) // the loader fills it
+      expect(req.reason()).toBe('store "phase-read-cart"')
+      expect(dehydrateStores()).toEqual({})
+    })
   })
 
-  it('a pre-render write stays denied when the render writes the store again; writing the value it holds is not a write', () => {
-    const useTok = defineStore('phase-rewritten', () => ({ user: signal(''), token: signal('') }))
-    const useAnon = defineStore('phase-anon', () => ({ user: signal<string | null>(null) }))
-    const req = fakeRequest()
-    useTok().store.token.set('SECRET')
-    useAnon().store.user.set(null) // anonymous: the value it already holds
-    req.render()
-    useTok().store.user.set('alice')
-    expect(req.reasons).toEqual(['store "phase-rewritten"'])
-    expect(dehydrateStores()).toEqual({ 'phase-anon': { user: null } })
-  })
-
-  it('patch before the render is a write; setting the value a field holds is not', () => {
+  it('patch before the render is a write; setting the value a field holds is not (but the store is still denied)', async () => {
     const usePatched = defineStore('phase-patched', () => ({ a: signal(1) }))
     const useReset = defineStore('phase-reset', () => ({ a: signal(1) }))
-    const req = fakeRequest()
-    usePatched().patch({ a: 2 })
-    useReset().store.a.set(1) // the value it holds: no change notification
-    req.render()
-    expect(req.reasons).toEqual(['store "phase-patched"'])
-    expect(Object.keys(dehydrateStores())).toEqual(['phase-reset'])
+    await inRequest((req) => {
+      useReset().store.a.set(1) // the value it holds: no change notification
+      expect(req.reason()).toBeUndefined()
+      usePatched().patch({ a: 2 })
+      expect(req.reason()).toBe('store "phase-patched"')
+      req.render()
+      expect(dehydrateStores()).toEqual({})
+    })
   })
 
-  it('a server with DOM globals: tracking follows the request phase, never typeof document', () => {
+  it('a server with DOM globals: tracking follows the request phase, never typeof document', async () => {
     const g2 = globalThis as { document?: unknown }
     const had = 'document' in g2
     const prev = g2.document
@@ -157,40 +205,42 @@ describe('store use per request phase', () => {
     try {
       const usePre = defineStore('phase-dom-pre', () => ({ n: signal(1) }))
       const useCart = defineStore('phase-dom-cart', () => ({ items: signal<string[]>([]) }))
-      const req = fakeRequest()
-      usePre().store.n.set(5)
-      req.render()
-      useCart().store.items.set(['apple'])
-      expect(dehydrateStores()).toEqual({ 'phase-dom-cart': { items: ['apple'] } })
-      expect(req.reasons).toEqual(['store "phase-dom-pre"'])
+      await inRequest((req) => {
+        usePre().store.n.set(5)
+        req.render()
+        useCart().store.items.set(['apple'])
+        expect(dehydrateStores()).toEqual({ 'phase-dom-cart': { items: ['apple'] } })
+        expect(req.reason()).toBe('store "phase-dom-pre"')
+      })
     } finally {
       if (had) g2.document = prev
       else delete g2.document
     }
   })
 
-  it('a shareAcrossRequests store lives outside the request registry, is never tracked or serialised', () => {
+  it('a shareAcrossRequests store lives outside the request registry, is never tracked or serialised', async () => {
     const useShared = defineStore('phase-shared', () => ({ hits: signal(0) }), { shareAcrossRequests: true })
-    const a = fakeRequest()
-    useShared().store.hits.set(1)
-    a.render()
-    expect(useShared().store.hits()).toBe(1)
-    expect(a.reasons).toEqual([])
-    expect(dehydrateStores()).toEqual({})
-    expect(a.registry.has('phase-shared')).toBe(false)
-    const b = fakeRequest()
-    expect(useShared().store.hits()).toBe(1)
-    b.end()
-    expect(dehydrateStores()).toEqual({})
+    await inRequest((req) => {
+      useShared().store.hits.set(1)
+      req.render()
+      expect(useShared().store.hits()).toBe(1)
+      expect(req.reason()).toBeUndefined()
+      expect(dehydrateStores()).toEqual({})
+    })
+    await inRequest((req) => {
+      expect(useShared().store.hits()).toBe(1)
+      req.render()
+      expect(dehydrateStores()).toEqual({})
+    })
   })
 
-  it('on a server with no request renderer loaded (no seam), nothing is tracked', () => {
+  it('outside any server request, nothing is tracked', () => {
     const usePlain = defineStore('phase-no-seam', () => ({ n: signal(2) }))
     expect(usePlain().store.n()).toBe(2)
     expect(dehydrateStores()['phase-no-seam']).toEqual({ n: 2 })
   })
 
-  it('defineSchemaStore: sendToPage and shareAcrossRequests behave as on defineStore', () => {
+  it('defineSchemaStore: sendToPage and shareAcrossRequests behave as on defineStore', async () => {
     type Auth = { user: string; token: string }
     const schema = {
       '~standard': { version: 1 as const, vendor: 'test', validate: (v: unknown) => ({ value: v as Auth }), types: undefined as unknown as { input: Auth; output: Auth } },
@@ -201,13 +251,14 @@ describe('store use per request phase', () => {
       initial: { n: 0 },
       shareAcrossRequests: true,
     })
-    const a = fakeRequest()
-    useAuth().set({ user: 'alice', token: 'SECRET' })
-    useHits().set({ n: 1 })
-    a.render()
-    expect(dehydrateStores()).toEqual({ 'phase-schema-auth': { user: 'alice' } })
-    expect(a.registry.has('phase-schema-hits')).toBe(false)
-    fakeRequest()
-    expect(useHits().state).toEqual({ n: 1 })
+    await inRequest((req) => {
+      useAuth().set({ user: 'alice', token: 'SECRET' })
+      useHits().set({ n: 1 })
+      req.render()
+      expect(dehydrateStores()).toEqual({ 'phase-schema-auth': { user: 'alice' } })
+    })
+    await inRequest(() => {
+      expect(useHits().state).toEqual({ n: 1 })
+    })
   })
 })

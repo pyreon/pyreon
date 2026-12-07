@@ -1,6 +1,7 @@
 import { _hasRequestOwnerReader, _requestOwner } from '@pyreon/reactivity/internal'
 import type { DehydratedState, DehydrateOptions } from '@tanstack/query-core'
 import {
+  defaultShouldDehydrateMutation,
   defaultShouldDehydrateQuery,
   dehydrate as coreDehydrate,
   MutationCache as CoreMutationCache,
@@ -271,22 +272,80 @@ function buildOwned(core: Fn): Fn {
     if (!_baseOf.has(this)) return core.call(this, client, ...rest)
     const base = _baseOf.get(client)
     const owner = base instanceof QueryClient ? base : client
-    if (!(this instanceof CoreQueryCache)) return core.call(this, owner, ...rest)
+    if (!(this instanceof CoreQueryCache)) return recordBuilt(this, core.call(this, owner, ...rest) as object)
     const outer = _building
     _building = this
     try {
-      return core.call(this, owner, ...rest)
+      return recordBuilt(this, core.call(this, owner, ...rest) as object)
     } finally {
       _building = outer
     }
   }
 }
 
+/**
+ * A request cache built (or found) `built`: before the render, record it as
+ * created before the render (#5031 review round 4), whatever fills it
+ * (`initialData`, `hydrate()`, a fetch, a mutation's variables).
+ */
+function recordBuilt(cache: object, built: object): object {
+  const seam = phaseSeam()
+  if (seam !== undefined && seam.phase() === 1 && !_createdBeforeRender.has(built)) {
+    _createdBeforeRender.add(built)
+    _cachesWithPre.add(cache)
+    seam.createdBeforeRender(readReason(built))
+  }
+
+  return built
+}
+
+/** The per-visitor reason for a query or mutation of a request cache. */
+function readReason(item: object): string {
+  const hash = (item as { queryHash?: string }).queryHash
+
+  return hash === undefined ? 'query mutation' : `query ${hash}`
+}
+
+/**
+ * The render looked up `found` in a request cache (`get`, `getAll`, and the
+ * `find` / `findAll` / client reads built on them): a query or mutation
+ * created before the render marks the request per-visitor (#5031 review
+ * round 4). The data reaching the page is what counts, not how it was
+ * written. One mark per request is enough.
+ */
+function readCheck<T>(cache: object, found: T): T {
+  if (found === undefined || !_cachesWithPre.has(cache)) return found
+  const seam = phaseSeam()
+  if (seam === undefined || seam.phase() !== 2) return found
+  const hit = Array.isArray(found)
+    ? (found as object[]).find((item) => _createdBeforeRender.has(item))
+    : _createdBeforeRender.has(found as object)
+      ? (found as object)
+      : undefined
+  if (hit !== undefined) {
+    _cachesWithPre.delete(cache)
+    seam.perVisitor(readReason(hit))
+  }
+
+  return found
+}
+
+/** A request cache's read (`get` / `getAll`), checked for pre-render entries. */
+function readThrough(name: 'get' | 'getAll', core: Fn): Fn {
+  return {
+    [name](this: object, ...args: unknown[]): unknown {
+      return readCheck(this, core.apply(this, args))
+    },
+  }[name]!
+}
+
 const queryCacheKind = makeKind(
   queryCacheProto,
   {
     build: buildOwned(queryCacheProto.build as Fn),
-    ...(process.env.NODE_ENV !== 'production' ? { get: devGet, notify: devNotify } : {}),
+    get: readThrough('get', process.env.NODE_ENV !== 'production' ? (devGet as Fn) : (queryCacheProto.get as Fn)),
+    getAll: readThrough('getAll', queryCacheProto.getAll as Fn),
+    ...(process.env.NODE_ENV !== 'production' ? { notify: devNotify } : {}),
   },
   // `Subscribable`'s constructor binds `subscribe` as an own field.
   ['config', 'listeners', 'subscribe'],
@@ -294,7 +353,7 @@ const queryCacheKind = makeKind(
 
 const mutationCacheKind = makeKind(
   mutationCacheProto,
-  { build: buildOwned(mutationCacheProto.build as Fn) },
+  { build: buildOwned(mutationCacheProto.build as Fn), getAll: readThrough('getAll', mutationCacheProto.getAll as Fn) },
   ['config', 'listeners', 'subscribe'],
 )
 
@@ -464,56 +523,48 @@ function _target(obj: object): object {
   return request === null || !_scoped.has(obj) ? obj : standIn(obj, request)
 }
 
-// ─── Queries filled before the page render (#5012) ──────────────────────────
-// Deny by default: a query whose data a request's middleware, API route or
-// action FETCHED or WROTE before the page render (a permissions query warmed
-// with a service key) is never dehydrated into that page, even by the app's
-// own `dehydrate(client)` inside the render, unless
-// `shouldDehydrateBeforeRender` lets it through. A fetch STARTED before the
-// render belongs to the code that started it even when it settles during the
-// render. A query the render itself fetches (a `fetch` it starts) or sets
-// (`setQueryData`) dehydrates as before. Creating a query without fetching
-// or writing it (an observer, a `getQueryData` miss) is neither. A pre-render
-// fetch or write marks the request per-visitor (no shared cache stores the
-// page).
+// ─── Queries and mutations created before the page render (#5012) ───────────
+// Deny by default: a query or mutation a request's middleware, API route or
+// action CREATED before the page render (a permissions query warmed with a
+// service key, `initialData`, `hydrate()`, a login mutation) is never
+// dehydrated into that page, even by the app's own `dehydrate(client)` inside
+// the render, unless `shouldDehydrateBeforeRender` lets the query through
+// (mutations created before the render have no opt-in). The render LOOKING
+// ONE UP (`getQueryData`, an observer, `useMutationState`, `dehydrate`) marks
+// the request per-visitor (no shared cache stores the page), however its data
+// got there (#5031 review round 4). A fetch or a write before the render marks
+// it at once too, so a cache in front of the render (ISR) already knows.
 
 /** The request phase seam `@pyreon/runtime-server` publishes (see `@pyreon/store`'s hydration.ts). */
 interface RequestPhaseSeam {
   phase(): number
   perVisitor(what: string): void
+  createdBeforeRender(what: string): void
 }
 
 function phaseSeam(): RequestPhaseSeam | undefined {
   return (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
 }
 
-/** Queries whose current data comes from a fetch or a write before their request's render. Weak. */
-const _filledBeforeRender = new WeakSet<object>()
+/** Queries and mutations a request cache built before its request's render. Weak. */
+const _createdBeforeRender = new WeakSet<object>()
+
+/** Request caches holding an entry created before the render the render has not yet looked up. Weak. */
+const _cachesWithPre = new WeakSet<object>()
 
 interface CacheEvent {
   type: string
-  query: object
-  action?: { type: string; manual?: boolean }
+  query: object & { queryHash: string }
+  action?: { type: string }
 }
 
-/** A request query cache's event: record what was fetched or written before the render. */
+/** A request query cache's event: a fetch or a write before the render marks the request at once. */
 function trackPhase(event: CacheEvent): void {
   if (event.type !== 'updated') return
   const action = event.action?.type
-  const write = action === 'success' && event.action?.manual === true
   if (action !== 'fetch' && action !== 'success') return
   const seam = phaseSeam()
-  if (seam === undefined) return
-  const phase = seam.phase()
-  if (phase === 1) {
-    _filledBeforeRender.add(event.query)
-    seam.perVisitor('the query client')
-  } else if (phase === 2 && (action === 'fetch' || write)) {
-    // The render fetches (or sets) it itself: its data is the render's own.
-    // A fetch the render did NOT start (one middleware started, settling
-    // now) stays the middleware's.
-    _filledBeforeRender.delete(event.query)
-  }
+  if (seam !== undefined && seam.phase() === 1) seam.perVisitor(readReason(event.query))
 }
 
 /** Set while a request's query cache builds a query: the cache that query belongs to (see `buildOwned`). */
@@ -669,10 +720,10 @@ function scopedDehydrate(client: CoreQueryClient, options: PyreonDehydrateOption
 }
 
 /**
- * `dehydrate`'s options during a server request's RENDER: a query filled before
- * the render is left out unless `shouldDehydrateBeforeRender` accepts it; every
- * other query goes through the usual filter (the caller's, the client's
- * default, TanStack's).
+ * `dehydrate`'s options during a server request's RENDER: a query created
+ * before the render is left out unless `shouldDehydrateBeforeRender` accepts
+ * it, a mutation created before it always; everything else goes through the
+ * usual filter (the caller's, the client's default, TanStack's).
  */
 function renderOptions(client: CoreQueryClient, options: PyreonDehydrateOptions): DehydrateOptions {
   const base =
@@ -681,10 +732,16 @@ function renderOptions(client: CoreQueryClient, options: PyreonDehydrateOptions)
     defaultShouldDehydrateQuery
   const before = options.shouldDehydrateBeforeRender
 
+  const baseMutation =
+    options.shouldDehydrateMutation ??
+    client.getDefaultOptions().dehydrate?.shouldDehydrateMutation ??
+    defaultShouldDehydrateMutation
+
   return {
     ...options,
     shouldDehydrateQuery: (query) =>
-      (!_filledBeforeRender.has(query) || (before !== undefined && before(query))) && base(query),
+      (!_createdBeforeRender.has(query) || (before !== undefined && before(query))) && base(query),
+    shouldDehydrateMutation: (mutation) => !_createdBeforeRender.has(mutation) && baseMutation(mutation),
   }
 }
 

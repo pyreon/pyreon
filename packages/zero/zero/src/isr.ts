@@ -390,13 +390,14 @@ export function createISRHandler(
     )
   }
 
-  // Disqualifier 7 (#5012): this request's middleware, API route or action
-  // created or wrote request-scoped state before the render (a session store
-  // an auth middleware filled, a warmed query). The page may show it whatever
-  // its headers say, so under a key that is not per visitor it is not cached
-  // (it would be served to the next visitor). Only a `cacheKey` declared
-  // `cacheKeyPerVisitor: true` lifts it. Must run inside the request's scope
-  // (it reads the active request).
+  // Disqualifier 7 (#5012, #5031 review round 4): the render read
+  // request-scoped state this request's middleware, API route or action
+  // created before it (a session store an auth middleware filled, a warmed
+  // query, a cookie the request sent), or such a store was written. The page
+  // may show it whatever its headers say, so under a key that is not per
+  // visitor it is not cached (it would be served to the next visitor). Only a
+  // `cacheKey` declared `cacheKeyPerVisitor: true` lifts it. Must run inside
+  // the request's scope (it reads the active request).
   let warnedPerVisitor = false
   function perVisitorRefused(key: string): boolean {
     return perVisitorReason(key) !== undefined
@@ -416,11 +417,12 @@ export function createISRHandler(
       warnedPerVisitor = true
       // oxlint-disable-next-line no-console
       console.warn(
-        `[Pyreon ISR] Not caching ${key} (and any page of this handler with the same cause; warned once): this ` +
-          `request's middleware, API route or action wrote ${reason} before the render, so the page may show this ` +
+        `[Pyreon ISR] Not caching ${key} (and any page of this handler with the same cause; warned once): the ` +
+          `render used request-scoped state this request's middleware, API route or action created or wrote before ` +
+          `it (${reason}), so the page may show this ` +
           "visitor's data. It is served uncached (x-isr-cache: BYPASS, x-pyreon-per-visitor names the cause). To " +
           'cache it per visitor: a `cacheKey` keyed on the visitor AND `cacheKeyPerVisitor: true`. For a page meant ' +
-          "to be public: do not write per-visitor state in this route's middleware (read it in the loader instead), " +
+          "to be public: do not create per-visitor state in this route's middleware (read it in the loader instead), " +
           'or declare process-wide state `shareAcrossRequests: true`.',
       )
     }

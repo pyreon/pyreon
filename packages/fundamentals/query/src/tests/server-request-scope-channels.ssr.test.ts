@@ -52,7 +52,8 @@ const channels: Channel[] = [
       if (who) useMemoryStorage<string>('channels-viewer', '').set(who)
     },
     Page: () => h('p', null, 'Hi ', () => useMemoryStorage<string>('channels-viewer', '')() || 'guest'),
-    reason: 'storage "scope:memory"',
+    // The first pre-render entry the render looks up (#5031 round 4: read time).
+    reason: 'storage "entry:memory:channels-viewer"',
   },
   {
     name: 'context',
@@ -94,7 +95,10 @@ describe('every pre-render channel marks the request per-visitor', () => {
       const alice = await handler(as('alice@x'))
       expect(p(await alice.text())).toContain('alice@x')
       expect(alice.headers.get('cache-control')).toBe('private')
-      expect(alice.headers.get('x-pyreon-per-visitor')).toBe(reason)
+      // A streamed page decides before its body renders: the first entry
+      // created before the render, of the same channel.
+      if (mode === 'string') expect(alice.headers.get('x-pyreon-per-visitor')).toBe(reason)
+      else expect(alice.headers.get('x-pyreon-per-visitor')).toMatch(new RegExp(`^${reason.split(' ')[0]}`))
       const anon = await handler(as())
       await anon.text()
       expect(anon.headers.get('cache-control')).toBe('public, s-maxage=60')
@@ -135,8 +139,8 @@ describe('every pre-render channel marks the request per-visitor', () => {
   })
 })
 
-describe('a store middleware only READS is the render’s (probeC3)', () => {
-  it('the loader fills it: serialised as on main, not per-visitor, no warning', async () => {
+describe('#5031 round 4: a store middleware only READS, the loader fills and the page renders (probeC3)', () => {
+  it('is per-visitor (the render reads a store created before it) and not serialised; dev says why', async () => {
     const useCart = defineStore('channels-c3cart', () => ({ items: signal<string[]>([]) }))
     const guard: Middleware = (ctx) => void ctx.headers.set('x-cart', String(useCart().store.items().length))
     const pub: Middleware = (ctx) => void ctx.headers.set('cache-control', 'public, s-maxage=60')
@@ -149,15 +153,15 @@ describe('a store middleware only READS is the render’s (probeC3)', () => {
     const res = await handler(new Request('http://x/'))
     const html = await res.text()
     expect(p(html)).toContain('from-loader')
-    expect(html).toContain('window.__PYREON_STORE_STATE__={"channels-c3cart":{"items":["from-loader"]}}')
-    expect(res.headers.get('cache-control')).toBe('public, s-maxage=60')
-    expect(res.headers.get('x-pyreon-per-visitor')).toBeNull()
-    expect(warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('channels-c3cart'))).toBe(false)
+    expect(html).not.toContain('__PYREON_STORE_STATE__={"channels-c3cart"')
+    expect(res.headers.get('cache-control')).toBe('private')
+    expect(res.headers.get('x-pyreon-per-visitor')).toBe('store "channels-c3cart"')
+    expect(warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('channels-c3cart'))).toBe(true)
   })
 })
 
 describe('queries: a fetch middleware STARTED is the middleware’s, even when it settles during the render', () => {
-  it('not dehydrated by the render; a query the render sets is; creating one alone does not mark', async () => {
+  it('not dehydrated by the render; a query the render sets is; the render enumerating a pre-render query marks', async () => {
     const client = new QueryClient()
     const warm: Middleware = (ctx) => {
       if (ctx.req.headers.has('x-forwarded-email')) {
@@ -166,7 +170,7 @@ describe('queries: a fetch middleware STARTED is the middleware’s, even when i
           queryFn: () => new Promise((r) => setTimeout(() => r('SECRET-PERMS'), 5)),
         })
       }
-      // Creating a query without fetching or setting it (as an observer does): not a fill.
+      // Creating a query without fetching or setting it (as an observer does).
       client.getQueryCache().build(client, { queryKey: ['created-only'] })
     }
     const QueryState = () => h('pre', null, JSON.stringify(dehydrate(client).queries.map((q) => q.queryKey)))
@@ -182,7 +186,15 @@ describe('queries: a fetch middleware STARTED is the middleware’s, even when i
     expect(html).toContain('[[&quot;mine&quot;]]')
     expect(res.headers.get('x-pyreon-per-visitor')).toBeNull() // no public header to downgrade
     const pub: Middleware = (ctx) => void ctx.headers.set('cache-control', 'public, s-maxage=60')
+    // The render's dehydrate enumerates the cache, which holds a query middleware
+    // created: read-time rule, per-visitor (conservative: it cannot tell an empty one).
     const readOnly = createHandler({ App, routes: [{ path: '/', component: QueryState }], middleware: [pub, warm] })
-    expect((await readOnly(new Request('http://x/'))).headers.get('cache-control')).toBe('public, s-maxage=60')
+    const ro = await readOnly(new Request('http://x/'))
+    expect(ro.headers.get('cache-control')).toBe('private')
+    expect(ro.headers.get('x-pyreon-per-visitor')).toBe('query ["created-only"]')
+    // A page that does not read the cache stays public.
+    const Plain = () => h('p', null, 'plain')
+    const plain = createHandler({ App, routes: [{ path: '/', component: Plain }], middleware: [pub, warm] })
+    expect((await plain(new Request('http://x/'))).headers.get('cache-control')).toBe('public, s-maxage=60')
   })
 })
