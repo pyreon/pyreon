@@ -56,6 +56,8 @@
     "LICENSE"
   ],
   "scripts": {
+    "bench": "NODE_ENV=production bun bench/matcher-rivals.ts",
+    "bench:v8": "NODE_ENV=production bun build bench/matcher-rivals.ts --target=node --outfile=node_modules/.bench/matcher-rivals.mjs && NODE_ENV=production node node_modules/.bench/matcher-rivals.mjs",
     "build": "vl_rolldown_build",
     "dev": "vl_rolldown_build-watch",
     "test": "vitest run --maxWorkers=2",
@@ -71,6 +73,7 @@
     "@pyreon/core": "workspace:^"
   },
   "devDependencies": {
+    "@leeoniya/ufuzzy": "^1.0.19",
     "@pyreon/compiler": "workspace:*",
     "@pyreon/core": "workspace:*",
     "@pyreon/i18n": "workspace:*",
@@ -82,7 +85,12 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
-    "axe-core": "^4.14.1"
+    "axe-core": "^4.14.1",
+    "command-score": "^0.1.2",
+    "fuse.js": "^7.5.0",
+    "fuzzysort": "^4.0.2",
+    "fzf": "^0.5.2",
+    "match-sorter": "^8.3.2"
   },
   "engines": {
     "node": ">=22"
