@@ -64,8 +64,6 @@ mount(
 For SSR, use `renderWithHead` which automatically creates and injects a head context:
 
 ```tsx
-import { renderWithHead } from '@pyreon/head/ssr'
-
 import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
@@ -642,7 +640,7 @@ useHead({ htmlAttrs: { dir: 'rtl' } })
 
 On the client, attributes managed by Pyreon are tracked with a `data-pyreon-head-attrs` attribute. When a component unmounts and removes its attributes, previously managed attributes that are no longer needed are cleaned up. A client navigation between routes in different languages therefore updates `<html lang>`.
 
-**Against the document template**, the page's value wins per attribute, and `class` is merged: the template's classes stay and the page's are added. A theme class on `<html>` survives `htmlAttrs: { class }`. The server and the client apply the same rule. Pyreon removes only the class tokens it added (the server records them in `data-pyreon-head-class` and the names it set in `data-pyreon-head-attrs`, and the client continues from there), so a class token head did not add (one in the template, or one your app toggles on `<html>` at runtime before head asks for it) is never removed by head. A token head added first is head's: if your app also toggles that same token, head removes it when the page that asked for it goes away. A template class and an overriding head class are both kept: template `class="light"` with `htmlAttrs: { class: 'dark' }` gives `class="light dark"`. Remove the class from the template if the page should decide it.
+**Against the document template**, the page's value wins per attribute, and `class` is merged: the template's classes stay and the page's are added. A theme class on `<html>` survives `htmlAttrs: { class }`. The server and the client apply the same rule. Pyreon removes only the class tokens it added (the server records them in `data-pyreon-head-class` and the names it set in `data-pyreon-head-attrs`, and the client continues from there), so a class token head did not add (one in the template, or one your app toggles on `<html>` at runtime before head asks for it) is never removed by head. A token head added first is head's: if your app also toggles that same token, head removes it when the page that asked for it goes away. A template class and an overriding head class are both kept: template `class="light"` with `htmlAttrs: { class: 'dark' }` gives `class="light dark"`. Remove the class from the template if the page should decide it. Up to 0.55 the client replaced the whole `class` instead, and the server did not write the attributes at all: see [Upgrading from 0.55 to 0.56](/docs/upgrading-to-v1#usehead-attributes-reach-the-served-html-class-merges).
 
 Values follow the element renderer's rule: `null`, `undefined` and `false` mean no attribute, `true` is a bare attribute, anything else is converted with `String()`. Values are escaped, and names go through the same guard as head tags, so an event-handler attribute or a malformed name is dropped. Only the document's real `<html>` / `<body>` start tags are rewritten; a tag inside a comment, `<script>`, `<style>`, `<textarea>`, `<title>` or `<template>` is skipped. Attribute names are case-insensitive: `Class` and `LANG` are `class` and `lang`, on the server and the client.
 
