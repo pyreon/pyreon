@@ -128,15 +128,19 @@ function eligible(response: Response, needsBody = true): boolean {
   const status = response.status
   if (status < 200 || status === 204 || status === 206 || status === 304) return false
   if (status >= 300 && status < 400) return false
-  if (needsBody && response.body === null) return false
   const ce = response.headers.get('content-encoding')
   if (ce !== null && ce.trim().toLowerCase() !== 'identity') return false
   if (response.headers.has('content-range')) return false
   if (/(?:^|,)\s*no-transform\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) {
     return false
   }
+  if (!isCompressible(response.headers.get('content-type') ?? '')) return false
 
-  return isCompressible(response.headers.get('content-type') ?? '')
+  // `.body` LAST: reading it on Bun drops the implicit `Content-Type` of a
+  // string body (Bun adds it on the wire, it is not in `headers`), so a
+  // response that is skipped must never have it read (it went out as
+  // `application/octet-stream`).
+  return !needsBody || response.body !== null
 }
 
 function varyOn(source: Headers): Headers {
