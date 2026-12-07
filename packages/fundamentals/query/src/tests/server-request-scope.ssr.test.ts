@@ -98,6 +98,7 @@ function serverHandler(mode: Mode): (req: Request) => Promise<Response> {
 
     return Response.json(observe(ctx.req, 'action'))
   }
+
   return createHandler({ App, routes: [{ path: '/', component: Page }], mode, middleware: [appMiddleware, exposeRequest, api, action] })
 }
 
@@ -121,7 +122,8 @@ const writers = ['middleware', 'api', 'action'] as const
 const readers: Phase[] = ['middleware', 'api', 'action', 'page']
 
 /** The request a visitor sends to READ in `phase` (and write in `write`, when signed in). */
-function visit(kind: 'server' | 'zero', phase: Phase, user: string | null, id: string, write: string, delay: number): Request {
+function visit(kind: 'server' | 'zero', v: { phase: Phase; user: string | null; id: string; write: string; delay: number }): Request {
+  const { phase, user, id, write, delay } = v
   const headers: Record<string, string> = { 'x-id': id, 'x-write': write, 'x-delay': String(delay) }
   if (user) headers['x-user'] = user
   if (phase === 'action') {
@@ -135,10 +137,12 @@ function visit(kind: 'server' | 'zero', phase: Phase, user: string | null, id: s
 }
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   seen = []
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   warn.mockRestore()
   _resetActions()
@@ -159,7 +163,7 @@ describe.each([
     for (const write of writers) {
       for (const phase of readers) {
         for (const user of ['alice', 'bob', null]) {
-          requests.push(visit(kind, phase, user, `r${n++}`, write, (n * 7) % 5))
+          requests.push(visit(kind, { phase, user, id: `r${n++}`, write, delay: (n * 7) % 5 }))
         }
       }
     }

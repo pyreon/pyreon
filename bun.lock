@@ -3514,7 +3514,7 @@
         "@pyreon/head": "workspace:^",
         "@pyreon/i18n": "workspace:^",
         "@pyreon/router": "workspace:^",
-        "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/runtime-server": "workspace:*",
         "@pyreon/server": "workspace:^",
         "@pyreon/sized-map": "workspace:*",
         "@pyreon/vite-plugin": "workspace:^",

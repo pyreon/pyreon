@@ -17,4 +17,4 @@ The scope is opened before any user code runs by `@pyreon/server`'s `createHandl
 - Work a request starts and does not await (a timer, an unawaited promise, an API route body streamed after the handler returned) keeps running in its own request's scope after the request ended: it reads and writes that request's state, never another request's.
 - `renderPage` called inside a server entry now renders in the request's scope instead of a fresh one, so it sees what the request's middleware provided. Called outside one (SSG, a test) it still opens a scope of its own per call.
 
-Upgrade: manual, only for an app that shared state between requests through a store or a request-scoped query client from middleware, an API route or an action (see above).
+Upgrade: manual — only for an app that shared state between requests through a store or a request-scoped query client from middleware, an API route or an action (see above).
