@@ -3599,6 +3599,17 @@ function isClosureInit(e: ExprIR): boolean {
 }
 
 /**
+ * Whether a `let` binds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
+ * `count()` lowers to: a closure literal, a function-typed annotation, or another function in scope by name
+ * (`const cb = f`). The last two were emitted as `cb`, a closure where a value was expected.
+ */
+function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
+  const e = unparenExpr(s.expr)
+
+  return e.kind === 'arrow' || s.declaredType?.kind === 'function' || (e.kind === 'identifier' && isFunctionInScope(e.name, e))
+}
+
+/**
  * A statement list, with the early-return guard lowered:
  * `if (b.tags === undefined) return 0` followed by reads of `b.tags` →
  * `guard let tags = b.tags else { return 0 }` and the rest reading `tags`.
@@ -4140,9 +4151,11 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     case 'declare':
       _activeInferCtx.locals.set(s.name, s.declaredType)
       _exprInferCtx.locals.set(s.name, s.declaredType)
+      // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
+      if (s.declaredType.kind === 'function') _functionNames.add(s.name)
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
-      if (isClosureInit(s.expr)) _functionNames.add(s.name)
+      if (bindsFunction(s)) _functionNames.add(s.name)
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `let`.
     // A collection local is ALWAYS `var` — subscript-assign (`m[k] = v`)
@@ -12766,7 +12779,8 @@ function swiftForwardedOptionalSlot(value: ExprIR): string | null {
  * and `{cond && <X/>}` keep their raw view emit.
  */
 function swiftExprProducesView(e: ExprIR): boolean {
-  if (e.kind === 'jsx-element') return true
+  // A fragment child (`<Stack><><A/><B/></></Stack>`) is views too: it was stringified into `Text(verbatim:)`.
+  if (e.kind === 'jsx-element' || e.kind === 'jsx-fragment') return true
   // A render prop invoked, a view slot read, or a view helper called — all
   // views, though none is JSX at this position.
   if (swiftCallRendersView(e)) return true

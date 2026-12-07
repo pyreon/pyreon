@@ -2703,6 +2703,17 @@ function isClosureInit(e: ExprIR): boolean {
   return unparenExpr(e).kind === 'arrow'
 }
 
+/**
+ * Whether a `let` binds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
+ * `count()` lowers to: a closure literal, a function-typed annotation, or another function in scope by name
+ * (`const cb = f`). The last two were emitted as `cb`, a closure where a value was expected.
+ */
+function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
+  const e = unparenExpr(s.expr)
+
+  return e.kind === 'arrow' || s.declaredType?.kind === 'function' || (e.kind === 'identifier' && isFunctionInScope(e.name, e))
+}
+
 /** A statement list with the early-return guard lowered (`val x = a.b ?: run { return 0 }`). */
 function emitKotlinStmtLines(
   stmts: readonly StatementIR[],
@@ -3248,9 +3259,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     // whose every path assigns before use.
     case 'declare':
       _kotlinExprInferCtx.locals.set(s.name, s.declaredType)
+      // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
+      if (s.declaredType.kind === 'function') _functionNames.add(s.name)
       return `var ${kotlinIdent(s.name)}: ${kotlinType(s.declaredType, ctx)}`
     case 'let':
-      if (isClosureInit(s.expr)) _functionNames.add(s.name)
+      if (bindsFunction(s)) _functionNames.add(s.name)
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `val`.
     {
@@ -5729,6 +5742,14 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         unwrapOptionalType(inferType(e.object, _kotlinExprInferCtx)).kind === 'string'
       ) {
         return `${emitKotlinExpr(e.object, indent)}${dot}length${dot === '?.' ? '?.' : '.'}toLong()`
+      }
+      // A Map's / Set's `.size` is Kotlin's Int too (a member, so no extension can make it Long): `count.set(m.size)`
+      // into a TS-integer (Long) signal did not compile ("actual type is 'Int', but 'Long' was expected").
+      if (e.property === 'size') {
+        const t = unwrapOptionalType(inferType(e.object, _kotlinExprInferCtx))
+        if (t.kind === 'map' || t.kind === 'set') {
+          return `${emitKotlinExpr(e.object, indent)}${dot}size${dot === '?.' ? '?.' : '.'}toLong()`
+        }
       }
 
       return `${emitKotlinExpr(e.object, indent)}${dot}${kotlinIdent(e.property)}`
@@ -11380,7 +11401,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
  * silently renders nothing.
  */
 function kotlinExprProducesView(e: ExprIR): boolean {
-  if (e.kind === 'jsx-element') return true
+  if (e.kind === 'jsx-element' || e.kind === 'jsx-fragment') return true
   if (kotlinCallRendersView(e)) return true
   if (activeSlotRefKotlin(e)?.bare === true) return true
   if (e.kind === 'ternary') {
@@ -11397,6 +11418,12 @@ function kotlinExprProducesView(e: ExprIR): boolean {
 
 function emitKotlinChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(text = ${kotlinStr(c.value)})`
+  // A fragment child is transparent, as on the web and as SwiftUI's `Group`: its children are emitted in the parent's
+  // place. Wrapping them in a `Column` (the fragment's expression form) would stack them vertically inside a `Row`.
+  // It was stringified into `Text(text = "${Column { … }}")`, which does not compile.
+  if (c.kind === 'expr' && c.expr.kind === 'jsx-fragment') {
+    return c.expr.children.map((k) => emitKotlinChild(k, indent)).join(`\n${' '.repeat(indent)}`)
+  }
   const slotUse = emitKotlinSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
   if (!kotlinExprProducesView(c.expr)) {

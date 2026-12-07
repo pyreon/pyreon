@@ -630,11 +630,28 @@ jobs:
         # actually invoking swiftc/kotlinc. It is also what would catch a fresh
         # compiler release changing strictness, which is this schedule's whole
         # purpose — a cache hit would mask exactly that.
+        #
+        # Pull requests, the merge queue and pushes run the suite UNDER COVERAGE
+        # (`check-coverage.ts`, the same gate `Coverage (Native)` applies on
+        # main), so a change that takes the package under its floor fails HERE,
+        # before it merges. `Coverage (Native)` runs on push to main only, and
+        # six native PRs that were each green there took the floor down together
+        # (2026-12, statements 95.91 / branches 92.98 against 96 / 94). This is
+        # the job that already runs every file of the suite, so measuring here
+        # costs V8 instrumentation, not a second run. The uncached nightly keeps
+        # the plain run: its cold duration is past the gate's 60-minute ceiling
+        # for this package, and the nightly exists to re-derive verdicts.
         env:
           PYREON_REQUIRE_NATIVE_VALIDATE: '1'
           PYREON_VALIDATE_CACHE_DIR: ${{ github.workspace }}/.cache/pyreon-native-validate
           PYREON_VALIDATE_NO_CACHE: ${{ github.event_name == 'schedule' && '1' || '0' }}
-        run: bun run --filter='@pyreon/native-compiler' test
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = schedule ]; then
+            bun run --filter='@pyreon/native-compiler' test
+          else
+            bun scripts/check-coverage.ts --only=@pyreon/native-compiler
+          fi
 
       - name: Native coverage — COMPILE every registry snippet (KOTLIN)
         # The Kotlin half of the compile gate, and the reason it needs its own

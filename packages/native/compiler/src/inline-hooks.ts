@@ -511,7 +511,6 @@ function hookDef(name: string, fn: Node, stmt: Node, source: string): HookDef {
       return refuse(`its body has a \`${describeStatement(s)}\` at the top level, and only declarations and expression statements are inlined`)
     }
   }
-  if (containsReturnOutsideNestedFunctions(body.slice(0, -1))) return refuse('it returns early')
 
   return { ...base, params, body, refusal: undefined }
 }
@@ -1147,8 +1146,11 @@ function propsMembers(t: Node, body: readonly Node[]): Node[] | undefined {
 /** The parameters of a callback prop (`render: (row: Row) => VNodeChild`, optional or `| undefined` too). */
 function callbackParams(m: Node): Node[] | undefined {
   if (m.type !== 'TSPropertySignature' || m.key?.type !== 'Identifier') return undefined
-  let ft = m.typeAnnotation?.typeAnnotation as Node
-  if (ft?.type === 'TSUnionType') ft = (ft.types as Node[]).find((x) => x.type === 'TSFunctionType')
+  // A function type inside a union is parenthesised (`((row: Row) => VNodeChild) | undefined`), and the parser keeps
+  // the parens as a node: without seeing through them, an optional callback prop was never typed.
+  const unparen = (t: Node): Node => (t?.type === 'TSParenthesizedType' ? unparen(t.typeAnnotation) : t)
+  let ft = unparen(m.typeAnnotation?.typeAnnotation as Node)
+  if (ft?.type === 'TSUnionType') ft = (ft.types as Node[]).map(unparen).find((x) => x.type === 'TSFunctionType')
 
   return ft?.type === 'TSFunctionType' ? (ft.params as Node[]) : undefined
 }
@@ -1520,27 +1522,6 @@ export function collectNestedBindings(body: Node[]): Set<string> {
   visit(body, false)
 
   return out
-}
-
-function containsReturnOutsideNestedFunctions(statements: Node[]): boolean {
-  let found = false
-  const visit = (n: Node): void => {
-    if (found || !n || typeof n !== 'object') return
-    if (Array.isArray(n)) {
-      for (const c of n) visit(c)
-      return
-    }
-    if (typeof n.type !== 'string') return
-    if (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression') return
-    if (n.type === 'ReturnStatement') {
-      found = true
-      return
-    }
-    for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k])
-  }
-  visit(statements)
-
-  return found
 }
 
 export function collectAllIdentifierNames(program: Node): Set<string> {
