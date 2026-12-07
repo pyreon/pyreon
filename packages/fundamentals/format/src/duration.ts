@@ -1,9 +1,9 @@
 /**
- * `formatDuration`: `Intl.DurationFormat` when the runtime has it, a correct
- * fallback built from `Intl.NumberFormat` (unit style) + `Intl.ListFormat`
- * (unit type) otherwise. The fallback produces the same text as
- * `Intl.DurationFormat` for the `long` / `short` / `narrow` / `digital` styles
- * in the locales the tests compare.
+ * `formatDuration`: unit numbers (`Intl.NumberFormat` unit style) joined by an
+ * `Intl.ListFormat` unit list wherever that text equals `Intl.DurationFormat`'s
+ * for the locale and style (checked once per formatter), `Intl.DurationFormat`
+ * where CLDR defines the two differently, and the composed text when the runtime
+ * has no `Intl.DurationFormat`.
  */
 import type { KindDef } from './formatter'
 import { clearTable, construct, createTable, guarded, resolve } from './cache'
@@ -35,7 +35,23 @@ interface DurationPack {
   readonly units: (Intl.NumberFormat | undefined)[]
   list: Intl.ListFormat | undefined
   digits: Intl.NumberFormat | undefined
+  /**
+   * Whether unit numbers joined by a list give exactly the native text for this locale and style, decided once by
+   * {@link probeComposed}. `Intl.DurationFormat.format` costs tens of microseconds per call in V8, the composed text
+   * about one; where CLDR defines the two differently (Arabic, Hindi) the native text is kept.
+   */
+  composed: boolean | undefined
+  /** Per unit, the text of the integers below {@link UNIT_TEXT_LIMIT}, exactly as `Intl.NumberFormat` produced it. */
+  readonly unitText: (string[] | undefined)[]
+  /**
+   * The unit list's separators by item count (index n holds the n - 1 separators of an n-item list), or `null` when
+   * the locale's list text depends on the items themselves, where every list goes through `Intl.ListFormat`.
+   */
+  separators: (string[] | undefined)[] | null | undefined
 }
+
+/** Unit texts are kept for integers below this: hours, minutes, seconds and milliseconds of a duration all are. */
+const UNIT_TEXT_LIMIT = 1000
 
 function nativeCtor(): DurationFormatCtor | undefined {
   const c: unknown = Reflect.get(Intl, 'DurationFormat')
@@ -92,6 +108,9 @@ const durationTable = /* @__PURE__ */ createTable<DurationPack>(/* @__PURE__ */ 
     units: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
     list: undefined,
     digits: undefined,
+    composed: undefined,
+    unitText: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
+    separators: undefined,
   }
 }))
 
@@ -326,30 +345,128 @@ function truncateTo(f: number[], largest: number): number {
   return first
 }
 
-/** The unit-style text: `Intl.DurationFormat` when present, else unit numbers joined by an `Intl.ListFormat`. */
-function formatUnits(pack: DurationPack, f: number[], sign: -1 | 1, first: number): string {
-  if (pack.native !== undefined) {
-    const d: Record<string, number> = {}
-    for (let i = 0; i < 8; i++) if (f[i] !== 0) d[UNITS[i] as string] = sign * (f[i] as number)
+/** One unit's text: `Intl.NumberFormat`'s, kept for the small non-negative integers every duration is made of. */
+function unitTextOf(pack: DurationPack, index: number, value: number): string {
+  if (value >= 0 && value < UNIT_TEXT_LIMIT && Number.isInteger(value)) {
+    const texts = (pack.unitText[index] ??= [])
 
-    try {
-      return pack.native.format(d)
-    } catch {
-      // Intl.DurationFormat refuses fields beyond its range (2^32 units): the NumberFormat path below has no such limit.
-    }
+    return (texts[value] ??= unitFormat(pack, index).format(value))
   }
-  const parts: string[] = []
-  for (let i = 0; i < 8; i++) {
-    if (f[i] === 0) continue
-    parts.push(unitFormat(pack, i).format(i === first ? sign * (f[i] as number) : (f[i] as number)))
-  }
-  pack.list ??= construct(
+
+  return unitFormat(pack, index).format(value)
+}
+
+function listOf(pack: DurationPack): Intl.ListFormat {
+  return (pack.list ??= construct(
     (l, o) => new Intl.ListFormat(l, o),
     pack.locale,
     { type: 'unit', style: pack.style },
     badOptions,
     badLocale('formatDuration'),
-  )
+  ))
+}
 
-  return pack.list.format(parts)
+/** Items that begin with a digit, a Latin letter and a Hebrew letter: a list whose separators change with them is not reused. */
+const SEPARATOR_PROBES = [['1a', '2b', '3c'], ['a1', 'b2', 'c3'], ['\u05D0', '\u05D1', '\u05D2']] as const
+
+function separatorsOf(list: Intl.ListFormat, items: readonly string[]): string[] {
+  return list.formatToParts(items).filter((p) => p.type === 'literal').map((p) => p.value)
+}
+
+/**
+ * The separators of an `n`-item unit list, read once from `Intl.ListFormat.formatToParts`. `null` for the whole pack
+ * when the separators depend on the items (Hebrew's conjunction changes with what follows it).
+ */
+function separatorsFor(pack: DurationPack, n: number): string[] | null {
+  if (pack.separators === undefined) {
+    const list = listOf(pack)
+    const first = separatorsOf(list, SEPARATOR_PROBES[0]).join('\u0000')
+    const independent = SEPARATOR_PROBES.every((items) => separatorsOf(list, items).join('\u0000') === first)
+    pack.separators = independent ? [] : null
+  }
+  if (pack.separators === null) return null
+
+  return (pack.separators[n] ??= separatorsOf(listOf(pack), Array.from({ length: n }, (_, i) => `\u0000${i}`)))
+}
+
+/** The unit-style text built from unit numbers joined by a unit list. */
+function composeUnits(pack: DurationPack, f: readonly number[], sign: -1 | 1, first: number): string {
+  const parts: string[] = []
+  for (let i = 0; i < 8; i++) {
+    if (f[i] === 0) continue
+    parts.push(unitTextOf(pack, i, i === first ? sign * (f[i] as number) : (f[i] as number)))
+  }
+  const separators = parts.length < 2 ? [] : separatorsFor(pack, parts.length)
+  if (separators === null || separators.length !== parts.length - 1) return listOf(pack).format(parts)
+  let text = parts[0] ?? ''
+  for (let i = 1; i < parts.length; i++) text += (separators[i - 1] as string) + (parts[i] as string)
+
+  return text
+}
+
+/** A sample integer for every plural category of the locale, so the probe meets every unit pattern CLDR has. */
+function pluralSamples(locale: string): number[] {
+  const rules = new Intl.PluralRules(locale)
+  const seen = new Map<string, number>()
+  for (let n = 0; n < 200 && seen.size < 6; n++) {
+    const category = rules.select(n)
+    if (!seen.has(category)) seen.set(category, n)
+  }
+
+  return [...seen.values(), 7, 8, 11, 23, 59, 101]
+}
+
+/**
+ * Decide once per pack whether the composed text equals the native one: every unit with a sample of every plural
+ * category, and lists of one to four units, both signs. One differing text keeps the native formatter for the pack.
+ */
+function probeComposed(pack: DurationPack, native: DurationFormatLike): boolean {
+  if (pack.fractionalDigits !== undefined) return false
+  const f = [0, 0, 0, 0, 0, 0, 0, 0]
+  const same = (sign: -1 | 1): boolean => {
+    const d: Record<string, number> = {}
+    let first = -1
+    for (let i = 0; i < 8; i++) {
+      if (f[i] === 0) continue
+      if (first < 0) first = i
+      d[UNITS[i] as string] = sign * (f[i] as number)
+    }
+
+    return native.format(d) === composeUnits(pack, f, sign, first)
+  }
+  // The plural rules of the locale the formatters resolved to: an empty or unsupported tag falls back to the default.
+  for (const n of pluralSamples(listOf(pack).resolvedOptions().locale)) {
+    if (n === 0) continue
+    for (let i = 0; i < 8; i++) {
+      f.fill(0)
+      f[i] = n
+      if (!same(1) || !same(-1)) return false
+    }
+  }
+  for (const set of [[4, 5], [4, 5, 6], [3, 4, 5, 6], [5, 6, 7], [0, 1, 3], [6, 7]]) {
+    f.fill(0)
+    set.forEach((unit, k) => (f[unit] = [1, 2, 5, 21][k] as number))
+    if (!same(1) || !same(-1)) return false
+  }
+
+  return true
+}
+
+/** The unit-style text: the composed text where it equals `Intl.DurationFormat`'s, else the native formatter. */
+function formatUnits(pack: DurationPack, f: number[], sign: -1 | 1, first: number): string {
+  if (pack.native !== undefined) {
+    pack.composed ??= probeComposed(pack, pack.native)
+    if (!pack.composed) {
+      const d: Record<string, number> = {}
+      for (let i = 0; i < 8; i++) if (f[i] !== 0) d[UNITS[i] as string] = sign * (f[i] as number)
+
+      try {
+        return pack.native.format(d)
+      } catch {
+        // Intl.DurationFormat refuses fields beyond its range (2^32 units): the composed text has no such limit.
+      }
+    }
+  }
+
+  return composeUnits(pack, f, sign, first)
 }
