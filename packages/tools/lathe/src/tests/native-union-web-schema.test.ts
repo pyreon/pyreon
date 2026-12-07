@@ -33,9 +33,11 @@ const withField = (f: unknown): string =>
   })
 
 const realFetch = globalThis.fetch
+
 afterEach(() => {
   globalThis.fetch = realFetch
 })
+
 afterAll(() => cleanEmitted('native-union-web'))
 
 describe('a union field in a native module validates on the web', () => {
