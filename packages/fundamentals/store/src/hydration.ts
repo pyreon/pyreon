@@ -84,9 +84,10 @@ export function trackStoreCreated(id: string, api: object): void {
   seam.perVisitor(`store "${id}"`)
 }
 
-/** @internal — `sendToPage` of a store, set by `defineStore`. */
-export function markStoreSendToPage(api: object, fields: readonly string[]): void {
-  _sendToPage.set(api, fields)
+/** @internal — a new store's `ssr` and `sendToPage` options, recorded by `defineStore`. */
+export function markStoreServerOptions(api: object, ssr: boolean, sendToPage: readonly string[] | undefined): void {
+  if (!ssr) _ssrExcluded.add(api)
+  if (sendToPage !== undefined) _sendToPage.set(api, sendToPage)
 }
 
 /** Store definitions (their setup functions) already warned about (dev only). Weak. */
@@ -110,11 +111,6 @@ export function devCheckPreRenderUse(id: string, api: object, definition: object
         `(recommended), or declare them on the store: defineStore("${id}", setup, { sendToPage: ['field'] }).`,
     )
   }
-}
-
-/** @internal — called by `defineStore` for a store declared `{ ssr: false }`. */
-export function markStoreSsrExcluded(api: object): void {
-  _ssrExcluded.add(api)
 }
 
 /**

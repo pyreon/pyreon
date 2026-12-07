@@ -59,6 +59,7 @@ import {
   signal as createSignal,
   type Signal,
 } from '@pyreon/reactivity'
+import { devCheckSharedSetup, inSharedSetup } from './shared-setup'
 import {
   _resumeSoleSubscriber,
   _resumeSubscriber,
@@ -95,8 +96,7 @@ export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry, getSharedRegistry } from './registry'
-import { devCheckSharedSetup, inSharedSetup } from './shared-setup'
-import { consumeHydration, devCheckPreRenderUse, markStoreSendToPage, markStoreSsrExcluded, trackStoreCreated } from './hydration'
+import { consumeHydration, devCheckPreRenderUse, markStoreServerOptions, trackStoreCreated } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -855,8 +855,7 @@ function defineSetupStore<T extends Record<string, unknown>>(
 
     // Mark BEFORE `consumeHydration` so a client-only store ignores the server
     // snapshot, and before any render can dehydrate it.
-    if (!ssr) markStoreSsrExcluded(api)
-    if (sendToPage !== undefined) markStoreSendToPage(api, sendToPage)
+    markStoreServerOptions(api, ssr, sendToPage)
     registry.set(id, api)
     if (!shared) trackStoreCreated(id, api)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
