@@ -261,6 +261,25 @@ for (const [name, compile] of backends) {
       expect(root.querySelector('input')).not.toBe(input)
     })
 
+    it('a child shown after a TEXT fallback (the text-first poly binding) is kept too', () => {
+      let setups = 0
+      function Panel() {
+        setups++
+        return core.h('p', null, 'panel')
+      }
+      const n = signal(1)
+      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/></Show></div>`, { n, Panel })
+      const { root } = mountApp(App)
+      expect(strip(root.innerHTML)).toBe('<div>loading</div>')
+      n.set(6)
+      const p = root.querySelector('p')
+      n.set(7)
+      expect(root.querySelector('p')).toBe(p)
+      expect(setups).toBe(1)
+      n.set(0)
+      expect(strip(root.innerHTML)).toBe('<div>loading</div>')
+    })
+
     it('component child', () => {
       let setups = 0
       function Panel() {
