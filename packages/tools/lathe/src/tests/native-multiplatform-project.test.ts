@@ -51,6 +51,7 @@ const SPEC = {
     },
   },
 }
+
 const TEXT = JSON.stringify(SPEC)
 
 /** The issue's `pyreon.config.ts`. */
@@ -199,6 +200,7 @@ export const useAuth = defineStore('auth', () => {
 `
 
 const AUTH = { bearer: { from: './src/auth', store: 'useAuth', token: 'token' } }
+
 const authConfig = (over: Partial<LatheSection> = {}, auth = true): LatheSection => ({
   input: 'x',
   output: './src/gen',

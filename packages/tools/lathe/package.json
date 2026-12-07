@@ -101,6 +101,8 @@
     "@pyreon/http": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/query": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
+    "@pyreon/store": "workspace:*",
     "@pyreon/validate": "workspace:*",
     "@pyreon/validation": "workspace:*"
   },
@@ -112,6 +114,12 @@
       "optional": true
     },
     "@pyreon/query": {
+      "optional": true
+    },
+    "@pyreon/reactivity": {
+      "optional": true
+    },
+    "@pyreon/store": {
       "optional": true
     },
     "@pyreon/validate": {

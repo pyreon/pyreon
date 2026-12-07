@@ -25,6 +25,7 @@ import storePlugin from '@pyreon/store/native-plugin'
 const compiler = createCompiler({
   discovered: [httpPlugin, queryPlugin, validatePlugin, validationPlugin, storePlugin, reactivityPlugin],
 })
+
 const options = { augment: [queryStubs, ...(storePlugin.stubs ? [storePlugin.stubs] : [])] }
 
 export { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable }

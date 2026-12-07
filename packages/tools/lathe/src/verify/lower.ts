@@ -252,54 +252,92 @@ export function verifyNative<Index = unknown>(
   const app = project ? appBuild(native, project) : undefined
   for (const file of native) {
     for (const target of ['swift', 'kotlin'] as const) {
-      let code = ''
-      let warnings: string[] = []
-      try {
-        const r = app ? app.transform(file, target) : transform(file.contents, { target })
-        code = r.code
-        // What Lathe knows the module declares with no native type (`GenerateResult.nativeGaps`): PMTC lowers it
-        // to `Any` without a word, so it is counted here as the "does NOT compile" it is.
-        warnings = [...r.warnings, ...(gaps?.get(file.path) ?? [])]
-      } catch (err) {
-        out.push({
-          path: file.path,
-          target,
-          verdict: 'broken',
-          warnings: [`transform threw: ${(err as Error).message}`],
-          markers: [],
-          leaked: [],
-          declarations: [],
-        })
-        continue
-      }
-      emitted[target].push(code)
-      const markers = MARKERS.filter((m) => code.includes(m))
-      const leaked = LEAKS.filter((l) => code.includes(l))
-      const declarations = declarationVerdicts(warnings)
-      // With companions, a module is compiled WITH them (it names what they declare), never alone.
-      const companions = app?.companionCode(target) ?? []
-      const compiled =
-        companions.length > 0
-          ? runCompile(target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles, [code, ...companions])
-          : runCompile(compile?.[target], code)
-      let verdict = decide(markers, leaked, warnings, file.contents)
-      for (const d of declarations) verdict = worse(verdict, d.verdict)
-      if (compiled && 'ok' in compiled && !compiled.ok) verdict = 'broken'
-      out.push({ path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled })
+      const run = () => (app ? app.transform(file, target) : transform(file.contents, { target }))
+      const verdict = verifyFile(file, target, run, {
+        gaps: gaps?.get(file.path) ?? [],
+        compileOne: compile?.[target],
+        compileWith: target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles,
+        companions: () => app?.companionCode(target) ?? [],
+      })
+      if (verdict.code !== undefined) emitted[target].push(verdict.code)
+      out.push(verdict.file)
     }
   }
-  const modules: NonNullable<VerifyReport['modules']> = []
-  if (native.length > 1) {
-    for (const target of ['swift', 'kotlin'] as const) {
-      const fn = target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles
-      // Only when every module transformed: a transform that threw is already
-      // `broken`, and compiling the rest would report a partial set as a module.
-      if (emitted[target].length !== native.length) continue
-      const compiled = runCompile(fn, [...emitted[target], ...(app?.companionCode(target) ?? [])])
-      if (compiled) modules.push({ target, compiled })
-    }
-  }
+  const modules = native.length > 1 ? compileTogether(native.length, emitted, compile, app) : []
+
   return modules.length > 0 ? { ran: true, files: out, modules } : { ran: true, files: out }
+}
+
+/** Every module of a target compiled as ONE, as the app builds them (with the companions, when there are any). */
+function compileTogether(
+  count: number,
+  emitted: Record<'swift' | 'kotlin', string[]>,
+  compile: NativeCompilers | undefined,
+  app: { companionCode: (target: 'swift' | 'kotlin') => string[] } | undefined,
+): NonNullable<VerifyReport['modules']> {
+  const modules: NonNullable<VerifyReport['modules']> = []
+  for (const target of ['swift', 'kotlin'] as const) {
+    const fn = target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles
+    // Only when every module transformed: a transform that threw is already
+    // `broken`, and compiling the rest would report a partial set as a module.
+    if (emitted[target].length !== count) continue
+    const compiled = runCompile(fn, [...emitted[target], ...(app?.companionCode(target) ?? [])])
+    if (compiled) modules.push({ target, compiled })
+  }
+
+  return modules
+}
+
+/** How one module is compiled, and what Lathe adds to its warnings. */
+interface FileChecks {
+  /** `GenerateResult.nativeGaps` for this module. */
+  gaps: readonly string[]
+  compileOne: CompileFn | undefined
+  compileWith: CompileFilesFn | undefined
+  /** The companions' emitted code for this target (empty without a project). */
+  companions: () => readonly string[]
+}
+
+/** One module on one target: its verdict, and its emitted code when the transform ran. */
+function verifyFile(
+  file: GeneratedFile,
+  target: 'swift' | 'kotlin',
+  run: () => { code: string; warnings: string[] },
+  checks: FileChecks,
+): { file: FileVerdict; code?: string } {
+  let code: string
+  let warnings: string[]
+  try {
+    const r = run()
+    code = r.code
+    // What Lathe knows the module declares with no native type (`GenerateResult.nativeGaps`): PMTC lowers it
+    // to `Any` without a word, so it is counted here as the "does NOT compile" it is.
+    warnings = [...r.warnings, ...checks.gaps]
+  } catch (err) {
+    return {
+      file: {
+        path: file.path,
+        target,
+        verdict: 'broken',
+        warnings: [`transform threw: ${(err as Error).message}`],
+        markers: [],
+        leaked: [],
+        declarations: [],
+      },
+    }
+  }
+  const markers = MARKERS.filter((m) => code.includes(m))
+  const leaked = LEAKS.filter((l) => code.includes(l))
+  const declarations = declarationVerdicts(warnings)
+  // With companions, a module is compiled WITH them (it names what they declare), never alone.
+  const companions = checks.companions()
+  const compiled =
+    companions.length > 0 ? runCompile(checks.compileWith, [code, ...companions]) : runCompile(checks.compileOne, code)
+  let verdict = decide(markers, leaked, warnings, file.contents)
+  for (const d of declarations) verdict = worse(verdict, d.verdict)
+  if (compiled && 'ok' in compiled && !compiled.ok) verdict = 'broken'
+
+  return { file: { path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled }, code }
 }
 
 /**
@@ -322,6 +360,7 @@ function appBuild<Index>(native: readonly GeneratedFile[], project: NativeProjec
     if (cached !== undefined) return cached
     const index = project.createModuleIndex({ compiledModules, readModule })
     indexes.set(target, index)
+
     return index
   }
   const companions = new Map<'swift' | 'kotlin', string[]>()
@@ -337,6 +376,7 @@ function appBuild<Index>(native: readonly GeneratedFile[], project: NativeProjec
         )
         companions.set(target, codes)
       }
+
       return codes
     },
   }
@@ -355,6 +395,7 @@ function runCompile<T extends string | readonly string[]>(
       .filter((l) => /\berror:/.test(l))
       .map((l) => l.replace(/^.*?\berror:\s*/, '').trim())
       .filter((l, i, all) => l.length > 0 && all.indexOf(l) === i)
+
     return { ok: r.ok, errors: r.ok ? [] : errors.slice(0, 5) }
   } catch (err) {
     return { skipped: `compile threw: ${(err as Error).message}` }
@@ -373,6 +414,7 @@ function declarationVerdicts(warnings: readonly string[]): DeclarationVerdict[] 
     entry.reasons.push(w)
     byName.set(name, entry)
   }
+
   return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
@@ -408,6 +450,7 @@ function decide(markers: string[], leaked: string[], warnings: string[], source:
   if (wantsStream && !markers.some((m) => m === 'PyreonStream<')) return 'web-only'
   if (source.includes('useMutation') && !markers.some((m) => m === 'PyreonMutation<')) return 'web-only'
   if (markers.length === 0) return warnings.length > 0 ? 'web-only' : 'broken'
+
   return 'lowers'
 }
 
@@ -417,6 +460,7 @@ export function worstVerdict(report: VerifyReport): Verdict {
   if (report.files.length === 0) return 'skipped'
   const perFile = report.files.reduce<Verdict>((acc, f) => worse(acc, f.verdict), 'lowers')
   const moduleBroken = (report.modules ?? []).some((m) => 'ok' in m.compiled && !m.compiled.ok)
+
   return moduleBroken ? 'broken' : perFile
 }
 
@@ -473,6 +517,7 @@ export async function resolveNativeCompiler(): Promise<{
     const compiler =
       plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins }) : undefined
     const options = stubs.length > 0 ? { augment: stubs } : undefined
+
     return {
       app:
         compiler !== undefined && typeof mod.createModuleIndex === 'function'
@@ -524,6 +569,7 @@ async function loadLibraryPlugins(): Promise<{ plugins: unknown[]; stubs: unknow
       // not installed: that library's lowering is simply absent
     }
   }
+
   return { plugins, stubs }
 }
 
@@ -570,5 +616,6 @@ export function reconcileReach<R extends { reach: string; reason?: string }>(
       out.set(id, { reach: 'web-only', reason })
     }
   }
+
   return out
 }
