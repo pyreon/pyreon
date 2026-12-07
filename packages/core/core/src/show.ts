@@ -1,3 +1,4 @@
+import { computed } from '@pyreon/reactivity'
 import type { Props, VNode, VNodeChild, VNodeChildAtom } from './types'
 
 // ─── Show ─────────────────────────────────────────────────────────────────────
@@ -36,11 +37,16 @@ function callWhen(when: unknown): unknown {
  * )
  */
 export function Show(props: ShowProps): VNode | null {
+  // The VERDICT is a computed: it gates on `Object.is`, so a re-run of `when`
+  // that keeps its truthiness notifies nothing downstream and the renderer
+  // never re-runs the accessor. The mounted branch (a component's state, an
+  // input's value, a multi-child list) is kept until the verdict flips, for
+  // every kind of child, and a `signal.trigger()` the children react to keeps
+  // its meaning because the renderer's own rules are untouched.
+  const on = computed(() => !!callWhen(props.when))
   // Returns a reactive accessor; the renderer unwraps it at mount time.
   return ((): VNodeChildAtom =>
-    (callWhen(props.when)
-      ? (props.children ?? null)
-      : (props.fallback ?? null)) as VNodeChildAtom) as unknown as VNode
+    (on() ? (props.children ?? null) : (props.fallback ?? null)) as VNodeChildAtom) as unknown as VNode
 }
 
 // ─── Switch / Match ───────────────────────────────────────────────────────────
@@ -103,17 +109,25 @@ function normalizeBranches(children: SwitchProps['children']): VNodeChild[] {
 }
 
 export function Switch(props: SwitchProps): VNode | null {
-  // Returns a reactive accessor; the renderer unwraps it at mount time.
-  return ((): VNodeChildAtom => {
+  // The verdict is the index of the first truthy `<Match>` (-1 for the
+  // fallback), a computed like `<Show>`'s: a re-run that picks the same branch
+  // notifies nothing, so that branch stays mounted.
+  const picked = computed(() => {
     const branches = normalizeBranches(props.children)
-
-    for (const branch of branches) {
-      if (!isMatchVNode(branch)) continue
-      const matchProps = branch.props as unknown as MatchProps
-      if (callWhen(matchProps.when)) return resolveMatchChildren(branch)
+    for (let i = 0; i < branches.length; i++) {
+      const branch = branches[i] as VNodeChild
+      if (isMatchVNode(branch) && callWhen((branch.props as unknown as MatchProps).when)) return i
     }
 
-    return (props.fallback ?? null) as VNodeChildAtom
+    return -1
+  })
+  // Returns a reactive accessor; the renderer unwraps it at mount time.
+  return ((): VNodeChildAtom => {
+    const i = picked()
+
+    return (
+      i < 0 ? (props.fallback ?? null) : resolveMatchChildren(normalizeBranches(props.children)[i] as VNode)
+    ) as VNodeChildAtom
   }) as unknown as VNode
 }
 

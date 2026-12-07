@@ -1,3 +1,4 @@
+import { signal } from '@pyreon/reactivity'
 import { h } from '../h'
 import { Match, MatchSymbol, Show, Switch } from '../show'
 import type { VNodeChild } from '../types'
@@ -28,17 +29,20 @@ describe('Show', () => {
     expect(getter()).toBe(fb)
   })
 
+  // The verdict is a computed (it gates re-runs on truthiness), so the
+  // condition must be REACTIVE: a plain variable read in `when` is evaluated
+  // once, like any computed with no reactive source.
   test('reacts to condition changes', () => {
-    let flag = true
+    const flag = signal(true)
     const getter = Show({
-      when: () => flag,
+      when: () => flag(),
       children: 'yes',
       fallback: 'no',
     }) as unknown as () => VNodeChild
     expect(getter()).toBe('yes')
-    flag = false
+    flag.set(false)
     expect(getter()).toBe('no')
-    flag = true
+    flag.set(true)
     expect(getter()).toBe('yes')
   })
 
@@ -235,22 +239,23 @@ describe('Switch', () => {
     expect(getter()).toBe('found')
   })
 
+  // Reactive conditions: the picked branch is a computed (see Show's note).
   test('reacts to condition changes', () => {
-    let a = false
-    let b = false
+    const a = signal(false)
+    const b = signal(false)
     const result = Switch({
       fallback: 'none',
-      children: [h(Match, { when: () => a }, 'A'), h(Match, { when: () => b }, 'B')],
+      children: [h(Match, { when: () => a() }, 'A'), h(Match, { when: () => b() }, 'B')],
     })
     const getter = result as unknown as () => VNodeChild
     expect(getter()).toBe('none')
-    b = true
+    b.set(true)
     expect(getter()).toBe('B')
-    a = true
+    a.set(true)
     expect(getter()).toBe('A') // first match wins
-    b = false
+    b.set(false)
     expect(getter()).toBe('A')
-    a = false
+    a.set(false)
     expect(getter()).toBe('none')
   })
 

@@ -1,6 +1,6 @@
 /* oxlint-disable max-params -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing */
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
+import { computed, getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
 import { detachNode } from './nodes'
@@ -41,23 +41,23 @@ function condKey(v: unknown, b: CondBranch): unknown {
 }
 
 /**
- * The accessor a hydrated `_cond` hands the slot hydrator: it returns the SAME
- * branch value for as long as the key holds, rendering a branch (untracked)
- * only when the key changes, so the boundary that adopts the server nodes
- * (`mountReactive`, or a text binding) sees an unchanged value and keeps the
- * branch. Its tracked reads are the test's. One key and one value per slot,
- * released with it.
+ * The accessor a hydrated `_cond` hands the slot hydrator. Its key is a
+ * COMPUTED, which gates on `Object.is`: a test change that keeps the key
+ * notifies nothing, so the boundary that adopted the server nodes
+ * (`mountReactive`, or a text binding) never re-runs and keeps the branch, as
+ * a client mount does. A key change re-runs it and renders the other arm,
+ * untracked. One computed, one key and one value per slot, released with it.
  */
 function gatedAccessor(key: () => unknown, render: (k: unknown) => VNodeChild): () => VNodeChild {
+  const keyed = computed(key)
   let last: unknown = COND_UNSET
   let value: VNodeChild = null
   return () => {
-    const k = key()
+    const k = keyed()
     if (!Object.is(k, last)) {
       value = runUntracked(() => render(k))
       last = k
     }
-
     return value
   }
 }
@@ -103,10 +103,9 @@ function condValue(br: CondBranch, k: unknown): VNodeChild {
  *
  * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator a gated
  * accessor over the same key (`gatedAccessor`): the server nodes of the current
- * branch are adopted through the same range handling `_mountSlot` uses, and the
- * boundary that owns them afterwards skips every re-run that returns the value
- * already mounted (`mountReactive`, the poly text core), so the branch is kept
- * exactly like a client mount.
+ * branch are adopted through the same range handling `_mountSlot` uses, and
+ * the boundary that owns them afterwards is not re-run while the key holds, so
+ * the branch is kept exactly like a client mount.
  *
  * @param sole - `1` when the slot is its element's sole child (see `_mountSlot`)
  * @param receiver - `this` for a depth-1 member test that is not a signal

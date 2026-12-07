@@ -1186,15 +1186,9 @@ export function createPolyTextCore(
   // the nested call owns the binding now, and keeping both left the outer
   // subtree on screen with no cleanup pointing at it.
   let applyGen = 0
-  // The structural value mounted now (`mode === 'sub'`). A re-run that hands
-  // back the SAME non-array object keeps the mount, as `mountReactive` does
-  // (an array may have been mutated in place): a `<Show>` whose fallback is
-  // text keeps its child here once it flipped to it.
-  let mountedValue: VNodeChild | undefined
 
   return {
     apply(v: VNodeChild): void {
-      if (mode === 'sub' && v === mountedValue && !Array.isArray(v)) return
       const myGen = ++applyGen
       if (isPolyTextish(v)) {
         if (mode === 'sub') {
@@ -1239,7 +1233,6 @@ export function createPolyTextCore(
         return
       }
       subCleanup = mounted
-      mountedValue = v
     },
     dispose(): void {
       if (mode === 'sub') {

@@ -6321,12 +6321,11 @@ export function transformJSX_JS(
   }
 
   /**
-   * Does evaluating this JSX make no eager reactive read? Every attribute and
-   * child expression the emit DEFERS when it is dynamic (a template binding, an
-   * `_rp` prop, a `() =>` child or h() attribute, a nested slot) is fine. The
-   * values evaluated as written — `key`, `ref`, `on*` handlers — must be
-   * static (`isDynamic`), and a spread is refused (its argument is evaluated
-   * eagerly). Mirrors `cond_jsx_pure` in native/src/lib.rs.
+   * Does evaluating this JSX make no eager reactive read? Each attribute value
+   * and child expression goes through `condValuePure`, which asks the same
+   * question the emitter answers when it decides to defer; a spread is refused
+   * (its argument is evaluated as written). Mirrors `cond_el_pure` /
+   * `cond_children_pure` in native/src/lib.rs.
    */
   function condJsxPure(node: N): boolean {
     if (node.type === 'JSXElement') {
@@ -6340,15 +6339,49 @@ export function transformJSX_JS(
         }
         if (v.type !== 'JSXExpressionContainer' || v.expression.type === 'JSXEmptyExpression') continue
         const nm = jsxAttrName(a)
-        if ((nm === 'key' || nm === 'ref' || EVENT_RE.test(nm)) && isDynamic(v.expression)) return false
+        if (!condValuePure(v.expression, nm === 'key' || nm === 'ref' || EVENT_RE.test(nm))) return false
       }
     }
     for (const c of jsxChildren(node)) {
       if (c.type === 'JSXSpreadChild') return false
       if ((c.type === 'JSXElement' || c.type === 'JSXFragment') && !condJsxPure(c)) return false
+      if (c.type === 'JSXExpressionContainer' && c.expression.type !== 'JSXEmptyExpression' && !condValuePure(c.expression, false))
+        return false
     }
 
     return true
+  }
+
+  /**
+   * Is a value written in a branch (an attribute value, a child expression)
+   * free of reactive reads when the branch is BUILT? The emitter defers
+   * exactly what `shouldWrap` wraps (an `_rp` prop, a `() =>` child or h()
+   * attribute, a template binding or slot), so such a value is read later, in
+   * its own binding. Everything else is evaluated as written: a value written
+   * as JSX (walked in place), `key` / `ref` / `on*` (never wrapped:
+   * `alwaysEager`) and whatever `shouldWrap` leaves bare. An eager value must
+   * not be `isDynamic`, and every JSX it holds outside a function body is
+   * built with it, so it must be pure too: `icon={<i onClick={mk(v())}/>}`,
+   * `items={[<i key={k()}/>]}`. Mirrors `cond_value_pure` in native/src/lib.rs.
+   */
+  function condValuePure(e: N, alwaysEager: boolean): boolean {
+    if (!alwaysEager && e.type !== 'JSXElement' && e.type !== 'JSXFragment' && shouldWrap(e)) return true
+    const u = unwrapTypeLayers(e)
+    if (u.type === 'JSXElement' || u.type === 'JSXFragment') return condJsxPure(u)
+
+    return !isDynamic(u) && condNestedJsxPure(u)
+  }
+
+  /** Every JSX reachable in `n` outside a function body is `condJsxPure`. */
+  function condNestedJsxPure(n: N): boolean {
+    if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') return true
+    if (n.type === 'JSXElement' || n.type === 'JSXFragment') return condJsxPure(n)
+    let ok = true
+    forEachChildFast(n, (c) => {
+      if (ok && !condNestedJsxPure(c)) ok = false
+    })
+
+    return ok
   }
 
   /** Fully static DOM subtree: literal/valueless attributes, text, static elements. */
@@ -8052,7 +8085,15 @@ export function transformJSX_JS(
       const exprIsDirectJSX = childExpr.type === 'JSXElement' || childExpr.type === 'JSXFragment'
       const wasTypeWrapped = childExpr !== child.expression
       if (containsJSXInExpr(childExpr) && (!exprIsDirectJSX || wasTypeWrapped)) {
-        if (tplWalk && isReactive && emitCondChild(childExpr, parentRef, childNodeIdx, sole)) return '<!>'
+        // `{() => (T ? A : B)}`, the documented reactive idiom, is the same
+        // conditional: its body is lowered when it is exactly one.
+        const condExpr =
+          childExpr.type === 'ArrowFunctionExpression' &&
+          childExpr.body?.type !== 'BlockStatement' &&
+          (childExpr.params?.length ?? 0) === 0
+            ? unwrapTypeLayers(childExpr.body)
+            : childExpr
+        if (tplWalk && isReactive && emitCondChild(condExpr, parentRef, childNodeIdx, sole)) return '<!>'
         needsMountSlotImport = true
         const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
         const d = nextDisp()

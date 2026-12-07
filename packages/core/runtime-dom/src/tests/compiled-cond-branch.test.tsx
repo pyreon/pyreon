@@ -281,6 +281,45 @@ for (const [name, compile] of backends) {
       expect(strip(root.innerHTML)).toBe('<div>loading</div>')
     })
 
+    it('a multi-child <Show> behind a text fallback keeps its children (verdict gated in <Show>)', () => {
+      let setups = 0
+      function Panel() {
+        setups++
+        return core.h('p', null, 'panel')
+      }
+      const n = signal(1)
+      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/><S.Panel/></Show></div>`, { n, Panel })
+      const { root } = mountApp(App)
+      n.set(6)
+      const ps = Array.from(root.querySelectorAll('p'))
+      n.set(7)
+      n.set(8)
+      expect(Array.from(root.querySelectorAll('p'))).toEqual(ps)
+      expect(setups).toBe(2)
+    })
+
+    it('<Switch> keeps the picked <Match> branch while the same branch stays picked', () => {
+      let setups = 0
+      function Panel() {
+        setups++
+        return core.h('p', null, 'panel')
+      }
+      const n = signal(6)
+      const { App } = load(
+        compile,
+        `const App = () => <div><Switch fallback={<i>none</i>}><Match when={() => S.n() > 5}><S.Panel/></Match><Match when={() => S.n() > 0}><b>small</b></Match></Switch></div>`,
+        { n, Panel },
+      )
+      const { root } = mountApp(App)
+      n.set(7)
+      n.set(8)
+      expect(setups).toBe(1)
+      n.set(1)
+      expect(strip(root.innerHTML)).toBe('<div><b>small</b></div>')
+      n.set(0)
+      expect(strip(root.innerHTML)).toBe('<div><i>none</i></div>')
+    })
+
     it('component child', () => {
       let setups = 0
       function Panel() {
@@ -355,6 +394,63 @@ for (const [name, compile] of backends) {
     }
   })
 
+  describe(`the arrow form and the shapes that still rebuild (${name})`, () => {
+    function counter() {
+      const st = { setups: 0, Panel: () => {
+        st.setups++
+        return core.h('p', null, 'panel')
+      } }
+      return st
+    }
+
+    it('`{() => (T ? A : B)}` lowers to _cond and keeps the branch like <Show>', () => {
+      const st = counter()
+      const n = signal(6)
+      const { App, out } = load(compile, `const App = () => <div>{() => (S.n() > 5 ? <S.Panel/> : null)}</div>`, { n, Panel: st.Panel })
+      expect(out).toContain('_cond(')
+      mountApp(App)
+      n.set(7)
+      n.set(8)
+      expect(st.setups).toBe(1)
+    })
+
+    it('an `||` arm is not a _cond and still rebuilds on every re-run (documented)', () => {
+      const st = counter()
+      const n = signal(6)
+      const { App, out } = load(compile, `const App = () => <div>{S.n() > 5 ? (S.x || <S.Panel/>) : null}</div>`, { n, Panel: st.Panel, x: null })
+      expect(out).not.toContain('_cond(')
+      mountApp(App)
+      n.set(7)
+      n.set(8)
+      expect(st.setups).toBe(3)
+    })
+  })
+
+  describe(`a branch that throws (${name})`, () => {
+    it('is retried only when the condition flips, not on a same-truthiness change', () => {
+      let calls = 0
+      function Boom(): never {
+        calls++
+        throw new Error('boom')
+      }
+      const n = signal(6)
+      const errors: unknown[] = []
+      const off = core.registerErrorHandler((e: unknown) => {
+        errors.push(e)
+      })
+      const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <S.Boom/> : <i>ok</i>}</div>`, { n, Boom })
+      const { root } = mountApp(App)
+      expect(calls).toBe(1)
+      n.set(7)
+      expect(calls).toBe(1)
+      n.set(1)
+      expect(strip(root.innerHTML)).toBe('<div><i>ok</i></div>')
+      n.set(9)
+      expect(calls).toBe(2)
+      off()
+    })
+  })
+
   describe(`_cond re-entrancy and cleanup (${name})`, () => {
     it('a branch whose setup flips the test is superseded; its cleanup runs once', () => {
       const n = signal(0)
@@ -409,3 +505,47 @@ for (const [name, compile] of backends) {
     })
   })
 }
+
+// The keep rule lives in the producers that own a verdict (`_cond`, `<Show>`,
+// `<Switch>`), NOT in the renderer: `signal.trigger()` after an in-place
+// mutation still re-mounts a reactive child, at any depth (review of #5041:
+// a renderer-wide identity skip showed stale content in all three).
+describe('signal.trigger() after an in-place mutation still re-mounts', () => {
+  const { h } = core
+  function mountInto(child: () => unknown) {
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    mounted.push(dom.mount(h('ul', null, child as never), root))
+
+    return root
+  }
+
+  it('a nested array mutated in place', () => {
+    const inner: unknown[] = [h('li', null, 'a')]
+    const rows = signal<unknown[]>([h('li', null, 'head'), inner])
+    const root = mountInto(() => rows())
+    expect(root.textContent).toBe('heada')
+    inner.push(h('li', null, 'b'))
+    rows.trigger()
+    expect(root.textContent).toBe('headab')
+  })
+
+  it('an array element VNode mutated in place', () => {
+    const el = h('li', null, 'a') as unknown as { children: unknown[] }
+    const rows = signal<unknown[]>([el])
+    const root = mountInto(() => rows())
+    el.children[0] = 'z'
+    rows.trigger()
+    expect(root.textContent).toBe('z')
+  })
+
+  it('a VNode mutated in place', () => {
+    const v = h('p', { class: 'a' }, 'x') as unknown as { props: Record<string, unknown>; children: unknown[] }
+    const s = signal<unknown>(v)
+    const root = mountInto(() => s())
+    v.props.class = 'b'
+    v.children[0] = 'y'
+    s.trigger()
+    expect(root.querySelector('p')!.className + root.textContent).toBe('by')
+  })
+})

@@ -11480,7 +11480,8 @@ fn cond_el_pure(el: &JSXElement, ctx: &mut Ctx) -> bool {
             Some(JSXAttributeValue::ExpressionContainer(c)) => {
                 if let Some(e) = jsx_expr_as_expression(&c.expression) {
                     let name = jsx_attr_name(&a.name);
-                    if (name == "key" || name == "ref" || is_event_handler(&name)) && is_dynamic(e, ctx) {
+                    let always_eager = name == "key" || name == "ref" || is_event_handler(&name);
+                    if !cond_value_pure(e, always_eager, ctx) {
                         return false;
                     }
                 }
@@ -11488,6 +11489,52 @@ fn cond_el_pure(el: &JSXElement, ctx: &mut Ctx) -> bool {
         }
     }
     cond_children_pure(&el.children, ctx)
+}
+
+/// Mirrors jsx.ts `condValuePure`: a value the emitter defers (`should_wrap`)
+/// is read later, in its own binding; anything else is evaluated when the
+/// branch is built and must be static, with every JSX it holds outside a
+/// function body pure too.
+fn cond_value_pure(e: &Expression, always_eager: bool, ctx: &mut Ctx) -> bool {
+    let raw_jsx = matches!(e, Expression::JSXElement(_) | Expression::JSXFragment(_));
+    if !always_eager && !raw_jsx && should_wrap(e, ctx) {
+        return true;
+    }
+    let u = unwrap_type_layers(e);
+    match u {
+        Expression::JSXElement(el) => cond_el_pure(el, ctx),
+        Expression::JSXFragment(f) => cond_children_pure(&f.children, ctx),
+        _ => {
+            if is_dynamic(u, ctx) {
+                return false;
+            }
+            let mut v = CondNestedJsx { ctx, ok: true };
+            v.visit_expression(u);
+            v.ok
+        }
+    }
+}
+
+/// Mirrors jsx.ts `condNestedJsxPure`: every JSX reachable outside a function
+/// body is `cond_el_pure` / `cond_children_pure`.
+struct CondNestedJsx<'c, 'a> {
+    ctx: &'c mut Ctx<'a>,
+    ok: bool,
+}
+
+impl<'v, 'c, 'a> Visit<'v> for CondNestedJsx<'c, 'a> {
+    fn visit_jsx_element(&mut self, it: &JSXElement<'v>) {
+        if self.ok && !cond_el_pure(it, self.ctx) {
+            self.ok = false;
+        }
+    }
+    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'v>) {
+        if self.ok && !cond_children_pure(&it.children, self.ctx) {
+            self.ok = false;
+        }
+    }
+    fn visit_function(&mut self, _: &Function<'v>, _: oxc_syntax::scope::ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'v>) {}
 }
 
 /// Mirrors jsx.ts `condJsxPure`'s child loop.
@@ -11503,6 +11550,13 @@ fn cond_children_pure(children: &[JSXChild], ctx: &mut Ctx) -> bool {
             JSXChild::Fragment(f) => {
                 if !cond_children_pure(&f.children, ctx) {
                     return false;
+                }
+            }
+            JSXChild::ExpressionContainer(c) => {
+                if let Some(e) = jsx_expr_as_expression(&c.expression) {
+                    if !cond_value_pure(e, false, ctx) {
+                        return false;
+                    }
                 }
             }
             _ => {}
@@ -11569,7 +11623,15 @@ fn find_cond_arm_by_span<'a>(children: &'a [JSXChild<'a>], start: u32, end: u32)
         match child {
             JSXChild::ExpressionContainer(c) => {
                 if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                    let arms: [Option<&Expression>; 2] = match unwrap_type_layers(e) {
+                    let mut body = unwrap_type_layers(e);
+                    if let Expression::ArrowFunctionExpression(arrow) = body {
+                        if arrow.params.items.is_empty() && arrow.params.rest.is_none() {
+                            if let Some(b) = arrow.get_expression() {
+                                body = unwrap_type_layers(b);
+                            }
+                        }
+                    }
+                    let arms: [Option<&Expression>; 2] = match body {
                         Expression::ConditionalExpression(ce) => [Some(&ce.consequent), Some(&ce.alternate)],
                         Expression::LogicalExpression(le) if le.operator == LogicalOperator::And => {
                             [Some(&le.right), None]
@@ -11811,9 +11873,21 @@ fn process_one_child(
             let expr_is_direct_jsx =
                 matches!(expr, Expression::JSXElement(_) | Expression::JSXFragment(_));
             if contains_jsx_in_expr(expr) && (!expr_is_direct_jsx || was_type_wrapped) {
+                // `{() => (T ? A : B)}`, the documented reactive idiom, is the
+                // same conditional: its body is lowered when it is exactly one.
+                // Mirrors jsx.ts `condExpr`.
+                let cond_expr: &Expression = match expr {
+                    Expression::ArrowFunctionExpression(arrow) if arrow.params.items.is_empty() && arrow.params.rest.is_none() => {
+                        match arrow.get_expression() {
+                            Some(body) => unwrap_type_layers(body),
+                            None => expr,
+                        }
+                    }
+                    _ => expr,
+                };
                 if is_reactive
                     && !ctx.foreign_holes.contains(&raw_expr.span().start)
-                    && emit_cond_child(expr, parent_ref, child_node_idx, sole, tb, ctx)
+                    && emit_cond_child(cond_expr, parent_ref, child_node_idx, sole, tb, ctx)
                 {
                     return Some("<!>".to_string());
                 }

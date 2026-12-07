@@ -2850,20 +2850,21 @@ describe('`_mountSlot` sole-slot verdict (both backends)', () => {
   it('a sole accessor slot carries `, true`', () => {
     expect(
       both(`const A = () => <b>{() => (s() ? <>{() => t()}<input /></> : <i/>)}</b>`),
-    ).toContain('__p0, true)')
+      // A conditional with pure arms lowers to `_cond`, whose sole flag is `1`.
+    ).toMatch(/__p0, (true|1)\)/)
   })
   it('a `{null}` sibling makes the slot NOT sole (SSR marks it)', () => {
     const js = both(`const A = () => <main>{null}{() => (s() ? <input /> : <i/>)}</main>`)
     expect(js).toContain('__root, __p0)')
-    expect(js).not.toContain(', true)')
+    expect(js).not.toMatch(/, (true|1)\)/)
   })
   it('a fragment-wrapped slot is NOT sole', () => {
-    expect(both(`const A = () => <span><>{() => (s() ? <b/> : <i/>)}</></span>`)).not.toContain(
-      ', true)',
+    expect(both(`const A = () => <span><>{() => (s() ? <b/> : <i/>)}</></span>`)).not.toMatch(
+      /, (true|1)\)/,
     )
   })
   it('a slot with a static sibling before it is NOT sole', () => {
-    expect(both(`const A = () => <p><i/>{() => (s() ? <b/> : <u/>)}</p>`)).not.toContain(', true)')
+    expect(both(`const A = () => <p><i/>{() => (s() ? <b/> : <u/>)}</p>`)).not.toMatch(/, (true|1)\)/)
   })
   it('a wrapped `props.children` sole slot carries `, true`', () => {
     expect(both(`const C = (props) => <div class="c">{props.children}</div>`)).toContain(

@@ -110,6 +110,15 @@ describe('_cond emit — encodings', () => {
     expect(condLine(out)).toBe('const __d0 = _cond(on, () => (<input class="big"/>), "<span>s</span>", __root, __p0, 1);')
   })
 
+  it('the arrow form `{() => (T ? A : B)}` lowers like the bare conditional', () => {
+    const bare = condLine(emit(`const on = signal(true)\nconst App = () => <div>{on() ? <i>a</i> : <b>b</b>}</div>`, ['on']))
+    const arrow = condLine(emit(`const on = signal(true)\nconst App = () => <div>{() => (on() ? <i>a</i> : <b>b</b>)}</div>`, ['on']))
+    expect(arrow).toBe(bare)
+    expect(condLine(emit(`const App = (props) => <p>{() => props.on && <Comp v={props.v}/>}</p>`))).toBe(
+      'const __d0 = _cond(() => (props.on), () => (<Comp v={_pp(props, "v")}/>), 0, __root, __p0, 1);',
+    )
+  })
+
   it('an SVG-root branch is a thunk (its HTML parses only inside an <svg> wrapper)', () => {
     const out = emit(`const on = signal(true)\nconst App = () => <div>{on() ? <circle r="1"></circle> : null}</div>`, ['on'])
     expect(condLine(out)).toContain('_cond(on, () => (_tpl("<circle r=\\"1\\"></circle>", () => null, 2)), null,')
@@ -130,6 +139,30 @@ describe('_cond emit — fallbacks keep _mountSlot', () => {
     keeps(`const App = () => <div>{on() ? <i key={x()}>b</i> : null}</div>`)
   })
 
+  it('JSX evaluated eagerly inside an attribute value is checked like the branch itself (review of #5041)', () => {
+    keeps(`const App = () => <div>{on() ? <Panel icon={<i onClick={mk(x())}/>}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Panel icon={<i ref={mk(x())}/>}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Panel icon={<i key={x()}/>}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Panel icon={<i {...attrs()}/>}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Panel icon={<Icon onPick={mk(x())}/>}/> : null}</div>`)
+  })
+
+  it('eagerness is the emitter\'s: an array / object holding JSX that reads is wrapped in _rp, so it is deferred', () => {
+    for (const src of [
+      `const App = () => <div>{on() ? <Panel items={[<i onClick={mk(x())}/>]}/> : null}</div>`,
+      `const App = () => <div>{on() ? <Panel slots={{ a: <i key={x()}/> }}/> : null}</div>`,
+    ]) {
+      const out = emit(`const on = signal(true)\nconst x = signal(1)\n${src}`, ['on', 'x'])
+      expect(out).toContain('_rp(() => (')
+      expect(out).toContain('_cond(')
+    }
+  })
+
+  it('a deferred attribute value holding JSX is fine (the emit wraps it)', () => {
+    const out = emit(`const on = signal(true)\nconst x = signal(1)\nconst App = () => <div>{on() ? <Panel icon={x() ? <i>a</i> : null}/> : null}</div>`, ['on', 'x'])
+    expect(out).toContain('_cond(')
+  })
+
   it('a spread attribute or spread child', () => {
     keeps(`const App = (props) => <div>{on() ? <i {...props}>b</i> : null}</div>`)
     keeps(`const App = (props) => <div>{on() ? <Comp {...props}/> : null}</div>`)
@@ -139,6 +172,11 @@ describe('_cond emit — fallbacks keep _mountSlot', () => {
     keeps(`const App = () => <div>{on() ? renderIt() : <i>b</i>}</div>`)
     expect(emit(`const on = signal(true)\nconst el = <i>e</i>\nconst App = () => <div>{on() ? el : null}</div>`, ['on'])).not.toContain('_cond(')
     keeps(`const App = () => <div>{on() ? <i>a</i> : x() ? <b>b</b> : null}</div>`)
+  })
+
+  it('an arrow child with parameters, or a block body', () => {
+    keeps(`const App = () => <div>{(v) => (on() ? <i>a</i> : null)}</div>`)
+    keeps(`const App = () => <div>{() => { return on() ? <i>a</i> : null }}</div>`)
   })
 
   it('`T || B` and `T ?? B`', () => {
