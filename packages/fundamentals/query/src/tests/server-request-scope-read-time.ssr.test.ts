@@ -27,14 +27,17 @@ const App = () => h(RouterView, null)
 const email = (ctx: MiddlewareContext) => ctx.req.headers.get('x-email')
 const asAlice = () => new Request('http://x/q', { headers: { 'x-email': 'alice@x' } })
 const asAnon = () => new Request('http://x/q')
+
 const pub: Middleware = (ctx) => {
   ctx.headers.set('cache-control', 'public, s-maxage=60')
 }
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
+
 afterEach(() => warn.mockRestore())
 
 type Page = () => ReturnType<typeof h>
