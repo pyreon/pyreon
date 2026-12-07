@@ -109,3 +109,26 @@ export function upNext(planned: readonly PlannedPost[], publishedTitles: readonl
   const published = new Set(publishedTitles)
   return planned.filter((p) => !published.has(p.title))
 }
+/** How many scheduled posts the index shows as cards. The rest are counted in one line under them. */
+export const UP_NEXT_CARDS = 6
+
+/** The scheduled posts split for the index: the soonest as cards, and how many follow, with the day the last one is due. */
+export interface UpNextSplit {
+  shown: PlannedPost[]
+  /** Scheduled posts beyond the cards. */
+  more: number
+  /** Publish day (`YYYY-MM-DD`) of the last scheduled post, or `null` when every post is shown. */
+  last: string | null
+}
+
+/**
+ * Keep "Up next" a preview: `planned` is soonest first, so the first `cards` are the ones a reader will see next.
+ * A long schedule (dozens of posts) would otherwise push the published list's pager and the subscribe band far down.
+ */
+export function splitUpNext(planned: readonly PlannedPost[], cards = UP_NEXT_CARDS): UpNextSplit {
+  const shown = planned.slice(0, Math.max(0, cards))
+  const more = planned.length - shown.length
+
+  return { shown, more, last: more > 0 ? (planned[planned.length - 1] as PlannedPost).date : null }
+}
+

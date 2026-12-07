@@ -36,6 +36,9 @@ function front(slug: string): { slug: string; title: string; description: string
   const get = (key: string) => src.match(new RegExp(`^${key}: (.+)$`, 'm'))?.[1] ?? ''
   return { slug, title: JSON.parse(get('title')) as string, description: JSON.parse(get('description')) as string, date: get('date') }
 }
+/** How many scheduled posts the index shows as cards, read from the module that decides it (the spec cannot import app code). */
+const UP_NEXT_CARDS = Number(/UP_NEXT_CARDS = (\d+)/.exec(readFileSync(resolve(ROOT, 'docs/src/blog/planned.ts'), 'utf8'))?.[1])
+
 /** Every post, soonest first: what "Up next" lists before the first date. */
 const planned = slugs.map(front).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.title.localeCompare(b.title, 'en')))
 /** `16 November 2026`, as the site prints a day (en-GB, UTC). */
@@ -104,7 +107,7 @@ test.describe('a build before the first post (docs/dist-scheduled)', () => {
     for (const f of textFiles(SCHEDULED)) expect(readFileSync(f, 'utf8').match(urls)?.[0], f).toBeUndefined()
   })
 
-  test('/blog shows the hero, every post under "Up next" (not linked) and the subscribe strip', async ({ page }) => {
+  test('/blog shows the hero, the soonest posts under "Up next" (not linked), the count of the rest and the subscribe strip', async ({ page }) => {
     const errors = collectErrors(page)
     await page.goto(`${SCHEDULED_URL}/blog`)
     await waitForNav(page)
@@ -112,8 +115,18 @@ test.describe('a build before the first post (docs/dist-scheduled)', () => {
     const next = page.locator('[data-up-next]')
     await expect(next.getByRole('heading', { level: 2, name: blogCopy.upNext.title })).toBeVisible()
     const cards = next.locator('li')
-    await expect(cards).toHaveCount(planned.length)
-    for (const [i, p] of planned.entries()) {
+    const shown = planned.slice(0, UP_NEXT_CARDS)
+    await expect(cards).toHaveCount(shown.length)
+    // The posts beyond the cards are one line: how many, and the day the last one is due.
+    const more = next.locator('[data-up-next-more]')
+    if (planned.length > shown.length) {
+      const last = planned[planned.length - 1]!
+      expect(await more.evaluate((el) => (el as HTMLElement).innerText)).toBe(
+        blogCopy.upNext.more.replace('{count}', String(planned.length - shown.length)).replace('{date}', day(last.date)),
+      )
+      await expect(more.locator('time')).toHaveAttribute('datetime', last.date)
+    } else await expect(more).toHaveCount(0)
+    for (const [i, p] of shown.entries()) {
       const card = cards.nth(i)
       await expect(card.getByRole('heading', { level: 3 })).toHaveText(p.title)
       await expect(card).toContainText(p.description)
