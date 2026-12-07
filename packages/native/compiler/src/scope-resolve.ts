@@ -18,6 +18,7 @@
  * source pass), and destructured props are either a destructured parameter (the props are then bindings of the
  * component) or rewritten to `props.x` reads before parsing (props-destructure.ts), so neither needs a case here.
  */
+import { typeIsFunctionOrOptionalFunction } from './infer-type'
 import { unparenExpr } from './render-slots'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR } from './types'
 
@@ -184,8 +185,10 @@ class ScopeWalker {
   block(stmts: readonly StatementIR[], chain: readonly Frame[]): void {
     const frame = new Map<string, ScopeBinding>()
     for (const s of stmts) {
-      if (s.kind === 'let') frame.set(s.name, callableIf(unparenExpr(s.expr).kind === 'arrow'))
-      else if (s.kind === 'declare') frame.set(s.name, callableIf(s.declaredType.kind === 'function'))
+      // A function type may be optional (`let g: (() => string) | undefined`), as the emitters' `bindsFunction` reads it.
+      if (s.kind === 'let') {
+        frame.set(s.name, callableIf(unparenExpr(s.expr).kind === 'arrow' || typeIsFunctionOrOptionalFunction(s.declaredType)))
+      } else if (s.kind === 'declare') frame.set(s.name, callableIf(typeIsFunctionOrOptionalFunction(s.declaredType)))
     }
     const inner = [...chain, frame]
     for (const s of stmts) this.statement(s, inner)
