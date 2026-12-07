@@ -88,9 +88,10 @@ function condValue(br: CondBranch, v: unknown): VNodeChild {
  * catching a child throw re-runs it) is superseded by the nested run; the
  * outer run disposes what it built (`gen`, as `mountReactive`'s `generation`).
  *
- * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator the VALUE
- * of the arm the test picks now, so the server nodes are adopted through the
- * same range handling `_mountSlot` uses; the boundary then starts from that
+ * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator the arm the
+ * test picks now (as an accessor that reads nothing), so the server nodes are
+ * adopted, and divergences reported, exactly as for `_mountSlot`; the boundary
+ * then starts from that
  * key and those nodes, so a hydrated slot keeps and flips exactly like a
  * client mount and renders the same nodes (no leftover text for `&&`'s
  * falsy side).
@@ -126,13 +127,19 @@ export function _cond(
       const v = runUntracked(read)
       key = condKey(v, b)
       const value = runUntracked(() => runWithContextOwner(owner, () => condValue(v ? a : b, v)))
+      // Handed over as an accessor that reads NOTHING, so the hydrator takes
+      // exactly the path it takes for `_mountSlot` (range adoption, and the
+      // report of a value the server did not render — in production too,
+      // #4582) and the binding it builds never re-runs: this boundary owns
+      // the test and swaps the arm itself.
+      const fixed = (): VNodeChild => value
       const anchor = document.createComment('')
       if (open === null) {
-        cl = _slotHydrator(value, parent, null)
+        cl = _slotHydrator(fixed as unknown as VNodeChild, parent, null)
         parent.appendChild(anchor)
       } else {
         ;(open.parentNode as Node).insertBefore(anchor, open)
-        cl = _slotHydrator(value, parent, open)
+        cl = _slotHydrator(fixed as unknown as VNodeChild, parent, open)
       }
       placeholder = anchor
     } else if (isMidSlotText(placeholder)) {

@@ -1,4 +1,4 @@
-import { effectScope, getContextOwner, setContextOwner } from '@pyreon/reactivity'
+import { effectScope, getContextOwner, setContextOwner, signal } from '@pyreon/reactivity'
 import {
   createContext,
   createRef,
@@ -405,15 +405,16 @@ describe('Show', () => {
     expect(getter()).toBe(fallbackNode)
   })
 
+  // The verdict is a computed, so the condition must be reactive (see show.test.ts).
   test('reacts to condition changes', () => {
-    let flag = true
+    const flag = signal(true)
     const getter = Show({
-      when: () => flag,
+      when: () => flag(),
       children: 'yes',
       fallback: 'no',
     }) as unknown as () => VNodeChild
     expect(getter()).toBe('yes')
-    flag = false
+    flag.set(false)
     expect(getter()).toBe('no')
   })
 
@@ -479,18 +480,19 @@ describe('Switch / Match', () => {
     expect(typeof MatchSymbol).toBe('symbol')
   })
 
+  // The picked branch is a computed, so the conditions must be reactive.
   test('reacts to condition changes', () => {
-    let a = false
-    let b = false
+    const a = signal(false)
+    const b = signal(false)
     const result = Switch({
       fallback: 'none',
-      children: [h(Match, { when: () => a }, 'A'), h(Match, { when: () => b }, 'B')],
+      children: [h(Match, { when: () => a() }, 'A'), h(Match, { when: () => b() }, 'B')],
     })
     const getter = result as unknown as () => VNodeChild
     expect(getter()).toBe('none')
-    b = true
+    b.set(true)
     expect(getter()).toBe('B')
-    a = true
+    a.set(true)
     expect(getter()).toBe('A') // first match wins
   })
 
