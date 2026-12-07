@@ -58,6 +58,7 @@ import {
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
 import { provideRequestLocals } from './middleware'
+import { recordResponseError, withResponseHooks } from './response-hooks'
 
 
 export interface HandlerOptions {
@@ -287,7 +288,10 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     islands: renderModulePreloads(clientPreload?.islands),
   }
 
-  return async function handler(req: Request): Promise<Response> {
+  // The handler runs the response hooks middleware registered
+  // (`response-hooks.ts`: a logger, compression) on every response it answers,
+  // unless an outer entry (zero's `createServer`) claimed the request first.
+  return withResponseHooks(async function handler(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const path = url.pathname + url.search
 
@@ -299,8 +303,12 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
       locals: {},
     }
-    // Only when a hook is configured: no per-request closure otherwise.
-    if (onError) ctx.reportError = (err, phase) => callOnError(onError, err, req, phase)
+    // Also without an `onError`: a response hook (a request logger) sees a
+    // reported error, marked as reported, on a request that still succeeded.
+    ctx.reportError = (err, phase) => {
+      recordResponseError(req, err, true)
+      callOnError(onError, err, req, phase)
+    }
     // The client's socket address, when the runtime adapter supplied one
     // (see `REMOTE_ADDRESS`). A header would be spoofable; this can only be
     // set by code holding the Request before the handler sees it.
@@ -317,6 +325,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       }
     } catch (err) {
       logServerError('Middleware failed', path, err)
+      recordResponseError(req, err)
       callOnError(onError, err, req, 'middleware')
       return new Response('Internal Server Error', {
         status: 500,
@@ -412,6 +421,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             })
           }
           logServerError('SSR render failed', path, err)
+          recordResponseError(req, err)
           callOnError(onError, err, req, 'render')
 
           return new Response('Internal Server Error', {
@@ -476,13 +486,14 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       return new Response(fullHtml, { status: result.status, headers: ctx.headers })
     } catch (err) {
       logServerError('SSR render failed', path, err)
+      recordResponseError(req, err)
       callOnError(onError, err, req, 'render')
       return new Response('Internal Server Error', {
         status: 500,
         headers: { 'Content-Type': 'text/plain' },
       })
     }
-  }
+  })
 }
 
 /**
