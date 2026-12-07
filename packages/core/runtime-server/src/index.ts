@@ -16,7 +16,7 @@
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import { EffectScope, registerSingleton } from '@pyreon/reactivity'
-import { _setRequestOwnerReader } from '@pyreon/reactivity/internal'
+import { _setRequestOwnerReader, _setStoppedScopeAddHook } from '@pyreon/reactivity/internal'
 import {
   _childText,
   _isVNodeLike,
@@ -414,6 +414,19 @@ interface RequestCtx {
   readonly request?: object
   /** The styler SSR bag a server entry's scope runs in (see `withStylerSSRScope`). */
   readonly styler?: Record<string, unknown>
+  /**
+   * A server entry's request state (#5012), shared by reference with every
+   * fork of the request: whether its page render has started (`_beginRender`),
+   * the first request-scoped state the render read that was touched BEFORE it
+   * (`perVisitor`: the page shows per-visitor data), and whether it ended.
+   */
+  readonly entry?: EntryState
+}
+
+interface EntryState {
+  rendering: boolean
+  perVisitor: string | undefined
+  ended: boolean
 }
 
 interface RenderPosition {
@@ -454,8 +467,9 @@ _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 function newRequestCtx(request?: object, styler?: Record<string, unknown>): RequestCtx {
   const req: RequestCtx = { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0, scope: undefined } }
   if (request === undefined) return req
+  const entry: EntryState = { rendering: false, perVisitor: undefined, ended: false }
 
-  return { ...req, request, styler: styler ?? {} }
+  return { ...req, request, styler: styler ?? {}, entry }
 }
 
 /** The next render position under `req` (a slot in tree order). */
@@ -485,7 +499,7 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
     scope: req.scope,
     registries: req.registries,
     inBoundary: true,
-    ...(req.request === undefined ? {} : { request: req.request }),
+    ...(req.entry === undefined ? {} : { request: req.request, entry: req.entry }),
     position,
     get holds() {
       return req.holds
@@ -510,6 +524,10 @@ function holdRequest(req: RequestCtx): RequestCtx {
  */
 function releaseRequest(req: RequestCtx): void {
   if (--req.holds > 0) return
+  if (req.entry !== undefined) {
+    req.entry.ended = true
+    if (process.env.NODE_ENV !== 'production') _endedRequestScopes.add(req.scope)
+  }
   try {
     req.scope.stop()
   } catch (err) {
@@ -679,6 +697,13 @@ function enterRequest<T>(req: RequestCtx, fn: () => T): T {
 
 // The server entries' request scope (`request-scope.ts`, #5012).
 _setRequestScopeImpl({
+  beginRender(): void {
+    const entry = _contextAls.getStore()?.entry
+    if (entry !== undefined) entry.rendering = true
+  },
+  perVisitor(): string | undefined {
+    return _contextAls.getStore()?.entry?.perVisitor
+  },
   open(request: object): RequestScope {
     const active = _contextAls.getStore()
     const joins =
@@ -688,9 +713,11 @@ _setRequestScopeImpl({
     // Joining holds the active request; opening holds the new one (`holds: 1`).
     // An entry for ANOTHER request inside this one (an ISR background
     // revalidation) never joins: it gets its own scope, its own registries.
+    // A different request inside an active one gets its own styler bag too:
+    // only a scope opened outside any request inherits an ambient one.
     const req = joins
       ? holdRequest(active)
-      : withRegistries(newRequestCtx(request, _stylerSSRAls.getStore()))
+      : withRegistries(newRequestCtx(request, active?.entry === undefined ? _stylerSSRAls.getStore() : undefined))
     let held = true
 
     return {
@@ -706,9 +733,18 @@ _setRequestScopeImpl({
       },
     }
   },
-  async join<T>(fn: () => Promise<T>): Promise<T> {
+  async join<T>(fn: () => Promise<T>, request?: object): Promise<T> {
     const active = _contextAls.getStore()
-    if (active?.request === undefined) return runWithRequestContext(fn)
+    // Join only the request the caller names (or the one it is a linked
+    // subrequest of). Anything else, and a step that names no request, renders
+    // in a fresh scope of its own: never the active request's state (#5012).
+    if (
+      active?.request === undefined ||
+      request === undefined ||
+      (active.request !== request && active.request !== _parentRequest(request))
+    ) {
+      return runWithRequestContext(fn)
+    }
     holdRequest(active)
     try {
       return await fn()
@@ -717,6 +753,48 @@ _setRequestScopeImpl({
     }
   },
 })
+
+/** Ended server-request owner scopes, for the dev warning below. Dev only; weak. */
+const _endedRequestScopes = new WeakSet<EffectScope>()
+const _warnedEndedScopes = new WeakSet<EffectScope>()
+
+// Dev: an effect / computed registering with a request scope that already
+// ended (created from a timer, an un-awaited promise, a body read after the
+// response) is disposed at once and never re-runs. Say so, once per request.
+if (process.env.NODE_ENV !== 'production') {
+  _setStoppedScopeAddHook((scope) => {
+    if (!_endedRequestScopes.has(scope) || _warnedEndedScopes.has(scope)) return
+    _warnedEndedScopes.add(scope)
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon] An effect() or computed() was created after its server request ended (in a timer, an un-awaited ' +
+        'promise, or a response body read after the handler returned). It ran once and will never run again: the ' +
+        "request's reactive scope is already disposed. Create it while the request is active (a streamed response " +
+        'body keeps its request active until it is sent, failed or cancelled), or create long-lived reactivity at ' +
+        'module load.',
+    )
+  })
+}
+
+// The request phase seam (#5012) for packages that keep request-scoped state
+// and must know whether the page render has started (`@pyreon/store`,
+// `@pyreon/query`), without depending on this package. `phase()`: 0 outside a
+// server entry's request (or after it ended), 1 before its page render, 2
+// during it. `perVisitor(what)`: the render read request-scoped state that was
+// touched before it, so the page shows per-visitor data (zero's ISR refuses
+// to cache it; see `_requestPerVisitor`).
+;(globalThis as { __PYREON_REQUEST_PHASE__?: unknown }).__PYREON_REQUEST_PHASE__ = {
+  phase(): number {
+    const entry = _contextAls.getStore()?.entry
+    if (entry === undefined || entry.ended) return 0
+
+    return entry.rendering ? 2 : 1
+  },
+  perVisitor(what: string): void {
+    const entry = _contextAls.getStore()?.entry
+    if (entry !== undefined && entry.perVisitor === undefined) entry.perVisitor = what
+  },
+}
 
 /** Render `root` under `req`, which the caller holds; release it when the render ends. */
 function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {

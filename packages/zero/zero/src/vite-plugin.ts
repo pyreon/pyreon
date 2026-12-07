@@ -698,10 +698,14 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								);
 							}
 						}
-						const webReq = new Request(reqUrl.href, {
-							method: req.method ?? "GET",
-							headers: reqHeaders,
-						});
+						// The request the dev pipeline ran (and opened the scope for):
+						// the render joins its scope only for that same request.
+						const webReq =
+							devPipelineCtx(req)?.req ??
+							new Request(reqUrl.href, {
+								method: req.method ?? "GET",
+								headers: reqHeaders,
+							});
 
 						// In the request's scope, which the dev pipeline opened (#5012).
 						inDevRequestScope(req, () =>
@@ -832,6 +836,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						res,
 						root,
 						req.originalUrl ?? pathname,
+						// The pipeline's request: the 404 render joins its scope.
+						devPipelineCtx(req)?.req,
+						devPipelineCtx(req)?.locals,
 					),
 				).then(
 					(handled) => {
@@ -1559,7 +1566,7 @@ async function dispatchDevPipeline(
 	const { createRequestPipeline, pageMethodResponse, readCarriedActionState, runRequestPipeline } =
 		pipelineMod as unknown as typeof import("./pipeline");
 	// The pipeline module loads the renderer, which installs the scope.
-	const { _openRequestScope } = internalMod as unknown as typeof import("./internal");
+	const { _holdResponseBody, _openRequestScope } = internalMod as unknown as typeof import("./internal");
 	const pipeline = createRequestPipeline({
 		// A no-JS action post re-renders its page through the dev renderer
 		// directly — never back through this pipeline, whose middleware
@@ -1604,8 +1611,16 @@ async function dispatchDevPipeline(
 	// 405 here swallowed every non-GET to it (`POST /api/send` of a plugin-hosted backend).
 	const apiOwnedDownstream =
 		url.pathname.startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
+	// The request's middleware, API routes and actions run inside its scope.
+	let answered: Response | void;
+	try {
+		answered = await scope.run(() => runRequestPipeline(pipeline, ctx));
+	} catch (err) {
+		scope.release();
+		throw err;
+	}
 	const response =
-		(await scope.run(() => runRequestPipeline(pipeline, ctx))) ??
+		answered ??
 		// Nothing answered a non-GET/HEAD: production's handler replies
 		// 405/204 here. Page form actions (a route `action` export or
 		// `?_action=`) are pipeline middleware, so they answer first and
@@ -1613,7 +1628,11 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		sendWebResponse(res, response);
+		// As in production: the body (a stream, server-sent events) holds the
+		// scope until it is sent, failed or cancelled; the opener's hold ends
+		// once the response is handed over.
+		sendWebResponse(res, scope.run(() => _holdResponseBody(response, webReq)));
+		scope.release();
 		return true;
 	}
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
@@ -1738,6 +1757,8 @@ async function handle404(
 	res: import("http").ServerResponse,
 	root: string,
 	originalUrl: string,
+	request?: Request,
+	locals?: Record<string, unknown>,
 ): Promise<boolean> {
 	if (await pageRouteMatches(server, pathname)) {
 		return false; // Route matches — not a 404
@@ -1753,7 +1774,7 @@ async function handle404(
 	// fallback than crash the 404 handler. The caller's error path catches
 	// `next(err)` if renderSsr rejects in a way we can't recover from.
 	try {
-		const result = await renderSsr(server, root, originalUrl, pathname);
+		const result = await renderSsr(server, root, originalUrl, pathname, request, locals);
 		// A loader-thrown redirect on the 404 path is nonsensical (skipLoaders
 		// isn't set here, but the not-found probe rarely has loaders) — treat
 		// anything that isn't rendered HTML as "fall through to the bare page".

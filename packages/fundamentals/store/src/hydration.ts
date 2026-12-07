@@ -42,6 +42,56 @@ let _hydrationData: Record<string, Record<string, unknown>> | null = null
 // mark dies with the instance: a WeakSet has no eviction contract to get wrong.
 const _ssrExcluded = new WeakSet<object>()
 
+// ─── What a server page serialises (#5012) ──────────────────────────────────
+//
+// On a server, each request runs in ONE request scope from its middleware to
+// its response, so its store registry also holds what middleware, an API route
+// or an action put there BEFORE the page render (a session store an auth
+// middleware filled). The rule: a page serialises only the stores its RENDER
+// (loaders included) used; a store touched only before the render stays on
+// the server. A store the render uses that was touched before it is
+// per-visitor state the page shows, so the request is marked per-visitor
+// (zero's ISR then refuses to cache the page under a URL-only key). The
+// request phase comes from `@pyreon/runtime-server`'s seam; outside a server
+// entry's request (a browser, SSG, a bare render) nothing is tracked and
+// `dehydrateStores` serialises the whole registry, as before.
+interface RequestPhaseSeam {
+  phase(): number
+  perVisitor(what: string): void
+}
+
+/** Ids of the stores each request's render used, keyed by its registry. Weak. */
+const _renderUsed = new WeakMap<Map<string, unknown>, Set<string>>()
+/** Store instances touched in a request before its render. Weak. */
+const _beforeRender = new WeakSet<object>()
+
+/** @internal — called by `defineStore`'s hook on every use, on a server. */
+export function trackStoreUse(id: string, api: object, registry: Map<string, unknown>): void {
+  const seam = (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
+  if (seam === undefined) return
+  const phase = seam.phase()
+  if (phase === 0) return
+  if (phase === 1) {
+    _beforeRender.add(api)
+    return
+  }
+  let used = _renderUsed.get(registry)
+  if (used === undefined) {
+    used = new Set()
+    _renderUsed.set(registry, used)
+  }
+  used.add(id)
+  if (_beforeRender.has(api)) seam.perVisitor(`store "${id}"`)
+}
+
+/** The ids a request's render used, or `null` when no server request is rendering (serialise all). */
+function renderUsedIds(registry: Map<string, unknown>): ReadonlySet<string> | null {
+  const seam = (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
+  if (seam === undefined || seam.phase() === 0) return null
+
+  return _renderUsed.get(registry) ?? new Set()
+}
+
 /** @internal — called by `defineStore` for a store declared `{ ssr: false }`. */
 export function markStoreSsrExcluded(api: object): void {
   _ssrExcluded.add(api)
@@ -53,7 +103,10 @@ export function markStoreSsrExcluded(api: object): void {
  * per-request registry is still populated). Only signal-backed `state` is
  * captured; actions and computeds are excluded (they're not in `.state`).
  *
- * Stores defined with `{ ssr: false }` are always skipped.
+ * Stores defined with `{ ssr: false }` or `{ shareAcrossRequests: true }`
+ * are always skipped. Inside a server request (`@pyreon/server` /
+ * `@pyreon/zero`), only the stores the page RENDER used are included: a store
+ * only middleware, an API route or an action touched stays on the server.
  *
  * @param filter optional `(id) => boolean` to scope which stores are dehydrated
  *   — exclude server-only / sensitive stores from the client payload, e.g.
@@ -86,8 +139,11 @@ export function dehydrateStores(
   filter?: (id: string) => boolean,
 ): Record<string, Record<string, unknown>> {
   const registry = getRegistry()
+  const used = renderUsedIds(registry)
   const out: Record<string, Record<string, unknown>> = {}
   for (const [id, api] of registry) {
+    // In a server request: only what its render used (see above).
+    if (used !== null && !used.has(id)) continue
     // `ssr: false` stores (sessions, tokens, anything user-private) are never
     // inlined into the HTML — the per-store opt-out the app-wide `filter`
     // could only express from the server entry, far from the store itself.

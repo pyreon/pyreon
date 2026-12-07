@@ -10,8 +10,11 @@
 export { _setStreamFlushBytes } from './stream-flush'
 export { _renderPosition, type RenderSlot } from './render-position'
 export {
+  _beginRender,
+  _holdResponseBody,
   _inRequestScope,
   _linkSubrequest,
   _openRequestScope,
+  _requestPerVisitor,
   type RequestScope,
 } from './request-scope'

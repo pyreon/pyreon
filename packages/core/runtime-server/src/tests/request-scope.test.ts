@@ -8,9 +8,9 @@
 import { createContext, h, provide, useContext } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
-import { _inRequestScope, _linkSubrequest, _openRequestScope } from '../internal'
+import { _beginRender, _holdResponseBody, _inRequestScope, _linkSubrequest, _openRequestScope, _requestPerVisitor } from '../internal'
 
 const Ctx = createContext<string>('default')
 
@@ -126,17 +126,42 @@ describe('_openRequestScope', () => {
 })
 
 describe('_inRequestScope', () => {
-  it('joins the scope a server entry opened: provide() frames and the owner carry over', async () => {
-    const scope = _openRequestScope(new Request('http://localhost/'))
+  it('joins the scope a server entry opened for the SAME request: provide() frames and the owner carry over', async () => {
+    const request = new Request('http://localhost/')
+    const scope = _openRequestScope(request)
     const [owner, joined, value] = await scope.run(async () => {
       provide(Ctx, 'entry')
       const o = _requestOwner()
-      const [j, v] = await _inRequestScope(async () => [_requestOwner(), useContext(Ctx)] as const)
+      const [j, v] = await _inRequestScope(async () => [_requestOwner(), useContext(Ctx)] as const, request)
 
       return [o, j, v] as const
     })
     expect(joined).toBe(owner)
     expect(value).toBe('entry')
+    scope.release()
+  })
+
+  it('a step that names no request, or another request, never joins the active one (#5012 review)', async () => {
+    const request = new Request('http://localhost/')
+    const scope = _openRequestScope(request)
+    const [owner, unnamed, other, linked] = await scope.run(async () => {
+      provide(Ctx, 'entry')
+      const step = () => _inRequestScope(async () => [_requestOwner(), useContext(Ctx)] as const, undefined)
+      const sub = new Request('http://localhost/sub')
+      _linkSubrequest(sub, request)
+
+      return [
+        _requestOwner(),
+        await step(),
+        await _inRequestScope(async () => [_requestOwner(), useContext(Ctx)] as const, new Request('http://localhost/b')),
+        await _inRequestScope(async () => _requestOwner(), sub),
+      ] as const
+    })
+    expect(unnamed[0]).not.toBe(owner)
+    expect(unnamed[1]).toBe('default')
+    expect(other[0]).not.toBe(owner)
+    expect(other[1]).toBe('default')
+    expect(linked).toBe(owner)
     scope.release()
   })
 
@@ -167,5 +192,176 @@ describe('_inRequestScope', () => {
     scope.release()
     base.set(1)
     expect(runs).toBe(1)
+  })
+})
+
+describe('#5012 review: different requests, ended requests', () => {
+  const stylerBag = () =>
+    (globalThis as { __PYREON_STYLER_REQUEST_STATE__?: () => unknown }).__PYREON_STYLER_REQUEST_STATE__?.()
+
+  it('a different request opened inside a request gets its OWN styler bag, never its trigger', async () => {
+    const trigger = _openRequestScope(new Request('http://localhost/a'))
+    const [outer, inner, same] = await trigger.run(async () => {
+      const other = _openRequestScope(new Request('http://localhost/revalidate'))
+      const sameReq = _openRequestScope(new Request('http://localhost/b'))
+      const bags = [stylerBag(), other.run(() => stylerBag()), sameReq.run(() => stylerBag())] as const
+      other.release()
+      sameReq.release()
+      return bags
+    })
+    trigger.release()
+    expect(outer).toBeDefined()
+    expect(inner).toBeDefined()
+    expect(inner).not.toBe(outer)
+    expect(same).not.toBe(outer)
+  })
+
+  it('dev: an effect created under an ENDED request scope warns once (it never re-runs)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const s = signal(0)
+      const scope = _openRequestScope(new Request('http://localhost/'))
+      let later!: () => void
+      await scope.run(async () => {
+        later = () => {
+          effect(() => {
+            s()
+          })
+          effect(() => {
+            s()
+          })
+        }
+      })
+      scope.release()
+      scope.run(() => later())
+      const hits = warn.mock.calls.filter((c) => String(c[0]).includes('was created after its server request ended'))
+      expect(hits).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
+  const seam = () =>
+    (globalThis as { __PYREON_REQUEST_PHASE__?: { phase(): number; perVisitor(what: string): void } })
+      .__PYREON_REQUEST_PHASE__!
+
+  it('phase: 0 outside an entry request, 1 before its render, 2 during it, 0 once it ended', async () => {
+    expect(seam().phase()).toBe(0)
+    await runWithRequestContext(async () => expect(seam().phase()).toBe(0))
+    const scope = _openRequestScope(new Request('http://localhost/'))
+    const seen = await scope.run(async () => {
+      const before = seam().phase()
+      _beginRender()
+      return [before, seam().phase()]
+    })
+    expect(seen).toEqual([1, 2])
+    scope.release()
+    expect(scope.run(() => seam().phase())).toBe(0)
+    _beginRender() // no-op outside a request
+  })
+
+  it('perVisitor: the first reason wins, read back with _requestPerVisitor; never outside an entry', async () => {
+    seam().perVisitor('ignored outside')
+    expect(_requestPerVisitor()).toBeUndefined()
+    const scope = _openRequestScope(new Request('http://localhost/'))
+    const reason = await scope.run(async () => {
+      seam().perVisitor('store "a"')
+      seam().perVisitor('store "b"')
+      // A late boundary fork shares the entry state.
+      return _requestPerVisitor()
+    })
+    expect(reason).toBe('store "a"')
+    scope.release()
+  })
+
+  const read = async (res: Response): Promise<string> => new Response(res.body).text()
+
+  it('_holdResponseBody: holds the request until the body ends; the body is pulled in the request scope', async () => {
+    const request = new Request('http://localhost/')
+    const scope = _openRequestScope(request)
+    let ownerInPull: unknown = 'unset'
+    let ended = false
+    const held = scope.run(() => {
+      effect(() => {
+        if (ended) return
+      })
+      let n = 0
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          ownerInPull = _requestOwner()
+          n++
+          if (n > 2) c.close()
+          else c.enqueue(new TextEncoder().encode(`${n}`))
+        },
+      })
+      return _holdResponseBody(new Response(body, { status: 201, headers: { 'x-a': '1' } }), request)
+    })
+    const owner = scope.run(() => _requestOwner())
+    scope.release()
+    expect(held.status).toBe(201)
+    expect(held.headers.get('x-a')).toBe('1')
+    // Still open: the opener released, the body holds it.
+    expect(scope.run(() => (globalThis as never as { __PYREON_REQUEST_PHASE__: { phase(): number } }).__PYREON_REQUEST_PHASE__.phase())).toBe(1)
+    expect(await read(held)).toBe('12')
+    ended = true
+    expect(ownerInPull).toBe(owner)
+    expect(scope.run(() => seam().phase())).toBe(0)
+  })
+
+  it('_holdResponseBody: a body error, a cancel, an abort and an already-aborted signal each release once', async () => {
+    const phaseAfter = async (make: (request: Request) => Promise<void>, signal?: AbortSignal) => {
+      const request = new Request('http://localhost/', signal ? { signal } : {})
+      const scope = _openRequestScope(request)
+      await scope.run(() => make(request))
+      scope.release()
+      return scope.run(() => seam().phase())
+    }
+    // error
+    expect(
+      await phaseAfter(async (request) => {
+        const held = _holdResponseBody(
+          new Response(new ReadableStream({ pull: () => Promise.reject(new Error('broken')) })),
+          request,
+        )
+        await expect(read(held)).rejects.toThrow('broken')
+      }),
+    ).toBe(0)
+    // cancel
+    let cancelled = 0
+    expect(
+      await phaseAfter(async (request) => {
+        const held = _holdResponseBody(new Response(new ReadableStream({ cancel: () => void cancelled++ })), request)
+        await held.body!.cancel('gone')
+      }),
+    ).toBe(0)
+    expect(cancelled).toBe(1)
+    // abort
+    const gone = new AbortController()
+    let heldAbort!: Response
+    const request = new Request('http://localhost/', { signal: gone.signal })
+    const scope = _openRequestScope(request)
+    scope.run(() => {
+      heldAbort = _holdResponseBody(new Response(new ReadableStream({})), request)
+    })
+    scope.release()
+    expect(scope.run(() => seam().phase())).toBe(1)
+    gone.abort()
+    expect(scope.run(() => seam().phase())).toBe(0)
+    expect(heldAbort).toBeInstanceOf(Response)
+    // already aborted
+    const dead = new AbortController()
+    dead.abort()
+    expect(
+      await phaseAfter(async (r) => {
+        _holdResponseBody(new Response(new ReadableStream({})), r)
+      }, dead.signal),
+    ).toBe(0)
+  })
+
+  it('_holdResponseBody: a response with no body is returned as is', () => {
+    const res = new Response(null, { status: 204 })
+    expect(_holdResponseBody(res, new Request('http://localhost/'))).toBe(res)
   })
 })

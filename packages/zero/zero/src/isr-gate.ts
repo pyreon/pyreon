@@ -31,6 +31,7 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { REMOTE_ADDRESS } from '@pyreon/server'
+import { _holdResponseBody } from '@pyreon/runtime-server/internal'
 
 type RequestHandler = (req: Request) => Promise<Response>
 
@@ -114,7 +115,9 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
     try {
       for (const mw of middleware) {
         const result = await mw(ctx)
-        if (result instanceof Response) return result
+        // An answer's body (an API route's stream, server-sent events) keeps
+        // the request's scope open until it is sent (#5012).
+        if (result instanceof Response) return _holdResponseBody(result, req)
       }
     } catch (err) {
       return middlewareFailed(ctx.path, err)

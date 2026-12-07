@@ -46,7 +46,7 @@ import {
   serializeLoaderData,
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
-import { _inRequestScope } from '@pyreon/runtime-server/internal'
+import { _beginRender, _inRequestScope } from '@pyreon/runtime-server/internal'
 import { provideRequestLocals, useRequestLocals } from './middleware'
 
 /**
@@ -109,6 +109,11 @@ export interface RenderPageOptions {
    * The incoming request (runtime SSR). Forwarded to `preloadRoute` so
    * loaders can read cookies / auth headers and `throw redirect()` BEFORE
    * the layout renders. Omit for build-time (SSG) renders.
+   *
+   * Also decides the request scope: the render joins the active request's
+   * scope only when this IS that request (or a subrequest linked to it).
+   * Without it, or with another request, the page renders in a fresh scope,
+   * never seeing the active request's stores, query cache or `provide()`s.
    */
   request?: Request
   /**
@@ -197,10 +202,14 @@ export type RenderPageResult =
  * belongs here vs in the callers.
  *
  * Runs the WHOLE sequence — including `preloadRoute` — inside the request's
- * scope: the one a server entry (`createHandler`, zero's server and dev
- * server) opened for the request, so loaders and the render see what that
- * request's middleware wrote to request-scoped state; or, called outside any
- * server request (SSG, a test), a fresh scope of its own per call. A preload
+ * scope when `options.request` is the request a server entry (`createHandler`,
+ * zero's server and dev server) opened the active scope for (or a subrequest
+ * linked to it): loaders and the render then see what that request's
+ * middleware wrote to request-scoped state. In every other case (no
+ * `options.request`, another request, outside any server request: SSG, a
+ * test, an API route rendering a page for someone else such as an email
+ * preview) it renders in a fresh scope of its own, so the caller's request
+ * state (stores, query cache, `provide()`s) never reaches the page. A preload
  * rejection that is not a `redirect()` rethrows to the caller's error
  * handling (handler → 500, SSG → `errors[]`, dev → Vite error overlay).
  */
@@ -211,6 +220,10 @@ export async function renderPage(
   options: RenderPageOptions = {},
 ): Promise<RenderPageResult> {
   return _inRequestScope(async () => {
+    // From here on the request is RENDERING: what middleware, an API route or
+    // an action touched before is serialised only if the render reads it, and
+    // reading it marks the page per-visitor (#5012).
+    _beginRender()
     if (options.locals) provideRequestLocals(options.locals)
 
     try {
@@ -323,5 +336,5 @@ export async function renderPage(
       routeModules,
       hydrate: islandsOnly ? ('islands' as const) : ('app' as const),
     }
-  })
+  }, options.request)
 }

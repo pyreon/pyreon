@@ -40,7 +40,7 @@ describe.each(['string', 'stream'] as const)('createHandler (%s) — one request
         {
           path: '/',
           component: Page,
-          loader: ({ request }) => {
+          loader: async ({ request }) => {
             const id = new URL((request as Request).url).searchParams.get('id') as string
             ;(seen.get(id) as { loader?: Owner }).loader = _requestOwner()
 

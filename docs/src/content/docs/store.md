@@ -1477,7 +1477,7 @@ With `AsyncLocalStorage`, each request's `als.run(new Map(), ...)` creates a new
 
 ### Keeping a store out of the page — `ssr: false`
 
-After an SSR render, every store in the request registry is serialized into the page as `window.__PYREON_STORE_STATE__` so the client can hydrate it. A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
+After an SSR render, the stores the render used are serialized into the page as `window.__PYREON_STORE_STATE__` so the client can hydrate it. Inside a `@pyreon/server` / `@pyreon/zero` request, a store that only middleware, an API route or an action touched (never read by the render or its loaders) is NOT serialized; a store the render reads that was touched before the render makes the page per-visitor, so zero's ISR does not cache it (see [one request scope per request](/docs/server#one-request-scope-per-request)). Outside such a request (SSG, a bare render) every store in the registry is serialized. A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
 
 ```ts
 const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
@@ -1487,6 +1487,18 @@ const useSecrets = defineSchemaStore('secrets', { schema: Secrets, initial, ssr:
 ```
 
 An `ssr: false` store is never serialized, and on the client it ignores any incoming server snapshot, so it always starts from its own `setup()` values. `dehydrateStores(filter)` remains available for an app-wide filter.
+
+### Sharing a store across server requests — `shareAcrossRequests`
+
+On a server, every request (its middleware, API routes, actions and render) gets its own instance of every store, so one visitor's state never reaches another. That also makes a store used as process-wide state per request: a counter, an in-memory cache or RATE-LIMIT state written from middleware resets on every request, and a rate limiter kept in a store never limits. Opt such a store in explicitly:
+
+```ts
+const useLimits = defineStore('rate-limits', () => ({ hits: signal(new Map<string, number>()) }), {
+  shareAcrossRequests: true,
+})
+```
+
+A shared store has ONE instance for every request, as in a browser. It must never hold per-visitor data (a session, a user, a token): every request reads and writes the same instance. It is never serialized into a page and is not disposed when a request ends.
 
 ## Debugging Stores
 
@@ -1557,7 +1569,7 @@ Define a store with a unique ID and a setup function.
 
 - **`id`** (`string`) -- Unique identifier for the store. Must be unique across the application.
 - **`setup`** (`() => T`) -- Factory function that returns the store's public API. Runs once per store lifetime (until reset). `T` must extend `Record<string, unknown>`.
-- **`options`** (`StoreOptions`, optional) -- `{ ssr?: boolean }`. `ssr: false` keeps the store out of the SSR state payload and makes it ignore an incoming server snapshot.
+- **`options`** (`StoreOptions`, optional) -- `{ ssr?: boolean; shareAcrossRequests?: boolean }`. `ssr: false` keeps the store out of the SSR state payload and makes it ignore an incoming server snapshot. `shareAcrossRequests: true` gives every server request the same instance (process-wide state such as a rate limiter; never per-visitor data; never serialized).
 - **Returns** `() => StoreApi<T>` -- A hook function that returns the `StoreApi` wrapping the singleton store state.
 
 ### `defineSchemaStore(id, config)`

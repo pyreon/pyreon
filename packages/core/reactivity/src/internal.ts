@@ -49,6 +49,7 @@ export {
   _onRequestOwnerReader,
   _requestOwner,
   _setRequestOwnerReader,
+  _setStoppedScopeAddHook,
   _swapPendingOwner,
 } from './scope'
 export {

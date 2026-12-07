@@ -38,7 +38,7 @@ import {
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream } from '@pyreon/runtime-server'
-import { _inRequestScope, _openRequestScope, _renderPosition } from '@pyreon/runtime-server/internal'
+import { _beginRender, _holdResponseBody, _inRequestScope, _openRequestScope, _renderPosition } from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
   hasIslandToHydrate,
@@ -327,7 +327,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     try {
       for (const mw of middleware) {
         const result = await mw(ctx)
-        if (result instanceof Response) return result
+        // An answer's body (an API route's stream, server-sent events) keeps
+        // the request's scope open until it is sent (#5012).
+        if (result instanceof Response) return _holdResponseBody(result, req)
       }
     } catch (err) {
       logServerError('Middleware failed', path, err)
@@ -379,6 +381,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       // renderer that `renderPage` centralizes. Preload + redirect handling
       // here mirror renderPage's semantics.
       return _inRequestScope(async () => {
+        _beginRender()
         try {
           provideRequestLocals(ctx.locals)
           // Resolve lazy COMPONENTS into the cache AND run loaders before the
@@ -433,7 +436,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             headers: { 'Content-Type': 'text/plain' },
           })
         }
-      })
+      }, req)
     }
 
     // ── String mode (default) — the shared renderPage pipeline ──────────────

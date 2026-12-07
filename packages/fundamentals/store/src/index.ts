@@ -55,6 +55,7 @@ import {
   type Computed,
   effectScope,
   type EffectScope,
+  isServer,
   registerSingleton,
   signal as createSignal,
   type Signal,
@@ -94,8 +95,8 @@ export { setRegistryProvider as setStoreRegistryProvider } from './registry'
 export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
-import { getRegistry } from './registry'
-import { consumeHydration, markStoreSsrExcluded } from './hydration'
+import { getRegistry, getSharedRegistry } from './registry'
+import { consumeHydration, markStoreSsrExcluded, trackStoreUse } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -209,6 +210,21 @@ export interface StoreOptions {
    * starts from its own `setup()` values.
    */
   readonly ssr?: boolean
+  /**
+   * One instance for EVERY server request, as in a browser. Default `false`:
+   * on a server each request (its middleware, API routes, actions and render)
+   * gets its own instance of every store, so one visitor's state never reaches
+   * another. That also makes a store used as process-wide state per request:
+   * a counter, an in-memory cache or RATE-LIMIT state kept in a store and
+   * written from middleware resets on every request (a rate limiter then
+   * never limits). Set `true` for such deliberately shared state.
+   *
+   * A shared store must NEVER hold per-visitor data (a session, a user, a
+   * token): every request reads and writes the same instance. It is never
+   * serialised into a page (as `ssr: false`) and is never reset or disposed
+   * when a request ends.
+   */
+  readonly shareAcrossRequests?: boolean
 }
 
 // ─── Schema-driven store types (Tier A.1 + A.2) ──────────────────────────────
@@ -489,7 +505,9 @@ export function defineStore<T extends Record<string, unknown>>(
         'goes to defineSchemaStore(id, config) from @pyreon/store.',
     )
   }
-  return defineSetupStore(id, setup, options?.ssr !== false) as () => StoreApi<T>
+  const shared = options?.shareAcrossRequests === true
+
+  return defineSetupStore(id, setup, !shared && options?.ssr !== false, shared) as () => StoreApi<T>
 }
 
 /**
@@ -761,9 +779,10 @@ function defineSetupStore<T extends Record<string, unknown>>(
   id: string,
   setup: () => T,
   ssr = true,
+  shared = false,
 ): () => StoreApi<T> {
   return function useStore(): StoreApi<T> {
-    const registry = getRegistry()
+    const registry = shared ? getSharedRegistry() : getRegistry()
     // Single lookup — the registry never stores `undefined`, so `get` doubles
     // as the membership check (saves the second Map hash on every hook call).
     const cached = registry.get(id)
@@ -787,6 +806,7 @@ function defineSetupStore<T extends Record<string, unknown>>(
           )
         }
       }
+      if (isServer && !shared) trackStoreUse(id, cached as object, registry)
       return cached as StoreApi<T>
     }
 
@@ -806,6 +826,7 @@ function defineSetupStore<T extends Record<string, unknown>>(
     // snapshot, and before any render can dehydrate it.
     if (!ssr) markStoreSsrExcluded(api)
     registry.set(id, api)
+    if (isServer && !shared) trackStoreUse(id, api, registry)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber
     // can attach, so it hits the fast no-subscriber patch path.

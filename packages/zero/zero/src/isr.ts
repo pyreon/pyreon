@@ -1,4 +1,5 @@
 import { SizedMap } from '@pyreon/sized-map'
+import { _openRequestScope, _requestPerVisitor, type RequestScope } from '@pyreon/runtime-server/internal'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
@@ -375,6 +376,33 @@ export function createISRHandler(
   // both refusals exactly like the default.
   const hasCacheKey = typeof config.cacheKey === 'function'
 
+  // Disqualifier 7 (#5012), checked once the body has been rendered (a
+  // streamed render reads state while it streams): the render READ
+  // request-scoped state that this request's middleware, API route or action
+  // touched before it (a session store an auth middleware filled). The page
+  // then shows per-visitor data, whatever its headers say. Under a URL-only
+  // key it would be served to the next visitor, so it is not cached; a custom
+  // `cacheKey` owns per-visitor keying, as for the credential refusal. Must
+  // run inside the request's scope (it reads the active request).
+  let warnedPerVisitor = false
+  function perVisitorRefused(key: string): boolean {
+    const reason = _requestPerVisitor()
+    if (reason === undefined || hasCacheKey) return false
+    if (process.env.NODE_ENV !== 'production' && !warnedPerVisitor) {
+      warnedPerVisitor = true
+      // oxlint-disable-next-line no-console
+      console.warn(
+        `[Pyreon ISR] Not caching ${key}: its render read ${reason}, which this request's middleware, API route ` +
+          'or action set before the render (per-visitor state, such as a session). The cached page would show this ' +
+          "visitor's data to the next one. To cache it: supply `cacheKey: (req) => ...` keyed on the visitor, read " +
+          'that state only on the client, or (for state that is the same for everyone) declare the store with ' +
+          '`shareAcrossRequests: true`.',
+      )
+    }
+
+    return true
+  }
+
   function isCacheable(res: Response, req: Request): boolean {
     if (res.status < 200 || res.status >= 300) return false
     if (res.headers.has('set-cookie')) return false
@@ -568,6 +596,7 @@ export function createISRHandler(
     // hundreds of pending timer closures + rejection callbacks before
     // they self-clear.
     let timeoutId: ReturnType<typeof setTimeout> | undefined
+    let revalScope: RequestScope | undefined
     // PR-S5: per-revalidation AbortController. The timeout now ABORTS the
     // inner handler instead of just rejecting the Promise.race — without
     // this, a hung handler kept running after the race rejected, holding
@@ -626,8 +655,13 @@ export function createISRHandler(
       // Bound the revalidation so a hung handler can't pin `key` in
       // `revalidating` forever. PR-S5: abort the inner handler via the
       // AbortController so its loaders / DB queries actually stop.
+      // The revalidation is its OWN request (it carries the trigger's headers,
+      // so its middleware runs as that visitor): its own scope, entered for
+      // the render and the body read, so the per-visitor check reads it.
+      revalScope = _openRequestScope(req)
+      const scoped = revalScope
       const res = await Promise.race([
-        handler(req),
+        scoped.run(() => handler(req)),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
             controller.abort()
@@ -647,13 +681,15 @@ export function createISRHandler(
       // invalidation's intent.
       const finalRes = config.responseFilter ? (config.responseFilter(res) ?? null) : res
       if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
-        const html = await finalRes.text()
+        const html = await scoped.run(() => finalRes.text())
         const headers: Record<string, string> = {}
         finalRes.headers.forEach((v, k) => {
           headers[k] = v
         })
-        await store.set(key, { html, headers, timestamp: Date.now() })
-        await recordTags(key, originalReq)
+        if (!scoped.run(() => perVisitorRefused(key))) {
+          await store.set(key, { html, headers, timestamp: Date.now() })
+          await recordTags(key, originalReq)
+        }
       }
     } catch (err) {
       // An operator must be able to see a page that can no longer be
@@ -676,6 +712,7 @@ export function createISRHandler(
         }
       }
     } finally {
+      revalScope?.release()
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId)
         // Leak-class I diagnostic — emit one per cleared timer. Healthy
@@ -861,7 +898,7 @@ export function createISRHandler(
       headers[k] = v
     })
 
-    if (!isCacheable(res, req)) {
+    if (!isCacheable(res, req) || perVisitorRefused(key)) {
       return new Response(html, {
         status: res.status,
         statusText: res.statusText,

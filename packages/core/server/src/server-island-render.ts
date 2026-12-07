@@ -46,6 +46,7 @@ export async function renderServerIslandFragment(
   name: string,
   rawProps: string | null,
   locals: Record<string, unknown> = {},
+  request?: Request,
 ): Promise<FragmentResult> {
   const entry = getRegisteredServerIslands().get(name)
   if (!entry) return { kind: 'not-found' }
@@ -70,7 +71,7 @@ export async function renderServerIslandFragment(
   const html = await _inRequestScope(async () => {
     provideRequestLocals(locals)
     return renderToString(h(Component, props as never))
-  })
+  }, request)
 
   return {
     kind: 'html',

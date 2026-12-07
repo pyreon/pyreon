@@ -137,6 +137,6 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
           'Cache-Control': 'no-store',
         },
       })
-    })
+    }, ctx.req)
   }
 }

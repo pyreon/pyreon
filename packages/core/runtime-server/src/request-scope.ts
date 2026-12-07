@@ -40,7 +40,9 @@ export interface RequestScope {
 
 interface RequestScopeImpl {
   open(request: object): RequestScope
-  join<T>(fn: () => Promise<T>): Promise<T>
+  join<T>(fn: () => Promise<T>, request?: object): Promise<T>
+  beginRender(): void
+  perVisitor(): string | undefined
 }
 
 let impl: RequestScopeImpl | undefined
@@ -59,16 +61,88 @@ export function _openRequestScope(request: object): RequestScope {
 }
 
 /**
- * Run `fn` as a step of the request whose scope is active (a page render, a
- * fragment render, a data endpoint): inside that scope when a server entry
- * opened one, else in a fresh scope of its own (`runWithRequestContext`), as
- * when called outside any server request (SSG, a test).
+ * Run `fn` as a step of `request` (a page render, a fragment render, a data
+ * endpoint): inside the active scope when a server entry opened it for THAT
+ * request (or `request` is a subrequest linked to it), else in a fresh scope
+ * of its own (`runWithRequestContext`), as outside any server request (SSG, a
+ * test). A step that names no request, or another request (an API route
+ * rendering a page for someone else), never sees the active request's state.
  */
-export function _inRequestScope<T>(fn: () => Promise<T>): Promise<T> {
-  if (impl !== undefined) return impl.join(fn)
+export function _inRequestScope<T>(fn: () => Promise<T>, request?: object): Promise<T> {
+  if (impl !== undefined) return impl.join(fn, request)
 
   /* v8 ignore next -- see `_openRequestScope` */
   return fn()
+}
+
+/**
+ * Mark the start of the active request's PAGE render (before its loaders).
+ * Request-scoped state touched before this point was written by middleware,
+ * an API route or an action: a store the render never reads is not
+ * serialised into the page, and one it reads makes the page per-visitor
+ * (`_requestPerVisitor`). No-op outside a server entry's request.
+ */
+export function _beginRender(): void {
+  impl?.beginRender()
+}
+
+/**
+ * Why the active request's page is per-visitor: the first request-scoped
+ * state its render read that was touched before the render (`store "id"`,
+ * `query client`), or `undefined`. A shared cache (zero's ISR) must not store
+ * such a page under a key that is not per visitor.
+ */
+export function _requestPerVisitor(): string | undefined {
+  return impl?.perVisitor()
+}
+
+/**
+ * Keep the active request's scope open while `response`'s body is being sent:
+ * an API route's `ReadableStream` / server-sent-events body that pushes after
+ * the handler returned still runs in its request (its effects live, its
+ * stores and query cache readable) until the body ends, errors or is
+ * cancelled (a client disconnect), or `request.signal` aborts. The user's
+ * stream is pulled inside the scope. A response with no body, or outside a
+ * server entry's request, is returned as is.
+ */
+export function _holdResponseBody(response: Response, request: object): Response {
+  const body = response.body
+  if (impl === undefined || body === null) return response
+  const scope = impl.open(request)
+  const reader = body.getReader()
+  let held = true
+  const release = (): void => {
+    if (!held) return
+    held = false
+    scope.release()
+  }
+  const signal = (request as { signal?: AbortSignal }).signal
+  if (signal?.aborted === true) release()
+  else signal?.addEventListener('abort', release, { once: true })
+  // `highWaterMark: 0`: pull the user's body only when the consumer reads,
+  // never ahead (a body nobody reads is never started).
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const chunk = await scope.run(() => reader.read())
+        if (chunk.done) {
+          release()
+          controller.close()
+          return
+        }
+        controller.enqueue(chunk.value)
+      } catch (err) {
+        release()
+        controller.error(err)
+      }
+    },
+    cancel(reason) {
+      release()
+      return scope.run(() => reader.cancel(reason))
+    },
+  }, { highWaterMark: 0 })
+
+  return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers })
 }
 
 /** Registry-keyed, so a second bundled copy of this module links the same way. */

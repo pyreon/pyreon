@@ -452,11 +452,32 @@ function devOutside(obj: object, name: string, impl: Fn, args: unknown[]): unkno
   }
 }
 
+/** Request stand-ins used before their request's page render started (#5012). Weak. */
+const _usedBeforeRender = new WeakSet<object>()
+
+/** The request phase seam `@pyreon/runtime-server` publishes (see `@pyreon/store`'s hydration.ts). */
+interface RequestPhaseSeam {
+  phase(): number
+  perVisitor(what: string): void
+}
+
 /** The object a call on `obj` runs on: this request's stand-in during a server request, otherwise `obj`. */
 function _target(obj: object): object {
   const request = _requestOwner()
+  if (request === null || !_scoped.has(obj)) return obj
+  const own = standIn(obj, request)
+  // A request's client used by middleware / an API route / an action BEFORE
+  // the page render, then used by the render: the page shows what that code
+  // put there (per-visitor data), so zero's ISR must not cache it under a
+  // URL-only key (#5012).
+  const seam = (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
+  if (seam !== undefined) {
+    const phase = seam.phase()
+    if (phase === 1) _usedBeforeRender.add(own)
+    else if (phase === 2 && _usedBeforeRender.has(own)) seam.perVisitor('the query client')
+  }
 
-  return request === null || !_scoped.has(obj) ? obj : standIn(obj, request)
+  return own
 }
 
 /** Set while a request's query cache builds a query: the cache that query belongs to (see `buildOwned`). */

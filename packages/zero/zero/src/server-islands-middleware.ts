@@ -134,7 +134,7 @@ export function createServerIslandMiddleware(
 
     // Anything this fragment renders signs for the page it belongs to.
     ctx.locals[SERVER_ISLAND_MINT] = createIslandMint(signer, page)
-    const result = await renderServerIslandFragment(name, rawProps, ctx.locals)
+    const result = await renderServerIslandFragment(name, rawProps, ctx.locals, ctx.req)
 
     if (result.kind === 'not-found') {
       return new Response('Unknown server island', { status: 404 })

@@ -129,7 +129,7 @@ export async function renderRouteOgSvg(
     }
     await preloadRoute(router, path, request)
     return renderOgSvgFromLoaded(routes, path, router._loaderData)
-  })
+  }, request)
 }
 
 /**

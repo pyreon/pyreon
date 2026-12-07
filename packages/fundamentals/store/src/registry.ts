@@ -39,6 +39,15 @@ export function getRegistry(): Map<string, unknown> {
 }
 
 /**
+ * The process-wide registry, whatever request is active: where a store
+ * declared `shareAcrossRequests: true` lives (one instance for every request,
+ * as in a browser).
+ */
+export function getSharedRegistry(): Map<string, unknown> {
+  return _defaultRegistry
+}
+
+/**
  * Publish the setter on a `globalThis` seam so the SSR renderer can wire
  * per-request isolation WITHOUT anyone remembering to.
  *

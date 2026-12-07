@@ -89,6 +89,7 @@ setStoreRegistryProvider(() => als.getStore() ?? new Map())
 | --- | --- | --- |
 | [`defineStore`](#definestore-function) | function | Define a composition-style store. |
 | [`defineSchemaStore`](#defineschemastore-function) | function | Define a schema-validated store (a separate export from `defineStore`, so a plain store's bundle never carries the… |
+| [`StoreOptions`](#storeoptions-type) | type | Per-store options, the third argument of `defineStore`. |
 | [`SchemaStoreApi`](#schemastoreapi-type) | type | Return type of the schema-driven `defineStore` overload — STRICTLY TYPED from the schema. |
 | [`DeepPartial`](#deeppartial-type) | type | Recursive partial — every property optional at every depth. |
 | [`SchemaStoreConfig`](#schemastoreconfig-type) | type | Config object passed as the 2nd arg of the schema-mode `defineStore` overload. |
@@ -197,6 +198,30 @@ u.store.age.set(-1)                         // direct write — bypasses validat
 - **`onValidationError` callback suppresses the throw.** When set, validation failures invoke the callback with `{ issues, op }` and skip the write — state stays at its previous value. Without the callback, the same failure throws. Choose the mode that matches your UX (e.g. callback → show toast; throw → developer-time error boundary)
 
 **See also:** `SchemaStoreApi` · `SchemaStoreConfig` · `SchemaStoreContext` · `StoreApi`
+
+---
+
+### `StoreOptions` `type`
+
+```ts
+interface StoreOptions { readonly ssr?: boolean; readonly shareAcrossRequests?: boolean }
+```
+
+Per-store options, the third argument of `defineStore`. `ssr: false` keeps the store out of the SSR state payload (`window.__PYREON_STORE_STATE__`) and makes it ignore an incoming server snapshot. `shareAcrossRequests: true` gives every server request the SAME instance (one per process, as in a browser) for deliberately process-wide state: a counter, an in-memory cache, rate-limit state written from middleware. Without it, each server request (middleware, API routes, actions, render) gets its own instance, so such state resets per request. A shared store is never serialized into a page and is not disposed when a request ends.
+
+**Example**
+
+```tsx
+const useSession = defineStore('session', () => ({ user: signal<string | null>(null) }), { ssr: false })
+const useLimits = defineStore('rate-limits', () => ({ hits: signal(0) }), { shareAcrossRequests: true })
+```
+
+**Common mistakes**
+
+- Putting per-visitor data (a session, a user, a token) in a `shareAcrossRequests` store: every request reads and writes the same instance, so one visitor sees another's data
+- Keeping a rate limiter or request counter in a plain store written from middleware: on a server it is per request, so it never limits. Declare it `shareAcrossRequests: true`
+
+**See also:** `defineStore` · `dehydrateStores`
 
 ---
 

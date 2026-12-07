@@ -54,6 +54,12 @@ afterAll(async () => {
 });
 
 describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_TEST_TIMEOUT_MS }, () => {
+	it("the entry middleware and the page render run in ONE request scope (#5012)", async () => {
+		const res = await devFetch(`${baseUrl}/scope`, state);
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("scope:same");
+	});
+
 	it("route middleware gates the /_pyreon/data endpoint for its page", async () => {
 		const denied = await devFetch(`${baseUrl}/_pyreon/data?path=/secret`, "data endpoint, no auth", {
 			observe: state,

@@ -94,8 +94,9 @@ describe('gen-docs — store snapshot', () => {
     // StoreApi + addStorePlugin + setStoreRegistryProvider +
     // resetStore + resetAllStores + dehydrateStores + hydrateStores = 13,
     // plus StoreState + StoreActions = 15, plus the `signal` re-export
-    // entry (documents signal/computed/effect/batch re-exports) = 16.
-    expect(Object.keys(record).length).toBe(16)
+    // entry (documents signal/computed/effect/batch re-exports) = 16, plus
+    // StoreOptions (ssr / shareAcrossRequests) = 17.
+    expect(Object.keys(record).length).toBe(17)
     expect(record['store/defineStore']!.notes).toContain('singleton')
     expect(record['store/defineSchemaStore']).toBeDefined()
     expect(record['store/defineStore']!.mistakes?.split('\n').length).toBe(10)
