@@ -59,6 +59,7 @@ describe('createHandler: response hooks', () => {
             ctx.reportError?.(new Error('handled'), 'reported')
             return new Response('ok')
           }
+
           return undefined
         },
       ],
