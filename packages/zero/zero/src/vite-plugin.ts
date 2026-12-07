@@ -1661,6 +1661,7 @@ async function dispatchDevPipeline(
 		const held = scope.run(() => _holdResponseBody(response, webReq));
 		sendWebResponse(res, await scope.run(() => applyResponseHooks(webReq, held)));
 		scope.release();
+
 		return true;
 	}
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
