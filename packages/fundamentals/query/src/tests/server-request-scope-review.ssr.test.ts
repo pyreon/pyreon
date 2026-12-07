@@ -132,6 +132,7 @@ describe('B1: request state written before the render', () => {
         client.setQueryData(['refetched'], 'fresh-from-render')
         return h('div', null, h('p', null, String(client.getQueryData(['internal']) !== undefined)), h(QueryState, null))
       }
+
       return createHandler({ App, routes: [{ path: '/', component: Page }], middleware: [warm] })
     }
     const keys = (html: string) =>

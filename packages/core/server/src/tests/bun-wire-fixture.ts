@@ -58,11 +58,13 @@ const answers: Record<string, () => Response> = {
 }
 
 const direct = Bun.serve({ port: 0, fetch: (req) => answers[new URL(req.url).pathname]!() })
+
 const handler = createHandler({
   App: () => h(RouterView, null),
   routes: [{ path: '/', component: () => h('p', null, 'x') }],
   middleware: [(ctx) => answers[ctx.url.pathname]?.()],
 })
+
 const viaHandler = Bun.serve({ port: 0, fetch: (req) => handler(req) })
 
 function raw(port: number, path: string, method = 'GET', extra = ''): Promise<string> {

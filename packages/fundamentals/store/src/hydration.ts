@@ -89,25 +89,27 @@ export function markStoreSendToPage(api: object, fields: readonly string[]): voi
   _sendToPage.set(api, fields)
 }
 
-/** Ids already warned about (dev only), bounded by the store ids an app declares. */
-const _warnedPreRenderRead = new Set<string>()
+/** Store definitions (their setup functions) already warned about (dev only). Weak. */
+const _warnedPreRenderRead = new WeakSet<object>()
 
 /**
  * @internal dev only — `defineStore`'s hook reports every use of an existing
  * store. A RENDER using a store created before it renders with server state
- * the browser never receives: say so, once per store id.
+ * the browser never receives: say so, once per store definition.
  */
-export function devCheckPreRenderUse(id: string, api: object): void {
-  if (!_beforeRender.has(api) || _sendToPage.has(api) || _warnedPreRenderRead.has(id)) return
+export function devCheckPreRenderUse(id: string, api: object, definition: object): void {
+  if (!_beforeRender.has(api) || _sendToPage.has(api) || _warnedPreRenderRead.has(definition)) return
   if (phaseSeam()?.phase() !== 2) return
-  _warnedPreRenderRead.add(id)
-  // oxlint-disable-next-line no-console
-  console.warn(
-    `[Pyreon] Store "${id}" was filled before the page render (by middleware, an API route or an action) and is ` +
-      "read by the render. Its state is NOT sent to the browser, which starts it from setup()'s initial values, so " +
-      'text rendered from it can change on hydration. Pass the fields the page needs through the route loader ' +
-      `(recommended), or declare them on the store: defineStore("${id}", setup, { sendToPage: ['field'] }).`,
-  )
+  _warnedPreRenderRead.add(definition)
+  if (process.env.NODE_ENV !== 'production') {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] Store "${id}" was filled before the page render (by middleware, an API route or an action) and is ` +
+        "read by the render. Its state is NOT sent to the browser, which starts it from setup()'s initial values, so " +
+        'text rendered from it can change on hydration. Pass the fields the page needs through the route loader ' +
+        `(recommended), or declare them on the store: defineStore("${id}", setup, { sendToPage: ['field'] }).`,
+    )
+  }
 }
 
 /** @internal — called by `defineStore` for a store declared `{ ssr: false }`. */
@@ -175,6 +177,7 @@ export function dehydrateStores(
     const state = (api as HydratableStore).state
     out[id] = fields === undefined ? state : pick(state, fields)
   }
+
   return out
 }
 
@@ -265,5 +268,6 @@ interface StoreHydrationBridge {
   __PYREON_DEHYDRATE_STORES__?: typeof dehydrateStores
   __PYREON_HYDRATE_STORES__?: typeof hydrateStores
 }
+
 ;(globalThis as StoreHydrationBridge).__PYREON_DEHYDRATE_STORES__ = dehydrateStores
 ;(globalThis as StoreHydrationBridge).__PYREON_HYDRATE_STORES__ = hydrateStores

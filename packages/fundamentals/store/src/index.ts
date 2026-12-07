@@ -95,6 +95,7 @@ export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry, getSharedRegistry } from './registry'
+import { devCheckSharedSetup, inSharedSetup } from './shared-setup'
 import { consumeHydration, devCheckPreRenderUse, markStoreSendToPage, markStoreSsrExcluded, trackStoreCreated } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -795,35 +796,6 @@ const EMPTY_EVENTS: MutationInfo['events'] = Object.freeze([]) as unknown as Mut
  */
 const _warnedRedefinedIds = new Set<string>()
 
-// Dev only (#5012 review): a `shareAcrossRequests` store whose setup calls a
-// per-request store's hook captures THAT request's instance for the life of
-// the process (every later request then reads the first visitor's store).
-let _sharedSetupId: string | null = null
-const _warnedSharedSetup: Set<string> | null = process.env.NODE_ENV !== 'production' ? new Set() : null
-
-function inSharedSetup<R>(id: string, create: () => R): R {
-  const prev = _sharedSetupId
-  _sharedSetupId = id
-  try {
-    return create()
-  } finally {
-    _sharedSetupId = prev
-  }
-}
-
-function devCheckSharedSetup(id: string, registry: Map<string, unknown>): void {
-  const sharedId = _sharedSetupId
-  if (sharedId === null || registry === getSharedRegistry() || _warnedSharedSetup!.has(sharedId)) return
-  _warnedSharedSetup!.add(sharedId)
-  // oxlint-disable-next-line no-console
-  console.warn(
-    `[Pyreon] defineStore("${sharedId}", …, { shareAcrossRequests: true }): its setup uses the per-request store ` +
-      `"${id}". The shared store is created once, so it keeps the FIRST request's "${id}" for the life of the ` +
-      `process and every later request reads that visitor's state. Call useStore() for "${id}" where it is used ` +
-      '(inside an action or a computed of a per-request store), not in the shared setup.',
-  )
-}
-
 /**
  * Existing setup-function-based store implementation. Unchanged from the
  * pre-schema version; the schema-mode pipeline synthesises a setup
@@ -864,7 +836,7 @@ function defineSetupStore<T extends Record<string, unknown>>(
           )
         }
       }
-      if (process.env.NODE_ENV !== 'production' && !shared) devCheckPreRenderUse(id, cached as object)
+      if (process.env.NODE_ENV !== 'production' && !shared) devCheckPreRenderUse(id, cached as object, setup)
       return cached as StoreApi<T>
     }
 

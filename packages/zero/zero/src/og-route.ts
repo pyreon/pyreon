@@ -131,6 +131,7 @@ export async function renderRouteOgSvg(
       _loaderData: Map<RouteRecord, unknown>
     }
     await preloadRoute(router, path, request)
+
     return renderOgSvgFromLoaded(routes, path, router._loaderData)
   }, request)
 }
@@ -157,6 +158,7 @@ export async function renderOgSvgFromLoaded(
     )
   }
   const markup = await renderToString(h(og, { path, params: resolved.params, data: loaderData.get(leaf) }))
+
   return normalizeSvg(markup, path)
 }
 
@@ -203,6 +205,7 @@ export function createOgImageMiddleware(
   const width = config.width ?? OG_DEFAULT_WIDTH
   const height = config.height ?? OG_DEFAULT_HEIGHT
   const ttl = config.revalidate ?? 3600
+
   return async (ctx) => {
     const pagePath = pagePathFromOgEndpoint(ctx.url.pathname)
     if (pagePath === null) return
@@ -222,6 +225,7 @@ export function createOgImageMiddleware(
       ctx.locals[ROUTE_MIDDLEWARE_RAN] === true ||
       ctx.req.headers.has('cookie') ||
       ctx.req.headers.has('authorization')
+
     return new Response(ctx.req.method === 'HEAD' ? null : new Uint8Array(png), {
       status: 200,
       headers: {
@@ -241,6 +245,7 @@ function anyRouteHasOg(routes: readonly RouteRecord[]): boolean {
     if (typeof (r as RouteRecord & OgRecord).og === 'function') return true
     if (r.children && anyRouteHasOg(r.children)) return true
   }
+
   return false
 }
 
@@ -267,6 +272,7 @@ export function withRouteOgMeta(
   const height = config.height ?? OG_DEFAULT_HEIGHT
   if (!anyRouteHasOg(routes)) return handler
   const siteUrl = config.siteUrl
+
   return async (req) => {
     const res = await handler(req)
     if (!res.body || !(res.headers.get('content-type') ?? '').includes('text/html')) return res
@@ -277,6 +283,7 @@ export function withRouteOgMeta(
     const tags = ogMetaTags(href, width, height)
     const headers = new Headers(res.headers)
     headers.delete('content-length')
+
     return new Response(res.body.pipeThrough(headInjector(tags)), {
       status: res.status,
       statusText: res.statusText,
@@ -290,6 +297,7 @@ function headInjector(tags: string): TransformStream<Uint8Array, Uint8Array> {
   const encoder = new TextEncoder()
   let pending = ''
   let done = false
+
   return new TransformStream({
     transform(chunk, controller) {
       if (done) {
