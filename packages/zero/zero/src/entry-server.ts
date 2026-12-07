@@ -16,7 +16,7 @@ import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
-import { applyResponseHooks } from './response-hooks'
+import { withResponseHooks } from './response-hooks'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -374,6 +374,13 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // standalone shape as a final fallback. The canonical pattern is
   // `_404.tsx` inside a `_layout.tsx` directory — that goes through
   // PR L5's router-driven path and gets layout chrome for free.
+  // `withResponseHooks` (from `@pyreon/server`) claims the request at this,
+  // the OUTERMOST hooks layer, so the response hooks middleware registered (a
+  // logger, compression) run on the FINAL response: outside the ISR cache
+  // (which stores identity bodies) and after `og:image` injection (which
+  // rewrites the HTML). The `createHandler`s composed inside see the request
+  // claimed and leave the hooks alone. `withRequestScope` wraps it, so the
+  // hooks run INSIDE the request's scope (#5012).
   if (!options.notFoundComponent) return withPipelineOptions(withRequestScope(withResponseHooks(handler)), options)
 
   const NotFound = options.notFoundComponent
@@ -420,18 +427,6 @@ function withRequestScope(
 
     return scope.run(() => handler(req)).finally(scope.release)
   }
-}
-
-/**
- * Run the response hooks middleware registered for the request
- * (`response-hooks.ts`: compression) on the FINAL response — outside the ISR
- * cache (which stores identity bodies) and after `og:image` injection (which
- * rewrites the HTML), so every path a response can take passes through it.
- */
-function withResponseHooks(
-  handler: (req: Request) => Promise<Response>,
-): (req: Request) => Promise<Response> {
-  return async (req) => applyResponseHooks(req, await handler(req))
 }
 
 /**

@@ -55,9 +55,55 @@ afterAll(async () => {
 
 describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_TEST_TIMEOUT_MS }, () => {
 	it("the entry middleware and the page render run in ONE request scope (#5012)", async () => {
-		const res = await devFetch(`${baseUrl}/scope`, state);
+		const res = await devFetch(`${baseUrl}/scope`, "scope page", { observe: state });
 		expect(res.status).toBe(200);
 		expect(await res.text()).toContain("scope:same");
+	});
+
+	it("response hooks run INSIDE the request scope, for a pipeline answer and a dev-rendered page (#5012, #4997)", async () => {
+		const hookScope = ((globalThis as Record<string, unknown>).__PYREON_TEST_HOOK_SCOPE__ ??= []) as Array<{
+			path: string;
+			same: boolean;
+		}>;
+		hookScope.length = 0;
+		// Answered by the pipeline (route middleware 401), and by the dev SSR render.
+		const denied = await devFetch(`${baseUrl}/secret`, "hook scope, pipeline answer", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		expect(denied.status).toBe(401);
+		await denied.text();
+		const page = await devFetch(`${baseUrl}/scope`, "hook scope, dev page", { observe: state });
+		expect(page.status).toBe(200);
+		await page.text();
+		for (let i = 0; i < 50 && hookScope.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+		expect(hookScope).toEqual([
+			{ path: "/secret", same: true },
+			{ path: "/scope", same: true },
+		]);
+	});
+
+	it("response hooks see every dev response: loggerMiddleware logs the real status (#4997)", async () => {
+		const devLog = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_LOG__ ??= []) as Array<{
+			path: string;
+			status: number;
+		}>;
+		devLog.length = 0;
+		// Answered by the pipeline (route middleware), and by the dev SSR render.
+		const denied = await devFetch(`${baseUrl}/secret`, "logged page, no auth", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		expect(denied.status).toBe(401);
+		await denied.text();
+		const page = await devFetch(`${baseUrl}/`, "logged page", { observe: state, headers: { accept: "text/html" } });
+		expect(page.status).toBe(200);
+		await page.text();
+		for (let i = 0; i < 50 && devLog.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+		expect(devLog).toEqual([
+			{ path: "/secret", status: 401 },
+			{ path: "/", status: 200 },
+		]);
 	});
 
 	it("route middleware gates the /_pyreon/data endpoint for its page", async () => {

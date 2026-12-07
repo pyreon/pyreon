@@ -7,6 +7,7 @@ import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
+import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
@@ -1429,16 +1430,26 @@ export function inDevRequestScope<T>(req: IncomingMessage, fn: () => T): T {
  * `@pyreon/runtime-server` instance the app's stores and clients see) and keep
  * it until the response is finished or the connection closes: the pipeline
  * runs in one Connect middleware and the page render in a later one.
+ *
+ * ONE `close` listener: it runs `beforeRelease` (the response hooks of a
+ * request that fell through to the dev render or Vite, #4997) INSIDE the
+ * scope, then releases it, so a hook reads the request's state (#5012).
  */
 function openDevRequestScope(
 	open: (request: object) => DevRequestScope,
 	req: IncomingMessage,
 	res: ServerResponse,
 	webReq: Request,
+	beforeRelease: () => Promise<unknown>,
 ): DevRequestScope {
 	const scope = open(webReq);
 	(req as unknown as Record<symbol, DevRequestScope>)[DEV_REQUEST_SCOPE] = scope;
-	res.once("close", scope.release);
+	res.once("close", () => {
+		void scope
+			.run(beforeRelease)
+			.catch(() => {})
+			.finally(scope.release);
+	});
 
 	return scope;
 }
@@ -1595,7 +1606,15 @@ async function dispatchDevPipeline(
 		res.end("Bad Request");
 		return true;
 	}
-	const scope = openDevRequestScope(_openRequestScope, req, res, webReq);
+	// Response hooks (a logger, compression) see every dev response, as
+	// production's `createServer` applies them: a pipeline answer here, a
+	// failure here, and whatever answers a request that falls through (the
+	// dev SSR render, Vite's SPA shell), observed when its response closes
+	// (a no-op for a request whose hooks already ran). All of it inside the
+	// request's scope (#5012).
+	const scope = openDevRequestScope(_openRequestScope, req, res, webReq, () =>
+		applyResponseHooks(webReq, new Response(null, { status: res.statusCode })),
+	);
 	const url = new URL(webReq.url);
 	const ctx: DevPipelineCtx = {
 		req: webReq,
@@ -1605,6 +1624,11 @@ async function dispatchDevPipeline(
 		locals: {},
 	};
 	if (req.socket?.remoteAddress) ctx.locals.remoteAddress = req.socket.remoteAddress;
+	// This pipeline is the outermost entry in dev: it runs the request's
+	// response hooks, as `createServer` does in production. A reported error
+	// (a failed server action) reaches them marked as reported.
+	claimResponseHooks(webReq);
+	ctx.reportError = (err) => recordResponseError(webReq, err, true);
 
 	// `/api/*` that no pipeline middleware, fs API route or page route claimed belongs to the user's own dev middleware
 	// (`configureServer`, registered after Zero's) — the same W24 carve-out the SSR and 404 handlers apply. Answering
@@ -1616,6 +1640,8 @@ async function dispatchDevPipeline(
 	try {
 		answered = await scope.run(() => runRequestPipeline(pipeline, ctx));
 	} catch (err) {
+		recordResponseError(webReq, err);
+		await scope.run(() => applyResponseHooks(webReq, new Response(null, { status: 500 })));
 		scope.release();
 		throw err;
 	}
@@ -1628,10 +1654,12 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		// As in production: the body (a stream, server-sent events) holds the
-		// scope until it is sent, failed or cancelled; the opener's hold ends
-		// once the response is handed over.
-		sendWebResponse(res, scope.run(() => _holdResponseBody(response, webReq)));
+		// As in production (`createHandler`): the body (a stream, server-sent
+		// events) holds the scope until it is sent, failed or cancelled, then
+		// the response hooks run on the held response inside the scope; the
+		// opener's hold ends once the response is handed over.
+		const held = scope.run(() => _holdResponseBody(response, webReq));
+		sendWebResponse(res, await scope.run(() => applyResponseHooks(webReq, held)));
 		scope.release();
 		return true;
 	}

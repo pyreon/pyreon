@@ -38,6 +38,7 @@ import {
   _sharedCacheControl,
   PER_VISITOR_HEADER,
 } from '@pyreon/runtime-server/internal'
+import { recordResponseError } from './response-hooks'
 
 type RequestHandler = (req: Request) => Promise<Response>
 
@@ -135,6 +136,7 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
         if (result instanceof Response) return _holdResponseBody(result, req)
       }
     } catch (err) {
+      recordResponseError(req, err)
       return middlewareFailed(ctx.path, err)
     }
     const state: CarriedState = { locals: ctx.locals, headers: ctx.headers, rendered: false }

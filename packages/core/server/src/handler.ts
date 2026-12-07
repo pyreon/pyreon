@@ -68,6 +68,7 @@ import {
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
 import { provideRequestLocals } from './middleware'
+import { recordResponseError, withResponseHooks } from './response-hooks'
 
 
 export interface HandlerOptions {
@@ -317,17 +318,29 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 
   // ONE request scope for the whole request (#5012): middleware, API routes,
-  // server actions, loaders and the render all run inside it, so a
-  // request-scoped store or `QueryClient` written by a middleware is what this
-  // request's render reads, and never what another request reads. Opened here
-  // (or joined, when an outer entry such as zero's `createServer` already
-  // opened it for this request) before any user code runs; released when the
-  // response has been produced. A streamed page holds it until the stream
-  // ends (`renderToStream`).
+  // server actions, loaders, the render AND the response hooks middleware
+  // registered (`response-hooks.ts`: a logger, compression) all run inside it,
+  // so a request-scoped store or `QueryClient` written by a middleware is what
+  // this request's render and hooks read, and never what another request
+  // reads. Opened here (or joined, when an outer entry such as zero's
+  // `createServer` already opened it for this request) before any user code
+  // runs, OUTSIDE the hooks; released when the response has been produced. A
+  // streamed page holds it until the stream ends (`renderToStream`), a held
+  // SSE middleware answer until its body ends (`_holdResponseBody`).
+  //
+  // Hook order: the per-visitor `Cache-Control` downgrade is applied when
+  // `handle` builds the page response, BEFORE the hooks run, so a hook
+  // (compression reads `no-transform`) sees the final header and the logger
+  // logs the status as sent. No framework hook writes `Cache-Control`, so a
+  // hook never undoes the downgrade (`handler-response-hooks.test.ts`).
+  // The hooks run for every request this handler claims first; an outer entry
+  // (zero's `createServer`) that claimed the request runs them itself.
+  const hooked = withResponseHooks(handle)
+
   function handler(req: Request): Promise<Response> {
     const scope = _openRequestScope(req)
 
-    return scope.run(() => handle(req)).finally(scope.release)
+    return scope.run(() => hooked(req)).finally(scope.release)
   }
 
   async function handle(req: Request): Promise<Response> {
@@ -342,8 +355,12 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
       locals: {},
     }
-    // Only when a hook is configured: no per-request closure otherwise.
-    if (onError) ctx.reportError = (err, phase) => callOnError(onError, err, req, phase)
+    // Also without an `onError`: a response hook (a request logger) sees a
+    // reported error, marked as reported, on a request that still succeeded.
+    ctx.reportError = (err, phase) => {
+      recordResponseError(req, err, true)
+      callOnError(onError, err, req, phase)
+    }
     // The client's socket address, when the runtime adapter supplied one
     // (see `REMOTE_ADDRESS`). A header would be spoofable; this can only be
     // set by code holding the Request before the handler sees it.
@@ -362,6 +379,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       }
     } catch (err) {
       logServerError('Middleware failed', path, err)
+      recordResponseError(req, err)
       callOnError(onError, err, req, 'middleware')
       return new Response('Internal Server Error', {
         status: 500,
@@ -458,6 +476,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             })
           }
           logServerError('SSR render failed', path, err)
+          recordResponseError(req, err)
           callOnError(onError, err, req, 'render')
 
           return new Response('Internal Server Error', {
@@ -522,6 +541,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       return new Response(fullHtml, { status: result.status, headers: privateIfPerVisitor(ctx.headers) })
     } catch (err) {
       logServerError('SSR render failed', path, err)
+      recordResponseError(req, err)
       callOnError(onError, err, req, 'render')
       return new Response('Internal Server Error', {
         status: 500,
