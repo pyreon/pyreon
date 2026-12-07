@@ -162,7 +162,7 @@
     "valibot": "^1.5.0",
     "virtua": "0.54.2",
     "vite": "^8.3.8",
-    "vue-i18n": "11.4.20",
+    "vue-i18n": "11.4.26",
     "vue-router": "^5.5.1",
     "vue-virtual-scroller": "3.0.5",
     "xstate": "^5.33.4",
