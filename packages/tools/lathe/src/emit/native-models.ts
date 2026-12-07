@@ -39,7 +39,7 @@
  */
 
 import type { IrDocument, IrField, IrLiteral, IrModel, IrType } from '../core/ir'
-import { camel, pascal, unreservedTypeName } from '../core/naming'
+import { camel, pascal, typeStem } from '../core/naming'
 import { kotlinEntry, nativeIdent, swiftCaseIdent } from './native-identifiers'
 import { capNativeTypeName } from './native-types'
 import { SWIFT_JSON_VALUE, SWIFT_LATHE_JSON } from './native-swift-support'
@@ -118,13 +118,21 @@ export interface NativeModels {
  * IN that module, so a model called `Data`, `URL`, `View` or `Result` would
  * shadow Foundation's / SwiftUI's / Kotlin's own across the whole app, not
  * just in this file. Renamed like a printer name (`<Name>Model`).
+ *
+ * `Function`, `Math` and `Record` are IMPLICITLY in scope in every Kotlin file
+ * (`kotlin.Function`; `java.lang.Math` and `java.lang.Record` through the
+ * default `java.lang.*` import), and an app that imports the models with a
+ * wildcard (`import com.example.api.*`) resolves the bare name to the model
+ * first, so `Math.max(a, b)` stops compiling. Only names in scope WITHOUT an
+ * import belong here (Kotlin's default imports, Swift's standard library and
+ * Foundation), not a library's (`Request` / `Response` stay as spelled).
  */
 const PLATFORM_TYPES = [
   'Any', 'AnyObject', 'Array', 'Bool', 'Boolean', 'Button', 'Byte', 'Calendar', 'Char', 'Character',
   'Collection', 'Color', 'Comparable', 'Data', 'Date', 'Decimal', 'Dictionary', 'Double', 'Error', 'Float',
-  'Image', 'Int', 'Int64', 'Iterable', 'List', 'Locale', 'Long', 'Map', 'Never', 'Nothing', 'Notification',
-  'Number', 'Object', 'Optional', 'Pair', 'Protocol', 'Result', 'Self', 'Sequence', 'Set', 'Short', 'String',
-  'Task', 'Text', 'Throwable', 'TimeZone', 'Triple', 'Type', 'URL', 'UUID', 'Unit', 'View', 'Void',
+  'Function', 'Image', 'Int', 'Int64', 'Iterable', 'List', 'Locale', 'Long', 'Map', 'Math', 'Never', 'Nothing',
+  'Notification', 'Number', 'Object', 'Optional', 'Pair', 'Protocol', 'Record', 'Result', 'Self', 'Sequence', 'Set',
+  'Short', 'String', 'Task', 'Text', 'Throwable', 'TimeZone', 'Triple', 'Type', 'URL', 'UUID', 'Unit', 'View', 'Void',
 ]
 
 let reservedCache: ReadonlySet<string> | undefined
@@ -166,6 +174,41 @@ class Namer {
   }
 }
 
+/**
+ * Each model's native name, by its IR name. The rule, from the name BEFORE the
+ * TypeScript one (`IrModel.stem`: `Error`, not `Error_`, #4943): a name the
+ * printers write or an app module has in scope gets `Model` (`ErrorModel`);
+ * any other keeps its spelling (`Promise`, `Endpoint`). A `naming.model` rename is
+ * the name the app asked for, and claims first like an exact spec name.
+ *
+ * Claimed in three passes, so a name the spec spells EXACTLY is never taken
+ * from it by a rename (a spec's own `ErrorModel` stays `ErrorModel`, and its
+ * `Error` takes the next free number, `ErrorModel2`, whichever schema the spec
+ * declares first):
+ *  1. a spec name that IS its native name (`ErrorModel`, `Pet`);
+ *  2. a spec name already in PascalCase that the rule renames (`Error`);
+ *  3. every other (`error`, `ERROR`, `Error_`, a synthesized model).
+ * Within a pass, in IR order (models sorted by spec name), each takes the first
+ * free `want`, `want2`, `want3`… (`Namer.claim`).
+ */
+function nativeModelNames(models: readonly IrModel[], reserved: ReadonlySet<string>, namer: Namer): Map<string, string> {
+  const wanted = models.map((m) => {
+    const stem = m.stem ?? m.name
+    const want = reserved.has(stem) ? `${stem}Model` : stem
+    const spec = m.source?.name
+    const chosen = spec !== undefined && m.stem !== undefined && m.stem !== typeStem(spec)
+    const pass = spec === want || (chosen && want === stem) ? 0 : spec === stem ? 1 : 2
+
+    return { model: m.name, want, pass }
+  })
+  const out = new Map<string, string>()
+  for (const pass of [0, 1, 2]) {
+    for (const w of wanted) if (w.pass === pass) out.set(w.model, namer.claim(w.want))
+  }
+
+  return out
+}
+
 /** Lower the document's models to declarations both printers share. */
 export function lowerModels(ir: IrDocument, reserved: ReadonlySet<string> = nativeReserved()): NativeModels {
   const lowerer = new Lowerer(ir, reserved)
@@ -190,12 +233,7 @@ class Lowerer {
 
   constructor(ir: IrDocument, reserved: ReadonlySet<string>) {
     this.namer = new Namer(reserved)
-    for (const m of ir.models) {
-      // From the name BEFORE TypeScript's `_` suffix (`Error_` -> `Error`): the native rule renames a clashing name
-      // `<Name>Model`, and inheriting the TS suffix made `Error` the one model that came out `Error_` (#4943).
-      const base = unreservedTypeName(m.name)
-      this.modelName.set(m.name, this.namer.claim(reserved.has(base) ? `${base}Model` : base))
-    }
+    for (const [model, name] of nativeModelNames(ir.models, reserved, this.namer)) this.modelName.set(model, name)
     this.models = new Map(ir.models.map((m) => [m.name, m]))
   }
 

@@ -32,7 +32,7 @@ import type {
 } from '../core/ir'
 import { streamFormatOf } from '../core/media'
 import { documentTypes, usesBigInt, visitTypes } from '../core/walk'
-import { assignNames, ident, modelIdent, operationIdent, operationIdFrom, tagFile } from '../core/naming'
+import { assignNames, ident, modelIdent, operationIdent, operationIdFrom, tagFile, typeStem } from '../core/naming'
 import { applyPatches, type LatheSpecPatch } from '../core/patch'
 import { bundle, collectDocuments, isRemote, referencedDocuments, type ReadOutcome } from './bundle'
 import { splitByDirection } from './direction'
@@ -284,6 +284,7 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
     converting: new Set(),
     refStack: [],
     hoisted: new Map(),
+    stems: new Map(),
     reentered: new Set(),
     extraModels: [],
     taken: new Set(),
@@ -331,6 +332,7 @@ function convert(spec: Json, options: LoadOptions = {}, preNotes: readonly IrNot
       doc: str(schema.description) ?? str(schema.title),
       deprecated: schema.deprecated === true ? true : undefined,
       source: { name: key, at: ptr('components', 'schemas', key) },
+      stem: typeStem(key),
     })
   }
 
@@ -629,6 +631,8 @@ interface Ctx {
   refStack: { ref: string; pure: boolean }[]
   /** Non-component pointers hoisted into a named model (recursive ones). */
   hoisted: Map<string, string>
+  /** Each synthesized model's `IrModel.stem`, by name (`claimName`). */
+  stems: Map<string, string>
   /** Pointers re-entered during their own resolution (i.e. recursive). */
   reentered: Set<string>
   /** Models synthesized for recursive non-component pointers. */
@@ -679,6 +683,7 @@ function claimName(base: string, ctx: Ctx): string {
   let name = root
   for (let n = 2; ctx.taken.has(name); n++) name = `${root}${n}`
   ctx.taken.add(name)
+  ctx.stems.set(name, typeStem(base))
 
   return name
 }
@@ -1789,7 +1794,7 @@ function refType(ref: string, schema: Json, at: string, ctx: Ctx): IrType {
   ctx.refStack.pop()
   const synthetic = ctx.hoisted.get(ref)
   if (synthetic && ctx.reentered.has(ref)) {
-    ctx.extraModels.push({ name: synthetic, type: t, doc: str(target.description) ?? str(target.title) })
+    ctx.extraModels.push({ name: synthetic, type: t, doc: str(target.description) ?? str(target.title), stem: ctx.stems.get(synthetic) })
     ctx.reentered.delete(ref)
     return { kind: 'ref', name: synthetic }
   }

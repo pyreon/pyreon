@@ -80,19 +80,15 @@ function title(w: string): string {
 }
 
 /**
- * The name a model had before {@link typeIdent} suffixed it for TypeScript:
- * `Error_` -> `Error`, `Any_` -> `Any`. Any other name is returned as is.
- *
- * The `_` is a TypeScript rule (a model must not shadow a global the generated
- * TS spells, or a keyword). The `swift` / `kotlin` plugins write no TypeScript
- * and apply their OWN rule to the name (`Error` -> `ErrorModel`, #4943), so
- * they start from this one rather than inherit a suffix meant for another
- * language.
+ * A type name with no language's rules applied yet: PascalCase, and a leading
+ * digit prefixed (`pet-owner` -> `PetOwner`, `UserID` -> `UserId`, `Error_` ->
+ * `Error`). {@link typeIdent} adds TypeScript's suffix to it; the `swift` /
+ * `kotlin` plugins add THEIR rule to it (`Error` -> `ErrorModel`, #4943), so
+ * neither inherits a suffix meant for the other (`IrModel.stem`).
  */
-export function unreservedTypeName(name: string): string {
-  if (!name.endsWith('_')) return name
-  const stem = name.slice(0, -1)
-  return RESERVED.has(stem) || TYPE_RESERVED.has(stem) ? stem : name
+export function typeStem(input: string): string {
+  const out = pascal(input)
+  return /^[0-9]/.test(out) ? `_${out}` : out
 }
 
 /**
@@ -111,8 +107,7 @@ export function ident(input: string): string {
 
 /** {@link ident}, but PascalCase — for types, models and components. */
 export function typeIdent(input: string): string {
-  let out = pascal(input)
-  if (/^[0-9]/.test(out)) out = `_${out}`
+  let out = typeStem(input)
   if (RESERVED.has(out) || TYPE_RESERVED.has(out)) out = `${out}_`
   return out
 }

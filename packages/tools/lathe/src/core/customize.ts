@@ -168,7 +168,13 @@ export function applyNaming(doc: IrDocument, naming: LatheNaming | undefined): I
     const rename = (n: string): string => renames.get(n) ?? n
     out = {
       ...out,
-      models: out.models.map((m) => ({ ...m, name: rename(m.name), type: renameRefs(m.type, rename) })),
+      // A CHANGED name is the model's name in every language (`IrModel.stem`); `default` keeps the spec's stem.
+      models: out.models.map((m) => ({
+        ...m,
+        name: rename(m.name),
+        stem: rename(m.name) === m.name ? m.stem : rename(m.name),
+        type: renameRefs(m.type, rename),
+      })),
       operations: out.operations.map((op) => renameOperationRefs(op, rename)),
     }
   }
