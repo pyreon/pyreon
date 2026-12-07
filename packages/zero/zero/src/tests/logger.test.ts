@@ -52,10 +52,12 @@ function server(config: LoggerConfig = {}, extra: Middleware[] = [], ssrMode: 's
 
 let log: ReturnType<typeof vi.spyOn>
 let error: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
   error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
+
 afterEach(() => {
   log.mockRestore()
   error.mockRestore()
