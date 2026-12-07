@@ -84,7 +84,7 @@ import {
   createMemo as solidMemo,
   createRoot as solidRoot,
   createSignal as solidSignal,
-} from 'solid-js/dist/solid.js'
+} from '../node_modules/solid-js/dist/solid.js'
 import { filter, groupBy, map, pipe, sortBy, sum } from '../src/index'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 
