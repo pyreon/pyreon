@@ -29,12 +29,6 @@ export class SizedMap<K, V> {
   private readonly _map = new Map<K, V>()
   private readonly _maxEntries: number
   private readonly _lru: boolean
-  // The key currently at the TAIL (most recent), when known. An LRU hit on the
-  // tail key needs no re-insert — it is already where the touch would put it —
-  // so `get` skips the delete+set pair (two hashed Map operations) for it.
-  // Observable order is unchanged; only redundant work is dropped.
-  private _tail: K | undefined = undefined
-  private _tailKnown = false
 
   constructor(opts: SizedMapOptions) {
     this._maxEntries = Math.max(1, opts.maxEntries)
@@ -44,14 +38,15 @@ export class SizedMap<K, V> {
   get(key: K): V | undefined {
     const value = this._map.get(key)
     if (value === undefined) return undefined
-    if (this._lru && !(this._tailKnown && key === this._tail)) {
+    // A map holding ONE entry has nothing to reorder: its only key is already
+    // the tail, so the touch (a `delete` + `set` pair) would change nothing.
+    // Per-definition caches are mostly this shape (one key, read on every
+    // mount), which is why the single-entry case is worth one size check.
+    if (this._lru && this._map.size > 1) {
       // Touch — move to tail by re-inserting (Map preserves insertion order).
       this._map.delete(key)
       this._map.set(key, value)
-      this._tail = key
-      this._tailKnown = true
     }
-
     return value
   }
 
@@ -75,20 +70,9 @@ export class SizedMap<K, V> {
       this._map.delete(oldest)
     }
     this._map.set(key, value)
-    this._tail = key
-    this._tailKnown = true
   }
 
   delete(key: K): boolean {
-    // Forget a deleted tail so the map does not keep the key alive. Order stays
-    // correct even without this (`get` returns early for a missing key before
-    // consulting `_tail`), so this is a retention guard, not an ordering one.
-    // The next set or promotion re-establishes the tail.
-    if (this._tailKnown && key === this._tail) {
-      this._tailKnown = false
-      this._tail = undefined
-    }
-
     return this._map.delete(key)
   }
 
@@ -98,8 +82,6 @@ export class SizedMap<K, V> {
 
   clear(): void {
     this._map.clear()
-    this._tailKnown = false
-    this._tail = undefined
   }
 
   get size(): number {

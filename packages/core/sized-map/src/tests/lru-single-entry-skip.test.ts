@@ -1,6 +1,7 @@
 /**
- * `get` on an LRU map skips the delete+set re-insert when the key is already
- * the tail. That must be invisible: this seeded differential runs random
+ * `get` on an LRU map skips the delete+set re-insert when the map holds a
+ * single entry (its key is already the tail). That must be invisible: this
+ * seeded differential runs random
  * get/set/delete/clear sequences against a reference model (a plain array
  * holding keys oldest → newest) and compares the full key ORDER after every
  * operation — eviction order is the whole contract of an LRU.
@@ -47,7 +48,7 @@ class ReferenceLru {
   }
 }
 
-describe('SizedMap LRU tail-skip — order matches a reference LRU', () => {
+describe('SizedMap LRU single-entry skip — order matches a reference LRU', () => {
   for (let seed = 1; seed <= 200; seed++) {
     it(`seed ${seed}`, () => {
       const r = rng(seed)
