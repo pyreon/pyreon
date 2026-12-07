@@ -41,7 +41,7 @@
 import type { IrDocument, IrField, IrLiteral, IrModel, IrType } from '../core/ir'
 import { camel, pascal, typeStem } from '../core/naming'
 import { kotlinEntry, nativeIdent, swiftCaseIdent } from './native-identifiers'
-import { capNativeTypeName } from './native-types'
+import { COMPANION_CLASS, fitClassFile, PLAIN_CLASS, SERIALIZABLE_CLASS, type ClassFileShape } from './native-types'
 import { SWIFT_JSON_VALUE, SWIFT_LATHE_JSON } from './native-swift-support'
 import type { GeneratedFile } from './writer'
 import { CONTROL_CHARS, safeBlockComment, safeLineComment } from './writer'
@@ -160,18 +160,39 @@ class Namer {
    * case-insensitively: two Swift types differing only in case are legal, but
    * a reader confuses them and a case-insensitive file system does not care.
    *
-   * Shortened first (`capNativeTypeName`): Kotlin writes each class to
-   * `<Name>.class`, and a spec component named with 260 characters made
-   * `kotlinc` fail writing it (#4974).
+   * Shortened first when `shape` is given (`fitClassFile`): Kotlin writes each
+   * class to a file named after it, and a spec component named with 260
+   * characters made `kotlinc` fail writing `<Name>$$serializer.class` (#4974).
+   * Without a shape (a `typealias`, which is no class) the name is never
+   * shortened.
    */
-  claim(want: string): string {
-    const base = capNativeTypeName(want)
-    let name = base
-    for (let i = 2; this.taken.has(name.toLowerCase()); i++) name = `${base}${i}`
+  claim(want: string, shape?: ClassFileShape): string {
+    const fit = (n: string): string => (shape ? fitClassFile(n, shape) : n)
+    let name = fit(want)
+    for (let i = 2; this.taken.has(name.toLowerCase()); i++) name = fit(`${want}${i}`)
     this.taken.add(name.toLowerCase())
 
     return name
   }
+}
+
+/**
+ * The longest class file Kotlin writes for a model's declaration, as
+ * `Lowerer.model` declares it: a struct is `@Serializable`, an enum and a union
+ * have a companion, and anything else is a `typealias`, which is no class.
+ */
+function modelShape(t: IrType): ClassFileShape | undefined {
+  if (t.kind === 'object') return t.fields.length === 0 && t.additional ? undefined : SERIALIZABLE_CLASS
+  if (t.kind === 'union') return COMPANION_CLASS
+  if (t.kind === 'enum') {
+    const present = t.values.filter((v) => v !== null)
+    const ints = present.every((v) => typeof v === 'number' && Number.isSafeInteger(v))
+    const strings = present.every((v) => typeof v === 'string')
+
+    return present.length === t.values.length && present.length > 0 && (strings || ints) ? COMPANION_CLASS : undefined
+  }
+
+  return undefined
 }
 
 /**
@@ -199,11 +220,11 @@ function nativeModelNames(models: readonly IrModel[], reserved: ReadonlySet<stri
     const chosen = spec !== undefined && m.stem !== undefined && m.stem !== typeStem(spec)
     const pass = spec === want || (chosen && want === stem) ? 0 : spec === stem ? 1 : 2
 
-    return { model: m.name, want, pass }
+    return { model: m.name, want, pass, shape: modelShape(m.type) }
   })
   const out = new Map<string, string>()
   for (const pass of [0, 1, 2]) {
-    for (const w of wanted) if (w.pass === pass) out.set(w.model, namer.claim(w.want))
+    for (const w of wanted) if (w.pass === pass) out.set(w.model, namer.claim(w.want, w.shape))
   }
 
   return out
@@ -325,7 +346,7 @@ class Lowerer {
     if (strings && present.length === 1) return wrap({ k: 'string' })
     const ints = some && present.every((v) => typeof v === 'number' && Number.isSafeInteger(v))
     if (strings || ints) {
-      const name = this.namer.claim(hint)
+      const name = this.namer.claim(hint, COMPANION_CLASS)
       this.decls.push({ kind: 'enum', name, doc, raw: strings ? 'string' : 'int', values: dedupe(present as (string | number)[]) })
       return wrap({ k: 'named', name })
     }
@@ -377,8 +398,8 @@ class Lowerer {
   }
 
   private union(t: IrUnion, hint: string, doc: string | undefined, claimed?: string): NativeType {
-    const name = claimed ?? this.namer.claim(hint)
-    const serializer = this.namer.claim(`${name}Serializer`)
+    const name = claimed ?? this.namer.claim(hint, COMPANION_CLASS)
+    const serializer = this.namer.claim(`${name}Serializer`, PLAIN_CLASS)
     // Pushed before the members are lowered, so a hoisted member sorts after it.
     const decl: Extract<NativeDecl, { kind: 'union' }> = { kind: 'union', name, doc, variants: [], serializer }
     this.decls.push(decl)
@@ -386,10 +407,12 @@ class Lowerer {
     if (typeof tags === 'string') decl.untaggedReason = `discriminator \`${key}\`: ${tags}`
     else if (tags) decl.discriminator = key
     const labels = new Set<string>()
+    // Kotlin nests a case as `<Union>$<Label>.class`: a label is fitted in what the union's name leaves.
+    const caseFile: ClassFileShape = { before: new TextEncoder().encode(`${name}$`).length, after: PLAIN_CLASS.after }
     const variants: NativeVariant[] = t.options.map((o, i) => {
       const type = this.type(o, `${name}Option${i + 1}`)
-      let label = variantLabel(type)
-      for (let n = 2; labels.has(label.toLowerCase()); n++) label = `${variantLabel(type)}${n}`
+      let label = fitClassFile(variantLabel(type), caseFile)
+      for (let n = 2; labels.has(label.toLowerCase()); n++) label = fitClassFile(`${variantLabel(type)}${n}`, caseFile)
       labels.add(label.toLowerCase())
 
       return Array.isArray(tags) ? { type, label, tags: tags[i] } : { type, label }
@@ -409,7 +432,7 @@ class Lowerer {
 
       return { k: 'named', name: claimed }
     }
-    const name = claimed ?? this.namer.claim(hint)
+    const name = claimed ?? this.namer.claim(hint, SERIALIZABLE_CLASS)
     const decl: Extract<NativeDecl, { kind: 'struct' }> = {
       kind: 'struct',
       name,

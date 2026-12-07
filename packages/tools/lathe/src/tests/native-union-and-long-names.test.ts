@@ -19,9 +19,9 @@
 import { parseArgv, run, type Fs } from '../cli/run'
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
-import { MAX_NATIVE_TYPE_NAME } from '../emit/native-types'
+import { fitClassFile, kotlinFileClass, SERIALIZABLE_CLASS } from '../emit/native-types'
 import { classifyWarning, undecodableFields, verifyNative, worstVerdict } from '../verify/lower'
-import { hasKotlinc, hasSwiftc } from './helpers/native-toolchain'
+import { hasKotlinc, hasSwiftc, kotlinCompileReal, kotlinxSerialization } from './helpers/native-toolchain'
 import { transform, validateKotlin, validateSwiftWithStubs } from './native-plugins'
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
@@ -253,7 +253,7 @@ describe('a successful compile outranks a fatal warning it could have caught', (
   })
 })
 
-describe('#4974.2: long names compile', () => {
+describe('#4974.2: long names compile, and every name that built keeps it', () => {
   const LONG = 'L'.repeat(260)
   const OP = 'o'.repeat(250)
   const obj = { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] }
@@ -275,12 +275,27 @@ describe('#4974.2: long names compile', () => {
   const out = multiplatform(longSpec)
   const modules = out.files.filter((f) => f.path.endsWith('.native.tsx'))
 
-  it('every type and component a native module declares is at most the cap; the web keeps the spec name', () => {
+  it('every class file a native module declares fits in 255 bytes; the web keeps the spec name', () => {
     expect(modules.length).toBeGreaterThan(1)
     for (const m of modules) {
-      const names = [...m.contents.matchAll(/^export (?:type|function|const) ([A-Z]\w*)/gm)].map((x) => x[1] as string)
-      expect(names.length).toBeGreaterThan(0)
-      for (const n of names) expect(n.length, n).toBeLessThanOrEqual(MAX_NATIVE_TYPE_NAME)
+      const file = kotlinFileClass(m.path)
+      for (const [, kind, n] of m.contents.matchAll(/^export (type|function) ([A-Z]\w*)/gm)) {
+        const name = n as string
+        // The longest class file per declaration (measured): a model's schema struct, a struct's `$$serializer`, a
+        // component's lambdas. A stream component compiles to no class of its own.
+        const model = m.contents.includes(`export const ${name} = zodSchema(`)
+        const longest =
+          kind === 'type'
+            ? model
+              ? `PyreonZodSchema_${name}Value$Companion.class`
+              : `${name}$$serializer.class`
+            : name.startsWith('Make')
+              ? `${file}$${name}$1$1$1$1$1$1.class`
+              : /^(?:Read|Get)/.test(name)
+                ? `${file}$${name}$1$1$1.class`
+                : ''
+        expect(Buffer.byteLength(longest), longest).toBeLessThanOrEqual(255)
+      }
     }
     expect(out.files.some((f) => f.path === `schemas/${LONG.charAt(0)}${LONG.slice(1).toLowerCase()}.ts`)).toBe(true)
   })
@@ -299,6 +314,79 @@ describe('#4974.2: long names compile', () => {
     })
   }
 
+  it('a model keeps its spelling while its class files fit: 218 bytes in a native module, the 220 that built on main in the plugin', () => {
+    const at = (name: string) =>
+      multiplatform(spec({ [name]: obj }, { '/l': { get: { operationId: 'getLong', responses: { 200: { description: 'ok', ...json(ref(name)) } } } } }))
+        .files.find((f) => f.path.endsWith('.native.tsx'))?.contents as string
+    const fits = `Long${'x'.repeat(214)}`
+    expect(Buffer.byteLength(`PyreonZodSchema_${fits}Value$Companion.class`)).toBe(255)
+    expect(at(fits)).toContain(`export type ${fits} = {`)
+    expect(at(`${fits}x`)).not.toContain(`export type ${fits}x = {`)
+    // The reviewer's 220-character model, which built on main through the `kotlin` plugin, keeps its name there.
+    const reviewer = `Long${'x'.repeat(216)}`
+    const kotlin = generate(spec({ [reviewer]: obj }), resolveConfig({ input: 'x', plugins: ['kotlin'] })).files.find((f) => f.path.endsWith('.kt'))
+    expect(kotlin?.contents).toContain(`data class ${reviewer}(`)
+  })
+
+  it('a component is fitted against ITS file class: a long tag shortens what fits after it', () => {
+    const id = `get${'o'.repeat(200)}`
+    const named = (tag: string) =>
+      multiplatform(spec({}, { '/x': { get: { operationId: id, tags: [tag], responses: { 200: { description: 'ok', ...json(obj) } } } } }))
+        .files.find((f) => f.path.endsWith('.native.tsx'))
+    const component = (m: { contents: string } | undefined) => /export function (Get\w+)\(/.exec(m?.contents ?? '')?.[1] as string
+    const short = named('t')
+    expect(component(short)).toBe(`Get${'o'.repeat(200)}Data`)
+    const long = named('t'.repeat(60))
+    const fitted = component(long)
+    expect(fitted).toMatch(/^Geto+_[0-9a-f]{8}$/)
+    expect(Buffer.byteLength(`${kotlinFileClass(long?.path as string)}$${fitted}$1$1$1.class`)).toBe(255)
+  })
+})
+
+describe('the class-file limit, at the boundary', () => {
+  const obj = { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] }
+
+  it('a name keeps its spelling up to the last byte that fits, and one byte over is shortened deterministically', () => {
+    const room = 255 - Buffer.byteLength('$$serializer.class')
+    const fits = 'F'.repeat(room)
+    const over = 'F'.repeat(room + 1)
+    expect(fitClassFile(fits, SERIALIZABLE_CLASS)).toBe(fits)
+    const fitted = fitClassFile(over, SERIALIZABLE_CLASS)
+    expect(fitted).toMatch(/^F+_[0-9a-f]{8}$/)
+    expect(Buffer.byteLength(fitted)).toBe(room)
+    expect(fitClassFile(over, SERIALIZABLE_CLASS)).toBe(fitted)
+    expect(fitClassFile(`${over}G`, SERIALIZABLE_CLASS)).not.toBe(fitted)
+    // Bytes, not characters: a two-byte character counts twice.
+    const accented = `${'F'.repeat(room - 1)}é`
+    expect(fitClassFile(accented, SERIALIZABLE_CLASS)).not.toBe(accented)
+  })
+
+  it('the file class of a module is what kotlinc names it', () => {
+    expect(kotlinFileClass('pet-store.native.tsx')).toBe('Pet_store_nativeKt')
+    expect(kotlinFileClass('things.native.tsx')).toBe('Things_nativeKt')
+  })
+
+  const kx = kotlinxSerialization()
+  describe.skipIf(!kx)('kotlinc with the real kotlinx.serialization plugin', () => {
+    it('the swift / kotlin plugin: the longest struct name that fits is unchanged and builds; one byte over is shortened and builds', () => {
+      const room = 255 - Buffer.byteLength('$$serializer.class')
+      const fits = `A${'a'.repeat(room - 1)}`
+      const over = `B${'b'.repeat(room)}`
+      const text = JSON.stringify({ openapi: '3.1.0', info: { title: 'T', version: '1' }, paths: {}, components: { schemas: { [fits]: obj, [over]: obj } } })
+      const kotlin = generate(text, resolveConfig({ input: 'x', plugins: ['kotlin'] })).files.find((f) => f.path.endsWith('.kt'))
+        ?.contents as string
+      expect(kotlin).toContain(`data class ${fits}(`)
+      expect(kotlin).not.toContain(`data class ${over}(`)
+      const real = kx as NonNullable<typeof kx>
+      const r = kotlinCompileReal({ 'Models.kt': kotlin }, real)
+      expect(r.ok, r.output).toBe(true)
+      expect(r.classes).toContain(`${fits}$$serializer.class`)
+      expect(Math.max(...r.classes.map((c) => Buffer.byteLength(c)))).toBe(255)
+      // The control: the same declaration one byte longer is what kotlinc cannot write.
+      const control = kotlinCompileReal({ 'Models.kt': kotlin.replaceAll(fits, `${fits}a`) }, real)
+      expect(control.ok).toBe(false)
+    }, 300_000)
+  })
 })
 
 // Found on the way: an inline-object response written twice (the hook's type argument and the render prop's

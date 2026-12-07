@@ -163,14 +163,97 @@ export function capNativeTypeName(name: string): string {
   return liftTooLong(name) ? `${name.slice(0, MAX_NATIVE_TYPE_NAME - 9)}_${digest(name)}` : name
 }
 
-/** The first of `hint`, `hint2`, `hint3`, … nothing in the module took, shortened first (`capNativeTypeName`). */
-export function claim(hint: string, hoist: NativeHoist): string {
-  const base = capNativeTypeName(hint)
+/**
+ * The first of `hint`, `hint2`, `hint3`, … nothing in the module took, shortened first: by `fit` when given (a name
+ * of the class-file limit, `fitClassFile`), else to {@link MAX_NATIVE_TYPE_NAME} (a hoist, as before).
+ */
+export function claim(hint: string, hoist: NativeHoist, fit?: (name: string) => string): string {
+  const base = fit ? fit(hint) : capNativeTypeName(hint)
   let name = base
-  for (let i = 2; hoist.taken.has(name); i++) name = `${base}${i}`
+  // A fitted candidate is fitted whole (`hint2` may need the room `hint` did not); a hoist keeps its `<base>2`.
+  for (let i = 2; hoist.taken.has(name); i++) name = fit ? fit(`${hint}${i}`) : `${base}${i}`
   hoist.taken.add(name)
 
   return name
+}
+
+/**
+ * The longest file name a class can have: 255 BYTES on APFS, HFS+ and ext4.
+ * Kotlin writes one file per class, named after it, so a declared name is
+ * limited by what Kotlin puts around it in its longest class file, not by a
+ * fixed number of characters: a 220-character model compiled on main (its
+ * longest file, `<Name>Kind$Companion.class`, was 240 bytes) and must keep its
+ * name, and a 260-character one did not.
+ */
+export const MAX_CLASS_FILE_BYTES = 255
+
+/** What Kotlin writes around a declared name in its LONGEST class file, in bytes. */
+export interface ClassFileShape {
+  readonly before: number
+  readonly after: number
+}
+
+const bytes = (text: string): number => new TextEncoder().encode(text).length
+
+/** A `@Serializable` class: `<Name>$$serializer.class` (the kotlinx.serialization plugin's), measured. */
+export const SERIALIZABLE_CLASS: ClassFileShape = { before: 0, after: bytes('$$serializer.class') }
+/** An `enum class`, or a sealed union with its own serializer object: `<Name>$Companion.class`, measured. */
+export const COMPANION_CLASS: ClassFileShape = { before: 0, after: bytes('$Companion.class') }
+/**
+ * A struct MODEL of a native module: besides its `@Serializable` class, the
+ * native compiler declares its schema binding as `PyreonZodSchema_<Name>Value`
+ * with a companion, so the longest file is
+ * `PyreonZodSchema_<Name>Value$Companion.class` (measured, both validators).
+ */
+export const SCHEMA_BOUND_CLASS: ClassFileShape = { before: bytes('PyreonZodSchema_'), after: bytes('Value$Companion.class') }
+/** A plain class or `object` (a union's `KSerializer`): `<Name>.class`. */
+export const PLAIN_CLASS: ClassFileShape = { before: 0, after: bytes('.class') }
+
+/**
+ * Kotlin's file class for a generated native module: the file name without
+ * `.tsx`, capitalized, every character that is not a Java identifier's an `_`,
+ * then `Kt` (`pet-store.native.tsx` -> `Pet_store_nativeKt`). `pyreon-native`
+ * writes `<module>.kt` beside the source's name.
+ */
+export function kotlinFileClass(modulePath: string): string {
+  const stem = (modulePath.split('/').pop() as string).replace(/\.tsx$/, '')
+  const safe = stem.replace(/[^A-Za-z0-9_$]/g, '_')
+
+  return `${safe.charAt(0).toUpperCase()}${safe.slice(1)}Kt`
+}
+
+/**
+ * A generated component's longest class file: a lambda in its body, compiled
+ * to `<File>Kt$<Name>$1$1$1.class` for a data component and to six levels
+ * (`$1$1$1$1$1$1.class`) for a mutation with a path parameter, measured with
+ * `kotlinc`. A stream component compiles to no class of its own. The real
+ * Android build also runs the Compose compiler plugin, which lowers a
+ * composable lambda differently; that build was not measured.
+ */
+export function componentClassFile(modulePath: string, kind: 'data' | 'mutation'): ClassFileShape {
+  return { before: bytes(`${kotlinFileClass(modulePath)}$`), after: bytes(kind === 'data' ? '$1$1$1.class' : '$1$1$1$1$1$1.class') }
+}
+
+/**
+ * `name`, unchanged when its longest class file (`shape`) fits in
+ * {@link MAX_CLASS_FILE_BYTES}; otherwise its longest prefix that fits with a
+ * digest of the WHOLE name (`_` + 8 hex digits), so two long names that share
+ * the prefix stay distinct and the result is the same on every run. A name that
+ * does not fit is one that could not be built on Android, so nothing that built
+ * changes.
+ */
+export function fitClassFile(name: string, shape: ClassFileShape): string {
+  const room = MAX_CLASS_FILE_BYTES - shape.before - shape.after
+  if (bytes(name) <= room) return name
+  const tail = `_${digest(name)}`
+  // At least one character: a file class (a tag) too long to leave room for any name is not this function's to fix.
+  let head = ''
+  for (const ch of name) {
+    if (bytes(head + ch) + tail.length > room && head.length > 0) break
+    head += ch
+  }
+
+  return `${head}${tail}`
 }
 
 /** A field type PMTC lifts to `<owner><Field>`: an inline object with fields, alone or beside `null`. */

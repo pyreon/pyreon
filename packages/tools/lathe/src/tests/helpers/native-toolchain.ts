@@ -159,6 +159,18 @@ export function kotlinRun(files: Record<string, string>, mainClass: string, kx: 
   })
 }
 
+/** Compile with the REAL kotlinx.serialization plugin, and list every class file it wrote (names only). */
+export function kotlinCompileReal(files: Record<string, string>, kx: KotlinxSerialization): RunResult & { classes: string[] } {
+  return inTemp('lathe-kotlin-real-', files, (dir) => {
+    const built = run('kotlinc', ['-nowarn', `-Xplugin=${kx.plugin}`, '-cp', kx.classpath.join(delimiter), '-d', 'out', ...Object.keys(files)], dir)
+    const out = join(dir, 'out')
+    const walk = (d: string): string[] =>
+      existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [e.name])) : []
+
+    return { ...built, classes: walk(out) }
+  })
+}
+
 /**
  * Type-check against a STUB of the kotlinx.serialization surface the emitted
  * file names -- signatures only, no plugin, nothing run. The stub is a subset

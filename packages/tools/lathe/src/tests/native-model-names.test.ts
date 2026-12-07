@@ -7,13 +7,13 @@
  * `Exception` and `Result` came out `ExceptionModel` / `ResultModel`.
  *
  * And a component name too long for a class file (#4974): Kotlin writes each
- * class to `<Name>.class`, which `kotlinc` could not write for a 260-character
- * name. The name is shortened with a digest, as every synthesized one is.
+ * class to a file named after it (`<Name>$$serializer.class` the longest), which
+ * `kotlinc` could not write for a 260-character name. Only a name whose class
+ * files would not fit in 255 bytes is shortened, with a digest.
  */
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
 import { KOTLIN_MODELS_PATH, SWIFT_MODELS_PATH } from '../emit/native-models'
-import { MAX_NATIVE_TYPE_NAME } from '../emit/native-types'
 import { hasKotlinc, hasSwiftc, kotlinTypecheckStubbed, swiftTypecheck } from './helpers/native-toolchain'
 
 const obj = (field: string) => ({ type: 'object', properties: { [field]: { type: 'string' } }, required: [field] })
@@ -182,13 +182,15 @@ describe('#4974: a component name too long for a class file', () => {
     Thing: { type: 'object', properties: { long: { $ref: `#/components/schemas/${LONG}` } } },
   })
 
-  it('every declared name is at most the native cap, and the reference follows the rename', () => {
+  it('a declared name is shortened only as far as its class files need, and the reference follows the rename', () => {
     for (const text of [swift, kotlin]) {
       const names = declared(text)
       expect(names.length).toBeGreaterThan(1)
-      for (const n of names) expect(n.length).toBeLessThanOrEqual(MAX_NATIVE_TYPE_NAME)
+      // A `@Serializable` class's longest file is `<Name>$$serializer.class`.
+      for (const n of names) expect(Buffer.byteLength(`${n}$$serializer.class`)).toBeLessThanOrEqual(255)
       const model = names.find((n) => n.startsWith('Ll')) as string
       expect(model).toMatch(/^Ll+_[0-9a-f]{8}$/)
+      expect(Buffer.byteLength(model)).toBe(255 - Buffer.byteLength('$$serializer.class'))
       expect(text).toContain(`${model}?`)
     }
   })

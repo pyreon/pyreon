@@ -75,8 +75,11 @@ import {
   streamName,
 } from "./stream";
 import {
-  capNativeTypeName,
   claim as claimNativeName,
+  componentClassFile,
+  fitClassFile,
+  SCHEMA_BOUND_CLASS,
+  SERIALIZABLE_CLASS,
   isNullableStruct,
   isStructType,
   nativeModelType,
@@ -1441,29 +1444,23 @@ export function invalidationTargets(
 }
 
 /**
- * NATIVE layout: one self-contained module per tag.
+ * The document with every struct model whose class files Kotlin cannot write shortened (`fitClassFile`).
  *
- * Client, schemas, endpoints and calls share a top level, because PMTC's
- * recognizers cannot see across files. The schemas are duplicated into each
- * tag module rather than imported for the same reason — an imported `const
- * User = s.object(...)` is invisible to the native compiler, so a shared
- * `schemas.ts` would silently un-lower every response type.
- */
-/**
- * The document with every model name too long for a native type shortened (`capNativeTypeName`).
- *
- * PMTC declares each struct model as a Swift struct and a Kotlin class, and Kotlin writes `<Name>.class`: a component
- * named with 260 characters made `kotlinc` fail writing it, with no warning from Lathe (#4974). Only the native
- * modules use the shortened name; the web modules keep the spec's.
+ * PMTC declares each struct model as a `@Serializable` Kotlin class and its schema binding as
+ * `PyreonZodSchema_<Name>Value`, whose longest file is `PyreonZodSchema_<Name>Value$Companion.class`: a component named
+ * with 260 characters made `kotlinc` fail writing them, with no warning from Lathe (#4974).
+ * A model that fits keeps its name, so nothing that built changes. Only the native modules use the shortened name;
+ * the web modules keep the spec's.
  */
 function capNativeModelNames(doc: IrDocument): IrDocument {
   const renames = new Map<string, string>();
   const taken = new Set(doc.models.map((m) => m.name));
   for (const m of doc.models) {
-    const base = capNativeTypeName(m.name);
+    if (!isStructType(m.type) && !isNullableStruct(m.type)) continue;
+    const base = fitClassFile(m.name, SCHEMA_BOUND_CLASS);
     if (base === m.name) continue;
     let name = base;
-    for (let i = 2; taken.has(name); i++) name = `${base}${i}`;
+    for (let i = 2; taken.has(name); i++) name = fitClassFile(`${m.name}${i}`, SCHEMA_BOUND_CLASS);
     taken.add(name);
     renames.set(m.name, name);
   }
@@ -1519,6 +1516,15 @@ function renderAccessor(call: string): string {
   return `(() => ${call}) as VNodeChild`;
 }
 
+/**
+ * NATIVE layout: one self-contained module per tag.
+ *
+ * Client, schemas, endpoints and calls share a top level, because PMTC's
+ * recognizers cannot see across files. The schemas are duplicated into each
+ * tag module rather than imported for the same reason — an imported `const
+ * User = s.object(...)` is invisible to the native compiler, so a shared
+ * `schemas.ts` would silently un-lower every response type.
+ */
 export function emitNativeModules(
   doc: IrDocument,
   opts: ClientOptions,
@@ -1567,6 +1573,8 @@ export function emitNativeModules(
   for (const [tag, ops] of byTag(doc)) {
     const path = `${tagFile(tag)}.native.tsx`;
     const f = new SourceFile(path);
+    // A named inline type (`<Op>Response` / `Body` / `Result` / `Event`) is a `@Serializable` class natively.
+    const serializable = (name: string): string => fitClassFile(name, SERIALIZABLE_CLASS);
     f.import("@pyreon/http", "createHttp");
     f.import("@pyreon/http/schema", "standardSchema");
     // The cross-target number aliases the native types are written in (see `tsType`), declared when used.
@@ -1736,14 +1744,14 @@ export function emitNativeModules(
       // shape on its own, and with two such structs in the module (a mutation's `Body` and `Result`) the two picked
       // different ones: the module did not compile on either target, with no warning.
       if (response?.kind === "object" && response.fields.length > 0) {
-        const alias = claimNativeName(`${typeIdent(op.id)}Response`, hoist);
+        const alias = claimNativeName(`${typeIdent(op.id)}Response`, hoist, serializable);
         f.line();
         f.line(`export type ${alias} = ${ret}`);
         ret = alias;
       }
-      // Shortened like every native type name: Kotlin compiles the component's lambdas to
-      // `<File>Kt$<Name>$1.class`, which a long operation id made too long to write (#4974).
-      const name = capNativeTypeName(`${typeIdent(op.id)}Data`);
+      // Kotlin compiles the component's lambdas to `<File>Kt$<Name>$1$1$1.class`, which a long operation id made too
+      // long to write (#4974): shortened only when that file would not fit.
+      const name = fitClassFile(`${typeIdent(op.id)}Data`, componentClassFile(path, "data"));
       // A path param becomes a PROP, and the `params` object is built from
       // those props. PMTC lowers this to native string interpolation and keys
       // the query harness on the resulting URL, so passing a different id
@@ -1813,13 +1821,14 @@ export function emitNativeModules(
       // per occurrence on Kotlin and the two do not unify — measured:
       // `List<…Data>` passed where `List<…ChildrenEventsItem>` was expected.
       if (s.event.kind === "object" && data !== "string") {
-        const alias = claimNativeName(`${typeIdent(op.id)}Event`, hoist);
+        const alias = claimNativeName(`${typeIdent(op.id)}Event`, hoist, serializable);
         f.line();
         f.line(`export type ${alias} = ${data}`);
         data = alias;
       }
       const item = s.format === "sse" ? `SseEvent<${data}>` : data;
-      const name = capNativeTypeName(`${typeIdent(op.id)}Stream`);
+      // A stream component compiles to no class of its own (measured), so its name has no class-file limit.
+      const name = `${typeIdent(op.id)}Stream`;
       const params = op.pathParams;
       // A TRIGGERED (non-GET) stream: `enabled` starts it, and a JSON body
       // travels as the `json` prop. An inline object body is named once, for
@@ -1831,7 +1840,7 @@ export function emitNativeModules(
       if (triggered && op.body !== undefined) {
         bodyType = nativeTs(op.body.type, modelTypes);
         if (op.body.type.kind === "object") {
-          const alias = claimNativeName(`${typeIdent(op.id)}Body`, hoist);
+          const alias = claimNativeName(`${typeIdent(op.id)}Body`, hoist, serializable);
           f.line();
           f.line(`export type ${alias} = ${bodyType}`);
           bodyType = alias;
@@ -1914,7 +1923,7 @@ export function emitNativeModules(
         // An inline object is named ONCE (the hook's type argument and the
         // render prop's parameter), for the reason a stream event is.
         if (response.kind === "object") {
-          const alias = claimNativeName(`${typeIdent(op.id)}Result`, hoist);
+          const alias = claimNativeName(`${typeIdent(op.id)}Result`, hoist, serializable);
           f.line();
           f.line(`export type ${alias} = ${data}`);
           data = alias;
@@ -1924,7 +1933,7 @@ export function emitNativeModules(
       if (op.body !== undefined) {
         bodyType = nativeTs(op.body.type, modelTypes);
         if (op.body.type.kind === "object") {
-          const alias = claimNativeName(`${typeIdent(op.id)}Body`, hoist);
+          const alias = claimNativeName(`${typeIdent(op.id)}Body`, hoist, serializable);
           f.line();
           f.line(`export type ${alias} = ${bodyType}`);
           bodyType = alias;
@@ -1957,7 +1966,7 @@ export function emitNativeModules(
         ...(bodyType !== undefined ? [`json: ${bodyType}`] : []),
         `children: (${slots.join(", ")}) => VNodeChild`,
       ].join("; ");
-      const name = capNativeTypeName(`${typeIdent(op.id)}Mutation`);
+      const name = fitClassFile(`${typeIdent(op.id)}Mutation`, componentClassFile(path, "mutation"));
       f.line();
       f.doc(
         `Sends \`${endpointSpec(op)}\` when \`children\` calls \`mutate\`${bodyType !== undefined ? ", with `json` as the body" : ""}.`,
