@@ -221,9 +221,9 @@ Use `onInput` for keypress-by-keypress updates (native DOM events).
 
 ---
 
-### Ternary for conditionals
+### Ternary for conditionals whose branch reads a signal eagerly
 
-Use `<Show>` for signal-driven conditions (more efficient).
+A compiled `{T ? A : B}` / `{T && A}` child lowers to `_cond` (keeps the branch while the truthiness holds, as cheap as `<Show>`) only when each branch is pure to evaluate. A branch with an `on*` handler, `ref` or `key` VALUE that reads a signal at render (`onClick={make(x())}`), a spread, or a non-JSX arm (`renderRow()`, a nested ternary) keeps the old `_mountSlot` emit, which rebuilds the branch on every change of anything the expression read. Read the signal inside the handler instead (`onClick={() => handle(x())}`), or use `<Show>`.
 
 ---
 
