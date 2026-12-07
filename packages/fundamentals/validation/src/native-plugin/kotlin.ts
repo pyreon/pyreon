@@ -112,6 +112,7 @@ function kotlinDefault(d: SchemaDefault, t: ZodFieldType, kotlinType: string): s
   if ('empty' in d) return typeof t !== 'string' && t.kind === 'record' ? 'emptyMap()' : 'emptyList()'
   if (typeof d.value === 'string') return kotlinStr(d.value)
   const text = String(d.value)
+
   return kotlinType === 'Double' && /^-?\d+$/.test(text) ? `${text}.0` : text
 }
 
@@ -227,6 +228,7 @@ function emitKotlinScalarConstraints(
     if (checks.length === 0) return
     const ind = ' '.repeat(indent)
     lines.push(`${ind}if (${targetName} != null) {`, ...checks, `${ind}}`)
+
     return
   }
   const ind = ' '.repeat(indent)

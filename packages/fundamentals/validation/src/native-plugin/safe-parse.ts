@@ -69,6 +69,7 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext): string {
   // otherwise be boxed the same way (`pyreonSchemaValue` writes it as `NSNull`). A plain scalar is already one.
   const type = ctx.inferType(e)
   if (schemaInputNeedsConversion(type) || isOptionalScalar(type)) return `pyreonSchemaValue(${ctx.expr(e)})`
+
   return ctx.expr(e)
 }
 
@@ -105,6 +106,7 @@ function kotlinDynamicValue(e: ExprIR, ctx: EmitContext): string {
   // A typed value (data class, inline object, or a collection of them) nested in a literal: the schema reads
   // plain values, so it goes through its own serializer. A scalar is already one.
   if (schemaInputNeedsConversion(ctx.inferType(e))) return `pyreonSchemaValue(${ctx.expr(e)})`
+
   return ctx.expr(e)
 }
 
@@ -173,6 +175,7 @@ function resultExpr(library: 'validate' | 'validation'): ExprEmitter {
         : property === 'issues'
           ? { kind: 'array', element: { kind: 'typeRef', name: issueType, args: [] } }
           : undefined
+
   return {
     swift: (e, ctx) => `${fn} { try ${struct(e)}.parse(${swiftSchemaInput(e.args[0]!, ctx)}) }`,
     kotlin: (e, ctx) => `${fn} { ${struct(e)}.parse(${kotlinSchemaInput(e.args[0]!, ctx)}) }`,

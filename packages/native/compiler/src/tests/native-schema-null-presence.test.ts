@@ -234,6 +234,7 @@ function expressible(path: Path, chain: Chain, input: Input): boolean {
   if (path !== 'typed') return true
   if (input === 'absent') return chain.tsAbsent
   if (input === 'null') return chain.tsNull
+
   return input === 'value'
 }
 
@@ -438,6 +439,7 @@ function kotlinChunks(prefix: string, cases: readonly string[]): { decls: string
     decls.push(`fun ${name}() {\n${cases.slice(i, i + 40).join('\n')}\n}`)
     calls.push(`    ${name}()`)
   }
+
   return { decls: decls.join('\n\n'), calls: calls.join('\n') }
 }
 

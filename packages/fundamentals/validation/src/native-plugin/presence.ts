@@ -1,0 +1,130 @@
+// What a schema field accepts in place of a value: the presence modifiers (`.optional()`, `.nullable()`, `.nullish()`,
+// `.default()`, `.catch()`) evaluated the way the web wraps them, and the literal a `.default()` lowers to.
+
+import { unwrapTypeLayers, type ModuleParseContext } from '@pyreon/native-compiler/plugin-api'
+import type { SchemaDefault, ZodSchemaDefnIR } from './ir'
+
+// biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
+type AnyNode = any
+
+/** A numeric literal argument, folding a unary minus (`.min(-1)` is a `UnaryExpression`, not a `Literal`). */
+export function numericLiteral(node: AnyNode | undefined): number | undefined {
+  const n = node ? (unwrapTypeLayers(node) as AnyNode) : undefined
+  if (n?.type === 'Literal' && typeof n.value === 'number') return n.value
+  if (n?.type === 'UnaryExpression' && n.operator === '-') {
+    const inner = numericLiteral(n.argument as AnyNode | undefined)
+    return inner === undefined ? undefined : -inner
+  }
+
+  return undefined
+}
+
+/** A modifier that decides what a field accepts in place of a value, with its argument (`.default(d)`'s `d`). */
+export interface PresenceModifier {
+  readonly name: 'optional' | 'nullable' | 'nullish' | 'default' | 'catch'
+  readonly arg: AnyNode | undefined
+}
+
+export const PRESENCE_MODIFIERS: ReadonlySet<string> = new Set(['optional', 'nullable', 'nullish', 'default', 'catch'])
+
+/**
+ * A `.default()` / `.catch()` argument as a literal the target writes for an absent key, or undefined when it is not
+ * one: a string, number or boolean of the field's own type (an `.int()` field's a whole number), or the empty array /
+ * record for an array / record field.
+ */
+function schemaDefault(arg: AnyNode | undefined, entry: ZodSchemaDefnIR['fields'][number], integer: boolean): SchemaDefault | undefined {
+  const node = arg ? (unwrapTypeLayers(arg) as AnyNode) : undefined
+  if (!node) return undefined
+  const t = entry.type
+  if (typeof t !== 'string') {
+    if (t.kind === 'array' && node.type === 'ArrayExpression' && (node.elements as unknown[]).length === 0) return { empty: true }
+    if (t.kind === 'record' && node.type === 'ObjectExpression' && (node.properties as unknown[]).length === 0) return { empty: true }
+    return undefined
+  }
+  if (t === 'number') {
+    const n = numericLiteral(node)
+    if (n === undefined || !Number.isFinite(n) || (integer && !Number.isInteger(n))) return undefined
+    return { value: n }
+  }
+  if (node.type === 'Literal' && typeof node.value === (t === 'string' ? 'string' : 'boolean')) return { value: node.value as string | boolean }
+
+  return undefined
+}
+
+/**
+ * Record what a field accepts in place of a value, from its presence modifiers in chain order (outermost first, as the
+ * walker meets them). They are evaluated innermost first, the way the web wraps them, and each one's rule is zod's:
+ *
+ * - `.nullable()` / `.nullish()`: a `null` parses to nil.
+ * - `.optional()` / `.nullish()`: an absent key parses to nil, unless a `.default()` inside already gives it a value
+ *   (`.default(d).optional()` still yields `d`; over a `.catch(d)` the absent key is nil).
+ * - `.default(d)`: an absent key parses to `d`, wherever it sits (`.nullable().default(d)` and `.default(d).nullable()`
+ *   both accept `null` too; `.optional().default(d)` still rejects it). The outermost default wins.
+ * - `.catch(d)`: an absent key the inside rejects parses to `d`. On the web `d` also replaces a `null`, a wrong-typed and
+ *   an invalid value; natively only the absent key is lowered, and a warning says so.
+ *
+ * `optional` makes the field `T?` natively; `nulls` (only when a null is accepted) says whether an absent key is
+ * accepted too; `absentValue` is what an absent key becomes (see the IR). An `.optional()`-only field keeps the shape
+ * it always had, so its schema's payload, and the struct names hashed from it, do not change. A default whose value
+ * the target cannot write leaves the absent key nil (the field `T?`), named in a warning.
+ */
+export function applyPresence(
+  entry: ZodSchemaDefnIR['fields'][number],
+  modifiers: readonly PresenceModifier[],
+  label: string,
+  ctx: ModuleParseContext,
+  integer = false,
+): void {
+  const { absent, acceptsNull } = evaluatePresence(entry, modifiers, integer)
+  if (modifiers.some((m) => m.name === 'catch')) {
+    ctx.report(
+      `${label}: \`.catch()\` is lowered to native for an ABSENT key only — on the web its fallback also replaces a \`null\`, a value of the wrong type and a value that fails a check, which fail \`parse\` on iOS/Android instead. Validate (or default) the value before parsing where that matters.`,
+    )
+  }
+  if (typeof absent !== 'string' && absent.value === undefined && absent.from === 'default') {
+    ctx.report(
+      `${label}: the \`.default()\` value is not a literal iOS/Android can write (a string, number or boolean of the field's type, \`[]\` or \`{}\`), so an absent key parses to nil there where the web applies the default. Write the default inline as such a literal, or apply it after parsing.`,
+    )
+  }
+  recordPresence(entry, typeof absent !== 'string' && absent.value === undefined ? 'nil' : absent, acceptsNull)
+}
+
+type Absent = 'fail' | 'nil' | { from: 'default' | 'catch'; value: SchemaDefault | undefined }
+
+/** What an absent key and a `null` parse to, from the presence modifiers evaluated innermost first (see above). */
+function evaluatePresence(
+  entry: ZodSchemaDefnIR['fields'][number],
+  modifiers: readonly PresenceModifier[],
+  integer: boolean,
+): { absent: Absent; acceptsNull: boolean } {
+  let absent: Absent = 'fail'
+  let acceptsNull = false
+  for (const m of [...modifiers].reverse()) {
+    if (m.name === 'nullable' || m.name === 'nullish') acceptsNull = true
+    if (m.name === 'optional' || m.name === 'nullish') {
+      if (typeof absent === 'string' || absent.from !== 'default') absent = 'nil'
+    } else if (m.name === 'default') {
+      absent = { from: 'default', value: schemaDefault(m.arg, entry, integer) }
+    } else if (m.name === 'catch' && absent === 'fail') {
+      absent = { from: 'catch', value: schemaDefault(m.arg, entry, integer) }
+    }
+  }
+
+  return { absent, acceptsNull }
+}
+
+/** The IR for an evaluated presence (a default the target cannot write arrives as `'nil'`). */
+function recordPresence(entry: ZodSchemaDefnIR['fields'][number], absent: Absent, acceptsNull: boolean): void {
+  if (typeof absent !== 'string') {
+    entry.absentValue = absent.value!
+    if (acceptsNull) {
+      entry.optional = true
+      entry.nulls = 'nullable'
+    }
+
+    return
+  }
+  if (absent === 'fail' && !acceptsNull) return
+  entry.optional = true
+  if (acceptsNull) entry.nulls = absent === 'nil' ? 'nullish' : 'nullable'
+}

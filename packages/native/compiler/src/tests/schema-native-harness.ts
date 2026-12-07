@@ -87,6 +87,7 @@ function compile(what: string, command: string, args: readonly string[], env?: N
     const why = r.status === 124 || r.signal ? ` (killed after ${TOOL_TIMEOUT_MS / 1000} s)` : r.error ? ` (${r.error.message})` : ''
     throw new Error(`the ${what} emit does not compile${why}:\n${log}`)
   }
+
   return log
 }
 
@@ -149,6 +150,7 @@ export function runKotlinTypedSchema(code: string, main: string): { out: string[
   const java = jvmPath()
   const tc = kotlinToolchain()
   if (java === undefined || tc === undefined) throw new Error('no kotlinx-serialization toolchain for the typed schema harness')
+
   return withTempDir((dir) => {
     // The emit carries no imports (an app's build adds them); `@Serializable` must be kotlinx's.
     writeFileSync(
