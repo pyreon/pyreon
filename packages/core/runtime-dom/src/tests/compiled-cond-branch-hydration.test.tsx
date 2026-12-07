@@ -147,6 +147,18 @@ for (const [name, compile] of backends) {
       expect(host.querySelector('div')!.textContent).toBe('')
     })
 
+    it('a literal number arm in a mid slot (server text collapsed by the verifier) renders once, then flips', async () => {
+      const n = signal(1)
+      const { host } = await roundTrip(compile, `const App = () => <main>{S.n() ? 37 : <i>i</i>}<img/></main>`, { n })
+      expect(strip(host.innerHTML)).toBe('<main>37<img></main>')
+      n.set(2)
+      expect(strip(host.innerHTML)).toBe('<main>37<img></main>')
+      n.set(0)
+      expect(strip(host.innerHTML)).toBe('<main><i>i</i><img></main>')
+      n.set(3)
+      expect(strip(host.innerHTML)).toBe('<main>37<img></main>')
+    })
+
     it('<Show> adopts its child and keeps a plain-VNode child on the same truthiness', async () => {
       const n = signal(6)
       const { host, kept, total } = await roundTrip(

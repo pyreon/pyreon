@@ -347,7 +347,14 @@ function child(spec: Spec): string {
     case 'num': return `{${spec.n}}`
     case 'nullchild': return '{null}'
     case 'rtext': return `{() => S[${spec.sig}]()}`
-    case 'ternary': return `{() => (S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)})}`
+    // An even signal index writes the BARE conditional child, which the
+    // compiler lowers to `_cond` when both arms are pure to evaluate (elements,
+    // literals); the odd one keeps the accessor form. Decided from the spec, so
+    // the generator draws no extra random number and every seed keeps its tree.
+    case 'ternary':
+      return spec.sig % 2 === 0
+        ? `{S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)}}`
+        : `{() => (S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)})}`
     default: return element(spec)
   }
 }

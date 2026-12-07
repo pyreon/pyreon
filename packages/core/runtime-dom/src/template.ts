@@ -2064,6 +2064,16 @@ export function _cond(
       const acc = _gated(() => condKey(read(), b), (k) => condValue(k ? a : b, k))
       return _slotHydrator(acc as unknown as VNodeChild, parent, open)
     }
+    // A MID slot whose server content was one text node, which the verifier
+    // collapsed to that node (`MID_SLOT_TEXT`): `_mountSlot` mounts before it
+    // and removes it. Here the placeholder stays as the anchor, so it must be a
+    // node the branch never renders into: swap the server text for an empty
+    // anchor and mount fresh (text carries no state to adopt).
+    if (isMidSlotText(placeholder)) {
+      const anchor = document.createComment('')
+      ;(placeholder.parentNode as Node).replaceChild(anchor, placeholder)
+      placeholder = anchor
+    }
   }
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
   const owner = getContextOwner()
