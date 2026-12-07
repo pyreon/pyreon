@@ -194,7 +194,10 @@ export function toVNode(spec: Spec, S: SigInst[]): unknown {
         ...(spec.fallback ? { fallback: toVNode(spec.fallback, S) as never } : {}),
       })
     case 'ternary':
-      return () => (S[spec.sig]!() ? toVNode(spec.a, S) : toVNode(spec.b, S))
+      // `sig % 4 === 2` is the `&&` form (see `child`), in both renderings.
+      return spec.sig % 4 === 2
+        ? () => S[spec.sig]!() && toVNode(spec.a, S)
+        : () => (S[spec.sig]!() ? toVNode(spec.a, S) : toVNode(spec.b, S))
     case 'for':
       return For({
         each: () => S[spec.sig]!() as number[],
@@ -336,7 +339,10 @@ function expr(spec: Spec): string {
     case 'num': return String(spec.n)
     case 'nullchild': return 'null'
     case 'rtext': return `(() => S[${spec.sig}]())`
-    case 'ternary': return `(() => (S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)}))`
+    case 'ternary':
+      return spec.sig % 4 === 2
+        ? `(() => (S[${spec.sig}]() && ${expr(spec.a)}))`
+        : `(() => (S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)}))`
     default: return element(spec)
   }
 }
@@ -352,9 +358,14 @@ function child(spec: Spec): string {
     // literals); the odd one keeps the accessor form. Decided from the spec, so
     // the generator draws no extra random number and every seed keeps its tree.
     case 'ternary':
-      return spec.sig % 2 === 0
-        ? `{S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)}}`
-        : `{() => (S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)})}`
+      // An even signal index writes the bare child (`sig % 4 === 2`: the `&&`
+      // form), an odd one the arrow form; both lower to `_cond` when the arms
+      // are pure to evaluate.
+      return spec.sig % 4 === 2
+        ? `{S[${spec.sig}]() && ${expr(spec.a)}}`
+        : spec.sig % 2 === 0
+          ? `{S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)}}`
+          : `{() => (S[${spec.sig}]() ? ${expr(spec.a)} : ${expr(spec.b)})}`
     default: return element(spec)
   }
 }

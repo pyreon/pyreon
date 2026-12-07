@@ -143,6 +143,16 @@ interface Ctx {
    */
   rnd8: () => number
   aw: boolean
+  /**
+   * A NINTH independent stream for the compiled conditional (`_cond`): every
+   * test shape (direct signal, member call with a receiver, computed /
+   * negated / compared tests, a method reference, `&&`, the arrow form) and
+   * every arm encoding (static HTML, literal, fragment, component, an element
+   * with bindings, raw-text / void-with-children / property-only-attribute
+   * elements the template path refuses). Drawn only inside the existing
+   * conditional arm, after its own draws, so earlier seeds keep their trees.
+   */
+  rnd9: () => number
 }
 
 /** An `await` in an attribute position (`App` is async when drawn). */
@@ -467,6 +477,11 @@ function genAttrs(c: Ctx): string {
 
 function genChild(c: Ctx): string {
   if (c.aw && c.rnd8() < 0.2) return genAwaitChild(c)
+  // The `_cond` arm on its own stream (`rnd9`), so the shapes reach the emit
+  // on a real share of seeds.
+  if (c.signals.length && c.depth < 3 && c.rnd9() < 0.12) {
+    return genCondChild(c, pick(c.rnd9, c.signals), genElement({ ...c, depth: c.depth + 1 }))
+  }
   if (c.rnd7() < 0.12) return genFixedChild(c)
   if (c.pd && c.rnd2() < 0.12) {
     const e = PD_EXPRS[Math.floor(c.rnd2() * PD_EXPRS.length)]!
@@ -493,7 +508,9 @@ function genChild(c: Ctx): string {
   }
   if (r < 0.4 && c.signals.length) {
     const s = pick(c.rnd, c.signals)
-    return `{${s}() ? ${genElement({ ...c, depth: c.depth + 1 })} : null}`
+    const el = genElement({ ...c, depth: c.depth + 1 })
+    if (c.rnd9() < 0.5) return `{${s}() ? ${el} : null}`
+    return genCondChild(c, s, el)
   }
   if (r < 0.5) {
     const param =
@@ -512,6 +529,50 @@ function genChild(c: Ctx): string {
   if (r < 0.62) return `<><>${genComponentChild(c)}</></>`
 
   return genElement({ ...c, depth: c.depth + 1 })
+}
+
+/** The `_cond` shapes (see `Ctx.rnd9`): one test form, two arm encodings, one operator form. */
+function genCondChild(c: Ctx, s: string, el: string): string {
+  const q = c.rnd9
+  const test = pick(q, [
+    `${s}()`,
+    `!${s}()`,
+    `${s}() > 1`,
+    `${s}`,
+    `row.done()`,
+    `row.data.done()`,
+    `${s}.set`,
+    `${s}?.set`,
+    `props.on`,
+    `cfg.on`,
+  ])
+  const arm = (): string =>
+    pick(q, [
+      el,
+      '<em class="s">static</em>',
+      '<b>{text}</b>',
+      'null',
+      'undefined',
+      'false',
+      '"str"',
+      '7',
+      '<>a<b /></>',
+      `<Comp1 v={${s}()} />`,
+      '<input value="x" />',
+      '<style>a &amp; b</style>',
+      '<p><br>x</br>y</p>',
+      '<textarea defaultValue="dv"></textarea>',
+      `<i onClick={mk(${s}())}>h</i>`,
+      `<Comp2 icon={<i onClick={mk(${s}())} />} />`,
+      `<i>{...props.kids}</i>`,
+    ])
+  const form = q()
+  if (form < 0.3) return `{${test} && ${arm()}}`
+  // Not in an async seed: an arm holding `await` cannot sit in a plain arrow.
+  if (form < 0.5 && !c.aw) return `{() => (${test} ? ${arm()} : ${arm()})}`
+  if (form < 0.55) return `{${test} || ${arm()}}`
+
+  return `{${test} ? ${arm()} : ${arm()}}`
 }
 
 /**
@@ -625,7 +686,8 @@ function genComponent(seed: number): string {
   const rnd7 = mulberry32((seed ^ 0x7f4a7c15) >>> 0)
   const rnd8 = asyncStream(seed)
   const aw = rnd8() < ASYNC_RATE
-  const c: Ctx = { rnd, signals, props, depth: 0, idc: { n: 0 }, helpers, pd, rnd2, rnd3, rnd4, rnd5, pq, rnd6, rnd7, rnd8, aw }
+  const rnd9 = mulberry32((seed ^ 0x3c6ef372) >>> 0)
+  const c: Ctx = { rnd, signals, props, depth: 0, idc: { n: 0 }, helpers, pd, rnd2, rnd3, rnd4, rnd5, pq, rnd6, rnd7, rnd8, aw, rnd9 }
   const lines: string[] = [`import { signal, computed } from "@pyreon/reactivity"`]
   lines.push(...helperLines)
   const body: string[] = []
@@ -746,7 +808,8 @@ const MODES: {
  * them. The `_ssr` form is a hole between `<!--$-->` and `<!--/$-->` statics in
  * an emit carrying `_escSole` (a sole hole never has markers).
  */
-function noteSlotReach(reach: { slot: number; baked: number }, js: string, ssr: boolean, ssrTemplate: boolean) {
+function noteSlotReach(reach: { slot: number; baked: number; cond: number }, js: string, ssr: boolean, ssrTemplate: boolean) {
+  if (!ssr && js.includes('_cond(')) reach.cond++
   if (ssr && !ssrTemplate && js.includes('_slot(')) reach.slot++
   if (ssrTemplate && js.includes('<!--$-->", "<!--/$-->') && js.includes('_escSole(')) reach.baked++
 }
@@ -755,7 +818,7 @@ describeNative('seeded differential fuzz — JS ≡ Rust, client + SSR', () => {
   test(`${SEEDS} seeds × ${MODES.length} modes are byte-identical`, { timeout: SWEEP_TIMEOUT_MS }, () => {
     const failures: string[] = []
     let firstDivergence = ''
-    const reach = { slot: 0, baked: 0 }
+    const reach = { slot: 0, baked: 0, cond: 0 }
     for (let seed = 1; seed <= SEEDS; seed++) {
       const src = genComponent(seed)
       for (const { label, ssr, ssrTemplate, templatizeComponentChildren: tcc } of MODES) {
@@ -825,6 +888,10 @@ describeNative('seeded differential fuzz — JS ≡ Rust, client + SSR', () => {
     expect(failures, `divergent seeds: ${failures.join(', ')}${firstDivergence}`).toEqual([])
     expect(reach.slot).toBeGreaterThan(0)
     expect(reach.baked).toBeGreaterThan(0)
+    // The `_cond` arm (`genCondChild`) must reach the emit on a real share of
+    // client compiles, or the backends' agreement on it is untested.
+    console.warn(`[fuzz-equivalence] client compiles emitting _cond: ${reach.cond}`)
+    expect(reach.cond).toBeGreaterThan(SEEDS / 20)
   })
 
 })

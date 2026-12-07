@@ -5319,9 +5319,12 @@ export function transformJSX_JS(
   }
 
   // ── Analysis helpers with memoization (Phase 3) ────────────────────────────
-  // Cache results keyed by node.start (unique per node in a file).
-  // Eliminates redundant subtree traversals for containsCall + accessesProps.
-  const _isDynamicCache = new Map<number, boolean>()
+  // Cache results keyed by NODE IDENTITY. A start offset is not unique: a
+  // conditional and its test, a member and its object, a call and its callee
+  // all start at the same offset, so a start-keyed cache handed a child its
+  // parent's verdict (review of #5041: `sig.set && <X/>` read `sig.set` as
+  // dynamic). Mirrors `is_dynamic_cache` (keyed by node address) in lib.rs.
+  const _isDynamicCache = new WeakMap<object, boolean>()
 
   const _suspensionCache = new WeakMap<object, boolean>()
 
@@ -5375,14 +5378,12 @@ export function transformJSX_JS(
   /** Fused isDynamic: checks both containsCall and accessesProps in one traversal. */
   function isDynamic(node: N): boolean {
     // An `await`/`yield` expression is a value evaluated once, never wrapped
-    // (see `containsSuspension`). Checked before the start-keyed cache, so an
-    // operand sharing the expression's start keeps its own verdict.
+    // (see `containsSuspension`). Checked before the cache.
     if (containsSuspension(node)) return false
-    const key = node.start as number
-    const cached = _isDynamicCache.get(key)
+    const cached = _isDynamicCache.get(node)
     if (cached !== undefined) return cached
     const result = _isDynamicImpl(node)
-    _isDynamicCache.set(key, result)
+    _isDynamicCache.set(node, result)
 
     return result
   }
@@ -6404,13 +6405,20 @@ export function transformJSX_JS(
   /**
    * The template HTML of a branch that templates with NO binding (`_tpl(html,
    * () => null)`), as a string literal — or null. Same gates as
-   * `tryTemplateEmit` (a self-closing element stays on h()), no SVG root (its
+   * `tryTemplateEmit` (`templateElementCount`; a self-closing element stays on
+   * h()), no SVG root (its
    * HTML parses only inside an `<svg>` wrapper). `buildTemplateCall` on a fully
    * static subtree registers nothing and sets no import flag.
    */
   function staticBranchHtml(node: N): string | null {
     if (wrappedJsxDepth > 0 || isSelfClosing(node) || SVG_ROOT_TAGS.has(jsxTagName(node))) return null
     if (!isStaticDomJsx(node)) return null
+    // The template emitter's OWN eligibility (`tryTemplateEmit`): raw-text
+    // elements, void elements written with children and property-only
+    // attributes (`defaultValue`, `textContent`, …) are refused there, so they
+    // are not baked here either (review of #5041: a `<style>` arm kept its CSS
+    // entity-escaped, a `<textarea defaultValue>` arm lost its value).
+    if (templateElementCount(node, true) < 1) return null
     const call = buildTemplateCall(node, [], false)
     if (call === null || !call.startsWith('_tpl("') || !call.endsWith('", () => null)')) return null
 
@@ -7901,10 +7909,7 @@ export function transformJSX_JS(
         cons = expr.right
         alt = null
       } else return false
-      // The test's OWN verdict: `isDynamic` caches by start offset, and the
-      // test shares its start with the conditional, whose verdict is cached
-      // first (`unwrapAccessor`).
-      if (!_isDynamicImpl(test) || containsJSXInExpr(test)) return false
+      if (!isDynamic(test) || containsJSXInExpr(test)) return false
       const a = condArm(cons)
       if (a === null) return false
       const b = alt === null ? '0' : condArm(alt)

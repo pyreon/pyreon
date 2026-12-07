@@ -653,6 +653,26 @@ describe('JS syntax and optional native parity — compiled conditional branch (
   it('known signals (bare and called tests)', () => {
     compareWithSignals(`const App = () => <div>{on ? <i>a</i> : null}{on() && <b>b</b>}</div>`, ['on'])
   })
+  // Parity audit of #5041. A signal-method reference as the test: the JS
+  // isDynamic cache, keyed by start offset, handed `sig` the conditional's
+  // verdict (now keyed by node identity in both backends).
+  it('a signal-method reference test (`sig.set`, `sig?.set`)', () => {
+    compareWithSignals(`const App = (props) => <div>{sig.set && <Comp v={props.v}/>}{sig?.set ? <i>a</i> : null}</div>`, ['sig'])
+  })
+  // A JSX spread child reads its expression (Rust used to miss it).
+  it('a spread child under a method-reference test', () => {
+    compareWithSignals(`const App = (props) => <div>{sig?.set ? <i>{...props.kids}</i> : null}{true ? <i>{...props.kids}</i> : null}</div>`, ['sig'])
+  })
+  // Rust panicked (a reversed splice range) when an auto-call insertion sat at
+  // the end of a preserved hole.
+  it('an auto-called signal at the end of a conditional hole (Rust panic)', () => {
+    for (const src of [
+      `const App = () => <div>{a?.() ? <b>s</b> : x}</div>`,
+      `const App = () => <div>{!on() ? <b>s</b> : x}</div>`,
+      `const App = () => <div>{on() ? <b>s</b> : x}</div>`,
+    ])
+      compareWithSignals(src, ['on', 'a', 'other', 'x'])
+  })
 })
 
 describe('JS syntax and optional native parity — control flow', () => {

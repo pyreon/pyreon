@@ -11,6 +11,7 @@ import { transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
+import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { renderToString } from '@pyreon/runtime-server'
 import * as server from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -72,7 +73,7 @@ async function roundTrip(compile: Backend, source: string, S: Record<string, unk
   disposers.push(dispose)
   const after = new Set(host.querySelectorAll('*'))
 
-  return { host, out: client.out, kept: before.filter((n) => after.has(n)).length, total: before.length }
+  return { host, dispose, out: client.out, kept: before.filter((n) => after.has(n)).length, total: before.length }
 }
 
 for (const [name, compile] of backends) {
@@ -174,5 +175,122 @@ for (const [name, compile] of backends) {
       n.set(1)
       expect(strip(host.innerHTML)).toBe('<div><span>small</span></div>')
     })
+  })
+
+  describe(`hydrated and client-mounted _cond render the SAME nodes (${name})`, () => {
+    /** Node structure: type + text of every element and text node under `el`
+     *  (anchors are comments, whose count legitimately differs). */
+    const shape = (el: Node): string =>
+      Array.from(el.childNodes)
+        .filter((n) => n.nodeType !== 8)
+        .map((n) => (n.nodeType === 3 ? `t:${JSON.stringify((n as Text).data)}` : `e:${(n as Element).localName}[${shape(n)}]`))
+        .join(',')
+
+    function clientMount(source: string, S: Record<string, unknown>): HTMLElement {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      disposers.push(dom.mount(core.h(compileApp(compile, source, S, false).App as never, null), host))
+
+      return host
+    }
+
+    for (const [label, src] of [
+      ['sole', `const App = () => <div>{S.v() && <b>yes</b>}</div>`],
+      ['last', `const App = () => <div><i>a</i>{S.v() && <b>yes</b>}</div>`],
+      ['adjacent', `const App = () => <div>{S.v() && <b>yes</b>}{S.w() && <u>w</u>}</div>`],
+    ] as const) {
+      for (const init of [false, '', 0, null, Number.NaN, 5]) {
+        it(`${label}, \`&&\` starting at ${String(init) || "''"}, then 0 -> null -> 5 -> ''`, async () => {
+          const hv = signal<unknown>(init)
+          const hw = signal<unknown>(init)
+          const { host } = await roundTrip(compile, src, { v: hv, w: hw })
+          const cv = signal<unknown>(init)
+          const cw = signal<unknown>(init)
+          const client = clientMount(src, { v: cv, w: cw })
+          const sig = (h: Element) => shape(h.querySelector('div') as Element)
+          expect(sig(host)).toBe(sig(client))
+          for (const next of [0, null, 5, '']) {
+            hv.set(next)
+            hw.set(next)
+            cv.set(next)
+            cw.set(next)
+            expect(sig(host)).toBe(sig(client))
+          }
+        })
+      }
+    }
+  })
+
+  describe(`an arm the template path refuses is not baked into HTML (${name})`, () => {
+    // Raw-text elements, void elements written with children and
+    // property-only attributes stay on h() outside a conditional; a _cond arm
+    // renders exactly what the same element renders unconditionally.
+    for (const arm of [
+      '<style>a &amp; b</style>',
+      '<div><style>a &amp; b</style></div>',
+      '<textarea defaultValue="dv"></textarea>',
+      '<p textContent="T">body</p>',
+      '<p><br>x</br>y</p>',
+      '<meta httpEquiv="refresh"></meta>',
+      '<noscript><b>n</b></noscript>',
+      '<form acceptCharset="utf-8"></form>',
+    ]) {
+      it(arm, () => {
+        const v = signal(false)
+        const condSrc = `const App = () => <main>{S.v() ? ${arm} : null}</main>`
+        const { App, out } = compileApp(compile, condSrc, { v }, false)
+        expect(out).toContain('_cond(')
+        expect(out).not.toContain(`_cond(v, "`)
+        const host = document.createElement('div')
+        document.body.appendChild(host)
+        disposers.push(dom.mount(core.h(App as never, null), host))
+        v.set(true)
+        const ref = document.createElement('div')
+        document.body.appendChild(ref)
+        disposers.push(dom.mount(core.h(compileApp(compile, `const App = () => <main>${arm}</main>`, {}, false).App as never, null), ref))
+        expect(strip(host.innerHTML)).toBe(strip(ref.innerHTML))
+        const ta = host.querySelector('textarea')
+        if (ta) expect(ta.value).toBe((ref.querySelector('textarea') as HTMLTextAreaElement).value)
+      })
+    }
+  })
+
+  describe(`a _cond inside a <Show> fallback, re-shown after hydration (${name})`, () => {
+    // Compiled-hydration fuzz seed 966: the hydrated arm's teardown removed its
+    // adopted nodes, a client mount's left them, so the re-shown fallback
+    // (a single-use template: Show re-inserts the same element) differed.
+    for (const [s0, s1] of [[false, false], [false, true], [true, false], [true, true]] as const) {
+      it(`when=${s0} arm=${s1}: hydrated and client trees stay equal across show / re-show`, async () => {
+        const src = `const App = () => <main><Show when={() => Boolean(S.a())} fallback={<p>{() => (S.b() ? <span>a{S.t()}</span> : <i>b</i>)}</p>}><input /></Show></main>`
+        const A = { a: signal<unknown>(s0), b: signal<unknown>(s1), t: signal("t") }
+        const B = { a: signal<unknown>(s0), b: signal<unknown>(s1), t: signal("t") }
+        const { host } = await roundTrip(compile, src, A)
+        const client = document.createElement('div')
+        document.body.appendChild(client)
+        disposers.push(dom.mount(core.h(compileApp(compile, src, B, false).App as never, null), client))
+        for (const [x, y] of [[!s0, !s1], [s0, s1]]) {
+          A.a.set(x)
+          A.b.set(y)
+          B.a.set(x)
+          B.b.set(y)
+          expect(strip(host.innerHTML)).toBe(strip(client.innerHTML))
+        }
+      })
+    }
+  })
+
+  it(`a hydrated _cond leaves no subscriber on its test after teardown (${name})`, async () => {
+    for (const src of [
+      `const App = () => <div>{S.on() ? <i>a</i> : <b>b</b>}</div>`,
+      `const App = () => <div><b>x</b>{S.on() ? <S.Panel/> : null}<i>y</i></div>`,
+    ]) {
+      const on = signal(true)
+      const { dispose } = await roundTrip(compile, src, { on, Panel: () => core.h('p', null, 'p') })
+      on.set(false)
+      on.set(true)
+      expect(_hasSubscribers(on)).toBe(true)
+      dispose()
+      expect(_hasSubscribers(on)).toBe(false)
+    }
   })
 }

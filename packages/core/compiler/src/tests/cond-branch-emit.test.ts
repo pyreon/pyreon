@@ -12,6 +12,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { transformJSX } from '../index'
 import { transformJSX_JS } from '../jsx'
 
 type NativeTransform = (code: string, filename: string, ssr: boolean, knownSignals: string[] | null) => { code: string }
@@ -201,5 +202,22 @@ describe('_cond emit — SSR is unchanged', () => {
     const js = transformJSX_JS(src, 'cond.tsx', { ssr: true, knownSignals: ['on'] }).code
     expect(js).not.toContain('_cond')
     if (nativeTransform) expect(nativeTransform(src, 'cond.tsx', true, ['on']).code).toBe(js)
+  })
+})
+
+describe('_cond emit — Plain Mode', () => {
+  // The Plain Mode pre-pass runs inside transformJSX before the backend: a
+  // state read becomes a tracked call, so the same purity rule decides.
+  const HEADER = `'use plain'\nimport { state } from '@pyreon/core/plain'\nlet n = state(6)\n`
+
+  it('an accepted shape lowers to _cond', () => {
+    const out = transformJSX(`${HEADER}export const App = () => <div>{n > 5 ? <i>big</i> : <b>small</b>}</div>`, 'plain.tsx').code
+    expect(out).toContain('_cond(')
+  })
+
+  it('a branch whose handler reads state at render keeps _mountSlot', () => {
+    const out = transformJSX(`${HEADER}export const App = () => <div>{n > 5 ? <i onClick={mk(n)}>big</i> : null}</div>`, 'plain.tsx').code
+    expect(out).not.toContain('_cond(')
+    expect(out).toContain('_mountSlot(')
   })
 })

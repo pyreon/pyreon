@@ -749,7 +749,10 @@ struct Ctx<'a> {
     resolving: FxHashSet<String>,
     warned_cycles: FxHashSet<String>,
 
-    is_dynamic_cache: FxHashMap<u32, bool>,
+    /// Keyed by the node's ADDRESS (identity), not its start offset: a
+    /// conditional and its test, a member and its object share a start.
+    /// Mirrors jsx.ts `_isDynamicCache` (a WeakMap keyed by node).
+    is_dynamic_cache: FxHashMap<usize, bool>,
     /// `contains_suspension` verdicts, keyed by the full span (an operand can
     /// share its parent's start).
     suspension_cache: FxHashMap<(u32, u32), bool>,
@@ -1102,7 +1105,14 @@ impl<'a> Ctx<'a> {
             };
         }
 
-        self.replacements.sort_by_key(|r| r.start);
+        // By (start, end): a zero-width insertion at a position where a range
+        // replacement also STARTS goes first. Sorting by start alone left their
+        // order to push order, and an auto-call `()` inserted at the end of a
+        // preserved hole (`{c() ? <b/> : x}`, `x` a known signal) landed after
+        // the template's bracket replacement starting at the same offset, so
+        // the splice read a reversed range and PANICKED (parity audit of #5041;
+        // present before it).
+        self.replacements.sort_by_key(|r| (r.start, r.end));
 
         let mut parts = Vec::new();
         let mut last_pos = 0usize;
@@ -2229,15 +2239,14 @@ fn element_contains_suspension(el: &JSXElement, is_root: bool) -> bool {
 }
 
 /// Fused isDynamic: contains non-pure call OR accesses props/prop-derived vars.
-/// Cached by span.start.
+/// Cached by node identity (address).
 fn is_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
     // An `await`/`yield` expression is a value evaluated once, never wrapped.
-    // Checked before the start-keyed cache, so an operand sharing the
-    // expression's start keeps its own verdict. Mirrors JS `isDynamic`.
+    // Checked before the cache. Mirrors JS `isDynamic`.
     if contains_suspension(expr, ctx) {
         return false;
     }
-    let key = expr.span().start;
+    let key = expr as *const Expression as usize;
     if let Some(&cached) = ctx.is_dynamic_cache.get(&key) {
         return cached;
     }
@@ -2589,6 +2598,9 @@ fn jsx_child_is_dynamic(child: &JSXChild, ctx: &mut Ctx) -> bool {
             el.children.iter().any(|c| jsx_child_is_dynamic(c, ctx))
         }
         JSXChild::Fragment(frag) => frag.children.iter().any(|c| jsx_child_is_dynamic(c, ctx)),
+        // `{...props.kids}`: the spread child's expression is read like any
+        // child expression (the JS backend's child walk visits it).
+        JSXChild::Spread(sp) => is_dynamic(&sp.expression, ctx),
         _ => false,
     }
 }
@@ -11606,6 +11618,12 @@ fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
     if !is_static_dom_jsx(el) {
         return None;
     }
+    // The template emitter's own eligibility (`try_template_emit`): raw-text
+    // elements, void elements with children and property-only attributes are
+    // refused there, so they are not baked here either. Mirrors jsx.ts.
+    if template_element_count(el, true, ctx.templatize_component_children) < 1 {
+        return None;
+    }
     let mut holes: Vec<Span> = Vec::new();
     let call = build_template_call(el, ctx, &mut holes, false)?;
     let inner = call.strip_prefix("_tpl(")?.strip_suffix(", () => null)")?;
@@ -11677,10 +11695,7 @@ fn emit_cond_child(
         Expression::LogicalExpression(le) if le.operator == LogicalOperator::And => (&le.left, &le.right, None),
         _ => return false,
     };
-    // The test's OWN verdict: `is_dynamic` caches by start offset, and the test
-    // shares its start with the conditional, whose verdict is cached first.
-    // Mirrors jsx.ts `_isDynamicImpl(test)`.
-    if !is_dynamic_impl(test, ctx) || contains_jsx_in_expr(test) {
+    if !is_dynamic(test, ctx) || contains_jsx_in_expr(test) {
         return false;
     }
     let a = match cond_arm(cons, ctx) {

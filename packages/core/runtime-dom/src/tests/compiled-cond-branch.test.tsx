@@ -13,6 +13,7 @@ import { transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
+import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { transformSync } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as dom from '../index'
@@ -424,6 +425,26 @@ for (const [name, compile] of backends) {
       n.set(8)
       expect(st.setups).toBe(3)
     })
+  })
+
+  describe(`teardown leaves no subscriber behind (${name})`, () => {
+    for (const [label, src] of [
+      ['_cond, direct tier', `const App = () => <div>{S.on() ? <i>a</i> : <b>b</b>}</div>`],
+      ['_cond, effect tier', `const App = () => <div>{S.on() ? <S.Panel/> : null}</div>`],
+      ['<Show> (its verdict computed)', `const App = () => <div><Show when={() => S.on()}><S.Panel/></Show></div>`],
+      ['<Switch> (its picked-branch computed)', `const App = () => <div><Switch><Match when={() => S.on()}><S.Panel/></Match></Switch></div>`],
+    ] as const) {
+      it(label, () => {
+        const on = signal(true)
+        const { App } = load(compile, src, { on, Panel: () => core.h('p', null, 'p') })
+        const { dispose } = mountApp(App)
+        on.set(false)
+        on.set(true)
+        expect(_hasSubscribers(on)).toBe(true)
+        dispose()
+        expect(_hasSubscribers(on)).toBe(false)
+      })
+    }
   })
 
   describe(`a branch that throws (${name})`, () => {

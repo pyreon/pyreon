@@ -1,9 +1,9 @@
 /* oxlint-disable max-params -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing */
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { computed, getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
+import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
-import { detachNode } from './nodes'
+import { _detachAsUnit, detachNode } from './nodes'
 import { _slotHydrator } from './parked-text'
 import { isMidSlotText } from './slot-brands'
 import { _tpl, type CachedTemplate, serverSlot, tplOf } from './template'
@@ -41,30 +41,17 @@ function condKey(v: unknown, b: CondBranch): unknown {
 }
 
 /**
- * The accessor a hydrated `_cond` hands the slot hydrator. Its key is a
- * COMPUTED, which gates on `Object.is`: a test change that keeps the key
- * notifies nothing, so the boundary that adopted the server nodes
- * (`mountReactive`, or a text binding) never re-runs and keeps the branch, as
- * a client mount does. A key change re-runs it and renders the other arm,
- * untracked. One computed, one key and one value per slot, released with it.
+ * The value the `&&` false side renders: the test's own value when it is a
+ * number (`0`, `NaN` show as text, as `{0}` does), nothing otherwise (`''`,
+ * `false`, `null`, `undefined`), on the client and in hydration alike.
  */
-function gatedAccessor(key: () => unknown, render: (k: unknown) => VNodeChild): () => VNodeChild {
-  const keyed = computed(key)
-  let last: unknown = COND_UNSET
-  let value: VNodeChild = null
-  return () => {
-    const k = keyed()
-    if (!Object.is(k, last)) {
-      value = runUntracked(() => render(k))
-      last = k
-    }
-    return value
-  }
+function falsyText(v: unknown): VNodeChild {
+  return typeof v === 'number' || typeof v === 'bigint' ? (v as VNodeChild) : null
 }
 
-/** A branch's value for the general renderer (hydration's gated accessor). */
-function condValue(br: CondBranch, k: unknown): VNodeChild {
-  if (br === 0) return k as VNodeChild
+/** An arm as a value the hydration walk adopts (the server rendered it). */
+function condValue(br: CondBranch, v: unknown): VNodeChild {
+  if (br === 0) return falsyText(v)
   if (typeof br === 'string') return _tpl(br, NULL_BIND) as unknown as VNodeChild
   return br === null ? null : br()
 }
@@ -101,11 +88,12 @@ function condValue(br: CondBranch, k: unknown): VNodeChild {
  * catching a child throw re-runs it) is superseded by the nested run; the
  * outer run disposes what it built (`gen`, as `mountReactive`'s `generation`).
  *
- * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator a gated
- * accessor over the same key (`gatedAccessor`): the server nodes of the current
- * branch are adopted through the same range handling `_mountSlot` uses, and
- * the boundary that owns them afterwards is not re-run while the key holds, so
- * the branch is kept exactly like a client mount.
+ * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator the VALUE
+ * of the arm the test picks now, so the server nodes are adopted through the
+ * same range handling `_mountSlot` uses; the boundary then starts from that
+ * key and those nodes, so a hydrated slot keeps and flips exactly like a
+ * client mount and renders the same nodes (no leftover text for `&&`'s
+ * falsy side).
  *
  * @param sole - `1` when the slot is its element's sole child (see `_mountSlot`)
  * @param receiver - `this` for a depth-1 member test that is not a signal
@@ -121,28 +109,43 @@ export function _cond(
   receiver?: object,
 ): () => void {
   const read = (): unknown => (receiver === undefined ? test() : test.call(receiver))
-  if (_slotHydrator !== null) {
-    const open = serverSlot(placeholder, sole)
-    if (open !== undefined) {
-      const acc = gatedAccessor(() => condKey(read(), b), (k) => condValue(k ? a : b, k))
-      return _slotHydrator(acc as unknown as VNodeChild, parent, open)
-    }
-    // A MID slot whose server content was one text node, which the verifier
-    // collapsed to that node (`MID_SLOT_TEXT`): `_mountSlot` mounts before it
-    // and removes it. Here the placeholder stays as the anchor, so it must be a
-    // node the branch never renders into: swap the server text for an empty
-    // anchor and mount fresh (text carries no state to adopt).
-    if (isMidSlotText(placeholder)) {
-      const anchor = document.createComment('')
-      ;(placeholder.parentNode as Node).replaceChild(anchor, placeholder)
-      placeholder = anchor
-    }
-  }
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
   const owner = getContextOwner()
   let key: unknown = COND_UNSET
   let node: Node | null = null
   let cl: (() => void) | null = null
+  if (_slotHydrator !== null) {
+    const open = serverSlot(placeholder, sole)
+    if (open !== undefined) {
+      // ADOPT the server nodes of the arm the test picks now, through the same
+      // range handling `_mountSlot` uses (a literal value: walked against the
+      // range, markers dropped, unclaimed server nodes swept), then run the
+      // client boundary below from that state: same key, same nodes, the same
+      // keep / flip behaviour as a client mount. The anchor goes BEFORE the
+      // range (a sole slot's is appended after it), so the walk never sees it.
+      const v = runUntracked(read)
+      key = condKey(v, b)
+      const value = runUntracked(() => runWithContextOwner(owner, () => condValue(v ? a : b, v)))
+      const anchor = document.createComment('')
+      if (open === null) {
+        cl = _slotHydrator(value, parent, null)
+        parent.appendChild(anchor)
+      } else {
+        ;(open.parentNode as Node).insertBefore(anchor, open)
+        cl = _slotHydrator(value, parent, open)
+      }
+      placeholder = anchor
+    } else if (isMidSlotText(placeholder)) {
+      // A MID slot whose server content was one text node, which the verifier
+      // collapsed to that node (`MID_SLOT_TEXT`): `_mountSlot` mounts before it
+      // and removes it. Here the placeholder stays as the anchor, so it must be
+      // a node the branch never renders into: swap the server text for an empty
+      // anchor and mount fresh (text carries no state to adopt).
+      const anchor = document.createComment('')
+      ;(placeholder.parentNode as Node).replaceChild(anchor, placeholder)
+      placeholder = anchor
+    }
+  }
   let gen = 0
   const update = (v: unknown): void => {
     const k = condKey(v, b)
@@ -156,7 +159,7 @@ export function _cond(
     let c: (() => void) | null = null
     let value: VNodeChild = null
     if (typeof br === 'string') n = ((tplOf(br, 0) as CachedTemplate)._root as Element).cloneNode(true)
-    else if (br === 0) value = v as VNodeChild
+    else if (br === 0) value = falsyText(v)
     else if (br !== null) {
       value = runUntracked(() => runWithContextOwner(owner, br))
       if ((value as NativeItem | null)?.__isNative === true) {
@@ -215,6 +218,10 @@ export function _cond(
 
   return () => {
     e.dispose()
-    if (cl !== null) runUntracked(cl)
+    // Disposes the arm's bindings and LEAVES its nodes, which leave with the
+    // template (see the teardown note above): the same for an arm a client
+    // mount built and one hydration adopted, whose removers otherwise detach.
+    const c = cl
+    if (c !== null) runUntracked(() => _detachAsUnit(placeholder.parentNode ?? parent, c))
   }
 }
