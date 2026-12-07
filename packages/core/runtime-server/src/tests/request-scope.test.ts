@@ -9,13 +9,14 @@ import { createContext, h, provide, useContext } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { describe, expect, it, vi } from 'vitest'
-import { renderToStream, renderToString, runWithRequestContext } from '../index'
+import { __registrySeamPoliciesForTesting, renderToStream, renderToString, runWithRequestContext } from '../index'
 import {
   _beginRender,
   _holdResponseBody,
   _inRequestScope,
   _linkSubrequest,
   _openRequestScope,
+  _perVisitorHeaderValue,
   _releaseResponseBody,
   _requestPerVisitor,
   _sharedCacheControl,
@@ -468,5 +469,71 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     expect(clean).toBe('public, max-age=0, s-maxage=60')
     expect(marked).toEqual(['private, max-age=0, stale-while-revalidate=60', 'private', 'private, max-age=10', null])
     scope.release()
+  })
+})
+
+describe('#5031 round 3: every request-scoped channel has a per-visitor decision', () => {
+  it('LOCK: the registries a request isolates, and how each marks a request written before its render', () => {
+    // Adding a request-scoped registry fails here until its pre-render policy
+    // is decided ('tracks-writes': the package marks writes and denies
+    // serialising them; 'any-entry': any entry marks). `@pyreon/query` (no
+    // registry seam) marks its own fetches and writes; context frames are
+    // covered by the stack-depth check below.
+    expect(__registrySeamPoliciesForTesting()).toEqual([
+      ['store', 'tracks-writes'],
+      ['storage', 'any-entry'],
+      ['state-tree', 'any-entry'],
+    ])
+  })
+
+  it('a context frame pushed before the render marks the request, read before and after the render begins', async () => {
+    const Ctx2 = createContext('x')
+    const scope = _openRequestScope(new Request('http://localhost/'))
+    const [before, after, clean] = await scope.run(async () => {
+      const none = _requestPerVisitor()
+      provide(Ctx2, 'alice')
+      const pre = _requestPerVisitor()
+      _beginRender()
+
+      return [none, pre, _requestPerVisitor()]
+    })
+    scope.release()
+    expect(before).toBeUndefined()
+    expect(after).toBe('context provided before the render (provide() / pushContext in middleware)')
+    expect(clean).toBe(after)
+    // A frame pushed DURING the render is the render's own.
+    const scope2 = _openRequestScope(new Request('http://localhost/'))
+    const reason = await scope2.run(async () => {
+      _beginRender()
+      provide(Ctx2, 'render')
+
+      return _requestPerVisitor()
+    })
+    scope2.release()
+    expect(reason).toBeUndefined()
+  })
+
+  it('registries: an any-entry registry with an entry marks; a tracks-writes registry (the store) leaves it to the package', async () => {
+    const g = globalThis as Record<string, unknown>
+    const providers: Record<string, () => Map<string, unknown> | undefined> = {}
+    for (const key of ['__PYREON_STORE_SET_REGISTRY_PROVIDER__', '__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__']) {
+      g[key] = (provider: () => Map<string, unknown> | undefined) => {
+        providers[key] = provider
+      }
+    }
+    const scope = _openRequestScope(new Request('http://localhost/'))
+    const reasons = await scope.run(async () => {
+      providers.__PYREON_STORE_SET_REGISTRY_PROVIDER__!()!.set('session', {})
+      const storeOnly = _requestPerVisitor()
+      providers.__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__!()!.set('cart', {})
+
+      return [storeOnly, _requestPerVisitor()]
+    })
+    scope.release()
+    expect(reasons).toEqual([undefined, 'state-tree "cart"'])
+  })
+
+  it('the reason header value is printable ASCII', () => {
+    expect(_perVisitorHeaderValue('store "s\u00e9ssion"\n')).toBe('store "s?ssion"?')
   })
 })

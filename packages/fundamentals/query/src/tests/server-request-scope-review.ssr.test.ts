@@ -71,7 +71,7 @@ describe('B1: request state written before the render', () => {
     expect(html).toContain('hello user-of-alice')
     expect(storeState(html)).toBe('(none)')
     const says = (text: string) => warn.mock.calls.some((c: unknown[]) => String(c[0]).includes(text))
-    expect(says('Store "review-5012-session" was filled before the page render')).toBe(true)
+    expect(says('Store "review-5012-session" was written before the page render')).toBe(true)
     // The app's `public` became `private` (so ISR's own check refuses it too).
     expect(alice.headers.get('cache-control')).toBe('private, max-age=0')
     const anon = await handler(as('/me'))

@@ -43,8 +43,11 @@ import {
   _holdResponseBody,
   _inRequestScope,
   _openRequestScope,
+  _perVisitorHeaderValue,
   _renderPosition,
+  _requestPerVisitor,
   _sharedCacheControl,
+  PER_VISITOR_HEADER,
 } from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
@@ -249,7 +252,11 @@ function logServerError(what: string, path: string, err: unknown): void {
 function privateIfPerVisitor(headers: Headers): Headers {
   const value = headers.get('cache-control')
   const next = _sharedCacheControl(value)
-  if (next !== null && next !== value) headers.set('cache-control', next)
+  if (next !== null && next !== value) {
+    headers.set('cache-control', next)
+    // Say why, so a cache that switched off is diagnosable in production.
+    headers.set(PER_VISITOR_HEADER, _perVisitorHeaderValue(_requestPerVisitor() ?? ''))
+  }
 
   return headers
 }

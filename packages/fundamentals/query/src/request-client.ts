@@ -465,13 +465,17 @@ function _target(obj: object): object {
 }
 
 // ─── Queries filled before the page render (#5012) ──────────────────────────
-// Deny by default: a query a request's middleware, API route or action created
-// or filled BEFORE the page render (a warmed permissions query fetched with a
-// service key) is never dehydrated into that page, even by the app's own
-// `dehydrate(client)` inside the render, unless `shouldDehydrateBeforeRender`
-// lets it through. A query the render itself fetched (its data written during
-// the render) dehydrates as before. Creating or filling one before the render
-// marks the request per-visitor (no shared cache stores the page).
+// Deny by default: a query whose data a request's middleware, API route or
+// action FETCHED or WROTE before the page render (a permissions query warmed
+// with a service key) is never dehydrated into that page, even by the app's
+// own `dehydrate(client)` inside the render, unless
+// `shouldDehydrateBeforeRender` lets it through. A fetch STARTED before the
+// render belongs to the code that started it even when it settles during the
+// render. A query the render itself fetches (a `fetch` it starts) or sets
+// (`setQueryData`) dehydrates as before. Creating a query without fetching
+// or writing it (an observer, a `getQueryData` miss) is neither. A pre-render
+// fetch or write marks the request per-visitor (no shared cache stores the
+// page).
 
 /** The request phase seam `@pyreon/runtime-server` publishes (see `@pyreon/store`'s hydration.ts). */
 interface RequestPhaseSeam {
@@ -483,21 +487,31 @@ function phaseSeam(): RequestPhaseSeam | undefined {
   return (globalThis as { __PYREON_REQUEST_PHASE__?: RequestPhaseSeam }).__PYREON_REQUEST_PHASE__
 }
 
-/** Queries whose current data was created or written before their request's render. Weak. */
+/** Queries whose current data comes from a fetch or a write before their request's render. Weak. */
 const _filledBeforeRender = new WeakSet<object>()
 
-/** A request query cache's event: record what was created or filled before the render. */
-function trackPhase(event: { type: string; query: object; action?: { type: string } }): void {
+interface CacheEvent {
+  type: string
+  query: object
+  action?: { type: string; manual?: boolean }
+}
+
+/** A request query cache's event: record what was fetched or written before the render. */
+function trackPhase(event: CacheEvent): void {
+  if (event.type !== 'updated') return
+  const action = event.action?.type
+  const write = action === 'success' && event.action?.manual === true
+  if (action !== 'fetch' && action !== 'success') return
   const seam = phaseSeam()
   if (seam === undefined) return
   const phase = seam.phase()
-  const filled = event.type === 'added' || (event.type === 'updated' && event.action?.type === 'success')
-  if (!filled) return
   if (phase === 1) {
     _filledBeforeRender.add(event.query)
     seam.perVisitor('the query client')
-  } else if (phase === 2 && event.type === 'updated') {
-    // The render fetched it again: its data is the render's own now.
+  } else if (phase === 2 && (action === 'fetch' || write)) {
+    // The render fetches (or sets) it itself: its data is the render's own.
+    // A fetch the render did NOT start (one middleware started, settling
+    // now) stays the middleware's.
     _filledBeforeRender.delete(event.query)
   }
 }

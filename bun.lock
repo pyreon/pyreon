@@ -2038,6 +2038,8 @@
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/runtime-server": "workspace:*",
         "@pyreon/server": "workspace:*",
+        "@pyreon/state-tree": "workspace:*",
+        "@pyreon/storage": "workspace:*",
         "@pyreon/store": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",

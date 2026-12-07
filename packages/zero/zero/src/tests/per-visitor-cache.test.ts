@@ -9,7 +9,7 @@
  * stores). Here the mark is set the way `@pyreon/store` / `@pyreon/query` set
  * it, through the runtime-server request-phase seam.
  */
-import { h } from '@pyreon/core'
+import { createContext, h, pushContext } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import type { RouteRecord } from '@pyreon/router'
 import { RouterView } from '@pyreon/router'
@@ -84,6 +84,39 @@ describe('per-visitor requests: framework-chosen cache headers', () => {
     const req = new Request('http://x/_pyreon/data?path=%2Fd')
     const res = (await inRequest(req, true, async () => mw(ctxFor(req)))) as Response
     expect(res.headers.get('cache-control')).toBe('no-store')
+  })
+})
+
+describe('round 3: a real channel (context middleware pushed) marks OG and island responses', () => {
+  const Who = createContext('guest')
+  const withContext = async <T>(req: Request, fn: () => Promise<T>): Promise<T> => {
+    const scope = _openRequestScope(req)
+    try {
+      return await scope.run(async () => {
+        pushContext(new Map([[Who.id, 'alice@x']])) // what an auth middleware does
+        return fn()
+      })
+    } finally {
+      scope.release()
+    }
+  }
+
+  it('OG image and island fragment answer private, no-store', async () => {
+    const routes: RouteRecord[] = [
+      { path: '/p', component: () => h('p', null, 'x'), og: async () => () => h('svg', null, 'card') } as unknown as RouteRecord,
+    ]
+    const og = createOgImageMiddleware(routes, { revalidate: 60 })
+    const ogReq = new Request('http://x/_zero/og/p.png')
+    const ogRes = (await withContext(ogReq, async () => og(ctxFor(ogReq)))) as Response
+    expect(ogRes.headers.get('cache-control')).toBe('private, no-store')
+
+    const signer = createIslandSigner({ secret: 'k'.repeat(32) })
+    serverIsland(async () => () => h('em', null, 'hi'), { name: 'Ctx', cache: 'public, max-age=60' })
+    const mw = createServerIslandMiddleware([], signer)
+    const sig = await signer.sign('Ctx', '/', '', Date.now() + 60_000)
+    const islandReq = new Request(`http://x/_pyreon/fragment/Ctx?page=%2F&sig=${encodeURIComponent(sig)}`)
+    const islandRes = (await withContext(islandReq, async () => mw(ctxFor(islandReq)))) as Response
+    expect(islandRes.headers.get('cache-control')).toBe('private, no-store')
   })
 })
 

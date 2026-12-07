@@ -1,5 +1,5 @@
 import { SizedMap } from '@pyreon/sized-map'
-import { _openRequestScope, _requestPerVisitor, type RequestScope } from '@pyreon/runtime-server/internal'
+import { _openRequestScope, _perVisitorHeaderValue, _requestPerVisitor, PER_VISITOR_HEADER, type RequestScope } from '@pyreon/runtime-server/internal'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
@@ -398,21 +398,33 @@ export function createISRHandler(
   // (it reads the active request).
   let warnedPerVisitor = false
   function perVisitorRefused(key: string): boolean {
+    return perVisitorReason(key) !== undefined
+  }
+
+  /**
+   * Why this request's page must not be cached under this handler's key: the
+   * channel that wrote per-visitor state before the render, or `undefined`.
+   * Warns in PRODUCTION too, once per handler, like the credential refusal:
+   * caching silently switching off is a live misconfiguration the operator
+   * must see.
+   */
+  function perVisitorReason(key: string): string | undefined {
     const reason = _requestPerVisitor()
-    if (reason === undefined || perVisitorKey) return false
-    if (process.env.NODE_ENV !== 'production' && !warnedPerVisitor) {
+    if (reason === undefined || perVisitorKey) return undefined
+    if (!warnedPerVisitor) {
       warnedPerVisitor = true
       // oxlint-disable-next-line no-console
       console.warn(
-        `[Pyreon ISR] Not caching ${key}: this request's middleware, API route or action created ${reason} before ` +
-          'the render (per-visitor state, such as a session). The cached page could show this visitor\'s data to the ' +
-          'next one. To cache it: supply `cacheKey: (req) => ...` keyed on the visitor AND declare ' +
-          '`cacheKeyPerVisitor: true`, keep that state out of this route\'s middleware, or (for state that is the ' +
-          'same for everyone) declare the store with `shareAcrossRequests: true`.',
+        `[Pyreon ISR] Not caching ${key} (and any page of this handler with the same cause; warned once): this ` +
+          `request's middleware, API route or action wrote ${reason} before the render, so the page may show this ` +
+          "visitor's data. It is served uncached (x-isr-cache: BYPASS, x-pyreon-per-visitor names the cause). To " +
+          'cache it per visitor: a `cacheKey` keyed on the visitor AND `cacheKeyPerVisitor: true`. For a page meant ' +
+          "to be public: do not write per-visitor state in this route's middleware (read it in the loader instead), " +
+          'or declare process-wide state `shareAcrossRequests: true`.',
       )
     }
 
-    return true
+    return reason
   }
 
   function isCacheable(res: Response, req: Request): boolean {
@@ -432,7 +444,11 @@ export function createISRHandler(
     // Cache-Control directives — case-insensitive directive matching.
     // The Vary spec uses comma-separated tokens; same for Cache-Control.
     const cc = res.headers.get('cache-control')?.toLowerCase() ?? ''
-    if (cc.includes('private') || cc.includes('no-store') || cc.includes('no-cache')) {
+    // `private` the FRAMEWORK added to a per-visitor page (`x-pyreon-per-visitor`
+    // set) is for CDNs; under a key declared per visitor this cache is per
+    // visitor, so it may keep the page. An app's own `private` still refuses.
+    const frameworkPrivate = perVisitorKey && res.headers.has(PER_VISITOR_HEADER)
+    if ((cc.includes('private') && !frameworkPrivate) || cc.includes('no-store') || cc.includes('no-cache')) {
       return false
     }
 
@@ -917,11 +933,16 @@ export function createISRHandler(
       headers[k] = v
     })
 
-    if (!isCacheable(res, req) || perVisitorRefused(key)) {
+    const perVisitor = perVisitorReason(key)
+    if (perVisitor !== undefined || !isCacheable(res, req)) {
       return new Response(html, {
         status: res.status,
         statusText: res.statusText,
-        headers: { ...headers, 'x-isr-cache': 'BYPASS' },
+        headers: {
+          ...headers,
+          'x-isr-cache': 'BYPASS',
+          ...(perVisitor === undefined ? {} : { [PER_VISITOR_HEADER]: _perVisitorHeaderValue(perVisitor) }),
+        },
       })
     }
 

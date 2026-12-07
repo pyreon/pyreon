@@ -8,9 +8,10 @@
  * clients that live in it are checked in `@pyreon/query`'s
  * `server-request-scope.ssr.test.ts`.
  */
-import { h } from '@pyreon/core'
+import { createContext, h, pushContext, useContext } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
+import { RouterView } from '@pyreon/router'
 import { describe, expect, it } from 'vitest'
 import { createHandler, useRequestLocals } from '../index'
 import type { Middleware } from '../middleware'
@@ -120,5 +121,28 @@ describe.each(['string', 'stream'] as const)('createHandler (%s) — one request
     expect(errors.length).toBe(1)
     base.set(1)
     expect(runs).toBe(1)
+  })
+})
+
+describe('#5031 round 3: a per-visitor request never carries a shared-cache header', () => {
+  it('a context frame middleware pushed: public becomes private with the reason, string and stream; others untouched', async () => {
+    const Who = createContext('guest')
+    const routes = [{ path: '/', component: () => h('p', null, 'Hi ', useContext(Who)) }]
+    const pub: Middleware = (ctx) => void ctx.headers.set('cache-control', 'public, s-maxage=60')
+    const auth: Middleware = (ctx) => {
+      const who = ctx.req.headers.get('x-user')
+      if (who) pushContext(new Map([[Who.id, who]]))
+    }
+    for (const mode of ['string', 'stream'] as const) {
+      const handler = createHandler({ App: () => h(RouterView, null), routes, middleware: [pub, auth], mode })
+      const alice = await handler(new Request('http://x/', { headers: { 'x-user': 'alice' } }))
+      expect(await alice.text()).toContain('alice')
+      expect(alice.headers.get('cache-control')).toBe('private')
+      expect(alice.headers.get('x-pyreon-per-visitor')).toBe('context provided before the render (provide() / pushContext in middleware)')
+      const anon = await handler(new Request('http://x/'))
+      expect(await anon.text()).toContain('guest')
+      expect(anon.headers.get('cache-control')).toBe('public, s-maxage=60')
+      expect(anon.headers.get('x-pyreon-per-visitor')).toBeNull()
+    }
   })
 })

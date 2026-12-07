@@ -78,7 +78,7 @@ export function _inRequestScope<T>(fn: () => Promise<T>, request?: object): Prom
 /**
  * Mark the start of the active request's render (a page, a server-island
  * fragment, an OG image, the data endpoint's loaders). Request-scoped state
- * created or written before this point (by middleware, an API route or an
+ * written before this point (by middleware, an API route or an
  * action: a session store, a warmed query) is never written into what the
  * render sends to the browser unless the app opts in for that store or query,
  * and it marks the request per-visitor (`_requestPerVisitor`). No-op outside a
@@ -89,15 +89,31 @@ export function _beginRender(): void {
 }
 
 /**
- * Why the active request is per-visitor: the first request-scoped state that
- * was created or written before its render (`store "id"`, `the query
- * client`), or `undefined`. Known before the render starts, so it can decide
+ * Why the active request is per-visitor: the first request-scoped channel
+ * middleware wrote before its render (`store "id"`, `the query client`,
+ * `state-tree "id"`, `storage "key"`, a context frame), or `undefined`. Stores
+ * and queries report their own WRITES; a state-tree / storage registry entry
+ * or a context frame present before the render counts as written. Known before the render starts, so it can decide
  * headers that go out before the body. Every cache the framework owns or
  * advises (ISR, the `Cache-Control` of pages, OG images, server-island
  * fragments) asks this, through {@link _sharedCacheControl} for headers.
  */
 export function _requestPerVisitor(): string | undefined {
   return impl?.perVisitor()
+}
+
+/**
+ * Response header naming why a page was kept out of shared caches: the
+ * request-scoped state written before its render (`store "session"`,
+ * `the query client`, `state-tree "session"`, …). Set by `createHandler` when
+ * it downgrades a `public` `Cache-Control`, and by zero's ISR next to
+ * `x-isr-cache: BYPASS`.
+ */
+export const PER_VISITOR_HEADER = 'x-pyreon-per-visitor'
+
+/** {@link _requestPerVisitor} as a header value (printable ASCII only). */
+export function _perVisitorHeaderValue(reason: string): string {
+  return reason.replace(/[^\x20-\x7e]/g, '?')
 }
 
 /**

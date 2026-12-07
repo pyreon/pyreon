@@ -237,9 +237,9 @@ export interface StoreOptions<T extends Record<string, unknown> = Record<string,
   /**
    * The ONLY state fields of this store written into a server-rendered page
    * (`window.__PYREON_STORE_STATE__`), and the opt-in that sends a store
-   * created BEFORE the page render at all.
+   * WRITTEN before the page render at all.
    *
-   * On a server, a store created before the render (by middleware, an API
+   * On a server, a store WRITTEN before the render (by middleware, an API
    * route or an action: a session an auth middleware filled) is never
    * written into the page, even when the render reads it, unless it declares
    * `sendToPage`: the page renders with it, the browser starts it from
@@ -309,6 +309,10 @@ export interface SchemaStoreConfig<S, U extends Record<string, unknown> = Record
   readonly onValidationError?: (issues: SchemaIssue[], op: 'set' | 'patch' | 'init') => void
   /** Include this store in the SSR state payload. Default `true` — see `StoreOptions.ssr`. */
   readonly ssr?: boolean
+  /** One instance for every server request (process-wide state) — see `StoreOptions.shareAcrossRequests`. */
+  readonly shareAcrossRequests?: boolean
+  /** The only schema fields written into a server-rendered page — see `StoreOptions.sendToPage`. */
+  readonly sendToPage?: readonly (keyof InferSchema<S> & string)[]
 }
 
 /**
@@ -678,7 +682,7 @@ export function defineSchemaStore(
     }
 
     return { ...perFieldSignals, ...userResult }
-  }, config.ssr !== false)
+  }, config.shareAcrossRequests !== true && config.ssr !== false, config.shareAcrossRequests === true, config.sendToPage)
 
   // ── Validated `set` + `patch` wrappers ──────────────────────────────────
   let cachedInner: StoreApi<Record<string, unknown>> | null = null

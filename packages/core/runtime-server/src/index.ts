@@ -577,6 +577,20 @@ interface RegistrySeam {
    * those subscribed to whatever outlives the request.
    */
   readonly disposeKey?: string
+  /** What the request's entries are, for the per-visitor decision (#5012): `store`, `storage`, `state-tree`. */
+  readonly name: string
+  /**
+   * How state middleware writes into this registry BEFORE the render makes
+   * the request per-visitor (#5031 review). REQUIRED, so a new request-scoped
+   * registry cannot be added without deciding it:
+   * - `'tracks-writes'`: the package marks the request itself when an entry
+   *   is WRITTEN before the render (`__PYREON_REQUEST_PHASE__.perVisitor`),
+   *   and denies serialising it (`@pyreon/store`).
+   * - `'any-entry'`: any entry present when the render begins marks it (the
+   *   package cannot tell a read from a write; nothing it holds is serialised
+   *   into the page).
+   */
+  readonly preRender: 'tracks-writes' | 'any-entry'
   readonly als: AsyncLocalStorage<Map<string, unknown>>
   active: boolean
 }
@@ -587,16 +601,22 @@ const _registrySeams: RegistrySeam[] = [
   {
     seamKey: '__PYREON_STORE_SET_REGISTRY_PROVIDER__',
     disposeKey: '__PYREON_STORE_DISPOSE_REGISTRY__',
+    name: 'store',
+    preRender: 'tracks-writes',
     als: _storeAls,
     active: false,
   },
   {
     seamKey: '__PYREON_STORAGE_SET_REGISTRY_PROVIDER__',
+    name: 'storage',
+    preRender: 'any-entry',
     als: new AsyncLocalStorage<Map<string, unknown>>(),
     active: false,
   },
   {
     seamKey: '__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__',
+    name: 'state-tree',
+    preRender: 'any-entry',
     als: new AsyncLocalStorage<Map<string, unknown>>(),
     active: false,
   },
@@ -698,11 +718,19 @@ function enterRequest<T>(req: RequestCtx, fn: () => T): T {
 // The server entries' request scope (`request-scope.ts`, #5012).
 _setRequestScopeImpl({
   beginRender(): void {
-    const entry = _contextAls.getStore()?.entry
-    if (entry !== undefined) entry.rendering = true
+    const req = _contextAls.getStore()
+    const entry = req?.entry
+    if (entry === undefined || entry.rendering) return
+    entry.rendering = true
+    entry.perVisitor ??= preRenderChannel(req as RequestCtx)
   },
   perVisitor(): string | undefined {
-    return _contextAls.getStore()?.entry?.perVisitor
+    const req = _contextAls.getStore()
+    const entry = req?.entry
+    if (entry === undefined) return undefined
+    // Before the render (a cache HIT never renders) the channels are read
+    // now; `beginRender` fixes them for the rest of the request.
+    return entry.perVisitor ?? (entry.rendering ? undefined : preRenderChannel(req as RequestCtx))
   },
   open(request: object): RequestScope {
     const active = _contextAls.getStore()
@@ -754,6 +782,31 @@ _setRequestScopeImpl({
   },
 })
 
+/**
+ * The request-scoped channel, other than those that track their own writes
+ * (`@pyreon/store`, `@pyreon/query`), through which state written before the
+ * render reaches it (#5031 review): an entry in a registry declared
+ * `'any-entry'` (a state-tree hook, `@pyreon/storage`), or a context frame
+ * middleware pushed (`provide()` / `pushContext`) above the request's own
+ * first frame. `undefined` when there is none.
+ */
+function preRenderChannel(req: RequestCtx): string | undefined {
+  for (const [seam, map] of req.registries) {
+    if (seam.preRender !== 'any-entry' || map.size === 0) continue
+    const key = map.keys().next().value as string
+
+    return `${seam.name} "${key}"`
+  }
+  if (req.stack.length > 1) return 'context provided before the render (provide() / pushContext in middleware)'
+
+  return undefined
+}
+
+/** @internal test-only — the request-scoped registries and their per-visitor policy (lock test). */
+export function __registrySeamPoliciesForTesting(): [string, string][] {
+  return _registrySeams.map((seam) => [seam.name, seam.preRender])
+}
+
 /** Ended server-request owner scopes, for the dev warning below. Dev only; weak. */
 const _endedRequestScopes = new WeakSet<EffectScope>()
 const _warnedEndedScopes = new WeakSet<EffectScope>()
@@ -769,9 +822,9 @@ if (process.env.NODE_ENV !== 'production') {
     console.warn(
       '[Pyreon] An effect() or computed() was created after its server request ended (in a timer, an un-awaited ' +
         'promise, or a response body read after the handler returned). It ran once and will never run again: the ' +
-        "request's reactive scope is already disposed. Create it while the request is active (a streamed response " +
-        'body keeps its request active until it is sent, failed or cancelled), or create long-lived reactivity at ' +
-        'module load.',
+        "request's reactive scope is already disposed. Create it while the request is active (a server-sent-events " +
+        'body, Content-Type: text/event-stream, keeps its request active until it is sent, failed or cancelled; ' +
+        'any other streamed body does not), or create long-lived reactivity at module load.',
     )
   })
 }

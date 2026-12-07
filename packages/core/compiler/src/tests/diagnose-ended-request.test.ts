@@ -12,7 +12,7 @@ describe('diagnose: reactivity created after a server request ended', () => {
   it('explains the ended request scope and how to keep reactivity alive', () => {
     const d = diagnoseError(MESSAGE)
     expect(d?.cause).toContain('created after its server request ended')
-    expect(d?.fix).toContain('streamed response body')
+    expect(d?.fix).toContain('server-sent-events body')
     expect(d?.fixCode).toContain('ReadableStream')
   })
 

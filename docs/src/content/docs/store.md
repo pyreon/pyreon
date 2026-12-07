@@ -1477,7 +1477,7 @@ With `AsyncLocalStorage`, each request's `als.run(new Map(), ...)` creates a new
 
 ### Keeping a store out of the page — `ssr: false`
 
-After an SSR render, the stores in the request registry are serialized into the page as `window.__PYREON_STORE_STATE__` so the client can hydrate them. Inside a `@pyreon/server` / `@pyreon/zero` request the rule is **deny by default**: a store created BEFORE the page render (by middleware, an API route or an action, such as a session an auth middleware filled) is NOT serialized, even when the render reads it, unless it declares `sendToPage` (below); it also makes the request per-visitor, so zero's ISR and CDNs do not cache the page (see [one request scope per request](/docs/server#one-request-scope-per-request)). Outside such a request (SSG, a bare render) every store in the registry is serialized. A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
+After an SSR render, the stores in the request registry are serialized into the page as `window.__PYREON_STORE_STATE__` so the client can hydrate them. Inside a `@pyreon/server` / `@pyreon/zero` request the rule is **deny by default for pre-render writes**: a store WRITTEN before the page render (by middleware, an API route or an action, such as a session an auth middleware filled) is NOT serialized, even when the render reads it, and stays denied if the render writes it again, unless it declares `sendToPage` (below); the write also makes the request per-visitor, so zero's ISR and CDNs do not cache the page (see [one request scope per request](/docs/server#one-request-scope-per-request)). A store middleware only created or READ (a guard reading a cart count) is still at its initial values when the render begins and is serialized exactly like one the render created. "Written" means a change notification from the store (`set`, `update`, `patch`, `reset` to a different value): writing the value a field already holds (`user = null` on a store that starts `null`, for an anonymous visitor) is not a write; mutating an object held in a signal in place, without `set`, is not seen. Store state is never serialized in **stream mode** (`mode: 'stream'`), so `sendToPage` has no effect there. Outside such a request (SSG, a bare render) every store in the registry is serialized. A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
 
 ```ts
 const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
@@ -1490,7 +1490,7 @@ An `ssr: false` store is never serialized, and on the client it ignores any inco
 
 ### Sending only some fields — `sendToPage`
 
-`sendToPage` lists the ONLY state fields of a store that are written into the page, and it is the opt-in that sends a store your middleware filled before the render:
+`sendToPage` lists the ONLY state fields of a store that are written into the page, and it is the opt-in that sends a store your middleware wrote before the render (`defineSchemaStore` takes the same `sendToPage` and `shareAcrossRequests` in its config):
 
 ```ts
 const useAuth = defineStore(

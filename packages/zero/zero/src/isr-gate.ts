@@ -31,7 +31,13 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { REMOTE_ADDRESS } from '@pyreon/server'
-import { _holdResponseBody } from '@pyreon/runtime-server/internal'
+import {
+  _holdResponseBody,
+  _perVisitorHeaderValue,
+  _requestPerVisitor,
+  _sharedCacheControl,
+  PER_VISITOR_HEADER,
+} from '@pyreon/runtime-server/internal'
 
 type RequestHandler = (req: Request) => Promise<Response>
 
@@ -70,6 +76,15 @@ function applyMiddlewareHeaders(res: Response, headers: Headers): Response {
   for (const [key, value] of headers) {
     if (key === 'content-type' || key === 'set-cookie') continue
     out.set(key, value)
+    changed = true
+  }
+  // A `public` this request's middleware set, on a request whose middleware
+  // also wrote per-visitor state, is downgraded as for a rendered page (#5012).
+  const cc = out.get('cache-control')
+  const shared = _sharedCacheControl(cc)
+  if (shared !== null && shared !== cc) {
+    out.set('cache-control', shared)
+    out.set(PER_VISITOR_HEADER, _perVisitorHeaderValue(_requestPerVisitor() ?? ''))
     changed = true
   }
   const cookies = headers.getSetCookie()

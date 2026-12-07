@@ -6,7 +6,7 @@
 // publishes (`__PYREON_REQUEST_PHASE__`), faked here.
 import { signal } from '@pyreon/reactivity'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defineStore, dehydrateStores, setStoreRegistryProvider } from '../index'
+import { defineSchemaStore, defineStore, dehydrateStores, setStoreRegistryProvider } from '../index'
 
 type Seam = { phase(): number; perVisitor(what: string): void }
 const g = globalThis as { __PYREON_REQUEST_PHASE__?: Seam }
@@ -27,7 +27,7 @@ afterEach(() => {
 })
 
 describe('store use per request phase', () => {
-  it('deny by default: a store created before the render is never serialised, even when the render reads it', () => {
+  it('deny by default: a store WRITTEN before the render is never serialised, even when the render reads it', () => {
     const useSession = defineStore('phase-session', () => ({ user: signal<string | null>(null) }))
     const useSecret = defineStore('phase-secret', () => ({ token: signal('t') }))
     const useView = defineStore('phase-view', () => ({ tab: signal('home') }))
@@ -37,7 +37,7 @@ describe('store use per request phase', () => {
     req.render()
     expect(useSession().store.user()).toBe('alice') // the layout renders it
     useView() // created by the render
-    // Known before the render: the first store middleware created.
+    // Known before the render: each store middleware wrote.
     expect(req.reasons).toEqual(['store "phase-session"', 'store "phase-secret"'])
     expect(dehydrateStores()).toEqual({ 'phase-view': { tab: 'home' } })
     // After the request ended (or outside one) the whole registry is serialised, as before.
@@ -71,16 +71,16 @@ describe('store use per request phase', () => {
     const useMe = defineStore('phase-me', () => ({ name: signal('bob') }))
     const useOk = defineStore('phase-me-ok', () => ({ name: signal('bob') }), { sendToPage: ['name'] })
     const req = fakeRequest()
-    useMe()
+    useMe().store.name.set('alice')
     useMe() // middleware using it again: not the render, no warning
-    useOk()
+    useOk().store.name.set('alice')
     expect(warn).not.toHaveBeenCalled()
     req.render()
     useMe()
     useMe()
     useOk()
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]![0])).toContain('Store "phase-me" was filled before the page render')
+    expect(String(warn.mock.calls[0]![0])).toContain('Store "phase-me" was written before the page render')
     expect(String(warn.mock.calls[0]![0])).toContain("sendToPage: ['field']")
     warn.mockRestore()
   })
@@ -107,13 +107,46 @@ describe('store use per request phase', () => {
     warn.mockRestore()
   })
 
-  it('a middleware-only store serialises nothing and marks the request per-visitor before the render', () => {
+  it('a store middleware only WROTE serialises nothing and marks the request per-visitor before the render', () => {
     const useOnlyMw = defineStore('phase-only-mw', () => ({ n: signal(1) }))
     const req = fakeRequest()
-    useOnlyMw()
+    useOnlyMw().store.n.set(2)
     expect(req.reasons).toEqual(['store "phase-only-mw"'])
     req.render()
     expect(dehydrateStores()).toEqual({})
+  })
+
+  it('#5031 round 3: a store middleware only CREATED or READ is the render’s: serialised, never marks (probeC3)', () => {
+    const useCart = defineStore('phase-read-cart', () => ({ items: signal<string[]>([]) }))
+    const req = fakeRequest()
+    expect(useCart().store.items()).toEqual([]) // a guard reads it
+    req.render()
+    useCart().store.items.set(['from-loader']) // the loader fills it
+    expect(req.reasons).toEqual([])
+    expect(dehydrateStores()).toEqual({ 'phase-read-cart': { items: ['from-loader'] } })
+  })
+
+  it('a pre-render write stays denied when the render writes the store again; writing the value it holds is not a write', () => {
+    const useTok = defineStore('phase-rewritten', () => ({ user: signal(''), token: signal('') }))
+    const useAnon = defineStore('phase-anon', () => ({ user: signal<string | null>(null) }))
+    const req = fakeRequest()
+    useTok().store.token.set('SECRET')
+    useAnon().store.user.set(null) // anonymous: the value it already holds
+    req.render()
+    useTok().store.user.set('alice')
+    expect(req.reasons).toEqual(['store "phase-rewritten"'])
+    expect(dehydrateStores()).toEqual({ 'phase-anon': { user: null } })
+  })
+
+  it('patch before the render is a write; setting the value a field holds is not', () => {
+    const usePatched = defineStore('phase-patched', () => ({ a: signal(1) }))
+    const useReset = defineStore('phase-reset', () => ({ a: signal(1) }))
+    const req = fakeRequest()
+    usePatched().patch({ a: 2 })
+    useReset().store.a.set(1) // the value it holds: no change notification
+    req.render()
+    expect(req.reasons).toEqual(['store "phase-patched"'])
+    expect(Object.keys(dehydrateStores())).toEqual(['phase-reset'])
   })
 
   it('a server with DOM globals: tracking follows the request phase, never typeof document', () => {
@@ -125,7 +158,7 @@ describe('store use per request phase', () => {
       const usePre = defineStore('phase-dom-pre', () => ({ n: signal(1) }))
       const useCart = defineStore('phase-dom-cart', () => ({ items: signal<string[]>([]) }))
       const req = fakeRequest()
-      usePre()
+      usePre().store.n.set(5)
       req.render()
       useCart().store.items.set(['apple'])
       expect(dehydrateStores()).toEqual({ 'phase-dom-cart': { items: ['apple'] } })
@@ -155,5 +188,26 @@ describe('store use per request phase', () => {
     const usePlain = defineStore('phase-no-seam', () => ({ n: signal(2) }))
     expect(usePlain().store.n()).toBe(2)
     expect(dehydrateStores()['phase-no-seam']).toEqual({ n: 2 })
+  })
+
+  it('defineSchemaStore: sendToPage and shareAcrossRequests behave as on defineStore', () => {
+    type Auth = { user: string; token: string }
+    const schema = {
+      '~standard': { version: 1 as const, vendor: 'test', validate: (v: unknown) => ({ value: v as Auth }), types: undefined as unknown as { input: Auth; output: Auth } },
+    }
+    const useAuth = defineSchemaStore('phase-schema-auth', { schema, initial: { user: '', token: '' }, sendToPage: ['user'] })
+    const useHits = defineSchemaStore('phase-schema-hits', {
+      schema: { '~standard': { version: 1 as const, vendor: 'test', validate: (v: unknown) => ({ value: v as { n: number } }) } },
+      initial: { n: 0 },
+      shareAcrossRequests: true,
+    })
+    const a = fakeRequest()
+    useAuth().set({ user: 'alice', token: 'SECRET' })
+    useHits().set({ n: 1 })
+    a.render()
+    expect(dehydrateStores()).toEqual({ 'phase-schema-auth': { user: 'alice' } })
+    expect(a.registry.has('phase-schema-hits')).toBe(false)
+    fakeRequest()
+    expect(useHits().state).toEqual({ n: 1 })
   })
 })
