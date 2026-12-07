@@ -121,7 +121,9 @@ await runRivalBench<Id>({
   ],
   ops: {
     'parse an RRULE string (per rule)': {
-      iters: 5_000,
+      iters: 300,
+      warmup: 100,
+      runs: 7,
       divide: 4,
       make: (id) => {
         const api = build(id)
@@ -132,8 +134,9 @@ await runRivalBench<Id>({
       },
     },
     'expand weekly Mon/Wed/Fri, 156 occurrences': {
-      iters: 500,
-      warmup: 200,
+      iters: 40,
+      warmup: 20,
+      runs: 7,
       make: (id) => {
         const api = build(id)
 
@@ -143,8 +146,9 @@ await runRivalBench<Id>({
       },
     },
     'expand last Friday of the month, 120 occurrences': {
-      iters: 500,
-      warmup: 200,
+      iters: 40,
+      warmup: 20,
+      runs: 7,
       make: (id) => {
         const api = build(id)
 
@@ -154,8 +158,9 @@ await runRivalBench<Id>({
       },
     },
     'expand business days, 260 occurrences': {
-      iters: 300,
-      warmup: 200,
+      iters: 40,
+      warmup: 20,
+      runs: 7,
       make: (id) => {
         const api = build(id)
 
@@ -165,7 +170,10 @@ await runRivalBench<Id>({
       },
     },
     'next occurrence after a date (open-ended rule)': {
-      iters: 2_000,
+      // One call is 64 queries, and rrule walks from the rule's start for each: few calls per window.
+      iters: 5,
+      warmup: 3,
+      runs: 7,
       divide: AFTERS.length,
       make: (id) => {
         const api = build(id)
