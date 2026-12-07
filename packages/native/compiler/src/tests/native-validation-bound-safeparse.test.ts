@@ -156,7 +156,7 @@ describe('modifiers the native struct does not enforce are NAMED, never dropped 
     `${HEAD}const s = zodSchema(z.object({ n: z.string()${chain} }))
 export function App() { return <Text>x</Text> }`
 
-  for (const mod of ['refine(v => v.length > 2)', 'transform(v => v.trim())', "default('x')", 'nonempty()', 'trim()']) {
+  for (const mod of ['refine(v => v.length > 2)', 'transform(v => v.trim())', 'nonempty()', 'trim()']) {
     it(`.${mod.split('(')[0]}() warns on both targets`, () => {
       const name = mod.split('(')[0]
       for (const target of ['swift', 'kotlin'] as const) {
@@ -167,6 +167,12 @@ export function App() { return <Text>x</Text> }`
 
   it('lowered modifiers and documentation-only ones stay quiet', () => {
     expect(warn(field(".min(2).max(9).email().describe('x')"), 'swift')).toEqual([])
+    // A literal default is lowered (an absent key parses to it); one the target cannot write is named.
+    expect(warn(field(".default('x')"), 'swift')).toEqual([])
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(warn(field('.default(() => new Date().toISOString())'), target).join('\n')).toMatch(/the `\.default\(\)` value is not a literal/)
+      expect(warn(field(".catch('x')"), target).join('\n')).toMatch(/`\.catch\(\)` is lowered to native for an ABSENT key only/)
+    }
   })
 
   it('an OBJECT-level chain names the modifier instead of calling the inline shape “not an inline literal”', () => {

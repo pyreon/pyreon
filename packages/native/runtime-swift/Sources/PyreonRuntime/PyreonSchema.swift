@@ -14,16 +14,31 @@
 import Foundation
 
 public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
-    case missingOrWrongType(field: String, expected: String)
+    /// The key is absent (or holds a typed value's nil) where the field requires a value. `nullable`: the field is
+    /// `.nullable()`, which accepts a `null` and still requires the key, the most common surprise.
+    case missing(field: String, expected: String, nullable: Bool = false)
+    /// The key holds a value of the wrong type (a `null` included, for a field that accepts none).
+    case wrongType(field: String, expected: String)
     case constraintViolation(field: String, rule: String)
     case unknown
+
+    /// The failure of reading `field` from `input`: `missing` when there is no value at all, else `wrongType`.
+    public static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError {
+        let raw = input[field]
+        return raw == nil || raw is PyreonTypedNil ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
+    }
 
     /// The same text Kotlin's PyreonSchemaError carries as its message, so a caught Pet.parse(x) failure
     /// reads identically on both targets (e.message in the shared source).
     public var errorDescription: String? {
         switch self {
-        case let .missingOrWrongType(field, expected):
-            return "Field '\(field)' missing or wrong type (expected \(expected))"
+        case let .missing(field, expected, nullable):
+            if nullable {
+                return "Field '\(field)' is missing (expected \(expected) or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent"
+            }
+            return "Field '\(field)' is missing (expected \(expected))"
+        case let .wrongType(field, expected):
+            return "Field '\(field)' has the wrong type (expected \(expected))"
         case let .constraintViolation(field, rule):
             return "Field '\(field)' violated constraint '\(rule)'"
         case .unknown:
@@ -32,6 +47,28 @@ public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
     }
 
     public var description: String { errorDescription ?? "Schema validation failed" }
+}
+
+// MARK: - Reading a field
+
+/// A typed value's nil property. A struct holds `f?: T` (absent on the web) and `f: T | null` (null on the web) alike
+/// as `T? = nil`, so its nil cannot say which it was; it reaches `parse` as this, never as `NSNull` or a missing key.
+/// A field that accepts an absent key or a `null` accepts it (as the `null` when it accepts both); a required field
+/// reports it `missing`. JSON text and object literals never produce it.
+public struct PyreonTypedNil {
+    public init() {}
+}
+
+/// The value an optional field holds, or nil when it holds none: an absent key, a typed nil, and, when the field
+/// accepts one, a JSON `null` (`NSNull`). A `null` the field does not accept is returned and fails the type check.
+public func pyreonSchemaPresent(_ input: [String: Any], _ key: String, acceptsNull: Bool) -> Any? {
+    guard let raw = input[key], !(raw is PyreonTypedNil) else { return nil }
+    return acceptsNull && raw is NSNull ? nil : raw
+}
+
+/// Whether a record value is a `null`: a JSON one, or a typed value's nil.
+public func pyreonSchemaIsNull(_ value: Any) -> Bool {
+    value is NSNull || value is PyreonTypedNil
 }
 
 /// The web-faithful `{ success, data }` result of `Schema.safeParse(x)`.
@@ -111,7 +148,8 @@ public struct PyreonValidationResult<T> {
 /// The failing field of a native schema error (`""` when it names none).
 func pyreonIssueField(_ e: Error) -> String {
     switch e as? PyreonSchemaError {
-    case let .missingOrWrongType(field, _)?: return field
+    case let .missing(field, _, _)?: return field
+    case let .wrongType(field, _)?: return field
     case let .constraintViolation(field, _)?: return field
     default: return ""
     }
@@ -146,13 +184,18 @@ public func pyreonValidationResult<T>(_ parse: () throws -> T) -> PyreonValidati
 // An emitted schema's `parse` reads a `[String: Any]` — the shape an object
 // LITERAL lowers to. `Pet.safeParse(pet())`, where `pet` holds a typed struct,
 // has to reach the same shape, so the struct goes through its own Codable
-// encoding and back out as plain JSON values. Round-tripping through JSON is
-// deliberate: it is the only conversion that applies the struct's REAL coding
-// (keys, omitted nils, nested structs) rather than a second, hand-rolled
-// reading of it that could disagree.
+// encoding (`PyreonSchemaEncoder`, below) into plain values. Going through
+// `encode(to:)` is deliberate: it applies the struct's REAL coding (keys,
+// nested structs, custom encodings) rather than a second, hand-rolled reading
+// of it that could disagree.
+//
+// `JSONEncoder` is not used because it OMITS a nil optional property, which
+// made a typed `{ tag: null }` read as a missing key: a `.nullable()` field
+// (null accepted, key required) failed it. The encoder below writes such a nil
+// as `PyreonTypedNil` instead (see there).
 
 /// A typed value as the `[String: Any]` an emitted schema's `parse` reads.
-/// A value that does not encode to a JSON object yields `[:]`, which every
+/// A value that does not encode to an object yields `[:]`, which every
 /// schema with a required field rejects — an invalid result, never a crash.
 public func pyreonSchemaInput<T: Encodable>(_ value: T) -> [String: Any] {
     pyreonSchemaValue(value) as? [String: Any] ?? [:]
@@ -163,13 +206,207 @@ public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] {
     value
 }
 
-/// A typed value as the plain JSON value (`String`, `NSNumber`, `Bool`,
-/// `[Any]`, `[String: Any]`, `NSNull`) a schema reads for a nested field.
+/// A typed value as the plain value (`String`, `NSNumber`, `Bool`, `[Any]`,
+/// `[String: Any]`, `NSNull`, `PyreonTypedNil`) a schema reads for a field.
+/// A nil optional PROPERTY is a `PyreonTypedNil`; any other nil (a `nil`
+/// value in a map or an array, a nil passed on its own) is a JSON `null`.
 public func pyreonSchemaValue<T: Encodable>(_ value: T) -> Any {
-    guard let data = try? JSONEncoder().encode(value),
-          let json = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-    else { return NSNull() }
-    return pyreonSchemaNormalize(json)
+    let encoder = PyreonSchemaEncoder(codingPath: [], slot: PyreonSchemaSlot())
+    guard (try? value.encode(to: encoder)) != nil else { return NSNull() }
+    return pyreonSchemaNormalize(encoder.slot.resolved())
+}
+
+/// Where one encoded value lands. A container writes into its slot's storage
+/// after the slot is placed in its parent, so the tree is built by reference
+/// and resolved into plain values once encoding is done.
+final class PyreonSchemaSlot {
+    var value: Any?
+
+    func resolved() -> Any {
+        PyreonSchemaSlot.resolve(value ?? [String: Any]())
+    }
+
+    static func resolve(_ node: Any) -> Any {
+        switch node {
+        case let slot as PyreonSchemaSlot: return slot.resolved()
+        case let object as PyreonSchemaObject: return object.entries.mapValues(resolve)
+        case let array as PyreonSchemaArray: return array.items.map(resolve)
+        default: return node
+        }
+    }
+}
+
+final class PyreonSchemaObject {
+    var entries: [String: Any] = [:]
+}
+
+final class PyreonSchemaArray {
+    var items: [Any] = []
+}
+
+/// A leaf as the plain value JSONSerialization would hand back for it: numbers
+/// as `NSNumber` (whose bridging — `as? Int` fails for 3.5, succeeds for 3 —
+/// matches a JS number's), the Foundation types the way `JSONEncoder` writes
+/// them by default, everything else through its own `encode(to:)`.
+func pyreonSchemaEncodeValue<T: Encodable>(_ value: T, _ codingPath: [CodingKey]) throws -> Any {
+    switch value {
+    case let v as String: return v
+    case let v as Bool: return v
+    case let v as Int: return NSNumber(value: v)
+    case let v as Double: return NSNumber(value: v)
+    // Every other number too: each one's own `encode(to:)` writes it back through a single-value container, which
+    // lands here again, so a type left to the default branch would recurse.
+    case let v as Float: return NSNumber(value: v)
+    case let v as Int8: return NSNumber(value: v)
+    case let v as Int16: return NSNumber(value: v)
+    case let v as Int32: return NSNumber(value: v)
+    case let v as Int64: return NSNumber(value: v)
+    case let v as UInt: return NSNumber(value: v)
+    case let v as UInt8: return NSNumber(value: v)
+    case let v as UInt16: return NSNumber(value: v)
+    case let v as UInt32: return NSNumber(value: v)
+    case let v as UInt64: return NSNumber(value: v)
+    case let v as URL: return v.absoluteString
+    case let v as Data: return v.base64EncodedString()
+    case let v as Decimal: return NSDecimalNumber(decimal: v)
+    default:
+        let nested = PyreonSchemaEncoder(codingPath: codingPath, slot: PyreonSchemaSlot())
+        try value.encode(to: nested)
+        return nested.slot
+    }
+}
+
+struct PyreonSchemaEncoder: Encoder {
+    let codingPath: [CodingKey]
+    let slot: PyreonSchemaSlot
+    var userInfo: [CodingUserInfoKey: Any] { [:] }
+
+    func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
+        let object = slot.value as? PyreonSchemaObject ?? PyreonSchemaObject()
+        slot.value = object
+        return KeyedEncodingContainer(PyreonSchemaKeyed<Key>(codingPath: codingPath, object: object))
+    }
+
+    func unkeyedContainer() -> UnkeyedEncodingContainer {
+        let array = slot.value as? PyreonSchemaArray ?? PyreonSchemaArray()
+        slot.value = array
+        return PyreonSchemaUnkeyed(codingPath: codingPath, array: array)
+    }
+
+    func singleValueContainer() -> SingleValueEncodingContainer {
+        PyreonSchemaSingle(codingPath: codingPath, slot: slot)
+    }
+}
+
+/// A struct's synthesized `encode(to:)` writes an optional property through
+/// `encodeIfPresent`, whose default skips a nil. Every overload is implemented
+/// here so a nil PROPERTY is written, as `PyreonTypedNil`.
+struct PyreonSchemaKeyed<Key: CodingKey>: KeyedEncodingContainerProtocol {
+    let codingPath: [CodingKey]
+    let object: PyreonSchemaObject
+
+    mutating func encodeNil(forKey key: Key) throws { object.entries[key.stringValue] = NSNull() }
+    mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
+        object.entries[key.stringValue] = try pyreonSchemaEncodeValue(value, codingPath + [key])
+    }
+    mutating func encode(_ value: Bool, forKey key: Key) throws { object.entries[key.stringValue] = value }
+    mutating func encode(_ value: String, forKey key: Key) throws { object.entries[key.stringValue] = value }
+    mutating func encode(_ value: Double, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: Float, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: Int, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: Int8, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: Int16, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: Int32, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: Int64, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: UInt, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: UInt8, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: UInt16, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: UInt32, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+    mutating func encode(_ value: UInt64, forKey key: Key) throws { object.entries[key.stringValue] = NSNumber(value: value) }
+
+    private mutating func typedNil(_ key: Key) { object.entries[key.stringValue] = PyreonTypedNil() }
+    mutating func encodeIfPresent<T: Encodable>(_ value: T?, forKey key: Key) throws {
+        if let value { try encode(value, forKey: key) } else { typedNil(key) }
+    }
+    mutating func encodeIfPresent(_ value: Bool?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: String?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: Double?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: Float?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: Int?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: Int8?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: Int16?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: Int32?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: Int64?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: UInt?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: UInt8?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: UInt16?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: UInt32?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+    mutating func encodeIfPresent(_ value: UInt64?, forKey key: Key) throws { if let value { try encode(value, forKey: key) } else { typedNil(key) } }
+
+    mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
+        let nested = PyreonSchemaObject()
+        object.entries[key.stringValue] = nested
+        return KeyedEncodingContainer(PyreonSchemaKeyed<NestedKey>(codingPath: codingPath + [key], object: nested))
+    }
+    mutating func nestedUnkeyedContainer(forKey key: Key) -> UnkeyedEncodingContainer {
+        let nested = PyreonSchemaArray()
+        object.entries[key.stringValue] = nested
+        return PyreonSchemaUnkeyed(codingPath: codingPath + [key], array: nested)
+    }
+    mutating func superEncoder() -> Encoder { superEncoder(forKey: Key(stringValue: "super")!) }
+    mutating func superEncoder(forKey key: Key) -> Encoder {
+        let slot = PyreonSchemaSlot()
+        object.entries[key.stringValue] = slot
+        return PyreonSchemaEncoder(codingPath: codingPath + [key], slot: slot)
+    }
+}
+
+/// An array element's position in a coding path. (Prefixed: the runtime's type names are reserved in user code.)
+struct PyreonSchemaIndexKey: CodingKey {
+    let intValue: Int?
+    var stringValue: String { String(intValue ?? 0) }
+    init(_ i: Int) { intValue = i }
+    init?(stringValue: String) { nil }
+    init?(intValue: Int) { self.intValue = intValue }
+}
+
+/// An array's elements: a nil element is a JSON `null` (it is not a property).
+struct PyreonSchemaUnkeyed: UnkeyedEncodingContainer {
+    let codingPath: [CodingKey]
+    let array: PyreonSchemaArray
+    var count: Int { array.items.count }
+
+    private var next: [CodingKey] { codingPath + [PyreonSchemaIndexKey(array.items.count)] }
+
+    mutating func encodeNil() throws { array.items.append(NSNull()) }
+    mutating func encode<T: Encodable>(_ value: T) throws { array.items.append(try pyreonSchemaEncodeValue(value, next)) }
+    mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
+        let nested = PyreonSchemaObject()
+        let path = next
+        array.items.append(nested)
+        return KeyedEncodingContainer(PyreonSchemaKeyed<NestedKey>(codingPath: path, object: nested))
+    }
+    mutating func nestedUnkeyedContainer() -> UnkeyedEncodingContainer {
+        let nested = PyreonSchemaArray()
+        let path = next
+        array.items.append(nested)
+        return PyreonSchemaUnkeyed(codingPath: path, array: nested)
+    }
+    mutating func superEncoder() -> Encoder {
+        let slot = PyreonSchemaSlot()
+        let path = next
+        array.items.append(slot)
+        return PyreonSchemaEncoder(codingPath: path, slot: slot)
+    }
+}
+
+/// A single value: a nil is a JSON `null` (`Optional.encode(to:)` writes one here).
+struct PyreonSchemaSingle: SingleValueEncodingContainer {
+    let codingPath: [CodingKey]
+    let slot: PyreonSchemaSlot
+
+    mutating func encodeNil() throws { slot.value = NSNull() }
+    mutating func encode<T: Encodable>(_ value: T) throws { slot.value = try pyreonSchemaEncodeValue(value, codingPath) }
 }
 
 /// JSONSerialization hands booleans back as `NSNumber`, which would satisfy a

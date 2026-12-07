@@ -1102,16 +1102,31 @@ public enum PyreonJSON {
 // throws / returns these; they live in the runtime so two schema-bearing
 // files in one target cannot both declare them.
 public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
-    case missingOrWrongType(field: String, expected: String)
+    /// The key is absent (or holds a typed value's nil) where the field requires a value. \`nullable\`: the field is
+    /// \`.nullable()\`, which accepts a \`null\` and still requires the key, the most common surprise.
+    case missing(field: String, expected: String, nullable: Bool = false)
+    /// The key holds a value of the wrong type (a \`null\` included, for a field that accepts none).
+    case wrongType(field: String, expected: String)
     case constraintViolation(field: String, rule: String)
     case unknown
+
+    /// The failure of reading \`field\` from \`input\`: \`missing\` when there is no value at all, else \`wrongType\`.
+    public static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError {
+        let raw = input[field]
+        return raw == nil || raw is PyreonTypedNil ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
+    }
 
     /// The same text Kotlin's PyreonSchemaError carries as its message, so a caught Pet.parse(x) failure
     /// reads identically on both targets (e.message in the shared source).
     public var errorDescription: String? {
         switch self {
-        case let .missingOrWrongType(field, expected):
-            return "Field '\\(field)' missing or wrong type (expected \\(expected))"
+        case let .missing(field, expected, nullable):
+            if nullable {
+                return "Field '\\(field)' is missing (expected \\(expected) or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent"
+            }
+            return "Field '\\(field)' is missing (expected \\(expected))"
+        case let .wrongType(field, expected):
+            return "Field '\\(field)' has the wrong type (expected \\(expected))"
         case let .constraintViolation(field, rule):
             return "Field '\\(field)' violated constraint '\\(rule)'"
         case .unknown:
@@ -1178,7 +1193,8 @@ public struct PyreonValidationResult<T> {
 /// The failing field of a native schema error (\`""\` when it names none).
 func pyreonIssueField(_ e: Error) -> String {
     switch e as? PyreonSchemaError {
-    case let .missingOrWrongType(field, _)?: return field
+    case let .missing(field, _, _)?: return field
+    case let .wrongType(field, _)?: return field
     case let .constraintViolation(field, _)?: return field
     default: return ""
     }
@@ -1212,6 +1228,17 @@ public func pyreonValidationResult<T>(_ parse: () throws -> T) -> PyreonValidati
 public func pyreonSchemaInput<T: Encodable>(_ value: T) -> [String: Any] { [:] }
 public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] { value }
 public func pyreonSchemaValue<T: Encodable>(_ value: T) -> Any { value }
+// Copied VERBATIM from PyreonSchema.swift (schema-stub-parity.test.ts): every optional field read calls these.
+public struct PyreonTypedNil {
+    public init() {}
+}
+public func pyreonSchemaPresent(_ input: [String: Any], _ key: String, acceptsNull: Bool) -> Any? {
+    guard let raw = input[key], !(raw is PyreonTypedNil) else { return nil }
+    return acceptsNull && raw is NSNull ? nil : raw
+}
+public func pyreonSchemaIsNull(_ value: Any) -> Bool {
+    value is NSNull || value is PyreonTypedNil
+}
 // Mirror of PyreonWebView.swift's public surface, parameter ORDER included —
 // Swift labels are positional, so a stub that reorders them accepts a call
 // the real runtime rejects.

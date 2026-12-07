@@ -3,7 +3,7 @@
 // Plugin-owned: the compiler core only calls `emitKotlinSchemaItem` through the item emitter.
 
 import { KOTLIN_INT, kotlinStr } from '@pyreon/native-compiler/plugin-api'
-import type { EmailRule, ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
+import type { EmailRule, SchemaDefault, ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
 import { EMAIL_RFC5322_MAX_LENGTH, emailPattern } from './email-rule'
 import { HTTP_URL_PATTERN, URI_PATTERN } from './url-rule'
 import { fieldNames, type FieldNames } from './synth-names'
@@ -81,25 +81,61 @@ function kotlinObjectRead(e: string): string {
   return `((${e} as? Map<*, *>)?.takeIf { m -> m.keys.all { it is String } }?.let { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) })`
 }
 
-/** The part of a field the optional reads look at: whether it is `T?`, and which JSON `null` it accepts. */
-type Presence = Pick<ZodSchemaDefnIR['fields'][number], 'optional' | 'nulls'>
+/** The part of a field the optional reads look at: whether it is `T?`, which JSON `null` it accepts, its default. */
+type Presence = Pick<ZodSchemaDefnIR['fields'][number], 'optional' | 'nulls' | 'absentValue'>
+
+/** Whether the field is read through `kotlinHasValue`: it may hold no value (`T?`), or an absent key has a default. */
+const readsOptionally = (f: Presence): boolean => f.optional === true || f.absentValue !== undefined
 
 /**
- * The condition under which an OPTIONAL field holds a value (twin of `swiftOptionalOpen`): its key is present, and,
- * when the field accepts a JSON `null` (see `nulls`), its value is not null. A `null` the field does not accept meets
- * the condition and fails the type check, as on the web.
+ * The condition under which an optional field holds a value (twin of `swiftOptionalOpen`, see `pyreonSchemaHasValue`):
+ * its key is present and holds neither a typed value's nil nor, when the field accepts one, a JSON `null`. A `null`
+ * the field does not accept meets the condition and fails the type check, as on the web.
  */
 function kotlinHasValue(field: Presence, key: string): string {
-  return field.nulls !== undefined ? `input[${kotlinStr(key)}] != null` : `input.containsKey(${kotlinStr(key)})`
+  return `pyreonSchemaHasValue(input, ${kotlinStr(key)}, ${field.nulls !== undefined})`
 }
 
-/** A `.nullable()`-only field still REQUIRES its key: an absent one throws, as on the web (twin of the Swift check). */
+/**
+ * A `.nullable()`-only field still REQUIRES its key, unless a default covers an absent one: an absent key throws, as on
+ * the web (twin of the Swift check).
+ */
 function kotlinRequireKey(lines: string[], field: Presence, key: string, expected: string): void {
-  if (field.nulls !== 'nullable') return
+  if (field.nulls !== 'nullable' || field.absentValue !== undefined) return
   lines.push(
-    `            if (!input.containsKey(${kotlinStr(key)})) throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(key)}, ${kotlinStr(expected)})`,
+    `            if (!input.containsKey(${kotlinStr(key)})) throw PyreonSchemaError.Missing(${kotlinStr(key)}, ${kotlinStr(expected)}, nullable = true)`,
   )
 }
+
+/** A default as a Kotlin literal of the field's type (`kotlinType`, the field's Kotlin type). */
+function kotlinDefault(d: SchemaDefault, t: ZodFieldType, kotlinType: string): string {
+  if ('empty' in d) return typeof t !== 'string' && t.kind === 'record' ? 'emptyMap()' : 'emptyList()'
+  if (typeof d.value === 'string') return kotlinStr(d.value)
+  const text = String(d.value)
+  return kotlinType === 'Double' && /^-?\d+$/.test(text) ? `${text}.0` : text
+}
+
+/**
+ * What an optional field is when it holds no value (the `else` of `kotlinHasValue`): null, or its default when the
+ * key is absent. A field that accepts a `null` keeps null for the `null`, and for a typed value's nil (read as the
+ * `null`), so only a missing key takes the default.
+ */
+function kotlinNoValue(field: Presence & { type: ZodFieldType }, key: string, kotlinType: string): string {
+  if (field.absentValue === undefined) return 'null'
+  const d = kotlinDefault(field.absentValue, field.type, kotlinType)
+  return field.nulls !== undefined ? `if (input.containsKey(${kotlinStr(key)})) null else ${d}` : d
+}
+
+/** The field's declared type: nullable when it may hold no value. */
+const kotlinDeclared = (field: Presence, t: string): string => (field.optional === true ? `${t}?` : t)
+
+/** The throw for a value that is present but of the wrong type. */
+const kotlinWrongType = (key: string, expected: string): string =>
+  `throw PyreonSchemaError.WrongType(${kotlinStr(key)}, ${kotlinStr(expected)})`
+
+/** The throw for a required read that failed: `Missing` without a value, else `WrongType` (see `failedRead`). */
+const kotlinFailedRead = (key: string, expected: string): string =>
+  `throw PyreonSchemaError.failedRead(input, ${kotlinStr(key)}, ${kotlinStr(expected)})`
 
 function kotlinFieldInitial(t: ZodFieldType, integer = true): string {
   if (typeof t === 'string') {
@@ -281,7 +317,7 @@ function emitKotlinDiscriminatedUnion(zs: ZodSchemaDefnIR): string {
     `            val discr = (input[${kotlinStr(d.field)}] as? String)`,
   )
   lines.push(
-    `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(d.field)}, "String")`,
+    `                ?: ${kotlinFailedRead(d.field, 'String')}`,
   )
   lines.push(`            return when (discr) {`)
   for (const v of d.variants) {
@@ -339,69 +375,67 @@ function emitKotlinRecordParse(
   const b = field.local
   const mapType = kotlinFieldType(t)
   const valueType = kotlinRecordValueType(t)
-  const optional = presence.optional === true
+  const optional = readsOptionally(presence)
   if (optional) kotlinRequireKey(lines, presence, name, mapType)
   const head = optional
-    ? `            val ${b}Val: ${mapType}? = if (${kotlinHasValue(presence, name)}) run {`
+    ? `            val ${b}Val: ${kotlinDeclared(presence, mapType)} = if (${kotlinHasValue(presence, name)}) run {`
     : `            val ${b}Val: ${mapType} = run {`
   lines.push(head)
   lines.push(
-    `                val ${b}Raw = (input[${kotlinStr(name)}] as? Map<*, *>) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(mapType)})`,
+    `                val ${b}Raw = (input[${kotlinStr(name)}] as? Map<*, *>) ?: ${optional ? kotlinWrongType(name, mapType) : kotlinFailedRead(name, mapType)}`,
   )
   const nullable = t.valueNullable === true
   lines.push(`                val ${b}Acc = LinkedHashMap<String, ${valueType}${nullable ? '?' : ''}>()`)
   lines.push(`                for ((${b}Key, ${b}Entry) in ${b}Raw) {`)
   if (nullable) {
     // A JSON `null` value is KEPT as null (twin of the Swift NSNull branch).
-    lines.push(`                    if (${b}Entry == null) {`)
+    lines.push(`                    if (pyreonSchemaIsNull(${b}Entry)) {`)
     lines.push(
-      `                        ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = null`,
+      `                        ${b}Acc[(${b}Key as? String) ?: ${kotlinWrongType(name, 'String key')}] = null`,
     )
     lines.push(`                        continue`)
     lines.push(`                    }`)
   }
   if (typeof t.value !== 'string') {
     lines.push(
-      `                    val ${b}Item = ${kotlinObjectRead(`${b}Entry`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(valueType)})`,
+      `                    val ${b}Item = ${kotlinObjectRead(`${b}Entry`)} ?: ${kotlinWrongType(name, valueType)}`,
     )
     lines.push(
-      `                    ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = ${valueType}.parse(${b}Item)`,
+      `                    ${b}Acc[(${b}Key as? String) ?: ${kotlinWrongType(name, 'String key')}] = ${valueType}.parse(${b}Item)`,
     )
   } else {
     lines.push(
-      `                    val ${b}Item = ${kotlinRead(`${b}Entry`, valueType)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(valueType)})`,
+      `                    val ${b}Item = ${kotlinRead(`${b}Entry`, valueType)} ?: ${kotlinWrongType(name, valueType)}`,
     )
     emitKotlinScalarConstraints(lines, `${b}Item`, t.value, t.valueConstraints, name, 20, /* nullableTarget */ false, ' (value)')
     lines.push(
-      `                    ${b}Acc[(${b}Key as? String) ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, "String key")] = ${b}Item`,
+      `                    ${b}Acc[(${b}Key as? String) ?: ${kotlinWrongType(name, 'String key')}] = ${b}Item`,
     )
   }
   lines.push(`                }`)
   lines.push(`                ${b}Acc`)
-  lines.push(optional ? `            } else null` : `            }`)
+  lines.push(optional ? `            } else ${kotlinNoValue({ ...presence, type: t }, name, mapType)}` : `            }`)
 }
 
 /** `parse()` for a nested object field (twin of `emitSwiftNestedObjectParse`). */
 function emitKotlinNestedObjectParse(lines: string[], field: FieldNames, schemaName: string, presence: Presence): void {
   const name = field.key
   const nestedType = `PyreonZodSchema_${schemaName}`
-  if (presence.optional === true) {
+  if (readsOptionally(presence)) {
     kotlinRequireKey(lines, presence, name, nestedType)
     lines.push(
-      `            val ${field.local}Val: ${nestedType}? = if (${kotlinHasValue(presence, name)}) {`,
+      `            val ${field.local}Val: ${kotlinDeclared(presence, nestedType)} = if (${kotlinHasValue(presence, name)}) {`,
     )
     lines.push(
-      `                val raw = ${kotlinObjectRead(`input[${kotlinStr(name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
+      `                val raw = ${kotlinObjectRead(`input[${kotlinStr(name)}]`)} ?: ${kotlinWrongType(name, nestedType)}`,
     )
     lines.push(`                ${nestedType}.parse(raw)`)
-    lines.push(`            } else null`)
+    lines.push(`            } else ${kotlinNoValue({ ...presence, type: { kind: 'object', schemaName } }, name, nestedType)}`)
   } else {
     lines.push(
       `            val ${field.local}Raw = ${kotlinObjectRead(`input[${kotlinStr(name)}]`)}`,
     )
-    lines.push(
-      `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(name)}, ${kotlinStr(nestedType)})`,
-    )
+    lines.push(`                ?: ${kotlinFailedRead(name, nestedType)}`)
     lines.push(
       `            val ${field.local}Val = ${nestedType}.parse(${field.local}Raw)`,
     )
@@ -511,64 +545,50 @@ export function emitKotlinZodSchema(zs: ZodSchemaDefnIR): string {
       const nestedType = `PyreonZodSchema_${f.type.element.schemaName}`
       const arrayType = `List<${nestedType}>`
       const objects = (e: string): string => kotlinListRead(e, kotlinObjectRead)
-      if (f.optional) {
+      if (readsOptionally(f)) {
         kotlinRequireKey(lines, f, f.name, arrayType)
         lines.push(
-          `            val ${n.local}Val: ${arrayType}? = if (${kotlinHasValue(f, f.name)}) {`,
+          `            val ${n.local}Val: ${kotlinDeclared(f, arrayType)} = if (${kotlinHasValue(f, f.name)}) {`,
         )
         lines.push(
-          `                val raw = ${objects(`input[${kotlinStr(f.name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(arrayType)})`,
+          `                val raw = ${objects(`input[${kotlinStr(f.name)}]`)} ?: ${kotlinWrongType(f.name, arrayType)}`,
         )
         lines.push(`                raw.map { ${nestedType}.parse(it) }`)
-        lines.push(`            } else null`)
+        lines.push(`            } else ${kotlinNoValue(f, f.name, arrayType)}`)
       } else {
         lines.push(
           `            val ${n.local}Raw = ${objects(`input[${kotlinStr(f.name)}]`)}`,
         )
-        lines.push(
-          `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(arrayType)})`,
-        )
+        lines.push(`                ?: ${kotlinFailedRead(f.name, arrayType)}`)
         lines.push(
           `            val ${n.local}Val = ${n.local}Raw.map { ${nestedType}.parse(it) }`,
         )
       }
       continue
     }
-    if (f.optional) {
-      // Optional field: no value (see `kotlinHasValue`) → null, present-but-wrong-type → throw
+    if (readsOptionally(f)) {
+      // Optional field: no value (see `kotlinHasValue`) → null or the default, present-but-wrong-type → throw.
+      // The checks run on the value READ, never on a default (the web does not check one: `.min(3).default('d')`
+      // yields 'd'), so a field with a default is read into `<name>Read` first and takes the default after.
       kotlinRequireKey(lines, f, f.name, t)
+      const withDefault = f.absentValue !== undefined
+      const target = withDefault ? `${n.local}Read` : `${n.local}Val`
       lines.push(
-        `            val ${n.local}Val: ${t}? = if (${kotlinHasValue(f, f.name)}) ${read(`input[${kotlinStr(f.name)}]`)} ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(t)}) else null`,
+        `            val ${target}: ${withDefault ? `${t}?` : kotlinDeclared(f, t)} = if (${kotlinHasValue(f, f.name)}) ${read(`input[${kotlinStr(f.name)}]`)} ?: ${kotlinWrongType(f.name, t)} else null`,
       )
       // Gap 4 v3 — constraints on optional fields apply ONLY when present;
       // the null branch above leaves the field null untouched.
-      emitKotlinScalarConstraints(
-        lines,
-        `${n.local}Val`,
-        f.type,
-        f.constraints,
-        f.name,
-        12,
-        /* nullableTarget */ true,
-      )
+      emitKotlinScalarConstraints(lines, target, f.type, f.constraints, f.name, 12, /* nullableTarget */ true)
       // Gap 4 v3 — element constraints for optional arrays apply per-element
       // when the array is present.
-      emitKotlinArrayElementConstraints(
-        lines,
-        `${n.local}Val`,
-        f.type,
-        n,
-        12,
-        /* nullableTarget */ true,
-      )
+      emitKotlinArrayElementConstraints(lines, target, f.type, n, 12, /* nullableTarget */ true)
+      if (withDefault) lines.push(`            val ${n.local}Val: ${kotlinDeclared(f, t)} = ${target} ?: ${kotlinNoValue(f, f.name, t)}`)
       continue
     }
     lines.push(
       `            val ${n.local}Val = ${read(`input[${kotlinStr(f.name)}]`)}`,
     )
-    lines.push(
-      `                ?: throw PyreonSchemaError.MissingOrWrongType(${kotlinStr(f.name)}, ${kotlinStr(t)})`,
-    )
+    lines.push(`                ?: ${kotlinFailedRead(f.name, t)}`)
     // Gap 4 v2.1 — scalar constraints.
     emitKotlinScalarConstraints(
       lines,

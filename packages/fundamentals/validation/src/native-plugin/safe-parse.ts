@@ -60,10 +60,23 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext): string {
     const elems = e.elements.map((el) => swiftDynamicValue(el, ctx)).join(', ')
     return `[${elems}]`
   }
+  // `null` (and `undefined`, which lowers to the same literal) is `NSNull`, what JSON's `null` decodes to. A bare `nil`
+  // in an `Any` position is an `Optional<Any>.none` in a box: neither nil nor `NSNull`, so the schema read it as a value
+  // of the wrong type and `.nullable()` failed `{ f: null }` (with a swiftc "implicitly coerced" warning).
+  if (e.kind === 'literal' && e.value === null) return 'NSNull()'
   // A typed value (struct, inline object, or a collection of them) nested in a literal: the schema reads plain
-  // values, so it goes through its own Codable encoding. A scalar is already one.
-  if (schemaInputNeedsConversion(ctx.inferType(e))) return `pyreonSchemaValue(${ctx.expr(e)})`
+  // values, so it goes through its own Codable encoding. So does an OPTIONAL value (`string | null`), whose nil would
+  // otherwise be boxed the same way (`pyreonSchemaValue` writes it as `NSNull`). A plain scalar is already one.
+  const type = ctx.inferType(e)
+  if (schemaInputNeedsConversion(type) || isOptionalScalar(type)) return `pyreonSchemaValue(${ctx.expr(e)})`
   return ctx.expr(e)
+}
+
+/** `T | null` / `T | undefined` for one scalar `T`: a Swift `T?`, which `pyreonSchemaValue` encodes. */
+function isOptionalScalar(t: TypeIR): boolean {
+  if (t.kind !== 'union') return false
+  const values = t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+  return values.length === 1 && values.length < t.branches.length && ['string', 'number', 'boolean'].includes(values[0]!.kind)
 }
 
 /**

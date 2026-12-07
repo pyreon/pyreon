@@ -1201,6 +1201,10 @@ The adapters wrap JavaScript schema libraries (zod / valibot / arktype), so they
 
 A field that may hold no value follows the web on both targets: `.optional()` accepts an absent key and rejects an explicit JSON `null`, `.nullable()` accepts `null` but still requires the key, and `.nullish()` (or `.nullable().optional()`) accepts both. Natively each is an optional property (`T?`), so after parsing a `null` and an absent key are both nil: a `.nullish()` field does not remember which one it was, and encoding the struct back to JSON omits the field where the web writes `"f": null`.
 
+`.default(d)` is lowered wherever it sits in the chain when `d` is a string, number or boolean literal of the field's type, `[]` or `{}`: an absent key parses to `d`, and a `.nullable()` in the same chain still accepts `null`. Any other default leaves the absent key nil, with a build warning. `.catch(d)` is lowered for an absent key only: on the web it also replaces a `null`, a wrong-typed or an invalid value, which natively fail `parse` (also warned).
+
+The same rules hold for every input: JSON text, an object literal (`Pet.safeParse({ name: 'a', tag: null })`) and a typed value (`Pet.safeParse(pet)`). A typed value's nil property is the one approximation: a native struct holds `tag?: string` and `tag: string | null` alike as an optional, so its nil is accepted by a field that accepts an absent key or a `null`, and is read as the `null` when the field accepts both. A failed read says which it was: `missing` (with a hint when the field is `.nullable()`, which requires the key) or `wrongType`.
+
 ## API Reference
 
 ### Zod

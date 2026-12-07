@@ -1187,10 +1187,23 @@ object PyreonJson {
 // throws / returns these; they live in the runtime so two schema-bearing
 // files in one source set cannot both declare them.
 sealed class PyreonSchemaError(message: String) : Exception(message) {
-    data class MissingOrWrongType(val field: String, val expected: String) :
-        PyreonSchemaError("Field '$field' missing or wrong type (expected $expected)")
+    /** The key is absent (or holds a typed value's nil) where the field requires a value. \`nullable\`: the field is \`.nullable()\`, which accepts a \`null\` and still requires the key. */
+    data class Missing(val field: String, val expected: String, val nullable: Boolean = false) :
+        PyreonSchemaError(
+            if (nullable) "Field '$field' is missing (expected $expected or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent"
+            else "Field '$field' is missing (expected $expected)",
+        )
+    /** The key holds a value of the wrong type (a \`null\` included, for a field that accepts none). */
+    data class WrongType(val field: String, val expected: String) :
+        PyreonSchemaError("Field '$field' has the wrong type (expected $expected)")
     data class ConstraintViolation(val field: String, val rule: String) :
         PyreonSchemaError("Field '$field' violated constraint '$rule'")
+
+    companion object {
+        /** The failure of reading \`field\` from \`input\`: [Missing] when there is no value at all, else [WrongType]. */
+        fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =
+            if (!input.containsKey(field) || input[field] === PyreonTypedNil) Missing(field, expected) else WrongType(field, expected)
+    }
 }
 
 data class PyreonParseResult<T>(val success: Boolean, val data: T?)
@@ -1213,7 +1226,8 @@ class PyreonValidationResult<T : Any>(val ok: Boolean, private val parsed: T?, v
 }
 
 fun pyreonIssueField(e: Throwable): String = when (e) {
-    is PyreonSchemaError.MissingOrWrongType -> e.field
+    is PyreonSchemaError.Missing -> e.field
+    is PyreonSchemaError.WrongType -> e.field
     is PyreonSchemaError.ConstraintViolation -> e.field
     else -> ""
 }
@@ -1251,6 +1265,14 @@ inline fun <reified T> pyreonSchemaInput(value: T): Map<String, Any?> = emptyMap
 fun pyreonSchemaInput(value: Map<String, Any?>): Map<String, Any?> = value
 @Suppress("UNUSED_PARAMETER")
 inline fun <reified T> pyreonSchemaValue(value: T): Any? = null
+// Copied VERBATIM from PyreonSchema.kt (schema-stub-parity.test.ts): every optional field read calls these.
+object PyreonTypedNil
+fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean {
+    if (!input.containsKey(key)) return false
+    val raw = input[key]
+    return raw !== PyreonTypedNil && !(acceptsNull && raw == null)
+}
+fun pyreonSchemaIsNull(value: Any?): Boolean = value == null || value === PyreonTypedNil
 
 // useNavigate / useParams / useLoaderData — router hooks that PMTC
 // emits when source code uses \`const navigate = useNavigate()\` /

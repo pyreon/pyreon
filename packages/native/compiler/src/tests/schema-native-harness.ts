@@ -5,29 +5,40 @@
 // Swift input arrives through `JSONSerialization`, the path a decoded response takes (a JSON `null` is `NSNull`);
 // Kotlin input through the runtime's own `pyreonSchemaJson` reader (a JSON `null` is `null`, a whole number an Int).
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { jvmPath } from './differential-harness'
+import { jvmPath, kotlinToolchain } from './differential-harness'
 import { transform } from './first-party-plugins'
 
 const SWIFT_SCHEMA = join(__dirname, '../../../runtime-swift/Sources/PyreonRuntime/PyreonSchema.swift')
 const KOTLIN_SCHEMA = join(__dirname, '../../../runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonSchema.kt')
+/** `PyreonMap` / `PyreonSet`: a typed value's `Record` property is one, so the typed path compiles it in. */
+const SWIFT_COLLECTIONS = join(__dirname, '../../../runtime-swift/Sources/PyreonRuntime/PyreonCollections.swift')
 
 /** The Swift half runs on macOS only: the shipped `PyreonSchema.swift` reads NSNumber booleans through CoreFoundation. */
 export const canRunSwiftSchema = (): boolean => isSwiftcAvailable() && process.platform === 'darwin'
 export const canRunKotlinSchema = (): boolean => isKotlincAvailable() && jvmPath() !== undefined
+/** The typed path needs the REAL kotlinx-serialization (runtime jars + kotlinc's plugin): `pyreonSchemaInput` runs it. */
+export const canRunKotlinTypedSchema = (): boolean => kotlinToolchain() !== undefined
 
-/** The schema declarations the compiler emitted for `src`, minus the platform imports this harness replaces. */
-export function schemaCode(src: string, target: 'swift' | 'kotlin'): { code: string; warnings: string[] } {
+/**
+ * The schema declarations the compiler emitted for `src`, minus the platform imports this harness replaces. With
+ * `keepSerialization` (the typed path) a Kotlin `@Serializable` and the imports stay: kotlinx serialises the values.
+ */
+export function schemaCode(
+  src: string,
+  target: 'swift' | 'kotlin',
+  options: { keepSerialization?: boolean } = {},
+): { code: string; warnings: string[] } {
   const { code, warnings } = transform(src, { target })
+  const lines = (code ?? '').split('\n')
   return {
-    code: (code ?? '')
-      .split('\n')
-      .filter((l) => !/^\s*(import|package)\b/.test(l) && !/^\s*@Serializable\s*$/.test(l))
-      .join('\n'),
+    code: options.keepSerialization
+      ? lines.filter((l) => !/^\s*package\b/.test(l)).join('\n')
+      : lines.filter((l) => !/^\s*(import|package)\b/.test(l) && !/^\s*@Serializable\s*$/.test(l)).join('\n'),
     warnings,
   }
 }
@@ -36,12 +47,13 @@ export function schemaCode(src: string, target: 'swift' | 'kotlin'): { code: str
  * The shipped `PyreonSchema.kt` minus its kotlinx-serialization half (`pyreonSchemaInput` / `pyreonSchemaValue`,
  * which need kotlinx on the classpath and which a schema's own `parse` never calls). Everything else stays verbatim.
  */
-function kotlinSchemaRuntime(): string {
+export function kotlinSchemaRuntime(): string {
   const stripped = readFileSync(KOTLIN_SCHEMA, 'utf8')
     .replace(/^import kotlinx\.serialization\.[^\n]*\n/gm, '')
     .replace(/inline fun <reified T> pyreonSchemaInput[\s\S]*?\n}\n/, '')
     .replace(/inline fun <reified T> pyreonSchemaValue[^\n]*\n[^\n]*\n/, '')
-  if (/^import kotlinx|Json\.encodeToString/m.test(stripped)) throw new Error('kotlinSchemaRuntime: a kotlinx reference survived the strip')
+    .replace(/@PublishedApi\ninternal val pyreonSchemaFormat[\s\S]*?\n}\n/, '')
+  if (/^import kotlinx|Json\.encodeToString|pyreonSchemaFormat/m.test(stripped)) throw new Error('kotlinSchemaRuntime: a kotlinx reference survived the strip')
   if (!stripped.includes('sealed class PyreonSchemaError') || !stripped.includes('fun pyreonSchemaJson')) {
     throw new Error('kotlinSchemaRuntime: the strip removed what the schema harness needs')
   }
@@ -58,6 +70,33 @@ function withTempDir<T>(fn: (dir: string) => T): T {
   }
 }
 
+/** How long one compile or run may take before it is killed: a stalled toolchain must fail the spec, not hang it. */
+const TOOL_TIMEOUT_MS = 240_000
+
+/**
+ * Run a compiler in a process group of its own and kill the WHOLE group when it overruns: kotlinc's launcher is a
+ * shell script that runs the JVM as a child, so killing only the process it started would leave the JVM running.
+ * Returns stdout + stderr; throws with that output when it fails or times out (exit 124).
+ */
+const GROUP_TIMEOUT = `setpgrp(0, 0); $SIG{ALRM} = sub { kill('KILL', -$$); exit 124 }; alarm ${TOOL_TIMEOUT_MS / 1000}; system(@ARGV); exit($? >> 8)`
+
+function compile(what: string, command: string, args: readonly string[], env?: NodeJS.ProcessEnv): string {
+  const r = spawnSync('perl', ['-e', GROUP_TIMEOUT, command, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env })
+  const log = `${r.stdout ?? ''}${r.stderr ?? ''}`
+  if (r.error || r.status !== 0) {
+    const why = r.status === 124 || r.signal ? ` (killed after ${TOOL_TIMEOUT_MS / 1000} s)` : r.error ? ` (${r.error.message})` : ''
+    throw new Error(`the ${what} emit does not compile${why}:\n${log}`)
+  }
+  return log
+}
+
+/** Run a compiled program with the same hard timeout; its stdout as lines. */
+function runProgram(command: string, args: readonly string[]): string[] {
+  return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: TOOL_TIMEOUT_MS, killSignal: 'SIGKILL' })
+    .trimEnd()
+    .split('\n')
+}
+
 /** The lines of a compiler's output that are diagnostics about `file` (`warning:` / `error:`), deduplicated. */
 function diagnosticsFor(output: string, file: string): string[] {
   return [...new Set(output.split('\n').filter((l) => l.includes(file) && /\b(warning|error):/.test(l)))]
@@ -67,21 +106,21 @@ function diagnosticsFor(output: string, file: string): string[] {
  * Compile `code` + `main` with the shipped Swift schema runtime and run it. `warnings` are swiftc's diagnostics for the
  * emitted file (the runtime's own are not this spec's business). Throws with swiftc's output when it does not compile.
  */
-export function runSwiftSchema(code: string, main: string): { out: string[]; warnings: string[] } {
+export function runSwiftSchema(
+  code: string,
+  main: string,
+  options: { collections?: boolean } = {},
+): { out: string[]; warnings: string[] } {
   return withTempDir((dir) => {
     writeFileSync(join(dir, 'main.swift'), `import Foundation\n${code}\n${main}\n`)
     writeFileSync(join(dir, 'PyreonSchema.swift'), readFileSync(SWIFT_SCHEMA, 'utf8'))
-    let log: string
-    try {
-      log = execFileSync(
-        'bash',
-        ['-c', 'swiftc -module-cache-path "$1/mc" "$1/main.swift" "$1/PyreonSchema.swift" -o "$1/run" 2>&1', '_', dir],
-        { encoding: 'utf8' },
-      )
-    } catch (e) {
-      throw new Error(`the Swift emit does not compile:\n${String((e as { stdout?: unknown }).stdout ?? e)}`, { cause: e })
+    const sources = ['main.swift', 'PyreonSchema.swift']
+    if (options.collections) {
+      writeFileSync(join(dir, 'PyreonCollections.swift'), readFileSync(SWIFT_COLLECTIONS, 'utf8'))
+      sources.push('PyreonCollections.swift')
     }
-    const out = execFileSync(join(dir, 'run'), { encoding: 'utf8' }).trimEnd().split('\n')
+    const log = compile('Swift', 'swiftc', ['-module-cache-path', join(dir, 'mc'), ...sources.map((f) => join(dir, f)), '-o', join(dir, 'run')])
+    const out = runProgram(join(dir, 'run'), [])
 
     return { out, warnings: diagnosticsFor(log, 'main.swift') }
   })
@@ -94,25 +133,44 @@ export function runKotlinSchema(code: string, main: string): { out: string[]; wa
   return withTempDir((dir) => {
     writeFileSync(join(dir, 'Main.kt'), `package com.pyreon.runtime\n\n${code}\n\nfun main() {\n${main}\n}\n`)
     writeFileSync(join(dir, 'PyreonSchema.kt'), kotlinSchemaRuntime())
-    let log: string
-    try {
-      log = execFileSync(
-        'bash',
-        ['-c', 'kotlinc "$1/Main.kt" "$1/PyreonSchema.kt" -include-runtime -d "$1/out.jar" 2>&1', '_', dir],
-        {
-          encoding: 'utf8',
-          env: { ...process.env, PATH: `${java.includes('/') ? dirname(java) + delimiter : ''}${process.env.PATH ?? ''}` },
-        },
-      )
-    } catch (e) {
-      throw new Error(`the Kotlin emit does not compile:\n${String((e as { stdout?: unknown }).stdout ?? e)}`, { cause: e })
-    }
-    const out = execFileSync(java, ['-cp', join(dir, 'out.jar'), 'com.pyreon.runtime.MainKt'], { encoding: 'utf8' })
-      .trimEnd()
-      .split('\n')
+    const log = compile('Kotlin', 'kotlinc', [join(dir, 'Main.kt'), join(dir, 'PyreonSchema.kt'), '-include-runtime', '-d', join(dir, 'out.jar')], javaEnv(java))
+    const out = runProgram(java, ['-cp', join(dir, 'out.jar'), 'com.pyreon.runtime.MainKt'])
 
     return { out, warnings: diagnosticsFor(log, 'Main.kt') }
   })
+}
+
+/**
+ * The typed-path twin of `runKotlinSchema`: the FULL shipped runtime (its kotlinx half included, which converts a
+ * typed value) compiled with kotlinc's serialization plugin against the real kotlinx jars, so a `@Serializable` data
+ * class reaches `parse` exactly as in an app.
+ */
+export function runKotlinTypedSchema(code: string, main: string): { out: string[]; warnings: string[] } {
+  const java = jvmPath()
+  const tc = kotlinToolchain()
+  if (java === undefined || tc === undefined) throw new Error('no kotlinx-serialization toolchain for the typed schema harness')
+  return withTempDir((dir) => {
+    // The emit carries no imports (an app's build adds them); `@Serializable` must be kotlinx's.
+    writeFileSync(
+      join(dir, 'Main.kt'),
+      `package com.pyreon.runtime\n\nimport kotlinx.serialization.Serializable\n\n${code}\n\nfun main() {\n${main}\n}\n`,
+    )
+    writeFileSync(join(dir, 'PyreonSchema.kt'), readFileSync(KOTLIN_SCHEMA, 'utf8'))
+    const log = compile(
+      'Kotlin',
+      'kotlinc',
+      [join(dir, 'Main.kt'), join(dir, 'PyreonSchema.kt'), `-Xplugin=${tc.plugin}`, '-cp', tc.classpath, '-d', join(dir, 'classes')],
+      javaEnv(java),
+    )
+    const out = runProgram(java, ['-cp', [join(dir, 'classes'), tc.classpath, tc.stdlib].join(delimiter), 'com.pyreon.runtime.MainKt'])
+
+    return { out, warnings: diagnosticsFor(log, 'Main.kt') }
+  })
+}
+
+/** The environment kotlinc runs in: the JVM the harness found first on PATH. */
+function javaEnv(java: string): NodeJS.ProcessEnv {
+  return { ...process.env, PATH: `${java.includes('/') ? dirname(java) + delimiter : ''}${process.env.PATH ?? ''}` }
 }
 
 /** A string as a Swift string literal (JSON's escapes are Swift's for the text used here). */

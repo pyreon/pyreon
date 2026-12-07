@@ -436,9 +436,67 @@ final class PyreonRuntimeTests: XCTestCase {
         XCTAssertNil(input["ok"] as? Int, "a Bool must not pass as a number")
         XCTAssertEqual(input["tags"] as? [String], ["a"])
         XCTAssertEqual((input["owner"] as? [String: Any])?["email"] as? String, "a@b.co")
-        XCTAssertNil(input["nick"], "a nil optional is omitted, as a missing field")
+        XCTAssertTrue(input["nick"] is PyreonTypedNil, "a nil optional PROPERTY is a typed nil, not a missing key")
         let literal: [String: Any] = ["a": 1]
         XCTAssertEqual(pyreonSchemaInput(literal)["a"] as? Int, 1)
+    }
+
+    /// A nil reaches `parse` as what it is: a nil PROPERTY (a struct's `T?`, `f?: T` or `f: T | null` in the source)
+    /// as `PyreonTypedNil`, at every depth; a nil map value or array element as a JSON `null`. `JSONEncoder` omitted
+    /// the property, so a typed `{ tag: null }` read as a missing key and failed a `.nullable()` field.
+    func testPyreonSchemaInputKeepsTypedNils() throws {
+        struct Inner: Codable { var tag: String? }
+        struct Outer: Codable {
+            var inner: Inner
+            var list: [Inner]
+            var values: [String: String?]
+            var maybe: [String?]
+            var small: Int8
+            var ratio: Float
+            var link: URL
+        }
+        let input = pyreonSchemaInput(Outer(
+            inner: Inner(tag: nil),
+            list: [Inner(tag: nil), Inner(tag: "x")],
+            values: ["a": nil, "b": "c"],
+            maybe: [nil, "y"],
+            small: 7,
+            ratio: 0.5,
+            link: URL(string: "https://a.dev/x")!
+        ))
+        XCTAssertTrue((input["inner"] as? [String: Any])?["tag"] is PyreonTypedNil)
+        let list = input["list"] as? [[String: Any]]
+        XCTAssertTrue(list?[0]["tag"] is PyreonTypedNil)
+        XCTAssertEqual(list?[1]["tag"] as? String, "x")
+        let values = input["values"] as? [String: Any]
+        XCTAssertTrue(values?["a"] is NSNull, "a nil map value is a JSON null")
+        XCTAssertEqual(values?["b"] as? String, "c")
+        let maybe = input["maybe"] as? [Any]
+        XCTAssertTrue(maybe?[0] is NSNull, "a nil array element is a JSON null")
+        XCTAssertEqual(maybe?[1] as? String, "y")
+        XCTAssertEqual(input["small"] as? Int, 7, "every number type is a leaf (no recursion through encode(to:))")
+        XCTAssertEqual(input["ratio"] as? Double, 0.5)
+        XCTAssertEqual(input["link"] as? String, "https://a.dev/x", "a URL is its string, as JSONEncoder writes it")
+        XCTAssertTrue(pyreonSchemaValue(Optional<String>.none) is NSNull, "a nil on its own is a JSON null")
+    }
+
+    /// Reading a field: what an optional field holds, and the error a failed read reports.
+    func testPyreonSchemaFieldReads() throws {
+        let input: [String: Any] = ["n": NSNull(), "t": PyreonTypedNil(), "v": "x"]
+        XCTAssertNil(pyreonSchemaPresent(input, "absent", acceptsNull: false))
+        XCTAssertNil(pyreonSchemaPresent(input, "t", acceptsNull: false), "a typed nil is no value, null accepted or not")
+        XCTAssertNil(pyreonSchemaPresent(input, "n", acceptsNull: true))
+        XCTAssertTrue(pyreonSchemaPresent(input, "n", acceptsNull: false) is NSNull, "a null the field rejects is returned, to fail its type check")
+        XCTAssertEqual(pyreonSchemaPresent(input, "v", acceptsNull: true) as? String, "x")
+        XCTAssertTrue(pyreonSchemaIsNull(NSNull()) && pyreonSchemaIsNull(PyreonTypedNil()) && !pyreonSchemaIsNull("x"))
+
+        XCTAssertEqual(PyreonSchemaError.failedRead(input, "absent", expected: "String").localizedDescription, "Field 'absent' is missing (expected String)")
+        XCTAssertEqual(PyreonSchemaError.failedRead(input, "t", expected: "String").localizedDescription, "Field 't' is missing (expected String)")
+        XCTAssertEqual(PyreonSchemaError.failedRead(input, "n", expected: "String").localizedDescription, "Field 'n' has the wrong type (expected String)")
+        XCTAssertEqual(
+            PyreonSchemaError.missing(field: "tag", expected: "String", nullable: true).localizedDescription,
+            "Field 'tag' is missing (expected String or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent"
+        )
     }
 }
 

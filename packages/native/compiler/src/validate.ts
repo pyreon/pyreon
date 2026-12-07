@@ -447,7 +447,11 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   // A fetch / query / stream body decodes through `PyreonJSON.decode(T.self, from:)` (document key order).
   { name: 'PyreonJSON.decode', file: 'PyreonJSON.swift' },
   // An emitted schema struct throws / returns these, and its callers convert typed input with `pyreonSchemaInput`.
-  { name: 'PyreonSchemaError.missingOrWrongType', file: 'PyreonSchema.swift' },
+  { name: 'PyreonSchemaError.failedRead', file: 'PyreonSchema.swift' },
+  { name: 'PyreonSchemaError.missing', file: 'PyreonSchema.swift' },
+  { name: 'PyreonSchemaError.wrongType', file: 'PyreonSchema.swift' },
+  { name: 'pyreonSchemaPresent', file: 'PyreonSchema.swift' },
+  { name: 'pyreonSchemaIsNull', file: 'PyreonSchema.swift' },
   { name: 'PyreonSchemaError.constraintViolation', file: 'PyreonSchema.swift' },
   { name: 'pyreonSchemaInput', file: 'PyreonSchema.swift' },
   { name: 'PyreonParseResult', file: 'PyreonSchema.swift' },

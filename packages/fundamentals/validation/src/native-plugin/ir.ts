@@ -138,6 +138,9 @@ export type ZodFieldType =
       valueNullable?: boolean
     }
 
+/** A `.default()` value a target writes as a literal: a scalar, or the empty array / record (`[]` / `{}`). */
+export type SchemaDefault = { readonly value: string | number | boolean } | { readonly empty: true }
+
 export interface ZodSchemaDefnIR {
   /** Top-level binding name (e.g. `userSchema`). */
   bindingName: string
@@ -162,6 +165,14 @@ export interface ZodSchemaDefnIR {
      * Absent when no `null` is accepted. Set only together with `optional`.
      */
     nulls?: 'nullable' | 'nullish'
+    /**
+     * What an ABSENT key parses to, from a `.default(d)` (or a `.catch(d)`) anywhere in the chain whose `d` is a
+     * literal the target can write (`'d'`, `2.5`, `false`, `[]`, `{}`). It overrides the absent rule of `nulls`: a
+     * `.nullable().default(d)` field accepts `null` (nil) AND an absent key (`d`). Without `optional` the field is a
+     * plain `T`, as its web output type is. A default the target cannot write is not recorded here: the field is
+     * `optional` instead (an absent key parses to nil) and a warning names it.
+     */
+    absentValue?: SchemaDefault
     /**
      * `.int()` is in the modifier chain. Absent on a `number()` field means
      * the schema accepts a FRACTION (`1.5`), which is the evidence

@@ -165,15 +165,24 @@ function runSwiftSchema(src: string, main: string): string {
 
 /**
  * The Kotlin twin of `runSwiftSchema`, on any JDK: the shipped PyreonSchema.kt needs kotlinx-serialization, which only
- * the Gradle cache has, so the two types `parse()` touches are declared here exactly as that file declares them.
+ * the Gradle cache has, so the types and read helpers `parse()` touches are declared here as that file declares them.
  */
 function runKotlinSchema(src: string, main: string): string {
   const code = transform(src, { target: 'kotlin' }).code.replace(/^import .*$/gm, '').replace(/^package .*$/gm, '').replace(/^@Serializable$/gm, '')
   const runtime = [
     'sealed class PyreonSchemaError(message: String) : Exception(message) {',
-    '    data class MissingOrWrongType(val field: String, val expected: String) : PyreonSchemaError("missing $field")',
+    '    data class Missing(val field: String, val expected: String, val nullable: Boolean = false) : PyreonSchemaError("missing $field")',
+    '    data class WrongType(val field: String, val expected: String) : PyreonSchemaError("wrong type $field")',
     '    data class ConstraintViolation(val field: String, val rule: String) : PyreonSchemaError("violated $rule")',
+    '    companion object {',
+    '        fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =',
+    '            if (!input.containsKey(field) || input[field] === PyreonTypedNil) Missing(field, expected) else WrongType(field, expected)',
+    '    }',
     '}',
+    'object PyreonTypedNil',
+    'fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean =',
+    '    input.containsKey(key) && input[key] !== PyreonTypedNil && !(acceptsNull && input[key] == null)',
+    'fun pyreonSchemaIsNull(value: Any?): Boolean = value == null || value === PyreonTypedNil',
     'data class PyreonParseResult<T>(val success: Boolean, val data: T?)',
   ].join('\n')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-record-kotlin-'))

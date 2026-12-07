@@ -3,8 +3,14 @@
 package com.pyreon.runtime
 
 fun testSchemaErrorMessages() {
-    val missing: PyreonSchemaError = PyreonSchemaError.MissingOrWrongType("age", "Int")
-    check(missing.message == "Field 'age' missing or wrong type (expected Int)") { "got=${missing.message}" }
+    val missing: PyreonSchemaError = PyreonSchemaError.Missing("age", "Int")
+    check(missing.message == "Field 'age' is missing (expected Int)") { "got=${missing.message}" }
+    val nullable: PyreonSchemaError = PyreonSchemaError.Missing("tag", "String", nullable = true)
+    check(
+        nullable.message == "Field 'tag' is missing (expected String or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent",
+    ) { "got=${nullable.message}" }
+    val wrong: PyreonSchemaError = PyreonSchemaError.WrongType("age", "Int")
+    check(wrong.message == "Field 'age' has the wrong type (expected Int)") { "got=${wrong.message}" }
     val violated: PyreonSchemaError = PyreonSchemaError.ConstraintViolation("name", "min length 2")
     check(violated.message == "Field 'name' violated constraint 'min length 2'") { "got=${violated.message}" }
     // Catchable as the sealed base, which is how the emitted safeParse catches it.
@@ -43,8 +49,38 @@ fun testSchemaJsonReader() {
     check(pyreonSchemaInput(lit) === lit)
 }
 
+// Reading a field: what an optional field holds, and which error a failed read reports.
+fun testSchemaFieldReads() {
+    val input = mapOf<String, Any?>("n" to null, "t" to PyreonTypedNil, "v" to "x")
+    check(!pyreonSchemaHasValue(input, "absent", acceptsNull = false))
+    check(!pyreonSchemaHasValue(input, "t", acceptsNull = false)) { "a typed nil is no value, null accepted or not" }
+    check(!pyreonSchemaHasValue(input, "n", acceptsNull = true))
+    check(pyreonSchemaHasValue(input, "n", acceptsNull = false)) { "a null the field rejects is a value, to fail its type check" }
+    check(pyreonSchemaHasValue(input, "v", acceptsNull = true))
+    check(pyreonSchemaIsNull(null) && pyreonSchemaIsNull(PyreonTypedNil) && !pyreonSchemaIsNull("x"))
+    check(PyreonSchemaError.failedRead(input, "absent", "String") is PyreonSchemaError.Missing)
+    check(PyreonSchemaError.failedRead(input, "t", "String") is PyreonSchemaError.Missing)
+    check(PyreonSchemaError.failedRead(input, "n", "String") is PyreonSchemaError.WrongType)
+}
+
+// A typed value's JSON: a null PROPERTY (or map value) is a typed nil, a null array element stays null.
+fun testSchemaTypedJsonReader() {
+    @Suppress("UNCHECKED_CAST")
+    val m = pyreonSchemaTypedJson("""{"tag":null,"inner":{"x":null},"list":[null,"a"],"v":1}""") as Map<String, Any?>
+    check(m["tag"] === PyreonTypedNil) { "tag=${m["tag"]}" }
+    @Suppress("UNCHECKED_CAST")
+    check((m["inner"] as Map<String, Any?>)["x"] === PyreonTypedNil)
+    check(m["list"] == listOf(null, "a"))
+    check(m["v"] == 1)
+    // JSON text keeps its nulls: only a typed value has typed nils.
+    @Suppress("UNCHECKED_CAST")
+    check((pyreonSchemaJson("""{"tag":null}""") as Map<String, Any?>)["tag"] == null)
+}
+
 fun main() {
     testSchemaErrorMessages()
+    testSchemaFieldReads()
+    testSchemaTypedJsonReader()
     testParseResultShape()
     testSchemaJsonReader()
     println("[PyreonSchemaTest] all smoke tests passed")

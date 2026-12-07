@@ -14,11 +14,45 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 
 sealed class PyreonSchemaError(message: String) : Exception(message) {
-    data class MissingOrWrongType(val field: String, val expected: String) :
-        PyreonSchemaError("Field '$field' missing or wrong type (expected $expected)")
+    /** The key is absent (or holds a typed value's nil) where the field requires a value. `nullable`: the field is `.nullable()`, which accepts a `null` and still requires the key. */
+    data class Missing(val field: String, val expected: String, val nullable: Boolean = false) :
+        PyreonSchemaError(
+            if (nullable) "Field '$field' is missing (expected $expected or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent"
+            else "Field '$field' is missing (expected $expected)",
+        )
+    /** The key holds a value of the wrong type (a `null` included, for a field that accepts none). */
+    data class WrongType(val field: String, val expected: String) :
+        PyreonSchemaError("Field '$field' has the wrong type (expected $expected)")
     data class ConstraintViolation(val field: String, val rule: String) :
         PyreonSchemaError("Field '$field' violated constraint '$rule'")
+
+    companion object {
+        /** The failure of reading `field` from `input`: [Missing] when there is no value at all, else [WrongType]. */
+        fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =
+            if (!input.containsKey(field) || input[field] === PyreonTypedNil) Missing(field, expected) else WrongType(field, expected)
+    }
 }
+
+/**
+ * A typed value's nil property. A data class holds `f?: T` (absent on the web) and `f: T | null` (null on the web)
+ * alike as `T? = null`, so its null cannot say which it was; it reaches `parse` as this, never as a JSON null or a
+ * missing key. A field that accepts an absent key or a `null` accepts it (as the `null` when it accepts both); a
+ * required field reports it [PyreonSchemaError.Missing]. JSON text and object literals never produce it.
+ */
+object PyreonTypedNil
+
+/**
+ * Whether an optional field holds a value: its key is present and holds neither a typed nil nor, when the field
+ * accepts one, a JSON `null`. A `null` the field does not accept counts as a value, and fails the type check.
+ */
+fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean {
+    if (!input.containsKey(key)) return false
+    val raw = input[key]
+    return raw !== PyreonTypedNil && !(acceptsNull && raw == null)
+}
+
+/** Whether a record value is a `null`: a JSON one, or a typed value's nil. */
+fun pyreonSchemaIsNull(value: Any?): Boolean = value == null || value === PyreonTypedNil
 
 /** The web-faithful `{ success, data }` result of `Schema.safeParse(x)`. */
 data class PyreonParseResult<T>(val success: Boolean, val data: T?)
@@ -48,7 +82,8 @@ class PyreonValidationResult<T : Any>(val ok: Boolean, private val parsed: T?, v
 }
 
 fun pyreonIssueField(e: Throwable): String = when (e) {
-    is PyreonSchemaError.MissingOrWrongType -> e.field
+    is PyreonSchemaError.Missing -> e.field
+    is PyreonSchemaError.WrongType -> e.field
     is PyreonSchemaError.ConstraintViolation -> e.field
     else -> ""
 }
@@ -79,6 +114,20 @@ inline fun <T : Any> pyreonValidationResult(parse: () -> T): PyreonValidationRes
 // round trip applies the class's REAL serialization (names, nested classes,
 // nulls) rather than a second hand-rolled reading that could disagree; the
 // reader below is dependency-free so it is tested without kotlinx.
+//
+// The serializer writes EVERY property (`encodeDefaults`), a null one as
+// `null` (`explicitNulls`): the default `Json` omits a property equal to its
+// default, and every nullable property of an emitted data class defaults to
+// null, so a typed `{ tag: null }` read as a missing key and failed a
+// `.nullable()` field. The reader then turns a null PROPERTY into
+// [PyreonTypedNil] (see there).
+
+/** How a typed value is written: every property, a null one as `null`. */
+@PublishedApi
+internal val pyreonSchemaFormat: Json = Json {
+    encodeDefaults = true
+    explicitNulls = true
+}
 
 /** A typed value as the `Map<String, Any?>` an emitted schema's `parse` reads. */
 inline fun <reified T> pyreonSchemaInput(value: T): Map<String, Any?> {
@@ -89,9 +138,24 @@ inline fun <reified T> pyreonSchemaInput(value: T): Map<String, Any?> {
 /** Already a map (a literal lowered elsewhere): passed through. */
 fun pyreonSchemaInput(value: Map<String, Any?>): Map<String, Any?> = value
 
-/** A typed value as the plain value (String/Int/Double/Boolean/List/Map/null) a schema reads. */
+/** A typed value as the plain value (String/Int/Double/Boolean/List/Map/null/[PyreonTypedNil]) a schema reads. */
 inline fun <reified T> pyreonSchemaValue(value: T): Any? =
-    pyreonSchemaJson(Json.encodeToString(serializer<T>(), value))
+    pyreonSchemaTypedJson(pyreonSchemaFormat.encodeToString(serializer<T>(), value))
+
+/**
+ * [pyreonSchemaJson] for a typed value's JSON: a `null` object member is [PyreonTypedNil] (the serializer writes a
+ * null property and a null map value alike; a record read treats both as its `null`), an array's `null` stays null.
+ */
+fun pyreonSchemaTypedJson(text: String): Any? {
+    val reader = PyreonSchemaJsonReader(text, typedNils = true)
+    return try {
+        val v = reader.value()
+        reader.skipWs()
+        if (reader.atEnd()) v else null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
 
 /**
  * Parse JSON text into plain values. A number that is integral and fits an
@@ -110,7 +174,7 @@ fun pyreonSchemaJson(text: String): Any? {
     }
 }
 
-class PyreonSchemaJsonReader(private val s: String) {
+class PyreonSchemaJsonReader(private val s: String, private val typedNils: Boolean = false) {
     private var i = 0
 
     fun atEnd(): Boolean = i >= s.length
@@ -150,7 +214,8 @@ class PyreonSchemaJsonReader(private val s: String) {
             skipWs()
             require(i < s.length && s[i] == ':') { "expected :" }
             i++
-            out[k] = value()
+            val v = value()
+            out[k] = if (typedNils && v == null) PyreonTypedNil else v
             skipWs()
             require(i < s.length) { "unexpected end" }
             if (s[i] == ',') { i++; continue }

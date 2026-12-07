@@ -16,7 +16,7 @@ import {
 import { emailRule } from './email-rule'
 import { parseRecordField } from './record'
 import { auxTypeName, emptySchema, uniqueTypeName, variantCaseName } from './synth-names'
-import type { ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
+import type { SchemaDefault, ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -69,15 +69,99 @@ function noteDroppedModifier(modName: string, label: string, ctx: ModuleParseCon
   )
 }
 
+/** A modifier that decides what a field accepts in place of a value, with its argument (`.default(d)`'s `d`). */
+interface PresenceModifier {
+  readonly name: 'optional' | 'nullable' | 'nullish' | 'default' | 'catch'
+  readonly arg: AnyNode | undefined
+}
+
+const PRESENCE_MODIFIERS: ReadonlySet<string> = new Set(['optional', 'nullable', 'nullish', 'default', 'catch'])
+
 /**
- * Record what a field accepts in place of a value. `optional` makes it `T?` natively; `nulls` (only when a null is
- * accepted) says whether an absent key is accepted too. An `.optional()`-only field keeps the shape it always had,
- * so its schema's payload, and the struct names hashed from it, do not change.
+ * A `.default()` / `.catch()` argument as a literal the target writes for an absent key, or undefined when it is not
+ * one: a string, number or boolean of the field's own type (an `.int()` field's a whole number), or the empty array /
+ * record for an array / record field.
  */
-function markPresence(entry: ZodSchemaDefnIR['fields'][number], presence: { absent: boolean; null: boolean }): void {
-  if (!presence.absent && !presence.null) return
+function schemaDefault(arg: AnyNode | undefined, entry: ZodSchemaDefnIR['fields'][number], integer: boolean): SchemaDefault | undefined {
+  const node = arg ? (unwrapTypeLayers(arg) as AnyNode) : undefined
+  if (!node) return undefined
+  const t = entry.type
+  if (typeof t !== 'string') {
+    if (t.kind === 'array' && node.type === 'ArrayExpression' && (node.elements as unknown[]).length === 0) return { empty: true }
+    if (t.kind === 'record' && node.type === 'ObjectExpression' && (node.properties as unknown[]).length === 0) return { empty: true }
+    return undefined
+  }
+  if (t === 'number') {
+    const n = numericLiteral(node)
+    if (n === undefined || !Number.isFinite(n) || (integer && !Number.isInteger(n))) return undefined
+    return { value: n }
+  }
+  if (node.type === 'Literal' && typeof node.value === (t === 'string' ? 'string' : 'boolean')) return { value: node.value as string | boolean }
+
+  return undefined
+}
+
+/**
+ * Record what a field accepts in place of a value, from its presence modifiers in chain order (outermost first, as the
+ * walker meets them). They are evaluated innermost first, the way the web wraps them, and each one's rule is zod's:
+ *
+ * - `.nullable()` / `.nullish()`: a `null` parses to nil.
+ * - `.optional()` / `.nullish()`: an absent key parses to nil, unless a `.default()` inside already gives it a value
+ *   (`.default(d).optional()` still yields `d`; over a `.catch(d)` the absent key is nil).
+ * - `.default(d)`: an absent key parses to `d`, wherever it sits (`.nullable().default(d)` and `.default(d).nullable()`
+ *   both accept `null` too; `.optional().default(d)` still rejects it). The outermost default wins.
+ * - `.catch(d)`: an absent key the inside rejects parses to `d`. On the web `d` also replaces a `null`, a wrong-typed and
+ *   an invalid value; natively only the absent key is lowered, and a warning says so.
+ *
+ * `optional` makes the field `T?` natively; `nulls` (only when a null is accepted) says whether an absent key is
+ * accepted too; `absentValue` is what an absent key becomes (see the IR). An `.optional()`-only field keeps the shape
+ * it always had, so its schema's payload, and the struct names hashed from it, do not change. A default whose value
+ * the target cannot write leaves the absent key nil (the field `T?`), named in a warning.
+ */
+function applyPresence(
+  entry: ZodSchemaDefnIR['fields'][number],
+  modifiers: readonly PresenceModifier[],
+  label: string,
+  ctx: ModuleParseContext,
+  integer = false,
+): void {
+  let absent: 'fail' | 'nil' | { from: 'default' | 'catch'; value: SchemaDefault | undefined } = 'fail'
+  let acceptsNull = false
+  for (const m of [...modifiers].reverse()) {
+    if (m.name === 'nullable' || m.name === 'nullish') acceptsNull = true
+    if (m.name === 'optional' || m.name === 'nullish') {
+      if (typeof absent === 'string' || absent.from !== 'default') absent = 'nil'
+    } else if (m.name === 'default') {
+      absent = { from: 'default', value: schemaDefault(m.arg, entry, integer) }
+    } else if (m.name === 'catch' && absent === 'fail') {
+      absent = { from: 'catch', value: schemaDefault(m.arg, entry, integer) }
+    }
+  }
+  for (const m of modifiers) {
+    if (m.name !== 'catch') continue
+    ctx.report(
+      `${label}: \`.catch()\` is lowered to native for an ABSENT key only — on the web its fallback also replaces a \`null\`, a value of the wrong type and a value that fails a check, which fail \`parse\` on iOS/Android instead. Validate (or default) the value before parsing where that matters.`,
+    )
+  }
+  if (typeof absent !== 'string' && absent.value === undefined) {
+    if (absent.from === 'default') {
+      ctx.report(
+        `${label}: the \`.default()\` value is not a literal iOS/Android can write (a string, number or boolean of the field's type, \`[]\` or \`{}\`), so an absent key parses to nil there where the web applies the default. Write the default inline as such a literal, or apply it after parsing.`,
+      )
+    }
+    absent = 'nil'
+  }
+  if (typeof absent !== 'string') {
+    entry.absentValue = absent.value!
+    if (acceptsNull) {
+      entry.optional = true
+      entry.nulls = 'nullable'
+    }
+    return
+  }
+  if (absent === 'fail' && !acceptsNull) return
   entry.optional = true
-  if (presence.null) entry.nulls = presence.absent ? 'nullish' : 'nullable'
+  if (acceptsNull) entry.nulls = absent === 'nil' ? 'nullish' : 'nullable'
 }
 
 /** A `.min(n)` / `.max(n)` whose argument is not a numeric literal cannot be read at compile time. */
@@ -664,7 +748,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
     // v2.2 — also collect `.optional()` / `.nullable()` / `.nullish()` flags.
     const fieldLabel = `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\``
     const constraints: ZodFieldConstraints = {}
-    const presence = { absent: false, null: false }
+    const presence: PresenceModifier[] = []
     let integer = false
     let value = unwrapTypeLayers(prop.value as AnyNode | undefined) as AnyNode | undefined
     // First pass — collect modifiers from outermost call inward.
@@ -698,11 +782,9 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         } else if (modName === 'regex') {
           const r = tryPortableRegexLiteral(firstArg, `schema field .regex()`, ctx)
           if (r) constraints.regex = r
-        } else if (modName === 'optional' || modName === 'nullable' || modName === 'nullish') {
-          // What the web accepts in place of a value: `.optional()` an ABSENT key, `.nullable()` an explicit `null`,
-          // `.nullish()` (or both in one chain) either. Each makes the field `T?` natively; `nulls` says which.
-          if (modName !== 'nullable') presence.absent = true
-          if (modName !== 'optional') presence.null = true
+        } else if (PRESENCE_MODIFIERS.has(modName)) {
+          // What the web accepts in place of a value, decided once the field's type is known (`applyPresence`).
+          presence.push({ name: modName as PresenceModifier['name'], arg: firstArg })
         } else if (modName === 'int') {
           // `number().int()` — the ONLY spelling that promises a whole
           // number. A bare `number()` accepts `1.5`.
@@ -745,17 +827,17 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
     if (method === 'string') {
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: 'string' }
       if (hasConstraints) entry.constraints = constraints
-      markPresence(entry, presence)
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'number') {
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: 'number' }
       if (hasConstraints) entry.constraints = constraints
-      markPresence(entry, presence)
+      applyPresence(entry, presence, fieldLabel, ctx, integer)
       if (integer) entry.integer = true
       fields.push(entry)
     } else if (method === 'boolean') {
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: 'boolean' }
-      markPresence(entry, presence)
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'literal') {
       // Gap 4 v3.3 — `z.literal('xxx')` used inside discriminated-union
@@ -774,7 +856,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         name: fieldName,
         type: litType,
       }
-      markPresence(entry, presence)
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'object') {
       // Gap 4 v3.2 — nested object field. Synthesize an auxiliary
@@ -793,7 +875,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         name: fieldName,
         type: { kind: 'object', schemaName: nested.bindingName },
       }
-      markPresence(entry, presence)
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'array') {
       // Gap 4 v2.2 — `z.array(z.string())` etc.
@@ -820,7 +902,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
           name: fieldName,
           type: arrayType,
         }
-        markPresence(entry, presence)
+        applyPresence(entry, presence, fieldLabel, ctx)
         fields.push(entry)
         continue
       }
@@ -852,7 +934,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         name: fieldName,
         type: arrayType,
       }
-      markPresence(entry, presence)
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'record') {
       const recordType = parseRecordField(value, fieldLabel, prefix, ctx, {
@@ -863,7 +945,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
       })
       if (!recordType) continue
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: recordType }
-      markPresence(entry, presence)
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else {
       ctx.report(
