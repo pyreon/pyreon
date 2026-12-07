@@ -177,7 +177,10 @@ await runRivalBench<Id>({
   ],
   ops: {
     'typing a query (per keystroke)': {
-      iters: 200,
+      // One call is all 69 keystrokes over 5,000 commands, milliseconds for the slower libraries: few calls per window.
+      iters: 4,
+      warmup: 2,
+      runs: 7,
       divide: TYPED.length,
       make: (id) => {
         const { search, fresh } = build(id)
@@ -189,7 +192,9 @@ await runRivalBench<Id>({
       },
     },
     'one word-prefix query, cold': {
-      iters: 500,
+      iters: 30,
+      warmup: 5,
+      runs: 7,
       divide: PREFIX.length,
       make: (id) => {
         const { search, fresh } = build(id)
@@ -203,7 +208,9 @@ await runRivalBench<Id>({
       },
     },
     'one acronym / subsequence query, cold': {
-      iters: 500,
+      iters: 30,
+      warmup: 5,
+      runs: 7,
       divide: SUBSEQ.length,
       skip: SUBSEQ_SKIP,
       make: (id) => {

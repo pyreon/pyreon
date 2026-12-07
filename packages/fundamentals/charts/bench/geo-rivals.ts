@@ -136,7 +136,9 @@ await runRivalBench<Id>({
       },
     },
     'project and fit the world (177 countries)': {
+      // One call lays out the whole world (milliseconds): a short warm-up, few calls per window.
       iters: 30,
+      warmup: 30,
       make: (id) => (id === 'pyreon' ? () => void (sink += pyreonWorld().rings) : () => void (sink += d3World().rings)),
     },
   },

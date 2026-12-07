@@ -133,6 +133,7 @@ await runRivalBench<Id>({
     },
     'expand weekly Mon/Wed/Fri, 156 occurrences': {
       iters: 500,
+      warmup: 200,
       make: (id) => {
         const api = build(id)
 
@@ -143,6 +144,7 @@ await runRivalBench<Id>({
     },
     'expand last Friday of the month, 120 occurrences': {
       iters: 500,
+      warmup: 200,
       make: (id) => {
         const api = build(id)
 
@@ -153,6 +155,7 @@ await runRivalBench<Id>({
     },
     'expand business days, 260 occurrences': {
       iters: 300,
+      warmup: 200,
       make: (id) => {
         const api = build(id)
 
