@@ -24,7 +24,7 @@
   "devDependencies": {
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vite-plugin": "workspace:*",
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "autocannon": "9.0.0",
     "playwright": "1.65.1",
     "typescript": "^6.0.3",
