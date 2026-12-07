@@ -48,6 +48,9 @@ interface DurationPack {
    * the locale's list text depends on the items themselves, where every list goes through `Intl.ListFormat`.
    */
   separators: (string[] | undefined)[] | null | undefined
+  /** Digital style: the two-digit and the plain text of small integers (see {@link digitsText}). */
+  paddedText: string[] | undefined
+  plainText: string[] | undefined
 }
 
 /** Unit texts are kept for integers below this: hours, minutes, seconds and milliseconds of a duration all are. */
@@ -111,6 +114,8 @@ const durationTable = /* @__PURE__ */ createTable<DurationPack>(/* @__PURE__ */ 
     composed: undefined,
     unitText: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
     separators: undefined,
+    paddedText: undefined,
+    plainText: undefined,
   }
 }))
 
@@ -219,11 +224,9 @@ function formatDigital(pack: DurationPack, f: number[], sign: -1 | 1, showMs: bo
   // weeks and days fold into hours; months and years have no fixed length.
   if (f[0] !== 0 || f[1] !== 0) return undefined
   const hours = (f[2] as number) * 168 + (f[3] as number) * 24 + (f[4] as number)
-  const pad = (pack.digits ??= numberFormat(pack.locale, { minimumIntegerDigits: 2, useGrouping: false }))
-  const plain = unitlessInt(pack)
   const minutes = f[5] as number
-  let out = hours > 0 ? `${plain.format(hours)}:${pad.format(minutes)}` : plain.format(minutes)
-  out += `:${pad.format(f[6] as number)}`
+  let out = hours > 0 ? `${digitsText(pack, hours, false)}:${digitsText(pack, minutes, true)}` : digitsText(pack, minutes, false)
+  out += `:${digitsText(pack, f[6] as number, true)}`
   if (showMs) {
     const digits = pack.fractionalDigits
     let frac = String(f[7]).padStart(3, '0')
@@ -233,6 +236,21 @@ function formatDigital(pack: DurationPack, f: number[], sign: -1 | 1, showMs: bo
   }
 
   return `${sign === -1 ? '-' : ''}${out}`
+}
+
+/**
+ * A number of the digital style in the locale's digits, two digits wide when `padded`. The text of the integers below
+ * {@link UNIT_TEXT_LIMIT} is kept per pack, exactly as `Intl.NumberFormat` produced it: minutes and seconds always
+ * are, and hours almost always.
+ */
+function digitsText(pack: DurationPack, value: number, padded: boolean): string {
+  const format = padded
+    ? (pack.digits ??= numberFormat(pack.locale, { minimumIntegerDigits: 2, useGrouping: false }))
+    : unitlessInt(pack)
+  if (!(value >= 0 && value < UNIT_TEXT_LIMIT && Number.isInteger(value))) return format.format(value)
+  const texts = padded ? (pack.paddedText ??= []) : (pack.plainText ??= [])
+
+  return (texts[value] ??= format.format(value))
 }
 
 function unitlessInt(pack: DurationPack): Intl.NumberFormat {
