@@ -65,7 +65,7 @@ import {
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
 import type { CacheFront } from './cache-front'
 import { _applyMiddlewareHeaders, _headerNames, _setCacheFront } from './cache-front'
-import { _localsCarryVisitorData, provideRequestLocals } from './locals'
+import { _localsCarryVisitorData, _newLocals, provideRequestLocals } from './locals'
 import { recordResponseError, withResponseHooks } from './response-hooks'
 
 
@@ -346,7 +346,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       url,
       path: url.pathname + url.search,
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
-      locals: {},
+      locals: _newLocals(),
       islandLocals: {},
     }
     // Also without an `onError`: a response hook (a request logger) sees a

@@ -1072,7 +1072,7 @@ rateLimitMiddleware({ max: 20, window: 60, trustProxy: 2 })
 rateLimitMiddleware({ max: 20, window: 60, keyFn: (ctx) => userIdFrom(ctx) ?? 'anon' })
 ```
 
-With no `trustProxy` and no `keyFn`, the limiter uses `ctx.locals.remoteAddress` when a host adapter has set it, and otherwise puts every caller in ONE shared bucket — warning once so the misconfiguration is visible rather than silent.
+With no `trustProxy` and no `keyFn`, the limiter uses the socket address a host adapter published on the request (`remoteAddress(ctx.req)` from `@pyreon/server`), and otherwise puts every caller in ONE shared bucket — warning once so the misconfiguration is visible rather than silent. `ctx.locals.remoteAddress` is no longer set (it would make every page per-visitor): a custom `keyFn` that still reads it gets `undefined`, so dev warns once with a `[Pyreon]` message.
 
 ### Composing them — `@pyreon/zero/middleware`
 
@@ -1095,7 +1095,7 @@ const combined = compose(
 
 Order is the contract: a rate limiter placed after a cache never sees a cached hit.
 
-**`getContext(ctx)`** is a namespaced bag on `ctx.locals` for middleware to pass data *to each other* without coupling to one another's names, and without colliding with the `locals` your loaders read.
+**`getContext(ctx)`** is a bag for middleware to pass data *to each other* without coupling to one another's names. It is kept outside `ctx.locals` (keyed by the request), so the page never receives it and it never makes a page per-visitor.
 
 ```ts
 import { getContext } from '@pyreon/zero/middleware'
@@ -1109,7 +1109,7 @@ const logging: Middleware = (ctx) => {
 }
 ```
 
-It creates the bag on first call, so neither middleware has to know which ran first. Use `ctx.locals` directly for data a **loader** should read; use `getContext` for data only middleware cares about.
+It creates the bag on first call, so neither middleware has to know which ran first. Use `ctx.locals` for data the **page** should read (it makes the page per-visitor when it holds a value), `ctx.islandLocals` for data only a server island reads, and `getContext` for data only middleware cares about.
 
 ### CSP Nonce
 
@@ -1125,7 +1125,7 @@ function InlineScript() {
 
 ### Dev runs the production request pipeline
 
-`vite dev` runs the same middleware chain `createServer` builds in production — the server entry's own `middleware` (`src/entry-server.ts`), then route middleware, API routes, server-island fragments, `/_pyreon/data` and `/_zero/actions/*` — before rendering the page, and a non-GET request to a page gets the same 405 as production. Security headers, auth gates and middleware `locals` therefore behave the same in dev as in production. As in production, code-valued `zero({ middleware })` is not applied: pass middleware to `createServer({ middleware })` in `src/entry-server.ts`.
+`vite dev` runs the same middleware chain `createServer` builds in production — the server entry's own `middleware` (`src/entry-server.ts`), then route middleware, API routes, server-island fragments, `/_pyreon/data` and `/_zero/actions/*` — before rendering the page, and a non-GET request to a page gets the same 405 as production. Security headers, auth gates and middleware `locals` therefore behave the same in dev as in production, including the per-visitor rule: a page whose locals carry visitor data gets `Cache-Control: private` (every shared-cache header removed) and `x-pyreon-per-visitor: locals`. Dev decides that from the same presence rule production applies, because its page render runs in Vite's SSR copy of the runtime; dev has no ISR cache, so the cache half of the rule (never served from or stored in ISR) is production-only. As in production, code-valued `zero({ middleware })` is not applied: pass middleware to `createServer({ middleware })` in `src/entry-server.ts`.
 
 ## API Routes
 

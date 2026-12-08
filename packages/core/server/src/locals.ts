@@ -36,6 +36,45 @@ export function _registerFrameworkLocal(key: PropertyKey, valueCarriesVisitorDat
 _registerFrameworkLocal('cspNonce')
 _registerFrameworkLocal(SERVER_ISLAND_MINT)
 
+/**
+ * @internal A fresh `ctx.locals`: a plain object. In dev it also carries a
+ * non-enumerable `remoteAddress` accessor, because zero set the socket address
+ * there before 0.56 (it is `remoteAddress(req)` now): a custom rate-limit
+ * `keyFn` still reading it would silently put every caller in one bucket.
+ * Reading it warns once and returns `undefined`; assigning it defines an
+ * ordinary key. Non-enumerable, so it is never in the page's snapshot and
+ * never counts as visitor data. Production has no such property.
+ */
+export function _newLocals(): RequestLocals {
+  const locals: RequestLocals = {}
+  if (process.env.NODE_ENV !== 'production') defineRemovedRemoteAddress(locals)
+
+  return locals
+}
+
+let _warnedRemoteAddress = false
+
+function defineRemovedRemoteAddress(locals: RequestLocals): void {
+  Object.defineProperty(locals, 'remoteAddress', {
+    configurable: true,
+    enumerable: false,
+    get() {
+      if (!_warnedRemoteAddress) {
+        _warnedRemoteAddress = true
+        console.warn(
+          '[Pyreon] ctx.locals.remoteAddress is no longer set: read the socket address with remoteAddress(ctx.req) ' +
+            'from @pyreon/server. It reads undefined here, so a rate-limit keyFn built on it puts every caller in one bucket.',
+        )
+      }
+
+      return undefined
+    },
+    set(value: unknown) {
+      Object.defineProperty(locals, 'remoteAddress', { value, writable: true, enumerable: true, configurable: true })
+    },
+  })
+}
+
 /** Does `value` under `key` carry visitor data (see `provideRequestLocals`)? */
 function carriesVisitorData(key: PropertyKey, value: unknown): boolean {
   if (value === undefined || value === null) return false

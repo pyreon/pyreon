@@ -35,7 +35,7 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _applyMiddlewareHeaders, _headerNames, _localsCarryVisitorData } from '@pyreon/server/internal'
+import { _applyMiddlewareHeaders, _headerNames, _localsCarryVisitorData, _newLocals } from '@pyreon/server/internal'
 import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { recordResponseError } from './response-hooks'
 
@@ -118,7 +118,7 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       url,
       path: url.pathname + url.search,
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
-      locals: {},
+      locals: _newLocals(),
       islandLocals: {},
     }
     try {

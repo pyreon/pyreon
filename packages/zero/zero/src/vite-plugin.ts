@@ -99,6 +99,8 @@ import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
 import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
+import { _privateHeaders } from "@pyreon/runtime-server/internal";
+import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 
 const VIRTUAL_ROUTES_ID = "virtual:zero/routes";
 
@@ -704,15 +706,19 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 							headers: reqHeaders,
 						});
 
+						// Middleware `locals` (auth user, CSP nonce, …) reach
+						// the page render exactly as in the production handler,
+						// and a page that receives visitor data through them is
+						// per-visitor here too (#5012).
+						const pageLocals = devPipelineCtx(req)?.locals;
+						if (pageLocals !== undefined) markDevPagePerVisitor(res, pageLocals);
 						renderSsr(
 							server,
 							root,
 							req.originalUrl ?? pathname,
 							pathname,
 							webReq,
-							// Middleware `locals` (auth user, CSP nonce, …) reach
-							// the page render exactly as in the production handler.
-							devPipelineCtx(req)?.locals,
+							pageLocals,
 						).then(
 							(result) => {
 								if (result === null) return next();
@@ -1551,7 +1557,7 @@ async function dispatchDevPipeline(
 		url,
 		path: url.pathname + url.search,
 		headers: new Headers({ "Content-Type": "text/html; charset=utf-8" }),
-		locals: {},
+		locals: _newLocals(),
 		islandLocals: {},
 	};
 	// The socket peer, on the Request (read with `remoteAddress(req)`), never in `ctx.locals`: every locals key
@@ -1607,6 +1613,41 @@ async function dispatchDevPipeline(
 }
 
 /**
+ * Whether a page render that receives `locals` marks its request per-visitor:
+ * the rule `provideRequestLocals` applies in production (a key set to a value,
+ * framework keys excepted). Dev decides it here, from the same rule, because
+ * its page render runs in Vite's SSR copy of the runtime, outside any handler
+ * scope this config-side code could read the mark from. A throwing getter
+ * counts (the render then fails with its own `[Pyreon]` error).
+ */
+function localsMarkPage(locals: Record<string, unknown>): boolean {
+	try {
+		return _localsCarryVisitorData(locals);
+	} catch {
+		return true;
+	}
+}
+
+/**
+ * Production's one exit for a per-visitor page, on dev's Node response: the
+ * headers the pipeline already set on `res` grant no shared-cache permission
+ * (`Cache-Control: private`, every targeted CDN header removed,
+ * `x-pyreon-per-visitor: locals`).
+ */
+function markDevPagePerVisitor(res: ServerResponse, locals: Record<string, unknown>): void {
+	if (!localsMarkPage(locals)) return;
+	const headers = new Headers();
+	for (const name of res.getHeaderNames()) {
+		const value = res.getHeader(name);
+		if (name !== "set-cookie" && value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : String(value));
+	}
+	const before = [...headers.keys()];
+	_privateHeaders(headers);
+	for (const name of before) if (!headers.has(name)) res.removeHeader(name);
+	headers.forEach((value, name) => res.setHeader(name, value));
+}
+
+/**
  * Dev page render for a no-JS action post's re-render — the dev twin of
  * production's re-render handler: renderSsr with the POST's restored
  * locals, answering with the headers its middleware set.
@@ -1627,6 +1668,7 @@ async function renderDevActionPage(
 		state?.locals,
 	);
 	const headers = new Headers(state?.headers);
+	if (state !== undefined && localsMarkPage(state.locals)) _privateHeaders(headers);
 	if (result === null) return new Response("Not Found", { status: 404, headers });
 	if (result.kind === "redirect") {
 		headers.set("Location", result.to);

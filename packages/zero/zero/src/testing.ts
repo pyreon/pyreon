@@ -1,4 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _newLocals } from '@pyreon/server/internal'
 import type { ApiHandler, ApiRouteEntry } from './api-routes'
 import { createApiMiddleware } from './api-routes'
 
@@ -43,7 +44,7 @@ export function createTestContext(
     url,
     path,
     headers: new Headers(),
-    locals: {},
+    locals: _newLocals(),
     islandLocals: {},
   }
 }
