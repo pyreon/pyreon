@@ -284,17 +284,24 @@ function buildOwned(core: Fn): Fn {
 }
 
 /**
- * A request cache built (or found) `built`: before the render, record it as
- * created before the render (#5031 review round 4), whatever fills it
- * (`initialData`, `hydrate()`, a fetch, a mutation's variables).
+ * A request cache built (or found) `built` from a frame that is not the
+ * render's (middleware, or work it left running): record it as created
+ * outside the render (#5031 review rounds 4 and 5), whatever fills it
+ * (`initialData`, `hydrate()`, a fetch, `setQueryData`, a mutation's
+ * variables), so it is denied from the page and the render reading it marks
+ * the request.
  */
 function recordBuilt(cache: object, built: object): object {
   const seam = phaseSeam()
-  if (seam !== undefined && seam.phase() === 1 && !_createdBeforeRender.has(built)) {
+  if (seam === undefined || seam.phase() !== 1) return built
+  if (!_createdBeforeRender.has(built)) {
     _createdBeforeRender.add(built)
     _cachesWithPre.add(cache)
     seam.createdBeforeRender(readReason(built))
   }
+  // Middleware work still running after the render began (#5031 round 5): a
+  // late write, never the render's own.
+  if (seam.renderBegun()) seam.perVisitor(readReason(built))
 
   return built
 }
@@ -537,7 +544,9 @@ function _target(obj: object): object {
 
 /** The request phase seam `@pyreon/runtime-server` publishes (see `@pyreon/store`'s hydration.ts). */
 interface RequestPhaseSeam {
+  /** 0 outside a server request, 2 in its render's frame, 1 in any other frame of it. */
   phase(): number
+  renderBegun(): boolean
   perVisitor(what: string): void
   createdBeforeRender(what: string): void
 }

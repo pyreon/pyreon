@@ -7,22 +7,28 @@
 // `@pyreon/runtime-server` request scope.
 import { signal } from '@pyreon/reactivity'
 import '@pyreon/runtime-server'
-import { _beginRender, _openRequestScope, _requestPerVisitor } from '@pyreon/runtime-server/internal'
+import { _beginRender, _inRequestScope, _openRequestScope, _requestPerVisitor } from '@pyreon/runtime-server/internal'
 import { describe, expect, it, vi } from 'vitest'
 import { defineSchemaStore, defineStore, dehydrateStores } from '../index'
 
 interface Req {
-  /** Start the page render (`_beginRender`). */
-  render(): void
+  /** Run `fn` as the request's page render (its own frame, as `renderPage` does). */
+  render(fn: () => void | Promise<void>): Promise<void>
   /** Why the request is per-visitor so far. */
   reason(): string | undefined
 }
 
 /** Run `fn` inside a server entry's request scope, as `createHandler` does. */
 async function inRequest(fn: (req: Req) => void | Promise<void>): Promise<void> {
-  const scope = _openRequestScope(new Request('http://x/'))
+  const request = new Request('http://x/')
+  const scope = _openRequestScope(request)
+  const render = (body: () => void | Promise<void>) =>
+    _inRequestScope(async () => {
+      _beginRender()
+      await body()
+    }, request)
   try {
-    await scope.run(async () => fn({ render: () => _beginRender(), reason: () => _requestPerVisitor() }))
+    await scope.run(async () => fn({ render, reason: () => _requestPerVisitor() }))
   } finally {
     scope.release()
   }
@@ -33,15 +39,16 @@ describe('store use per request phase', () => {
     const useSession = defineStore('phase-session', () => ({ user: signal<string | null>(null) }))
     const useSecret = defineStore('phase-secret', () => ({ token: signal('t') }))
     const useView = defineStore('phase-view', () => ({ tab: signal('home') }))
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useSession().store.user.set('alice') // middleware
       useSecret().store.token.set('tok-alice') // middleware, never rendered
       // Known before the render: the first store middleware wrote.
       expect(req.reason()).toBe('store "phase-session"')
-      req.render()
-      expect(useSession().store.user()).toBe('alice') // the layout renders it
-      useView() // created by the render
-      expect(dehydrateStores()).toEqual({ 'phase-view': { tab: 'home' } })
+      await req.render(async () => {
+        expect(useSession().store.user()).toBe('alice') // the layout renders it
+        useView() // created by the render
+        expect(dehydrateStores()).toEqual({ 'phase-view': { tab: 'home' } })
+      })
     })
   })
 
@@ -54,14 +61,15 @@ describe('store use per request phase', () => {
       [useSameRef, () => useSameRef().store.session.update((s) => ((s.user = 'alice'), s))],
       [usePlain, () => (usePlain().store.meta.user = 'alice')],
     ] as const) {
-      await inRequest((req) => {
+      await inRequest(async (req) => {
         write()
-        req.render()
-        // No change notification: nothing known yet. The page reads it:
-        expect(req.reason()).toBeUndefined()
-        use()
-        expect(req.reason()).toMatch(/^store "phase-/)
-        expect(dehydrateStores()).toEqual({})
+        await req.render(async () => {
+          // No change notification: nothing known yet. The page reads it:
+          expect(req.reason()).toBeUndefined()
+          use()
+          expect(req.reason()).toMatch(/^store "phase-/)
+          expect(dehydrateStores()).toEqual({})
+        })
       })
     }
   })
@@ -69,12 +77,13 @@ describe('store use per request phase', () => {
   it('a store created before the render that the render never reads, never written, does not mark', async () => {
     const useGuard = defineStore('phase-guard', () => ({ user: signal<string | null>(null) }))
     const usePage = defineStore('phase-page', () => ({ n: signal(1) }))
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       expect(useGuard().store.user()).toBeNull() // an auth guard reads it
-      req.render()
-      usePage()
-      expect(req.reason()).toBeUndefined()
-      expect(dehydrateStores()).toEqual({ 'phase-page': { n: 1 } })
+      await req.render(async () => {
+        usePage()
+        expect(req.reason()).toBeUndefined()
+        expect(dehydrateStores()).toEqual({ 'phase-page': { n: 1 } })
+      })
     })
   })
 
@@ -83,10 +92,25 @@ describe('store use per request phase', () => {
     await inRequest(async (req) => {
       const s = useLate()
       const late = Promise.resolve().then(() => s.store.user.set('alice'))
-      req.render()
-      await late
-      expect(req.reason()).toBe('store "phase-late"')
-      expect(dehydrateStores()).toEqual({})
+      await req.render(async () => {
+        await late
+        expect(req.reason()).toBe('store "phase-late"')
+        expect(dehydrateStores()).toEqual({})
+      })
+    })
+  })
+
+  it('#5031 round 5 (F2a): middleware work still running writes a store the RENDER created: per-visitor, denied', async () => {
+    const useMine = defineStore('phase-late-render', () => ({ user: signal<string | null>(null) }))
+    await inRequest(async (req) => {
+      const late = new Promise<void>((r) => setTimeout(r, 1)).then(() => useMine().store.user.set('alice'))
+      await req.render(async () => {
+        useMine() // the render creates it
+        expect(req.reason()).toBeUndefined()
+        await late
+        expect(req.reason()).toBe('store "phase-late-render"')
+        expect(dehydrateStores()).toEqual({})
+      })
     })
   })
 
@@ -100,24 +124,26 @@ describe('store use per request phase', () => {
       // A listed name that is not state (a stale list) is skipped.
       sendToPage: ['items', 'gone' as 'items'],
     })
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useAuth().store.user.set('alice')
       useAuth().store.accessToken.set('SECRET')
-      req.render()
-      useCart().store.items.set(['apple'])
-      expect(dehydrateStores()).toEqual({ 'phase-auth': { user: 'alice' }, 'phase-cart': { items: ['apple'] } })
-      expect(req.reason()).toBe('store "phase-auth"')
+      await req.render(async () => {
+        useCart().store.items.set(['apple'])
+        expect(dehydrateStores()).toEqual({ 'phase-auth': { user: 'alice' }, 'phase-cart': { items: ['apple'] } })
+        expect(req.reason()).toBe('store "phase-auth"')
+      })
     })
   })
 
   it('a pre-render sendToPage store only read (never written) marks the request when serialised', async () => {
     const useView = defineStore('phase-view-sent', () => ({ tab: signal('home') }), { sendToPage: ['tab'] })
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useView()
-      req.render()
-      expect(req.reason()).toBeUndefined()
-      expect(dehydrateStores()).toEqual({ 'phase-view-sent': { tab: 'home' } })
-      expect(req.reason()).toBe('store "phase-view-sent"')
+      await req.render(async () => {
+        expect(req.reason()).toBeUndefined()
+        expect(dehydrateStores()).toEqual({ 'phase-view-sent': { tab: 'home' } })
+        expect(req.reason()).toBe('store "phase-view-sent"')
+      })
     })
   })
 
@@ -125,15 +151,16 @@ describe('store use per request phase', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const useMe = defineStore('phase-me', () => ({ name: signal('bob') }))
     const useOk = defineStore('phase-me-ok', () => ({ name: signal('bob') }), { sendToPage: ['name'] })
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useMe().store.name.set('alice')
       useMe() // middleware using it again: not the render, no warning
       useOk().store.name.set('alice')
       expect(warn).not.toHaveBeenCalled()
-      req.render()
-      useMe()
-      useMe()
-      useOk()
+      await req.render(async () => {
+        useMe()
+        useMe()
+        useOk()
+      })
     })
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0]![0])).toContain('Store "phase-me" was created before the page render')
@@ -165,35 +192,38 @@ describe('store use per request phase', () => {
 
   it('a store middleware only WROTE serialises nothing and marks the request per-visitor before the render', async () => {
     const useOnlyMw = defineStore('phase-only-mw', () => ({ n: signal(1) }))
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useOnlyMw().store.n.set(2)
       expect(req.reason()).toBe('store "phase-only-mw"')
-      req.render()
-      expect(dehydrateStores()).toEqual({})
+      await req.render(async () => {
+        expect(dehydrateStores()).toEqual({})
+      })
     })
   })
 
   it('#5031 round 4: a store middleware only created or READ is denied, and marks once the render reads it (probeC3)', async () => {
     const useCart = defineStore('phase-read-cart', () => ({ items: signal<string[]>([]) }))
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       expect(useCart().store.items()).toEqual([]) // a guard reads it
-      req.render()
-      useCart().store.items.set(['from-loader']) // the loader fills it
-      expect(req.reason()).toBe('store "phase-read-cart"')
-      expect(dehydrateStores()).toEqual({})
+      await req.render(async () => {
+        useCart().store.items.set(['from-loader']) // the loader fills it
+        expect(req.reason()).toBe('store "phase-read-cart"')
+        expect(dehydrateStores()).toEqual({})
+      })
     })
   })
 
   it('patch before the render is a write; setting the value a field holds is not (but the store is still denied)', async () => {
     const usePatched = defineStore('phase-patched', () => ({ a: signal(1) }))
     const useReset = defineStore('phase-reset', () => ({ a: signal(1) }))
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useReset().store.a.set(1) // the value it holds: no change notification
       expect(req.reason()).toBeUndefined()
       usePatched().patch({ a: 2 })
       expect(req.reason()).toBe('store "phase-patched"')
-      req.render()
-      expect(dehydrateStores()).toEqual({})
+      await req.render(async () => {
+        expect(dehydrateStores()).toEqual({})
+      })
     })
   })
 
@@ -205,12 +235,13 @@ describe('store use per request phase', () => {
     try {
       const usePre = defineStore('phase-dom-pre', () => ({ n: signal(1) }))
       const useCart = defineStore('phase-dom-cart', () => ({ items: signal<string[]>([]) }))
-      await inRequest((req) => {
+      await inRequest(async (req) => {
         usePre().store.n.set(5)
-        req.render()
-        useCart().store.items.set(['apple'])
-        expect(dehydrateStores()).toEqual({ 'phase-dom-cart': { items: ['apple'] } })
-        expect(req.reason()).toBe('store "phase-dom-pre"')
+        await req.render(async () => {
+          useCart().store.items.set(['apple'])
+          expect(dehydrateStores()).toEqual({ 'phase-dom-cart': { items: ['apple'] } })
+          expect(req.reason()).toBe('store "phase-dom-pre"')
+        })
       })
     } finally {
       if (had) g2.document = prev
@@ -220,17 +251,19 @@ describe('store use per request phase', () => {
 
   it('a shareAcrossRequests store lives outside the request registry, is never tracked or serialised', async () => {
     const useShared = defineStore('phase-shared', () => ({ hits: signal(0) }), { shareAcrossRequests: true })
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useShared().store.hits.set(1)
-      req.render()
-      expect(useShared().store.hits()).toBe(1)
-      expect(req.reason()).toBeUndefined()
-      expect(dehydrateStores()).toEqual({})
+      await req.render(async () => {
+        expect(useShared().store.hits()).toBe(1)
+        expect(req.reason()).toBeUndefined()
+        expect(dehydrateStores()).toEqual({})
+      })
     })
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       expect(useShared().store.hits()).toBe(1)
-      req.render()
-      expect(dehydrateStores()).toEqual({})
+      await req.render(async () => {
+        expect(dehydrateStores()).toEqual({})
+      })
     })
   })
 
@@ -251,11 +284,12 @@ describe('store use per request phase', () => {
       initial: { n: 0 },
       shareAcrossRequests: true,
     })
-    await inRequest((req) => {
+    await inRequest(async (req) => {
       useAuth().set({ user: 'alice', token: 'SECRET' })
       useHits().set({ n: 1 })
-      req.render()
-      expect(dehydrateStores()).toEqual({ 'phase-schema-auth': { user: 'alice' } })
+      await req.render(async () => {
+        expect(dehydrateStores()).toEqual({ 'phase-schema-auth': { user: 'alice' } })
+      })
     })
     await inRequest(() => {
       expect(useHits().state).toEqual({ n: 1 })

@@ -35,10 +35,13 @@ export interface RegistryEntry<T = unknown> {
    */
   applyExternal?: (value: T) => void
   /**
-   * Server only: a cookie entry whose cookie the request did not send and that
-   * nothing has written. It holds the app's default, not visitor data, so a
-   * render reading it does not make the request per-visitor (#5031 review).
-   * Cleared by the first `.set()`.
+   * Server only: an entry whose backing source the request did not supply (a
+   * cookie it did not send; browser storage, which a server never has).
+   * Whatever middleware then did with it (a default derived from the visitor,
+   * an object mutated in place, a `.set()`), the page render never reads it:
+   * `@pyreon/runtime-server` drops it when the render looks it up, so the
+   * render builds its own entry from its own call, exactly as when middleware
+   * ran outside the request (#5031 review round 5).
    */
   pristine?: boolean
 }
@@ -103,9 +106,9 @@ if (isServer) {
       ) => void
     }
   ).__PYREON_STORAGE_SET_REGISTRY_PROVIDER__ = setRegistryProvider
-  // The inert probe `@pyreon/runtime-server` asks before a request-scoped
-  // entry created before the render makes the request per-visitor: a cookie
-  // the request did not send and nothing wrote holds no visitor data.
+  // The inert probe `@pyreon/runtime-server` asks when the render looks up an
+  // entry created outside it: a pristine entry is dropped and rebuilt by the
+  // render's own call (see `RegistryEntry.pristine`).
   ;(
     globalThis as { __PYREON_STORAGE_ENTRY_INERT__?: (key: string, value: unknown) => boolean }
   ).__PYREON_STORAGE_ENTRY_INERT__ = (_key, value) => (value as RegistryEntry | undefined)?.pristine === true

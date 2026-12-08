@@ -147,23 +147,56 @@ export function _perVisitorHeaderValue(reason: string): string {
 }
 
 /**
- * Apply {@link _sharedCacheControl} to `headers` in place, naming the reason
- * in {@link PER_VISITOR_HEADER} when it downgraded them. True when it did.
+ * Headers that grant a SHARED cache (a CDN, a reverse proxy) permission to
+ * store a response, besides `Cache-Control`: the targeted fields of RFC 9213
+ * (`CDN-Cache-Control` and every vendor's `*-CDN-Cache-Control`), Fastly's
+ * and Akamai's `Surrogate-Control` / `Edge-Control`, and nginx's
+ * `X-Accel-Expires`. Each overrides `Cache-Control` at the cache it targets.
+ */
+function isSharedCacheHeader(name: string): boolean {
+  return (
+    name === 'cdn-cache-control' ||
+    name.endsWith('-cdn-cache-control') ||
+    name === 'surrogate-control' ||
+    name === 'edge-control' ||
+    name === 'x-accel-expires'
+  )
+}
+
+/**
+ * Make a per-visitor response's `headers` grant no shared cache permission to
+ * store it, in ANY header (#5031 review round 5): `Cache-Control` loses
+ * `public` / `s-maxage` / `proxy-revalidate` and gets `private` (set to
+ * `private` when absent, so neither a CDN that caches responses without
+ * `Cache-Control` by default nor an `Expires` lets it be shared), and every
+ * targeted CDN header is removed. Names the reason in
+ * {@link PER_VISITOR_HEADER}. Does nothing when the active request is not
+ * per-visitor. True when it changed anything.
+ *
  * `known`: a reason already decided for this response (an ISR HIT of a page
- * that was per-visitor when it rendered, its stored header value): the
- * downgrade applies whatever the active request says. Throws when `headers`
- * is immutable (a `Response.redirect`'s).
+ * that was per-visitor when it rendered, its stored header value): applies
+ * whatever the active request says. Throws when `headers` is immutable (a
+ * `Response.redirect`'s).
  */
 export function _privateIfPerVisitor(headers: Headers, known?: string): boolean {
-  const value = headers.get('cache-control')
   const reason = known ?? _requestPerVisitor()
-  if (value === null || reason === undefined) return false
-  const next = stripShared(value)
-  if (next === value) return false
-  headers.set('cache-control', next)
-  headers.set(PER_VISITOR_HEADER, known ?? _perVisitorHeaderValue(reason))
+  if (reason === undefined) return false
+  let changed = false
+  const value = headers.get('cache-control')
+  const next = value === null ? 'private' : stripShared(value)
+  if (next !== value) {
+    headers.set('cache-control', next)
+    changed = true
+  }
+  const targeted: string[] = []
+  headers.forEach((_v, name) => {
+    if (isSharedCacheHeader(name.toLowerCase())) targeted.push(name)
+  })
+  for (const name of targeted) headers.delete(name)
+  if (targeted.length > 0) changed = true
+  if (changed) headers.set(PER_VISITOR_HEADER, known ?? _perVisitorHeaderValue(reason))
 
-  return true
+  return changed
 }
 
 /**

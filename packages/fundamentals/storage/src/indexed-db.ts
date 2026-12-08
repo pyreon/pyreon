@@ -323,7 +323,9 @@ export function useIndexedDB<T>(
   storageSig.whenReady = () => readyPromise
   storageSig.flush = flushWrite
 
-  setEntry('indexeddb', key, storageSig, defaultValue, options)
+  const entry = setEntry('indexeddb', key, storageSig, defaultValue, options)
+  // A server has no IndexedDB: nothing in this entry came from the request.
+  if (!isBrowser()) entry.pristine = true
   releaseWithOwner('indexeddb', key)
 
   return storageSig

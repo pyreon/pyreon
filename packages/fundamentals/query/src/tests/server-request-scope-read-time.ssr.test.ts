@@ -255,7 +255,7 @@ describe('reads that hold no visitor data do not switch caching off (probe D3)',
     expect(r.headers.get('cache-control')).toBe('public, s-maxage=60')
   })
 
-  it('a cookie the request SENT, or one middleware wrote, is visitor data the render must not share', async () => {
+  it('a cookie middleware wrote that the request did not send: the render gets its own entry, as on main (#5031 round 5)', async () => {
     const Shown = () => h('p', null, `sid=${useCookie<string>('sid', '')()}`)
     const writer: Middleware = (ctx) => {
       const e = email(ctx)
@@ -263,7 +263,7 @@ describe('reads that hold no visitor data do not switch caching off (probe D3)',
     }
     const handler = createHandler({ App, routes: [{ path: '/q', component: Shown }], middleware: [pub, cookieGuard, writer] })
     const r = await handler(asAlice())
-    expect(await r.text()).toContain('sid=alice@x')
-    expect(r.headers.get('cache-control')).toBe('private')
+    expect(await r.text()).not.toContain('alice@x')
+    expect(r.headers.get('cache-control')).toBe('public, s-maxage=60')
   })
 })

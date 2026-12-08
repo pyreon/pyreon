@@ -18,12 +18,27 @@ import {
   _linkSubrequest,
   _openRequestScope,
   _perVisitorHeaderValue,
+  _privateIfPerVisitor,
   _releaseResponseBody,
   _requestPerVisitor,
   _sharedCacheControl,
 } from '../internal'
 
 const Ctx = createContext<string>('default')
+
+// Registry seams wired once, before any request opens (runtime-server wires a
+// seam the first time a request finds its setter on globalThis).
+const providers: Record<string, () => Map<string, unknown> | undefined> = {}
+
+for (const key of [
+  '__PYREON_STORE_SET_REGISTRY_PROVIDER__',
+  '__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__',
+  '__PYREON_STORAGE_SET_REGISTRY_PROVIDER__',
+]) {
+  ;(globalThis as Record<string, unknown>)[key] = (provider: () => Map<string, unknown> | undefined) => {
+    providers[key] = provider
+  }
+}
 
 async function drain(stream: ReadableStream<string>): Promise<string> {
   let out = ''
@@ -259,16 +274,21 @@ describe('#5012 review: render phase, per-visitor reads, held bodies', () => {
     (globalThis as { __PYREON_REQUEST_PHASE__?: { phase(): number; perVisitor(what: string): void } })
       .__PYREON_REQUEST_PHASE__!
 
-  it('phase: 0 outside an entry request, 1 before its render, 2 during it, 0 once it ended', async () => {
+  it('phase: 0 outside an entry request, 1 outside its render, 2 in the render frame, 0 once it ended', async () => {
     expect(seam().phase()).toBe(0)
     await runWithRequestContext(async () => expect(seam().phase()).toBe(0))
-    const scope = _openRequestScope(new Request('http://localhost/'))
+    const request = new Request('http://localhost/')
+    const scope = _openRequestScope(request)
     const seen = await scope.run(async () => {
       const before = seam().phase()
-      _beginRender()
-      return [before, seam().phase()]
+      const during = await _inRequestScope(async () => {
+        _beginRender()
+        return seam().phase()
+      }, request)
+      // Back in the middleware's frame after the render: still not the render.
+      return [before, during, seam().phase()]
     })
-    expect(seen).toEqual([1, 2])
+    expect(seen).toEqual([1, 2, 1])
     scope.release()
     expect(scope.run(() => seam().phase())).toBe(0)
     _beginRender() // no-op outside a request
@@ -533,25 +553,21 @@ describe('#5031 round 3: every request-scoped channel has a per-visitor decision
   })
 
   it('registries (#5031 round 4): an entry created before the render marks only when the render looks it up', async () => {
-    const g = globalThis as Record<string, unknown>
-    const providers: Record<string, () => Map<string, unknown> | undefined> = {}
-    for (const key of ['__PYREON_STORE_SET_REGISTRY_PROVIDER__', '__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__']) {
-      g[key] = (provider: () => Map<string, unknown> | undefined) => {
-        providers[key] = provider
-      }
-    }
     const tree = () => providers.__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__!()!
     const run = async (lookup: boolean, streaming: boolean) => {
-      const scope = _openRequestScope(new Request('http://localhost/'))
+      const request = new Request('http://localhost/')
+      const scope = _openRequestScope(request)
       try {
         return await scope.run(async () => {
           tree().set('cart', {}) // middleware creates it
           tree().get('cart') // …and reads it: before the render, not a mark
           const before = _requestPerVisitor()
-          _beginRender(streaming)
-          tree().set('own', {}) // the render's own entry
-          tree().get('own')
-          if (lookup) tree().get('cart')
+          await _inRequestScope(async () => {
+            _beginRender(streaming)
+            tree().set('own', {}) // the render's own entry
+            tree().get('own')
+            if (lookup) tree().get('cart')
+          }, request)
 
           return [before, _requestPerVisitor()]
         })
@@ -565,27 +581,90 @@ describe('#5031 round 3: every request-scoped channel has a per-visitor decision
     expect(await run(false, true)).toEqual([undefined, 'state-tree "cart"'])
   })
 
-  it('an inert probe keeps an entry the package calls inert from marking, asked when the decision is made', async () => {
+  it('#5031 round 5: middleware work still running after the render began is never the render', async () => {
+    const provider = () => providers.__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__!()
+    const request = new Request('http://localhost/late')
+    const scope = _openRequestScope(request)
+    const [during, after, phases] = await scope.run(async () => {
+      const seam = (globalThis as { __PYREON_REQUEST_PHASE__?: { phase(): number } }).__PYREON_REQUEST_PHASE__!
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      // An un-awaited middleware continuation, started before the render.
+      const late = gate.then(() => {
+        const phase = seam.phase()
+        provider()!.set('session', { user: 'alice' })
+        return phase
+      })
+      let during: string | undefined
+      let renderPhase = 0
+      await _inRequestScope(async () => {
+        _beginRender()
+        renderPhase = seam.phase()
+        provider()!.set('view', {}) // the render's own
+        during = _requestPerVisitor()
+        release()
+        await late
+        provider()!.get('session') // the render reads what the late write put there
+      }, request)
+
+      return [during, _requestPerVisitor(), [await late, renderPhase]]
+    })
+    scope.release()
+    expect(during).toBeUndefined()
+    expect(phases).toEqual([1, 2])
+    expect(after).toBe('state-tree "session"')
+  })
+
+  it('#5031 round 5: a render joining a request that already ended gets a fresh scope, never the ended one', async () => {
+    const request = new Request('http://localhost/ended')
+    const scope = _openRequestScope(request)
+    let resume!: () => void
+    const parked = new Promise<void>((r) => (resume = r))
+    let lateOwner: unknown
+    let lateCtx: string | undefined
+    const done = scope.run(async () => {
+      provide(Ctx, 'visitor-state')
+      void parked.then(() =>
+        _inRequestScope(async () => {
+          lateOwner = _requestOwner()
+          lateCtx = useContext(Ctx)
+        }, request),
+      )
+    })
+    await done
+    const owner = await scope.run(async () => _requestOwner())
+    scope.release() // the response is done: the request ends
+    resume()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(lateOwner).not.toBeNull()
+    expect(lateOwner).not.toBe(owner)
+    expect(lateCtx).toBe('default')
+  })
+
+  it('an inert entry (its source absent from the request) is dropped when the render looks it up: the render builds its own', async () => {
     const g = globalThis as Record<string, unknown>
-    let provider: () => Map<string, unknown> | undefined = () => undefined
-    g.__PYREON_STORAGE_SET_REGISTRY_PROVIDER__ = (p: typeof provider) => {
-      provider = p
-    }
+    const provider = () => providers.__PYREON_STORAGE_SET_REGISTRY_PROVIDER__!()
     g.__PYREON_STORAGE_ENTRY_INERT__ = (_key: string, value: unknown) => (value as { pristine?: boolean }).pristine === true
     try {
-      const scope = _openRequestScope(new Request('http://localhost/'))
-      const reasons = await scope.run(async () => {
-        const absent = { pristine: true }
-        provider()!.set('entry:cookie:sid', absent)
-        _beginRender()
-        provider()!.get('entry:cookie:sid')
-        const inert = _requestPerVisitor()
-        absent.pristine = false // written later (an un-awaited `.set()`)
+      const request = new Request('http://localhost/')
+      const scope = _openRequestScope(request)
+      const result = await scope.run(async () => {
+        const fromMiddleware = { pristine: true, value: 'alice@x' } // a default derived from the visitor
+        provider()!.set('entry:cookie:greet', fromMiddleware)
+        provider()!.set('entry:cookie:sid', { pristine: false, value: 'alice' }) // a cookie the request sent
 
-        return [inert, _requestPerVisitor()]
+        return _inRequestScope(async () => {
+          _beginRender()
+          const seen = provider()!.get('entry:cookie:greet')
+          const stillThere = provider()!.has('entry:cookie:greet')
+          const reasonInert = _requestPerVisitor()
+          provider()!.get('entry:cookie:sid')
+
+          return [seen, stillThere, reasonInert, _requestPerVisitor()]
+        }, request)
       })
       scope.release()
-      expect(reasons).toEqual([undefined, 'storage "entry:cookie:sid"'])
+      expect(result).toEqual([undefined, false, undefined, 'storage "entry:cookie:sid"'])
     } finally {
       delete g.__PYREON_STORAGE_ENTRY_INERT__
     }
@@ -621,5 +700,196 @@ describe('a second copy of request-scope.ts (zero aliases the package to a path)
     scope.release()
     expect(owner).not.toBeNull()
     expect(html).toContain('from-middleware')
+  })
+})
+
+describe('#5031 round 5: the render has its own styler bag', () => {
+  it('rules middleware inserted are not the page’s', async () => {
+    const bagOf = () =>
+      (globalThis as { __PYREON_STYLER_REQUEST_STATE__?: () => Record<string, unknown> | undefined }).__PYREON_STYLER_REQUEST_STATE__!()
+    const request = new Request('http://localhost/styles')
+    const scope = _openRequestScope(request)
+    const [mw, render] = await scope.run(async () => {
+      const mwBag = bagOf()!
+      mwBag.fromMiddleware = '.alice{color:red}'
+      const renderBag = await _inRequestScope(async () => {
+        _beginRender()
+        return bagOf()
+      }, request)
+
+      return [mwBag, renderBag]
+    })
+    scope.release()
+    expect(render).toBeDefined()
+    expect(render).not.toBe(mw)
+    expect(render!.fromMiddleware).toBeUndefined()
+  })
+})
+
+describe('#5031 round 5: a per-visitor response grants no shared cache permission in any header', () => {
+  type Seam = { perVisitor(what: string): void; createdBeforeRender(what: string): void; renderBegun(): boolean }
+  const seam = () => (globalThis as { __PYREON_REQUEST_PHASE__?: Seam }).__PYREON_REQUEST_PHASE__!
+
+  it('strips every targeted CDN header and makes Cache-Control private (set when absent)', async () => {
+    const scope = _openRequestScope(new Request('http://localhost/h'))
+    const [marked, absent, clean, known] = await scope.run(async () => {
+      const anon = new Headers({ 'cache-control': 'public, s-maxage=60', 'cdn-cache-control': 'max-age=60' })
+      const unchanged = _privateIfPerVisitor(anon)
+      // `known`: a stored per-visitor page, whatever the active request says.
+      const stored = new Headers({ 'cache-control': 'public' })
+      _privateIfPerVisitor(stored, 'store')
+      seam().perVisitor('store "session"')
+      const h = new Headers({
+        'cache-control': 'public, s-maxage=60, max-age=10',
+        'CDN-Cache-Control': 'public, max-age=60',
+        'Vercel-CDN-Cache-Control': 'max-age=60',
+        'surrogate-control': 'max-age=60',
+        'edge-control': 'cache-maxage=60s',
+        'x-accel-expires': '60',
+        expires: 'Thu, 01 Jan 2099 00:00:00 GMT',
+      })
+      _privateIfPerVisitor(h)
+      const none = new Headers()
+      _privateIfPerVisitor(none)
+      const already = new Headers({ 'cache-control': 'private' })
+
+      return [h, none, [unchanged, _privateIfPerVisitor(already), anon.get('cdn-cache-control')], stored]
+    })
+    scope.release()
+    expect(Object.fromEntries(marked as Headers)).toEqual({
+      'cache-control': 'private, max-age=10',
+      expires: 'Thu, 01 Jan 2099 00:00:00 GMT',
+      'x-pyreon-per-visitor': 'store "session"',
+    })
+    expect((absent as Headers).get('cache-control')).toBe('private')
+    expect(clean).toEqual([false, false, 'max-age=60'])
+    expect((known as Headers).get('cache-control')).toBe('private')
+    expect((known as Headers).get('x-pyreon-per-visitor')).toBe('store')
+  })
+
+  it('stream: a query (or any package state) created before the render marks the streamed page; renderBegun is per request', async () => {
+    const request = new Request('http://localhost/stream')
+    const scope = _openRequestScope(request)
+    const [begunBefore, inRender, nested, reason] = await scope.run(async () => {
+      const before = seam().renderBegun()
+      seam().createdBeforeRender('query ["me"]')
+      const [during, inner] = await _inRequestScope(async () => {
+        _beginRender(true)
+        // A render inside the render (a fragment) stays the render.
+        const innerPhase = await _inRequestScope(async () => (globalThis as { __PYREON_REQUEST_PHASE__?: { phase(): number } }).__PYREON_REQUEST_PHASE__!.phase(), request)
+        return [seam().renderBegun(), innerPhase]
+      }, request)
+
+      return [before, during, inner, _requestPerVisitor()]
+    })
+    scope.release()
+    expect([begunBefore, inRender, nested]).toEqual([false, true, 2])
+    expect(reason).toBe('query ["me"]')
+  })
+})
+
+describe('#5031 round 5: registry paths', () => {
+  type Seam = { preRender(map: Map<string, unknown>, key: string): boolean }
+  const seam = () => (globalThis as { __PYREON_REQUEST_PHASE__?: Seam }).__PYREON_REQUEST_PHASE__!
+  const store = () => providers.__PYREON_STORE_SET_REGISTRY_PROVIDER__!()!
+  const storage = () => providers.__PYREON_STORAGE_SET_REGISTRY_PROVIDER__!()!
+
+  /** A value shaped like a store: `subscribe(cb)` returning its unsubscribe. */
+  function fakeStore(fireAtOnce = false) {
+    const subs = new Set<() => void>()
+    let unsubscribed = 0
+    return {
+      subscribe(cb: () => void) {
+        subs.add(cb)
+        if (fireAtOnce) cb()
+        return () => {
+          unsubscribed++
+          subs.delete(cb)
+        }
+      },
+      write: () => {
+        for (const cb of [...subs]) cb()
+      },
+      get unsubscribed() {
+        return unsubscribed
+      },
+    }
+  }
+
+  it('a write to a store created before the render marks the request, once; preRender reports what was created outside the render', async () => {
+    const request = new Request('http://localhost/watch')
+    const scope = _openRequestScope(request)
+    const out = await scope.run(async () => {
+      const session = fakeStore()
+      const eager = fakeStore(true)
+      store().set('session', session)
+      store().set('eager', eager) // a subscribe that notifies at once: unsubscribed at once
+      const before = _requestPerVisitor()
+      session.write()
+      session.write()
+      const pre = [seam().preRender(store(), 'session'), seam().preRender(new Map(), 'session')]
+
+      return [before, _requestPerVisitor(), session.unsubscribed, eager.unsubscribed, pre]
+    })
+    scope.release()
+    expect(out).toEqual(['store "eager"', 'store "eager"', 1, 1, [true, false]])
+  })
+
+  it('a frame outside the render READING after the render began marks the request and keeps the entry out of the page', async () => {
+    const request = new Request('http://localhost/late-read')
+    const scope = _openRequestScope(request)
+    const out = await scope.run(async () => {
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      const late = gate.then(() => store().get('cart'))
+      await _inRequestScope(async () => {
+        _beginRender()
+        store().set('cart', { items: [] }) // the render creates it
+        release()
+        await late
+      }, request)
+
+      return [_requestPerVisitor(), seam().preRender(store(), 'cart')]
+    })
+    scope.release()
+    expect(out).toEqual(['store "cart"', true])
+  })
+
+  it('stream: an inert entry created before the render does not mark the streamed page', async () => {
+    const g = globalThis as Record<string, unknown>
+    g.__PYREON_STORAGE_ENTRY_INERT__ = (_key: string, value: unknown) => (value as { pristine?: boolean }).pristine === true
+    try {
+      const request = new Request('http://localhost/stream-inert')
+      const scope = _openRequestScope(request)
+      const reason = await scope.run(async () => {
+        storage().set('entry:cookie:greet', { pristine: true })
+        return _inRequestScope(async () => {
+          _beginRender(true)
+          return _requestPerVisitor()
+        }, request)
+      })
+      scope.release()
+      expect(reason).toBeUndefined()
+    } finally {
+      delete g.__PYREON_STORAGE_ENTRY_INERT__
+    }
+  })
+
+  it('a registry disposer that throws is reported, never thrown out of the request end', async () => {
+    const g = globalThis as Record<string, unknown>
+    const prev = g.__PYREON_STORE_DISPOSE_REGISTRY__
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    g.__PYREON_STORE_DISPOSE_REGISTRY__ = () => {
+      throw new Error('boom')
+    }
+    try {
+      const scope = _openRequestScope(new Request('http://localhost/dispose'))
+      await scope.run(async () => void store().set('x', {}))
+      expect(() => scope.release()).not.toThrow()
+      expect(String(error.mock.calls[0]?.[0])).toContain('Disposing the request registry')
+    } finally {
+      g.__PYREON_STORE_DISPOSE_REGISTRY__ = prev
+      error.mockRestore()
+    }
   })
 })

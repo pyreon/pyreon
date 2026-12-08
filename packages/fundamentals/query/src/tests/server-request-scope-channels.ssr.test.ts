@@ -184,7 +184,11 @@ describe('queries: a fetch middleware STARTED is the middleware’s, even when i
     const html = await res.text()
     expect(html).not.toContain('perms')
     expect(html).toContain('[[&quot;mine&quot;]]')
-    expect(res.headers.get('x-pyreon-per-visitor')).toBeNull() // no public header to downgrade
+    // The render's dehydrate read a query middleware created: per-visitor, and a
+    // per-visitor response always says `private` (#5031 round 5), even when the
+    // app set no Cache-Control.
+    expect(res.headers.get('cache-control')).toBe('private')
+    expect(res.headers.get('x-pyreon-per-visitor')).toBe('query ["perms"]')
     const pub: Middleware = (ctx) => void ctx.headers.set('cache-control', 'public, s-maxage=60')
     // The render's dehydrate enumerates the cache, which holds a query middleware
     // created: read-time rule, per-visitor (conservative: it cannot tell an empty one).

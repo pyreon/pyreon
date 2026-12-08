@@ -418,12 +418,13 @@ export function createISRHandler(
       // oxlint-disable-next-line no-console
       console.warn(
         `[Pyreon ISR] Not caching ${key} (and any page of this handler with the same cause; warned once): the ` +
-          `render used request-scoped state this request's middleware, API route or action created or wrote before ` +
-          `it (${reason}), so the page may show this ` +
-          "visitor's data. It is served uncached (x-isr-cache: BYPASS, x-pyreon-per-visitor names the cause). To " +
-          'cache it per visitor: a `cacheKey` keyed on the visitor AND `cacheKeyPerVisitor: true`. For a page meant ' +
-          "to be public: do not create per-visitor state in this route's middleware (read it in the loader instead), " +
-          'or declare process-wide state `shareAcrossRequests: true`.',
+          `render used request-scoped state this request's middleware, API route or action created or wrote ` +
+          `outside the render (${reason}), so the page may show this visitor's data. It is served uncached ` +
+          '(x-isr-cache: BYPASS, x-pyreon-per-visitor names the cause). Two ways to keep anonymous visitors ' +
+          'cached: (1) in middleware, create the session store (or any request state) only when the request ' +
+          'carries a session (a cookie or token), so anonymous requests touch nothing; or (2) a `cacheKey` keyed ' +
+          "on the visitor with anonymous visitors on one key (`(req) => path + '::' + (sessionId ?? 'anon')`) AND " +
+          '`cacheKeyPerVisitor: true`. Process-wide state: declare it `shareAcrossRequests: true`.',
       )
     }
 
@@ -789,6 +790,10 @@ export function createISRHandler(
 
     const url = new URL(req.url)
     const key = deriveKey(req, url)
+    // This request's middleware already wrote per-visitor state (a session it
+    // filled): the shared entry under a key that is not per visitor is not
+    // this visitor's page. Render it (uncached) instead of serving the HIT.
+    if (!perVisitorKey && _requestPerVisitor() !== undefined) return renderMiss(req, url, key)
     // The store's `get` is responsible for any LRU bookkeeping — the
     // default in-memory store does delete + re-insert so hot paths
     // survive eviction. External stores (Redis/KV) rely on their own

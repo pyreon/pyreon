@@ -311,7 +311,9 @@ export function createStorageSignal<T>(
     sig.set(value)
   }
 
-  setEntry(backend, key, storageSig, defaultValue, options, applyExternal)
+  const entry = setEntry(backend, key, storageSig, defaultValue, options, applyExternal)
+  // A server has no browser storage: nothing in this entry came from the request.
+  if (!isBrowser()) entry.pristine = true
 
   return storageSig
 }

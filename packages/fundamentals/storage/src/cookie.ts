@@ -1,5 +1,5 @@
 import { signal, wrapSignal } from '@pyreon/reactivity'
-import { getEntry, type RegistryEntry, releaseWithOwner, retainEntry, setEntry, warnIfOptionsDiffer } from './registry'
+import { getEntry, releaseWithOwner, retainEntry, setEntry, warnIfOptionsDiffer } from './registry'
 import type { CookieOptions, StorageSignal } from './types'
 import { attempt, deserialize, isBrowser, serialize } from './utils'
 
@@ -270,10 +270,8 @@ export function useCookie<T>(
   // A cookie write the browser refuses (`document.cookie` throws in a
   // sandboxed document) must not escape `.set()` / `.remove()` after the signal
   // already moved: it goes to `onError`, like every other backend (#4812).
-  let entry: RegistryEntry<T> | undefined
   const storageSig = wrapSignal(sig, {
     set: (value: T) => {
-      if (entry !== undefined) entry.pristine = false
       sig.set(value)
       attempt(options, () => writeCookie(key, value, options))
     },
@@ -286,9 +284,9 @@ export function useCookie<T>(
     attempt(options, () => deleteCookie(key, options))
   }
 
-  entry = setEntry('cookie', key, storageSig, defaultValue, options)
-  // A cookie the request did not send: until written, the entry holds the
-  // app's default, never visitor data (see `RegistryEntry.pristine`).
+  const entry = setEntry('cookie', key, storageSig, defaultValue, options)
+  // A cookie the request did not send: nothing in this entry came from the
+  // request (see `RegistryEntry.pristine`).
   if (raw === null) entry.pristine = true
   releaseWithOwner('cookie', key)
 

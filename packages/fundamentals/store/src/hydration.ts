@@ -60,9 +60,11 @@ const _ssrExcluded = new WeakSet<object>()
 // holds the visitor's data cannot be told from how it was written: middleware
 // can fill it with `set`, by mutating a signal's object in place, through a
 // plain field, or with a write that lands after the render began. So the rule
-// is about WHERE the store was created, not how it was written:
+// is about WHERE the store was created (inside the render's own async frame or
+// not), not how it was written:
 //
-// - a store created before the render is never written into the page unless
+// - a store created outside the render (before it, or by middleware work
+//   still running after it began) is never written into the page unless
 //   it opts in with `sendToPage: [fields]` (and then only those fields), even
 //   when the render reads it. The page still RENDERS with it; the browser
 //   starts that store from its own `setup()` values.
