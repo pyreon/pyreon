@@ -480,19 +480,6 @@ function forEachChild(node: N, cb: (child: N) => void): void {
  */
 const HOLE_SENTINEL = String.fromCharCode(0)
 
-/** `condStaticExpr` leaves: evaluating one reads nothing (a function's body is not run). */
-const COND_STATIC_LEAF = new Set([
-  'StringLiteral',
-  'NumericLiteral',
-  'BooleanLiteral',
-  'NullLiteral',
-  'BigIntLiteral',
-  'RegExpLiteral',
-  'Literal',
-  'ArrowFunctionExpression',
-  'FunctionExpression',
-])
-
 function jsxTagName(node: N): string {
   const opening = node.openingElement
   if (!opening) return ''
@@ -6322,12 +6309,10 @@ export function transformJSX_JS(
   function condArm(raw: N): string | N | null {
     const b = unwrapTypeLayers(raw)
     if (b.type === 'Identifier') return b.name === 'undefined' ? 'null' : null
-    if (b.type === 'NullLiteral' || b.type === 'BooleanLiteral') return 'null'
-    if (b.type === 'StringLiteral' || b.type === 'NumericLiteral') return `() => ${code.slice(b.start, b.end)}`
     if (b.type === 'Literal') {
-      if (b.value === null || typeof b.value === 'boolean') return b.regex ? null : 'null'
-      if (typeof b.value === 'string' || typeof b.value === 'number') return `() => ${code.slice(b.start, b.end)}`
-      return null
+      const t = typeof b.value
+      if (b.regex || t === 'bigint') return null
+      return b.value === null || t === 'boolean' ? 'null' : `() => ${code.slice(b.start, b.end)}`
     }
     if (b.type !== 'JSXElement' && b.type !== 'JSXFragment') return null
     if (!condJsxPure(b)) return null
@@ -6347,11 +6332,8 @@ export function transformJSX_JS(
       if (node.openingElement.name.type === 'JSXMemberExpression' || !jsxAttrs(node).every(condAttrPure)) return false
     }
     for (const c of jsxChildren(node)) {
-      if (c.type === 'JSXSpreadChild') return false
-      if ((c.type === 'JSXElement' || c.type === 'JSXFragment') && !condJsxPure(c)) return false
-      if (c.type === 'JSXExpressionContainer' && c.expression.type !== 'JSXEmptyExpression' && !condValuePure(c.expression, false)) {
-        return false
-      }
+      const e = c.type === 'JSXExpressionContainer' ? c.expression : c
+      if (e.type === 'JSXSpreadChild' || (e.type !== 'JSXText' && e.type !== 'JSXEmptyExpression' && !condValuePure(e, false))) return false
     }
 
     return true
@@ -6360,13 +6342,11 @@ export function transformJSX_JS(
   /** One attribute of a `condJsxPure` element (a spread refuses). */
   function condAttrPure(a: N): boolean {
     if (a.type !== 'JSXAttribute') return false
-    const v = a.value
-    if (!v) return true
-    if (v.type === 'JSXElement' || v.type === 'JSXFragment') return condJsxPure(v)
-    if (v.type !== 'JSXExpressionContainer' || v.expression.type === 'JSXEmptyExpression') return true
+    const e = a.value?.type === 'JSXExpressionContainer' ? a.value.expression : a.value
+    if (!e || e.type === 'JSXEmptyExpression') return true
     const nm = jsxAttrName(a)
 
-    return condValuePure(v.expression, nm === 'key' || nm === 'ref' || EVENT_RE.test(nm))
+    return condValuePure(e, nm === 'key' || nm === 'ref' || EVENT_RE.test(nm))
   }
 
   /**
@@ -6400,7 +6380,9 @@ export function transformJSX_JS(
    */
   function condStaticExpr(raw: N): boolean {
     const n = unwrapTypeLayers(raw)
-    if (COND_STATIC_LEAF.has(n.type)) return true
+    // Leaves (oxc's ESTree): any `Literal` (string, number, boolean, null,
+    // bigint, regex) and a function literal, whose body is not run.
+    if (n.type === 'Literal' || n.type.endsWith('FunctionExpression')) return true
     if (n.type === 'Identifier') return !isDynamic(n)
     if (n.type === 'JSXElement' || n.type === 'JSXFragment') return condJsxPure(n)
 
@@ -6415,9 +6397,8 @@ export function transformJSX_JS(
       case 'UnaryExpression':
         return n.operator !== 'delete' && condStaticExpr(n.argument)
       case 'BinaryExpression':
-        return n.operator !== 'in' && n.operator !== 'instanceof' && condStaticExpr(n.left) && condStaticExpr(n.right)
       case 'LogicalExpression':
-        return condStaticExpr(n.left) && condStaticExpr(n.right)
+        return n.operator !== 'in' && n.operator !== 'instanceof' && condStaticExpr(n.left) && condStaticExpr(n.right)
       case 'ConditionalExpression':
         return condStaticExpr(n.test) && condStaticExpr(n.consequent) && condStaticExpr(n.alternate)
       case 'ArrayExpression':
@@ -6431,10 +6412,7 @@ export function transformJSX_JS(
 
   /** One property of an object literal under `condStaticExpr` (a spread refuses). */
   function condStaticProp(p: N): boolean {
-    if (p.type !== 'Property' && p.type !== 'ObjectProperty' && p.type !== 'ObjectMethod') return false
-    if (p.computed && !condStaticExpr(p.key)) return false
-
-    return p.type === 'ObjectMethod' || condStaticExpr(p.value)
+    return p.type === 'Property' && (!p.computed || condStaticExpr(p.key)) && condStaticExpr(p.value)
   }
 
   /** Fully static DOM subtree: literal/valueless attributes, text, static elements. */
@@ -6442,7 +6420,7 @@ export function transformJSX_JS(
     if (isComponentElement(node)) return false
     for (const a of jsxAttrs(node)) {
       if (a.type !== 'JSXAttribute') return false
-      if (a.value && a.value.type !== 'StringLiteral' && a.value.type !== 'Literal') return false
+      if (a.value && a.value.type !== 'Literal') return false
       const nm = jsxAttrName(a)
       if (nm === 'key' || nm === 'ref' || nm === 'dangerouslySetInnerHTML' || EVENT_RE.test(nm)) return false
     }
@@ -6463,8 +6441,7 @@ export function transformJSX_JS(
    * static subtree registers nothing and sets no import flag.
    */
   function staticBranchHtml(node: N): string | null {
-    if (wrappedJsxDepth > 0 || isSelfClosing(node) || SVG_ROOT_TAGS.has(jsxTagName(node))) return null
-    if (!isStaticDomJsx(node)) return null
+    if (wrappedJsxDepth > 0 || isSelfClosing(node) || SVG_ROOT_TAGS.has(jsxTagName(node)) || !isStaticDomJsx(node)) return null
     // The template emitter's OWN eligibility (`tryTemplateEmit`): raw-text
     // elements, void elements written with children and property-only
     // attributes (`defaultValue`, `textContent`, …) are refused there, so they
@@ -7954,26 +7931,18 @@ export function transformJSX_JS(
      * expression body is lowered by its body. Mirrors the Rust `cond_expr`.
      */
     function condChildExpr(childExpr: N): N {
-      if (childExpr.type !== 'ArrowFunctionExpression' || childExpr.body?.type === 'BlockStatement') return childExpr
       // An `async` arrow returns a promise, not the conditional (main's emit).
-      if (childExpr.async || (childExpr.params?.length ?? 0) !== 0) return childExpr
-
-      return unwrapTypeLayers(childExpr.body)
+      return childExpr.type !== 'ArrowFunctionExpression' || childExpr.body?.type === 'BlockStatement' || childExpr.async || childExpr.params?.length
+        ? childExpr
+        : unwrapTypeLayers(childExpr.body)
     }
 
     function emitCondChild(expr: N, parentRef: string, childNodeIdx: number, sole: boolean): boolean {
-      let test: N
-      let cons: N
-      let alt: N | null
-      if (expr.type === 'ConditionalExpression') {
-        test = expr.test
-        cons = expr.consequent
-        alt = expr.alternate
-      } else if (expr.type === 'LogicalExpression' && expr.operator === '&&') {
-        test = expr.left
-        cons = expr.right
-        alt = null
-      } else return false
+      const amp = expr.type === 'LogicalExpression' && expr.operator === '&&'
+      if (!amp && expr.type !== 'ConditionalExpression') return false
+      const test: N = amp ? expr.left : expr.test
+      const cons: N = amp ? expr.right : expr.consequent
+      const alt: N | null = amp ? null : expr.alternate
       if (!isDynamic(test) || containsJSXInExpr(test)) return false
       const a = condArm(cons)
       if (a === null) return false
@@ -7982,21 +7951,15 @@ export function transformJSX_JS(
       // Both arms qualify: from here on the emit is committed (holes register).
       const t = unwrapTypeLayers(test)
       const direct = tryDirectSignalRef(t, true)
-      let testArg: string
-      let receiver = ''
-      if (direct !== null && (!direct.isMember || direct.receiver !== null)) {
-        testArg = direct.ref
-        if (direct.receiver !== null) receiver = direct.receiver
-      } else testArg = `() => (${sliceExpr(t)})`
-      const armArg = (arm: string | N): string =>
-        typeof arm === 'string' ? arm : `() => (${registerHole(arm)})`
-      const aArg = armArg(a)
-      const bArg = armArg(b)
+      const useDirect = direct !== null && (!direct.isMember || direct.receiver !== null)
+      const receiver = useDirect ? direct.receiver : null
+      const armArg = (arm: string | N): string => (typeof arm === 'string' ? arm : `() => (${registerHole(arm)})`)
+      const args = [useDirect ? direct.ref : `() => (${sliceExpr(t)})`, armArg(a), armArg(b), parentRef]
       needsCondImport = true
-      const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
-      const d = nextDisp()
-      const tail = receiver !== '' ? `, ${sole ? 1 : 0}, ${receiver}` : sole ? ', 1' : ''
-      bindLines.push(`const ${d} = _cond(${testArg}, ${aArg}, ${bArg}, ${parentRef}, ${placeholder}${tail})`)
+      args.push(hoistPlaceholderRef(parentRef, childNodeIdx))
+      if (receiver) args.push(sole ? '1' : '0', receiver)
+      else if (sole) args.push('1')
+      bindLines.push(`const ${nextDisp()} = _cond(${args.join(', ')})`)
 
       return true
     }
