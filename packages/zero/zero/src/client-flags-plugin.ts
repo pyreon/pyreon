@@ -81,9 +81,9 @@ const SERVER_ISLAND_MODULE =
 
 /**
  * `island()` and the island prop encoder: `@pyreon/server`'s `island.ts` and
- * `island-codec.ts` (from `lib/`, the `_chunks/island-<hash>.js` chunk; the
- * lib build keeps the encoder in a chunk with the decoder, so there it stays
- * with the runtime). The browser runs them only when an island renders
+ * `island-codec.ts` (from `lib/`, the `_chunks/island-<hash>.js` chunk that
+ * `@pyreon/server`'s own build makes of both, apart from the decoder; see its
+ * `vl-tools.config.mjs`). The browser runs them only when an island renders
  * another `island()` (a demo that embeds a live chart); hydrating an island
  * needs the decoder (`island-decode.ts`) alone. In the runtime group, every
  * islands-only page downloaded them: 1,147 B gzip per page on pyreon.dev.
