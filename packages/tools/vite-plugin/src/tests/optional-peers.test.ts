@@ -38,29 +38,36 @@ write(
     },
   }),
 )
+
 write(
   join(pkg, 'lib', 'index.js'),
   "import { tag } from 'regulardep'\n" +
     'export const regular = tag\n' +
     "export async function loadPeer() { const m = await import('fakepeer'); return m.default.hello() }\n",
 )
+
 write(
   join(pkg, 'lib', 'plain.js'),
   "export async function loadPlain() { const m = await import('plainpeer'); return m.default.hello() }\n",
 )
+
 // The peer's graph names a module that is installed nowhere.
 write(join(pkg, 'node_modules', 'fakepeer', 'package.json'), JSON.stringify({ name: 'fakepeer', main: 'index.js' }))
+
 write(
   join(pkg, 'node_modules', 'fakepeer', 'index.js'),
   "exports.hello = () => 'PEER_SOURCE'\n" +
     "exports.s3 = function () { return require('@aws-sdk/client-s3-not-installed') }\n",
 )
+
 write(join(pkg, 'node_modules', 'plainpeer', 'package.json'), JSON.stringify({ name: 'plainpeer', main: 'index.js' }))
 write(join(pkg, 'node_modules', 'plainpeer', 'index.js'), "exports.hello = () => 'PLAIN_PEER_SOURCE'\n")
+
 write(
   join(pkg, 'node_modules', 'regulardep', 'package.json'),
   JSON.stringify({ name: 'regulardep', type: 'module', main: 'index.js' }),
 )
+
 write(join(pkg, 'node_modules', 'regulardep', 'index.js'), "export const tag = 'REGULAR_SOURCE'\n")
 
 write(join(app, 'package.json'), JSON.stringify({ name: 'app', type: 'module' }))
