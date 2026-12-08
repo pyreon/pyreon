@@ -76,7 +76,10 @@ describe('a binding first run matches the queue in and out of a batch', () => {
       expect(logs[1]).toEqual(['bind:0', 'bind:1', 'returned', 'watch-t:1', 'end:1'])
     })
 
-    it(`${name}: a first run that throws keeps the edges it made and leaves no batch window open`, () => {
+    // A first run that throws never hands its disposer to anyone (the error
+    // leaves the mount), so the binding disposes itself: before, it stayed
+    // linked and re-ran on every write as an orphan (pre-existing on main).
+    it(`${name}: a first run that throws disposes the binding and leaves no batch window open`, () => {
       const results = MODES.map((mode) => {
         const s = signal(0)
         const after = signal(0)
@@ -98,9 +101,12 @@ describe('a binding first run matches the queue in and out of a batch', () => {
         // No window left open: an unbatched write flushes on its own.
         after.set(7)
 
+        // The orphan check: a write to the source the failed run read must not re-run it.
+        s.set(1)
+
         return { threw, seen, edges: edgeCount(s) }
       })
-      expect(results[0]).toEqual({ threw: true, seen: 7, edges: 1 })
+      expect(results[0]).toEqual({ threw: true, seen: 7, edges: 0 })
       expect(results[1]).toEqual(results[0])
     })
 

@@ -19,6 +19,8 @@ import {
   type WatcherNode,
   _b,
   _cx,
+  _ownerStamp,
+  _report,
   _t,
   endBatch,
   purgeDeps,
@@ -174,6 +176,14 @@ export function _exitCleanupFrame(token: CleanupFrameToken): (() => void)[] | nu
 // no-nested-effects case allocates nothing.
 const LAZY_INNER: unknown[] = []
 
+/**
+ * The disposer an effect handle's `dispose` returns, made on first read and
+ * kept, so `e.dispose === e.dispose` (a handler removed by identity, an
+ * `onCleanup(e.dispose)` compared later). A WeakMap, not a field: most handles
+ * never read `dispose`, and a field would cost every effect 8 B.
+ */
+const _disposers = /* @__PURE__ */ new WeakMap<EffectNode, () => void>()
+
 // Inner-effect collector state lives on `_t` (graph.ts) so `runUntracked` can
 // suspend it in lock-step with `_t.e`.
 
@@ -189,7 +199,7 @@ class EffectNode implements WatcherNode, Effect {
   // names (each documented here). The fields without an initializer are
   // `declare`d: the constructor assigns them, so a class field would only add
   // a redundant `undefined` define (and its bytes) first.
-  _f = 0
+  declare _f: number
   _deps: Link | null = null
   _depsTail: Link | null = null
   declare _fn: () => (() => void) | void
@@ -205,6 +215,8 @@ class EffectNode implements WatcherNode, Effect {
   declare _snap: unknown
 
   constructor(fn: () => (() => void) | void, scope: EffectScope | null, snap: unknown) {
+    // Owner depth (see `D_SHIFT` in graph.ts); no flags yet.
+    this._f = _ownerStamp()
     this._fn = fn
     this._scope = scope
     this._snap = snap
@@ -252,7 +264,7 @@ class EffectNode implements WatcherNode, Effect {
       // run's registrations are assigned, not merged.
       if (typeof ret === 'function') this._ret = ret
     } catch (err) {
-      _errorHandler(err)
+      _report(err)
     } finally {
       _t.e = prevSub
       const f = this._f & ~F_RUNNING
@@ -293,32 +305,40 @@ class EffectNode implements WatcherNode, Effect {
 
   /** `td` (tear down): dispose the inner effects, then run the cleanups, in registration order. */
   _td(): void {
-    const inner = this._in
-    if (inner !== null) {
-      this._in = null
-      // Inner entries are EffectNodes (only `effect()` registers into a run's
-      // window), and `_dispose` reports its cleanups' errors itself.
-      for (const ie of inner) (ie as EffectNode)._dispose()
-    }
-    const cleanups = this._onc
-    if (cleanups !== null) {
-      this._onc = null
-      for (const c of cleanups) {
+    // Teardown is not part of any run: a cleanup's reads (and an inner
+    // effect's) must not link to whatever run disposed this effect.
+    const prevSub = _t.e
+    if (prevSub !== null) _t.e = null
+    try {
+      const inner = this._in
+      if (inner !== null) {
+        this._in = null
+        // Inner entries are EffectNodes (only `effect()` registers into a run's
+        // window), and `_dispose` reports its cleanups' errors itself.
+        for (const ie of inner) (ie as EffectNode)._dispose()
+      }
+      const cleanups = this._onc
+      if (cleanups !== null) {
+        this._onc = null
+        for (const c of cleanups) {
+          try {
+            c()
+          } catch (err) {
+            _errorHandler(err)
+          }
+        }
+      }
+      const cleanup = this._ret
+      if (cleanup !== undefined) {
+        this._ret = undefined
         try {
-          c()
+          cleanup()
         } catch (err) {
           _errorHandler(err)
         }
       }
-    }
-    const cleanup = this._ret
-    if (cleanup !== undefined) {
-      this._ret = undefined
-      try {
-        cleanup()
-      } catch (err) {
-        _errorHandler(err)
-      }
+    } finally {
+      if (prevSub !== null) _t.e = prevSub
     }
   }
 
@@ -337,7 +357,13 @@ class EffectNode implements WatcherNode, Effect {
    * `const stop = effect(…).dispose`). Framework code calls `_dispose()`.
    */
   get dispose(): () => void {
-    return () => this._dispose()
+    let d = _disposers.get(this)
+    if (d === undefined) {
+      d = () => this._dispose()
+      _disposers.set(this, d)
+    }
+
+    return d
   }
 
   /** Assigning `handle.dispose` (as on the old plain-object handle) shadows it. */
@@ -677,13 +703,18 @@ function firstRun(node: BindingNode): void {
     const prevSub = _t.e
     _t.e = node
     node._f |= F_RUNNING
+    let ok = false
     try {
       node._fn()
+      ok = true
     } finally {
       _t.e = prevSub
       const f = node._f & ~F_RUNNING
-      node._f = f
-      if ((f & F_DISPOSED) !== 0) unlinkAllDeps(node)
+      // A first run that THREW never hands its disposer to anyone (the error
+      // leaves the mount), so nothing could ever unsubscribe it: dispose it
+      // here, or it stays linked and re-runs on every write as an orphan.
+      node._f = ok ? f : f | F_DISPOSED
+      if (!ok || (f & F_DISPOSED) !== 0) unlinkAllDeps(node)
     }
     // Re-queued by its own write (it wrote a signal it had read): settle now.
     if ((node._f & (F_QUEUED | F_DISPOSED)) === F_QUEUED) settleFirstRun(node)
@@ -704,7 +735,7 @@ function firstRun(node: BindingNode): void {
 export function _bind(fn: () => void): () => void {
   // Capture the snapshot at SETUP; re-runs restore it.
   const cap = _c.s
-  const node = new BindingNode(fn, cap ? cap.capture() : null, F_STATIC)
+  const node = new BindingNode(fn, cap ? cap.capture() : null, F_STATIC | _ownerStamp())
 
   // First run: track deps so we know what to unsubscribe on dispose. The
   // synchronous mount stack is intact here, so `fn` runs without the snapshot.
@@ -781,7 +812,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // SETUP and restore it on signal-driven re-runs so provider lookups stay
   // correct even after `mountReactive`'s cleanup truncates the global stack.
   const cap = _c.s
-  const node = new BindingNode(fn, cap ? cap.capture() : null, 0)
+  const node = new BindingNode(fn, cap ? cap.capture() : null, _ownerStamp())
 
   // Dev: bracket the first run with the binding-label frame (the DOM setter it
   // calls names the binding), and register only a LIVE binding — after the

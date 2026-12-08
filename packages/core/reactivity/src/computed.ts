@@ -1,4 +1,3 @@
-import { _errorHandler } from './errors'
 import {
   F_COMPUTED,
   F_DIRECT_STALE,
@@ -26,6 +25,7 @@ import {
   settleUnread,
   unconfirmed,
   unlinkAllDeps,
+  _report,
 } from './graph'
 import { _rdNoteRead } from './binding-targets'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
@@ -132,7 +132,7 @@ function updateComputed(c: ComputedNode): boolean {
     // this was the first evaluation (`undefined`), so the next successful
     // evaluation compares against it.
     c._f = (c._f & ~F_RUNNING) | F_HAS_VALUE
-    _errorHandler(err)
+    _report(err)
     settleUnread(unconfirmed(c))
 
     return false
@@ -378,6 +378,8 @@ interface ComputedFn<T> {
  * `instanceof Function === true` (consumers across the ecosystem discriminate
  * reactive values that way).
  */
+const _cDisposers = /* @__PURE__ */ new WeakMap<ComputedNode, () => void>()
+
 const ComputedProto = {
   direct(this: ComputedFn<unknown>, updater: () => void): () => void {
     // Dev: instrumented wrapper — see `_directFn` in signal.ts.
@@ -398,8 +400,16 @@ const ComputedProto = {
    * evaluated, evaluates once, untracked).
    */
   get dispose(): () => void {
+    // Made on first read and kept, so `c.dispose === c.dispose` (see
+    // `_disposers` in effect.ts for why this is not a field).
     const n = (this as unknown as ComputedFn<unknown>)._n
-    return () => n._dispose()
+    let d = _cDisposers.get(n)
+    if (d === undefined) {
+      d = () => n._dispose()
+      _cDisposers.set(n, d)
+    }
+
+    return d
   },
   get _v() {
     // Getters can't declare a `this` param (TS2784); narrow inline.
@@ -418,7 +428,7 @@ function readDisposedFirst(c: ComputedNode): void {
   try {
     c._value = runUntracked(c._fn)
   } catch (err) {
-    _errorHandler(err)
+    _report(err)
   }
 }
 

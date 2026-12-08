@@ -1,4 +1,5 @@
-import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
+import { _enterCleanupFrame, _exitCleanupFrame } from './effect'
+import { _report } from './graph'
 import { _rdSetOwnerReader } from './reactive-devtools'
 
 /**
@@ -9,8 +10,10 @@ import { _rdSetOwnerReader } from './reactive-devtools'
 type ScopeEntry = { dispose(): void } | { _f: number; _dispose(): void } | (() => void)
 
 function disposeEntry(e: ScopeEntry): void {
-  if ((e as { _f?: number })._f !== undefined) (e as { _dispose(): void })._dispose()
-  else if (typeof e === 'function') e()
+  // A function first: the flush keeps a queue flag (`_f`) on a listener or
+  // direct updater it queued, so `_f` alone does not mean "graph node".
+  if (typeof e === 'function') e()
+  else if ((e as { _f?: number })._f !== undefined) (e as { _dispose(): void })._dispose()
   else (e as { dispose(): void }).dispose()
 }
 
@@ -170,7 +173,7 @@ export class EffectScope {
         try {
           disposeEntry(e)
         } catch (err) {
-          _errorHandler(err)
+          _report(err)
         }
       }
     }

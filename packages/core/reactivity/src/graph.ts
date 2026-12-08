@@ -70,6 +70,7 @@
  */
 import { _rdSetTrackFrame } from './binding-targets'
 import type { ComputedNode } from './computed'
+import { _errorHandler } from './errors'
 
 // ─── Flags ────────────────────────────────────────────────────────────────────
 // Plain numbers (not a `const enum`, which does not inline across modules under
@@ -104,6 +105,21 @@ export const F_STATIC = 1024
 export const F_HAS_DIRECT = 2048
 
 const F_MARKED = F_DIRTY | F_PENDING
+
+/**
+ * OWNER DEPTH lives in `_f` above the flag bits: 0 for a watcher created
+ * outside any run, its creator's depth + 1 for one created during a run (an
+ * effect's inner effect, a boundary's child bindings — runtime-dom mounts
+ * those inside `runUntracked`, which keeps the hidden run in `_t.u`). The flush
+ * uses it to run an owner before what it owns (see `drainFrom`). No field: a
+ * watcher stays the size it was.
+ */
+const D_SHIFT = 12
+const D_ONE = 1 << D_SHIFT
+/** The depth bits of `_f` (flags sit below `D_ONE`). */
+const D_MASK = -D_ONE
+/** Depths stop growing here (bits 12–28), far beyond any real nesting. */
+const D_MAX = 0x1ffff << D_SHIFT
 
 // ─── Shapes ─────────────────────────────────────────────────────────────────
 
@@ -155,8 +171,7 @@ export interface WatcherNode extends Subscriber {
 }
 
 /** A plain function in the queue: a signal direct updater or `subscribe()` listener. */
-type QueuedFn = (() => void) & { _f?: number }
-type QueueEntry = WatcherNode | QueuedFn
+type QueueEntry = WatcherNode | (() => void)
 
 // ─── Hot module state ───────────────────────────────────────────────────────
 
@@ -176,9 +191,14 @@ interface TrackingFrame {
    * on its NEXT re-run, silently dropping every subscription they had.
    */
   n: unknown[] | null
+  /**
+   * The run `runUntracked` hid from `e` (only while it runs): what a watcher
+   * created in there is owned by, for its depth (`_ownerStamp`).
+   */
+  u: Subscriber | null
 }
 
-export const _t: TrackingFrame = { e: null, n: null }
+export const _t: TrackingFrame = { e: null, n: null, u: null }
 
 // Dev only: the reactive devtools split a combined `_bind`'s first-run reads by
 // the DOM node each setter writes, reading the frame through this handle.
@@ -206,6 +226,17 @@ export const _q: QueueEntry[] = []
  * Capacity is bounded by the deepest fan-out ever walked.
  */
 export const _st: { p: Link[]; c: Link[] } = { p: [], c: [] }
+
+/**
+ * Queue bookkeeping for plain functions (direct updaters, `subscribe()`
+ * listeners), kept HERE rather than as a property on the function: a user's
+ * function must not be mutated (a frozen listener threw; `_f` on a listener
+ * made `EffectScope` mistake it for a graph node). `q`: queued and not yet run
+ * (dedup); `r`: ran in the current pass (a re-queue opens the next pass, so a
+ * listener that keeps re-triggering itself hits `MAX_PASSES`). Both are empty
+ * outside a flush.
+ */
+export const _fq: { q: Set<() => void>; r: Set<() => void> } = { q: new Set(), r: new Set() }
 
 export const MAX_PASSES = 32
 
@@ -347,14 +378,10 @@ export function enqueueNode(n: Subscriber): void {
  * function that is never queued stays a bare function.
  */
 export function enqueueFn(fn: () => void): void {
-  const q = fn as QueuedFn
-  const f = q._f
-  if (f === undefined) {
-    q._f = F_QUEUED
-    _q.push(q)
-  } else if ((f & F_QUEUED) === 0) {
-    q._f = f | F_QUEUED
-    _q.push(q)
+  const q = _fq.q
+  if (!q.has(fn)) {
+    q.add(fn)
+    _q.push(fn)
   }
 }
 
@@ -440,9 +467,9 @@ export function unconfirmed(sub: Subscriber): Link | null {
 
 // ─── Flush ──────────────────────────────────────────────────────────────────
 
-function dispatch(e: QueueEntry): void {
-  if (typeof e !== 'function') e.run()
-  else e()
+/** A queue entry leaves its pass (functions keep no flag: see `_fq`). */
+function clearRan(e: QueueEntry): void {
+  if (typeof e !== 'function') e._f &= ~F_RAN
 }
 
 /**
@@ -456,7 +483,7 @@ function settleDropped(e: QueueEntry): void {
     const n = e
     if ((n._f & F_DISPOSED) === 0) settleUnread(n._deps)
     n._f &= ~(F_MARKED | F_QUEUED | F_RAN | F_DIRECT_STALE)
-  } else (e as QueuedFn)._f = 0
+  } else _fq.q.delete(e)
 }
 
 function warnMaxPasses(dropped: number): void {
@@ -498,9 +525,15 @@ export function drain(): void {
  * The flush loop. `head` is a watcher `deliver` already ran OUT OF LINE as the
  * flush's first entry, without a queue slot (`headOk`: its run returned):
  * it belongs to pass 0 like any first entry, so a re-queue of itself opens
- * pass 1, and if its run threw nothing queued runs — everything is dropped,
- * itself first, exactly as a throw escaping the first queue entry would.
- * `_t.e` is already null; `prevSub` is restored at the end.
+ * pass 1. `_t.e` is already null; `prevSub` is restored at the end.
+ *
+ * A throw does not end the flush. A render binding or raw listener lets its
+ * error escape (effects report their own); the rest of the queue still runs,
+ * and the FIRST such error is rethrown once the queue is empty — to the writer,
+ * as before. Later ones go to the error handler, so each error is reported
+ * exactly once and no queued work is dropped. When the head threw, its error
+ * is already on its way out of `deliver`, so every queue error goes to the
+ * handler.
  */
 function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscriber | null): void {
   const q = _q
@@ -509,37 +542,106 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
   let passes = 0
   // `head` while it still counts as a member of the current pass.
   let h = head
+  // The error to rethrow once the queue is empty, and whether there is one
+  // (a thrown value may itself be `undefined`). A head that threw counts as
+  // the first error: its own throw is already propagating.
+  let err: unknown
+  let failed = !headOk
+  // Owner-first (see the loop): a lower bound of the depths queued past the
+  // cursor, exact when computed (`scanned` = the queue length then).
+  let minD = 0
+  let scanned = 0
   try {
-    if (headOk) {
-      for (; i < q.length; i++) {
-        const e = q[i] as QueueEntry
-        const f = (e as Subscriber)._f
-        if ((f & F_RAN) !== 0) {
-          for (let k = passStart; k < i; k++) (q[k] as Subscriber)._f &= ~F_RAN
-          if (h !== null) {
-            h._f &= ~F_RAN
-            h = null
+    if (!headOk && h !== null) {
+      settleDropped(h)
+      h = null
+    }
+    for (;;) {
+      try {
+        for (; i < q.length; i++) {
+          const e = q[i] as QueueEntry
+          if (typeof e === 'function') {
+            if (_fq.r.has(e)) {
+              for (let k = passStart; k < i; k++) clearRan(q[k] as QueueEntry)
+              _fq.r.clear()
+              if (h !== null) {
+                h._f &= ~F_RAN
+                h = null
+              }
+              passStart = i
+              if (++passes >= MAX_PASSES) {
+                warnMaxPasses(q.length - i)
+                break
+              }
+            }
+            _fq.q.delete(e)
+            _fq.r.add(e)
+            e()
+            continue
           }
-          passStart = i
-          if (++passes >= MAX_PASSES) {
-            warnMaxPasses(q.length - i)
-            break
+          const f = e._f
+          // A watcher created inside another run (depth > 0) never runs while
+          // a shallower watcher is still queued: its owner may be that one,
+          // and the owner's run may dispose it (a <Show> going false over the
+          // binding that reads what just became null). Functions (listeners,
+          // direct updaters) have no depth and keep their place. `minD` is a
+          // lower bound of the depths queued past the cursor, exact as of
+          // `scanned`, so a flush with no inversion scans its queue once.
+          const own = f & D_MASK
+          if (own !== 0 && (minD < own || scanned < q.length)) {
+            let m = D_MAX + D_ONE
+            let j = i + 1
+            for (; j < q.length; j++) {
+              const x = q[j] as QueueEntry
+              if (typeof x === 'function') continue
+              const d = x._f & D_MASK
+              if ((x._f & F_QUEUED) !== 0 && d < own) break
+              if (d < m) m = d
+            }
+            if (j < q.length) {
+              // Run the shallower one now; this one waits at its slot.
+              q[i] = q[j] as QueueEntry
+              q[j] = e
+              i--
+              continue
+            }
+            minD = m
+            scanned = q.length
           }
+          if ((f & F_RAN) !== 0) {
+            for (let k = passStart; k < i; k++) clearRan(q[k] as QueueEntry)
+            _fq.r.clear()
+            if (h !== null) {
+              h._f &= ~F_RAN
+              h = null
+            }
+            passStart = i
+            if (++passes >= MAX_PASSES) {
+              warnMaxPasses(q.length - i)
+              break
+            }
+          }
+          e._f = (f & ~F_QUEUED) | F_RAN
+          e.run()
         }
-        ;(e as Subscriber)._f = (f & ~F_QUEUED) | F_RAN
-        dispatch(e)
+        break
+      } catch (e) {
+        // `q[i]` threw from its own run (it settled its own marks there) and
+        // stays a member of the pass; the flush goes on after it.
+        if (failed) _report(e)
+        else {
+          failed = true
+          err = e
+        }
+        i++
       }
     }
   } finally {
-    // A head that threw is dropped like a queue entry that threw (first, as it
-    // ran first); one that ran leaves the pass like its other members.
-    if (h !== null) {
-      if (headOk) h._f &= ~F_RAN
-      else settleDropped(h)
-    }
-    for (let k = passStart; k < i && k < q.length; k++) (q[k] as Subscriber)._f &= ~F_RAN
-    // Anything not run: a throw escaped a raw listener or render binding, or
-    // MAX_PASSES dropped the rest. The length is re-read: settling can append.
+    if (h !== null) h._f &= ~F_RAN
+    for (let k = passStart; k < i && k < q.length; k++) clearRan(q[k] as QueueEntry)
+    if (_fq.r.size !== 0) _fq.r.clear()
+    // Anything not run: MAX_PASSES dropped the rest. The length is re-read:
+    // settling can append.
     for (let k = i; k < q.length; k++) settleDropped(q[k] as QueueEntry)
     // A one-entry flush (one write, one effect) empties with `pop()`, which
     // keeps the backing store; `length = 0` drops it, and costs a slow store
@@ -550,6 +652,7 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
     _t.e = prevSub
     _b.d = 0
   }
+  if (failed && headOk) throw err
 }
 
 /**
@@ -635,7 +738,16 @@ export function settleFirstRun(node: WatcherNode): void {
       return
     }
     node._f = f & ~F_QUEUED
-    node.run()
+    // The first run already returned, so the frame is its caller's: a run
+    // that opens no frame of its own (a static `_bind`) must not link its
+    // reads to whatever enclosing run created it.
+    const prevSub = _t.e
+    _t.e = null
+    try {
+      node.run()
+    } finally {
+      _t.e = prevSub
+    }
   }
 }
 
@@ -649,12 +761,38 @@ export function endBatch(): void {
 
 // ─── Untracked reads, frame helpers ─────────────────────────────────────────
 
+/** The depth bits a watcher created right now gets: its creating run's + 1. */
+export function _ownerStamp(): number {
+  const p = _t.e !== null ? _t.e : _t.u
+  if (p === null) return 0
+  const d = p._f & D_MASK
+  return d >= D_MAX ? D_MAX : d + D_ONE
+}
+
+/**
+ * Report an error to the error handler with no tracking frame open: a handler
+ * that reads a signal (an error-state signal, a logger's config) must not link
+ * that read to the run that failed or to whoever read the failing computed.
+ */
+export function _report(err: unknown): void {
+  const prev = _t.e
+  if (prev === null) return _errorHandler(err)
+  _t.e = null
+  try {
+    _errorHandler(err)
+  } finally {
+    _t.e = prev
+  }
+}
+
 /** Read signals without subscribing AND prevent auto-registration of new
  * effects with the surrounding outer effect's inner-effect collector.
  * Alias: `untrack`. */
 export function runUntracked<T>(fn: () => T): T {
   const prevActive = _t.e
   const prevCollector = _t.n
+  const prevOwner = _t.u
+  if (prevActive !== null) _t.u = prevActive
   _t.e = null
   _t.n = null
   try {
@@ -662,5 +800,6 @@ export function runUntracked<T>(fn: () => T): T {
   } finally {
     _t.e = prevActive
     _t.n = prevCollector
+    _t.u = prevOwner
   }
 }

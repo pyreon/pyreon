@@ -90,7 +90,7 @@ describe('sole-watcher dispatch matches the queue', () => {
     }
   })
 
-  it('a watcher that throws drops what its run queued, rethrows, and leaves the graph live', () => {
+  it('a watcher that throws: what its run queued still runs, the error is rethrown once, the graph stays live', () => {
     const results = MODES.map((mode) => {
       const log: string[] = []
       const s = signal(0)
@@ -113,15 +113,15 @@ describe('sole-watcher dispatch matches the queue', () => {
       } catch (err) {
         thrown = err
       }
-      // Dropped by the throw: `e` has not seen t = 1 yet. A later write of `t`
-      // (a different value) and of `s` both still reach their subscribers.
+      // Not dropped by the throw: `e` saw t = 1 in the same flush. Later
+      // writes of `t` and of `s` both still reach their subscribers.
       write(mode, () => t.set(5))
       write(mode, () => s.set(2))
 
       return { log, thrown: (thrown as Error | null)?.message, t: t() }
     })
     expect(results[0]).toEqual(results[1])
-    expect(results[0]).toEqual({ log: ['r:1', 'e:5', 'r:2', 'e:2'], thrown: 'boom', t: 2 })
+    expect(results[0]).toEqual({ log: ['r:1', 'e:1', 'e:5', 'r:2', 'e:2'], thrown: 'boom', t: 2 })
   })
 
   it('runs the watcher with no tracking frame: a write from inside a computed does not link its reads', () => {
