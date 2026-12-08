@@ -19,8 +19,9 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { decodeIslandProps } from './island-codec'
-import { provideRequestLocals } from './middleware'
+import { decodeIslandProps } from './island-decode'
+import { _localsCarryVisitorData, _provideIslandLocals, provideRequestLocals } from './locals'
+import { _islandLocalsWereRead, type IslandLocals, type RequestLocals } from './middleware'
 import { getRegisteredServerIslands } from './server-island'
 
 export type FragmentResult =
@@ -40,11 +41,18 @@ export type FragmentResult =
  *   must not 500 the server).
  * - Render errors PROPAGATE — the caller maps them to a 500 (a broken
  *   fragment is a bug to surface, not to swallow).
+ *
+ * `locals` is what the page's middleware put in `ctx.locals`;
+ * `islandLocals` is `ctx.islandLocals`, which only this render receives
+ * (`useIslandLocals()`). A fragment that receives island data, or whose
+ * island reads island locals at all, answers `private, no-store` whatever
+ * the island's `cache` says.
  */
 export async function renderServerIslandFragment(
   name: string,
   rawProps: string | null,
-  locals: Record<string, unknown> = {},
+  locals: RequestLocals = {},
+  islandLocals: IslandLocals = {},
 ): Promise<FragmentResult> {
   const entry = getRegisteredServerIslands().get(name)
   if (!entry) return { kind: 'not-found' }
@@ -66,14 +74,21 @@ export async function renderServerIslandFragment(
     typeof mod === 'function' ? mod : (mod as { default: ComponentFn }).default
   ) as ComponentFn
 
+  let provided: Readonly<IslandLocals> = {}
   const html = await runWithRequestContext(async () => {
     provideRequestLocals(locals)
+    // The ONLY render that receives island locals (`useIslandLocals()`).
+    provided = _provideIslandLocals(islandLocals)
     return renderToString(h(Component, props as never))
   })
+  // Personal: this visitor's island data, or an island that reads island
+  // locals at all (its anonymous render must not be cached for the URL a
+  // signed-in visitor fetches next).
+  const personal = _localsCarryVisitorData(provided) || _islandLocalsWereRead(provided)
 
   return {
     kind: 'html',
     html,
-    cacheControl: entry.options.cache ?? 'no-store',
+    cacheControl: personal ? 'private, no-store' : (entry.options.cache ?? 'no-store'),
   }
 }

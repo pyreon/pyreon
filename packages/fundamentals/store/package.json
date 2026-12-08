@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/store",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Global state management for Pyreon — Pinia-inspired composition stores",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/store#readme",
@@ -77,7 +77,7 @@
     "@pyreon/vitest-config": "workspace:*",
     "@reduxjs/toolkit": "^2.14.0",
     "arktype": "^2.2.9",
-    "bun-types": "^1.4.4",
+    "bun-types": "^1.4.5",
     "jotai": "^3.0.2",
     "mobx": "^7.1.7",
     "nanostores": "1.5.5",

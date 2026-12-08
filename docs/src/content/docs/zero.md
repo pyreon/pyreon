@@ -671,6 +671,21 @@ const CartBadge = serverIsland(() => import('../islands/CartBadge'), {
 
 How it works: every render emits only a `<pyreon-server-island>` marker (name + codec-encoded props — the same lossless codec client islands use). On the client the marker **self-activates on mount** and fetches `GET /_pyreon/fragment/<name>?props=…` — an endpoint `createServer` auto-mounts — then swaps the returned HTML in. The fragment renders per request with full request context (`useRequestLocals()` works inside it, exactly like a page).
 
+**Personalise the island, keep the shell shared: `ctx.islandLocals`.** Anything middleware puts in `ctx.locals` reaches the page, so a visitor with data there gets a per-visitor (uncached, `private`) page — the shell too. Data only an island needs goes in `ctx.islandLocals` instead. It never reaches the page render (no API reads it there; `useIslandLocals()` returns `{}` and warns in dev), so it does not make the page per-visitor: the shell is cached and shared as for an anonymous visitor. The island reads it with `useIslandLocals()` while its fragment renders. A fragment that receives a value there, or whose island calls `useIslandLocals()` at all (even for a visitor with none), is answered `private, no-store` whatever the island's `cache` says: the anonymous render and a signed-in visitor's fetch share one URL, so a browser or CDN must not keep the first for the second.
+
+```ts
+// middleware: only for a visitor who has a cart; the shell stays cacheable
+const cartMiddleware: Middleware = async (ctx) => {
+  const cartId = cartIdFrom(ctx.req) // your cookie lookup
+  if (cartId) ctx.islandLocals.cartCount = await countCart(cartId)
+}
+
+// islands/CartBadge.tsx — rendered only in its fragment
+export default () => <span class="badge">Cart ({String(useIslandLocals().cartCount ?? 0)})</span>
+```
+
+Type the keys by augmenting `IslandLocals` (`declare module '@pyreon/server' { interface IslandLocals { cartCount?: number } }`). zero's session is page data: when it holds data the page can read it (`useSession()`, `getSession({ request })` in a loader), so a signed-in visitor's page is per-visitor whatever the islands do. To keep shells shared for signed-in visitors, do not run `sessionMiddleware` for page requests: run it only for the fragment endpoint and your API routes (for example, with `const session = sessionMiddleware({ secret })`: `(ctx) => (ctx.url.pathname.startsWith('/_pyreon/fragment/') || ctx.url.pathname.startsWith('/api/') ? session(ctx) : undefined)`), and in the island read the session with `useSession()` (the fragment is then `private`) or copy what it needs into `ctx.islandLocals`.
+
 Contracts worth knowing:
 
 - **Always deferred** — even on a fully-SSR page the island arrives via the fragment fetch. That's what makes the surrounding page's cacheability unconditional.
@@ -679,7 +694,7 @@ Contracts worth knowing:
 - **Set `PYREON_ISLAND_SECRET`** (≥ 32 characters, e.g. `openssl rand -base64 32`; comma-separated to rotate — the first signs, all verify), or pass `createServer({ serverIslands: { secret } })`. Without one, each server process signs with its own random secret, so a fragment only verifies on the process that rendered its page — fine for one instance, broken behind a load balancer. Prerendered (SSG) pages are signed at build time and only with this shared secret (set it at build time and on the server); without it their markers stay unsigned, the build warns, and their fragments are refused.
 - **Signature lifetime**: SSR and ISR signatures last `serverIslands.maxAge` seconds (default one day). The ISR cache never serves a page past half that lifetime — it re-renders it — so a visitor always has at least half of it to fetch the fragments. A CDN that caches page HTML must not keep it longer than that either. Prerendered pages are signed without expiry (rotate the secret to revoke).
 - **Client-rendered markers** (an SPA navigation renders the page in the browser, where nothing can sign) get a `403` first; the client then fetches the current page's server HTML once — through the same middleware — takes the signed marker with the same name and props from it, and retries. That costs one extra page request per navigation that renders server islands; a marker whose props only the client could compute finds no match and keeps its fallback.
-- **Never trust a prop for authorization.** A signature proves the server rendered those props on that page, not for this visitor: authorize from the request (`useRequestLocals()`, the session).
+- **Never trust a prop for authorization.** A signature proves the server rendered those props on that page, not for this visitor: authorize from the request (`useRequestLocals()`, `useIslandLocals()`, the session).
 - **Fragments default to `Cache-Control: no-store`**. The `cache` option sets a custom value for deferred-but-public fragments — never cache a fragment that varies on cookies (the same auth caveat as ISR's `cacheKey`).
 - **Failure degrades to the fallback** — a failed fragment fetch leaves the fallback content in place and flags the marker (`data-island-error="fragment-failed"`); the page never breaks.
 - **Cold starts work**: the endpoint warms lazy route modules once on a registry miss, so a fragment request hitting a freshly-restarted server (pages served from CDN cache) still resolves.
@@ -1057,7 +1072,7 @@ rateLimitMiddleware({ max: 20, window: 60, trustProxy: 2 })
 rateLimitMiddleware({ max: 20, window: 60, keyFn: (ctx) => userIdFrom(ctx) ?? 'anon' })
 ```
 
-With no `trustProxy` and no `keyFn`, the limiter uses `ctx.locals.remoteAddress` when a host adapter has set it, and otherwise puts every caller in ONE shared bucket — warning once so the misconfiguration is visible rather than silent.
+With no `trustProxy` and no `keyFn`, the limiter uses the socket address a host adapter published on the request (`remoteAddress(ctx.req)` from `@pyreon/server`), and otherwise puts every caller in ONE shared bucket — warning once so the misconfiguration is visible rather than silent. `ctx.locals.remoteAddress` is no longer set (it would make every page per-visitor): a custom `keyFn` that still reads it gets `undefined`, so dev warns once with a `[Pyreon]` message.
 
 ### Composing them — `@pyreon/zero/middleware`
 
@@ -1080,7 +1095,7 @@ const combined = compose(
 
 Order is the contract: a rate limiter placed after a cache never sees a cached hit.
 
-**`getContext(ctx)`** is a namespaced bag on `ctx.locals` for middleware to pass data *to each other* without coupling to one another's names, and without colliding with the `locals` your loaders read.
+**`getContext(ctx)`** is a bag for middleware to pass data *to each other* without coupling to one another's names. It is kept outside `ctx.locals` (keyed by the request), so the page never receives it and it never makes a page per-visitor.
 
 ```ts
 import { getContext } from '@pyreon/zero/middleware'
@@ -1094,7 +1109,7 @@ const logging: Middleware = (ctx) => {
 }
 ```
 
-It creates the bag on first call, so neither middleware has to know which ran first. Use `ctx.locals` directly for data a **loader** should read; use `getContext` for data only middleware cares about.
+It creates the bag on first call, so neither middleware has to know which ran first. Use `ctx.locals` for data the **page** should read (it makes the page per-visitor when it holds a value), `ctx.islandLocals` for data only a server island reads, and `getContext` for data only middleware cares about.
 
 ### CSP Nonce
 
@@ -1110,7 +1125,7 @@ function InlineScript() {
 
 ### Dev runs the production request pipeline
 
-`vite dev` runs the same middleware chain `createServer` builds in production — the server entry's own `middleware` (`src/entry-server.ts`), then route middleware, API routes, server-island fragments, `/_pyreon/data` and `/_zero/actions/*` — before rendering the page, and a non-GET request to a page gets the same 405 as production. Security headers, auth gates and middleware `locals` therefore behave the same in dev as in production. As in production, code-valued `zero({ middleware })` is not applied: pass middleware to `createServer({ middleware })` in `src/entry-server.ts`.
+`vite dev` runs the same middleware chain `createServer` builds in production — the server entry's own `middleware` (`src/entry-server.ts`), then route middleware, API routes, server-island fragments, `/_pyreon/data` and `/_zero/actions/*` — before rendering the page, and a non-GET request to a page gets the same 405 as production. Security headers, auth gates and middleware `locals` therefore behave the same in dev as in production, including the per-visitor rule: a page whose locals carry visitor data gets `Cache-Control: private` (every shared-cache header removed) and `x-pyreon-per-visitor: locals`. Dev decides that from the same presence rule production applies, because its page render runs in Vite's SSR copy of the runtime; dev has no ISR cache, so the cache half of the rule (never served from or stored in ISR) is production-only. As in production, code-valued `zero({ middleware })` is not applied: pass middleware to `createServer({ middleware })` in `src/entry-server.ts`.
 
 ## API Routes
 
@@ -1830,7 +1845,7 @@ const handler = createISRHandler(
 )
 ```
 
-In-memory LRU cache with stale-while-revalidate. Cached responses carry `x-isr-cache: HIT|STALE|MISS|BYPASS` and `x-isr-age` headers (`BYPASS` = the render was judged non-cacheable and passed through with its original status/headers).
+Wrapped around `createHandler` or `createServer`, it runs their middleware in front of the cache (see [Request Locals](#request-locals)); around any other function, the function's own logic decides what is cacheable. In-memory LRU cache with stale-while-revalidate. Cached responses carry `x-isr-cache: HIT|STALE|MISS|BYPASS` and `x-isr-age` headers (`BYPASS` = the render was judged non-cacheable and passed through with its original status/headers).
 
 **Fail-safe default (no `cacheKey`).** A request that arrives with a `Cookie` or `Authorization` header is not cached unless the response is marked `Cache-Control: public` — so a loader that reads those headers and renders per-user HTML never has its output stored under the URL alone and replayed to another visitor. This also closes the background-revalidation amplifier: a stale public entry re-validated by a credentialed request is not overwritten with that user's personalized render. Supply a `cacheKey` function to cache personalized pages per user (you take ownership — the credential refusal is skipped), or mark truly-shared pages `Cache-Control: public`. A public request (no credentials) caches normally. A one-per-handler warning fires — in dev **and production** — the first time a credentialed request is refused.
 
@@ -2016,16 +2031,31 @@ The locale detected from `Accept-Language` (`detectLocaleFromHeader`, used by `i
 
 ## Request Locals
 
-Bridge middleware locals into the component tree:
+Bridge middleware locals into the component tree. It is the one channel from middleware to the page: middleware, API routes and server actions run in their own request scope, so a store or query client they fill never reaches the page (see [Middleware scope vs page scope](/docs/server#middleware-scope-vs-page-scope)).
 
 ```tsx
 import { useRequestLocals } from '@pyreon/server'
 
-// middleware: ctx.locals.user = authenticatedUser
+// middleware: if (user) ctx.locals.user = user   (unset for anonymous visitors)
 function Dashboard() {
   const user = useRequestLocals().user as User
   return <h1>Welcome, {user.name}</h1>
 }
+```
+
+A request whose locals hold a key set to a value is **per-visitor**: its responses get `Cache-Control: private` with every shared-cache header removed, and ISR neither serves it a cached page nor stores its render. Leave keys unset for anonymous visitors so their pages stay cached. zero's own keys (`cspNonce`, routing flags, an empty session) do not count; `getContext(ctx)` is middleware-only and never reaches the page. In `mode: 'isr'` (and per-route ISR), zero's middleware runs IN FRONT of the cache, so ISR stores a page without the headers this request's middleware set and applies each request's own on top of a cached page, and a request whose locals carry visitor data is never served the shared entry. Background revalidation runs outside the triggering visitor's async context.
+
+**An outer `createISRHandler(createServer(...))` or `createISRHandler(createHandler(...))`** (the composition that gives you `revalidateTag`) gets the same guarantees: both entries expose their middleware phase, and `createISRHandler` runs it in front of its cache in the request's handler scope, exactly as `mode: 'isr'` does. Middleware runs once per request (a HIT too), a middleware answer is never cached, a request whose locals carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and the response hooks middleware registers run on every response. Nesting works too (`createISRHandler(createISRHandler(createHandler(...)))`): the result keeps the front, and the middleware still runs once per request. A function of yours that wraps the handler hides its front: ISR then looks up before any middleware ran, so a HIT skips middleware and a signed-in visitor can be served the shared page (dev warns once with a `[Pyreon]` message). Forward the front with `keepCacheFront` from `@pyreon/server`, and hand the handler the same `Request` you received:
+
+```ts
+import { keepCacheFront } from '@pyreon/server'
+
+const server = createServer({ routes, apiRoutes })
+const logged = keepCacheFront((req: Request) => {
+  console.log(req.url)
+  return server(req)
+}, server)
+export default createISRHandler(logged, { revalidate: 60 })
 ```
 
 ## Testing Utilities

@@ -1,5 +1,12 @@
 # @pyreon/tsconfig
 
+## 0.50.6
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/typescript@0.56.0
+
 ## 0.50.5
 
 ### Patch Changes

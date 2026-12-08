@@ -118,7 +118,7 @@ export default function PostPage() { /* component body */ }
 | [`https`](#https-function) | function | Serves the dev server over TLS. |
 | [`validateEnv`](#validateenv-function) | function | Env-variable validation with type coercion. |
 | [`cspMiddleware`](#cspmiddleware-function) | function | CSP (Content Security Policy) middleware — emits `Content-Security-Policy` header per request with configurable… |
-| [`useRequestLocals`](#userequestlocals-hook) | hook | Bridge middleware-attached request locals into the component tree. |
+| [`useRequestLocals`](#userequestlocals-hook) | hook | Bridge middleware-attached request locals into the component tree: the ONE channel from middleware to the page… |
 | [`defineAction`](#defineaction-function) | function | Define a server action (import from `@pyreon/zero/actions`). |
 | [`Form`](#form-component) | component | A `<form method="post">` bound to a server action (`@pyreon/zero/actions`). |
 | [`useSubmission`](#usesubmission-hook) | hook | Reactive state of an action's submissions (`@pyreon/zero/actions`): `pending()`, `input()` (the FormData in flight —… |
@@ -314,7 +314,7 @@ startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRo
 startClientLazy(options: { routes: () => Promise<{ routes: RouteRecord[] }>; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader }): () => void // from @pyreon/zero/client-lazy
 ```
 
-The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). On a page the server marked islands-only it hydrates the islands with the `islands` registry (wrapped in `islandRoot` when given; loaded with the first island) and starts nothing else; a marked page with no islands loads nothing at all. On any other page it loads the routes and the app with dynamic imports, then hydrates or mounts exactly as `startClient` does. Its own subpath so the router never enters the entry chunk. `startClient` takes the same `islands` / `islandRoot` options and honours islands-only pages too, but its static `routes` import keeps the app in the entry. SSG, SSR (string and streaming) and ISR pages all preload the app chunks on app pages and the islands runtime on islands-only pages with an island, so neither waits for the entry to discover them (the SSR post-step reads them from the client manifest and bakes them into the server bundle as `__ZERO_CLIENT_PRELOAD__`; an ISR cache entry keeps the set its page kind was rendered with). When EVERY page is islands-only, the production client build carries no app: the client routes module is empty and the app path compiles out (`__ZERO_APP_PAGES__`). With any islands-only page, `@pyreon/server/client` and the islands runtime are grouped into one `islands-runtime` chunk (what the entry itself needs stays in the entry).
+The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). On a page the server marked islands-only it hydrates the islands with the `islands` registry (wrapped in `islandRoot` when given; loaded with the first island) and starts nothing else; a marked page with no islands loads nothing at all. On any other page it loads the routes and the app with dynamic imports, then hydrates or mounts exactly as `startClient` does. Its own subpath so the router never enters the entry chunk. `startClient` takes the same `islands` / `islandRoot` options and honours islands-only pages too, but its static `routes` import keeps the app in the entry. SSG, SSR (string and streaming) and ISR pages all preload the app chunks on app pages and the islands runtime on islands-only pages with an island, so neither waits for the entry to discover them (the SSR post-step reads them from the client manifest and bakes them into the server bundle as `__ZERO_CLIENT_PRELOAD__`; an ISR cache entry keeps the set its page kind was rendered with). When EVERY page is islands-only, the production client build carries no app: the client routes module is empty and the app path compiles out (`__ZERO_APP_PAGES__`). With any islands-only page, `@pyreon/server/client` and the islands runtime are grouped into one `islands-runtime` chunk (what the entry itself needs stays in the entry); `island()` and the island prop encoder are an `island` chunk of their own, loaded only with an island that renders another `island()` in the browser, so hydration ships the decoder alone.
 
 **Example**
 
@@ -429,7 +429,7 @@ plugins: [pyreon(), zero({ mode: 'ssr', adapter: denoAdapter() })]   // Deno.ser
 function createISRHandler(handler: (req: Request) => Promise<Response>, config: ISRConfig): ISRHandler
 ```
 
-Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-`cacheKey`-derived key), and served stale until expiry while a background revalidate fires. An entry whose server-island signatures are past half their lifetime (`x-pyreon-island-expires`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned `ISRHandler` is still a callable `(req) => Promise<Response>` for `Bun.serve({ fetch: ... })`, but ALSO exposes imperative invalidation: `.revalidateNow(key)` drops one entry (returns `{ dropped: boolean }`), `.revalidateAll()` drops everything (when the store implements `clear()`), and `.revalidateTag(tag)` drops every entry recorded under a tag (returns `{ dropped: number }`) — pair with `config.tagsForRequest(req) => string[]`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. `config.store` swaps the backing (`createMemoryStore` default; `createFsStore(dir)` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route `revalidate` export + `Adapter.revalidate`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a `mode: 'isr'` app with per-route `revalidate` exports gets BOTH.
+Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-`cacheKey`-derived key), and served stale until expiry while a background revalidate fires. Around `createHandler` or zero's `createServer` it runs their middleware IN FRONT of the cache, in the request's handler scope, as `mode: 'isr'` does: middleware runs once per request (a HIT too), a request whose `ctx.locals` carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and response hooks run on every response. An entry whose server-island signatures are past half their lifetime (`x-pyreon-island-expires`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned `ISRHandler` is still a callable `(req) => Promise<Response>` for `Bun.serve({ fetch: ... })`, but ALSO exposes imperative invalidation: `.revalidateNow(key)` drops one entry (returns `{ dropped: boolean }`), `.revalidateAll()` drops everything (when the store implements `clear()`), and `.revalidateTag(tag)` drops every entry recorded under a tag (returns `{ dropped: number }`) — pair with `config.tagsForRequest(req) => string[]`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. `config.store` swaps the backing (`createMemoryStore` default; `createFsStore(dir)` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route `revalidate` export + `Adapter.revalidate`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a `mode: 'isr'` app with per-route `revalidate` exports gets BOTH.
 
 **Example**
 
@@ -1091,17 +1091,18 @@ plugins: [pyreon(), zero({
 ### `useRequestLocals` `hook`
 
 ```ts
-function useRequestLocals(): Record<string, unknown>
+function useRequestLocals(): Readonly<RequestLocals>
 ```
 
-Bridge middleware-attached request locals into the component tree. Middleware sets `ctx.locals.user = currentUser`; components call `useRequestLocals()` to read during SSR (also works inside server-island fragments and server loaders). IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Non-generic: cast the fields you read. Returns an empty record outside a request context.
+Bridge middleware-attached request locals into the component tree: the ONE channel from middleware to the page (middleware, API routes and actions run in their own request scope, so a store or query client they fill never reaches the page). Middleware sets `ctx.locals.user = currentUser` (leave it UNSET for anonymous visitors); components call `useRequestLocals()` to read a frozen snapshot during SSR (also inside server-island fragments and server loaders). A key set to a value makes the response per-visitor: `Cache-Control: private`, no shared-cache header, never stored or served by ISR. IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Type keys by augmenting `RequestLocals`. Returns an empty record outside a request context.
 
 **Example**
 
 ```tsx
 // middleware
 async function authMiddleware(ctx, next) {
-  ctx.locals.user = await verifyToken(ctx.req.headers.get('authorization'))
+  const user = await verifyToken(ctx.req.headers.get('authorization'))
+  if (user) ctx.locals.user = user // unset for anonymous visitors: their pages stay cacheable
   return next()
 }
 
@@ -1113,7 +1114,8 @@ const user = useRequestLocals().user as User | null
 **Common mistakes**
 
 - Importing from `@pyreon/zero` or `@pyreon/zero/server` — the only home is `@pyreon/server`
-- Calling with a type argument — the API is non-generic; cast the read instead
+- Calling with a type argument — the API is non-generic; augment `RequestLocals` instead
+- Setting the key for anonymous visitors too — their pages then lose ISR and CDN caching; leave it unset
 
 **See also:** `cspMiddleware`
 

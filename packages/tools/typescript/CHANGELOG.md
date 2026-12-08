@@ -1,5 +1,12 @@
 # @pyreon/typescript
 
+## 0.56.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.56.0
+
 ## 0.55.0
 
 ### Patch Changes

@@ -14,3 +14,14 @@ export {
   withResponseHooks,
 } from './response-hooks'
 export type { ResponseHook, ResponseOutcome } from './response-hooks'
+export { _localsCarryVisitorData, _newLocals, _registerFrameworkLocal } from './locals'
+export type { CacheFront, MiddlewareFront } from './cache-front'
+export {
+  _applyMiddlewareHeaders,
+  _cacheFront,
+  _callOnError,
+  _createMiddlewareFront,
+  _headerNames,
+  _noteFrontlessRender,
+  _setCacheFront,
+} from './cache-front'

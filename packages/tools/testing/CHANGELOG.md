@@ -1,5 +1,21 @@
 # @pyreon/testing
 
+## 0.56.0
+
+### Patch Changes
+
+- Updated dependencies [[`d145d36`](https://github.com/pyreon/pyreon/commit/d145d36d02aae7c45980d19eafa540833bc3d888), [`63a1358`](https://github.com/pyreon/pyreon/commit/63a1358c5c11adb3664185b60eee26f176fcf821), [`3f752c4`](https://github.com/pyreon/pyreon/commit/3f752c49f23555c01d6706046bbd5d4b5ab2ec88), [`0763c38`](https://github.com/pyreon/pyreon/commit/0763c388e6ac6f4b6771203b6fa351b74c199da4), [`db04258`](https://github.com/pyreon/pyreon/commit/db04258846e7b411bcf101116fa7bb95456e39ca), [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7), [`3c97260`](https://github.com/pyreon/pyreon/commit/3c97260287d95c3a372eefcbc8defd8c8c2ca4e8), [`88aaa2e`](https://github.com/pyreon/pyreon/commit/88aaa2e1cad0d5e7d843cfa9dc2650ebf0b7dc6d), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`6065c87`](https://github.com/pyreon/pyreon/commit/6065c87a5b48a670205c6496655665ae7679e91c), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/store@0.56.0
+  - @pyreon/query@0.56.0
+  - @pyreon/runtime-dom@0.56.0
+  - @pyreon/i18n@0.56.0
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+  - @pyreon/router@0.56.0
+  - @pyreon/form@0.56.0
+  - @pyreon/toast@0.56.0
+  - @pyreon/ui-core@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

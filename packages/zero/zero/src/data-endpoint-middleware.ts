@@ -95,8 +95,9 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
       })
     }
 
-    const router = createRouter({ routes, mode: 'history', url: path })
     return runWithRequestContext(async () => {
+      // Created inside the render frame, never the handler's (#5012).
+      const router = createRouter({ routes, mode: 'history', url: path })
       provideRequestLocals(ctx.locals)
       let result: ServerLoadersResult
       try {

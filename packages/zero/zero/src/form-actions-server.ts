@@ -16,6 +16,7 @@
  *
  * @internal
  */
+import { _registerFrameworkLocal } from '@pyreon/server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { safeRedirectLocation } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
@@ -28,6 +29,8 @@ import { warmRouteModules } from './server-islands-middleware'
 
 /** `ctx.locals` key the generated route-middleware sets to the matched route's `action`. */
 export const ROUTE_ACTION_LOCAL = 'zero:routeAction'
+// A routing flag, no visitor data: never makes a page per-visitor (#5012).
+_registerFrameworkLocal(ROUTE_ACTION_LOCAL)
 const SNAPSHOT_LOCAL = 'zero:actionSnapshot'
 
 /** What a re-render carries over from the POST it answers. */

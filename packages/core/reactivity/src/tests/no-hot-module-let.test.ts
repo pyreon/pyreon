@@ -30,6 +30,8 @@ const ALLOWED: Record<string, string> = {
   // `why()` debugging session state — dev tooling, never on a write/read path.
   'debug.ts:_whyActive': 'debug tooling only',
   'debug.ts:_whyLog': 'debug tooling only',
+  // Read only in dev, when a node registers with an already-stopped scope.
+  'scope.ts:_stoppedAddHook': 'dev-only stopped-scope path',
 }
 
 describe('hot reactive state is not held in module-level `let`s', () => {

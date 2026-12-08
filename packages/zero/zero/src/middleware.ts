@@ -33,16 +33,18 @@ export function compose(...middlewares: Middleware[]): Middleware {
 
 // ─── Shared request context ─────────────────────────────────────────────────
 //
-// Lightweight context bag attached to MiddlewareContext.locals so middleware
-// can communicate without coupling. Uses a namespaced key to avoid collisions
-// with user-defined locals.
+// A context bag middleware share without coupling, kept OUT of `ctx.locals`:
+// every locals key reaches the page and makes it per-visitor (#5012), and
+// this bag is middleware-only. Keyed by the Request (the ISR gate and the
+// page handler build different contexts for one request). Weak: collected
+// with the request.
 
-const ZERO_CTX_KEY = '__zeroCtx'
+const _zeroCtx = new WeakMap<Request, Record<string, unknown>>()
 
 /**
- * Get the shared Zero context from a middleware context.
- * Creates one if it doesn't exist. Middleware can use this to
- * pass data to downstream middleware without polluting `ctx.locals`.
+ * Get the shared Zero context from a middleware context. Creates one if it
+ * doesn't exist. Middleware can use this to pass data to downstream
+ * middleware; the page never sees it (use `ctx.locals` for that).
  *
  * @example
  * const authMiddleware: Middleware = (ctx) => {
@@ -56,10 +58,10 @@ const ZERO_CTX_KEY = '__zeroCtx'
  * }
  */
 export function getContext(ctx: MiddlewareContext): Record<string, unknown> {
-  let zctx = ctx.locals[ZERO_CTX_KEY] as Record<string, unknown> | undefined
+  let zctx = _zeroCtx.get(ctx.req)
   if (!zctx) {
     zctx = {}
-    ctx.locals[ZERO_CTX_KEY] = zctx
+    _zeroCtx.set(ctx.req, zctx)
   }
   return zctx
 }

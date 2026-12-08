@@ -92,6 +92,7 @@ export class EffectScope {
   /** Register an effect/computed to be disposed when this scope stops. */
   add(e: ScopeEntry): void {
     if (!this._active) {
+      if (process.env.NODE_ENV !== 'production' && _stoppedAddHook !== null) _stoppedAddHook(this)
       // A stopped scope never disposes anything again, so dropping the
       // registration left it live with no owner — e.g. an effect whose FIRST
       // run stopped its own scope (registration happens after that run).
@@ -299,6 +300,18 @@ export function setCurrentScope(scope: EffectScope | null): void {
 // `getCurrentScope()`, which save/restore pairs read — returning the request
 // scope there would let a restore park it in `_sc.s` past its synchronous
 // section.
+/** Dev only: told when a node registers with an already-stopped scope. */
+let _stoppedAddHook: ((scope: EffectScope) => void) | null = null
+
+/**
+ * @internal Dev only: `@pyreon/runtime-server` installs this to warn when an
+ * effect / computed is created under a server request scope that already
+ * ended (it is disposed at once and never re-runs).
+ */
+export function _setStoppedScopeAddHook(fn: ((scope: EffectScope) => void) | null): void {
+  _stoppedAddHook = fn
+}
+
 /** Waiting for a request-owner reader (see `_onRequestOwnerReader`). One-shot: emptied when a reader is installed. */
 const _readerWaiters: Array<() => void> = []
 

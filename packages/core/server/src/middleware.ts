@@ -12,6 +12,13 @@
  *   ctx.locals.user = await verifyToken(token)
  * }
  *
+ * Middleware runs in the request's HANDLER scope, the page render in its own
+ * (#5012): stores, query caches, `provide()` and effects middleware uses are
+ * per request, and never reach the page. `ctx.locals` is the one channel from
+ * middleware to the page; a page that receives any of it is per-visitor (no
+ * shared caching). Leave a key unset for anonymous visitors to keep their
+ * pages cacheable.
+ *
  * const handler = createHandler({
  *   App,
  *   routes,
@@ -20,7 +27,33 @@
  */
 
 import type { Context } from '@pyreon/core'
-import { useContext, provide } from '@pyreon/core'
+import { useContext } from '@pyreon/core'
+
+/**
+ * Per-request data middleware hands to later middleware and to the page.
+ * Augment it to type your keys:
+ *
+ * @example
+ * declare module '@pyreon/server' {
+ *   interface RequestLocals { user?: { email: string } }
+ * }
+ */
+export interface RequestLocals {
+  [key: string]: unknown
+}
+
+/**
+ * Per-request data middleware hands to server-island fragments ONLY, never to
+ * the page: see `MiddlewareContext.islandLocals`. Augment it to type your keys:
+ *
+ * @example
+ * declare module '@pyreon/server' {
+ *   interface IslandLocals { cartCount?: number }
+ * }
+ */
+export interface IslandLocals {
+  [key: string]: unknown
+}
 
 export interface MiddlewareContext {
   /** The incoming request */
@@ -36,8 +69,24 @@ export interface MiddlewareContext {
   path: string
   /** Response headers — middleware can set custom headers */
   headers: Headers
-  /** Arbitrary per-request data shared between middleware and components */
-  locals: Record<string, unknown>
+  /**
+   * Per-request data shared between middleware and the page. The page reads a
+   * frozen snapshot taken when its render starts (`useRequestLocals()`), and
+   * receiving any key set to a value (not `undefined` / `null`) makes the
+   * response per-visitor: no shared-cache permission in its headers, never
+   * stored or served by ISR. Leave a key unset for anonymous visitors.
+   */
+  locals: RequestLocals
+  /**
+   * Per-request data for server-island fragments only. An island reads it with
+   * `useIslandLocals()` while its fragment renders (zero's
+   * `/_pyreon/fragment/…` endpoint, or `renderServerIslandFragment`). The page
+   * render never receives it (no API reads it there), so it does not make the
+   * page per-visitor: a cached page shell stays shared while its islands are
+   * personalised. A fragment that receives a key set to a value (not
+   * `undefined` / `null`) is per-visitor (`Cache-Control: private`).
+   */
+  islandLocals: IslandLocals
   /**
    * Report an error your middleware CAUGHT and handled (so the handler never
    * sees it) to the server's `onError` hook — e.g. an API route that turns a
@@ -77,10 +126,6 @@ export type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<R
  * Context for per-request locals — populated by the SSR handler from
  * middleware `ctx.locals`. Components access it via `useRequestLocals()`.
  *
- * This bridges the middleware → component gap: middleware sets `ctx.locals`,
- * the handler provides it into the Pyreon context system, and components
- * read it without coupling to the middleware layer.
- *
  * Its id is REGISTRY-keyed (`Symbol.for`), not a fresh `Symbol()`: a server
  * bundle can hold two copies of this module (one reached through
  * `@pyreon/server`, one through `@pyreon/server/client` — e.g. a route chunk
@@ -88,38 +133,84 @@ export type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<R
  * with must be the copy a component reads from. With per-copy ids the reader
  * silently got `{}` — a server island rendered without its signature.
  */
-export const RequestLocalsCtx: Context<Record<string, unknown>> = {
+export const RequestLocalsCtx: Context<Readonly<RequestLocals>> = {
   id: Symbol.for('pyreon.server.requestLocals'),
   defaultValue: {},
 }
 
 /**
- * Read per-request locals inside a component (SSR only).
- *
- * Returns the `ctx.locals` object populated by middleware.
- * On the client, returns an empty object.
+ * Read per-request locals inside a component or loader (SSR only): the frozen
+ * snapshot of `ctx.locals` taken when the render started. Read-only: a write
+ * throws. On the client, returns an empty object.
  *
  * @example
  * ```tsx
  * import { useRequestLocals } from "@pyreon/server"
  *
- * function MyComponent() {
- *   const locals = useRequestLocals()
- *   const nonce = locals.cspNonce as string ?? ''
- *   return <script nonce={nonce}>...</script>
+ * function Nav() {
+ *   const user = useRequestLocals().user as { email: string } | undefined
+ *   return <nav>{user ? user.email : 'Sign in'}</nav>
  * }
  * ```
  */
-export function useRequestLocals(): Record<string, unknown> {
+export function useRequestLocals(): Readonly<RequestLocals> {
   return useContext(RequestLocalsCtx)
 }
 
 /**
- * Provide request locals into the component tree for the current render, so
- * `useRequestLocals()` reads them. `createHandler` and `renderPage` call it
- * for you; a custom adapter or fragment endpoint that renders outside them
- * calls it with its own `ctx.locals`.
+ * The island-locals snapshots a fragment render READ (`useIslandLocals`), so
+ * `renderServerIslandFragment` answers that fragment `private, no-store`.
+ * Weak, keyed by the per-render snapshot; registry-keyed on `globalThis` for
+ * the same reason as {@link RequestLocalsCtx}.
  */
-export function provideRequestLocals(locals: Record<string, unknown>): void {
-  provide(RequestLocalsCtx, locals)
+function islandLocalsReads(): WeakSet<object> {
+  return ((globalThis as unknown as Record<symbol, WeakSet<object> | undefined>)[Symbol.for('pyreon.server.islandLocalsReads')] ??=
+    new WeakSet<object>())
+}
+
+/** @internal Did a render read `snapshot` through `useIslandLocals()`? */
+export function _islandLocalsWereRead(snapshot: object): boolean {
+  return islandLocalsReads().has(snapshot)
+}
+
+/** What a render outside a server-island fragment reads (see `useIslandLocals`). */
+const NO_ISLAND_LOCALS: Readonly<IslandLocals> = Object.freeze({})
+
+/**
+ * Context for island locals, provided only while a server-island fragment
+ * renders. Registry-keyed for the same reason as {@link RequestLocalsCtx}.
+ */
+export const IslandLocalsCtx: Context<Readonly<IslandLocals>> = {
+  id: Symbol.for('pyreon.server.islandLocals'),
+  defaultValue: NO_ISLAND_LOCALS,
+}
+
+/**
+ * Read the island locals inside a server island while its fragment renders:
+ * a frozen snapshot of `ctx.islandLocals`, taken when the fragment render
+ * started. Anywhere else (the page, the island's placeholder in the page) it
+ * returns an empty object: the page never receives island data. Dev warns
+ * when it is read outside a fragment.
+ *
+ * @example
+ * ```tsx
+ * // middleware: ctx.islandLocals.cartCount = await countCart(ctx.req)
+ * const Cart = () => <span>{String(useIslandLocals().cartCount ?? 0)}</span>
+ * export const CartIsland = serverIsland(async () => ({ default: Cart }), { name: 'cart' })
+ * ```
+ */
+export function useIslandLocals(): Readonly<IslandLocals> {
+  const locals = useContext(IslandLocalsCtx)
+  // Its fragment varies by visitor even for one without island data (an
+  // anonymous render then a signed-in one share the URL): never cacheable.
+  if (locals !== NO_ISLAND_LOCALS) islandLocalsReads().add(locals)
+  else if (process.env.NODE_ENV !== 'production') {
+    console.warn(
+      '[Pyreon] useIslandLocals() was read outside a server-island fragment render, so it returned {}. ' +
+        'Island locals reach only the island fragment (never the page): read them inside the serverIsland() component; ' +
+        'data the page itself needs goes in ctx.locals.',
+    )
+  }
+
+  return locals
 }
