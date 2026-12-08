@@ -3389,10 +3389,26 @@ export const cart: Middleware = async (ctx) => {
 
 // islands/CartBadge.tsx, rendered only in its fragment
 export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
-    notes: `Read middleware \`ctx.islandLocals\` inside a server island while its fragment renders: data for islands ONLY, so a cached page shell stays shared while its islands are personalised. The page render never receives it (no API reads it there; \`useIslandLocals()\` returns \`{}\` and warns in dev), so it does not make the page per-visitor, unlike \`ctx.locals\`. A frozen snapshot taken when the fragment render starts; a fragment that receives a key set to a value (not \`undefined\` / \`null\`) answers \`Cache-Control: private, no-store\` whatever the island's \`cache\` says. Type keys by augmenting \`interface IslandLocals\`. \`renderServerIslandFragment(name, props, locals, islandLocals)\` provides it for a custom endpoint. See also: serverIsland, useRequestLocals.`,
+    notes: `Read middleware \`ctx.islandLocals\` inside a server island while its fragment renders: data for islands ONLY, so a cached page shell stays shared while its islands are personalised. The page render never receives it (no API reads it there; \`useIslandLocals()\` returns \`{}\` and warns in dev), so it does not make the page per-visitor, unlike \`ctx.locals\`. A frozen snapshot taken when the fragment render starts; a fragment that receives a key set to a value (not \`undefined\` / \`null\`), or whose island calls \`useIslandLocals()\` at all (even with none), answers \`Cache-Control: private, no-store\` whatever the island's \`cache\` says. Type keys by augmenting \`interface IslandLocals\`. \`renderServerIslandFragment(name, props, locals, islandLocals)\` provides it for a custom endpoint. See also: serverIsland, useRequestLocals.`,
     mistakes: `- Reading it in the page around the island — the page never receives island locals; it gets \`{}\`. Data the page renders goes in \`ctx.locals\` (which makes the page per-visitor)
 - Putting per-visitor data an island alone needs in \`ctx.locals\` — that marks the page per-visitor, so the shell is never cached or shared; use \`ctx.islandLocals\`
 - Expecting zero's session to keep the shell shared — a session with data is page data (the page can read it), so it marks the page; run \`sessionMiddleware\` only for the fragment endpoint and API routes to keep signed-in shells shared`,
+  },
+
+  'server/keepCacheFront': {
+    signature: 'keepCacheFront<H extends (req: Request) => Promise<Response>>(wrapper: H, wrapped: (req: Request) => Promise<Response>): H',
+    example: `import { keepCacheFront } from '@pyreon/server'
+import { createISRHandler, createServer } from '@pyreon/zero/server'
+
+const server = createServer({ routes })
+const logged = keepCacheFront((req: Request) => {
+  console.log(req.url)
+  return server(req)
+}, server)
+export default createISRHandler(logged, { revalidate: 60 })`,
+    notes: `Forward the cache front of \`wrapped\` (a \`createHandler\`, zero \`createServer\` or \`createISRHandler\` result) to \`wrapper\`, a function of yours that calls it. \`@pyreon/zero\`'s \`createISRHandler\` runs the middleware of a handler with a front IN FRONT of its cache (once per request, a HIT too; a signed-in visitor never gets the shared page; a HIT carries its own request's middleware headers). A plain wrapper hides the front: the cache then looks up before any middleware ran, and dev warns once with a \`[Pyreon]\` message naming this function. Returns \`wrapper\`. See also: createHandler.`,
+    mistakes: `- Wrapping a server handler in your own function before \`createISRHandler\` without it — middleware then runs only on a MISS
+- Handing \`wrapped\` a NEW \`Request\` (a clone, a rewritten URL) — the front recognises the request by identity, so the middleware runs again`,
   },
 
   'server/holdUntilBodyEnds': {
