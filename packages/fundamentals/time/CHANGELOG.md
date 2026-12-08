@@ -1,5 +1,17 @@
 # @pyreon/time
 
+## 0.56.0
+
+### Patch Changes
+
+- [#4942](https://github.com/pyreon/pyreon/pull/4942) [`c871126`](https://github.com/pyreon/pyreon/commit/c8711268de71c4c32e8beb5f04307a22c1bb6dd6) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A relative time under a second keeps its direction. `formatRelativeTo` (and `relativeFormatter`, `createFormatter().relativeTo`, `useRelativeTime` and `<RelativeTime>`) with `numeric: 'always'` now says "0 seconds ago" for a target less than a second in the past, instead of "in 0 seconds": the `-0` that carries the direction is no longer normalised away. `relativeDistance` in `@pyreon/time` returns `{ value: -0, unit: 'second' }` for the same case, so `Intl.RelativeTimeFormat` gives the same words. Exactly `base`, and the same calendar day, have no direction and stay `+0` ("in 0 seconds", "in 0 days"). With `numeric: 'auto'` (the default) all of these still read "now" or "today".
+
+- [#5056](https://github.com/pyreon/pyreon/pull/5056) [`d23e1ea`](https://github.com/pyreon/pyreon/commit/d23e1ea735b56e7d266dcbbf90ccc331b0d415d9) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `isTimeZone` keeps the zone it has just checked, so the usual "check the name, then convert" sequence builds the zone's `Intl.DateTimeFormat` once instead of twice (about 60-90 µs saved on the first conversion of a zone). The zone table stays bounded as before; unknown names are still not stored.
+- Updated dependencies [[`ca4cfb1`](https://github.com/pyreon/pyreon/commit/ca4cfb1e1ec5854e51da83699060d06c8e7e5387), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`6065c87`](https://github.com/pyreon/pyreon/commit/6065c87a5b48a670205c6496655665ae7679e91c), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/ambient@0.56.0
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+
 ## 0.55.0
 
 ### Patch Changes

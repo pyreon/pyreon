@@ -156,7 +156,7 @@ const doc = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
         'Applying it to the FINISHED page instead of the template — rendered content that contains an `<html>` or `<body>` string could then be mistaken for the document\'s tags. Apply it first, then insert head and app',
       ],
       seeAlso: ['renderWithHead', 'useHead', 'prepareDocumentAttrs'],
-      since: 'next',
+      since: '0.56.0',
     },
     {
       name: 'prepareDocumentAttrs',
@@ -176,7 +176,7 @@ const page = doc.html && tag != null
         'Splicing the earlier tag first when writing both — the later tag\'s `start` / `end` then point at the wrong place. Splice the one with the larger `start` first (normally `body`)',
       ],
       seeAlso: ['applyDocumentAttrs'],
-      since: 'next',
+      since: '0.56.0',
     },
     {
       name: 'createHeadContext',

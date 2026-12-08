@@ -1,5 +1,34 @@
 # @pyreon/atlas
 
+## 0.56.0
+
+### Patch Changes
+
+- [#4933](https://github.com/pyreon/pyreon/pull/4933) [`1be98a5`](https://github.com/pyreon/pyreon/commit/1be98a5296a3d4438eab847d6d9d074b973a7eac) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The optional `vite` peer is now `^8.3.8` (was `>=6`), the range `@pyreon/zero` requires. `atlas dev` / `atlas build` and `loom build` run a `@pyreon/zero` app, and every Vite-backed command loads `@pyreon/vite-plugin` (peer `vite >=8.0.0`), so a Vite 6 or 7 install never worked; the old range only hid that until the first command. `atlas scan --no-mount` and `loom scan` still need no Vite at all.
+- Updated dependencies [[`d145d36`](https://github.com/pyreon/pyreon/commit/d145d36d02aae7c45980d19eafa540833bc3d888), [`e0b2624`](https://github.com/pyreon/pyreon/commit/e0b26243c81a6be00c279e96939713b21042bc2a), [`63a1358`](https://github.com/pyreon/pyreon/commit/63a1358c5c11adb3664185b60eee26f176fcf821), [`680f22a`](https://github.com/pyreon/pyreon/commit/680f22a0a7a8e1e3e5f84e7616cf60183057cf7a), [`3f752c4`](https://github.com/pyreon/pyreon/commit/3f752c49f23555c01d6706046bbd5d4b5ab2ec88), [`3f07da3`](https://github.com/pyreon/pyreon/commit/3f07da3d90a865040659e359e816dd0fb52f09ac), [`7ee1a73`](https://github.com/pyreon/pyreon/commit/7ee1a73f6c4c8b44c8f46fa199537bba0c73e242), [`0763c38`](https://github.com/pyreon/pyreon/commit/0763c388e6ac6f4b6771203b6fa351b74c199da4), [`3576a94`](https://github.com/pyreon/pyreon/commit/3576a949abe6c449822e7be30883ac52b2aca898), [`8c13441`](https://github.com/pyreon/pyreon/commit/8c13441a02d6e494daf6febc1485710ee8b63d22), [`6f525d2`](https://github.com/pyreon/pyreon/commit/6f525d2284070642a7c76269c02b3019a60c5449), [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7), [`3c97260`](https://github.com/pyreon/pyreon/commit/3c97260287d95c3a372eefcbc8defd8c8c2ca4e8), [`88aaa2e`](https://github.com/pyreon/pyreon/commit/88aaa2e1cad0d5e7d843cfa9dc2650ebf0b7dc6d), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`639ef85`](https://github.com/pyreon/pyreon/commit/639ef85dc77e559481ea44b1f91fab105e7fdabd), [`6065c87`](https://github.com/pyreon/pyreon/commit/6065c87a5b48a670205c6496655665ae7679e91c), [`680f22a`](https://github.com/pyreon/pyreon/commit/680f22a0a7a8e1e3e5f84e7616cf60183057cf7a), [`4904017`](https://github.com/pyreon/pyreon/commit/4904017c99da3d2fc3eabbf4c2f7de40a8820b9d), [`2726884`](https://github.com/pyreon/pyreon/commit/27268845e207d63162d16de49b9d55494abfac13), [`f1f1bd7`](https://github.com/pyreon/pyreon/commit/f1f1bd739e7841592a90cf3e617c40c85e143f59), [`b655e66`](https://github.com/pyreon/pyreon/commit/b655e6682beba269aec68185456575de74cb6dc4), [`bf3d9f9`](https://github.com/pyreon/pyreon/commit/bf3d9f92225deb3d9fdc389d56eb1e68c6d23d27), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55), [`a07bbf3`](https://github.com/pyreon/pyreon/commit/a07bbf3c8de3d6a34413582274e905dfa6e87edf), [`165cb54`](https://github.com/pyreon/pyreon/commit/165cb54163f390babcadbd89d221f77f1003827f), [`1be98a5`](https://github.com/pyreon/pyreon/commit/1be98a5296a3d4438eab847d6d9d074b973a7eac)]:
+  - @pyreon/store@0.56.0
+  - @pyreon/compiler@0.56.0
+  - @pyreon/code@0.56.0
+  - @pyreon/zero@0.56.0
+  - @pyreon/runtime-dom@0.56.0
+  - @pyreon/elements@0.56.0
+  - @pyreon/head@0.56.0
+  - @pyreon/server@0.56.0
+  - @pyreon/config@0.56.0
+  - @pyreon/validation@0.56.0
+  - @pyreon/vite-plugin@0.56.0
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/hooks@0.56.0
+  - @pyreon/runtime-server@0.56.0
+  - @pyreon/feature@0.56.0
+  - @pyreon/permissions@0.56.0
+  - @pyreon/core@0.56.0
+  - @pyreon/router@0.56.0
+  - @pyreon/rocketstyle@0.56.0
+  - @pyreon/styler@0.56.0
+  - @pyreon/ui-core@0.56.0
+  - @pyreon/unistyle@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

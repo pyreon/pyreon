@@ -1,5 +1,14 @@
 # @pyreon/ambient
 
+## 0.56.0
+
+### Patch Changes
+
+- [#5054](https://github.com/pyreon/pyreon/pull/5054) [`ca4cfb1`](https://github.com/pyreon/pyreon/commit/ca4cfb1e1ec5854e51da83699060d06c8e7e5387) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useNow` with a function-valued `every` (what `useRelative` and `useRelativeTime` use) no longer moves a reader back and forth between two tickers. A reader that moved to a coarser ticker (seconds to minutes) saw that ticker's older instant, so its cadence moved it back, and the next tick moved it forward again. With many relative-time labels this ran up to the reactive flush limit every tick, dropped effects and logged `MAX_PASSES exceeded`, and a label's instant could go backwards. A reader now keeps the instant it already saw until the new ticker publishes a newer one.
+- Updated dependencies [[`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`6065c87`](https://github.com/pyreon/pyreon/commit/6065c87a5b48a670205c6496655665ae7679e91c), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes
