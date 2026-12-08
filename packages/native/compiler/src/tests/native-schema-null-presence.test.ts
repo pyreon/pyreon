@@ -86,7 +86,7 @@ const KINDS: readonly Kind[] = [
     value: 'v',
     wrong: 7,
     dflt: `'d'`,
-    swift: `${q} + x + ${q}`,
+    swift: 'q(x)',
     kotlin: `${q} + x + ${q}`,
     ts: 'string',
     typed: { value: 'v', swift: '"v"', kotlin: '"v"' },
@@ -131,7 +131,7 @@ const KINDS: readonly Kind[] = [
     value: { y: 'q' },
     wrong: 'q',
     dflt: `{ y: 'z' }`,
-    swift: '"{\\"y\\":\\"" + x.y + "\\"}"',
+    swift: 'obj("y", x.y)',
     kotlin: '"{\\"y\\":\\"" + x.y + "\\"}"',
     ts: 'Y',
     typed: { value: { y: 'q' }, swift: 'Y(y: "q")', kotlin: 'Y(y = "q")' },
@@ -142,7 +142,7 @@ const KINDS: readonly Kind[] = [
     value: ['a', 'b'],
     wrong: ['a', 1],
     dflt: '[]',
-    swift: `"[" + x.map { ${q} + $0 + ${q} }.joined(separator: ",") + "]"`,
+    swift: 'list(x.map(q))',
     kotlin: `x.joinToString(",", "[", "]") { ${q} + it + ${q} }`,
     ts: 'string[]',
     typed: { value: ['a', 'b'], swift: '["a", "b"]', kotlin: 'listOf("a", "b")' },
@@ -153,7 +153,7 @@ const KINDS: readonly Kind[] = [
     value: [{ k: 'a' }],
     wrong: [{ k: 'a' }, 'b'],
     dflt: '[]',
-    swift: '"[" + x.map { "{\\"k\\":\\"" + $0.k + "\\"}" }.joined(separator: ",") + "]"',
+    swift: 'list(x.map { obj("k", $0.k) })',
     kotlin: 'x.joinToString(",", "[", "]") { "{\\"k\\":\\"" + it.k + "\\"}" }',
     ts: 'O[]',
     typed: { value: [{ k: 'a' }], swift: '[O(k: "a")]', kotlin: 'listOf(O(k = "a"))' },
@@ -164,7 +164,7 @@ const KINDS: readonly Kind[] = [
     value: { a: 2.5 },
     wrong: { a: 'b' },
     dflt: '{}',
-    swift: `"{" + x.map { ${q} + $0.key + "\\":" + num($0.value) }.joined(separator: ",") + "}"`,
+    swift: 'record(x.mapValues(num))',
     kotlin: `x.entries.joinToString(",", "{", "}") { ${q} + it.key + "\\":" + num(it.value) }`,
     ts: 'Record<string, number>',
     typed: { value: { a: 2 }, swift: '["a": 2]', kotlin: 'mutableMapOf("a" to 2L)' },
@@ -175,7 +175,7 @@ const KINDS: readonly Kind[] = [
     value: { a: null },
     wrong: { a: 7 },
     dflt: '{}',
-    swift: `"{" + x.map { ${q} + $0.key + "\\":" + ($0.value.map { ${q} + $0 + ${q} } ?? "null") }.joined(separator: ",") + "}"`,
+    swift: 'record(x.mapValues { v in v.map(q) ?? "null" })',
     kotlin: `x.entries.joinToString(",", "{", "}") { ${q} + it.key + "\\":" + (it.value?.let { v -> ${q} + v + ${q} } ?: "null") }`,
     ts: 'Record<string, string | null>',
     typed: { value: { a: null }, swift: '["a": nil]', kotlin: 'mutableMapOf<String, String?>("a" to null)' },
@@ -186,7 +186,7 @@ const KINDS: readonly Kind[] = [
     value: 'w',
     wrong: false,
     dflt: `'d'`,
-    swift: `${q} + x + ${q}`,
+    swift: 'q(x)',
     kotlin: `${q} + x + ${q}`,
     nested: true,
     ts: 'string',
@@ -198,7 +198,7 @@ const KINDS: readonly Kind[] = [
     value: 'r',
     wrong: 4,
     dflt: `'d'`,
-    swift: `${q} + x + ${q}`,
+    swift: 'q(x)',
     kotlin: `${q} + x + ${q}`,
     inRecord: true,
     ts: 'string',
@@ -594,6 +594,17 @@ func json(_ text: String) -> [String: Any] {
     (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
 }
 func failure(_ e: Error) -> String { "fail:" + pyreonIssueField(e) }
+// Renderers as small typed functions: one long inline chain per cell is more than Xcode's swiftc type-checks "in
+// reasonable time" on a loaded CI runner.
+func q(_ s: String) -> String { "\\"" + s + "\\"" }
+func list(_ items: [String]) -> String { "[" + items.joined(separator: ",") + "]" }
+func obj(_ key: String, _ value: String) -> String { "{" + q(key) + ":" + q(value) + "}" }
+/// A record with its values already rendered.
+func record(_ x: [String: String]) -> String {
+    var parts: [String] = []
+    for (k, v) in x { parts.append(q(k) + ":" + v) }
+    return "{" + parts.joined(separator: ",") + "}"
+}
 func verdict<T>(_ r: PyreonValidationResult<T>, _ ok: (T) -> String) -> String {
     r.ok ? "ok:" + ok(r.value) : "fail:" + (r.issues.first?.path ?? "?")
 }`

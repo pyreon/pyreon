@@ -258,10 +258,22 @@ function exprNils(e: ExprIR, ctx: EmitContext): ExprNils {
   return typedNils(ctx.inferType(x))
 }
 
+/** Structural equality of two plain IR values (types are JSON-shaped: objects, arrays, scalars). */
+function sameShape(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a)
+  const kb = Object.keys(b)
+
+  return ka.length === kb.length && ka.every((k) => sameShape((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+}
+
 /** The rule of an {@link ExprNils}, and the one type of the values it produces (`unknown` when they differ). */
 function ruleOf(n: ExprNils): { rule: NilRule | undefined; type: TypeIR } {
   const rule: NilRule | undefined = n.absent && n.nul ? 'either' : n.absent ? 'absent' : n.nul ? 'null' : undefined
-  const distinct = [...new Map(n.values.map((t) => [JSON.stringify(t), t])).values()]
+  const distinct: TypeIR[] = []
+  for (const t of n.values) if (!distinct.some((d) => sameShape(d, t))) distinct.push(t)
 
   return { rule, type: distinct.length === 1 ? distinct[0]! : { kind: 'unknown' } }
 }
