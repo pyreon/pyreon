@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/storage",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Reactive client-side storage for Pyreon \u2014 localStorage, sessionStorage, cookies, IndexedDB",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/storage#readme",
@@ -69,7 +69,7 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
-    "bun-types": "^1.4.4",
+    "bun-types": "^1.4.5",
     "fake-indexeddb": "^6.2.8",
     "jotai": "^3.0.2",
     "zustand": "^5.1.0"

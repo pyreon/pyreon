@@ -31,6 +31,16 @@ describe('packagesInGradle', () => {
     `
     expect([...packagesInGradle(gradle)].sort()).toEqual(['form', 'sized-map'])
   })
+
+  it('reads directories.add, the form the examples use since AGP 9 deprecated srcDir (#4946)', () => {
+    const gradle = `
+      directories.add("../../../../packages/native/runtime-kotlin/src/main/kotlin")
+      directories.add("../../../../packages/fundamentals/hooks/native/kotlin")
+      directories.add("../../../../packages/fundamentals/hooks/native/kotlin-background")
+      srcDir("../../../../packages/fundamentals/toast/native/kotlin")
+    `
+    expect([...packagesInGradle(gradle)].sort()).toEqual(['hooks', 'toast'])
+  })
 })
 
 describe('packagesInWiring', () => {

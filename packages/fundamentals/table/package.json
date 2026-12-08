@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/table",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Pyreon adapter for TanStack Table",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/table#readme",
@@ -59,7 +59,7 @@
   },
   "dependencies": {
     "@tanstack/table-core": "^9.3.1",
-    "@tanstack/store": "^0.11.2"
+    "@tanstack/store": "^0.11.3"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
@@ -69,7 +69,7 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@tanstack/react-table": "9.3.1",
-    "bun-types": "^1.4.4",
+    "bun-types": "^1.4.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -1,13 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { QueryClientProvider } from '@pyreon/query'
 import { RouterView } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 import { ThemeToggle } from '@pyreon/zero/theme'
 
+import { getQueryClient } from '../lib/query-client'
 import { useAppStore } from '../stores/app'
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30000 } },
-})
 
 export function layout() {
   const app = useAppStore()
@@ -15,7 +12,7 @@ export function layout() {
   const toggleSidebar = app.store.toggleSidebar
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={getQueryClient()}>
       <header class="app-header">
         <div class="app-header-inner">
           <Link

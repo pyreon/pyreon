@@ -13,7 +13,7 @@ import type {
 } from '@tanstack/query-core'
 import { InfiniteQueryObserver, QueriesObserver, QueryObserver } from '@tanstack/query-core'
 import { subscribeWhenRestored, useIsRestoring } from './is-restoring'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 import { observeOptions } from './observe-options'
 import { makeResultProto } from './result-proto'
 import type { UseQueriesOptions } from './use-queries'
@@ -181,7 +181,7 @@ export function useSuspenseQuery<
 ): UseSuspenseQueryResult<TData, TError> {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
-  const client = useQueryClient()
+  const client = _useHookClient()
   const isRestoring = useIsRestoring()
   const observer = observeOptions(
     options,
@@ -248,7 +248,7 @@ export function useSuspenseInfiniteQuery<
 ): UseSuspenseInfiniteQueryResult<TQueryFnData, TError> {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
-  const client = useQueryClient()
+  const client = _useHookClient()
   const isRestoring = useIsRestoring()
   const observer = observeOptions(
     options,
@@ -353,7 +353,7 @@ export function useSuspenseQueries<TData = unknown, TError = DefaultError>(
 ): UseSuspenseQueriesResult<TData, TError> {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
-  const client = useQueryClient()
+  const client = _useHookClient()
   const isRestoring = useIsRestoring()
   const observer = observeOptions(
     queries,

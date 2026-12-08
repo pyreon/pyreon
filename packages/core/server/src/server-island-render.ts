@@ -19,7 +19,7 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { decodeIslandProps } from './island-codec'
+import { decodeIslandProps } from './island-decode'
 import { provideRequestLocals } from './middleware'
 import { getRegisteredServerIslands } from './server-island'
 

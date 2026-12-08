@@ -9,11 +9,13 @@
  * Deno runner's configurable parts, and the opt-in Bun scheduler.
  */
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bunAdapter } from '../adapters/bun'
+import { cloudflareAdapter } from '../adapters/cloudflare'
+import { nodeAdapter } from '../adapters/node'
 import {
   BUN_ADAPTER_OUTPUT,
   DENO_ADAPTER_OUTPUT,
@@ -150,6 +152,7 @@ describe('denoAdapter build', () => {
         handler,
         new URL('file:///srv/client/'),
       )
+
       return serve!
     }
     const pinned = boot('https://site.example')
@@ -294,5 +297,54 @@ describe('bunAdapter scheduler', () => {
     const runner = await readFile(join(outDir, BUN_ADAPTER_OUTPUT.runnerEntry), 'utf-8')
     expect(runner).not.toContain('__pyreonStartScheduler(')
     expect(runner).not.toContain('/api/cleanup')
+  })
+})
+
+// #4992: where the PLATFORM compresses, `compressionMiddleware` must stand
+// down (Cloudflare re-encodes a body that already carries Content-Encoding).
+// Every entry such an adapter emits sets the marker it reads; the node and
+// bun runners, which nothing in front compresses, never do.
+describe('platform-compression marker', () => {
+  const MARKER = 'globalThis[Symbol.for("pyreon.zero.platformCompression")] = '
+
+  async function emitted(dir: string): Promise<string[]> {
+    const out: string[] = []
+    const walk = async (d: string): Promise<void> => {
+      for (const e of await readdir(d, { withFileTypes: true })) {
+        const p = join(d, e.name)
+        if (e.isDirectory()) await walk(p)
+        else if (/\.(?:js|ts|mjs)$/.test(e.name)) out.push(await readFile(p, 'utf-8'))
+      }
+    }
+    await walk(dir)
+
+    return out
+  }
+
+  it.each([
+    ['vercel (node function)', 'vercel', () => vercelAdapter(), {}],
+    ['vercel (edge function)', 'vercel', () => vercelAdapter({ runtime: 'edge' }), { edgeServerEntry: 'EDGE' }],
+    ['netlify (node function)', 'netlify', () => netlifyAdapter(), {}],
+    ['netlify (edge function)', 'netlify', () => netlifyAdapter({ edge: true }), { edgeServerEntry: 'EDGE' }],
+    ['cloudflare', 'cloudflare', () => cloudflareAdapter(), {}],
+    ['deno', 'deno', () => denoAdapter(), { edgeServerEntry: 'EDGE' }],
+  ])('%s sets it', async (_label, platform, make, extra) => {
+    const outDir = join(root, `marker-${_label.replace(/\W+/g, '-')}`)
+    const opts = Object.fromEntries(
+      Object.entries(extra).map(([k, v]) => [k, v === 'EDGE' ? join(edge, 'entry-server.js') : v]),
+    )
+    await make().build(ssr(outDir, opts) as never)
+    const files = await emitted(outDir)
+    expect(files.some((f) => f.includes(`${MARKER}${JSON.stringify(platform)}`))).toBe(true)
+  })
+
+  it.each([
+    ['node', () => nodeAdapter()],
+    ['bun', () => bunAdapter()],
+  ])('%s does not', async (name, make) => {
+    const outDir = join(root, `marker-${name}`)
+    await make().build(ssr(outDir) as never)
+    const files = await emitted(outDir)
+    expect(files.some((f) => f.includes(MARKER))).toBe(false)
   })
 })

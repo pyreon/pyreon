@@ -9,7 +9,7 @@ import type {
 } from '@tanstack/query-core'
 import { QueryObserver } from '@tanstack/query-core'
 import { subscribeWhenRestored, useIsRestoring } from './is-restoring'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 import { observeOptions } from './observe-options'
 import { makeResultProto } from './result-proto'
 
@@ -102,7 +102,7 @@ export function useQuery<
   // materialized slots.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
-  const client = useQueryClient()
+  const client = _useHookClient()
   const isRestoring = useIsRestoring()
   const observer = observeOptions(
     options,

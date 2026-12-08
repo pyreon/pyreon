@@ -1,5 +1,67 @@
 # @pyreon/http
 
+## 0.55.0
+
+### Minor Changes
+
+- [#4879](https://github.com/pyreon/pyreon/pull/4879) [`7270be8`](https://github.com/pyreon/pyreon/commit/7270be81c1c2db7bb27c74f4f9c1016eb9fc0382) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `endpoint.query(args, { key })`: `key` receives the endpoint's cache key and returns the one to cache under, for example `(base) => [...base, { tenant }]` when headers or the caller change the result. Start from `base`, so invalidating the endpoint still matches. A loader that prefetches with the same `key` hits the hook's cache. The new type is `EndpointQueryOptions`.
+
+  `EndpointInput` lists `headers` and `cookies`; before, they were call options only. This fixes a type error on an endpoint whose declared input is only typed headers or cookies, such as `api.endpoint<S, V, { headers: { 'x-api-key': string } }>(…)`. That is what `@pyreon/lathe` generates for an operation whose one parameter is a required header, and it used to fail with "has no properties in common with type `EndpointInput`".
+
+- [#4801](https://github.com/pyreon/pyreon/pull/4801) [`579a51e`](https://github.com/pyreon/pyreon/commit/579a51ecda33f7fba2b32d1f6b60f8965ad2e404) Thanks [@vitbokisch](https://github.com/vitbokisch)! - BREAKING: `_`-prefixed test and internal helpers are no longer exported from the public entries. Each of these packages now has an `./internal` subpath that holds them. `./internal` is not public API and carries no semver promise (see "What counts as public API" on the stability page).
+
+  Moved exports, with their new specifier:
+
+  - `@pyreon/primitives`: `_resetNativeModules` → `@pyreon/primitives/internal`
+  - `@pyreon/solid-compat`: `_STORE_SIGNAL_CACHE` → `@pyreon/solid-compat/internal`
+  - `@pyreon/vite-plugin`: `_collectImportedNames`, `_compatAliasTable`, `_computeLineStarts`, `_extractBalancedArgs`, `_getCompatTarget`, `_handleSsrRequest`, `_isPyreonWorkspaceFile`, `_isTruthyEnv`, `_isUnaliasedFrameworkImport`, `_maskComments`, `_maskCommentsAndStrings`, `_maskStringsAndComments`, `_offsetToLineCol`, `_reactiveCalleeStarts`, `_requestUrlFromTarget`, `_skipStringLiteral`, `_unaliasedImportWarning` → `@pyreon/vite-plugin/internal`
+  - `@pyreon/lint`: `_workerEntry` → `@pyreon/lint/internal` (the parallel driver still finds its worker through the `./lint-worker` export)
+  - `@pyreon/store`: `__clearStoreHydrationForTesting` → `@pyreon/store/internal`
+  - `@pyreon/store/devtools`: `_notifyChange` → `@pyreon/store/internal`
+  - `@pyreon/i18n/devtools`: `_resetDevtools` → `@pyreon/i18n/internal`
+  - `@pyreon/state-tree/devtools`: `_resetDevtools` → `@pyreon/state-tree/internal`
+  - `@pyreon/command`: `_resetDefaultCommands` → `@pyreon/command/internal`
+  - `@pyreon/http/server`: `_resetRequestSource` → `@pyreon/http/internal`
+  - `@pyreon/http/json`: `_setSourceTextSupport` → `@pyreon/http/internal`
+  - `@pyreon/storage`: `_resetDBCache`, `_resetRegistry`, `_resetStorageListener` → `@pyreon/storage/internal`
+  - `@pyreon/document`: `_resetRenderers` → `@pyreon/document/internal`
+  - `@pyreon/hotkeys`: `_resetHotkeys` → `@pyreon/hotkeys/internal`
+  - `@pyreon/toast`: `_reset`, `_toasts` → `@pyreon/toast/internal`. App code that read `_toasts()` uses the new public `toast.list()` (a reactive, read-only view of the live queue); the codemod does not rewrite `_toasts`, so the type checker points at each use. In tests, use `clearToasts`, `getToasts`, `expectToast` and `findToast` from `@pyreon/testing/toast`.
+  - `@pyreon/ambient/testing`: `_fireAll`, `_tickerStats` → `@pyreon/ambient/internal`
+
+  `@pyreon/ambient/testing` stays the supported test kit, and its two documented hooks lose the underscore: `_resetClockState` → `resetClockState` and `_resetLocaleState` → `resetLocaleState`, both still from `@pyreon/ambient/testing`. This is a clean rename with no alias: rename the imports and calls by hand (the codemod does not).
+
+  `@pyreon/testing/toast` now reads the toast store through `@pyreon/toast/internal`; its own API is unchanged. `@pyreon/format` follows the ambient rename internally; its API is unchanged.
+
+  `@pyreon/toast` gains `toast.list()`, a reactive read of the live toast queue (`readonly Readonly<Toast>[]`, oldest first), documented in the README and manifest.
+
+  Upgrade: codemod internal-exports-subpath
+
+- [#4903](https://github.com/pyreon/pyreon/pull/4903) [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/query`, `@pyreon/http` and `useFetch` now behave as the web does on iOS and Android, identically on both:
+
+  - A non-2xx answer rejects with the web's error. Every lowered `@pyreon/http` endpoint request (`useFetch`, `useQuery`, `useMutation`, an awaited or fired call) runs through the client's `throwHttpErrors` check, a new outermost `PyreonHttpMiddleware` layer (`.throwHttpErrors` / `ThrowHttpErrors`), so `error.message` is `[Pyreon] <METHOD> <url> — HTTP <status>` with the URL redacted, named `ClientError` / `ServerError` / `HttpError`. `useFetch(url)` rejects with `[Pyreon] useFetch <url>: HTTP <status>`; its plain GET now goes through `PyreonHttp` on both targets (it used to read any status as data on iOS). `PyreonHttpMessageError` gains `name`, and `PyreonHttpResponse` gains `httpError(method:url:)`, `fetchError(url:)` and `isNoContent`. An awaited endpoint call or a mutation on a client with `use: [...]` middleware now lowers instead of staying web.
+  - An answer without JSON follows the web path by path. On an endpoint `useQuery`, and on `@pyreon/feature`'s `useList` / `useById`, a 204 FAILS the query with TanStack's `<queryHash> data is undefined` (`PyreonQueryDataUndefined`), the hash emitted from the web key. On `useFetch(endpoint(…))` it settles with no data (the harness registers the request through the new `PyreonFetch.runAllowingEmpty`, whose fetcher returns no value for such an answer, so `refetch()` keeps working), and on a `useMutation` over an endpoint it succeeds with none (204 / 205 / 304 / empty body, as `.json()` resolves `undefined`).
+  - `useQueryClient()` lowers: `qc.invalidateQueries({ queryKey, exact })`, the filterless `invalidateQueries()`, and `useMutation({ invalidates: [...] })` invalidate through `PyreonQueryCache` (new `invalidateQueries(_:exact:)` and `invalidateAllQueries()`) with the web's prefix semantics over the colon-joined native key: `exact: false` matches the key or a key continuing it with `:`, while the one-argument `invalidateQueries(root)` keeps its URL-root rule for endpoint invalidation. A key part the join cannot hold, another filter, and every other client method are refused by name; so is the wait for the refetches that an awaited or returned invalidation has on the web.
+  - `q.error()?.message` on a `useQuery` now lowers to the error's message on both targets.
+
+### Patch Changes
+
+- [#4844](https://github.com/pyreon/pyreon/pull/4844) [`0ce0db7`](https://github.com/pyreon/pyreon/commit/0ce0db79430645ce8ab7f5a7422e924dc9bdd787) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `:name` placeholders are read in the path only ([#4816](https://github.com/pyreon/pyreon/issues/4816)). The substitution scanned the whole string, so a request whose literal query string or fragment held a colon followed by a letter threw before it was sent (`api.get('/search?tag=a:b')`, `/search#x:y`: "needs the parameter "b""). Everything from the first `?` or `#` is now sent as written, on every target: `applyPathParams`, the type-level `PathParamNames` (which no longer asks for `params: { b }` on such an endpoint) and the native lowering for Swift and Kotlin all cut at the same point. The `\:` escape still reads as a literal colon after the cut, so a path built with every colon escaped produces the same URL as before.
+
+  Also fixed: a `query` option combined with a `#fragment` written in the path template was appended AFTER the fragment (`/doc#x?a=1`), so the query was part of the fragment and never reached the server. URLs are now built as path + query + fragment (`/doc?a=1#x`, `/doc?v=2&a=1#x`) on the web and in the Swift / Kotlin URLs the native lowering emits; a `?` inside the fragment is no longer mistaken for an existing query.
+
+  The authority is never read for placeholders either: `http://[2001:db8::1]/x`, `http://[fe80::abcd]/x/:id` and `https://user:secret@host/x` no longer throw "needs the parameter" (the runtime, `PathParamNames` and the native lowering cut after `scheme://authority`; the cut points are exported as `pathPartStart` / `pathPartEnd`). In development, a `:name` in the query or fragment whose name was also passed in `params` warns, since that value is not substituted. The native lowering now joins `createHttp({ baseUrl })` and the endpoint path exactly like the web's `joinUrl` (one `/` between them, an absolute endpoint URL ignores the base) instead of concatenating them (`…/v1/` + `/users` was `…/v1//users`; `…/v1` + `users` was `…/v1users`).
+
+- [#4903](https://github.com/pyreon/pyreon/pull/4903) [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/http`'s `timeout` lowers to iOS and Android. An endpoint request carries the deadline the web gives it (the call's `timeout`, else the endpoint declaration's, else the client's, else the 30 s default; `false` for none), and a request that runs past it ends in the error state. Before, `timeout` was named and ignored, so native requests waited for the platform default.
+
+- [#4858](https://github.com/pyreon/pyreon/pull/4858) [`aee634a`](https://github.com/pyreon/pyreon/commit/aee634aac159f80ead617e32fe105b34b1b8cc9d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Every published package declares the supported Node.js floor: `"engines": { "node": ">=22" }`. 73 packages declared no `engines`, 13 said `>= 22` and the seven `@pyreon/compiler-*` binaries still said `>=18`. Node.js 22 is the floor of the support matrix (Node.js 22+, Bun 1.3+, browsers at Baseline 2024, iOS 17+, Android minSdk 26+), now stated on the stability page and in SECURITY.md; the new `check-support-matrix` gate keeps every package, the native platform floors and both documents in agreement, so a new package cannot ship without the field.
+
+  Upgrade: manual — run on Node.js 22 or later (or Bun 1.3 or later); npm warns on an older Node.js
+
+- Updated dependencies [[`09a6d23`](https://github.com/pyreon/pyreon/commit/09a6d23a929c537c0c9b16500a503d84ab2cd8a2), [`579a51e`](https://github.com/pyreon/pyreon/commit/579a51ecda33f7fba2b32d1f6b60f8965ad2e404), [`0de9ca5`](https://github.com/pyreon/pyreon/commit/0de9ca5bfb002927562a80a73fcfd99df8e0fe3a), [`33032db`](https://github.com/pyreon/pyreon/commit/33032dbae35037120e22254d616dcab8df79bbad), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`aee634a`](https://github.com/pyreon/pyreon/commit/aee634aac159f80ead617e32fe105b34b1b8cc9d), [`5d7fb3e`](https://github.com/pyreon/pyreon/commit/5d7fb3ed60542ac35d7eb0d7ecb5a8686cf7adc3), [`3e1ac5a`](https://github.com/pyreon/pyreon/commit/3e1ac5ac8aeed73a7e33a2bb6fe2461ad3617067), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`bdd5321`](https://github.com/pyreon/pyreon/commit/bdd5321063c57638b76f3dbd9388ab08efdb049e), [`990d518`](https://github.com/pyreon/pyreon/commit/990d518ae59a070d69c460f6f9fc73b1e2f19bd7), [`d4da414`](https://github.com/pyreon/pyreon/commit/d4da41457864545b2ed5b810bfd573dd2086ef39)]:
+  - @pyreon/native-compiler@0.55.0
+  - @pyreon/validation@0.55.0
+
 ## 0.54.0
 
 ### Minor Changes

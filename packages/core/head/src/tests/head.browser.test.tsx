@@ -6,7 +6,7 @@ import type { HeadContextValue, HeadTag, UseHeadInput } from '../context'
 import { createHeadContext } from '../context'
 import { syncDom } from '../dom'
 import { HeadProvider } from '../provider'
-import { serializeHead } from '../serialize'
+import { applyDocumentAttrs, serializeHead } from '../serialize'
 import { useHead } from '../use-head'
 
 // Real-Chromium smoke suite for @pyreon/head.
@@ -310,6 +310,7 @@ describe('hydrating over server-rendered head tags', () => {
       document.head.querySelectorAll('[data-pyreon-head]').length,
       'probe mount cleaned up',
     ).toBe(0)
+
     return html
   }
 
@@ -346,6 +347,86 @@ describe('hydrating over server-rendered head tags', () => {
     const desc = document.head.querySelectorAll('meta[name="description"]')
     expect(desc.length).toBe(1)
     expect(desc[0]!.getAttribute('content')).toBe('Server description')
+    unmount()
+  })
+})
+
+// #5011 review — a streamed page with a CSP nonce and an inline head script.
+// The first stream-head design compared the live tag's `outerHTML` with the
+// server's; a browser hides the nonce on live elements (`nonce=""`), so every
+// nonce'd tag looked changed and each update script re-created (and re-ran)
+// the inline script: `__runs === 3`. The delta design never reads the DOM:
+// an update carries only keys that changed. This runs the real streamed
+// document shape (shell head + update scripts in the app container) in a
+// real Chromium iframe under a nonce policy. The live nonce is blanked by
+// hand as well, since a meta-delivered policy may not trigger nonce hiding.
+describe('streamed head updates under a CSP nonce (real Chromium)', () => {
+  it('an inline head script runs exactly once across late updates', async () => {
+    const { createStreamHead } = await import('../stream')
+    const sh = createStreamHead({ nonce: 'n0nce' })
+    const id = Symbol('page')
+    const analytics: HeadTag = { tag: 'script', key: 'analytics', children: 'window.__runs=(window.__runs||0)+1' }
+    sh.context.add(id, { tags: [{ tag: 'title', key: 'title', children: 'Shell' }, analytics], htmlAttrs: { lang: 'cs' } })
+    const shell = sh.shell()
+    const afterShell = sh.update()
+    sh.context.add(id, {
+      tags: [{ tag: 'title', key: 'title', children: 'Late' }, analytics, { tag: 'meta', key: 'description', props: { name: 'description', content: 'late' } }],
+      htmlAttrs: { lang: 'cs' },
+    })
+    const late = sh.update()
+    expect(sh.update(), 'nothing changed: no third script').toBe('')
+
+    const doc = '<!doctype html><html><head>'
+      + `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n0nce'">${shell}</head>`
+      + '<body><div id="app"><p>shell</p>'
+      + afterShell
+      // What header-delivered CSP does to the live element: the nonce is hidden.
+      + '<script nonce="n0nce">document.querySelector("script[data-pyreon-head]").setAttribute("nonce","")</script>'
+      + `<p>late</p>${late}</div></body></html>`
+    const iframe = document.createElement('iframe')
+    const loaded = new Promise<void>((resolve) => {
+      iframe.onload = () => resolve()
+    })
+    iframe.srcdoc = doc
+    document.body.appendChild(iframe)
+    await loaded
+    const win = iframe.contentWindow as Window & { __runs?: number }
+    const idoc = iframe.contentDocument as Document
+    expect(win.__runs).toBe(1)
+    expect(idoc.title).toBe('Late')
+    expect(idoc.head.querySelectorAll('meta[name="description"]').length).toBe(1)
+    expect(idoc.documentElement.getAttribute('lang')).toBe('cs')
+    expect(idoc.querySelectorAll('script[data-pyreon-head-stream]').length, 'update scripts removed themselves').toBe(0)
+    expect(idoc.querySelectorAll('script[data-pyreon-head="analytics"]').length).toBe(1)
+    iframe.remove()
+  })
+})
+
+// #5002 review: the server writes the ownership markers the client reads, so a
+// server class the client replaces is removed, and a class the APP writes on
+// <html> (a theme switcher) is never touched. Real Chromium: real classList,
+// real DOMParser over the server writer's output.
+describe('server-written <html> class ownership, hydrated in a real browser', () => {
+  afterEach(() => {
+    for (const a of [...document.documentElement.attributes]) document.documentElement.removeAttribute(a.name)
+  })
+
+  it('server light → client dark → navigation away; the app class survives', async () => {
+    const doc = applyDocumentAttrs('<!doctype html><html class="base"><head></head><body></body></html>', { class: 'light' }, {})
+    const server = new DOMParser().parseFromString(doc, 'text/html').documentElement
+    const el = document.documentElement
+    for (const a of [...el.attributes]) el.removeAttribute(a.name)
+    for (const a of [...server.attributes]) el.setAttribute(a.name, a.value)
+
+    const route = signal<'themed' | 'plain'>('themed')
+    const { unmount } = mountInBrowser(
+      h(HeadProvider, null, h(Page, { setup: () => useHead(() => (route() === 'themed' ? { htmlAttrs: { class: 'dark' } } : {})) })),
+    )
+    expect([...el.classList]).toEqual(['base', 'dark'])
+    el.classList.add('user-theme') // the app's own theme switcher
+    route.set('plain')
+    await flush()
+    expect([...el.classList]).toEqual(['base', 'user-theme'])
     unmount()
   })
 })

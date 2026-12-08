@@ -31,6 +31,7 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { REMOTE_ADDRESS } from '@pyreon/server'
+import { recordResponseError } from './response-hooks'
 
 type RequestHandler = (req: Request) => Promise<Response>
 
@@ -117,6 +118,7 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
         if (result instanceof Response) return result
       }
     } catch (err) {
+      recordResponseError(req, err)
       return middlewareFailed(ctx.path, err)
     }
     const state: CarriedState = { locals: ctx.locals, headers: ctx.headers, rendered: false }

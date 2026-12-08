@@ -185,6 +185,26 @@ describe('renderApiReferenceEntries', () => {
     expect(record['flow/fn']!.notes).toBe('Does it. Added in v0.12.0.')
   })
 
+  it("since: 'next' renders as the next release, never as a version (`vnext`)", () => {
+    const m = mk({
+      api: [
+        { name: 'fresh', kind: 'function', signature: 's', summary: 'New.', example: 'fresh()', since: 'next' },
+        {
+          name: 'going',
+          kind: 'function',
+          signature: 's',
+          summary: 'Old.',
+          example: 'going()',
+          stability: 'deprecated',
+          deprecated: { since: 'next', replacement: 'fresh()', removeIn: '2.0.0' },
+        },
+      ],
+    })
+    const record = renderApiReferenceEntries(m)
+    expect(record['flow/fresh']!.notes).toBe('New. Added in the next release (not published yet).')
+    expect(record['flow/going']!.notes).toBe('[DEPRECATED] Old. Deprecated in the next release, replaced by fresh(), removal planned in v2.0.0.')
+  })
+
   it('since on a deprecated entry is suppressed (deprecated.since carries the version)', () => {
     // Rationale: a deprecated entry already prints its `deprecated.since`
     // version; adding an `Added in vX.Y.Z` trailer would be noise.

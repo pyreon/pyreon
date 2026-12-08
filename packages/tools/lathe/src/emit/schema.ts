@@ -11,6 +11,7 @@ import { deferredTargets, modelDependencies, modelIndex, stronglyConnected, topo
 import type { IrBigIntType, IrDocument, IrField, IrLiteral, IrNumberType, IrStringType, IrType } from '../core/ir'
 import { isWindowsDeviceName, propKey, typeIdent } from '../core/naming'
 import { collectRefNames, usesBigInt } from '../core/walk'
+import { isStructType } from './native-types'
 import { dialectOf, type ValidatorName } from './validator'
 import { fieldDoc, modelDoc } from './jsdoc'
 import { q, regexLiteral, relativeSpecifier, safeBlockComment, SourceFile } from './writer'
@@ -240,10 +241,12 @@ export function schemaExpr(type: IrType, opts: SchemaExprOptions, depth = 0): st
       // A NON-OBJECT model (an array, a scalar, a union) is always inlined on
       // the native path (audit G5): PMTC synthesizes structs from object
       // literals only, so a declared `const Pets = s.array(Pet)` was
-      // reproduced verbatim and the native build failed on `s`.
+      // reproduced verbatim and the native build failed on `s`. A MAP model
+      // (and an empty object) is not a struct either: the native module
+      // declares no binding for it (#4924), so it is inlined too.
       const target = opts.native ? opts.models?.get(type.name) : undefined
       const inline =
-        target !== undefined && (dialect.inlineRefsOnNative || target.kind !== 'object')
+        target !== undefined && (dialect.inlineRefsOnNative || !isStructType(target))
       if (inline && opts.expanding?.has(type.name) !== true) {
         if (target) {
           const expanding = new Set(opts.expanding ?? [])
@@ -273,7 +276,7 @@ export function schemaExpr(type: IrType, opts: SchemaExprOptions, depth = 0): st
       return expr
     }
     case 'union': {
-      if (opts.native) return `${c('string')}()`
+      if (opts.native) return nativeUnionExpr(type, opts, depth, c)
       const members = type.options.map((o) => schemaExpr(o, opts, depth + 1))
       const inner = members.join(', ')
       // A member deferred through `lazy` has no `.shape` at construction, and
@@ -294,7 +297,11 @@ export function schemaExpr(type: IrType, opts: SchemaExprOptions, depth = 0): st
     }
     case 'object': {
       if (type.fields.length === 0) {
-        return type.additional && !opts.native
+        // A map is a `record` on BOTH paths: the native recognisers lower
+        // `record(string(), V)` to `[String: V]` / `Map<String, V>`. Spelling it
+        // `object({})` there made the field a nested object with no fields,
+        // which PMTC dropped -- and with it every model holding only maps (#4924).
+        return type.additional
           ? `${c('record')}(${c('string')}(), ${schemaExpr(type.additional, opts, depth + 1)})`
           : `${c('object')}({})`
       }
@@ -422,6 +429,40 @@ function enumExpr(values: readonly IrLiteral[], b: string, native: boolean, p: s
   // it unchanged).
   if (values.every((v) => typeof v === 'string')) return `${p}${b}.enum([${values.map((v) => q(v as string)).join(', ')}] as const)`
   return `${p}${b}.union([${values.map(lit).join(', ')}])`
+}
+
+/**
+ * A union on the native path. The native module's schema is ALSO what the WEB
+ * build of that module validates every response with (`<Op>Data` renders on
+ * both), so it must accept every value the union does; a bare `string()` here
+ * rejected every valid object, number or integer-enum value there.
+ *
+ * It must also lower. PMTC's schema recogniser has no union (it drops a
+ * `union(…)` field with a warning), so a union whose members all validate as
+ * one native scalar or one shape is written as that: the same schema twice
+ * (`$ref X` twice) is that schema, strings and string enums are `string()`,
+ * numbers and integer enums are `number()`. Only a union of genuinely
+ * different shapes is a `union(…)`; the compiler types that field `Any`, which
+ * the verifier names, so that module is reported as not building natively
+ * either way.
+ */
+function nativeUnionExpr(
+  type: Extract<IrType, { kind: 'union' }>,
+  opts: SchemaExprOptions,
+  depth: number,
+  c: (ctor: string) => string,
+): string {
+  const members = type.options.filter((o) => o.kind !== 'null')
+  const rendered = [...new Set(members.map((o) => schemaExpr(o, opts, depth + 1)))]
+  const isEnumOf = (o: IrType, kind: 'string' | 'number'): boolean =>
+    o.kind === 'enum' && o.values.length > 0 && o.values.every((v) => typeof v === kind)
+  let expr: string
+  if (rendered.length === 1) expr = rendered[0] as string
+  else if (members.every((o) => o.kind === 'string' || isEnumOf(o, 'string'))) expr = `${c('string')}()`
+  else if (members.every((o) => o.kind === 'number' || isEnumOf(o, 'number'))) expr = `${c('number')}()`
+  else expr = `${c('union')}([${rendered.join(', ')}])`
+
+  return members.length < type.options.length ? `${expr}.nullable()` : expr
 }
 
 function fieldSchema(field: IrField, opts: SchemaExprOptions, depth: number): string {

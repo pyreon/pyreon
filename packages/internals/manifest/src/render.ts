@@ -317,7 +317,8 @@ function toMcpEntry(api: ApiEntry): McpApiReferenceEntry {
  * 3. Deprecation metadata — replacement + removeIn version — when
  *    `deprecated: { ... }` is set.
  * 4. `See also: a, b, c` trailer for `seeAlso` cross-references.
- * 5. `@since vX.Y.Z` trailer when `since` is set.
+ * 5. `Added in vX.Y.Z.` trailer when `since` is set (`'next'` renders as
+ *    the next release).
  *
  * Result is trimmed — an ApiEntry with an empty summary and none
  * of the auxiliary fields set returns `''` (and `toMcpEntry` omits
@@ -337,7 +338,7 @@ function buildNotes(api: ApiEntry): string {
 
   if (api.deprecated) {
     const { since, replacement, removeIn } = api.deprecated
-    const bits: string[] = [`Deprecated since v${since}`]
+    const bits: string[] = [since === 'next' ? 'Deprecated in the next release' : `Deprecated since v${since}`]
     if (replacement) bits.push(`replaced by ${replacement}`)
     if (removeIn) bits.push(`removal planned in v${removeIn}`)
     parts.push(bits.join(', ') + '.')
@@ -350,8 +351,10 @@ function buildNotes(api: ApiEntry): string {
   // `since` on a non-deprecated entry — "Added in vX.Y.Z" trailer.
   // Deprecated entries already print their `deprecated.since`
   // above; `api.since` (first-shipped version) is redundant there.
+  // `'next'` is an API that has not shipped yet; `version-packages`
+  // rewrites it to the real number in the Version PR.
   if (api.since && api.stability !== 'deprecated') {
-    parts.push(`Added in v${api.since}.`)
+    parts.push(api.since === 'next' ? 'Added in the next release (not published yet).' : `Added in v${api.since}.`)
   }
 
   return parts.join(' ')

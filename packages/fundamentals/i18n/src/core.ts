@@ -10,6 +10,7 @@
  */
 export { createI18n } from './create-i18n'
 export { interpolate } from './interpolation'
+export { matchLocale, preferredLocales } from './locale-match'
 export { resolvePluralCategory } from './pluralization'
 export type {
   DateFormats,

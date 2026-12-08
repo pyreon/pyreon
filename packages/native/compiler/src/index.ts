@@ -78,11 +78,15 @@ export { verifyServiceTypes, swiftTypeOf, kotlinNamesOf } from './plugin-verify'
 export type { PluginSources, ServiceTypeFinding } from './plugin-verify'
 export { renderKotlinService } from './services'
 export { parsePyreon } from './parse'
+export { createModuleIndex } from './module-index'
+export type { ModuleIndex, ModuleIndexOptions } from './module-index'
 export type { ParseOptions } from './parse'
 export type { ServiceDescriptor } from './services'
 export type * from './plugin'
 export type { ParseRefinement, ParseRefinementTarget } from './parse-extensions'
 export type * from './types'
+export { swiftSourcesIn, typecheckSwiftAppModule } from './app-module-typecheck'
+export type { AppModuleFile, AppModuleTypecheck, AppModuleTypecheckEnv, SwiftRunResult } from './app-module-typecheck'
 export {
   validateSwift,
   validateSwiftTypecheck,

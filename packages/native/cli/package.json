@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/native-cli",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "CLI for the Pyreon Multi-Target Compiler: builds a directory of Pyreon sources to SwiftUI and Jetpack Compose with @pyreon/native-compiler.",
   "license": "MIT",
   "repository": {
@@ -40,7 +40,8 @@
     "build": "vl_rolldown_build"
   },
   "dependencies": {
-    "@pyreon/native-compiler": "workspace:*"
+    "@pyreon/native-compiler": "workspace:*",
+    "oxc-parser": "^0.159.0"
   },
   "devDependencies": {
     "@pyreon/ansi": "workspace:*",

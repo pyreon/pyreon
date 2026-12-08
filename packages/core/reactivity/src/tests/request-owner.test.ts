@@ -7,6 +7,9 @@ import {
   signal,
 } from '../index'
 import {
+  _hasRequestOwnerReader,
+  _onRequestOwnerReader,
+  _requestOwner,
   _setRequestOwnerReader,
 } from '../internal'
 
@@ -66,5 +69,74 @@ describe('request owner reader', () => {
     })
     expect(g.debug().subscriberCount).toBe(1)
     e.dispose()
+  })
+
+  test('_hasRequestOwnerReader reports an installed reader, whether or not a request is active', () => {
+    expect(_hasRequestOwnerReader()).toBe(false)
+    _setRequestOwnerReader(() => undefined)
+    expect(_hasRequestOwnerReader()).toBe(true)
+    _setRequestOwnerReader(null)
+    expect(_hasRequestOwnerReader()).toBe(false)
+  })
+
+  test('_requestOwner is the active request scope, ignoring the current scope', () => {
+    expect(_requestOwner(), 'no reader installed (a client)').toBeNull()
+    _setRequestOwnerReader(() => undefined)
+    expect(_requestOwner(), 'reader installed, no request in this context').toBeNull()
+    const request = effectScope()
+    _setRequestOwnerReader(() => request)
+    const own = effectScope()
+    own.runInScope(() => {
+      expect(_requestOwner()).toBe(request)
+    })
+    request.stop()
+    own.stop()
+  })
+})
+
+describe('_onRequestOwnerReader', () => {
+  afterEach(() => _setRequestOwnerReader(null))
+
+  test('runs a waiter once, when a reader is installed, and drops it', () => {
+    const calls: string[] = []
+    _onRequestOwnerReader(() => calls.push('a'))
+    _onRequestOwnerReader(() => calls.push('b'))
+    expect(calls).toEqual([])
+    _setRequestOwnerReader(null)
+    expect(calls, 'clearing the reader is not installing one').toEqual([])
+    const request = effectScope()
+    _setRequestOwnerReader(() => request)
+    expect(calls).toEqual(['a', 'b'])
+    _setRequestOwnerReader(null)
+    _setRequestOwnerReader(() => request)
+    expect(calls, 'one-shot: not run again').toEqual(['a', 'b'])
+  })
+
+  test('runs at once when a reader is already installed (never queued)', () => {
+    const request = effectScope()
+    _setRequestOwnerReader(() => request)
+    let ran = 0
+    _onRequestOwnerReader(() => ran++)
+    expect(ran).toBe(1)
+    _setRequestOwnerReader(null)
+    _setRequestOwnerReader(() => request)
+    expect(ran).toBe(1)
+  })
+
+  test('a throwing waiter does not skip the others; the first error is rethrown', () => {
+    const calls: string[] = []
+    _onRequestOwnerReader(() => {
+      calls.push('a')
+      throw new Error('first')
+    })
+    _onRequestOwnerReader(() => {
+      calls.push('b')
+      throw new Error('second')
+    })
+    _onRequestOwnerReader(() => calls.push('c'))
+    const request = effectScope()
+    expect(() => _setRequestOwnerReader(() => request)).toThrow('first')
+    expect(calls).toEqual(['a', 'b', 'c'])
+    expect(_hasRequestOwnerReader(), 'the reader is installed regardless').toBe(true)
   })
 })

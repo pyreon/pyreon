@@ -16,10 +16,12 @@
 //   - Per-component output splitting beyond 1-file-in-1-file-out
 //   - Cross-file symbol resolution
 
+import { duplicateTypeWarnings } from './duplicate-types'
 import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { NativeCompiler, TargetLanguage } from '@pyreon/native-compiler'
-import { transform } from '@pyreon/native-compiler'
+import { createModuleIndex, transform } from '@pyreon/native-compiler'
+import { duplicateBindingWarnings } from './duplicate-bindings'
 
 export interface BuildOptions {
   /** Configured compiler shared with check/editor diagnostics. */
@@ -197,6 +199,10 @@ export function conditionalKotlinImports(emitted: string): string {
   // CoroutineScope, outside any star-import — same class as withContext.
   if (emitted.includes('.launch {')) imports.push('import kotlinx.coroutines.launch')
   if (emitted.includes('Json.')) imports.push('import kotlinx.serialization.json.Json')
+  // An enum entry 0.55 stored under a mangled name still reads it (`@JsonNames`, emitKotlinEnum): -json artifact, opt-in.
+  if (emitted.includes('@JsonNames(')) {
+    imports.push('import kotlinx.serialization.ExperimentalSerializationApi', 'import kotlinx.serialization.json.JsonNames')
+  }
   // `Json.encodeToString(x)` is a reified EXTENSION on StringFormat — it needs
   // its own import on the real device build (the kotlinc stub fakes it as a
   // Json member, so the validate gate passes WITHOUT this, the classic
@@ -588,6 +594,7 @@ export function importHeader(target: TargetLanguage): string {
     'import androidx.compose.ui.unit.*',
     'import androidx.compose.ui.text.input.ImeAction',
     'import kotlinx.serialization.Serializable',
+    'import kotlinx.serialization.SerialName',
     'import com.pyreon.runtime.*',
     'import com.pyreon.router.*',
     '',
@@ -641,10 +648,16 @@ export function build(options: BuildOptions): BuildResult {
   const ext = outputExtension(options.target)
 
   const inputs = findTsxFiles(sourceAbs)
+  // What this build compiles decides who declares a type one file imports from another (#4949).
+  const compiledModules = inputs.filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
   const warnings: BuildResult['warnings'] = []
   const outputs: BuildResult['outputs'] = []
   const skippedWebEntries: string[] = []
 
+  // ONE module index for the whole build, with its real input set: what each file's imports bind in its siblings (each
+  // sibling read once), which files declare what, and which exports another compiled file imports.
+  const moduleIndex = createModuleIndex({ compiledModules })
+  const compiler = options.compiler ?? { transform }
   for (const input of inputs) {
     const code = readFileSync(input, 'utf8')
     // Web entry points (mount/hydrateRoot against the DOM) have no native
@@ -654,11 +667,13 @@ export function build(options: BuildOptions): BuildResult {
       skippedWebEntries.push(input)
       continue
     }
-    const result = (options.compiler ?? { transform }).transform(code, {
+    const result = compiler.transform(code, {
       target: options.target,
       // The real path, so a parse error names the file the user has open
       // rather than the compiler's in-memory default.
       filename: input,
+      moduleIndex,
+      compiledModules,
       ...(options.fonts ? { fonts: options.fonts } : {}),
     })
     for (const w of result.warnings) warnings.push({ file: input, warning: w })
@@ -691,6 +706,11 @@ export function build(options: BuildOptions): BuildResult {
     writeFileSync(outPath, finalCode, 'utf8')
     outputs.push({ source: input, output: outPath, code: finalCode })
   }
+
+  // Each file compiled alone; a module-visible name or a type two outputs declare is only visible across them.
+  const emitted = outputs.map((o) => ({ file: o.source, code: o.code }))
+  warnings.push(...duplicateBindingWarnings(options.target, emitted))
+  warnings.push(...duplicateTypeWarnings(options.target, emitted))
 
   return { filesCompiled: outputs.length, warnings, outputs, skippedWebEntries }
 }

@@ -740,6 +740,7 @@ extension View {
   // modifier) got through. Same SUBSET-stub defect as the PyreonI18n stub (now in @pyreon/i18n's plugin), found
   // the same way: Kotlin accepted the identical source.
   public func scaledToFill() -> some View { self }
+  public func clipped() -> some View { self }
   public func onAppear(_ action: (() -> Void)? = nil) -> some View { self }
   // iOS 17 forms — the zero-argument action, and the (old, new) pair.
   public func onChange<V: Equatable>(of value: V, initial: Bool = false, _ action: @escaping () -> Void) -> some View { self }
@@ -1222,7 +1223,7 @@ public struct PyreonWebViewDownload: Sendable, Equatable {
   public init(url: String, filename: String, mimeType: String) { self.url = url; self.filename = filename; self.mimeType = mimeType }
 }
 public struct PyreonWebView: View {
-  public init(html: String? = nil, src: String? = nil, data: String? = nil, onMessage: ((String) -> Void)? = nil, domStorage: Bool = true, grow: PyreonWebViewGrow? = nil, onDownload: ((PyreonWebViewDownload) -> Void)? = nil, saveDownloads: Bool = true, onLoad: (() -> Void)? = nil, onError: ((PyreonWebViewError) -> Void)? = nil, reloadKey: String? = nil, backNavigation: Bool = false) {}
+  public init(html: String? = nil, src: String? = nil, data: String? = nil, onMessage: ((String) -> Void)? = nil, domStorage: Bool = true, grow: PyreonWebViewGrow? = nil, onDownload: ((PyreonWebViewDownload) -> Void)? = nil, saveDownloads: Bool = true, onLoad: (() -> Void)? = nil, onError: ((PyreonWebViewError) -> Void)? = nil, reloadKey: String? = nil, backNavigation: Bool = false, onDownloadError: ((PyreonWebViewDownloadError) -> Void)? = nil) {}
   public typealias Body = Never
 }
 public struct PyreonWebViewError: Equatable, Sendable {
@@ -1233,6 +1234,14 @@ public struct PyreonWebViewError: Equatable, Sendable {
   public init(kind: String, code: Int, description: String, url: String) { self.kind = kind; self.code = code; self.description = description; self.url = url }
 }
 public typealias WebViewError = PyreonWebViewError
+public struct PyreonWebViewDownloadError: Equatable, Sendable {
+  public let url: String
+  public let filename: String
+  public let message: String
+  public let reason: String
+  public init(url: String, filename: String, message: String, reason: String) { self.url = url; self.filename = filename; self.message = message; self.reason = reason }
+}
+public typealias WebViewDownloadError = PyreonWebViewDownloadError
 
 // ---- PyreonRouter (the router-swift module surface the emit imports) ----
 // router-hooks emit: @Environment(\\.pyreonRouter) var pyreonRouter: PyreonRouter?
@@ -1876,8 +1885,15 @@ public final class PyreonDatabase {
 // key-first labelled write (write(key:value:)); a value-first or positional
 // emit must FAIL here, because with two String parameters a crossed call
 // would otherwise compile and silently store the secret under the wrong key.
+// The accessibility class (#4981): an explicit \`useSecureStorage({ accessibility })\`
+// lowers to \`PyreonSecureStorage(accessibility: .<case>)\`; the runtime's other
+// initialiser takes a backend, which the emit never writes.
+public enum PyreonSecureAccessibility: String {
+  case afterFirstUnlock, afterFirstUnlockThisDeviceOnly, whenUnlocked, whenUnlockedThisDeviceOnly, whenPasscodeSetThisDeviceOnly
+}
 public final class PyreonSecureStorage {
   public init() {}
+  public init(accessibility: PyreonSecureAccessibility) {}
   @discardableResult public func write(key: String, value: String) -> Bool { false }
   public func read(key: String) -> String? { nil }
   @discardableResult public func remove(key: String) -> Bool { false }

@@ -110,10 +110,12 @@ export default defineConfig({
         ],
         subsets: ['latin'],
         selfHost: true,
-        // CI measures and deploys this build: a failed font download must
-        // fail it, not ship a CDN-font site whose swap shifts layout (a
-        // network blip on the runner once failed Lighthouse that way).
-        onFetchError: process.env.CI ? 'error' : 'fallback',
+        // CI measures and deploys this build: a failed font download fails
+        // it (the default), never ships a CDN-font site whose swap shifts
+        // layout (a network blip on the runner once failed Lighthouse that
+        // way) and whose visitors' IPs go to Google. Local builds may fall
+        // back so an offline docs build still runs.
+        ...(process.env.CI ? {} : { onFetchError: 'fallback' as const }),
         fallbackAdjust: true,
       },
     }),
@@ -156,5 +158,10 @@ export default defineConfig({
     // <head> to clear the last critical-path request before first paint.
     inlineCriticalCss(),
   ],
+  // No modulepreload polyfill: 226 B gzip of the entry on every page, for the
+  // two browsers in Vite's default target that lack <link rel="modulepreload">
+  // (Safari 16.4-16.6, Firefox 114). They still load every chunk, only without
+  // the early hint for the ones in the page head.
+  build: { modulePreload: { polyfill: false } },
   server: { port: 5191 },
 })

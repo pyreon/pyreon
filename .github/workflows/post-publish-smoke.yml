@@ -114,6 +114,18 @@ jobs:
       - name: Install Playwright Chromium
         run: bash scripts/install-playwright.sh chromium
 
+      # The published scaffolds use Google Fonts, and a production build that
+      # cannot self-host them fails (#4993): reuse ci.yml's downloads
+      # (restore-only under its key; one writer per cache artifact).
+      - name: Share the font download cache
+        run: echo "PYREON_FONT_CACHE_DIR=$RUNNER_TEMP/pyreon-fonts" >> "$GITHUB_ENV"
+      - name: Restore Google Fonts downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pyreon-fonts
+          key: pyreon-fonts-${{ runner.os }}-${{ hashFiles('examples/hn-clone/vite.config.ts', 'examples/fixtures/cpa/*/vite.config.ts', 'packages/zero/create-zero/src/generators/vite-config.ts') }}
+          restore-keys: pyreon-fonts-${{ runner.os }}-
+
       # After a release: the version the release built, read from that commit
       # (its head_sha), so the smoke fails when the dist-tag did not move.
       - name: Released version

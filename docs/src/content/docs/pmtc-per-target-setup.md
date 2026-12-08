@@ -156,24 +156,43 @@ init({ navigate: (to) => router.push(to) })
 npx @pyreon/native-cli wire --app=. --android-out=android/app/pyreon-native.srcdirs
 ```
 
-`app/build.gradle.kts` reads that list at configure time:
+Gradle fixes a source set's directories while it CONFIGURES the build, before any task runs, so run `wire` from `app/build.gradle.kts` itself and read the list after it. Running it from a build task, or only from a script you run before Gradle, leaves the first build of a fresh clone (the file is generated, so it is gitignored) and the first build after installing a package with the previous list:
 
 ```kotlin
+val pyreonAppDir: File = rootProject.projectDir.parentFile
+val pyreonWire = providers.exec {
+    workingDir = pyreonAppDir
+    commandLine(
+        "node", File(pyreonAppDir, "node_modules/@pyreon/native-cli/bin/pyreon-native.js").path, "wire",
+        "--app=" + pyreonAppDir.path,
+        "--android-out=" + file("pyreon-native.srcdirs").path,
+        "--json", // the wiring on stdout: a configuration-cache entry is invalidated when it changes
+    )
+    // Without this, a failing wire stops the build with only "Process 'command 'node'' finished
+    // with non-zero exit value 2": check the exit value yourself and show wire's own error.
+    isIgnoreExitValue = true
+}
+val pyreonWireExit = pyreonWire.result.get().exitValue
+if (pyreonWireExit != 0) {
+    throw GradleException("pyreon-native wire failed:\n" + pyreonWire.standardError.asText.get())
+}
+
 android {
     sourceSets {
         getByName("main") {
             kotlin {
-                val resolved = file("pyreon-native.srcdirs")
-                    .takeIf { it.exists() }
-                    ?.readLines()
-                    ?.filter { it.isNotEmpty() && !it.startsWith("#") }
-                    ?: emptyList()
-                resolved.forEach { srcDir(it) }
+                directories.addAll(
+                    file("pyreon-native.srcdirs").readLines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.startsWith("#") },
+                )
             }
         }
     }
 }
 ```
+
+The scaffold's `app/build.gradle.kts` is the complete version ([the block to copy](/docs/create-multiplatform#upgrading-an-app-scaffolded-with-055-or-earlier)): it finds `@pyreon/native-cli` in a hoisted install, finds `node` where an IDE launched from the Dock can see it and hands the same one to the compile task, and turns a missing install, a missing `node` and a failed `wire` into `[Pyreon]` messages that name the fix.
 
 The runtimes also need their own library dependencies on the app module (Compose, kotlinx-serialization, OkHttp, and the media/imaging artifacts for the primitives you use). Copy the `dependencies { }` block from a scaffolded project's `app/build.gradle.kts` rather than assembling it by hand. See [Native Packages → Android](./native-packages.md#android-a-generated-srcdir-list) for the details.
 
@@ -189,10 +208,9 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${PROJECT_DIR}/android/app/src/main/kotlin/com/example/myapp/generated"
 mkdir -p "${OUT}"
 npx @pyreon/native-cli build --target=android --source="${PROJECT_DIR}/src" --out="${OUT}" --kotlin-package=com.example.myapp.generated
-npx @pyreon/native-cli wire --app="${PROJECT_DIR}" --android-out="${PROJECT_DIR}/android/app/pyreon-native.srcdirs"
 ```
 
-Without `--kotlin-package` the emit lands in Kotlin's root package and an import such as `com.example.myapp.generated.App` does not resolve. Run the script before Gradle configures the project — the scaffold runs it from `npm run build:android` — so the `srcdirs` file exists at configure time.
+Without `--kotlin-package` the emit lands in Kotlin's root package and an import such as `com.example.myapp.generated.App` does not resolve. The emit lands in `src/main/kotlin`, a source root that never changes, so a task can run it: the scaffold registers `pyreonCompile` and makes `preBuild` depend on it. Wiring stays in the configuration (Step 1).
 
 ### Step 3 — Wire the entry Composable + router
 
@@ -319,15 +337,13 @@ After integration, verify each target compiles + runs:
 
 **iOS**:
 ```bash
-bash scripts/build-ios.sh   # wire + emit Swift
-cd ios && xcodegen generate
+cd ios && xcodegen generate   # the scaffold's preGenCommand runs scripts/build-ios.sh (wire + emit Swift) first
 xcodebuild -scheme MyApp -destination 'platform=iOS Simulator,name=iPhone 15'
 ```
 
 **Android**:
 ```bash
-bash scripts/build-android.sh   # emit Kotlin + wire
-cd android && gradle assembleDebug
+cd android && gradle assembleDebug   # wire runs while Gradle configures; pyreonCompile emits Kotlin
 ```
 
 **Web**:

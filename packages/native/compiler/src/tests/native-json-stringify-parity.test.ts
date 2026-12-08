@@ -1,10 +1,11 @@
+import { canRunKotlin, kotlinToolchain } from './differential-harness'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
-import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
+import { isSwiftcAvailable } from '../validate'
 import { resolveJava } from '../../../runtime-kotlin/scripts/java-runtime'
 
 /** The `java` that runs jars here (never a bare `java` — see `resolveJava`). */
@@ -175,41 +176,6 @@ function jvmPath(): string | undefined {
   }
 }
 
-/**
- * The REAL kotlinx-serialization (core + json) from the local Gradle cache,
- * plus the serialization compiler plugin kotlinc ships — undefined when either
- * is absent, and the Kotlin half then skips by NAME rather than passing.
- */
-function kotlinxToolchain(): { classpath: string; plugin: string; stdlib: string } | undefined {
-  if (!isKotlincAvailable()) return undefined
-  let home: string
-  try {
-    home = join(dirname(realpathSync(execFileSync('which', ['kotlinc'], { encoding: 'utf8' }).trim())), '..')
-  } catch {
-    return undefined
-  }
-  // A distribution keeps its jars in lib/; Homebrew's in libexec/lib/.
-  const lib = [join(home, 'lib'), join(home, 'libexec', 'lib')].find((d) => existsSync(join(d, 'kotlin-stdlib.jar')))
-  if (lib === undefined) return undefined
-  const plugin = join(lib, 'kotlinx-serialization-compiler-plugin.jar')
-  const stdlib = join(lib, 'kotlin-stdlib.jar')
-  if (!existsSync(plugin) || !existsSync(stdlib)) return undefined
-  const cache = join(homedir(), '.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx')
-  const jar = (artifact: string, version: string): string | undefined => {
-    const dir = join(cache, artifact, version)
-    if (!existsSync(dir)) return undefined
-    for (const h of readdirSync(dir)) {
-      const f = join(dir, h, `${artifact}-${version}.jar`)
-      if (existsSync(f)) return f
-    }
-    return undefined
-  }
-  // The version the example Android apps build against.
-  const core = jar('kotlinx-serialization-core-jvm', '1.9.0')
-  const json = jar('kotlinx-serialization-json-jvm', '1.9.0')
-  if (core === undefined || json === undefined) return undefined
-  return { classpath: `${core}:${json}`, plugin, stdlib }
-}
 
 describe('JSON.stringify — byte-for-byte parity with the web', () => {
   const cases = buildCorpus()
@@ -271,8 +237,8 @@ export function App() {
     }
   }, 600_000)
 
-  const kx = kotlinxToolchain()
-  it.skipIf(kx === undefined || jvmPath() === undefined)(
+  const kx = kotlinToolchain()
+  it.skipIf(!canRunKotlin())(
     'the SHIPPED Kotlin serializer writes the same bytes (real kotlinx-serialization)',
     () => {
       const dir = mkdtempSync(join(tmpdir(), 'pyreon-json-kotlin-'))
@@ -297,7 +263,7 @@ export function App() {
     600_000,
   )
 
-  it.skipIf(kx === undefined || jvmPath() === undefined)(
+  it.skipIf(!canRunKotlin())(
     'Kotlin: a LONE surrogate is escaped as JSON.stringify escapes it (Swift strings cannot hold one)',
     () => {
       const dir = mkdtempSync(join(tmpdir(), 'pyreon-json-kotlin-lone-'))

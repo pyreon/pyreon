@@ -23,7 +23,7 @@ import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
-import type { ComponentIR, DeclIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
@@ -122,6 +122,76 @@ export interface InferenceCtx {
    * once per file by `buildModuleConstTypes`.
    */
   moduleConsts?: Map<string, TypeIR> | undefined
+  /**
+   * The file's string-literal union aliases (enums natively): name → cases, and the file-scope `const`s holding a
+   * string (a `const` naming a case reads as that case in an enum position). Supplied to `buildInferenceCtx` by the
+   * emitters for `spellsEnumCase` / `namedEnum`, which decide how a value written into an enum-TYPED position (a
+   * parameter, prop, struct field, `.set`, a return) becomes the case. It never retypes a binding: `const m: Mode =
+   * 'x'` is a String natively, exactly as before #4972.
+   */
+  enums?: EnumTyping | undefined
+}
+
+/** See `InferenceCtx.enums`. */
+export interface EnumTyping {
+  cases: ReadonlyMap<string, ReadonlySet<string>>
+  constStrings: ReadonlyMap<string, string>
+}
+
+/** The file's enums and its file-scope string `const`s, as `InferenceCtx.enums` carries them. */
+export function enumTyping(enums: readonly EnumIR[], moduleDecls: readonly ModuleDeclIR[]): EnumTyping {
+  const constStrings = new Map<string, string>()
+  for (const md of moduleDecls) {
+    if (!md.mutable && md.initial.kind === 'literal' && typeof md.initial.value === 'string') constStrings.set(md.name, md.initial.value)
+  }
+
+  return { cases: new Map(enums.map((e) => [e.name, new Set(e.cases)])), constStrings }
+}
+
+/** The enum `t` names (optionally `| undefined`), when `enums` declares it. */
+export function namedEnum(t: TypeIR | undefined, enums: EnumTyping | undefined): string | undefined {
+  if (t === undefined || enums === undefined) return undefined
+  const u = unwrapOptionalType(t)
+
+  return u.kind === 'typeRef' && u.args.length === 0 && enums.cases.has(u.name) ? u.name : undefined
+}
+
+/**
+ * The type a binding annotated `declared` has natively where the annotation stands in for an inference that found
+ * none (`const m: Mode | undefined = flag ? undefined : 'off'`): an enum annotation is read as `string` (optionality
+ * kept), because a binding is never retyped as the enum (#4972) — its value is the String it was written as.
+ */
+export function annotatedBindingType(declared: TypeIR, enums: EnumTyping | undefined): TypeIR {
+  if (namedEnum(declared, enums) === undefined) return declared
+  if (declared.kind !== 'union') return { kind: 'string' }
+
+  return { ...declared, branches: declared.branches.map((b) => (b.kind === 'null' || b.kind === 'undefined' ? b : { kind: 'string' })) }
+}
+
+/**
+ * Whether `init` spells a case of `enumName` as a STRING: a string literal, a file-scope `const` holding a case (not
+ * shadowed by a local), or a conditional / `??` / parenthesis whose every leaf is one, is already a value of the enum,
+ * or is `undefined` / `null` (an optional enum's absent value).
+ */
+export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx): boolean {
+  const cases = ctx.enums?.cases.get(enumName)
+  if (cases === undefined) return false
+  const leaf = (e: ExprIR, top: boolean): boolean => {
+    if (e.kind === 'paren') return leaf(e.inner, top)
+    // `undefined` / `null` is a leaf of an optional enum (`const m: Mode | undefined = flag ? undefined : 'off'`).
+    // A string literal only when it IS a case: a non-member (`'x' as Mode`) goes through the raw-value lookup.
+    if (e.kind === 'literal') return (typeof e.value === 'string' && cases.has(e.value)) || e.value === null
+    if (e.kind === 'ternary') return leaf(e.then, false) && leaf(e.otherwise, false)
+    if (e.kind === 'logical' && e.op === '??') return leaf(e.left, false) && leaf(e.right, false)
+    if (e.kind === 'identifier' && !ctx.locals.has(e.name) && !ctx.signals.has(e.name)) {
+      const value = ctx.enums?.constStrings.get(e.name)
+      if (value !== undefined && cases.has(value)) return true
+    }
+    // A leaf that is already the enum (`flag ? props.mode : 'off'`); the whole value is not merely that.
+    return !top && namedEnum(inferType(e, ctx), ctx.enums) === enumName
+  }
+
+  return leaf(init, true)
 }
 
 /**
@@ -472,9 +542,11 @@ export function buildInferenceCtx(
   moduleConsts?: Map<string, TypeIR> | undefined,
   moduleItems: readonly ExtModuleItem[] = [],
   signalReceiver?: string | undefined,
+  enums?: EnumTyping | undefined,
 ): InferenceCtx {
   const ctx: InferenceCtx = {
     signalReceiver,
+    enums,
     // Before Pass 1.5/2 below, so a component const or computed over a
     // file-scope const (`computed(() => NAMES.length)`) types on first read.
     moduleConsts,
@@ -711,6 +783,40 @@ export function typeContainsFunction(t: TypeIR): boolean {
   if (t.kind === 'array') return typeContainsFunction(t.element)
 
   return false
+}
+
+/**
+ * Whether `e` evaluates to a FUNCTION (possibly optional), so a binding it initialises or is assigned is CALLED by
+ * `name()`, never read bare the way a signal's `count()` lowers. Decided by what the expression evaluates to, not by a
+ * list of initialiser spellings: a closure, a name the emitter knows binds a function (`isFunction`: a handler, a
+ * helper, a callable prop, an earlier local bound the same way), a ternary or `??` / `||` whose every operand is one
+ * (`c ? f : g`; a nullish literal may stand in for one side), or any expression the inference types as a function.
+ */
+export function exprIsFunctionValued(
+  e: ExprIR,
+  isFunction: (ref: Extract<ExprIR, { kind: 'identifier' }>) => boolean,
+  ctx: InferenceCtx,
+): boolean {
+  const fn = (x: ExprIR, nullishOk: boolean): boolean => {
+    while (x.kind === 'paren') x = x.inner
+    if (nullishOk && x.kind === 'literal' && x.value === null) return true
+    if (nullishOk && x.kind === 'identifier' && x.name === 'undefined') return true
+    if (x.kind === 'arrow') return true
+    if (x.kind === 'identifier' && isFunction(x)) return true
+    if (x.kind === 'ternary') {
+      return fn(x.then, true) && fn(x.otherwise, true) && (fn(x.then, false) || fn(x.otherwise, false))
+    }
+    if (x.kind === 'logical' && x.op !== '&&') return fn(x.left, false) && fn(x.right, true)
+
+    return unwrapOptionalType(inferType(x, ctx)).kind === 'function'
+  }
+
+  return fn(e, false)
+}
+
+/** A declared type that is a function, or an optional one (`(() => string) | undefined`). */
+export function typeIsFunctionOrOptionalFunction(t: TypeIR | undefined): boolean {
+  return t !== undefined && unwrapOptionalType(t).kind === 'function'
 }
 
 export function typeIsOptional(t: TypeIR): boolean {
@@ -1063,7 +1169,7 @@ export function seedHandlerLocals(
       const t = inferType(s.expr, ctx)
       // The ANNOTATION is evidence the initializer's inference may lack —
       // `const out: Double[] = []` seeded unknown from the empty literal.
-      ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? s.declaredType : t)
+      ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t)
     }
     // `let lo: Double` (assigned later, per branch): the annotation is its only type. Unseeded, `hi - lo` after it
     // inferred unknown and every numeric use converted it again.
@@ -2009,6 +2115,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
         return idxObj.element
       }
+      // `r[k]` on a map (`Record<string, V>`) → `V | undefined`: both targets' subscript returns an optional
+      // (`[String: V]` / `Map<String, V>`), and a missing key is `undefined` on the web. Typed, an enum value read
+      // back from a map reaches the enum String positions (its raw value, the `??` fallback, the comparison) like
+      // any other optional enum; untyped it was a bare `V?` that compiled nowhere it met a String.
+      if (idxObj.kind === 'map') return { kind: 'union', branches: [idxObj.value, { kind: 'undefined' }] }
 
       return { kind: 'unknown' }
     }

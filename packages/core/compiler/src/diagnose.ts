@@ -1724,6 +1724,24 @@ import { TransitionGroup } from '@pyreon/runtime-dom'`,
           },
   },
   {
+    // `<Defer>` inline form (compiler `defer-inline.ts`, #5006): the child uses
+    // `await` / `yield`, which cannot move into the generated render-prop arrow.
+    pattern: /<Defer> inline form cannot move a child that uses `?await`? or `?yield`?/,
+    diagnose: () => ({
+      cause:
+        "The inline `<Defer>` form rewrites its child into a render-prop arrow so the child's module can load later. This child contains an `await` or `yield` that belongs to the enclosing async or generator function, and an arrow function cannot hold it, so the compiler left this `<Defer>` unchanged: the child is not split into its own chunk.",
+      fix: 'Await the value into a `const` before the JSX and pass that `const` to the child, so the child no longer contains `await`. Or use the explicit form: give `<Defer>` a `chunk` prop and a render-prop child.',
+      fixCode: `// before: <Defer when={open}><Chart data={await load()} /></Defer>
+const data = await load()
+
+return (
+  <Defer when={open}>
+    <Chart data={data} />
+  </Defer>
+)`,
+    }),
+  },
+  {
     // `<Defer>` (core `defer.ts`): its chunk load failed and no <ErrorBoundary>
     // encloses it, so the slot renders nothing. Listed before the generic
     // chunk-load entry: the logged line carries the browser's error too.
@@ -2810,6 +2828,42 @@ export const collections = {
         fixCode: "onMount(() => {\n  const id = setInterval(tick, 1000)\n  return () => clearInterval(id)\n})\n\n// a ref is handed null on unmount\nconst measure = (el: Element | null) => {\n  if (el === null) return\n  observer.observe(el)\n}",
       }
     },
+  },
+  {
+    // @pyreon/runtime-server `callStreamHook`: a `renderToStream` hook
+    // (`shellPrefix` / `interleave`) threw. Logged and skipped; the stream
+    // went on without that hook's output.
+    pattern: /\[Pyreon\] renderToStream: options\.(\w+) threw/,
+    diagnose: (m) => ({
+      cause: `The \`${m[1]}\` hook passed to \`renderToStream\` threw. The stream did not fail: the throw was logged and the hook's output was left out of the response (for \`shellPrefix\`, whatever it should have written ahead of the first chunk, usually the document's head; for \`interleave\`, what it should have written after the shell or a Suspense swap).`,
+      fix: `Make \`${m[1]}\` return a string on every call (\`''\` when it has nothing to write) and catch its own failures. @pyreon/server's stream mode passes hooks that never throw; this comes from a custom streaming pipeline.`,
+      fixCode: `renderToStream(app, {\n  ${m[1]}: () => {\n    try {\n      return buildMarkup()\n    } catch (err) {\n      report(err)\n      return ''\n    }\n  },\n})`,
+    }),
+  },
+  {
+    // @pyreon/head `createStreamHead` (`shell()` / `update()`) and
+    // @pyreon/server's stream mode, which reports the same failure: the head
+    // registered with `useHead()` could not be serialized for a streamed page.
+    pattern: /\[Pyreon\] useHead(?:\(\))?:? (?:the streamed head )?could not be serialized/,
+    diagnose: () => ({
+      cause:
+        'A streamed page\'s head could not be serialized: an input to `useHead()` threw while it was turned into markup, usually a `titleTemplate` function. The response did not fail: it went out with the template\'s head only (no page title, meta or `<html>` / `<body>` attributes from `useHead()`), and later head updates for that request were skipped. @pyreon/server also reports it to `onError` with phase `stream`.',
+      fix: 'Read the logged error: it names what threw. Make `titleTemplate` (and any value computed for `useHead`) total: handle an empty or missing title instead of throwing.',
+      fixCode: "useHead({\n  titleTemplate: (title) => (title ? `${title} | Site` : 'Site'),\n})",
+    }),
+  },
+  {
+    // @pyreon/query `./client` backstop (#5019): the `browser` build (no
+    // request scoping) in a process that serves requests, because a server
+    // build or a test runner resolved the `browser` export condition.
+    pattern: /@pyreon\/query's browser build is running on a server/,
+    diagnose: () => ({
+      cause:
+        "This process loaded the `browser` build of @pyreon/query AND the server renderer (@pyreon/runtime-server). The browser build has no request scoping, so a module-level `QueryClient` would be one cache for every visitor; instead every client, cache, hook and `dehydrate` throws, inside and outside requests. A bundler, runtime or test runner resolved the `browser` export condition for code that renders on the server. The default entry (Node, Bun, Deno, Vite SSR with @pyreon/vite-plugin on node and webworker targets, Wrangler's `workerd` / `worker`, Vercel Edge's `edge-light`) is request-scoped.",
+      fix: "Resolve the default entry there by adding the `pyreon-server` export condition, which @pyreon/query lists before `browser`. @pyreon/vite-plugin sets it for every SSR environment and, when Vitest runs Vite (any `--mode`), for the client environment too; a production client build never gets it. Elsewhere: esbuild `conditions: ['pyreon-server', ...]` (or `platform: 'node'`); Rollup `@rollup/plugin-node-resolve` `exportConditions: ['pyreon-server']`; Jest `testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] }`; webpack `resolve.conditionNames`. The client build keeps `browser`.",
+      fixCode:
+        "// jest.config.js: a jsdom suite that also renders on the server\nexport default {\n  testEnvironment: 'jsdom',\n  testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] },\n}\n\n// esbuild server bundle for a Worker\nawait build({ platform: 'browser', conditions: ['pyreon-server', 'worker'] })",
+    }),
   },
 ]
 

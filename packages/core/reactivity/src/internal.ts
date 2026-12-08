@@ -41,7 +41,16 @@ export {
   _rdScopeNodes,
 } from './reactive-devtools'
 export { _rdTargetBindings, type TargetBinding } from './binding-targets'
-export { _claimContextOwner, _currentScope, _devOwner, _setRequestOwnerReader, _swapPendingOwner } from './scope'
+export {
+  _claimContextOwner,
+  _currentScope,
+  _devOwner,
+  _hasRequestOwnerReader,
+  _onRequestOwnerReader,
+  _requestOwner,
+  _setRequestOwnerReader,
+  _swapPendingOwner,
+} from './scope'
 export {
   _hasSubscribers,
   _resumeSoleSubscriber,

@@ -353,7 +353,7 @@ For an iOS or Android app that already has its own networking and views, the
 Swift `Codable` types in `swift/Models.swift` and kotlinx.serialization
 `@Serializable` types in `kotlin/Models.kt`, under the output directory. They
 use no Pyreon runtime. Point Xcode at the Swift file and Gradle at the Kotlin
-one (`sourceSets.main.kotlin.srcDir(...)`). The files are ordinary output:
+one (`sourceSets.main.kotlin.directories.add(...)`; AGP 9 deprecates `srcDir`). The files are ordinary output:
 `lathe check` reports them stale, and the next run prunes one you stop
 generating.
 
@@ -418,7 +418,30 @@ with a `Model` suffix when its name is a type the generated file itself writes
 (`Hashable`, `CodingKeys`, `TagKey`, `Json`, `Suppress`, …). That set is
 derived from the printers' own output, so it cannot fall behind them. The same
 applies to a type an app module routinely uses (`Data`, `URL`, `View`,
-`Result`, `List`), which a model in the same module would shadow.
+`Result`, `List`, `Error`, `Date`, `Any`), which a model in the same module
+would shadow, and to a type Kotlin has in scope in every file without an import
+(`Function`, `Math`, `Record`): an app that imports the models with a wildcard
+would otherwise reach the model for `Math.max(…)`. A library's type (`Request`,
+`Response`) is not reserved.
+
+The rule starts from the spec's name, never from the TypeScript one: the
+TypeScript client calls a model `Error` `Error_` and `ApiConfig`
+`ApiConfigModel`, and natively they are `ErrorModel` and `ApiConfig`. Type
+names are PascalCase, as in the TypeScript client: `UserID` is `UserId`,
+`pet-owner` is `PetOwner`, and `Error_` is `Error`, so `ErrorModel`. The JSON
+is unaffected.
+
+When two models want one name, a spec name that IS its native name claims it
+first (a spec's own `ErrorModel` stays `ErrorModel`), then a spec name already
+in PascalCase (`Error`), then any other spelling (`error`, `ERROR`, `Error_`);
+each later one takes the first free `2`, `3`, … (`ErrorModel2`), whatever order
+the spec declares them in. A `naming.model` rename is the native name too.
+
+A name is shortened only when a class file Kotlin writes for it would exceed
+255 bytes (`<Name>$$serializer.class` for a struct, `<Name>$Companion.class` for
+an enum or union, `<Union>$<Case>.class` for a union's case): it keeps the
+longest prefix that fits and a digest of the whole name. Every name that fits
+keeps its spelling.
 
 Property and case names are camelCase. A name that is a Swift or Kotlin
 keyword gets a `_` suffix (`nil_`, `fallthrough_`, `class_`). A key with no
@@ -672,13 +695,26 @@ against the real compiler:
 | shape | `s.*` | zod |
 | --- | --- | --- |
 | scalars, optional, nullable, arrays of scalars | lowers | lowers |
-| a **nested object** | dropped | **lowers** |
-| an **array of objects** | dropped | **lowers** |
+| a **nested object**, an **array of objects** | lowers | lowers |
+| a **map** (`additionalProperties`) of scalars or inline objects | lowers | lowers |
+| a field **naming another object model** | dropped | **lowers** |
 
-That is the opposite of what you would assume from `@pyreon/validate` being
-first-party, and it is why `validator: 'zod'` is not merely an interoperability
-option. Under zod, refs are **inlined** on the native path — and an inlined ref
-is a nested object, which lowers.
+Under zod, refs are **inlined** on the native path — and an inlined ref is a
+nested object, which lowers. That is why `validator: 'zod'` is not merely an
+interoperability option. A map lowers as `record(string(), V)` to
+`[String: V]` / `Map<String, V>` (`V?` when the value is nullable: a `null`
+value is kept, as on the web); a map whose value is an array (or another map)
+is reported by field and dropped from the native schema. When every field of a
+model is dropped, its native schema struct is empty and the warning names the
+fields; the schema call is never reproduced verbatim.
+
+The native TYPES follow one rule whatever the validator: PMTC declares a struct
+only for a named object with fields, so every other component a field names — a
+nullable object (`type: [object, 'null']`, `nullable: true`,
+`anyOf: [{…}, {type: 'null'}]`), an array, scalar, enum or map alias — is
+expanded where it is used (a nullable object is declared as its object and
+referenced as `Name | null`), and an inline object in an array item or map
+value is declared under a name of its own (`ThingScoresValue`).
 
 ## Response validation is configurable
 
@@ -1190,6 +1226,48 @@ send byte-identical requests. Mocks sit at the BOTTOM of every library — the
 fetch client's fetch, axios's `adapter`, ky's `fetch` option — so interceptors
 and auth run on a mocked request exactly as on a real one.
 
+### Native credentials
+
+A native module (`target: 'multiplatform'`) is compiled ahead of time, so it
+cannot read what the web client is handed at run time through `configureApi`.
+`nativeAuth` names the app's `@pyreon/store` store instead, and every client in
+every native module is written with the literal middleware `@pyreon/http`'s
+native plugin lowers:
+
+```ts
+// src/auth.ts — the app's own store
+export const useAuth = defineStore('auth', () => ({ token: signal('') }))
+// or, signed out until a login sets it: ({ token: signal<string | null>(null) })
+
+// pyreon.config.ts
+lathe: {
+  input: './openapi.json',
+  target: 'multiplatform',
+  nativeAuth: { bearer: { from: './src/auth', store: 'useAuth', token: 'token' } },
+}
+```
+
+```ts
+// src/gen/items.native.tsx (generated)
+import { bearer } from '@pyreon/http/middleware'
+import { useAuth } from '../auth'
+const api = createHttp({ baseUrl: 'https://api.example.com', schema: standardSchema, use: [bearer(() => useAuth().store.token())] })
+```
+
+The token is a string signal, or one that is `null` / `undefined` while signed
+out (`signal<string | null>(null)`): both runtimes take `token: () -> String?`.
+The token is read on each request, an empty one sends no `Authorization`
+header, and `bearer` keeps it to the client's own origin, as on the web. `from`
+is a path relative to the project root; the modules import it relative to
+themselves, and `lathe generate` compiles it with them when it verifies the
+native output, checking the token read against the store as the store plugin
+declares it: a store hook `from` does not declare with `defineStore`, a `token`
+the store does not declare, or one that is not a (nullable) string is named as a module
+that does NOT compile, with or without `swiftc` / `kotlinc`. A streaming
+operation stays web-only under `nativeAuth`, by
+name: the native stream runtime does not apply client middleware, so a native
+stream would open without the token.
+
 ### Serialization the spec states
 
 - **Query `style` / `explode`** — CSV (`form`, `explode: false`), space- and
@@ -1436,6 +1514,7 @@ Paths passed on the command line are relative to the working directory.
 | `format` | `(code: string, path: string) => string \| Promise<string>` | — | Format every generated source file before it is written AND before `lathe check` compares — so committed, formatted output is not reported stale. Receives the file's path so a formatter can pick its parser. Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) and the `swift` / `kotlin` model files are never passed. Must be deterministic, like everything else here. |
 | `strictNative` | `boolean` | `false` | Fail the run when a generated native module does not lower. |
 | `nativeModels` | `NativeModelsConfig` | — | Options for the `swift` and `kotlin` plugins, which write the spec's models as plain native types -- `swift/Models.swift` (`Codable` structs) and `kotlin/Models.kt` (kotlinx.serialization `@Serializable` data classes) -- for an iOS / Android app with its own networking. No Pyreon runtime is involved; point Xcode / Gradle at those files. |
+| `nativeAuth` | `NativeAuthConfig` | — | The credential the generated NATIVE modules send (`target: 'multiplatform'`). |
 | `projects` | `{ name, input, …any key above }[]` | — | Several specs in one run, each with its own output and target. |
 {/* gen:lathe-config:end */}
 
@@ -1700,6 +1779,7 @@ a stable `code`, an RFC 6901 pointer into the spec, and a severity:
 | `unsupported-method` | loss | a `trace` operation — the Fetch standard forbids the method, so `fetch` throws before sending it; no call is generated |
 | `int64-precision` | loss | one note for every `format: int64` number under the default `int64: 'number'` — `JSON.parse` rounds past 2^53 − 1 before validation, so the value arrives rounded; set `int64: 'bigint'` to decode it losslessly (see [64-bit integers](#64-bit-integers)) |
 | `int64-native` | loss | `int64: 'bigint'` with `target: 'multiplatform'` — PMTC has no bigint, so the native modules keep a platform integer (Swift `Int`, 64-bit; Kotlin `Int`, 32-bit) while the web client holds a `bigint` |
+| `native-free-form-json` | loss | `target: 'multiplatform'` and a model a native module declares, or the response, request body or stream event of an operation that reaches native, holds free-form JSON (no schema, `type: object` alone, or `additionalProperties: true`) — PMTC has no type that decodes arbitrary JSON, so that model or component does not build for iOS / Android; the note names every such field |
 | `no-servers` | loss | no absolute base URL (none declared, relative, or a variable with no default), so nothing reaches native |
 | `multiple-content-types` | choice | JSON picked among several media types |
 | `extra-tags` | choice | grouped under the first tag only |
@@ -1757,6 +1837,53 @@ never touched. Commit the manifest with the rest of the output.
 - **No multi-project composition.** `projects: [...]` writes N independent
   output trees; there is no combined entry across them.
 - **`faker` does not reach native**, and neither do the preview components.
+- **Free-form JSON does not reach native.** A field with no schema, a bare
+  `type: object` or `additionalProperties: true` is `unknown`, which PMTC lowers
+  to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
+  operation's component) holding it does not build; reported as
+  `native-free-form-json`, naming each field.
+- **Unions the compiler cannot type do not reach native.** A `oneOf` /
+  `anyOf` of different shapes, with or without a `discriminator`, is typed
+  Swift `Any` / Kotlin `Any` in a native module, which neither platform
+  decodes, so the model holding it does not build. The compiler does not say
+  so; the verifier reads its output and names every `Any`-typed field of a
+  `Codable` struct / `@Serializable` class (`lathe: declaration \`Thing\`:
+  field \`shape\` is \`Any\` …`), so the module is `broken` and
+  `--strict-native` fails, whether or not `swiftc` / `kotlinc` are installed.
+  A union the compiler collapses to one type is not reported, because it
+  builds: a string or a `uuid` string, a string or a string enum, the same
+  `$ref` twice, two integer enums (`X | null` is an optional `X`). The plain
+  `swift` / `kotlin` model plugins do declare a union, as an enum / sealed
+  interface. The module's schema, which the web build also validates every
+  response with, accepts every member of the union.
+- **A compile that ran outranks a prediction.** When `swiftc` / `kotlinc`
+  compile a module, a warning that predicts a failure that compile could have
+  caught no longer counts against it (it is still reported). One the stub
+  compile cannot see (`kotlinc` runs without the kotlinx.serialization plugin:
+  "does NOT compile on the real build") still does.
+- **Long names in native modules.** A model, a named inline type
+  (`<Op>Response` / `Body` / `Result` / `Event`) or a data / mutation component
+  is shortened only when the longest class file Kotlin writes for it would
+  exceed 255 bytes: `PyreonZodSchema_<Name>Value$Companion.class` for a model,
+  `<Name>$$serializer.class` for an inline type, and `<File>Kt$<Name>$1$1$1.class`
+  for a data component (six levels for a mutation), where `<File>Kt` is the
+  module's own file class (`Pet_store_nativeKt` for the `pet-store` tag), so a
+  long tag leaves less room. A stream component compiles to no class of its
+  own. A tag so long that its file class leaves no room for any name (over
+  about 220 bytes) is not handled.
+- **Model keys a native struct cannot declare.** A model with both `x-m` and
+  `xM` (one Swift property, `xM`), or `a` and `A` (one Kotlin getter, `getA`),
+  or a property named `_`, `CodingKeys` (Swift) or `Companion` (Kotlin, whose
+  kotlinx-serialization companion object has that name), does not build
+  natively: its struct is the type the app reads, so a field is not renamed,
+  and the native compiler names the keys in a "does NOT compile" warning. The
+  native SCHEMA struct renames such keys itself (`xM_2`, `Self_`, `__empty`);
+  every key stays the JSON key. The empty name is `_empty`, `Type` / `Protocol`
+  are backticked, and synthesized type names are unique in the module and at
+  most 96 characters.
+- **Kotlin upgrade note.** A key Kotlin cannot quote (`posts.edit`, spelled
+  `posts_edit`) now keeps its JSON key with `@SerialName`, so server JSON
+  decodes; data an Android app already saved under `posts_edit` no longer does.
 - **`int64: 'bigint'` is web-only.** The native modules decode `format: int64`
   as the platform integer PMTC lowers `number().int()` to — Swift `Int`
   (64-bit), Kotlin `Int` (32-bit, so a value past 2147483647 fails to decode on

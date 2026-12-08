@@ -3,7 +3,9 @@ title: Upgrading to 1.0
 description: Every breaking change between Pyreon 0.54 and the 1.0 release candidate, with before-and-after code and the pyreon upgrade codemod that migrates it, or the step you take by hand.
 ---
 
-This page takes an app from **0.54** to the **1.0 release candidate** (`1.0.0-rc.N`). 0.55 is the last `0.x` release; everything listed here landed in 0.55 or in the release candidate, as part of the 1.0 API freeze. From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)), so this is the last migration of this size.
+This page takes an app from **0.54** to the **1.0 release candidate** (`1.0.0-rc.N`). The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) landed in 0.55 or in the release candidate, as part of the 1.0 API freeze. 0.56 is the release between 0.55 and the release candidate, mostly fixes, with a few changes in behaviour: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each one with its reason, a before-and-after example and the step to take. An app crossing 0.56 on the way to 1.0 needs those steps too. From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)), so this is the last migration of this size.
+
+**On 0.55 and moving to 0.56?** Go straight to [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056).
 
 Each change says which `pyreon upgrade` codemod handles it, or that it is **by hand**. A codemod only makes edits that keep behaviour the same. Changes that alter behaviour, or that a codemod cannot make safely, are by hand: the type checker or a `[Pyreon]` dev warning points at most of them.
 
@@ -21,7 +23,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
    ```
 
    Use the newest release candidate in place of `1.0.0-rc.0`, and `@latest` with `--to 1.0.0` once 1.0.0 is out. The codemods need the `typescript` package in the project. `--exact` pins every `@pyreon/*` dependency to the same version, which 1.0 requires (see [one version for every package](#one-version-for-every-package)).
-3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them.
+3. **Work through the by-hand changes below** that apply to the packages you use. The [summary](#summary) lists them, and the [0.56 summary](#056-summary) lists those of 0.56.
 4. **Typecheck, test, and run `pyreon doctor`.** In development, watch the console for `[Pyreon]` warnings: several changes below warn at the exact call site. With an AI assistant, the MCP `diagnose` tool recognises the symptoms of code written for the old `useLoaderData()` shape.
 
 ## Summary
@@ -336,6 +338,21 @@ implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 
 The network artifact is required: without it, Coil 3 has no HTTP fetcher and an http(s) image renders nothing.
 
+### Android `<WebView>` and androidx.webkit
+
+The Android `<WebView>` host defines `window.pyreonPostMessage` at document start through androidx.webkit. Nothing breaks and nothing is required: for an app whose source uses `<WebView>`, `pyreon-native wire` adds the artifact and an R8 keep rule through `pyreon-native.dependencies` and `pyreon-native-rules.pro`. An app module created by create-multiplatform 0.54 or earlier does not read those files; `wire` then leaves the document-start sources out, prints a warning and the app keeps the late bridge (announced with `pyreonready`). To get the document-start bridge there, add to `android/app/build.gradle.kts` and run `wire` again:
+
+```kotlin
+// in dependencies { }
+implementation("androidx.webkit:webkit:1.18.0")
+// in the release build type
+proguardFile("pyreon-native-rules.pro")
+```
+
+androidx.webkit 1.18 needs compileSdk 33 and minSdk 24; every create-multiplatform app uses compileSdk 35 or higher and minSdk 26.
+
+A hosted page that waited for the bridge by polling can wait for the `pyreonready` window event instead (see the WebView section of the multiplatform guide).
+
 ## Smaller behaviour changes
 
 These need action only if your code depends on the old behaviour:
@@ -345,3 +362,388 @@ These need action only if your code depends on the old behaviour:
 - **`@pyreon/auth`** (Experimental) first appeared on npm as 0.54.0, published by hand; from 0.55 it is published by CI with provenance. Nothing changes for an app already on 0.54.0.
 
 For everything else, including fixes and new features, read the package changelogs (or ask the MCP `get_changelog` tool for the range you are crossing).
+
+## Upgrading from 0.55 to 0.56
+
+0.56 has no codemods: no change in it can be made by rewriting code mechanically, so every step below is by hand. Most apps need none or one of them. Upgrade the versions together, then read the rows of the summary for the packages you use:
+
+```bash
+npx @pyreon/cli@latest upgrade --to 0.56.0 --exact          # dry run: the version plan
+npx @pyreon/cli@latest upgrade --to 0.56.0 --exact --write  # apply
+npm install                                                  # or bun install / pnpm install
+```
+
+### 0.56 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [A `QueryClient` is request-scoped on the server](#a-queryclient-is-request-scoped-on-the-server) | query | custom servers that prefetch or `dehydrate` outside the render; apps whose API routes, actions or middleware use the module client |
+| [Server-only code leaves browser bundles: the `pyreon-server` condition](#server-only-code-leaves-browser-bundles-the-pyreon-server-condition) | query, vite-plugin | builds of server code that resolve browser conditions without `@pyreon/vite-plugin` |
+| [`vite` is a peer dependency of Zero](#vite-is-a-peer-dependency-of-zero) | zero, zero-cli, zero-content, atlas, loom | apps that did not declare `vite` themselves |
+| [Google Fonts no longer fall back to the CDN](#google-fonts-no-longer-fall-back-to-the-cdn) | zero | builds without network access to Google Fonts |
+| [Secure storage stays on the device](#secure-storage-stays-on-the-device) | hooks, storage, auth, create-multiplatform | iOS apps whose users expect to stay signed in after moving to a new phone; apps that keep an encryption key in secure storage |
+| [OpenID Connect requires an ID token; every IdP request has a deadline](#openid-connect-requires-an-id-token-every-idp-request-has-a-deadline) | auth | apps whose provider registration is plain OAuth 2.0 while `scope` asks for `openid` |
+| [The server detects the locale with `matchLocale`](#the-server-detects-the-locale-with-matchlocale) | zero, i18n | apps that configure several variants of one language |
+| [`useHead` attributes reach the served HTML; `class` merges](#usehead-attributes-reach-the-served-html-class-merges) | head, server, zero | apps that relied on `htmlAttrs.class` replacing the template's class |
+| [Streaming SSR writes `useHead()` into `<head>`](#streaming-ssr-writes-usehead-into-head) | server, runtime-server, head | stream-mode apps (register SEO tags before the first await) |
+| [`loggerMiddleware` logs the final response](#loggermiddleware-logs-the-final-response) | zero, server | custom `format`s that parse the default line; a logger called by hand |
+| [`compressionMiddleware` compresses; the node runner follows disconnects](#compressionmiddleware-compresses-the-node-runner-follows-disconnects) | zero | apps that enabled the middleware; handlers that pass `request.signal` upstream |
+| [A broken `content.config.ts` fails the build](#a-broken-contentconfigts-fails-the-build) | zero-content | sites whose content config did not load |
+| [A timeout is a `TimeoutError`, also inside middleware](#a-timeout-is-a-timeouterror-also-inside-middleware) | http, upload | custom http middleware that branches on abort errors |
+| [Command palette words, errors and retry](#command-palette-words-errors-and-retry) | command | custom palette layouts; code that wrote to `palette.messages` |
+| [Kotlin enums carry their string](#kotlin-enums-carry-their-string) | native-compiler, native-cli, native-runtime-kotlin | Android files compiled without the `pyreon-native build` header |
+| [Kotlin field names from OpenAPI keep their original key](#kotlin-field-names-from-openapi-keep-their-original-key) | lathe, validation, validate, native-compiler | Android apps that stored such models on the device |
+| [Native builds resolve imports across files](#native-builds-resolve-imports-across-files) | native-compiler, native-cli | none; new warnings name code that never compiled |
+| [Scaffolded multiplatform apps](#scaffolded-multiplatform-apps) | create-multiplatform, native-cli | apps scaffolded with 0.55 or earlier (optional) |
+| [Fixes that change output without an upgrade step](#fixes-that-change-output-without-an-upgrade-step) | compiler, format, time, native-compiler, hooks, primitives, sized-map | none |
+
+### Security and privacy in 0.56
+
+#### A `QueryClient` is request-scoped on the server
+
+**Why.** A server evaluates a module once for every visitor. A `QueryClient` created at module scope, which the `create-zero` scaffold and the docs both showed, was therefore one cache for everyone: a `['me']` query fetched for one visitor rendered for the next, `dehydrate(client)` shipped every visitor's queries in each page, and ISR could cache a page holding another user's data. The [query docs](/docs/query#one-client-per-request-on-the-server) list every way out.
+
+**What changed.** While a server request is active, every method of a `QueryClient` from `@pyreon/query` runs on that request's own client, which starts empty and is dropped when the request ends. A request is its render, its route loaders and everything they await. **An app rendered by Zero, `createServer` or `createHandler` needs no change**: its module-level client stops sharing data in renders and loaders by upgrading.
+
+**A custom server** that prefetches or dehydrates outside the render now renders the loading state and ships an empty state, because what code outside a request writes is never rendered by a request, and `dehydrate` from `@pyreon/query` returns an empty state there (dev mode warns in both cases). Put the prefetch, the render and `dehydrate` in one `runWithRequestContext`:
+
+```tsx
+// before (0.55): TanStack's recipe; worked, and shared one cache between every visitor
+await client.prefetchQuery({ queryKey: ['me'], queryFn: () => fetchMe(req) })
+const html = await renderToString(<QueryClientProvider client={client}><App /></QueryClientProvider>)
+return page(html, dehydrate(client))
+
+// after: the prefetch, the render and dehydrate share this request's client
+import { runWithRequestContext } from '@pyreon/runtime-server'
+
+const { html, state } = await runWithRequestContext(async () => {
+  await client.prefetchQuery({ queryKey: ['me'], queryFn: () => fetchMe(req) })
+  const html = await renderToString(<QueryClientProvider client={client}><App /></QueryClientProvider>)
+  return { html, state: dehydrate(client) }
+})
+return page(html, state)
+```
+
+By hand, check three more things:
+
+- **Import `QueryClient`, `QueryCache`, `MutationCache` and `dehydrate` from `@pyreon/query`**, not `@tanstack/query-core`: TanStack's own classes and `dehydrate` are not request-scoped.
+- **API routes, server actions and middleware** run outside the request in 0.56. A module-level client there is still one cache for every caller. Create a client per call (`new QueryClient()`), or wrap the code in `runWithRequestContext` (example in [Server rendering and per-visitor data](/docs/ssr#server-rendering-and-per-visitor-data)).
+- **Public data every request may read** (site configuration, navigation) now has to be shared on purpose: memoise the value at module scope, or keep it in a second client created with `shareAcrossRequests: true`. A startup prefetch into your normal client no longer reaches pages. See [public data for every request](/docs/query#public-data-for-every-request).
+
+#### Server-only code leaves browser bundles: the `pyreon-server` condition
+
+**Why.** The request scoping above is server-only code, so `@pyreon/query` now has two builds of the same exports: the default entry installs the request scoping, and the `browser` export condition resolves a build without it. Node, Bun, Deno, Vite SSR and Vitest through `@pyreon/vite-plugin`, and Cloudflare / Vercel Edge / Netlify Edge (`workerd`, `worker`, `edge-light`, `deno`) get the default entry. To mark server code that is bundled with browser conditions, Pyreon introduces its own condition, `pyreon-server`, listed before `browser`.
+
+**What can break.** A server bundle that resolved the browser build would run without isolation, so it fails loudly instead: once a process has loaded both the browser build and `@pyreon/runtime-server`, every `QueryClient` method, hook and `dehydrate` throws `[Pyreon] @pyreon/query's browser build is running on a server`. Pyreon's own tooling sets the condition (Zero, `@pyreon/vite-plugin` for SSR and under Vitest). **By hand**, add it where you bundle or resolve server code with browser conditions yourself:
+
+```ts
+// esbuild, a Worker or server bundle built with platform: 'browser'
+import { build } from 'esbuild'
+
+// before
+await build({ entryPoints: ['src/worker.ts'], bundle: true, platform: 'browser' })
+// after
+await build({ entryPoints: ['src/worker.ts'], bundle: true, platform: 'browser', conditions: ['pyreon-server'] })
+```
+
+| Tool | Add |
+| --- | --- |
+| Rollup with `@rollup/plugin-node-resolve` `browser: true` | `exportConditions: ['pyreon-server']` |
+| webpack, browser or webworker target for server code | `resolve.conditionNames: ['pyreon-server', '...']` |
+| `Bun.build({ target: 'browser' })` for a Worker | `conditions: ['pyreon-server']`, or `target: 'bun'` |
+| Vite `ssr.target: 'webworker'` without `@pyreon/vite-plugin` | `ssr.resolve.conditions: ['pyreon-server', 'module', 'browser', 'development\|production']` |
+| Jest with `testEnvironment: 'jsdom'` whose suite loads `@pyreon/runtime-server` | `testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] }` |
+
+`diagnoseError` from `@pyreon/compiler` (and `pyreon doctor diagnose`, the MCP `diagnose` tool) recognises the error and prints the same table.
+
+**`@pyreon/vite-plugin` client builds now resolve like plain Vite.** The plugin used to set the client's `resolve.conditions` to `['bun']`, which replaced Vite's defaults (`module`, `browser`, `development|production`), so a client bundle took every dependency's server build. Client bundles now get each dependency's `browser` build, its `development` build in dev and its `production` build in a build. No action is needed unless a dependency's browser build behaves differently from the build you tested against; check a dependency that ships separate browser and node builds once after upgrading.
+
+#### `vite` is a peer dependency of Zero
+
+**Why.** `@pyreon/zero`, `@pyreon/zero-cli` and `@pyreon/zero-content` depended on `vite` directly. An app whose own `vite` resolved to another version got a second copy under `node_modules/@pyreon/zero/node_modules/vite`, and `zero build` failed in the SSR step with `Cannot redefine property: filter`. As a peer dependency (`^8.3.8`) there is one Vite, the app's.
+
+**By hand:** declare `vite` if the app relied on Zero installing it. Apps made with `create-zero` already declare it. A dev dependency is enough: nothing Zero loads at runtime imports Vite, so a server installed with `--production` starts without it.
+
+```jsonc
+// package.json, before: no vite (Zero brought its own)
+"devDependencies": { "@pyreon/vite-plugin": "0.55.0" }
+// after
+"devDependencies": { "@pyreon/vite-plugin": "0.56.0", "vite": "^8.3.8" }
+```
+
+`@pyreon/atlas` and `@pyreon/loom` declare the same range for their optional `vite` peer (it was `>=6`). `atlas dev`, `atlas build` and `loom build` run a Zero app, so Vite 6 or 7 never worked there; the range now says so at install time. `atlas scan` and `loom scan` still need no Vite.
+
+#### Google Fonts no longer fall back to the CDN
+
+**Why.** When a production build could not download the fonts it self-hosts, `zero({ font: { google } })` warned and linked `fonts.googleapis.com` instead. That HTML sends every visitor's IP address to Google (a German court ruled in 2022 that doing so without consent breaches the GDPR), is blocked by a Content-Security-Policy that does not list Google's hosts, and shifts layout when the font swaps. `font.onFetchError` now defaults to `'error'`: the build fails with a `[Pyreon]` error that names the fixes. The download is retried before it fails, and an empty or non-CSS answer counts as a failure.
+
+**By hand,** only for builds that run without reliable access to Google Fonts (offline, air-gapped, flaky CI). Pick one:
+
+```ts
+// 1. Cache the downloads between CI runs: point PYREON_FONT_CACHE_DIR at a cached directory.
+// 2. Vendor the files: .woff2 in public/fonts/, declared as local fonts.
+zero({ font: { local: [{ family: 'Inter', src: '/fonts/inter-400.woff2', weight: 400 }] } })
+// 3. Accept the CDN explicitly (the 0.55 behaviour):
+zero({ font: { google: ['Inter:wght@400;700'], onFetchError: 'fallback' } })
+// or PYREON_FONT_FETCH_ERROR=fallback in the build environment
+```
+
+`zero dev` is unchanged: it never downloads and links the CDN. Details: [Images and fonts](/docs/images-and-fonts).
+
+#### Secure storage stays on the device
+
+**Why.** On iOS, `useSecureStorage` (and the `@pyreon/auth` native session store) wrote every Keychain item with `kSecAttrAccessibleAfterFirstUnlock`. An encrypted backup or a device-to-device transfer therefore copied session and refresh tokens to another phone. New writes use `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`: still readable while the device is locked after the first unlock (background refresh and push handlers keep working), never restored onto another device and never synced to iCloud Keychain. Items written by 0.55 are re-protected in place the next time they are read or written; nothing is deleted to change the class.
+
+**What users notice.** After restoring a backup onto a new iPhone, or transferring to one, they sign in again there. Android always kept secrets on the device (the Keystore key is never backed up); the web ignores the option.
+
+**By hand, decide per secret.** Tokens: keep the new default. To keep the 0.55 behaviour:
+
+```ts
+// before (0.55): moved with an encrypted backup
+const secrets = useSecureStorage()
+const auth = useOidc({ issuer, clientId, redirectUri })
+
+// after, only where you want that behaviour back
+const secrets = useSecureStorage({ accessibility: 'afterFirstUnlock' })
+const auth = useOidc({ issuer, clientId, redirectUri, sessionAccessibility: 'afterFirstUnlock' })
+```
+
+**An encryption key for data that is backed up** (an encrypted database, end-to-end encryption keys) is the case to check now: with the new default, a restore brings the data back without the key, and the data is unreadable forever. Either store that key with `accessibility: 'afterFirstUnlock'` so it travels with the backup, or exclude the encrypted data from the backup too. The value must be a string literal for the native compiler to read it.
+
+**Android apps scaffolded with 0.55 or earlier:** new apps exclude the encrypted secrets file (`pyreon_secure.xml`) from backup and device transfer. Add the same two resource files and manifest attributes to an existing app: [Secret storage stays on the device](/docs/multiplatform#secret-storage-stays-on-the-device). Reference: [`useSecureStorage`](/docs/hooks#usesecurestorage).
+
+#### OpenID Connect requires an ID token; every IdP request has a deadline
+
+**Why.** When `scope` includes `openid`, the ID token is the only verified statement of who signed in, and it carries the `nonce` that binds the response to this sign-in. A token response without one used to report `signedIn` with no verified identity and the nonce check skipped. Now, when `scope` includes `openid` (the default and every preset) and the provider publishes signing keys, such a response fails the sign-in with `AuthError` code `missing_id_token` (OIDC Core §3.1.3.3) and the issued tokens are revoked. Discovery also refuses a document without `jwks_uri` (`no_jwks`), because OpenID Connect Discovery requires it.
+
+**By hand,** only if a provider you configured now fails with `missing_id_token` or `no_jwks`: the client is registered for plain OAuth 2.0 there. Fix the registration at the provider, or configure it as plain OAuth 2.0 on purpose:
+
+```ts
+// before: discovery, openid scope, provider registration without ID tokens
+createAuth({ issuer: 'https://idp.example.com', client, flows, redirect })
+// after: explicit OAuth 2.0 metadata (no jwks_uri), so no ID token is expected
+import { oauth2 } from '@pyreon/auth'
+
+createAuth({
+  metadata: oauth2('https://idp.example.com', 'https://idp.example.com/authorize', 'https://idp.example.com/token'),
+  client,
+  flows,
+  redirect,
+})
+```
+
+`useOidc` and the iOS / Android containers are discovery-only, so they now support OpenID Connect providers only. On iOS and Android, a stored session from such a sign-in (no verified subject under an `openid` scope) is no longer restored on launch: the user signs in again.
+
+**New: a deadline on every request to the provider.** Discovery, the key set, the code exchange, refresh and revocation fail with `timeout` after `timeoutMs` (default 30 000 ms; `createAuth({ timeoutMs })`, and `useOidc({ timeoutMs })` on the web). A stalled refresh used to leave every later `refresh()` pending forever; now it fails, keeps the session (status `error`) and the next `refresh()` sends a new request. A provider that rotates refresh tokens with reuse detection may have processed a refresh the client gave up on, so for a slow provider that rotates, raise `timeoutMs` well above its worst response time. On iOS and Android a transport timeout is now reported as `timeout`, not `network_error`. Details: [Auth](/docs/auth).
+
+### Server and rendering in 0.56
+
+#### The server detects the locale with `matchLocale`
+
+**Why.** The server and the device should pick the same language for the same person. `@pyreon/i18n` gains `preferredLocales()` (the user's languages, on the web, iOS and Android) and `matchLocale(requested, supported, defaultLocale)`, which ranks by the Unicode CLDR data behind ICU's `LocaleMatcher` (likely scripts and regions, parent locales, language aliases). Zero's `detectLocaleFromHeader`, which `i18nRouting` uses on `Accept-Language`, now delegates to the same `matchLocale`. It used to match the exact tag, then the first configured locale with the same base language.
+
+**What changes.** Only apps that configure several variants of one language, or a script variant, can detect a different locale for the same header (the default locale is `en` in every row):
+
+| `Accept-Language` | Configured | 0.55 detected | 0.56 detects |
+| --- | --- | --- | --- |
+| `zh-TW` | `zh-Hans`, `zh-Hant` | `zh-Hans` (first `zh-*`) | `zh-Hant` |
+| `es-MX` | `es-ES`, `es-419` | `es-ES` | `es-419` |
+| `pt-AO` | `pt-BR`, `pt-PT` | `pt-BR` | `pt-PT` |
+| `en-AU` | `en-US`, `en-GB` | `en-US` | `en-GB` |
+| `es` | `es-MX`, `es-ES` | `es-MX` (first listed) | `es-ES` (CLDR likely region) |
+| `zh-TW,en;q=0.5` | `en`, `zh-Hans` | `zh-Hans` | `en` (the reader's own script) |
+| `nb` | `en`, `no` | `en` | `no` |
+| `de;q=0` | `en`, `de` | `de` | `en` (`q=0` means not acceptable) |
+
+The header is also read more fully: `en_US` reads as `en-US`, `cmn` as `zh`, extensions and private use are ignored, and an unreadable weight (`q=abc`) drops the entry instead of counting as 1. An entry that matches a configured locale exactly (case-insensitive) detects what it did before. **By hand:** no code change; if you configure several variants of one language, check which one your visitors now get.
+
+To start a client-only or native app in the user's language:
+
+```ts
+import { createI18n, matchLocale, preferredLocales } from '@pyreon/i18n'
+
+const i18n = createI18n({ locale: matchLocale(preferredLocales(), ['en', 'cs', 'pt-BR'], 'en'), messages })
+```
+
+In a server-rendered app, do not seed from `preferredLocales()` (it is `[]` on the server, so the server and the client would disagree); carry the locale in the URL. See [Pick the starting locale](/docs/i18n#pick-the-starting-locale).
+
+#### `useHead` attributes reach the served HTML; `class` merges
+
+**Why.** `useHead({ htmlAttrs, bodyAttrs })` set the attributes only after hydration. SSG, string-mode SSR (and so ISR hits), islands-only pages, the 404 page and `vite dev` left `<html>` and `<body>` as the template had them, so every prerendered page in every locale shipped the template's `<html lang>`. The attributes are now written into the template's own start tags on the server.
+
+**Behaviour change: `class` adds and removes tokens instead of replacing.** On the client, `htmlAttrs: { class }` replaced the whole `class` attribute, dropping the template's classes. Now head adds its tokens and later removes only the ones it added, on the server and on the client, so a class the template or the app put there stays:
+
+```html
+<!-- template -->
+<html class="light">
+```
+
+```ts
+useHead({ htmlAttrs: { class: 'dark' } })
+// 0.55, after hydration: <html class="dark">
+// 0.56, server and client: <html class="light dark">
+```
+
+**By hand:** if you relied on the replacement to clear a template class, remove that class from the template and let head own it. A `true` value is now a bare attribute (`hidden`, not `hidden="true"`), as the element renderer writes it.
+
+**On ISR routes, keep the attributes free of per-request data.** They are now part of the cached HTML, so every visitor gets the attributes of the render that filled the cache. Do not derive `lang` from `Accept-Language` or a theme class from a cookie there; put the locale in the URL. For custom pipelines, `@pyreon/head/ssr` exports `applyDocumentAttrs(template, htmlAttrs, bodyAttrs)`. Details: [Head](/docs/head).
+
+#### Streaming SSR writes `useHead()` into `<head>`
+
+**Why.** `mode: 'stream'` sent the template's `<head>` before rendering and rendered with no head context, so every `useHead()` was dropped: the wrong `<title>`, and no `description`, `robots` or OpenGraph tags for crawlers and link previews.
+
+**What changed.** The first chunk now waits for the render's first flush point (the shell's first real wait, its first 4 KB, or the end of the shell) and carries every `useHead()` registered by then. Later registrations arrive as a small inline script that only browsers run. **By hand:** register a page's title and SEO tags before its first `await` and outside `<Suspense>`, register inline head scripts in the shell only (an inline script is keyed by its position, so a shell script and a late boundary's first inline script share a key and both run; a script with a `src` is keyed by it), and do not set the title in a Suspense fallback. Example and the timing trade-off: [The head in a streamed page](/docs/ssr#the-head-in-a-streamed-page).
+
+Two smaller changes for code that uses `renderToStream` directly: it takes two new options, `shellPrefix` and `interleave`, and a wait inside a Suspense boundary no longer flushes the shell early (the concatenated output is the same; only the chunk boundaries move). A request aborted after a Suspense boundary started but before the shell's first flush point now gets the template document with an empty app container (before, the boundary's wait had already flushed the shell with its fallback; the client has left in both cases).
+
+#### `loggerMiddleware` logs the final response
+
+**Why.** The logger wrote its line from a microtask scheduled when the middleware ran, before any response existed, so the status was never known and every duration was about 0 ms. It now logs from a response hook once the final response exists, in `createServer`, `zero dev` and a plain `createHandler`.
+
+```text
+before:   GET     /about 0ms
+after:    GET     /about 200 12ms
+```
+
+`LogEntry` (what a custom `format` receives) gains `status`, `error` and `reportedError`, and `ip` is filled with the socket address on the node and bun adapters. Behind a proxy that address is the proxy's: pass `trustProxy` (the number of proxies in front of the server) to log the forwarded address. Forwarded headers are never read by default, because a client can write them.
+
+```ts
+// src/entry-server.ts
+import { routes } from 'virtual:zero/routes'
+import { loggerMiddleware } from '@pyreon/zero/logger'
+import { createServer } from '@pyreon/zero/server'
+
+export default createServer({ routes, middleware: [loggerMiddleware({ trustProxy: 1 })] })
+```
+
+**By hand:** a custom `format` or a log pipeline that parsed the old default line needs the status column; a `loggerMiddleware` called by hand outside `createServer`, `zero dev` or `createHandler` logs nothing (there is no response to report), so run it through one of them; code that tested `ctx.reportError` for presence to detect an `onError` hook needs another check, because `createHandler` now always sets it.
+
+#### `compressionMiddleware` compresses; the node runner follows disconnects
+
+**Why.** Enabling `compressionMiddleware()` did nothing: it recorded the chosen coding where nothing read it. From 0.56 it compresses the final response of every request (string and streamed SSR, API routes, ISR hits and misses, error pages) with the best of `br`, `zstd` and `gzip` the client accepts. It stands down on Vercel, Netlify, Cloudflare and Deno, whose platforms compress. **An app that enabled it gets compressed responses** with no change; review the `filter` option for routes that echo user input next to a secret (BREACH):
+
+```ts
+import { compressionMiddleware } from '@pyreon/zero/compression'
+
+compressionMiddleware({ filter: (req) => !new URL(req.url).pathname.startsWith('/account') })
+```
+
+Static files can be precompressed at build time on the node and bun adapters with `nodeAdapter({ precompress: true })` / `bunAdapter({ precompress: true })` (off by default).
+
+**The node runner changes for every app on the node adapter**, with or without the middleware: a client that disconnects now aborts the request's `AbortSignal`, cancels the response body and stops a streamed render (Bun already behaved this way); a slow client holds the body back instead of buffering it in memory; a body that errors after the headers were sent ends the response as aborted instead of looking complete; and a body that cannot be read answers 500 instead of crashing the process. **By hand:** a handler that passes `request.signal` to an upstream `fetch` now has that call cancelled when the client leaves. Where the work must finish (a payment, a write), do not pass the request's signal upstream. Details: [Zero middleware](/docs/zero).
+
+#### A broken `content.config.ts` fails the build
+
+**Why.** A build whose `content.config.*` failed to load used to finish anyway, with every collection empty and no message. A site that renders markdown but never calls `getCollection()` could carry a broken config without noticing. That build now stops with the underlying error:
+
+```text
+[Pyreon] zero-content: Failed to load content config content.config.ts: <the original error>
+    at <the original stack>
+```
+
+**By hand:** fix the import or file the error names (run `vite dev` to see it without a full build), or delete a config the site does not use. The config is now loaded through Vite in a build too, so its imports resolve like the app's (extensionless relative imports, `resolve.alias`, `.tsx`). A config that only sets `components` or `mdxDir` may leave out `collections`. Collection names may now be any string (`docs-en`, `2024`, `class`); a name with `/`, `\` or a control character is rejected at load, and a name with characters outside letters, digits, `-`, `_`, `.` and `~` is URL-encoded in default page URLs (sitemap, RSS, search documents).
+
+### Fundamentals in 0.56
+
+#### A timeout is a `TimeoutError`, also inside middleware
+
+**Why.** A middleware could not tell a client timeout from a user cancellation: the timeout aborted the request signal with a generic `AbortError`, so a middleware saw an abort, and a timeout on the caller's own `AbortSignal.timeout()` ended as a `NetworkError` (default transport) or a silent `AbortError` (mock or custom transport). Now the client's `timeout` aborts the signal with the request's own `TimeoutError`, the caller receives that object, and a caller's timeout settles as a `TimeoutError` too (with `timeout: undefined` and the reason as `cause`).
+
+```ts
+import { isAbortError, TimeoutError, type HttpMiddleware } from '@pyreon/http'
+
+// before: a timeout arrived here as an AbortError and was swallowed as a cancellation
+const appErrors: HttpMiddleware = async (req, next) => {
+  try {
+    return await next(req)
+  } catch (e) {
+    if (isAbortError(e)) throw e
+    throw new AppError('failed', { cause: e })
+  }
+}
+
+// after: check for the timeout first
+const appErrors: HttpMiddleware = async (req, next) => {
+  try {
+    return await next(req)
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new AppError('no-answer')
+    if (isAbortError(e)) throw e // a cancellation: never report it
+    throw new AppError('failed', { cause: e })
+  }
+}
+```
+
+**By hand:** a middleware that used `isAbortError(e)` for "the request's own signal ended it" also checks `e instanceof TimeoutError`; code that reads `TimeoutError.timeout` handles `undefined`; put error mappers above `dedupe()` in `use`. `retry()` never replays a timeout or a cancellation, also on iOS and Android, where a connect or read timeout used to be retried. In `@pyreon/upload`, `toUploadError` maps a timeout to a retryable `timeout` error (it was a non-retryable `network` error), and a user cancel through `xhrHttpTransport` is an `AbortError`, never a failure. Details: [HTTP → Timeout vs cancellation](/docs/http#timeout-vs-cancellation-inside-a-middleware).
+
+#### Command palette words, errors and retry
+
+Three changes to `@pyreon/command`, each with its own step:
+
+- **The words follow a locale switch.** Every text field of `messages` (`label`, `placeholder`, `noResults`, `loading`, `recent`, `back`, `close`, and the new `retry`) takes a string or an accessor, typed by the new `PaletteMessagesInput` (the option takes `Partial<PaletteMessagesInput>`), so `() => i18n.t('…')` updates an open palette in place. `palette.messages` is now typed `Readonly<PaletteMessages>` and resolves each text field when it is read; assigning to a text field throws. `results`, `failed` and `unavailable` are called without `this`.
+
+  ```ts
+  // before
+  palette.messages.back = 'Zpět'
+  const messages = { noResults: 'Nothing', results(n: number) { return n ? `${n} results` : this.noResults } }
+  // after
+  const palette = createPalette({ commands, messages: { back: () => i18n.t('back') } })
+  const none = 'Nothing'
+  const messages = { noResults: none, results: (n: number) => (n ? `${n} results` : none) }
+  ```
+
+  Code that read `options.messages?.back` from `PaletteOptions` or `CommandPaletteProps` now gets a string or an accessor; read the resolved word from `palette.messages`.
+- **A failed source drops its rows.** An async source that rejects, throws or returns a non-array no longer keeps listing the rows it returned for an earlier query. **Custom layouts** (your own children inside `<CommandPalette>`) add `<CommandError />`, or they show an empty list on failure:
+
+  ```tsx
+  import { CommandError, CommandPalette } from '@pyreon/command/components'
+
+  <CommandPalette>
+    <MyInput />
+    <CommandError retry />
+    <MyList />
+  </CommandPalette>
+  ```
+- **Retry.** `palette.retry()` asks the sources that failed for the current query again, and `palette.canRetry()` says whether there is one. The default dialog shows a Retry button under the error; in your own layout, `<CommandError retry />` adds it. See [Pages and async sources](/docs/command#pages-and-async-sources).
+
+### Native targets in 0.56
+
+#### Kotlin enums carry their string
+
+**Why.** A string-literal union becomes an enum natively, and Kotlin's enum entry names had to be identifiers, so a value such as `'list-view'` or `'text/plain'` was written under a mangled name (`listView`, `text_plain`), and an enum value read as a string printed that name instead of the web's string. Every generated Kotlin enum now declares its string:
+
+```kotlin
+// before
+enum class Filter { all, active }
+// after
+enum class Filter(val rawValue: String) { `all`("all"), `active`("active"); override fun toString(): String = this.rawValue }
+```
+
+For a union of plain identifiers the declaration line is the only change: same entry names, same JSON and storage format. A value that is not an identifier carries `@SerialName` with the original string, so JSON and storage now hold `text/plain`, what the web and iOS always wrote. Data stored by 0.55 under the mangled name still decodes (`@JsonNames`); an older build cannot read data this one writes for such values. **By hand:** nothing for files built by `pyreon-native build`, whose header imports `SerialName` (and `JsonNames` where needed). A Kotlin file compiled without that header adds `import kotlinx.serialization.SerialName`. A value named like an enum member (`name`, `ordinal`, `entries`, `rawValue`) gets a `_` suffix on its entry name and keeps its string; such unions did not compile before.
+
+#### Kotlin field names from OpenAPI keep their original key
+
+**Why.** When the native compiler has to rewrite a property name into a Kotlin identifier (the empty key, or a key such as `posts.edit`, which became `posts_edit`), the `@Serializable` property was read and written under the rewritten name, so JSON from the server did not decode. It now carries `@SerialName` with the original key. **By hand:** data an Android app already **saved** with such a model (local storage, a cache, a file written by kotlinx) holds the rewritten name and no longer decodes; clear or migrate it. Swift is unaffected (its `CodingKeys` already used the original key). This applies to models from Lathe's `target: 'multiplatform'` and to `@pyreon/validation` / `@pyreon/validate` schemas lowered to native structs.
+
+#### Native builds resolve imports across files
+
+**Why.** Each file was lowered with partial knowledge of the files it imports, so an imported component lost its callbacks and children, two files exporting a common name collided, and `tsconfig` `paths` did not resolve. One module index per build now resolves every import across the app. **No step:** a project that compiled before still compiles. What used to become uncompilable code is now named by a warning instead: an import under another name, a namespace import read as `UI.Panel`, a value from a `.ts` module or a file outside the build, a hook no compiled file declares, and a name two files declare. `pyreon-native check --source=<path>` now knows the whole app source tree (`--app-source`) and reports only on what `--source` names.
+
+#### Scaffolded multiplatform apps
+
+Optional for apps scaffolded with 0.55 or earlier:
+
+- **A fresh clone builds with one command.** New apps run `pyreon-native wire` while Gradle configures the Android module and find `node` without the shell's `PATH`. Copy the new build block into an existing app: [Upgrading an app scaffolded with 0.55 or earlier](/docs/create-multiplatform#upgrading-an-app-scaffolded-with-055-or-earlier).
+- **Warning-free Android build.** AGP 9 deprecates `srcDir(...)` in `android/app/build.gradle.kts`; the scaffold now uses `directories.addAll(...)` / `directories.add(...)`. Make the same change to silence the warning.
+- **Secret storage backup rules**: see [Secure storage stays on the device](#secure-storage-stays-on-the-device).
+- **`<WebView>` bridge at document start**: `window.pyreonPostMessage` now exists before the hosted page's first script on Android (through androidx.webkit, added by `wire` for apps that use `<WebView>`) and in an `html` page on the web. Where it can only appear later, every host dispatches a `pyreonready` window event; a page uses the bridge if it is a function and otherwise waits for that event. On the web, an `html` page's `srcdoc` now starts with the bridge script, so it is no longer equal to the `html` prop. New `onDownloadError` prop: a download that fails on iOS or Android is reported instead of only logged.
+
+### Fixes that change output without an upgrade step
+
+These fix bugs; they are listed because the output differs from 0.55:
+
+- **`@pyreon/compiler`**: an `await` in JSX is compiled as a value evaluated once, where the async component body runs; it used to be wrapped in an accessor and the build failed. See [`await` and `yield` in JSX are values](/docs/compiler#await-and-yield-in-jsx-are-values).
+- **`@pyreon/format`, `@pyreon/time`**: with `numeric: 'always'`, a time less than a second in the past reads "0 seconds ago" (it read "in 0 seconds"). `relativeDistance` returns `{ value: -0, unit: 'second' }` for it. With the default `numeric: 'auto'` it still reads "now".
+- **`@pyreon/native-compiler`**: on iOS, a sized `<Image>` with `fit="cover"` (the default) or `"none"` is clipped to its frame, as on web and Android; a block-bodied accessor (`each={() => { …; return kept }}`) is lifted into a computed instead of lowering to an empty string, and is named where it cannot be; an object literal with a conditional field lowers to a struct; `pyreon-native check` names a scroller nested in an unbounded scroller of its own axis, which throws at measure time on Android.
+- **`@pyreon/sized-map`**: an LRU `get` on a single-entry map no longer deletes and re-inserts it. Eviction order is unchanged.
+- **Dependency floors** of `@pyreon/code`, `query`, `http`, `table`, `virtual`, `rich-text`, `zero`, `zero-content` and `create-zero` were raised to current patch and minor releases. No API changes.

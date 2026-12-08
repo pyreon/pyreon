@@ -813,8 +813,9 @@ export function itemsInSlot(
   slot: 'bindings' | 'models' | 'declarations' | 'data',
 ): ExtModuleItem[] {
   const registry = activeRegistries().items
+  // An `external` item is declared by the sibling file it is imported from (module-index.ts), never again here.
   return items.filter(
-    (item) => (registry.emitter(item.plugin, item.type)?.after ?? 'data') === slot,
+    (item) => item.external !== true && (registry.emitter(item.plugin, item.type)?.after ?? 'data') === slot,
   )
 }
 

@@ -885,8 +885,10 @@ public object PyreonHttpPipeline {
             try {
                 response = next()
             } catch (error: Throwable) {
-                // Cancellation is never a failure to retry.
-                if (isAbort(error) || !policy.network || attempt >= policy.limit) throw error
+                // Cancellation is never a failure to retry, and neither is a
+                // timeout: the web's `retry()` never replays a request whose
+                // deadline passed (the deadline is not a network failure).
+                if (isAbort(error) || isTimeout(error) || !policy.network || attempt >= policy.limit) throw error
                 attempt += 1
                 env.sleep(minOf(defaultBackoff(attempt, env.random()), policy.maxDelay))
                 continue
@@ -963,6 +965,13 @@ public object PyreonHttpPipeline {
         if (at < 0) return base
         return base.substring(0, scheme.range.last + 1) + rest.substring(at + 1)
     }
+
+    /**
+     * A deadline that passed: OkHttp's `callTimeout` (the request's
+     * `timeoutMs`) throws an `InterruptedIOException`, a connect/read timeout
+     * its `SocketTimeoutException` subclass. Never replayed by `retry`.
+     */
+    private fun isTimeout(error: Throwable): Boolean = error is java.io.InterruptedIOException
 
     private fun isAbort(error: Throwable): Boolean =
         error is InterruptedException || error is java.util.concurrent.CancellationException

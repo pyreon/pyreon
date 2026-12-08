@@ -2,7 +2,7 @@ import { add, toPlainDateTime } from '@pyreon/time/core'
 import { describe, expect, it } from 'vitest'
 import { nextOccurrence, occurrences, occurrencesBetween, occursOn, previousOccurrence, toInstants } from '../core'
 import { stats } from '../expand'
-import type { Recurrence } from '../types'
+import type { PlainValue, Recurrence } from '../types'
 
 const iso = (t: number): string => new Date(t).toISOString().slice(0, 16)
 
@@ -304,5 +304,33 @@ describe('the limit, the safety cap and endless rules', () => {
 
   it('the rule is validated when occurrences is called, not at the first next()', () => {
     expect(() => occurrences({ every: 'week', interval: 0, start: '2026-11-18' })).toThrow(/interval must be a whole number/)
+  })
+})
+
+describe('nextOccurrence takes a direct path when the rule has no except or also, with the same answers', () => {
+  const rules: Recurrence[] = [
+    { every: 'week', on: { weekdays: [2, 4] }, start: '2026-01-05T09:00' },
+    { every: 'month', on: { weekdays: [{ weekday: 5, nth: -1 }] }, start: '2026-01-05T09:00', count: 30 },
+    { every: 'month', on: { weekdays: [{ weekday: 5, nth: -1 }, { weekday: 1, nth: 1 }], months: [3, 6, 9] }, start: '2026-01-05' },
+    { every: 'year', on: { weekdays: [{ weekday: 1, nth: 20 }] }, start: '2026-01-05' },
+    { every: 'day', interval: 3, start: '2026-01-05', until: '2026-09-01' },
+    { every: 'hour', interval: 5, start: '2026-01-05T00:00', on: { minutes: [15, 45] } },
+  ]
+  const afters: PlainValue[] = ['2025-06-01', '2026-01-05', '2026-01-05T09:00', '2026-03-27T08:59', '2026-08-31', '2026-09-01', '2029-12-31T23:59']
+
+  it('equals the first walked occurrence after the same moment, and the same rule with an unrelated except date', () => {
+    for (const rule of rules) {
+      for (const after of afters) {
+        const viaWalk = nextOccurrence({ ...rule, except: ['1999-01-01'] }, after)
+        const direct = nextOccurrence(rule, after)
+
+        expect(direct, `${JSON.stringify(rule)} after ${after}`).toBe(viaWalk)
+      }
+    }
+  })
+
+  it('returns null once the count or the until is used up', () => {
+    expect(nextOccurrence({ every: 'day', start: '2026-01-01', count: 3 }, '2026-01-03')).toBeNull()
+    expect(nextOccurrence({ every: 'day', start: '2026-01-01', until: '2026-01-10' }, '2026-01-10')).toBeNull()
   })
 })

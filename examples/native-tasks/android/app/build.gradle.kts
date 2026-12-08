@@ -57,6 +57,10 @@ android {
         // same guarantee as `launchFresh()` in the iOS suite (#4745), where a
         // crash report left by a failed first attempt broke the retry.
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
+        // CI (GitHub Actions sets CI=true) tells the device tests they run on the
+        // gate's emulator image, where tolerated gaps become failures:
+        // PyreonWebViewDocumentStartTest requires DOCUMENT_START_SCRIPT there.
+        if (System.getenv("CI") == "true") testInstrumentationRunnerArguments["pyreonCi"] = "true"
     }
 
     testOptions {
@@ -80,32 +84,32 @@ android {
     sourceSets {
         getByName("main") {
             kotlin {
-                srcDir("../../../../packages/native/runtime-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/native/router-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/fundamentals/form/native/kotlin")
-                srcDir("../../../../packages/fundamentals/store/native/kotlin")
-                srcDir("../../../../packages/fundamentals/state-tree/native/kotlin")
-                srcDir("../../../../packages/fundamentals/machine/native/kotlin")
-                srcDir("../../../../packages/fundamentals/i18n/native/kotlin")
-                srcDir("../../../../packages/fundamentals/permissions/native/kotlin")
-                srcDir("../../../../packages/fundamentals/query/native/kotlin")
-                srcDir("../../../../packages/fundamentals/http/native/kotlin")
-                srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
+                directories.add("../../../../packages/native/runtime-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/native/router-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/fundamentals/form/native/kotlin")
+                directories.add("../../../../packages/fundamentals/store/native/kotlin")
+                directories.add("../../../../packages/fundamentals/state-tree/native/kotlin")
+                directories.add("../../../../packages/fundamentals/machine/native/kotlin")
+                directories.add("../../../../packages/fundamentals/i18n/native/kotlin")
+                directories.add("../../../../packages/fundamentals/permissions/native/kotlin")
+                directories.add("../../../../packages/fundamentals/query/native/kotlin")
+                directories.add("../../../../packages/fundamentals/http/native/kotlin")
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin")
                 // Flow-native device proof (FlowScreen): PyreonFlowState + the edge geometry/canvas.
-                srcDir("../../../../packages/fundamentals/flow/native/kotlin")
+                directories.add("../../../../packages/fundamentals/flow/native/kotlin")
                 // Added with the ToolkitScreen. The stub gate knows these types
                 // and the real Gradle build does not until their co-source is
                 // on the source set — which is exactly the gap a stub cannot
                 // see, and why the device gate caught it and nothing else did.
-                srcDir("../../../../packages/core/sized-map/native/kotlin")
-                srcDir("../../../../packages/fundamentals/sync/native/kotlin")
-                srcDir("../../../../packages/fundamentals/toast/native/kotlin")
-                srcDir("../../../../packages/fundamentals/a11y/native/kotlin")
-                srcDir("../../../../packages/fundamentals/dnd/native/kotlin")
-                srcDir("../../../../packages/fundamentals/table/native/kotlin")
-                srcDir("../../../../packages/fundamentals/storage/native/kotlin")
+                directories.add("../../../../packages/core/sized-map/native/kotlin")
+                directories.add("../../../../packages/fundamentals/sync/native/kotlin")
+                directories.add("../../../../packages/fundamentals/toast/native/kotlin")
+                directories.add("../../../../packages/fundamentals/a11y/native/kotlin")
+                directories.add("../../../../packages/fundamentals/dnd/native/kotlin")
+                directories.add("../../../../packages/fundamentals/table/native/kotlin")
+                directories.add("../../../../packages/fundamentals/storage/native/kotlin")
                 // useOidc (LoginPage SSO panel): the native OIDC session + its Android browser edge.
-                srcDir("../../../../packages/fundamentals/auth/native/kotlin")
+                directories.add("../../../../packages/fundamentals/auth/native/kotlin")
             }
         }
     }
@@ -148,6 +152,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")
+    // <WebView> document start — the use-gated hooks/native/kotlin-webview source root
+    // (below) calls androidx.webkit. No R8 rule
+    // needed here: this app's builds are not minified.
+    implementation("androidx.webkit:webkit:1.18.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.material:material")
 
@@ -167,6 +175,20 @@ dependencies {
     // test-services is what runs the `pm clear` on the device.
     androidTestUtil("androidx.test:orchestrator:1.6.1")
     androidTestUtil("androidx.test.services:test-services:1.6.0")
+}
+
+// <WebView> document start: the use-gated hooks/native/kotlin-webview source root
+// (PyreonWebViewDocumentStartWebkit.kt, which calls androidx.webkit, declared in
+// dependencies above). Its own block, apart from the main source-root list, and
+// added with `directories` (AGP 9 deprecates `srcDir`).
+android {
+    sourceSets {
+        getByName("main") {
+            kotlin {
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin-webview")
+            }
+        }
+    }
 }
 
 tasks.register<Exec>("pyreonCompile") {

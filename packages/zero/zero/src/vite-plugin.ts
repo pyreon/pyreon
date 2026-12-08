@@ -1,3 +1,4 @@
+import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -6,6 +7,7 @@ import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
+import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
@@ -940,7 +942,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			});
 		},
 
-		config(viteUserConfig, configEnv: ConfigEnv) {
+		async config(viteUserConfig, configEnv: ConfigEnv) {
 			// Discover all @pyreon/* packages installed in node_modules.
 			// The "bun" export condition points to TS source — esbuild's
 			// dep optimizer would compile them with the wrong JSX runtime.
@@ -950,7 +952,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// Snapshot public (ZERO_PUBLIC_*) env for build-time inlining — read
 			// once here from `.env*` + shell env; both client and SSR bundles get
 			// the SAME values so `publicEnv()` is hydration-consistent.
-			const publicEnvVars = loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
+			const publicEnvVars = await loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
 
 			// Router loader flag (production builds only). `false` compiles the
 			// router's loader engine out of the bundle (~0.9–1 KB gz); `true` folds
@@ -1552,14 +1554,31 @@ async function dispatchDevPipeline(
 		locals: {},
 	};
 	if (req.socket?.remoteAddress) ctx.locals.remoteAddress = req.socket.remoteAddress;
+	// This pipeline is the outermost entry in dev: it runs the request's
+	// response hooks, as `createServer` does in production. A reported error
+	// (a failed server action) reaches them marked as reported.
+	claimResponseHooks(webReq);
+	ctx.reportError = (err) => recordResponseError(webReq, err, true);
 
 	// `/api/*` that no pipeline middleware, fs API route or page route claimed belongs to the user's own dev middleware
 	// (`configureServer`, registered after Zero's) — the same W24 carve-out the SSR and 404 handlers apply. Answering
 	// 405 here swallowed every non-GET to it (`POST /api/send` of a plugin-hosted backend).
 	const apiOwnedDownstream =
 		url.pathname.startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
+	// Response hooks (a logger, compression) see every dev response, as
+	// production's `createServer` applies them: a pipeline answer here, a
+	// failure here, and whatever answers a request that falls through (the
+	// dev SSR render, Vite's SPA shell), observed when its response closes.
+	let answered: Response | void;
+	try {
+		answered = await runRequestPipeline(pipeline, ctx);
+	} catch (err) {
+		recordResponseError(webReq, err);
+		await applyResponseHooks(webReq, new Response(null, { status: 500 }));
+		throw err;
+	}
 	const response =
-		(await runRequestPipeline(pipeline, ctx)) ??
+		answered ??
 		// Nothing answered a non-GET/HEAD: production's handler replies
 		// 405/204 here. Page form actions (a route `action` export or
 		// `?_action=`) are pipeline middleware, so they answer first and
@@ -1567,9 +1586,12 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		sendWebResponse(res, response);
+		sendWebResponse(res, await applyResponseHooks(webReq, response));
 		return true;
 	}
+	res.once("close", () => {
+		void applyResponseHooks(webReq, new Response(null, { status: res.statusCode }));
+	});
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
 	// Headers a middleware set for the PAGE (CSP, security headers, cookies)
 	// apply to whatever answers next — the dev SSR render or Vite's SPA shell.
@@ -1931,9 +1953,17 @@ async function renderSsr(
  */
 export function fillDevTemplate(
 	template: string,
-	result: { head: string; appHtml: string; loaderScript: string },
+	result: {
+		head: string;
+		appHtml: string;
+		loaderScript: string;
+		htmlAttrs?: Record<string, string> | undefined;
+		bodyAttrs?: Record<string, string> | undefined;
+	},
 ): string {
-	return template
+	// `useHead({ htmlAttrs, bodyAttrs })` into the template's own tags first,
+	// as production does (`injectIntoTemplate`, `processCompiledTemplate`).
+	return applyDocumentAttrs(template, result.htmlAttrs, result.bodyAttrs)
 		.replace("<!--pyreon-head-->", () => result.head)
 		.replace("<!--pyreon-app-->", () => result.appHtml)
 		.replace("<!--pyreon-scripts-->", () => result.loaderScript);

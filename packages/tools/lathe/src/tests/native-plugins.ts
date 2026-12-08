@@ -17,9 +17,16 @@ import httpPlugin from '@pyreon/http/native-plugin'
 import queryPlugin, { queryStubs } from '@pyreon/query/native-plugin'
 import validatePlugin from '@pyreon/validate/native-plugin'
 import validationPlugin from '@pyreon/validation/native-plugin'
+// The store an app keeps its token in (`nativeAuth`), compiled beside a generated module (dev dependencies only: the
+// store is the APP's code, never the generated client's).
+import { reactivityPlugin } from '@pyreon/reactivity/native-plugin'
+import storePlugin from '@pyreon/store/native-plugin'
 
-const compiler = createCompiler({ discovered: [httpPlugin, queryPlugin, validatePlugin, validationPlugin] })
-const options = { augment: [queryStubs] }
+const compiler = createCompiler({
+  discovered: [httpPlugin, queryPlugin, validatePlugin, validationPlugin, storePlugin, reactivityPlugin],
+})
+
+const options = { augment: [queryStubs, ...(storePlugin.stubs ? [storePlugin.stubs] : [])] }
 
 export { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable }
 export const transform = (source: string, emit: EmitOptions) => compiler.transform(source, emit)

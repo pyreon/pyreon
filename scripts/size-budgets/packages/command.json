@@ -1,11 +1,11 @@
 {
   "package": "@pyreon/command",
-  "bundle": 11597,
+  "bundle": 12863,
   "imports": {
-    "full-palette": 14174,
-    "matcher": 2821,
-    "palette-state": 11349,
-    "registry": 6450,
+    "full-palette": 15655,
+    "matcher": 3544,
+    "palette-state": 12641,
+    "registry": 7187,
     "router": 649
   }
 }

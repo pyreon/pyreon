@@ -446,24 +446,46 @@ auth.onEnter('idle', () => user.set(null))
 ### File Upload
 
 ```tsx
+import { createMachine } from '@pyreon/machine'
+import { signal } from '@pyreon/reactivity'
+
+declare function sendFile(file: File, opts: { signal: AbortSignal; onProgress: (pct: number) => void }): Promise<void>
+
 const upload = createMachine({
   initial: 'idle',
   states: {
     idle: { on: { SELECT: 'selected' } },
     selected: { on: { UPLOAD: 'uploading', CANCEL: 'idle' } },
-    uploading: { on: { PROGRESS: 'uploading', SUCCESS: 'done', ERROR: 'error' } },
+    uploading: { on: { SUCCESS: 'done', ERROR: 'error', CANCEL: 'idle' } },
     done: { on: { RESET: 'idle' } },
     error: { on: { RETRY: 'uploading', CANCEL: 'idle' } },
   },
 })
 
 const progress = signal(0)
-const file = signal(null)
+const file = signal<File | null>(null)
+let controller: AbortController | undefined
+
+upload.onEnter('uploading', () => {
+  const current = file()
+  if (!current) return
+  const ac = new AbortController() // this attempt's own controller, so a retry cannot confuse it
+  controller = ac
+  progress.set(0)
+  sendFile(current, { signal: ac.signal, onProgress: (pct) => progress.set(pct) })
+    .then(() => upload.send('SUCCESS'))
+    .catch(() => {
+      if (!ac.signal.aborted) upload.send('ERROR')
+    })
+})
+upload.onExit('uploading', () => controller?.abort()) // CANCEL aborts the request
 ```
+
+Progress is data, so it goes in a signal, not in the machine. A `PROGRESS: 'uploading'` transition would be a **self-transition**: the machine runs `onExit('uploading')` and `onEnter('uploading')` again for it (see below), which here would abort the request and start a new upload on every progress event.
 
 ## Data Alongside Machines
 
-Machines manage transitions, signals manage data. They compose naturally:
+Machines manage transitions, signals manage data. They compose naturally. A transition whose target is the current state (`INCREMENT: 'idle'` below) is a self-transition: it is a real transition, so `onExit` and `onEnter` of that state run again and `onTransition` fires. The example uses that on purpose; avoid it for a state whose `onEnter` starts work:
 
 ```tsx
 // ✅ Signals for data, machine for state

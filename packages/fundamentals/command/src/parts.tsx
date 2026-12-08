@@ -49,7 +49,7 @@ export function CommandEmpty(props: { class?: string; children?: VNodeChild }): 
 
   return (
     <Show when={shown}>
-      <div class={props.class ?? 'pcmd-empty'}>{props.children ?? palette.messages.noResults}</div>
+      <div class={props.class ?? 'pcmd-empty'}>{props.children ?? (() => palette.messages.noResults)}</div>
     </Show>
   )
 }
@@ -60,8 +60,68 @@ export function CommandLoading(props: { class?: string; children?: VNodeChild })
   return (
     <Show when={() => palette.status() === 'loading'}>
       <div class={props.class ?? 'pcmd-loading'} aria-hidden="true">
-        {props.children ?? palette.messages.loading}
+        {props.children ?? (() => palette.messages.loading)}
       </div>
+    </Show>
+  )
+}
+
+export interface CommandErrorProps {
+  class?: string
+  /** Replace the message. Default `messages.failed(error)`. */
+  children?: VNodeChild
+  /**
+   * Add a button that asks the failed async sources again (`palette.retry()`), labelled with `messages.retry`. Shown only
+   * while the failure on show is a source's (`palette.canRetry()`), never next to a failed run's message. Reactive. Default
+   * `false`; the default dialog turns it on.
+   */
+  retry?: boolean
+  /** Class of the retry button. Default `pcmd-retry`. */
+  retryClass?: string
+}
+
+/**
+ * Why the rows are missing: the async source or the run failed. The message is hidden from assistive technology, because
+ * the live region already says it. With `retry`, a button asks the failed sources again.
+ */
+/** Ids of error messages, for the `aria-describedby` of their retry buttons. A counter, not a registry: nothing to evict. */
+let errorIds = 0
+
+export function CommandError(props: CommandErrorProps): VNodeChild {
+  const palette = usePalette()
+  const messageId = `pcmd-error-${++errorIds}`
+  const message: VNodeChild = props.children ?? (() => palette.messages.failed(palette.error()))
+
+  // The button is about to leave (the error clears as the retry starts): focus goes back to the input, which owns the keyboard.
+  const retry = (event: MouseEvent): void => {
+    const button = event.currentTarget as HTMLElement
+    button.ownerDocument.getElementById(palette.ids.input)?.focus({ preventScroll: true })
+    palette.retry()
+  }
+
+  return (
+    <Show when={() => palette.status() === 'error'}>
+      <Show
+        when={() => props.retry === true}
+        fallback={
+          <div class={props.class ?? 'pcmd-error'} aria-hidden="true">
+            {message}
+          </div>
+        }
+      >
+        {/* Not aria-hidden as a whole: a focusable button must not sit inside a hidden subtree. The hidden message still
+            describes the button (aria-describedby reads hidden content). */}
+        <div class={props.class ?? 'pcmd-error'}>
+          <span id={messageId} aria-hidden="true">
+            {message}
+          </span>
+          <Show when={() => palette.canRetry()}>
+            <button type="button" class={props.retryClass ?? 'pcmd-retry'} aria-describedby={messageId} onClick={retry}>
+              {() => palette.messages.retry}
+            </button>
+          </Show>
+        </div>
+      </Show>
     </Show>
   )
 }

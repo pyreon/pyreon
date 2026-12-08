@@ -1,3 +1,4 @@
+import { matchLocale as matchPreferredLocale } from '@pyreon/i18n/core'
 import { isClient } from '@pyreon/reactivity'
 import { getActiveRouter } from '@pyreon/router'
 import {
@@ -75,7 +76,18 @@ export interface LocaleContext {
 }
 
 /**
- * Detect preferred locale from Accept-Language header.
+ * The best of `locales` for an `Accept-Language` header, or `defaultLocale`.
+ *
+ * The header is parsed per RFC 9110: entries in quality order (`q` defaults to
+ * 1; equal qualities keep the header's order), `q=0` meaning "not acceptable"
+ * and `*` dropped. The choice is `@pyreon/i18n`'s `matchLocale`, the same
+ * CLDR-based matcher a client picks its starting locale with, so the server
+ * and the device agree: a `zh-TW` reader gets `zh-Hant` (not the first `zh-*`
+ * in the list), `es-MX` gets `es-419`, `en-AU` gets `en-GB`, `nb` gets `no`.
+ * Returns the configured spelling.
+ *
+ * @example
+ * detectLocaleFromHeader('zh-TW,zh;q=0.9,en;q=0.5', ['en', 'zh-Hans', 'zh-Hant'], 'en') // => 'zh-Hant'
  */
 export function detectLocaleFromHeader(
   acceptLanguage: string | null | undefined,
@@ -84,27 +96,28 @@ export function detectLocaleFromHeader(
 ): string {
   if (!acceptLanguage) return defaultLocale
 
-  const preferred = acceptLanguage
-    .split(',')
-    .map((part) => {
-      const [tag, q] = part.trim().split(';q=')
-      return { tag: tag?.trim() ?? '', quality: q ? Number.parseFloat(q) : 1 }
-    })
-    .filter((p) => p.tag !== '' && p.tag !== '*')
-    .sort((a, b) => b.quality - a.quality)
+  return matchPreferredLocale(parseAcceptLanguage(acceptLanguage), locales, defaultLocale)
+}
 
-  for (const { tag } of preferred) {
-    // Exact tag first (`en-US` → `en-US`), then the base language against a
-    // configured locale's base (`en-US` → `en`, `en` → `en-US`). Comparison is
-    // case-insensitive (BCP 47 tags are), the RETURN is the configured casing.
-    const exact = matchLocale(tag, locales)
-    if (exact) return exact
-    const base = tag.split('-')[0]!.toLowerCase()
-    const byBase = locales.find((l) => l.split('-')[0]!.toLowerCase() === base)
-    if (byBase) return byBase
+/** `'de-AT,de;q=0.9,en;q=0.5'` → `['de-AT', 'de', 'en']`: quality order, stable, without `*` and `q=0`. */
+function parseAcceptLanguage(header: string): string[] {
+  const entries: Array<{ tag: string; quality: number; index: number }> = []
+  for (const [index, part] of header.split(',').entries()) {
+    const [rawTag = '', ...params] = part.split(';')
+    const tag = rawTag.trim()
+    let quality = 1
+    for (const param of params) {
+      const eq = param.indexOf('=')
+      if (eq < 0 || param.slice(0, eq).trim().toLowerCase() !== 'q') continue
+      const value = Number.parseFloat(param.slice(eq + 1))
+      // An unreadable weight is not a preference.
+      quality = Number.isFinite(value) ? value : 0
+    }
+    if (tag !== '' && tag !== '*' && quality > 0) entries.push({ tag, quality, index })
   }
+  entries.sort((a, b) => b.quality - a.quality || a.index - b.index)
 
-  return defaultLocale
+  return entries.map((entry) => entry.tag)
 }
 
 /**

@@ -1,7 +1,16 @@
 /**
  * `@pyreon/server/internal` — NOT public API.
  *
- * Test-reset helpers for the server-island registry. Nothing here carries a
+ * Test-reset helpers for the server-island registry and the response-hook
+ * registry middleware use to see their final response. Nothing here carries a
  * semver promise. See "What counts as public API" on the stability page.
  */
 export { _resetServerIslands } from './server-island'
+export {
+  applyResponseHooks,
+  claimResponseHooks,
+  onResponse,
+  recordResponseError,
+  withResponseHooks,
+} from './response-hooks'
+export type { ResponseHook, ResponseOutcome } from './response-hooks'

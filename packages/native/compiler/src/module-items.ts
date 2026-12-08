@@ -208,6 +208,13 @@ export interface ModuleItemEmitter {
     | 'rocketstyleComponents'
     | 'attrsComponents'
     | undefined
+  /**
+   * The item's declarations are visible to the app's other files (Swift internal, Kotlin public), so a file that
+   * IMPORTS its binding from the declaring file reads it through this emitter's `receivers` and `typing` as if it
+   * were declared there, without declaring it again (`module-index.ts`). A store singleton is; an item whose
+   * declarations are file-private is not, and an import of it keeps no lowering.
+   */
+  readonly shared?: boolean | undefined
   /** Rewrite a JSX tag naming this item through ordinary element IR; undefined declines. */
   readonly element?:
     | ((item: ExtModuleItem, element: JsxElementIR, ctx: EmitContext) => JsxElementIR | undefined)

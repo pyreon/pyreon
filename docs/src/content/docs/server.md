@@ -207,12 +207,13 @@ const handler = createHandler({
 
 In streaming mode:
 
-- The HTML shell (everything before `<!--pyreon-app-->`) is flushed immediately.
-- App content streams progressively as components resolve.
+- The first chunk goes out at the render's first flush point: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell. It holds the template's head, the page's `useHead()` tags registered by then, and the shell's HTML so far; the rest of the shell streams as it renders.
 - Suspense boundaries resolve out-of-order via inline `<template>` elements and swap scripts.
 - The closing shell (after `<!--pyreon-app-->`) is sent after all content is flushed.
 
-This gives the browser a head start on parsing CSS and fetching resources while the app renders.
+The first byte waits only for the synchronous render up to the first flush point, never for an await or a Suspense boundary.
+
+**`useHead()` in streaming mode.** Everything registered before the first flush point (title, `description` / `robots` / OpenGraph meta, links, JSON-LD) is written into `<head>`, so a synchronous shell's head is complete there, exactly as in string mode, and crawlers and link previews see it. A `useHead()` registered later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` bytes already sent: an inline `<script data-pyreon-head-stream>` (carrying the CSP nonce, if any) carries only what changed, after the shell, after each Suspense swap and at the end, keyed so hydration adopts its tags instead of adding a second copy. A tag whose key did not change is never touched, so an inline head script runs once. A key two components share (the title, a `description`) goes to the later one in the tree, as in string mode, however the boundaries resolve. Inline scripts without `src` are keyed per component (`script-0`, …): a shell script and a late boundary's first script share a key, so in stream mode both run (the later replaces the first); give inline scripts an explicit `key`. The streamed head is the head of the document after every swap so far: a Suspense fallback's `useHead()` entries are retracted by the update written with its boundary's swap, and when a boundary times out, throws or is aborted (its fallback stays), the entries its discarded content registered are retracted. In the first chunk a fallback never overrides a key set outside it (the shell's title stays); a key only a fallback sets is written, because it is true of the document as sent, and goes away at the swap. Keep SEO head outside Suspense, and do not set the title in a fallback. Crawlers that do not run scripts see only the first chunk's head, so register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags (the string-mode rule, with the ownership markers); a later change reaches the client through the same script. A template whose `<body>` tag comes after `<!--pyreon-app-->` gets its body attributes by script. A Suspense boundary that times out (or throws) keeps its fallback, and a `useHead()` its children registered is retracted by an update written then: the document shows the fallback, so its head is the fallback's and the shell's. If the head cannot be serialized (a throwing `titleTemplate`), the error is logged and reported to `onError`, and the document goes out with the template head only.
 
 ### Error handling
 
@@ -562,7 +563,8 @@ const result = await renderPage(App, router, '/dashboard', { request, locals })
 if (result.kind === 'redirect') return Response.redirect(result.to, result.status)
 if (result.kind === 'unmatched') { /* only when bailOnUnmatched: true */ }
 if (result.kind === 'html') {
-  // result.appHtml, result.head, result.loaderScript, result.status (200 | 404), result.routeModules
+  // result.appHtml, result.head, result.loaderScript, result.status (200 | 404), result.routeModules,
+  // result.htmlAttrs / result.bodyAttrs (useHead's, for the template's <html> / <body>)
 }
 ```
 
@@ -774,8 +776,12 @@ interface TemplateData {
   head: string
   app: string
   scripts: string
+  htmlAttrs?: Record<string, string> // renderWithHead().htmlAttrs / renderPage().htmlAttrs
+  bodyAttrs?: Record<string, string>
 }
 ```
+
+`htmlAttrs` / `bodyAttrs` are written into the template's own `<html>` / `<body>` start tags before anything is inserted (`applyDocumentAttrs` from `@pyreon/head/ssr`): the page's value wins per attribute, and `class` is merged with the template's. `processCompiledTemplate` follows the same rule; `compileTemplate` locates the two tags once (`prepareDocumentAttrs`), so a request only renders the two start tags, whatever the template's size. With neither set, the output is unchanged. `createHandler` passes them for every string-mode page, so ISR caches them with the page. Streaming mode writes the attributes registered by the shell's first flush point into the shell's tags the same way; later changes go out by inline script.
 
 ### `buildScripts`
 

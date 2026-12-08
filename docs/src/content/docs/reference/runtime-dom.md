@@ -86,6 +86,7 @@ const TabExample = () => (
 | [`_tpl`](#_tpl-function) | function | Compiler-internal: instantiate a cached template and run its bindings. |
 | [`_bindText`](#_bindtext-function) | function | Compiler-internal: bind a SIGNAL (anything carrying `._v` + `.direct`) to a text node via `TextNode.data` assignment,… |
 | [`sanitizeHtml`](#sanitizehtml-function) | function | Sanitize an HTML string. |
+| [`onHydrationMismatch`](#onhydrationmismatch-function) | function | Register a handler for every hydration mismatch, for telemetry (Sentry, Datadog) without parsing `console.warn`. |
 | [`__PYREON_DEVTOOLS__`](#__pyreon_devtools__-constant) | constant | Browser devtools hook, installed automatically on the first `mount()` (no-op on the server). |
 
 ## API
@@ -327,6 +328,43 @@ const clean = sanitizeHtml(userInput)
 - `setSanitizer(null)` RESTORES the built-in allowlist fallback — it does NOT disable sanitization
 
 **See also:** `setSanitizer`
+
+---
+
+### `onHydrationMismatch` `function`
+
+```ts
+onHydrationMismatch(handler: (ctx: HydrationMismatchContext) => void): () => void — ctx: { type: "tag" | "text" | "missing"; expected: unknown; actual: unknown; path: string; timestamp: number }
+```
+
+Register a handler for every hydration mismatch, for telemetry (Sentry, Datadog) without parsing `console.warn`. It is called in development AND production, independent of `enableHydrationWarnings()` / `disableHydrationWarnings()`, which only control the development console line (`[Pyreon] Hydration mismatch (tag): expected h1, got h2 at root > div > span`). Several handlers may be registered; each runs in registration order, a throwing handler is swallowed so it cannot break hydration, and the returned function unregisters it. In practice `type` is `tag` or `text`: the union also has `missing`, which nothing reports today. Compiled-template mismatches are reported in development only, so production handlers see the mismatches of `h()` content.
+
+**Example**
+
+```tsx
+import { onHydrationMismatch } from "@pyreon/runtime-dom"
+
+const stop = onHydrationMismatch((mismatch) => {
+  // mismatch: { type, expected, actual, path, timestamp }
+  reportToTelemetry("hydration-mismatch", mismatch)
+})
+
+// later, e.g. in a test or on teardown:
+stop()
+
+declare function reportToTelemetry(name: string, data: unknown): void
+```
+
+**Common mistakes**
+
+- Registering it after `hydrateRoot()` ran — mismatches are reported while hydration walks the DOM, so register before hydrating or the first page load reports nothing
+- Expecting `disableHydrationWarnings()` to silence the handler — it only gates the development console line; handlers always run
+- Expecting compiled-template (`_tpl`) mismatches in production — those reports are development-only; production handlers receive `h()`-path mismatches
+- Branching on `type === "missing"` — no code path reports it; every corrected mismatch is `tag` or `text`
+- Never calling the returned function in tests — handlers are module-level and accumulate across test cases
+- Treating a report as a failure — hydration has already corrected the DOM; the report says the server and client rendered different output (time, locale, random ids, client-only state), which is the bug to fix
+
+**See also:** `hydrateRoot`
 
 ---
 

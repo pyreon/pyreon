@@ -239,6 +239,25 @@ fun testMiddlewareRetryAfterAndMaxDelay() {
     check(PyreonHttpPipeline.parseRetryAfter("   ", now = 0.0) == 0.0) { "whitespace is Number('') = 0" }
 }
 
+fun testMiddlewareRetryNeverReplaysATimeout() {
+    // OkHttp's callTimeout (the request's timeoutMs) throws InterruptedIOException("timeout").
+    var attempts = 0
+    var threw = false
+    try {
+        PyreonHttpPipeline.run(
+            PyreonHttpRequest(url = "/x", timeoutMs = 50),
+            listOf(PyreonHttpMiddleware.Retry()),
+            Recorder().env(),
+        ) {
+            attempts++
+            throw java.io.InterruptedIOException("timeout")
+        }
+    } catch (_: java.io.InterruptedIOException) {
+        threw = true
+    }
+    check(threw && attempts == 1) { "a timed-out request is never retried, as on the web: attempts=$attempts" }
+}
+
 fun testMiddlewareRetryNetworkErrors() {
     val t = Scripted(-1, 200)
     check(
@@ -504,6 +523,7 @@ fun main() {
     testMiddlewareRetryStopsAtLimitAndSkipsPost()
     testMiddlewareRetryAfterAndMaxDelay()
     testMiddlewareRetryNetworkErrors()
+    testMiddlewareRetryNeverReplaysATimeout()
     testMiddlewareOrderIsAnOnion()
     testMiddlewareLogger()
     // Before the executor-resolution test: `install` is process-wide.

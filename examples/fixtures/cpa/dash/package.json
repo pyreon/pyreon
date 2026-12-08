@@ -34,7 +34,7 @@
     "@pyreon/table": "workspace:^",
     "@pyreon/validation": "workspace:^",
     "@pyreon/zero": "workspace:^",
-    "@tanstack/query-core": "^5.107.1",
+    "@tanstack/query-core": "^5.108.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -43,10 +43,10 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vite-plugin": "workspace:^",
     "@pyreon/zero-cli": "workspace:^",
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "oxfmt": "^0.78.0",
     "oxlint": "^1.93.0",
     "typescript": "^6.0.3",
-    "vite": "^8.3.7"
+    "vite": "^8.3.8"
   }
 }

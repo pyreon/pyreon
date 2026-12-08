@@ -31,7 +31,8 @@
     "upNext": {
       "title": "Up next",
       "text": "Written and scheduled. Each post goes live on its date, in the RSS feed the same day.",
-      "planned": "Planned · {date}"
+      "planned": "Planned · {date}",
+      "more": "{count} more scheduled, the last on {date}."
     },
     "empty": {
       "title": "The first post is on its way.",

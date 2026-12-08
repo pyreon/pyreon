@@ -116,6 +116,14 @@ describe('staleReason — source side', () => {
     expect(check(undefined, 'salt')).toBe('source-changed')
   })
 
+  it('stale when only the package build config changed (it can set the lib chunking)', () => {
+    write('src/index.ts', 'x')
+    write('lib/index.js', 'x')
+    const entry = record('salt')
+    write('vl-tools.config.mjs', 'export default { build: {} }')
+    expect(check(entry, 'salt')).toBe('source-changed')
+  })
+
   it('test files do not affect the source hash', () => {
     write('src/index.ts', 'x')
     write('lib/index.js', 'x')

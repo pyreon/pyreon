@@ -1778,6 +1778,36 @@ final class PyreonCounterUITests: XCTestCase {
         )
     }
 
+    // A four-category plural locale. German only ever selects `_one` or
+    // `_other`, so the test above cannot tell a real CLDR evaluation from a
+    // "1 is singular, everything else is plural" shortcut. The counter also
+    // renders the same count through a Polish table, where 0 selects `_many`,
+    // 1 selects `_one` and 2 selects `_few`. `_other` holds a fourth word
+    // ("pliku"), so a fallback to `_other` is visible as a wrong label.
+    func test_i18nFewAndManyPluralCategoriesFollowCount() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+
+        XCTAssertTrue(
+            app.staticTexts["0 plików"].waitToExist(timeout: 30),
+            "_many form did not select at count == 0 in Polish"
+        )
+        XCTAssertFalse(
+            app.staticTexts["0 pliku"].exists,
+            "count == 0 fell back to _other instead of the Polish _many form"
+        )
+        app.buttons["Increment"].tap()
+        XCTAssertTrue(
+            app.staticTexts["1 plik"].waitToExist(timeout: 5),
+            "_one form did not select at count == 1 in Polish"
+        )
+        app.buttons["Increment"].tap()
+        XCTAssertTrue(
+            app.staticTexts["2 pliki"].waitToExist(timeout: 5),
+            "_few form did not select at count == 2 in Polish"
+        )
+    }
+
     // Switching language at runtime. The shared Counter.tsx renders
     // `{i18n.locale()}` and a button running `i18n.locale.set('en')`. On native
     // both used to compile to code that could not build (a call on a String, an

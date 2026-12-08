@@ -160,6 +160,34 @@ export interface PreparedText {
   readonly initial: readonly boolean[]
   /** `true` when the text was longer than `MAX_TEXT_UNITS` and only the start is matched. */
   readonly truncated: boolean
+  /** One bit per kind of key in the text: a query word that needs a bit the text lacks cannot match (see {@link maskOf}). */
+  readonly mask: number
+  /** The keys as one string when every key is a single UTF-16 unit (so index `i` is unit `i`), else `null`. */
+  readonly flat: string | null
+}
+
+/** The keys joined into one string when each is one UTF-16 unit: a subsequence scan can then use `String#indexOf`. */
+function flatOf(keys: readonly string[]): string | null {
+  for (let i = 0; i < keys.length; i++) if ((keys[i] as string).length !== 1) return null
+
+  return keys.join('')
+}
+
+/**
+ * A 32-bit summary of which keys occur: bit `h(key)` is set for every key. A word is a subsequence of a text only if
+ * every key of the word occurs in it, so `(wordMask & ~textMask) !== 0` rejects a text with one AND, before any scan.
+ * Different keys may share a bit; that only lets a non-match through to the real check.
+ */
+function maskOf(keys: readonly string[]): number {
+  let mask = 0
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i] as string
+    if (key === '') continue
+    const code = key.charCodeAt(0)
+    mask |= 1 << ((code ^ (code >> 5)) & 31)
+  }
+
+  return mask
 }
 
 export function prepareText(text: string): PreparedText {
@@ -218,7 +246,7 @@ export function prepareText(text: string): PreparedText {
     prevClass = cls
   }
 
-  return { text, keys, starts, ends, bonus, initial, truncated }
+  return { text, keys, starts, ends, bonus, initial, truncated, mask: maskOf(keys), flat: flatOf(keys) }
 }
 
 /** A query, split into words of folded units. */
@@ -228,6 +256,10 @@ export interface PreparedQuery {
   readonly words: readonly (readonly string[])[]
   /** The words joined by one space: equal keys mean equal queries; a key that starts with another narrows it. */
   readonly key: string
+  /** Per word, the bits its keys need in a text's `mask`. */
+  readonly masks: readonly number[]
+  /** Per word, its keys as one string when each is a single UTF-16 unit, else `null` (see `PreparedText.flat`). */
+  readonly flats: readonly (string | null)[]
 }
 
 export function prepareQuery(query: string, options?: FuzzyMatchOptions): PreparedQuery {
@@ -246,48 +278,69 @@ export function prepareQuery(query: string, options?: FuzzyMatchOptions): Prepar
     words.push(kept)
   }
 
-  return { query, words, key: words.map((w) => w.join('')).join(' ') }
+  return { query, words, key: words.map((w) => w.join('')).join(' '), masks: words.map(maskOf), flats: words.map(flatOf) }
 }
 
 // ---------------------------------------------------------------- matching one word
 
-interface WordMatch {
-  score: number
-  /** Unit indices of the matched units. */
-  positions: number[]
-}
+// One word is matched at a time and nothing here calls out, so the working arrays are shared: no allocation per text.
+const FIRST = new Int32Array(MAX_QUERY_UNITS)
+const LAST = new Int32Array(MAX_QUERY_UNITS)
+/** Unit indices of the matched units of the last successful `matchWord`. */
+const POSITIONS = new Int32Array(MAX_QUERY_UNITS)
+let scores = new Int32Array(2048)
+let previous = new Int16Array(2048)
 
-/** For each query unit, the earliest and the latest text unit it can sit at; `null` when the word is not a subsequence. */
-function feasibleWindow(word: readonly string[], keys: readonly string[]): { first: number[]; last: number[] } | null {
+/** For each query unit, the earliest (`FIRST`) and the latest (`LAST`) text unit it can sit at; `false` when the word is not a subsequence. */
+function feasibleWindow(word: readonly string[], keys: readonly string[], wordFlat: string | null, textFlat: string | null): boolean {
   const m = word.length
-  const n = keys.length
-  const first: number[] = new Array(m)
+  if (wordFlat !== null && textFlat !== null) {
+    // Both sides are plain strings of one-unit keys: the same two scans over character codes.
+    const n = textFlat.length
+    let j = 0
+    for (let i = 0; i < n && j < m; i++) {
+      if (textFlat.charCodeAt(i) === wordFlat.charCodeAt(j)) FIRST[j++] = i
+    }
+    if (j < m) return false
+    j = m - 1
+    for (let i = n - 1; j >= 0; i--) {
+      if (textFlat.charCodeAt(i) === wordFlat.charCodeAt(j)) LAST[j--] = i
+    }
+
+    return true
+  }
   let from = 0
   for (let j = 0; j < m; j++) {
     const at = keys.indexOf(word[j] as string, from)
-    if (at < 0) return null
-    first[j] = at
+    if (at < 0) return false
+    FIRST[j] = at
     from = at + 1
   }
-  const last: number[] = new Array(m)
-  let upto = n - 1
+  let upto = keys.length - 1
   for (let j = m - 1; j >= 0; j--) {
     const at = keys.lastIndexOf(word[j] as string, upto)
-    last[j] = at
+    LAST[j] = at
     upto = at - 1
   }
 
-  return { first, last }
+  return true
 }
 
-/** `S[j * n + i]` is the best score with query unit `j` matched at text unit `i`; `P` holds the predecessor of that match. */
-function fillScores(word: readonly string[], text: PreparedText, first: readonly number[], last: readonly number[]): { S: Int32Array; P: Int16Array } {
+/** `scores[j * n + i]` is the best score with query unit `j` matched at text unit `i`; `previous` holds the predecessor of that match. */
+function fillScores(word: readonly string[], text: PreparedText): void {
   const m = word.length
   const n = text.keys.length
   const keys = text.keys
-  const S = new Int32Array(m * n).fill(NEG)
-  const P = new Int16Array(m * n).fill(-1)
-  for (let i = first[0] as number; i <= (last[0] as number); i++) {
+  const size = m * n
+  if (scores.length < size) {
+    scores = new Int32Array(size * 2)
+    previous = new Int16Array(size * 2)
+  }
+  const S = scores
+  const P = previous
+  S.fill(NEG, 0, size)
+  P.fill(-1, 0, size)
+  for (let i = FIRST[0] as number; i <= (LAST[0] as number); i++) {
     // No penalty for the characters before the first match: where the match starts is what the position bonuses are for.
     if (keys[i] === word[0]) S[i] = MATCH + (text.bonus[i] as number)
   }
@@ -297,7 +350,7 @@ function fillScores(word: readonly string[], text: PreparedText, first: readonly
     // `run` is the best predecessor strictly before i - 1, with the gap penalty up to i.
     let run = NEG
     let runAt = -1
-    for (let i = (first[j - 1] as number) + 1; i <= (last[j] as number); i++) {
+    for (let i = (FIRST[j - 1] as number) + 1; i <= (LAST[j] as number); i++) {
       if (i >= 2) {
         const open = S[prev + i - 2] as number
         const opened = open === NEG ? NEG : open + GAP_OPEN
@@ -319,17 +372,17 @@ function fillScores(word: readonly string[], text: PreparedText, first: readonly
       P[row + i] = takeRun ? runAt : i - 1
     }
   }
-
-  return { S, P }
 }
 
-function matchWord(word: readonly string[], text: PreparedText): WordMatch | null {
+/** The score of the best match of `word` in `text`, its unit indices left in `POSITIONS`; `NEG` when there is none. */
+function matchWord(word: readonly string[], text: PreparedText, wordFlat: string | null): number {
   const m = word.length
   const n = text.keys.length
-  if (m > n) return null
-  const window = feasibleWindow(word, text.keys)
-  if (window === null) return null
-  const { S, P } = fillScores(word, text, window.first, window.last)
+  if (m > n) return NEG
+  if (!feasibleWindow(word, text.keys, wordFlat, text.flat)) return NEG
+  fillScores(word, text)
+  const S = scores
+  const P = previous
 
   let bestScore = NEG
   let bestEnd = -1
@@ -340,22 +393,23 @@ function matchWord(word: readonly string[], text: PreparedText): WordMatch | nul
       bestEnd = i
     }
   }
-  if (bestEnd < 0) return null
-  const positions: number[] = new Array(m)
+  if (bestEnd < 0) return NEG
   let at = bestEnd
+  let prefix = true
   for (let j = m - 1; j >= 0; j--) {
-    positions[j] = at
+    POSITIONS[j] = at
+    if (at !== j) prefix = false
     at = P[j * n + at] as number
   }
   let score = bestScore
-  if (positions.every((p, j) => p === j)) {
+  if (prefix) {
     score += PREFIX
     if (m === n) score += EXACT
   }
   // Shorter texts first among equal shapes.
   score -= Math.min(n - m, 32) >> 2
 
-  return { score, positions }
+  return score
 }
 
 function toRanges(text: PreparedText, positions: readonly number[]): MatchRange[] {
@@ -372,16 +426,56 @@ function toRanges(text: PreparedText, positions: readonly number[]): MatchRange[
   return out
 }
 
+/**
+ * Whether every word of the query can match at all: the mask test, then (for plain one-unit keys) a subsequence scan.
+ * Scoring a word fills a table; with several words that is wasted on every text the LAST word does not occur in, so
+ * all the words are checked before any is scored. `true` may still end in no match; `false` never hides one.
+ */
+function everyWordFeasible(query: PreparedQuery, text: PreparedText): boolean {
+  const masks = query.masks
+  for (let w = 0; w < masks.length; w++) if (((masks[w] as number) & ~text.mask) !== 0) return false
+  const textFlat = text.flat
+  if (textFlat === null || masks.length < 2) return true
+  const n = textFlat.length
+  for (let w = 0; w < masks.length; w++) {
+    const wordFlat = query.flats[w] as string | null
+    if (wordFlat === null) continue
+    const m = wordFlat.length
+    let j = 0
+    for (let i = 0; i < n && j < m; i++) if (textFlat.charCodeAt(i) === wordFlat.charCodeAt(j)) j++
+    if (j < m) return false
+  }
+
+  return true
+}
+
+/** The score `matchPrepared` would give, or `null` when the text does not match: the same search, without building ranges. */
+export function scorePrepared(query: PreparedQuery, text: PreparedText): number | null {
+  const words = query.words
+  let score = 0
+  if (!everyWordFeasible(query, text)) return null
+  for (let w = 0; w < words.length; w++) {
+    const hit = matchWord(words[w] as readonly string[], text, query.flats[w] as string | null)
+    if (hit === NEG) return null
+    score += hit
+  }
+
+  return score
+}
+
 /** Match a prepared query against a prepared text. The engine behind `fuzzyMatch`. */
 export function matchPrepared(query: PreparedQuery, text: PreparedText): FuzzyMatch | null {
-  if (query.words.length === 0) return { score: 0, ranges: [] }
+  const words = query.words
+  if (words.length === 0) return { score: 0, ranges: [] }
   let score = 0
   const all: number[] = []
-  for (const word of query.words) {
-    const hit = matchWord(word, text)
-    if (hit === null) return null
-    score += hit.score
-    for (const p of hit.positions) all.push(p)
+  if (!everyWordFeasible(query, text)) return null
+  for (let w = 0; w < words.length; w++) {
+    const word = words[w] as readonly string[]
+    const hit = matchWord(word, text, query.flats[w] as string | null)
+    if (hit === NEG) return null
+    score += hit
+    for (let j = 0; j < word.length; j++) all.push(POSITIONS[j] as number)
   }
 
   return { score, ranges: toRanges(text, all) }

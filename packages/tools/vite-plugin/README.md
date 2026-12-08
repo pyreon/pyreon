@@ -132,6 +132,7 @@ A literal-prop rocketstyle call site (`<Button state="primary" size="medium">Sav
 - Configures the JSX runtime to `@pyreon/core` via `esbuild.jsx = 'automatic'` + `jsxImportSource`.
 - In dev: auto-injects debug names into `signal()` calls so devtools show meaningful labels.
 - In dev SSR: catch-all middleware loads the server entry via `ssrLoadModule` and renders every non-asset request.
+- In a production node SSR build: bundles every `@pyreon/*` package (`ssr.noExternal`) and leaves their optional peers (`exceljs`, `pdfmake`, `ws`, `@codemirror/lang-*`, `sharp`, …) to Vite's usual rules (installed in the app: external; not installed: a stub that throws on use; named in your `ssr.noExternal`: bundled), except that a peer resolving only from inside the linked `@pyreon/*` package (a workspace devDependency) stays external instead of being inlined into the server. Lazily imported peers are needed when their feature runs, statically imported ones (`ws` in `@pyreon/sync/server`) when the server starts. Edge builds (`noExternal: true`, webworker) and dev are unchanged.
 - Provides signal-preserving HMR via `virtual:pyreon/hmr-runtime` — top-level signal values survive hot reload.
 - Component-level fast-refresh: edits to a route component re-render in place via the router's `_hmrSwap` coordinator (registered on `globalThis.__pyreon_hmr_swap__`).
 - Pre-scans signal exports across files so cross-module signal references auto-call correctly.

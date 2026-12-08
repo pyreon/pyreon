@@ -46,6 +46,7 @@ function emitterSources(): string[] {
     }
   }
   walk(join(PACKAGES, 'native', 'compiler', 'src'))
+
   return out
 }
 
@@ -70,6 +71,11 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
     ['persists under the key ${JSON.stringify(key)}', DIAGNOSTIC],
     ['const key = JSON.stringify([d.plugin, d.type])', STRUCTURAL],
   ],
+  'native/compiler/src/enum-string.ts': [
+    ['const union = members.map((c) => JSON.stringify(c))', `${DIAGNOSTIC} (the members of the union in the non-member warning)`],
+    ['const first = JSON.stringify(', `${DIAGNOSTIC} (the first member in the non-member warning)`],
+    ['const v = JSON.stringify(value)', `${DIAGNOSTIC} (the non-member value in its warning)`],
+  ],
   'native/compiler/src/optional-narrowing.ts': [
     ['const key = JSON.stringify(n.subject)', STRUCTURAL],
     ['if (JSON.stringify(unparen(x)) === key)', STRUCTURAL],
@@ -77,10 +83,14 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   'native/compiler/src/emit-swift.ts': [
     ['const before = JSON.stringify(cur)', STRUCTURAL],
     ['if (JSON.stringify(cur) === before)', STRUCTURAL],
+    ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Swift property", DIAGNOSTIC],
+    ['the key ${JSON.stringify(f.name)} is no Swift property name', DIAGNOSTIC],
   ],
   'native/compiler/src/emit-kotlin.ts': [
     ['.test(JSON.stringify(stmts))', STRUCTURAL],
     ['const hasReturn = JSON.stringify(e.stmts)', STRUCTURAL],
+    ["the keys ${group.map((k) => JSON.stringify(k)).join(' and ')} are all the Kotlin property", DIAGNOSTIC],
+    ['the key ${JSON.stringify(f.name)} is a name Kotlin reserves', DIAGNOSTIC],
   ],
   'native/compiler/src/infer-type.ts': [
     ['JSON.stringify(elemType) !== JSON.stringify(t)', STRUCTURAL],
@@ -164,6 +174,7 @@ function scan(): { unlisted: string[]; unused: string[] } {
   const unused = Object.entries(ALLOWED).flatMap(([rel, entries]) =>
     entries.filter(([needle]) => !used.has(`${rel}::${needle}`)).map(([needle]) => `${rel} :: ${needle}`),
   )
+
   return { unlisted, unused }
 }
 

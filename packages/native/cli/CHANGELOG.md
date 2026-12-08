@@ -1,5 +1,61 @@
 # @pyreon/native-cli
 
+## 0.55.0
+
+### Minor Changes
+
+- [#4788](https://github.com/pyreon/pyreon/pull/4788) [`09a6d23`](https://github.com/pyreon/pyreon/commit/09a6d23a929c537c0c9b16500a503d84ab2cd8a2) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Android remote images now use Coil 3. A remote `<Image src="http…">` emits `import coil3.compose.AsyncImage` instead of `coil.compose.AsyncImage`, and the `create-multiplatform` Android template depends on `io.coil-kt.coil3:coil-compose:3.6.3` and `io.coil-kt.coil3:coil-network-okhttp:3.6.3` instead of `io.coil-kt:coil-compose:2.7.0`.
+
+  Breaking for existing scaffolded Android apps that render a remote `<Image>`: in `android/app/build.gradle.kts`, replace `implementation("io.coil-kt:coil-compose:2.7.0")` with:
+
+  ```kotlin
+  implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+  implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+  ```
+
+  The network artifact is required: Coil 3 has no HTTP fetcher by default, so without it an http(s) image renders nothing.
+
+- [#4904](https://github.com/pyreon/pyreon/pull/4904) [`33032db`](https://github.com/pyreon/pyreon/commit/33032dbae35037120e22254d616dcab8df79bbad) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Add `useBackgroundTasks()`: named deferred work from one shared source, run by each platform's own mechanism. `schedule(name, run)` runs a task once as soon as the platform allows, `schedulePeriodic(name, everyMinutes, run)` repeats it (clamped to 15 minutes on every target), `cancel(name)` unschedules, and `isScheduled(name)`, `runs` and `lastRun` are reactive. Scheduling a name again replaces the earlier task.
+
+  - Android: WorkManager (unique one-off and periodic work per name). The task survives the app leaving the foreground; a run whose screen is not mounted is retried. The WorkManager edge is USE-gated: it lives in `native/kotlin-background`, declared under the new `pyreon.native.kotlinOptIn` field, and `pyreon-native wire` wires it, its artifact (`androidx.work:work-runtime`) and its R8 rule (keep the Room database constructor WorkManager opens by reflection) only into an app whose source uses `useBackgroundTasks`. An app that never calls the hook gets no WorkManager, no startup initializer and no keep rule.
+
+  `pyreon-native wire --android-out=<dir>/pyreon-native.srcdirs` now also writes `pyreon-native.dependencies` (Maven artifacts) and `pyreon-native-rules.pro` (R8 rules) beside it, for the opt-in capabilities the app's source (`--app-source`, default `<app>/src`) uses. When the app uses one and its `build.gradle.kts` reads neither file, `wire` exits 2 and names the two blocks to add.
+
+  Upgrade: nothing changes for an app that does not use `useBackgroundTasks`. An existing Android app (scaffolded before this release) that starts using it must add the two blocks a new app has in `android/app/build.gradle.kts`: in `dependencies { }`, read `pyreon-native.dependencies` and call `implementation(it)` for each line; in the release build type, `proguardFile("pyreon-native-rules.pro")` when the file exists. `wire` refuses the build with that instruction until it does.
+  - iOS: tasks run in-process (the main queue, a run-loop timer) while the screen is shown and are cancelled when it goes away. BGTaskScheduler is not used, and the compiler says so with a named warning.
+  - Web: idle time and an interval while the page is open, with a one-time development warning that the web has no background execution.
+
+  The native compiler's Swift and Kotlin type-gate stubs gain `PyreonBackgroundTasks` and `PyreonPayments.connectStore`, and the Swift reserved-name list is regenerated for the new runtime types.
+
+- [#4883](https://github.com/pyreon/pyreon/pull/4883) [`3e1ac5a`](https://github.com/pyreon/pyreon/commit/3e1ac5ac8aeed73a7e33a2bb6fe2461ad3617067) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An app type named like a name the Swift runtime spells bare (`Task`, `Error`, `Data`, `URL`, `Color`, `State`, `Group`, `Binding`, `Button`, `User`, `View`, `Text`, `Date`…) no longer breaks the iOS build. An iOS app compiles each dependency's `native/swift` sources into its own target, so such a type shadowed the runtime's name. The Swift emit now spells a user declaration with a reserved name `Name_` (a user `Name_` becomes `Name__`, so the two never collide), renames a type the compiler synthesizes with a reserved name (`interface Video { player: { … } }` no longer emits a `struct VideoPlayer`) (the first line of the emitted file lists each rename, and warnings keep the source spelling). The reserved list is generated from the shipped runtime Swift sources and the Swift stub surface. Kotlin is unchanged: generated code lives in its own package, and `pyreon-native build` now refuses a `--kotlin-package` that names a Pyreon runtime package (`com.pyreon.runtime`, `com.pyreon.router`).
+
+### Patch Changes
+
+- [#4810](https://github.com/pyreon/pyreon/pull/4810) [`42c6de7`](https://github.com/pyreon/pyreon/commit/42c6de7a0b9374db0f94bf04b54f36ae04ea8c95) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Piped command output is no longer cut off. `pyreon doctor --ci --json | jq` received only the first 64 KiB of the report, because the CLI called `process.exit()` right after printing, and a write to a pipe is asynchronous. The same happened to `pyreon check --json`, `pyreon lint`, `pyreon-lint --format json`, `zero doctor --ci --json`, `pyreon-native` and `atlas` (when a slow reader was still draining after 500 ms). Every command now exits only after stdout and stderr have flushed, and keeps its exit code. Reports (`--json`, doctor, check, plain, lint) are written with `process.stdout.write` and backpressure instead of `console.log`, so they also arrive whole when a bin is run with Bun (`bun <bin>`), whose `console.log` dropped what a full pipe would not take.
+
+  `zero doctor` no longer runs the audit twice. `@pyreon/cli`'s library entry also ran the `pyreon` CLI when it was imported, so `zero doctor` printed two reports and `zero doctor --json` printed two JSON documents. The `pyreon` bin is now `bin/pyreon.js`, and importing `@pyreon/cli` runs nothing.
+
+- [#4886](https://github.com/pyreon/pyreon/pull/4886) [`990d518`](https://github.com/pyreon/pyreon/commit/990d518ae59a070d69c460f6f9fc73b1e2f19bd7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `pyreon-native wire` no longer follows a dependency's `devDependencies` ([#4849](https://github.com/pyreon/pyreon/issues/4849)). Installing a library does not install its devDependencies, so the native source directories wire found through them could not be resolved by a published app (adding a test-only devDependency to one `@pyreon/*` package wired its Swift and Kotlin sources into every app that used the package). The walk now follows the app's own `dependencies`, `devDependencies` and `optionalDependencies`, and from each `@pyreon/*` package only its `dependencies`, `optionalDependencies` and non-optional `peerDependencies`.
+
+  Upgrade: an app that relied on a native source reaching it through a library's devDependency must declare that package itself.
+
+- [#4858](https://github.com/pyreon/pyreon/pull/4858) [`aee634a`](https://github.com/pyreon/pyreon/commit/aee634aac159f80ead617e32fe105b34b1b8cc9d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Every published package declares the supported Node.js floor: `"engines": { "node": ">=22" }`. 73 packages declared no `engines`, 13 said `>= 22` and the seven `@pyreon/compiler-*` binaries still said `>=18`. Node.js 22 is the floor of the support matrix (Node.js 22+, Bun 1.3+, browsers at Baseline 2024, iOS 17+, Android minSdk 26+), now stated on the stability page and in SECURITY.md; the new `check-support-matrix` gate keeps every package, the native platform floors and both documents in agreement, so a new package cannot ship without the field.
+
+  Upgrade: manual — run on Node.js 22 or later (or Bun 1.3 or later); npm warns on an older Node.js
+
+- [#4903](https://github.com/pyreon/pyreon/pull/4903) [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<Transition easing="spring" bounce={…}>`: a physical spring on every target, using the SwiftUI definition. `duration` is the spring's response and `bounce` (0 to 1, default 0) is how far it overshoots.
+
+  - iOS emits `.spring(duration:bounce:)`.
+  - Android emits `spring(dampingRatio = 1 - bounce, stiffness = (2π / response)²)`, which is the same spring.
+  - The web runs a CSS `linear()` curve sampled from that spring, for as long as the spring takes to settle.
+
+  A dynamic `bounce` is named with a warning and falls back to no overshoot.
+
+  Also fixed: a `<Transition name="scale">` or any slide preset never imported its Compose `scaleIn` / `slideIn…` function, so the Android build failed with "Unresolved reference". The CLI now derives the import from the emit.
+
+- Updated dependencies [[`09a6d23`](https://github.com/pyreon/pyreon/commit/09a6d23a929c537c0c9b16500a503d84ab2cd8a2), [`0de9ca5`](https://github.com/pyreon/pyreon/commit/0de9ca5bfb002927562a80a73fcfd99df8e0fe3a), [`33032db`](https://github.com/pyreon/pyreon/commit/33032dbae35037120e22254d616dcab8df79bbad), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`aee634a`](https://github.com/pyreon/pyreon/commit/aee634aac159f80ead617e32fe105b34b1b8cc9d), [`5d7fb3e`](https://github.com/pyreon/pyreon/commit/5d7fb3ed60542ac35d7eb0d7ecb5a8686cf7adc3), [`3e1ac5a`](https://github.com/pyreon/pyreon/commit/3e1ac5ac8aeed73a7e33a2bb6fe2461ad3617067), [`06931ef`](https://github.com/pyreon/pyreon/commit/06931ef6638e35f10d1fe47bb87b9b9623e8251f), [`990d518`](https://github.com/pyreon/pyreon/commit/990d518ae59a070d69c460f6f9fc73b1e2f19bd7), [`d4da414`](https://github.com/pyreon/pyreon/commit/d4da41457864545b2ed5b810bfd573dd2086ef39)]:
+  - @pyreon/native-compiler@0.55.0
+
 ## 0.54.0
 
 ### Minor Changes

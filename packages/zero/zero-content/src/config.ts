@@ -25,8 +25,12 @@ import {
  * Top-level config entrypoint. Users put this in `content.config.ts`
  * and export the result as default. The plugin reads it at build time.
  */
-export function defineConfig(config: ContentConfig): ContentConfig {
-  return config
+export function defineConfig(
+  config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] },
+): ContentConfig {
+  // A config may set only `components` / `mdxDir` (markdown rendering with no
+  // collection to query).
+  return config.collections === undefined ? { ...config, collections: {} } : (config as ContentConfig)
 }
 
 /**

@@ -27,7 +27,7 @@ import { recordSsgOutcome } from './ssg-outcome'
 import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { withSilent } from '@pyreon/reactivity'
+import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
@@ -273,6 +273,8 @@ export default async function renderPath(path, options) {
     kind: "html",
     appHtml: result.appHtml,
     head: result.head,
+    htmlAttrs: result.htmlAttrs,
+    bodyAttrs: result.bodyAttrs,
     loaderScript: result.loaderScript,
     routeModules: result.routeModules,
     hydrate: result.hydrate,
@@ -398,6 +400,8 @@ export async function __renderNotFound(locale) {
     return {
       appHtml: result.appHtml,
       head: result.head,
+      htmlAttrs: result.htmlAttrs,
+      bodyAttrs: result.bodyAttrs,
       loaderScript: result.loaderScript,
     }
   }
@@ -412,13 +416,13 @@ export async function __renderNotFound(locale) {
 
   return runWithRequestContext(async () => {
     const vnode = h(component, null)
-    const { html: appHtml, head } = await renderWithHead(vnode)
+    const { html: appHtml, head, htmlAttrs, bodyAttrs } = await renderWithHead(vnode)
 
     const styleTag = __pyreonGetStylerTag()
     const isEmpty = !styleTag || styleTag.indexOf("></style>") !== -1
     const finalHead = isEmpty ? head : styleTag + "\\n" + head
 
-    return { appHtml, head: finalHead, loaderScript: "" }
+    return { appHtml, head: finalHead, htmlAttrs, bodyAttrs, loaderScript: "" }
   })
 }
 `.trimStart()
@@ -1607,7 +1611,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           cssTarget,
           cssMinify,
           css: userCss,
-          outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins },
+          outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
         })
       } finally {
@@ -1656,6 +1660,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               kind: 'html'
               appHtml: string
               head: string
+              /** `useHead({ htmlAttrs / bodyAttrs })`, for the template's own tags (#5002). */
+              htmlAttrs?: Record<string, string>
+              bodyAttrs?: Record<string, string>
               loaderScript: string
               routeModules?: string[]
               /** `'islands'` for an islands-only page (#4371). Absent from older entries. */
@@ -1682,7 +1689,13 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         __notFoundComponentsByLocale?: Map<string | null, unknown>
         __renderNotFound?: (
           locale?: string | null,
-        ) => Promise<{ appHtml: string; head: string; loaderScript: string } | null>
+        ) => Promise<{
+          appHtml: string
+          head: string
+          htmlAttrs?: Record<string, string>
+          bodyAttrs?: Record<string, string>
+          loaderScript: string
+        } | null>
         // Phase 2 — route-level render modes. Both resolved from the REAL
         // route-record tree inside the entry (meta.renderMode, leaf-first
         // with layout cascade, app-mode default) so the build's decisions
@@ -1701,6 +1714,22 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         .update(await readFile(handlerPath))
         .digest('hex')
         .slice(0, 16)
+      // Everything this process registered BEFORE importing the bundle (what
+      // `vite.config.ts` and a `content.config.ts` loaded, zero itself) may
+      // register ONE more location: the bundle's own copy. The bundle's LAZY
+      // chunks (a route's `import()`, a markdown page's components) evaluate
+      // later, while `getStaticPaths` runs and pages render, outside the
+      // entry import's silent window: without the allowance, a package the
+      // build process had loaded tripped the sentinel the first time a page
+      // reached a chunk carrying its bundled copy (#5003, every page with a
+      // callout when `content.config.ts` imports `@pyreon/zero-content`).
+      // Detection stays ARMED for those renders: a third copy of an allowed
+      // package, or a second copy of anything else (a lazy chunk carrying its
+      // own `@pyreon/core`), still fails the page. `rebind`: a process that
+      // builds again (programmatic builds, `--watch`) imports a NEW bundle,
+      // and the previous build's copy is no longer the one in use. Worker
+      // renders (`ssg.workers`) start in a fresh realm and need no allowance.
+      allowSecondCopyOfRegistered({ rebind: true })
       const handlerMod = (await withSilent(
         () => import(/* @vite-ignore */ `${pathToFileURL(handlerPath).href}?v=${handlerHash}`),
       )) as HandlerMod

@@ -298,7 +298,7 @@ disableHydrationWarnings() // silence warnings (production)
 
 Warnings are enabled automatically in development (`NODE_ENV !== "production"`). Each warning includes:
 
-- **Mismatch type**: `tag`, `text`, or `missing`
+- **Mismatch type**: `tag` (an element where the tree expected another element or text) or `text` (different text)
 - **Expected value**: What the VNode tree expected
 - **Actual value**: What the DOM contained
 - **Path**: Human-readable location in the tree, e.g. `root > div > span`
@@ -306,8 +306,10 @@ Warnings are enabled automatically in development (`NODE_ENV !== "production"`).
 Example warning output:
 
 ```
-[pyreon] Hydration mismatch (tag) at <root > div > span>: expected "h1", got "h2"
+[Pyreon] Hydration mismatch (tag): expected h1, got h2 at root > div > span
 ```
+
+The `HydrationMismatchType` union also contains `'missing'`, but nothing reports it today: every mismatch the hydrator corrects is reported as `tag` or `text`.
 
 #### Debugging Hydration Issues
 
@@ -331,7 +333,7 @@ For wiring hydration-mismatch reports into Sentry / Datadog / observability tool
 import { onHydrationMismatch } from '@pyreon/runtime-dom'
 
 onHydrationMismatch((mismatch) => {
-  // mismatch: { type: 'tag' | 'text' | 'missing', expected, actual, path }
+  // mismatch: { type, expected, actual, path, timestamp } (type is 'tag' or 'text' in practice)
   reportError({
     component: 'hydration',
     phase: 'mismatch',

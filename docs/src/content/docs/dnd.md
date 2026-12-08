@@ -304,14 +304,27 @@ const { containerRef, itemRef } = useSortable({
 
 `useSortable` is keyboard-operable out of the box. Each item ref:
 
-- sets `role="listitem"` and `aria-roledescription="sortable item"`,
+- sets `role="listitem"` (unless the element has a role) and `aria-roledescription="sortable item"`,
 - sets `tabindex="0"` (only if you haven't set one already),
+- sets `aria-describedby` to a visually hidden instructions node (unless you set your own `aria-describedby`),
 - tags the element with a `data-pyreon-sort-key` attribute for focus tracking.
 
-A focused item can be moved with **`Alt+ArrowUp` / `Alt+ArrowDown`** (vertical) or **`Alt+ArrowLeft` / `Alt+ArrowRight`** (horizontal). Each press swaps the focused item with its neighbour, calls `onReorder`, and restores focus to the moved item after the DOM updates — so a keyboard user can reorder the whole list without touching a pointer.
+The container ref gives a container that is not a `<ul>` / `<ol>` `role="list"` (unless it has a role), and mounts the instructions node: one visually hidden element per sortable, outside your container, that a screen reader reads when focus lands on an item ("To reorder, press Space or Enter to pick up an item, use the arrow keys to move it, then Space or Enter to drop it, or Escape to cancel. Alt plus an arrow key moves an item directly."). It is removed with the container.
+
+There are two ways to move a focused item, and every step is announced through `@pyreon/a11y`'s live region:
+
+| Keys (vertical; `ArrowLeft` / `ArrowRight` with `axis: 'horizontal'`) | What happens |
+| --- | --- |
+| `Space` or `Enter` on the item itself | **Picks it up.** `activeId()` / `isActive(key)` report it, and "Picked up …, current position N of M" is announced. A button or input inside the item keeps its own Space / Enter. |
+| `ArrowUp` / `ArrowDown` while picked up | Moves it one slot per press (`onReorder` runs each time, focus follows the item). |
+| `Space` or `Enter` while picked up | **Drops** it where it is. |
+| `Escape` while picked up | **Cancels**: moves it back to where it was picked up. |
+| `Alt+ArrowUp` / `Alt+ArrowDown` | Moves the focused item one slot directly, without picking it up. |
+
+Each move calls `onReorder` and restores focus to the moved item after the DOM updates, so a keyboard user can reorder the whole list without touching a pointer. Pass `label: (item) => item.name` so the announcements name the item instead of its key. A disabled sortable (`disabled`) does not start a pick-up or an Alt move.
 
 :::tip
-The Alt-key reorder is a **neighbour swap** (it exchanges the focused item with the adjacent one and stops at the list boundaries), distinct from the pointer drag which inserts relative to the closest edge. Both call your single `onReorder`.
+Keyboard moves are **neighbour swaps** (each step exchanges the item with the adjacent one and stops at the list boundaries), distinct from the pointer drag, which inserts relative to the closest edge. All of them call your single `onReorder`.
 :::
 
 ### Cross-list boards (`groupId`)

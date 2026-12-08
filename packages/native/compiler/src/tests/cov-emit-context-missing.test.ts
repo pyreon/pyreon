@@ -43,6 +43,7 @@ describe('a context built without an optional member names that member', () => {
     ['fieldValidators', () => ctx.fieldValidators('x')],
     ['fieldValidatorsAdvice', () => ctx.fieldValidatorsAdvice()],
     ['argument', () => ctx.argument(e, undefined)],
+    ['asString', () => ctx.asString(e)],
     ['withColorScope', () => ctx.withColorScope(el, () => '')],
     ['component', () => ctx.component()],
     ['isFunctionName', () => ctx.isFunctionName('f')],

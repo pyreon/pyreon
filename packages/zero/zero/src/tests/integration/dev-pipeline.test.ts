@@ -54,6 +54,29 @@ afterAll(async () => {
 });
 
 describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_TEST_TIMEOUT_MS }, () => {
+	it("response hooks see every dev response: loggerMiddleware logs the real status (#4997)", async () => {
+		const devLog = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_LOG__ ??= []) as Array<{
+			path: string;
+			status: number;
+		}>;
+		devLog.length = 0;
+		// Answered by the pipeline (route middleware), and by the dev SSR render.
+		const denied = await devFetch(`${baseUrl}/secret`, "logged page, no auth", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		expect(denied.status).toBe(401);
+		await denied.text();
+		const page = await devFetch(`${baseUrl}/`, "logged page", { observe: state, headers: { accept: "text/html" } });
+		expect(page.status).toBe(200);
+		await page.text();
+		for (let i = 0; i < 50 && devLog.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+		expect(devLog).toEqual([
+			{ path: "/secret", status: 401 },
+			{ path: "/", status: 200 },
+		]);
+	});
+
 	it("route middleware gates the /_pyreon/data endpoint for its page", async () => {
 		const denied = await devFetch(`${baseUrl}/_pyreon/data?path=/secret`, "data endpoint, no auth", {
 			observe: state,

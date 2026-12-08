@@ -22,7 +22,7 @@ import {
   reachableModels,
   topoSortModels,
 } from "../core/graph";
-import { bigintAsNumber, collectRefNames, usesBigInt } from "../core/walk";
+import { bigintAsNumber, collectRefNames, mapOperationTypes, renameRefs, usesBigInt } from "../core/walk";
 import type { IrDocument, IrOperation, IrType } from "../core/ir";
 import {
   assignNames,
@@ -32,6 +32,7 @@ import {
   tagFile,
   typeIdent,
 } from "../core/naming";
+import type { ResolvedNativeAuth } from "../core/config";
 import { byCodeUnit } from "../core/order";
 import { responseKindOf } from "../core/media";
 import {
@@ -73,6 +74,18 @@ import {
   streamEventHelper,
   streamName,
 } from "./stream";
+import {
+  claim as claimNativeName,
+  componentClassFile,
+  fitClassFile,
+  SCHEMA_BOUND_CLASS,
+  SERIALIZABLE_CLASS,
+  isNullableStruct,
+  isStructType,
+  nativeModelType,
+  nativeView,
+  type NativeHoist,
+} from "./native-types";
 import { dialectOf, type ValidatorName } from "./validator";
 import { q, relativeSpecifier, SourceFile } from "./writer";
 
@@ -91,6 +104,8 @@ export interface ClientOptions {
   keyScope?: string | undefined;
   /** The client's DEFAULT response validation. Defaults to `strict`. */
   responseValidation?: ResponseValidation | undefined;
+  /** Native modules only: the store whose token every native request sends (`nativeAuth`). */
+  nativeAuth?: ResolvedNativeAuth | undefined;
 }
 
 export const CLIENT_FILE = "client.ts";
@@ -766,8 +781,8 @@ function requiredQuery(op: IrOperation): IrOperation["queryParams"] {
  * body only. The reach analysis in `core/generate.ts` asks this same predicate
  * (through `nativeStreamBlocker`), so the two cannot disagree.
  */
-export function hasNativeStreamComponent(op: IrOperation): boolean {
-  return op.stream !== undefined && isStreamOnly(op) && nativeStreamBlocker(op) === undefined;
+export function hasNativeStreamComponent(op: IrOperation, nativeAuth = false): boolean {
+  return op.stream !== undefined && isStreamOnly(op) && nativeStreamBlocker(op, nativeAuth) === undefined;
 }
 
 /** Props a generated stream component owns, which a path param must not shadow. */
@@ -783,11 +798,16 @@ export function isTriggeredStream(op: IrOperation): boolean {
  * `undefined` when it gets one. The one place that decides it; the reach
  * report quotes the string verbatim.
  */
-export function nativeStreamBlocker(op: IrOperation): string | undefined {
+export function nativeStreamBlocker(op: IrOperation, nativeAuth = false): string | undefined {
   const s = op.stream;
   if (!s) return "not a streaming operation.";
   if (op.hook === false) {
     return "its hook is turned off (`operations.<id>.hook: false`, `naming.hook` or a plugin), so no native stream component is generated.";
+  }
+  // The native stream runtime does not apply client middleware, so `useStream` over a client with `use: [bearer(…)]`
+  // stays web by name. Generating it would emit a module that does not lower.
+  if (nativeAuth) {
+    return "the native modules send a bearer token (`nativeAuth`), and the native stream runtime does not apply client middleware, so a native stream would open without it.";
   }
   if (!(s.format === "sse" && s.data === "text") && s.event.kind === "unknown") {
     return "a streaming response (SSE / NDJSON) with no declared event type -- a native stream decodes each event into a declared type, so there is nothing to lower it to. Declare one with `lathe: { streams: { <op>: { event: 'Model' } } }` (or `data: 'text'` for raw SSE).";
@@ -1155,28 +1175,15 @@ export function typedResponse(op: IrOperation): IrType | undefined {
 }
 
 /**
- * A TypeScript type for the native layout, with every NON-OBJECT model
- * expanded in place (audit G5). PMTC turns an object alias into a struct and
- * an array/scalar alias into nothing, so `PyreonQuery<Pets>` named a type that
- * did not exist on either target.
+ * A TypeScript type for the native layout: the native view of `type` (see
+ * `native-types.ts`), so every model that is not a struct is expanded in place
+ * (audit G5, #4923) -- PMTC turns an object alias into a struct and every other
+ * alias into nothing, so `PyreonQuery<Pets>` named a type that did not exist on
+ * either target.
  */
-function nativeTs(
-  type: IrType,
-  models: ReadonlyMap<string, IrType>,
-  depth = 0,
-): string {
-  if (type.kind === "ref") {
-    const target = models.get(type.name);
-    if (target && target.kind !== "object" && depth < 8)
-      return nativeTs(target, models, depth + 1);
-    return type.name;
-  }
-  if (type.kind === "array") {
-    const inner = nativeTs(type.items, models, depth + 1);
-    return /[|&]/.test(inner) ? `(${inner})[]` : `${inner}[]`;
-  }
+function nativeTs(type: IrType, models: ReadonlyMap<string, IrType>): string {
   // PMTC has no bigint: an int64 is the platform integer on native. `native` spells a number `Int` / `Double`.
-  return tsType(bigintAsNumber(type), 0, true, true);
+  return tsType(bigintAsNumber(nativeView(type, models)), 0, true, true);
 }
 
 /**
@@ -1251,7 +1258,14 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         if (groupOf.get(target.id) === tag) local.add(target.id);
       }
     }
-    f.import(relativeSpecifier(path, epPath), ...local);
+    // The query-options hint gates on the bare global `process` (see
+    // QUERY_OPTIONS_IN_ARGS), so in a module that emits it an operation named
+    // `process` is imported under an alias. Only here: its public names (the
+    // endpoint, `useProcess`, the MCP tool, the mock key) stay as they are.
+    const gated = ops.some((o) => !isMutation(o) && !isStreamOnly(o) && !hasInput(o));
+    const ref = (id: string): string => (gated && id === DEV_GATE_GLOBAL ? `${id}$ep` : id);
+    const importName = (id: string): string => (ref(id) === id ? id : `${id} as ${ref(id)}`);
+    f.import(relativeSpecifier(path, epPath), ...[...local].map(importName));
     // A stream-only operation gets `use<Op>Stream` INSTEAD of a query or a
     // mutation: a raw body in a query cache is a one-shot stream re-read on
     // every refetch.
@@ -1284,7 +1298,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         if (group !== tag)
           f.import(
             relativeSpecifier(path, `endpoints/${tagFile(group)}.ts`),
-            target.id,
+            importName(target.id),
           );
       }
     }
@@ -1295,11 +1309,12 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       const hook = hookOf(op) as string;
       // Every type below is DERIVED from the endpoint declaration, never
       // re-rendered from the spec — the declaration is the one source.
-      const data = `Awaited<ReturnType<typeof ${op.id}>>`;
-      const input = `Parameters<typeof ${op.id}>[0]`;
+      const id = ref(op.id);
+      const data = `Awaited<ReturnType<typeof ${id}>>`;
+      const input = `Parameters<typeof ${id}>[0]`;
       // What `error()` holds: the endpoint's typed rejection when the spec
       // declares error bodies, `Error` otherwise.
-      const err = errorTypeOf(op);
+      const err = errorTypeOf(op, id);
       f.line();
       if (isMutation(op)) {
         const targets = invalidationTargets(op, queryOps);
@@ -1326,12 +1341,12 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
         f.line("  return useMutation({");
         f.line(
           hasInput(op)
-            ? `    mutationFn: (vars: ${input}) => ${op.id}(vars),`
-            : `    mutationFn: () => ${op.id}(),`,
+            ? `    mutationFn: (vars: ${input}) => ${id}(vars),`
+            : `    mutationFn: () => ${id}(),`,
         );
         if (targets.length > 0) {
           f.line(
-            `    invalidates: [${targets.map((t) => `${t.id}.key.prefix`).join(", ")}],`,
+            `    invalidates: [${targets.map((t) => `${ref(t.id)}.key.prefix`).join(", ")}],`,
           );
         }
         f.line("    ...options,");
@@ -1382,7 +1397,7 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       // the object is not a literal — and the option silently does nothing.
       if (!args) {
         f.line(
-          `    if (a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
+          `    if (process.env.NODE_ENV !== 'production' && a !== undefined) lathe$queryOptionsInArgs(${q(hook)}, a)`,
         );
       }
       f.line("    const { key, ...extra } = options?.() ?? {}");
@@ -1392,13 +1407,13 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
       // fire a request whose path parameter is missing.
       f.line("    if (a === undefined) {");
       f.line(
-        `      return { queryKey: [...${op.id}.key.prefix, ${HELD_KEY}], queryFn: ${DISABLED_FN}, ...extra, enabled: false }`,
+        `      return { queryKey: [...${id}.key.prefix, ${HELD_KEY}], queryFn: ${DISABLED_FN}, ...extra, enabled: false }`,
       );
       f.line("    }");
-      f.line(`    return { ...${op.id}.query(a, { key }), ...extra, enabled: extra.enabled !== false }`);
+      f.line(`    return { ...${id}.query(a, { key }), ...extra, enabled: extra.enabled !== false }`);
       f.line("  })");
       f.line("}");
-      emitInfinite(f, op, DISABLED_FN);
+      emitInfinite(f, op, DISABLED_FN, id);
     }
     files.push(f);
   }
@@ -1429,6 +1444,79 @@ export function invalidationTargets(
 }
 
 /**
+ * The document with every struct model whose class files Kotlin cannot write shortened (`fitClassFile`).
+ *
+ * PMTC declares each struct model as a `@Serializable` Kotlin class and its schema binding as
+ * `PyreonZodSchema_<Name>Value`, whose longest file is `PyreonZodSchema_<Name>Value$Companion.class`: a component named
+ * with 260 characters made `kotlinc` fail writing them, with no warning from Lathe (#4974).
+ * A model that fits keeps its name, so nothing that built changes. Only the native modules use the shortened name;
+ * the web modules keep the spec's.
+ */
+function capNativeModelNames(doc: IrDocument): IrDocument {
+  const renames = new Map<string, string>();
+  const taken = new Set(doc.models.map((m) => m.name));
+  for (const m of doc.models) {
+    if (!isStructType(m.type) && !isNullableStruct(m.type)) continue;
+    const base = fitClassFile(m.name, SCHEMA_BOUND_CLASS);
+    if (base === m.name) continue;
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = fitClassFile(`${m.name}${i}`, SCHEMA_BOUND_CLASS);
+    taken.add(name);
+    renames.set(m.name, name);
+  }
+  if (renames.size === 0) return doc;
+  const rename = (n: string): string => renames.get(n) ?? n;
+
+  return {
+    ...doc,
+    models: doc.models.map((m) => ({ ...m, name: rename(m.name), type: renameRefs(m.type, rename) })),
+    operations: doc.operations.map((op) => mapOperationTypes(op, (t) => renameRefs(t, rename))),
+  };
+}
+
+/** Module-scope names a native module binds itself (imports, clients), which `nativeAuth.bearer.store` must not take. */
+const NATIVE_MODULE_BINDINGS = new Set([
+  "api", "bearer", "createHttp", "standardSchema", "useQuery", "useMutation", "useStream", "zodSchema", "z", "s",
+  "openEventStream", "openNdjsonStream", "SseEvent", "VNodeChild", "Int", "Double",
+]);
+
+/**
+ * `nativeAuth` adds two imports to every native module: `bearer` and the store hook. Either one shadowing a binding
+ * the module declares (an operation called `bearer` or `useAuth`) is a duplicate declaration, so it is refused here
+ * by name rather than emitted.
+ */
+function assertNativeAuthNames(doc: IrDocument, auth: ResolvedNativeAuth): void {
+  const store = auth.store;
+  if (NATIVE_MODULE_BINDINGS.has(store) || /^api\d+$/.test(store)) {
+    throw new Error(
+      `[Pyreon] lathe: \`nativeAuth.bearer.store\` \`${store}\` is a name the native modules bind themselves. Export the store under another name (\`useAuth\`).`,
+    );
+  }
+  for (const op of doc.operations) {
+    if (op.id === "bearer" || op.id === store) {
+      throw new Error(
+        `[Pyreon] lathe: \`nativeAuth\` imports \`${op.id}\` into the native modules, and the operation \`${op.id}\` is declared there under the same name. ` +
+          `Rename the operation with \`naming.operation\`${op.id === store ? ", or export the store under another name" : ""}.`,
+      );
+    }
+  }
+}
+
+/**
+ * What a generated render-prop component returns: an ACCESSOR over `call`, so
+ * the body (which runs once) re-reads the query, stream or mutation state.
+ *
+ * Typed `VNodeChild`, the return type `@pyreon/core`'s JSX requires of a
+ * component. Bare, the accessor was `() => unknown` and `<ListItemsData>` was
+ * not a valid JSX element type (#4952). The accessor arm of `VNodeChild`
+ * returns a non-accessor child, so the function is asserted to it; PMTC lowers
+ * the asserted accessor exactly as the bare one.
+ */
+function renderAccessor(call: string): string {
+  return `(() => ${call}) as VNodeChild`;
+}
+
+/**
  * NATIVE layout: one self-contained module per tag.
  *
  * Client, schemas, endpoints and calls share a top level, because PMTC's
@@ -1448,6 +1536,10 @@ export function emitNativeModules(
   // silently broken the extraction. `schemaExpr` is the same single
   // implementation `emitSchemas` walks, so nothing is duplicated by calling it.
   const dialect = dialectOf(opts.validator ?? "pyreon");
+  const auth = opts.nativeAuth;
+  const streams = (op: IrOperation): boolean => hasNativeStreamComponent(op, auth !== undefined);
+  if (auth) assertNativeAuthNames(doc, auth);
+  doc = capNativeModelNames(doc);
   // Model types by name, so a `$ref` FIELD can be inlined on the native path.
   // PMTC drops a field that NAMES another schema; an inlined ref is a nested
   // object, which its zod recogniser lowers. The `s.*` recogniser drops nested
@@ -1481,6 +1573,8 @@ export function emitNativeModules(
   for (const [tag, ops] of byTag(doc)) {
     const path = `${tagFile(tag)}.native.tsx`;
     const f = new SourceFile(path);
+    // A named inline type (`<Op>Response` / `Body` / `Result` / `Event`) is a `@Serializable` class natively.
+    const serializable = (name: string): string => fitClassFile(name, SERIALIZABLE_CLASS);
     f.import("@pyreon/http", "createHttp");
     f.import("@pyreon/http/schema", "standardSchema");
     // The cross-target number aliases the native types are written in (see `tsType`), declared when used.
@@ -1493,7 +1587,7 @@ export function emitNativeModules(
     for (const op of ops) {
       collectRefs(op.response, directRefs);
       collectRefs(op.body?.type, directRefs);
-      if (hasNativeStreamComponent(op)) collectRefs(op.stream?.event, directRefs);
+      if (streams(op)) collectRefs(op.stream?.event, directRefs);
     }
     // The `zodSchema(...)` wrapper is used ONLY by a named object-model binding
     // (`export const Pet = zodSchema(z.object({ … }))`). An operation that
@@ -1502,10 +1596,10 @@ export function emitNativeModules(
     // `@pyreon/validation` import by name, which read as this module failing
     // for a reason that had nothing to do with it.
     const emitsModelBinding = [...reachableModels(doc, directRefs)].some(
-      (m) => doc.models.find((x) => x.name === m)?.type.kind === "object",
+      (m) => isStructType(doc.models.find((x) => x.name === m)?.type),
     );
     const namesSchema =
-      ops.some((op) => !hasNativeStreamComponent(op) && typedResponse(op) !== undefined) ||
+      ops.some((op) => !streams(op) && typedResponse(op) !== undefined) ||
       emitsModelBinding;
     if (namesSchema) {
       f.import(dialect.module, dialect.binding);
@@ -1513,10 +1607,12 @@ export function emitNativeModules(
         f.import(dialect.nativeWrap.module, dialect.nativeWrap.fn);
     }
     const dataOps = ops.filter((op) => hasNativeDataComponent(op, modelTypes));
+    // Each component returns a `VNodeChild`, so `<ListItemsData>` is a valid JSX element (#4952). A type-only import:
+    // TypeScript erases it, and PMTC reads `@pyreon/core` types without a warning.
     if (dataOps.length > 0) f.import("@pyreon/query", "useQuery");
     const mutationOps = ops.filter(hasNativeMutationComponent);
     if (mutationOps.length > 0) f.import("@pyreon/query", "useMutation");
-    const streamOps = ops.filter(hasNativeStreamComponent);
+    const streamOps = ops.filter(streams);
     if (streamOps.length > 0) {
       f.import("@pyreon/query", "useStream");
       const openers = new Set(
@@ -1525,6 +1621,7 @@ export function emitNativeModules(
       f.import("@pyreon/http/stream", ...[...openers].sort());
       if (streamOps.some((o) => o.stream?.format === "sse")) f.importType("@pyreon/http/stream", "SseEvent");
     }
+    if (dataOps.length + mutationOps.length + streamOps.length > 0) f.importType("@pyreon/core", "VNodeChild");
 
     f.line();
     f.doc(
@@ -1533,8 +1630,15 @@ export function emitNativeModules(
       "Self-contained on purpose: the native compiler reads one file at a time,",
       "so the client, schemas and endpoints it lowers all live here.",
     );
+    // `nativeAuth`: the literal `use: [bearer(() => …)]` `@pyreon/http`'s native plugin lowers, reading the token from
+    // the app's store on each request. Every client of the module gets it; `bearer` keeps a token to its own origin.
+    const use = auth ? `, use: [bearer(() => ${auth.store}().store.${auth.token}())]` : "";
+    if (auth) {
+      f.import("@pyreon/http/middleware", "bearer");
+      f.import(auth.specifier, auth.store);
+    }
     f.line(
-      `const api = createHttp({ baseUrl: ${q(baseUrlOf(doc, opts))}, schema: standardSchema })`,
+      `const api = createHttp({ baseUrl: ${q(baseUrlOf(doc, opts))}, schema: standardSchema${use} })`,
     );
     // PMTC bakes `baseUrl + path` at compile time, so an operation with its
     // own server cannot carry the host in the path the way the web layout
@@ -1549,7 +1653,7 @@ export function emitNativeModules(
       const name = `api${i + 2}`;
       clientOf.set(h, name);
       f.line(
-        `const ${name} = createHttp({ baseUrl: ${q(h)}, schema: standardSchema })`,
+        `const ${name} = createHttp({ baseUrl: ${q(h)}, schema: standardSchema${use} })`,
       );
     });
 
@@ -1562,10 +1666,13 @@ export function emitNativeModules(
     for (const op of ops) {
       collectRefs(op.response, direct);
       collectRefs(op.body?.type, direct);
-      if (hasNativeStreamComponent(op)) collectRefs(op.stream?.event, direct);
+      if (streams(op)) collectRefs(op.stream?.event, direct);
     }
     const needed = reachableModels(doc, direct);
     const byName = new Map(doc.models.map((m) => [m.name, m]));
+    // Inline objects PMTC cannot name (an array item, a map value) become
+    // declarations of their own, once per module (see `native-types.ts`).
+    const hoist: NativeHoist = { taken: new Set(doc.models.map((m) => m.name)), decls: [] };
     for (const name of modelOrder) {
       const model = byName.get(name);
       if (!model || !needed.has(name)) continue;
@@ -1580,7 +1687,12 @@ export function emitNativeModules(
       // Kotlin do not, and PMTC resolves the pair itself — the TYPE keeps the
       // name (it is what a fetch decodes into), the value becomes `PetValue`
       // in the emitted file. (Before PMTC did that, this was `pet_schema`.)
-      if (model.type.kind === "object") {
+      //
+      // A STRUCT model only (an object with fields): a map's `record(…)` or an
+      // empty `object({})` at the top of `zodSchema(…)` synthesizes no struct,
+      // and the call was reproduced verbatim into Swift and Kotlin (#4924).
+      // Every reference to such a model inlines its schema instead.
+      if (isStructType(model.type)) {
         f.line(
           `export const ${model.name} = ${nativeSchema.get(model.name) ?? `${dialect.binding}.object({})`}`,
         );
@@ -1589,9 +1701,21 @@ export function emitNativeModules(
       // `import type` — erased by TypeScript, but PMTC's warn pass reads the
       // import statement itself and reports the module as un-lowerable. The
       // rendered type is identical; only the derivation differs.
-      f.line(
-        `export type ${model.name} = ${tsType(model.type, 0, true, true)}`,
-      );
+      //
+      // The NATIVE view of it: a nullable struct model is declared as its
+      // object (every reference says `| null`), and every non-struct model a
+      // field names is expanded in place, because PMTC lowers only object
+      // aliases and drops the rest without a word (#4923). Such an alias is
+      // still declared (nothing native names it any more), unhoisted.
+      const structural = isStructType(model.type) || isNullableStruct(model.type);
+      const before = hoist.decls.length;
+      const declared = structural
+        ? nativeModelType(model.name, model.type, modelTypes, hoist)
+        : nativeView(model.type, modelTypes, model.name);
+      for (const h of hoist.decls.slice(before)) {
+        f.line(`export type ${h.name} = ${tsType(h.type, 0, true, true)}`);
+      }
+      f.line(`export type ${model.name} = ${tsType(declared, 0, true, true)}`);
     }
 
     for (const op of ops) {
@@ -1600,7 +1724,7 @@ export function emitNativeModules(
       const client = op.baseUrl ? (clientOf.get(op.baseUrl) as string) : "api";
       // A streamed endpoint hands back the raw body on the web — the same
       // declaration the web layout's `<op>Stream` builds on.
-      const cfg = hasNativeStreamComponent(op)
+      const cfg = streams(op)
         ? ", { responseType: 'stream' }"
         : responseCfg(op, true, dialect.name, modelTypes);
       f.line(
@@ -1614,8 +1738,20 @@ export function emitNativeModules(
     for (const op of ops) {
       if (!dataOps.includes(op)) continue;
       const response = typedResponse(op);
-      const ret = response ? nativeTs(response, modelTypes) : "unknown";
-      const name = `${typeIdent(op.id)}Data`;
+      let ret = response ? nativeTs(response, modelTypes) : "unknown";
+      // An INLINE object response is named once, as a stream event and a mutation's result are. Written twice (the
+      // hook's type argument and the render prop's parameter), PMTC matched each occurrence to a struct of the same
+      // shape on its own, and with two such structs in the module (a mutation's `Body` and `Result`) the two picked
+      // different ones: the module did not compile on either target, with no warning.
+      if (response?.kind === "object" && response.fields.length > 0) {
+        const alias = claimNativeName(`${typeIdent(op.id)}Response`, hoist, serializable);
+        f.line();
+        f.line(`export type ${alias} = ${ret}`);
+        ret = alias;
+      }
+      // Kotlin compiles the component's lambdas to `<File>Kt$<Name>$1$1$1.class`, which a long operation id made too
+      // long to write (#4974): shortened only when that file would not fit.
+      const name = fitClassFile(`${typeIdent(op.id)}Data`, componentClassFile(path, "data"));
       // A path param becomes a PROP, and the `params` object is built from
       // those props. PMTC lowers this to native string interpolation and keys
       // the query harness on the resulting URL, so passing a different id
@@ -1636,7 +1772,7 @@ export function emitNativeModules(
       const propsType = [
         ...params.map((p) => `${p.name}: ${tsType(bigintAsNumber(p.type))}`),
         ...query.map((p) => `${p.name}: ${tsType(bigintAsNumber(p.type))}`),
-        `children: (data: ${ret} | undefined) => unknown`,
+        `children: (data: ${ret} | undefined) => VNodeChild`,
       ].join("; ");
       // `props.x`, never a destructure: destructuring reads the getter once
       // and freezes the value, which is the single most common way to lose
@@ -1658,7 +1794,7 @@ export function emitNativeModules(
             ]
           : []),
       );
-      f.line(`export function ${name}(props: { ${propsType} }) {`);
+      f.line(`export function ${name}(props: { ${propsType} }): VNodeChild {`);
       // `__q`, not `q`: a component's locals and its props share one scope
       // on Swift (stored properties), and `q` is a common parameter name.
       // Lathe's identifiers never start with `_`.
@@ -1669,7 +1805,7 @@ export function emitNativeModules(
       // stayed at its loading state forever. The accessor re-reads `q.data()`
       // in a tracked scope, and PMTC lowers it to the same render-prop view.
       // (`q.data` is a SIGNAL; it is still CALLED inside the accessor.)
-      f.line("  return () => props.children(__q.data())");
+      f.line(`  return ${renderAccessor("props.children(__q.data())")}`);
       f.line("}");
     }
 
@@ -1685,12 +1821,13 @@ export function emitNativeModules(
       // per occurrence on Kotlin and the two do not unify — measured:
       // `List<…Data>` passed where `List<…ChildrenEventsItem>` was expected.
       if (s.event.kind === "object" && data !== "string") {
-        const alias = `${typeIdent(op.id)}Event`;
+        const alias = claimNativeName(`${typeIdent(op.id)}Event`, hoist, serializable);
         f.line();
         f.line(`export type ${alias} = ${data}`);
         data = alias;
       }
       const item = s.format === "sse" ? `SseEvent<${data}>` : data;
+      // A stream component compiles to no class of its own (measured), so its name has no class-file limit.
       const name = `${typeIdent(op.id)}Stream`;
       const params = op.pathParams;
       // A TRIGGERED (non-GET) stream: `enabled` starts it, and a JSON body
@@ -1703,7 +1840,7 @@ export function emitNativeModules(
       if (triggered && op.body !== undefined) {
         bodyType = nativeTs(op.body.type, modelTypes);
         if (op.body.type.kind === "object") {
-          const alias = `${typeIdent(op.id)}Body`;
+          const alias = claimNativeName(`${typeIdent(op.id)}Body`, hoist, serializable);
           f.line();
           f.line(`export type ${alias} = ${bodyType}`);
           bodyType = alias;
@@ -1715,7 +1852,7 @@ export function emitNativeModules(
         ...(bodyType !== undefined ? [`json: ${bodyType}`] : []),
         // `readonly`: the web hook's `events()` is a readonly array. PMTC
         // lowers `readonly T[]` exactly like `T[]`.
-        `children: (events: readonly ${/[|&]/.test(item) ? `(${item})` : item}[]) => unknown`,
+        `children: (events: readonly ${/[|&]/.test(item) ? `(${item})` : item}[]) => VNodeChild`,
       ].join("; ");
       const epArgs = [
         ...(params.length
@@ -1753,7 +1890,7 @@ export function emitNativeModules(
           ? [`Reopens the stream when ${params.map((p) => `\`${p.name}\``).join(", ")} ${params.length === 1 ? "changes" : "change"}.`]
           : []),
       );
-      f.line(`export function ${name}(props: { ${propsType} }) {`);
+      f.line(`export function ${name}(props: { ${propsType} }): VNodeChild {`);
       f.line(`  const __s = useStream<${item}>(`);
       f.line(`    (ctx) => ${open}((c) => ${op.id}({ ${epArgs} }), { ${streamOpts} }),`);
       // An ACCESSOR, so `enabled` is read in the hook's tracked scope and a
@@ -1762,7 +1899,7 @@ export function emitNativeModules(
       f.line("  )");
       // An ACCESSOR, for the same reason the data component returns one: the
       // body runs once, and `events()` must be re-read as events arrive.
-      f.line("  return () => props.children(__s.events())");
+      f.line(`  return ${renderAccessor("props.children(__s.events())")}`);
       f.line("}");
     }
 
@@ -1786,7 +1923,7 @@ export function emitNativeModules(
         // An inline object is named ONCE (the hook's type argument and the
         // render prop's parameter), for the reason a stream event is.
         if (response.kind === "object") {
-          const alias = `${typeIdent(op.id)}Result`;
+          const alias = claimNativeName(`${typeIdent(op.id)}Result`, hoist, serializable);
           f.line();
           f.line(`export type ${alias} = ${data}`);
           data = alias;
@@ -1796,7 +1933,7 @@ export function emitNativeModules(
       if (op.body !== undefined) {
         bodyType = nativeTs(op.body.type, modelTypes);
         if (op.body.type.kind === "object") {
-          const alias = `${typeIdent(op.id)}Body`;
+          const alias = claimNativeName(`${typeIdent(op.id)}Body`, hoist, serializable);
           f.line();
           f.line(`export type ${alias} = ${bodyType}`);
           bodyType = alias;
@@ -1827,9 +1964,9 @@ export function emitNativeModules(
         // request carries the value it is given, and `undefined` would be sent
         // as `null` there while the web sends no body at all.
         ...(bodyType !== undefined ? [`json: ${bodyType}`] : []),
-        `children: (${slots.join(", ")}) => unknown`,
+        `children: (${slots.join(", ")}) => VNodeChild`,
       ].join("; ");
-      const name = `${typeIdent(op.id)}Mutation`;
+      const name = fitClassFile(`${typeIdent(op.id)}Mutation`, componentClassFile(path, "mutation"));
       f.line();
       f.doc(
         `Sends \`${endpointSpec(op)}\` when \`children\` calls \`mutate\`${bodyType !== undefined ? ", with `json` as the body" : ""}.`,
@@ -1841,7 +1978,7 @@ export function emitNativeModules(
             ]
           : []),
       );
-      f.line(`export function ${name}(props: { ${propsType} }) {`);
+      f.line(`export function ${name}(props: { ${propsType} }): VNodeChild {`);
       // `unknown` for a write with no typed response: PMTC reads it as "decode
       // nothing", and it is what the endpoint resolves to.
       f.line(
@@ -1849,7 +1986,7 @@ export function emitNativeModules(
       );
       // An ACCESSOR, for the reason the data component returns one.
       f.line(
-        `  return () => props.children(() => __m.mutate(${args.length > 0 ? `{ ${args.join(", ")} }` : "{}"}), ${data !== undefined ? "__m.data(), " : ""}__m.isPending(), __m.error())`,
+        `  return ${renderAccessor(`props.children(() => __m.mutate(${args.length > 0 ? `{ ${args.join(", ")} }` : "{}"}), ${data !== undefined ? "__m.data(), " : ""}__m.isPending(), __m.error())`)}`,
       );
       f.line("}");
     }
@@ -1867,15 +2004,26 @@ export function emitNativeModules(
  * path ever reaches it.
  */
 /**
- * Name a QUERY option passed where the request options go, once per hook. Not
- * dev-gated: generated code cannot assume `process` (or Vite's `import.meta.env`)
- * is typed in the consumer, and the check is a few `in` tests on misuse-only
- * input. `$` in the names, so no operation or model can collide with them.
+ * Name a QUERY option passed where the request options go, once per hook.
+ *
+ * A developer-misuse hint, so it is dev-only (#4925): gated on the bare
+ * `process.env.NODE_ENV` check every bundler replaces (the shape
+ * `pyreon/dev-guard-warnings` accepts), at the call site too, so a production
+ * build drops the helper entirely. The consumer may not have Node's types, so
+ * the module declares the one field it reads; the declaration is erased and
+ * shadows a global `process` without conflicting with `@types/node`. A module
+ * that emits it imports an operation named `process` as `process$ep`
+ * (`emitWebQueries`), so the operation keeps its public names everywhere.
+ * `$` in the helper names, so no operation or model can collide with them.
  */
+const DEV_GATE_GLOBAL = "process";
+
 const QUERY_OPTIONS_IN_ARGS = [
+  "declare const process: { env: { NODE_ENV?: string } }",
   "const lathe$QUERY_ONLY = ['enabled', 'staleTime', 'gcTime', 'select', 'refetchInterval', 'refetchOnWindowFocus', 'refetchOnMount', 'refetchOnReconnect', 'retry', 'retryDelay', 'placeholderData', 'initialData', 'queryKey', 'queryFn', 'key']",
   "const lathe$warned = new Set<string>()",
   "function lathe$queryOptionsInArgs(hook: string, args: object): void {",
+  "  if (process.env.NODE_ENV === 'production') return",
   "  if (lathe$warned.has(hook)) return",
   "  const misplaced = lathe$QUERY_ONLY.filter((k) => k in args)",
   "  if (misplaced.length === 0) return",

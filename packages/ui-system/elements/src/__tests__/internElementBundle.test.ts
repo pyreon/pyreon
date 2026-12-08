@@ -1,7 +1,7 @@
 /**
- * Unit tests for internElementBundle() — the module-scope LRU cache that
+ * Unit tests for internElementBundle() — the module-scope bounded cache that
  * gives same-shape Element layouts a stable object identity. Locks in the
- * bail conditions (functions, non-string objects) and the LRU semantics
+ * bail conditions (functions, non-string objects) and the bound
  * so a future refactor can't silently break the styler classCache hit.
  */
 import { describe, expect, it } from 'vitest'
@@ -91,12 +91,22 @@ describe('internElementBundle', () => {
     expect(aNull).not.toBe(aUndef)
   })
 
-  it('LRU touch on hit moves entry to most-recent position', () => {
-    // Hit the same bundle twice — second call should still return the same
-    // identity (LRU touch keeps it alive).
-    const key = `lru-touch-${Math.random()}`
+  it('a repeated bundle keeps its identity', () => {
+    const key = `repeat-${Math.random()}`
     const first = internElementBundle({ direction: key })
     const second = internElementBundle({ direction: key })
     expect(first).toBe(second)
+  })
+
+  it('holds at most 256 bundles, the oldest inserted leaving first, and re-interns an evicted one', () => {
+    const tag = `fifo-${Math.random()}`
+    const first = internElementBundle({ direction: `${tag}-0` })
+    // Reading the first bundle again does not protect it: eviction follows insertion order.
+    expect(internElementBundle({ direction: `${tag}-0` })).toBe(first)
+    for (let i = 1; i <= 256; i++) internElementBundle({ direction: `${tag}-${i}` })
+    const again = internElementBundle({ direction: `${tag}-0` })
+    expect(again).not.toBe(first)
+    expect(again).toEqual(first)
+    expect(internElementBundle({ direction: `${tag}-0` })).toBe(again)
   })
 })

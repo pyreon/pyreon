@@ -183,20 +183,20 @@ const OPS: Record<string, { note: string; arms: Maker; inputs: number; divide?: 
     },
   },
   'formatDuration(ms), narrow': {
-    note: '"1h 5m 5s" style; pretty-ms with separateMilliseconds',
+    note: '"1h 5m 5s" style, milliseconds kept on both sides (`smallest: \'millisecond\'`; pretty-ms `separateMilliseconds`)',
     inputs: DURATIONS.length,
     arms: {
-      pyreon: () => (i) => reactive.formatDuration(pick(DURATIONS, i), { style: 'narrow' }),
-      'pyreon-core': () => (i) => core.formatDuration(pick(DURATIONS, i), { locale: L, style: 'narrow' }),
+      pyreon: () => (i) => reactive.formatDuration(pick(DURATIONS, i), { style: 'narrow', smallest: 'millisecond' }),
+      'pyreon-core': () => (i) => core.formatDuration(pick(DURATIONS, i), { locale: L, style: 'narrow', smallest: 'millisecond' }),
       'pretty-ms': () => (i) => prettyMilliseconds(pick(DURATIONS, i), { separateMilliseconds: true }),
     },
   },
   'formatDuration(ms), long': {
-    note: '"1 hour, 5 minutes, 5 seconds" style; humanize-duration with units down to ms',
+    note: '"1 hour, 5 minutes, 5 seconds" style, milliseconds kept on both sides (`smallest: \'millisecond\'`; humanize-duration units down to ms)',
     inputs: DURATIONS.length,
     arms: {
-      pyreon: () => (i) => reactive.formatDuration(pick(DURATIONS, i), { style: 'long' }),
-      'pyreon-core': () => (i) => core.formatDuration(pick(DURATIONS, i), { locale: L, style: 'long' }),
+      pyreon: () => (i) => reactive.formatDuration(pick(DURATIONS, i), { style: 'long', smallest: 'millisecond' }),
+      'pyreon-core': () => (i) => core.formatDuration(pick(DURATIONS, i), { locale: L, style: 'long', smallest: 'millisecond' }),
       'humanize-duration': () => (i) => humanizeDuration(pick(DURATIONS, i), { units: ['d', 'h', 'm', 's', 'ms'] }),
     },
   },
@@ -334,8 +334,8 @@ function divergences(): string[] {
     probes.push([`bytes ${n}`, reactive.formatBytes(n, { unitDisplay: 'narrow' }), prettyBytes(n, { maximumFractionDigits: 1, space: false, locale: L })])
   }
   for (const ms of [0, 1, 999, 1500, 59999, 60000, 3905000, 86400000 * 400]) {
-    probes.push([`ms (narrow vs pretty-ms) ${ms}`, reactive.formatDuration(ms, { style: 'narrow' }), prettyMilliseconds(ms, { separateMilliseconds: true })])
-    probes.push([`ms (long vs humanize-duration) ${ms}`, reactive.formatDuration(ms, { style: 'long' }), humanizeDuration(ms, { units: ['d', 'h', 'm', 's', 'ms'] })])
+    probes.push([`ms (narrow vs pretty-ms) ${ms}`, reactive.formatDuration(ms, { style: 'narrow', smallest: 'millisecond' }), prettyMilliseconds(ms, { separateMilliseconds: true })])
+    probes.push([`ms (long vs humanize-duration) ${ms}`, reactive.formatDuration(ms, { style: 'long', smallest: 'millisecond' }), humanizeDuration(ms, { units: ['d', 'h', 'm', 's', 'ms'] })])
   }
   for (const ms of [65000, 600000, 90061000]) {
     probes.push([`ms (digital vs pretty-ms colonNotation) ${ms}`, reactive.formatDuration(ms, { style: 'digital' }), prettyMilliseconds(ms, { colonNotation: true })])

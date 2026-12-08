@@ -286,6 +286,29 @@ export function styleDrawsSurface(e: ExprIR): boolean {
   return false
 }
 
+/**
+ * The axes along which an inline `style` gives its element a definite MAXIMUM size natively — the bound a scrollable
+ * nested inside needs on its scroll axis (Compose throws at measure time when a `LazyColumn` or a `verticalScroll`
+ * is measured with an infinite maximum height). Exactly what the emit writes: a fixed `height` (`.height(n.dp)`) or a
+ * `maxHeight` (`.heightIn(max = n.dp)`) bounds the vertical axis, `width` / `maxWidth` the horizontal one. A percentage
+ * or any other unit lowers to nothing and bounds nothing (`fillMaxHeight()` keeps an infinite constraint infinite), and
+ * a conditional style bounds an axis only when every branch does. `minHeight` and `aspectRatio` are not counted.
+ */
+export function styleBoundedAxes(styleValue: ExprIR): ('vertical' | 'horizontal')[] {
+  const leaves: { name: string; value: ExprIR }[][] = []
+  const collect = (node: ExprIR): boolean => {
+    const e = unparen(node)
+    if (e.kind === 'object') return leaves.push(e.fields) > 0
+    return e.kind === 'ternary' && collect(e.then) && collect(e.otherwise)
+  }
+  if (!collect(styleValue)) return []
+  const lowered = leaves.map((fields) => lowerObject(fields, 'kotlin'))
+  const bounds = (size: 'height' | 'width', max: 'maxH' | 'maxW'): boolean =>
+    lowered.every((lo) => lo.slots[size] !== undefined || lo.frame[max] !== undefined)
+
+  return [...(bounds('height', 'maxH') ? (['vertical'] as const) : []), ...(bounds('width', 'maxW') ? (['horizontal'] as const) : [])]
+}
+
 /** The literal `color` of an object-literal style branch, if it has one. */
 function literalColorOf(e: ExprIR): string | undefined {
   if (e.kind !== 'object') return undefined

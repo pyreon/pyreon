@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/zero-cli",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "CLI for Pyreon Zero — dev, build, preview",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/zero/cli#readme",
@@ -35,14 +35,14 @@
   "dependencies": {
     "@pyreon/cli": "workspace:^",
     "@pyreon/create-zero": "workspace:^",
-    "@pyreon/zero": "workspace:^",
-    "vite": "^8.3.8"
+    "@pyreon/zero": "workspace:^"
   },
   "devDependencies": {
     "@pyreon/ansi": "workspace:*",
     "@pyreon/router": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
-    "@pyreon/vitest-config": "workspace:*"
+    "@pyreon/vitest-config": "workspace:*",
+    "vite": "^8.3.8"
   },
   "engines": {
     "node": ">=22"
@@ -53,5 +53,8 @@
   "author": "Vit Bokisch",
   "pyreon": {
     "stability": "stable"
+  },
+  "peerDependencies": {
+    "vite": "^8.3.8"
   }
 }
