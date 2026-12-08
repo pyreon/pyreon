@@ -162,10 +162,12 @@ fun pyreonSchemaObjectOf(value: Any?): Map<String, Any?> {
  * What the TypeScript type of each property of a typed value says its null is, as the emit read it: [absent] keys
  * (`f?: T`) are left out when null, [nulls] keys (`f: T | null`) are a JSON `null`, [nested] applies the same to a
  * class-valued property (or to every element of a list of them), and [each] to every value of a `Record` (a map is a
- * map too, so the emit says which rules are a map's). A property whose type is both (`f?: T | null`) is in neither
+ * map too, so the emit says which rules are a map's). [nilValues] says what a `Record`'s null VALUE is: `"null"` a
+ * JSON `null` (`Record<string, T | null>`; the reader made it a typed nil, as for any object member), `"absent"` no
+ * entry (`T | undefined`). A property whose type is both (`f?: T | null`) is in neither
  * set and stays a [PyreonTypedNil].
  */
-class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap(), val each: PyreonSchemaNils? = null) {
+class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap(), val each: PyreonSchemaNils? = null, val nilValues: String? = null) {
     /** [value] (a converted typed value) with each null property resolved. */
     fun apply(value: Any?): Any? {
         if (value is List<*>) return value.map { apply(it) }
@@ -174,7 +176,9 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
         for ((k, v) in value) {
             if (k !is String) continue
             if (v === PyreonTypedNil && k in absent) continue
-            val own = if (each != null) each.apply(v) else v
+            val nil = v == null || v === PyreonTypedNil
+            if (nil && nilValues == "absent") continue
+            val own = if (nil && nilValues == "null") null else if (each != null) each.apply(v) else v
             out[k] = if (own === PyreonTypedNil && k in nulls) null else nested[k]?.apply(own) ?: own
         }
         return out
@@ -188,6 +192,12 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
 fun pyreonSchemaWithoutAbsent(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
     return value.filterNot { (k, v) -> v == null && k in keys }
 }
+
+/**
+ * A literal's value whose type the compiler does not know (an `any` / untyped variable): a nil is a JSON `null`, as
+ * Swift's twin makes it (there a nil arrives as a boxed optional). Any other value is unchanged.
+ */
+fun pyreonSchemaUntyped(value: Any?): Any? = value
 
 /**
  * [pyreonSchemaJson] for a typed value's JSON: a `null` object member is [PyreonTypedNil] (the serializer writes a

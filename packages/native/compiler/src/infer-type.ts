@@ -853,6 +853,7 @@ export function isValueAccessorForFunction(value: ExprIR, expected: TypeIR | und
   if (fn.kind !== 'function' || fn.params.length !== 0) return false
   if (ctx.signals.has(value.name) || ctx.computeds.has(value.name)) return true
   const ext = ctx.extDecls?.get(value.name)
+
   return ext !== undefined && !pluginDeclIsCallable(ext) && pluginValueType(ext) !== undefined
 }
 
@@ -2401,6 +2402,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           return { kind: 'union', branches: [unwrapped, expr.right.undefined === true ? { kind: 'undefined' } : { kind: 'null' }] }
         }
         if (unwrapped.kind !== 'unknown' && !typeIsOptional(unwrapped)) return unwrapped
+
         return inferType(expr.right, ctx)
       }
       if (expr.kind === 'logical' && expr.op === '||') {
@@ -2450,6 +2452,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       }
       const t = normalizeNumericAlias(inferType(expr.then, branchCtx(true)))
       const o = normalizeNumericAlias(inferType(expr.otherwise, branchCtx(false)))
+      // `c ? v : undefined` / `c ? v : null` (and nested, parenthesised, `as`-cast forms) is `T | undefined` /
+      // `T | null`, as TypeScript types it: the nil branch typed nothing, so the ternary degraded to `unknown`, and a
+      // const holding it lost its optionality (a schema read its nil as neither).
+      const withNil = ternaryWithNil(expr.then, t, expr.otherwise, o)
+      if (withNil !== undefined) return withNil
       if (t.kind === o.kind) {
         // Mixed Int/Double numeric branches — `cond ? 1 : 2.5` unifies to
         // Double in JS (and Swift, which types both integer + float LITERAL
@@ -2486,6 +2493,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const lit = x.kind === 'paren' ? x.inner : x
         if (st.kind !== 'typeRef' || lit.kind !== 'object' || (lit.spreads?.length ?? 0) > 0) return false
         const fields = ctx.structs.get(st.name)
+
         return fields !== undefined && lit.fields.length > 0 && lit.fields.every((f) => fields.has(f.name))
       }
       if (literalFitsStruct(t, expr.otherwise)) return t
@@ -2515,6 +2523,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           returnType: expr.returnAnnot,
         }
       }
+
       return { kind: 'unknown' }
     case 'jsx-element':
     case 'jsx-fragment':
@@ -2771,4 +2780,33 @@ export function rootedAtExtDecl(e: ExprIR, ctx: InferenceCtx): boolean {
   let root: ExprIR = e
   while (root.kind === 'member' || root.kind === 'call') root = root.kind === 'member' ? root.object : root.callee
   return root.kind === 'identifier' && ctx.extDecls?.has(root.name) === true
+}
+
+/** The nils a branch can only be: `undefined` / `null` for the literal, both through a ternary of nils (under parentheses). */
+function nilOnlyKinds(e: ExprIR): ReadonlySet<'undefined' | 'null'> | undefined {
+  const x = e.kind === 'paren' ? e.inner : e
+  if (x.kind === 'paren') return nilOnlyKinds(x)
+  if (x.kind === 'literal' && x.value === null) return new Set([x.undefined === true ? 'undefined' : 'null'])
+  if (x.kind !== 'ternary') return undefined
+  const a = nilOnlyKinds(x.then)
+  const b = nilOnlyKinds(x.otherwise)
+
+  return a && b ? new Set([...a, ...b]) : undefined
+}
+
+/**
+ * A ternary with a nil branch, typed as the union of the other branch's type and that nil (`T | undefined`,
+ * `T | null`, both through a nested ternary of nils). Undefined when neither branch is only nil or the other is untyped.
+ */
+function ternaryWithNil(thenE: ExprIR, t: TypeIR, otherE: ExprIR, o: TypeIR): TypeIR | undefined {
+  const tn = nilOnlyKinds(thenE)
+  const on = nilOnlyKinds(otherE)
+  if ((tn === undefined) === (on === undefined)) return undefined
+  const value = tn === undefined ? t : o
+  const nils = (tn ?? on)!
+  if (value.kind === 'unknown') return undefined
+  const branches = value.kind === 'union' ? value.branches : [value]
+  const added = [...nils].filter((n) => !branches.some((b) => b.kind === n)).map((n): TypeIR => ({ kind: n }))
+
+  return added.length === 0 ? value : { kind: 'union', branches: [...branches, ...added] }
 }

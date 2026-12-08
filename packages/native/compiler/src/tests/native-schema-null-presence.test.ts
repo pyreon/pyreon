@@ -229,7 +229,7 @@ const CHAINS: readonly Chain[] = [
 /** The chains `@pyreon/validate`'s `s` lowers the same way as zod (its `.catch()` is a different, terminal rule). */
 const SHARED_CHAINS = CHAINS.filter((c) => !c.name.startsWith('.catch')).map((c) => c.name)
 
-type Path = 'json' | 'literal' | 'typed' | 'litvar' | 'litexpr'
+type Path = 'json' | 'literal' | 'typed' | 'litvar' | 'litexpr' | 'typedmap' | 'untyped' | 'lithoist'
 /** `undefined`: the key is present and holds `undefined` (only a source literal can write it; JSON cannot). */
 type Input = 'absent' | 'undefined' | 'null' | 'value' | 'wrong type'
 /**
@@ -391,6 +391,48 @@ const LITEXPR_CELLS: Cell[] = KINDS.flatMap((kind) =>
   ),
 )
 
+/**
+ * A typed value whose `box` is a `Record<string, string | null>` (`null`) or `Record<string, string | undefined>`
+ * (`absent`) read by the nested-object kind's `z.object` FIELD: a map value is never a missing property, and both
+ * converters write a map like a struct (review 5, finding 2).
+ */
+const MAP_KIND = KINDS.find((k) => k.nested)!
+
+const TYPEDMAP_CELLS: Cell[] = CHAINS.flatMap((chain, m) =>
+  (['null', 'absent'] as const).flatMap((shape) =>
+    (['value', shape] as const).map((input) =>
+      cellOf({ path: 'typedmap', kind: MAP_KIND, chain, m, input, v: input === 'value' ? MAP_KIND.typed.value : nilOf(input, UNDEFINED), shape }),
+    ),
+  ),
+)
+
+/**
+ * A literal holding a variable typed `any`: its nil cannot be settled at build time, so on both targets it is a JSON
+ * `null` (`pyreonSchemaUntyped`; a Swift nil arrives as a boxed optional), pinned and warned.
+ */
+const UNTYPED_KINDS = KINDS.filter((k) => k.name === 'string' || k.nested)
+
+const UNTYPED_CELLS: Cell[] = UNTYPED_KINDS.flatMap((kind) =>
+  CHAINS.flatMap((chain, m) =>
+    (['value', 'undefined', 'null'] as const).map((input) =>
+      cellOf({ path: 'untyped', kind, chain, m, input, v: input === 'value' ? kind.typed.value : input === 'null' ? null : UNDEFINED }),
+    ),
+  ),
+)
+
+/**
+ * The same expressions stored in a `const` first (`const t = b ? v : undefined; S.parse({ f: t })`): the const's
+ * inferred type carries the nil (review 5, finding 1). A form the inference cannot type (the nested one) is untyped,
+ * written as `null` and warned, the same as inline.
+ */
+const HOIST_KINDS = KINDS.filter((k) => ['string', 'object', 'inNested', 'inRecord'].includes(k.name))
+
+const LITHOIST_CELLS: Cell[] = LITEXPR_CELLS.filter((c) => HOIST_KINDS.includes(c.kind)).map((c) => ({
+  ...c,
+  path: 'lithoist',
+  label: c.label.replace('[litexpr]', '[lithoist]'),
+}))
+
 /** The field declaration of one schema, in the `X` DSL. */
 function shapeOf(k: Kind, chain: Chain): string {
   const f = `f: ${k.schema}${chain.mod(k)}`
@@ -517,6 +559,38 @@ ${KINDS.flatMap((k) =>
 ).join('\n')}
 `
 
+const mapName = (m: number, shape: Shape): string => `M_${m}_${shape}`
+
+const TYPEDMAP_SRC = `${ZOD_SRC}
+${CHAINS.flatMap((_, m) =>
+  (['null', 'absent'] as const).map(
+    (shape) =>
+      `export interface ${mapName(m, shape)} { id: string; box: Record<string, string | ${shape === 'null' ? 'null' : 'undefined'}> }\nexport function typedmap_${mapName(m, shape)}(p: ${mapName(m, shape)}) { return ${binding(MAP_KIND, m)}.parse(p) }`,
+  ),
+).join('\n')}
+`
+
+const UNTYPED_SRC = `${ZOD_SRC}
+${UNTYPED_KINDS.flatMap((k) =>
+  CHAINS.map((_, m) => `export function untyped_${k.name}_${m}(v: any) { return ${binding(k, m)}.parse(${literalAround(k, 'v')}) }`),
+).join('\n')}
+`
+
+const hoistName = (k: Kind, m: number, form: ExprForm): string => exprName(k, m, form).replace('litexpr_', 'lithoist_')
+
+const LITHOIST_SRC = `${ZOD_SRC}
+export interface Y { y: string }
+export interface O { k: string }
+${HOIST_KINDS.flatMap((k) =>
+  CHAINS.flatMap((_, m) =>
+    EXPR_FORMS.map(
+      ({ form }) =>
+        `export function ${hoistName(k, m, form)}(v: ${form === 'coalesce-undefined' ? `${k.ts} | null` : k.ts}, b: boolean, c: boolean) { const t = ${exprOf(k, form)}; return ${binding(k, m)}.parse(${literalAround(k, 't')}) }`,
+    ),
+  ),
+).join('\n')}
+`
+
 /** Where the failing field sits in the web's issue path: `f`, `box.f`, `byId.a.f`. */
 const depthOf = (k: Kind): number => (k.nested ? 1 : k.inRecord ? 2 : 0)
 
@@ -555,8 +629,10 @@ function webVerdict(lib: 'z' | 's', cell: Cell): string {
  * `either` variable or expression's nil is written as `null`.
  */
 function effective(c: Cell): Cell {
+  // An `any` variable's nil is a `null` on both targets, whichever the web held.
+  if (c.path === 'untyped' && c.input === 'undefined') return { ...c, input: 'null', object: objectFor(c.kind, null) }
   if (c.shape !== 'either' || c.input === 'value') return c
-  const literalNil = c.path === 'litexpr' || (c.path === 'litvar' && c.kind.inRecord !== true)
+  const literalNil = c.path === 'litexpr' || c.path === 'lithoist' || (c.path === 'litvar' && c.kind.inRecord !== true)
   const asNull = literalNil || c.chain.null
 
   return { ...c, input: asNull ? 'null' : 'absent', object: objectFor(c.kind, asNull ? null : ABSENT) }
@@ -683,6 +759,35 @@ const swiftTypedMain = (): string =>
 const swiftLitvarMain = (): string =>
   LITVAR_CELLS.map((c) => `print(verdict(${litvarCall(c, 'swift')}) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
 
+/** The typed-map value of a cell: `box` holding `f` (a value, or a nil map value). */
+function typedmapCall(c: Cell, target: 'swift' | 'kotlin'): string {
+  const n = mapName(CHAINS.indexOf(c.chain), c.shape!)
+  const v = c.input === 'value' ? MAP_KIND.typed.swift : target === 'swift' ? 'nil' : 'null'
+
+  return target === 'swift'
+    ? `typedmap_${n}(${n}(id: "i", box: ["f": ${v}]))`
+    : `typedmap_${n}(${n}(id = "i", box = mutableMapOf<String, String?>("f" to ${v})))`
+}
+
+const swiftTypedmapMain = (): string =>
+  TYPEDMAP_CELLS.map((c) => `print(verdict(${typedmapCall(c, 'swift')}) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
+
+/** An untyped cell's call: the value, or a nil boxed as `Any` (what an untyped Swift variable holding nil is). */
+const untypedCall = (c: Cell, target: 'swift' | 'kotlin'): string => {
+  const name = `untyped_${c.kind.name}_${CHAINS.indexOf(c.chain)}`
+  if (c.input === 'value') return `${name}(${target === 'swift' ? c.kind.typed.swift : c.kind.typed.kotlin})`
+
+  return target === 'swift' ? `${name}(Optional<String>.none as Any)` : `${name}(null)`
+}
+
+const swiftUntypedMain = (): string =>
+  UNTYPED_CELLS.map((c) => `print(verdict(${untypedCall(c, 'swift')}) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
+
+const hoistCall = (c: Cell, target: 'swift' | 'kotlin'): string => litexprCall(c, target).replace('litexpr_', 'lithoist_')
+
+const swiftLithoistMain = (): string =>
+  LITHOIST_CELLS.map((c) => `print(verdict(${hoistCall(c, 'swift')}) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
+
 const swiftLitexprMain = (): string =>
   LITEXPR_CELLS.map((c) => `print(verdict(${litexprCall(c, 'swift')}) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
 
@@ -739,6 +844,18 @@ const kotlinTypedCases = (): string[] =>
 const kotlinLitvarCases = (): string[] =>
   LITVAR_CELLS.map((c) => kotlinGuard(`verdict(${litvarCall(c, 'kotlin')}) { v -> show(${readOf(c, 'kotlin')}) { x -> ${c.kind.kotlin} } }`))
 
+const kotlinTypedmapCases = (): string[] =>
+  TYPEDMAP_CELLS.map((c) => kotlinGuard(`verdict(${typedmapCall(c, 'kotlin')}) { v -> show(${readOf(c, 'kotlin')}) { x -> ${c.kind.kotlin} } }`))
+
+/** Kotlin types an `any` parameter `Any` (non-null): no caller can pass a nil, so only the value cells exist there. */
+const KOTLIN_UNTYPED_CELLS = UNTYPED_CELLS.filter((c) => c.input === 'value')
+
+const kotlinUntypedCases = (): string[] =>
+  KOTLIN_UNTYPED_CELLS.map((c) => kotlinGuard(`verdict(${untypedCall(c, 'kotlin')}) { v -> show(${readOf(c, 'kotlin')}) { x -> ${c.kind.kotlin} } }`))
+
+const kotlinLithoistCases = (): string[] =>
+  LITHOIST_CELLS.map((c) => kotlinGuard(`verdict(${hoistCall(c, 'kotlin')}) { v -> show(${readOf(c, 'kotlin')}) { x -> ${c.kind.kotlin} } }`))
+
 const kotlinLitexprCases = (): string[] =>
   LITEXPR_CELLS.map((c) => kotlinGuard(`verdict(${litexprCall(c, 'kotlin')}) { v -> show(${readOf(c, 'kotlin')}) { x -> ${c.kind.kotlin} } }`))
 
@@ -773,8 +890,8 @@ describe('null / absent / value × presence modifier — the web oracle', () => 
   })
 
   it('counts the cells of each path', () => {
-    expect([JSON_CELLS.length, LITERAL_CELLS.length, TYPED_CELLS.length, LITVAR_CELLS.length, LITEXPR_CELLS.length]).toEqual([
-      440, 550, 880, 780, 990,
+    expect([JSON_CELLS.length, LITERAL_CELLS.length, TYPED_CELLS.length, LITVAR_CELLS.length, LITEXPR_CELLS.length, TYPEDMAP_CELLS.length, UNTYPED_CELLS.length, LITHOIST_CELLS.length]).toEqual([
+      440, 550, 880, 780, 990, 40, 60, 360,
     ])
   })
 
@@ -991,6 +1108,90 @@ describe('null / absent / value × presence modifier — the native emit', () =>
       expect(out).toHaveLength(LITEXPR_CELLS.length)
       expect(mismatches(LITEXPR_CELLS, out)).toEqual([])
       // A form that does not read `b` / `c` (see LITEXPR_SRC) is the only diagnostic allowed.
+      expect(warnings.filter((w) => !/Parameter '[bc]' is never used/.test(w))).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunSwiftSchema())(
+    'Swift: a Record-typed value read by a z.object field gives the web verdict and value',
+    () => {
+      const { code } = schemaCode(TYPEDMAP_SRC, 'swift')
+      const { out, warnings } = runSwiftSchema(code, `${swiftHelpers}\n${swiftTypedmapMain()}`, { collections: true })
+      expect(out).toHaveLength(TYPEDMAP_CELLS.length)
+      expect(mismatches(TYPEDMAP_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunKotlinTypedSchema())(
+    'Kotlin: a Record-typed value read by a z.object field gives the web verdict and value (the real kotlinx serializer)',
+    () => {
+      const { code } = schemaCode(TYPEDMAP_SRC, 'kotlin', { keepSerialization: true })
+      const { decls, calls } = kotlinChunks('typedmapCells', kotlinTypedmapCases())
+      const { out, warnings } = runKotlinTypedSchema(`${code}\n\n${kotlinHelpers}\n\n${decls}`, calls)
+      expect(out).toHaveLength(TYPEDMAP_CELLS.length)
+      expect(mismatches(TYPEDMAP_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it('warns by name for every untyped literal value the schema reads', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const base = new Set(schemaCode(ZOD_SRC, target).warnings)
+      const extra = schemaCode(UNTYPED_SRC, target).warnings.filter((w) => !base.has(w))
+      expect(extra).toHaveLength(UNTYPED_KINDS.length * CHAINS.length)
+      expect(extra.every((w) => w.includes('does not know') && /value of `(box\.)?f`/.test(w))).toBe(true)
+    }
+  })
+
+  it.skipIf(!canRunSwiftSchema())(
+    'Swift: a literal holding an untyped variable reads its nil as null (pinned), its value as the web does',
+    () => {
+      const { code } = schemaCode(UNTYPED_SRC, 'swift')
+      const { out, warnings } = runSwiftSchema(code, `${swiftHelpers}\n${swiftUntypedMain()}`)
+      expect(out).toHaveLength(UNTYPED_CELLS.length)
+      expect(mismatches(UNTYPED_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunKotlinSchema())(
+    'Kotlin: a literal holding an untyped variable reads its value as the web does (an `Any` parameter holds no nil)',
+    () => {
+      const { code } = schemaCode(UNTYPED_SRC, 'kotlin')
+      const { decls, calls } = kotlinChunks('untypedCells', kotlinUntypedCases())
+      const { out, warnings } = runKotlinSchema(`${code}\n\n${kotlinHelpers}\n\n${decls}`, calls)
+      expect(out).toHaveLength(KOTLIN_UNTYPED_CELLS.length)
+      expect(mismatches(KOTLIN_UNTYPED_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunSwiftSchema())(
+    'Swift: every cell of the literal-with-a-hoisted-expression path gives the web verdict and value',
+    () => {
+      const { code } = schemaCode(LITHOIST_SRC, 'swift')
+      const { out, warnings } = runSwiftSchema(code, `${swiftHelpers}\n${swiftLithoistMain()}`, { collections: true })
+      expect(out).toHaveLength(LITHOIST_CELLS.length)
+      expect(mismatches(LITHOIST_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunKotlinTypedSchema())(
+    'Kotlin: every cell of the literal-with-a-hoisted-expression path gives the web verdict and value (the real kotlinx serializer)',
+    () => {
+      const { code } = schemaCode(LITHOIST_SRC, 'kotlin', { keepSerialization: true })
+      const { decls, calls } = kotlinChunks('lithoistCells', kotlinLithoistCases())
+      const { out, warnings } = runKotlinTypedSchema(`${code}\n\n${kotlinHelpers}\n\n${decls}`, calls)
+      expect(out).toHaveLength(LITHOIST_CELLS.length)
+      expect(mismatches(LITHOIST_CELLS, out)).toEqual([])
       expect(warnings.filter((w) => !/Parameter '[bc]' is never used/.test(w))).toEqual([])
     },
     300_000,

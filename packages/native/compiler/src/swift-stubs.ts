@@ -1234,12 +1234,14 @@ public final class PyreonSchemaNils {
     public let nulls: Set<String>
     public let nested: [String: PyreonSchemaNils]
     public let each: PyreonSchemaNils?
+    public let nilValues: String?
 
-    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:], each: PyreonSchemaNils? = nil) {
+    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:], each: PyreonSchemaNils? = nil, nilValues: String? = nil) {
         self.absent = absent
         self.nulls = nulls
         self.nested = nested
         self.each = each
+        self.nilValues = nilValues
     }
 
     /// \`value\` (a converted typed value) with each nil property resolved.
@@ -1247,6 +1249,11 @@ public final class PyreonSchemaNils {
         if let list = value as? [Any] { return list.map(apply) }
         guard var object = value as? [String: Any] else { return value }
         if let each { object = object.mapValues(each.apply) }
+        if let nilValues {
+            for (key, v) in object where v is NSNull || v is PyreonTypedNil {
+                if nilValues == "null" { object[key] = NSNull() } else { object.removeValue(forKey: key) }
+            }
+        }
         for key in absent where object[key] is PyreonTypedNil { object.removeValue(forKey: key) }
         for key in nulls where object[key] is PyreonTypedNil { object[key] = NSNull() }
         for (key, rules) in nested {
@@ -1263,6 +1270,11 @@ public func pyreonSchemaWithoutAbsent(_ object: [String: Any?], _ keys: Set<Stri
         if let value { out[key] = value } else if !keys.contains(key) { out[key] = NSNull() }
     }
     return out
+}
+public func pyreonSchemaUntyped(_ value: Any) -> Any {
+    let mirror = Mirror(reflecting: value)
+    guard mirror.displayStyle == .optional else { return value }
+    return mirror.children.first.map { pyreonSchemaUntyped($0.value) } ?? NSNull()
 }
 // Copied VERBATIM from PyreonSchema.swift (schema-stub-parity.test.ts): every optional field read calls these.
 public struct PyreonTypedNil {

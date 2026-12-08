@@ -24,4 +24,15 @@ describe('the absent spelling of an optional property in text', () => {
       expect(spelling('export interface P { id: string; tag: string | null }', 'p.tag', target)).toBe('null')
     })
   }
+
+  // An expression that makes its own nil prints the nil it makes, as the web does (`x ?? undefined` was typed
+  // `T | null` and printed "null"; a ternary with a nil branch was untyped).
+  for (const target of ['swift', 'kotlin'] as const) {
+    it(`${target}: \`x ?? undefined\` and \`c ? x : undefined\` print undefined, \`c ? x : null\` prints null`, () => {
+      const decl = 'export interface P { id: string; b: boolean; tag: string | null; t: string }'
+      expect(spelling(decl, 'p.tag ?? undefined', target)).toBe('undefined')
+      expect(spelling(decl, 'p.b ? p.t : undefined', target)).toBe('undefined')
+      expect(spelling(decl, 'p.b ? p.t : null', target)).toBe('null')
+    })
+  }
 })

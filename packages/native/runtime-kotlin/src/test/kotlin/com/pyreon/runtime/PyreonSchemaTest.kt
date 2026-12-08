@@ -100,6 +100,12 @@ fun testSchemaNilRules() {
     check(!k.containsKey("a")) { "a record value's `a?: T` left out is an absent key" }
     check(k.containsKey("b") && k["b"] == null) { "a record value's `b: T | null` holding null is a JSON null" }
     check(k["c"] === PyreonTypedNil)
+    // A Record's null VALUE: `null` → a JSON null (the reader made it a typed nil), `absent` → no entry.
+    val nulled = PyreonSchemaNils(nilValues = "null").apply(pyreonSchemaTypedJson("{\"a\":null,\"c\":\"x\"}")) as Map<*, *>
+    check(nulled.containsKey("a") && nulled["a"] == null) { "nulled=$nulled" }
+    val dropped = PyreonSchemaNils(nilValues = "absent").apply(pyreonSchemaTypedJson("{\"a\":null,\"c\":\"x\"}")) as Map<*, *>
+    check(dropped.keys == setOf("c")) { "dropped=$dropped" }
+    check(pyreonSchemaUntyped(null) == null && pyreonSchemaUntyped("v") == "v")
 }
 
 fun main() {

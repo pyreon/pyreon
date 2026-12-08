@@ -7332,13 +7332,13 @@
       "warnings": 1
     },
     "golden-fixture:validate-68.tsx|swift": {
-      "sha": "3ef1b4529af76c18bd767232992b6febba2f32d3b01c19cf08233dc47cf1ac13",
-      "bytes": 3970,
+      "sha": "68967d07b545e619006c5a034d303dac4135db74876737b19521898bd11bbb6d",
+      "bytes": 3991,
       "warnings": 0
     },
     "golden-fixture:validate-68.tsx|kotlin": {
-      "sha": "1c82d29a1907e49016092580134feb60353d68048ff8f9e60a34c5d4d471f777",
-      "bytes": 4399,
+      "sha": "ead9f489ee2fed6f2cb5ba4dc9f645f8125ce3b63881828cbe2c49b692239610",
+      "bytes": 4420,
       "warnings": 0
     },
     "golden-fixture:validate-69.tsx|swift": {

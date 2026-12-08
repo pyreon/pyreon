@@ -174,10 +174,24 @@ ${body}
 
   it('warns when a branch of a nil-making expression is untyped, so what its nil is cannot be settled', () => {
     const ws = warningsOf('export function f(v: any, b: boolean) { return Opt.parse({ id: "i", tag: b ? v : undefined }) }')
-    expect(ws.filter((w) => w.includes('is not known to the native compiler'))).toHaveLength(1)
+    expect(ws.filter((w) => w.includes('does not know'))).toHaveLength(1)
     // `x ?? ''` is never nil, whatever `x` is; a key the schema does not have cannot matter.
     expect(warningsOf('export function f(v: any) { return Opt.parse({ id: "i", tag: v ?? "" }) }')).toEqual([])
     expect(warningsOf('export function f(v: any, b: boolean) { return Opt.parse({ id: "i", extra: b ? v : undefined }) }')).toEqual([])
+  })
+
+  it('warns by name for `a && b` with a non-boolean `b` (no native lowering), not for a boolean one', () => {
+    // A plain `string` operand: the compiler's own `&&` warning names it; an optional one: the schema plugin does.
+    for (const t of ['string', 'string | undefined', 'string | null']) {
+      const ws = warningsOf(`export function f(v: ${t}, b: boolean) { return Opt.parse({ id: "i", tag: b && v }) }`)
+      expect(ws.filter((w) => w.includes('non-boolean'))).toHaveLength(1)
+    }
+    const Bool = 'export const B = zodSchema(z.object({ ok: z.boolean() }))\n'
+    expect(warningsOf(`${Bool}export function f(a: boolean, b: boolean) { return B.parse({ ok: a && b }) }`)).toEqual([])
+  })
+
+  it('warns for an untyped literal value, not for a form read emitted with a literal default', () => {
+    expect(warningsOf('export function f(v: any) { return Opt.parse({ id: "i", tag: v }) }').filter((w) => w.includes('does not know'))).toHaveLength(1)
   })
 
   it('names the schema of an inline adapter call too', () => {

@@ -4210,8 +4210,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         typeIsOptional(s.declaredType) &&
         namedEnum(s.declaredType, _enumTyping) !== undefined &&
         inferType(s.expr, _activeInferCtx).kind === 'unknown'
+      // `let tag: string | undefined = undefined` — a bare `nil` has no type of its own, so the annotation must stay.
+      const nilInit = s.expr.kind === 'literal' && s.expr.value === null
       const ann =
-        emptyLiteral && s.declaredType !== undefined
+        (emptyLiteral || nilInit) && s.declaredType !== undefined
           ? `: ${swiftType(s.declaredType)}`
           : optionalEnumString
             ? `: ${swiftType(annotatedBindingType(s.declaredType!, _enumTyping))}`

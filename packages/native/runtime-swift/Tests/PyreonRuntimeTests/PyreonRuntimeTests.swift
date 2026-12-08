@@ -509,6 +509,15 @@ final class PyreonRuntimeTests: XCTestCase {
         XCTAssertNil(k?["a"], "a record value's `a?: T` left out is an absent key")
         XCTAssertTrue(k?["b"] is NSNull, "a record value's `b: T | null` holding null is a JSON null")
         XCTAssertTrue(k?["c"] is PyreonTypedNil)
+        // A Record's nil VALUE: `null` → a JSON null, `absent` → no entry.
+        let nulled = PyreonSchemaNils(nilValues: "null").apply(["a": NSNull(), "b": PyreonTypedNil(), "c": "x"]) as? [String: Any]
+        XCTAssertTrue(nulled?["a"] is NSNull && nulled?["b"] is NSNull)
+        let dropped = PyreonSchemaNils(nilValues: "absent").apply(["a": NSNull(), "c": "x"]) as? [String: Any]
+        XCTAssertEqual(dropped.map { Set($0.keys) }, ["c"])
+        // An untyped value: a boxed nil optional is a JSON null, a boxed value unwraps.
+        let boxedNil: Any = Optional<String>.none as Any
+        XCTAssertTrue(pyreonSchemaUntyped(boxedNil) is NSNull)
+        XCTAssertEqual(pyreonSchemaUntyped(Optional("v") as Any) as? String, "v")
     }
 
     /// Reading a field: what an optional field holds, and the error a failed read reports.
