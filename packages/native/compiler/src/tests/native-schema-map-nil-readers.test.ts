@@ -67,6 +67,7 @@ type Shape = 'undefined' | 'null' | 'either'
 const SHAPES: readonly Shape[] = ['undefined', 'null', 'either']
 
 type Input = 'value' | 'undefined' | 'null'
+
 const INPUTS: Record<Shape, readonly Input[]> = {
   undefined: ['value', 'undefined'],
   null: ['value', 'null'],
@@ -115,8 +116,10 @@ const CELLS: readonly Cell[] = [
 const KOTLIN_CELLS = CELLS.filter((c) => c.path !== 'untyped' || c.input === 'value')
 
 const tsValue = (r: Reader): string => r.value
+
 const tsValueType = (r: Reader, shape: Shape): string =>
   `${tsValue(r)}${shape === 'undefined' ? ' | undefined' : shape === 'null' ? ' | null' : ' | null | undefined'}`
+
 const tsMapType = (r: Reader, shape: Shape): string =>
   `Record<string, ${tsValueType(r, shape)}>${r.kind === 'list' ? '[]' : ''}`
 
@@ -146,6 +149,7 @@ function declsOf(c: Cell): string {
           : c.shape === 'null'
             ? 'b ? v : null'
             : `(b ? v : (k ? null : undefined)) as ${tsValueType(c.reader, 'either')}`
+
       return `export function ${n}(v: ${tsValue(c.reader)}, b: boolean, k: boolean) { return ${s}.parse({ m: ${inlineMap(c.reader, e)} }) }`
     }
     case 'const':
