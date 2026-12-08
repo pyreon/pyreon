@@ -20,6 +20,10 @@ const contains = (list: readonly number[], v: number): boolean => list.includes(
 /** Does `day` pass the rule's month, month-day, year-day and weekday filters? */
 function matches(plan: Plan, day: number): boolean {
   stats.candidates++
+  // Weekdays alone need no calendar date: the weekday of a day number is plain arithmetic.
+  if (plan.months === null && plan.monthDays === null && plan.yearDays === null && plan.nth === null) {
+    return plan.weekdays === null || contains(plan.weekdays, weekdayOf(day))
+  }
   const c = civilFromDays(day)
   const y = yearOf(c)
   const m = monthOf(c)
@@ -72,6 +76,31 @@ function monthDayList(plan: Plan, y: number, m: number): number[] {
   return days
 }
 
+/**
+ * The days of month `m` named by the rule's n-th weekdays (`-1FR`, `2TU`), computed from the month's first and last
+ * weekday instead of testing each of its days. Only for a rule whose weekday part is n-th entries alone, counted in the
+ * month; the caller still runs every other filter on the result.
+ */
+function nthWeekdayDays(plan: Plan, y: number, m: number): number[] {
+  const first = daysFromCivil(y, m, 1)
+  const last = first + daysIn(y, m) - 1
+  const days: number[] = []
+
+  for (const e of plan.nth as NonNullable<Plan['nth']>) {
+    const day =
+      e.nth > 0
+        ? first + ((e.weekday - weekdayOf(first) + 7) % 7) + (e.nth - 1) * 7
+        : last - ((weekdayOf(last) - e.weekday + 7) % 7) + (e.nth + 1) * 7
+
+    if (day >= first && day <= last) days.push(day)
+  }
+
+  return days
+}
+
+/** Can the month's candidates be the n-th weekdays themselves? (No plain weekdays or month days to union with.) */
+const nthOnly = (plan: Plan): boolean => plan.nth !== null && !plan.nthInYear && plan.weekdays === null && plan.monthDays === null
+
 function yearCandidates(plan: Plan, y: number): number[] {
   const first = daysFromCivil(y, 1, 1)
   const length = daysFromCivil(y + 1, 1, 1) - first
@@ -93,7 +122,7 @@ function yearCandidates(plan: Plan, y: number): number[] {
       if (dd >= 1 && dd <= length) days.push(first + dd - 1)
     }
   } else {
-    for (const m of plan.months ?? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) days.push(...monthDayList(plan, y, m))
+    for (const m of plan.months ?? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) days.push(...(nthOnly(plan) ? nthWeekdayDays(plan, y, m) : monthDayList(plan, y, m)))
   }
   days = days.filter((d) => matches(plan, d))
 
@@ -111,16 +140,27 @@ function dayCandidates(plan: Plan, k: number): number[] | null {
   const n = plan.interval
 
   if (plan.freq === YEAR) {
-    const y = yearOf(civilFromDays(plan.startDay)) + k * n
+    const y = plan.startYear + k * n
 
     return y > 9999 ? null : yearCandidates(plan, y)
   }
   if (plan.freq === MONTH) {
-    const c = civilFromDays(plan.startDay)
-    const index = yearOf(c) * 12 + monthOf(c) - 1 + k * n
+    const index = plan.startMonthIndex + k * n
     const y = Math.floor(index / 12)
 
-    return y > 9999 ? null : sortedUnique(monthDayList(plan, y, (index % 12) + 1).filter((d) => matches(plan, d)))
+    if (y > 9999) return null
+    const month = (index % 12) + 1
+
+    if (!nthOnly(plan)) return sortedUnique(monthDayList(plan, y, month).filter((d) => matches(plan, d)))
+    // The n-th weekdays of this month already pass the weekday filter and there is no month-day filter: only the month
+    // and year-day filters are left to ask.
+    if (plan.months !== null && !contains(plan.months, month)) return []
+    const days = nthWeekdayDays(plan, y, month)
+
+    stats.candidates += days.length
+    if (plan.yearDays !== null) return sortedUnique(days.filter((d) => yearDayMatches(plan.yearDays as number[], d, y)))
+
+    return days.length < 2 ? days : sortedUnique(days)
   }
   if (plan.freq === WEEK) {
     const first = plan.startDay - ((weekdayOf(plan.startDay) - plan.wkst + 7) % 7) + k * n * 7
@@ -258,8 +298,41 @@ export function* walk(plan: Plan, lo: number, hi: number): Generator<number, voi
   }
 }
 
+/**
+ * The rule's first own occurrence at or after `lo`: the loop of `ruleWalls` without the generator, for a rule that has
+ * neither `also` nor `except`. `null` when the rule ends first.
+ */
+function firstOwn(plan: Plan, lo: number): number | null {
+  const sub = plan.freq >= HOURLY
+  let emitted = 0
+  let empty = 0
+
+  for (let k = plan.count !== Infinity ? 0 : firstPeriod(plan, lo); ; k++) {
+    const walls = sub ? dayPeriods(plan, plan.startDay + k) : periodWalls(plan, k)
+
+    if (walls === null) return null
+    if (walls.length === 0) {
+      empty += sub && heavyDay ? 12 : 1
+      if (empty > MAX_EMPTY) return null
+      continue
+    }
+    empty = 0
+    for (const w of walls) {
+      if (w < plan.startWall) continue
+      if (w > plan.until || emitted >= plan.count) return null
+      emitted++
+      if (w >= lo) return w
+    }
+  }
+}
+
 /** The first occurrence at or after `lo`, or `null`. */
 export function firstFrom(plan: Plan, lo: number, hi = Infinity): number | null {
+  if (plan.also.length === 0 && plan.except.size === 0) {
+    const w = firstOwn(plan, lo)
+
+    return w !== null && w <= hi ? w : null
+  }
   for (const w of walk(plan, lo, hi)) return w
 
   return null

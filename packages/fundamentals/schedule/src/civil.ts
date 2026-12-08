@@ -70,27 +70,37 @@ export function weeksInYear(year: number, wkst: number): number {
 }
 
 const pad = (n: number, w: number): string => String(n).padStart(w, '0')
+/** '00' to '99': every month, day, hour, minute and second is written from here, without padding a number each time. */
+const TWO: readonly string[] = Array.from({ length: 100 }, (_, n) => pad(n, 2))
 
 export function writeDate(day: number): PlainDate {
   const p = civilFromDays(day)
+  const y = yearOf(p)
 
-  return `${pad(yearOf(p), 4)}-${pad(monthOf(p), 2)}-${pad(dayOf(p), 2)}` as PlainDate
+  return `${y >= 1000 ? y : pad(y, 4)}-${TWO[monthOf(p)]}-${TWO[dayOf(p)]}` as PlainDate
 }
+
+// The occurrences of a rule share their time of day, so the time text of the last call is usually the one asked for.
+let lastTod = -1
+let lastTime = ''
 
 /** The canonical PlainDateTime of a wall value: seconds and milliseconds appear only when they are not zero. */
 export function writeWall(wall: number): PlainDateTime {
   const day = Math.floor(wall / DAY)
   const tod = wall - day * DAY
-  const h = Math.floor(tod / HOUR)
-  const mi = Math.floor((tod % HOUR) / MINUTE)
-  const s = Math.floor((tod % MINUTE) / 1000)
-  const ms = tod % 1000
-  let time = `${pad(h, 2)}:${pad(mi, 2)}`
 
-  if (s !== 0 || ms !== 0) time += `:${pad(s, 2)}`
-  if (ms !== 0) time += `.${pad(ms, 3)}`
+  if (tod !== lastTod) {
+    const s = Math.floor((tod % MINUTE) / 1000)
+    const ms = tod % 1000
+    let time = `${TWO[Math.floor(tod / HOUR)]}:${TWO[Math.floor((tod % HOUR) / MINUTE)]}`
 
-  return `${writeDate(day)}T${time}` as PlainDateTime
+    if (s !== 0 || ms !== 0) time += `:${TWO[s]}`
+    if (ms !== 0) time += `.${pad(ms, 3)}`
+    lastTod = tod
+    lastTime = time
+  }
+
+  return `${writeDate(day)}T${lastTime}` as PlainDateTime
 }
 
 /** A plain date or date-time as a wall value, and whether it was a date (midnight). Throws a `[Pyreon]` TypeError otherwise. */
