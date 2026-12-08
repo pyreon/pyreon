@@ -76,7 +76,7 @@ describe('stream operations reach native', () => {
   it('emits a stream component per such operation', () => {
     const rooms = mod('rooms.native.tsx')
     expect(rooms).toContain("export const roomEvents = api.endpoint('GET /rooms/:room/events', { responseType: 'stream' })")
-    expect(rooms).toContain('export function RoomEventsStream(props: { room: string; children: (events: readonly SseEvent<RoomEvent>[]) => unknown })')
+    expect(rooms).toContain('export function RoomEventsStream(props: { room: string; children: (events: readonly SseEvent<RoomEvent>[]) => VNodeChild }): VNodeChild {')
     expect(rooms).toContain('roomEvents({ params: { room: props.room }, signal: c.signal, headers: c.headers })')
     const rows = mod('rows.native.tsx')
     // An inline event type is named ONCE (see the emitter note).

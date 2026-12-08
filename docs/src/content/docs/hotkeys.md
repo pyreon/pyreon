@@ -250,7 +250,7 @@ stores, middleware, or app-init code, use the imperative [`registerHotkey()`](#i
 | `scope` | `string` | `'global'` | Shortcut only fires while this scope is active. |
 | `preventDefault` | `boolean` | `true` | Call `e.preventDefault()` before the handler runs. |
 | `stopPropagation` | `boolean` | `false` | Call `e.stopPropagation()` before the handler runs. |
-| `enableOnInputs` | `boolean` | `false` | Fire even when an input / textarea / select / contentEditable is focused. |
+| `enableOnInputs` | `boolean \| ReadonlyArray<InputKind>` | `false` | Fire even when an input / textarea / select / contentEditable is focused. `true` allows all of them; an array allows only the listed kinds (`['input']`). |
 | `description` | `string` | — | Human-readable label, surfaced by `getRegisteredHotkeys()` for help dialogs. |
 | `enabled` | `boolean \| (() => boolean)` | `true` | Whether the shortcut is active. A function is re-evaluated on every keystroke. |
 

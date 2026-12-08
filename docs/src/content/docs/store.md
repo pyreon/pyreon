@@ -1406,70 +1406,40 @@ describe('isolated registry tests', () => {
 
 ## SSR with Concurrent Requests
 
-### The Problem
+### Isolation is automatic on the server
 
-By default, stores use a module-level singleton registry. This works for client-side rendering and single-threaded SSR. However, for concurrent SSR (multiple requests handled in parallel), store state would leak between requests since all requests share the same module-level `Map`.
+A server renders many requests at once in one process, so a single module-level registry would hand one visitor's store state to another. It does not: when `@pyreon/store` is loaded on a server, `@pyreon/runtime-server` installs a per-request registry backed by `AsyncLocalStorage`, and every render (`renderToString`, `renderToStream`, `runWithRequestContext`, and therefore `createHandler`, `createServer` and Zero) gets its own instance of every store. When the request ends, its stores are disposed: each store's `effectScope` is stopped and its plugin cleanups run. In a browser the module-level registry is used, because one process serves one user. You do not need to call anything for this. Code that runs outside a render (middleware, API routes, server actions, startup code) has no request registry and uses the process-wide one, so keep per-visitor state out of stores there; see [Server rendering and per-visitor data](/docs/ssr#server-rendering-and-per-visitor-data).
 
-### The Solution: `setStoreRegistryProvider`
+### A custom provider: `setStoreRegistryProvider`
 
-Use `setStoreRegistryProvider` to inject a per-request isolated registry backed by `AsyncLocalStorage`:
+Under `@pyreon/runtime-server` you cannot replace the per-request registry with your own: on its first render the runtime installs its provider through the same setter, and that replaces any provider set before it. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` is the explicit form of that same wiring, not a way to supply your own. A custom provider applies only with a renderer other than `@pyreon/runtime-server`, or in tests. It must return `undefined` outside a request, which means "use the process-wide registry":
 
 ```ts
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { setStoreRegistryProvider } from '@pyreon/store'
-import { AsyncLocalStorage } from 'node:async_hooks'
 
 const als = new AsyncLocalStorage<Map<string, unknown>>()
 
-setStoreRegistryProvider(() => als.getStore() ?? new Map())
+// Right: undefined outside a request falls back to the process-wide registry.
+setStoreRegistryProvider(() => als.getStore())
+// Wrong: `() => als.getStore() ?? new Map()` makes a throwaway Map for every call outside a
+// request, so a store written there is silently lost on the next read.
+
+// Wrap each request of your own renderer: als.run(new Map(), () => render(app))
 ```
-
-### Full Server Integration
-
-```ts
-import { setStoreRegistryProvider, resetAllStores } from '@pyreon/store'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { renderToString } from '@pyreon/runtime-server'
-import express from 'express'
-import App from './App'
-
-const als = new AsyncLocalStorage<Map<string, unknown>>()
-setStoreRegistryProvider(() => als.getStore() ?? new Map())
-
-const app = express()
-
-app.get('*', (req, res) => {
-  als.run(new Map(), async () => {
-    try {
-      // All stores created during this request are fully isolated
-      const html = await renderToString(<App />)
-      res.send(`<!DOCTYPE html><html><body>${html}</body></html>`)
-    } finally {
-      // Clean up (optional — the Map is GC'd when the async context ends)
-      resetAllStores()
-    }
-  })
-})
-
-app.listen(3000)
-```
-
-This pattern is typically handled automatically by `@pyreon/runtime-server`. You only need to set it up manually if building a custom server integration.
 
 ### How It Works Internally
 
-The store registry is a simple `Map<string, unknown>` accessed through a provider function:
+The store registry is a `Map<string, unknown>` reached through a provider function:
 
 ```ts
-// Default: module-level singleton
+// Default: one module-level registry (what a browser uses)
 const _defaultRegistry = new Map<string, unknown>()
-let _registryProvider: () => Map<string, unknown> = () => _defaultRegistry
-
-// When you call setStoreRegistryProvider, you replace this function:
-setStoreRegistryProvider(() => als.getStore() ?? new Map())
+let _registryProvider: () => Map<string, unknown> | undefined = () => _defaultRegistry
 
 // Every defineStore hook calls getRegistry() to find the right Map:
 function getRegistry(): Map<string, unknown> {
-  return _registryProvider()
+  return _registryProvider() ?? _defaultRegistry
 }
 ```
 

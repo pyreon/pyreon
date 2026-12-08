@@ -11,7 +11,7 @@ import { type } from 'arktype'
 import * as v from 'valibot'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { arktypeSchema } from '../arktype'
+import { arktypeField, arktypeSchema } from '../arktype'
 import { standardSchemaToValidator } from '../schema'
 import { issuesToRecord } from '../utils'
 import { valibotSchema } from '../valibot'
@@ -91,6 +91,21 @@ describe('arktypeSchema — ArkErrors detection', () => {
     const adapter = arktypeSchema(fakeArk)
     expect(adapter.validator({} as never)).toEqual({})
     expect(adapter.parse!({})).toEqual({ ok: true, value: out })
+  })
+
+  const errors = [{ path: ['n'], message: 'n must be a number' }]
+  const brand = { ' arkKind': 'errors', summary: 'n must be a number' }
+
+  it.each([
+    ['ArkType 2: an array of errors that carries the brand', Object.assign([...errors], brand)],
+    ['ArkType 3: a plain object with the brand and the errors in `issues`', { ...brand, issues: errors }],
+  ])('reads %s as a failure', (_shape, failure) => {
+    const fakeArk = ((_: unknown) => failure) as unknown as Parameters<typeof arktypeSchema>[0]
+    const adapter = arktypeSchema(fakeArk)
+
+    expect(adapter.parse!({ n: 'x' })).toEqual({ ok: false, issues: [{ path: 'n', message: 'n must be a number' }] })
+    expect(adapter.validator({ n: 'x' } as never)).toEqual({ n: 'n must be a number' })
+    expect(arktypeField(fakeArk as never)('x', {})).toBe('n must be a number')
   })
 
   it('still detects real ArkType errors', () => {

@@ -14,10 +14,10 @@
  */
 
 import { byTag, isMutation } from '../emit/client'
-import type { HttpMethod, IrDocument, IrOperation, IrParam, IrValidateMode } from './ir'
+import type { HttpMethod, IrDocument, IrOperation, IrValidateMode } from './ir'
 import { closest } from './suggest'
 import { hookOf, isWindowsDeviceName, modelIdent, operationIdent, tagFile, typeIdent } from './naming'
-import { renameRefs } from './walk'
+import { mapOperationTypes, renameRefs } from './walk'
 
 /** What `naming.operation` is told about one operation. */
 export interface LatheOperationNameContext {
@@ -168,7 +168,13 @@ export function applyNaming(doc: IrDocument, naming: LatheNaming | undefined): I
     const rename = (n: string): string => renames.get(n) ?? n
     out = {
       ...out,
-      models: out.models.map((m) => ({ ...m, name: rename(m.name), type: renameRefs(m.type, rename) })),
+      // A CHANGED name is the model's name in every language (`IrModel.stem`); `default` keeps the spec's stem.
+      models: out.models.map((m) => ({
+        ...m,
+        name: rename(m.name),
+        stem: rename(m.name) === m.name ? m.stem : rename(m.name),
+        type: renameRefs(m.type, rename),
+      })),
       operations: out.operations.map((op) => renameOperationRefs(op, rename)),
     }
   }
@@ -196,17 +202,9 @@ export function applyNaming(doc: IrDocument, naming: LatheNaming | undefined): I
   return out
 }
 
-function renameOperationRefs(op: IrOperation, rename: (n: string) => string): IrOperation {
-  const params = (list: readonly IrParam[]): IrParam[] => list.map((p) => ({ ...p, type: renameRefs(p.type, rename) }))
-  return {
-    ...op,
-    pathParams: params(op.pathParams),
-    queryParams: params(op.queryParams),
-    headerParams: params(op.headerParams),
-    cookieParams: params(op.cookieParams),
-    ...(op.body ? { body: { ...op.body, type: renameRefs(op.body.type, rename) } } : {}),
-    ...(op.response ? { response: renameRefs(op.response, rename) } : {}),
-  }
+/** `op` with every reference to a model renamed: parameters, body, response, error bodies and stream event. */
+export function renameOperationRefs(op: IrOperation, rename: (n: string) => string): IrOperation {
+  return mapOperationTypes(op, (t) => renameRefs(t, rename))
 }
 
 /**

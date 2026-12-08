@@ -33,18 +33,20 @@ export function useWindowWidth() {
 
 `onMount` only runs on the client, so `window` access inside is always safe. Return a cleanup function directly from `onMount` — don't pair it with a separate `onUnmount` call.
 
-### 2. Early-return on `typeof` guard
+### 2. Early-return on `isServer`
 
 Preferred when the helper is synchronous and returns a value:
 
 ```ts
+import { isServer } from '@pyreon/reactivity'
+
 export function getViewportSize() {
-  if (typeof window === 'undefined') return { width: 0, height: 0 }
+  if (isServer) return { width: 0, height: 0 }
   return { width: window.innerWidth, height: window.innerHeight }
 }
 ```
 
-The `pyreon/no-window-in-ssr` lint rule recognises `if (typeof window === 'undefined') return …` at function head as a guard for the whole body, so subsequent `window.X` reads are accepted.
+`isServer` / `isClient` from `@pyreon/reactivity` are the one source of truth for the environment: they test for a DOM (`typeof document`), which stays right where a server polyfills `window`. The `pyreon/no-window-in-ssr` rule recognises `if (isServer) return …` at the head of a function as a guard for the whole body, so the `window.X` reads after it are accepted. A hand-written `typeof window === 'undefined'` check works too, but `pyreon/prefer-isserver` warns on it and auto-fixes it to `isServer`.
 
 ## Why
 
@@ -66,7 +68,7 @@ export function useWindowWidth() {
 ```tsx
 // ALSO BROKEN — wraps the hook call, skips registration on SSR client-shell
 function Component() {
-  if (typeof window !== 'undefined') {
+  if (isClient) {
     const size = useWindowWidth()  // mount-order violation in the SSR shell
   }
   // …

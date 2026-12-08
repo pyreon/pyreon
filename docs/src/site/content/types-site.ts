@@ -462,7 +462,7 @@ export interface BlogChannel {
   latest: string                        // label above the newest post on page 1
   readPost: string                      // the link line of the featured post
   list: { title: string; text: string } // the rest of the posts
-  upNext: { title: string; text: string; planned: string } // scheduled posts on the index; planned: "Planned · {date}"
+  upNext: { title: string; text: string; planned: string; more: string } // scheduled posts on the index; planned: "Planned · {date}"; more: "{count} more scheduled, the last on {date}."
   empty: { title: string; text: string }
   tag: { eyebrow: string; title: string; lede: string; posts: [one: string, many: string] }   // {tag}, {count}, {posts}
   pager: string                         // accessible name of the pager

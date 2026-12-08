@@ -205,6 +205,29 @@ Certain props are always excluded from wrapping regardless of their content:
 <div onMouseEnter={fn} />                   // event handler
 ```
 
+### `await` and `yield` in JSX are values
+
+An `await` (or `yield`) written directly in JSX is evaluated once, where the async component's body runs, and is never wrapped:
+
+```tsx
+async function Orders() {
+  return (
+    <section>
+      <OrderList items={await loadOrders()} />
+      <p>{await loadSummary()}</p>
+    </section>
+  )
+}
+```
+
+An accessor cannot hold it: `_rp(() => await loadOrders())` is not valid JavaScript, because a plain arrow is not `async`. Up to 0.55 the compiler wrapped it like any other dynamic expression and the build failed with a parse error (in component props, DOM attributes, children, `<Show when>`, class and style objects, and both SSR emits). Since 0.56 the awaited expression stays as written, and an element tree that holds one is built through `h()` instead of a compiled template, so the `await` runs in the component body.
+
+What follows from "evaluated once":
+
+- A signal read inside the awaited expression is read once, with it. `<p>{await format(count())}</p>` does not update when `count` changes. Await the data, then read signals in a normal reactive position: `const rows = await loadOrders()` and `<p>{rows.length} of {total()}</p>`.
+- An `await` inside a nested function belongs to that function and changes nothing: `onClick={async () => { await save() }}` is an ordinary handler.
+- The `<Defer>` inline form (a child moved into a lazily loaded render prop) skips a child that holds an `await` and warns with `defer-inline/suspending-child`. Await the value into a `const` before the JSX, or use `<Defer>`'s explicit `chunk` prop.
+
 ### Spread Attributes
 
 Spread attributes on a **DOM element** are left unchanged by the compiler — reactivity for a DOM-element spread is handled entirely at the runtime layer (`_applyProps`/`_bindSpread`, see [DOM-element spread is fully first-class](/docs/reactivity-rules)), not at the JSX call site:

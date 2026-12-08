@@ -96,7 +96,7 @@ pyreon loom build . --out=loom-dist --base=/deps/
 
 Prerenders the same five views to plain files — one page per view at its own URL (`/`, `/matrix`, `/cycles`, `/impact`, `/manifests`), so you can link someone straight to the cycles view. The scan is baked in once, so any static host serves it with no backend. Serve it over HTTP (a static host, or locally any static file server): opened straight from `file://`, the browser blocks its module scripts and the view links point at the filesystem root, so you get one view as inert HTML. `--out` defaults to `loom-dist`; `--base` sets the public path for a subdirectory deploy, as an absolute path such as `/deps/` (a relative `./` base does not make `file://` work); `--no-imports` behaves as it does for `scan`. The build is a snapshot — re-run it after dependency changes to refresh.
 
-`loom build` needs `vite`, `@pyreon/vite-plugin` **and** `@pyreon/zero` as dev dependencies (the site is a zero SSG app); when they are missing it names the exact install command. `loom scan` needs none of them.
+`loom build` needs `vite` (`^8.3.8`, the range `@pyreon/zero` requires), `@pyreon/vite-plugin` **and** `@pyreon/zero` as dev dependencies (the site is a zero SSG app); when they are missing it names the exact install command. `loom scan` needs none of them.
 
 ## Configuration
 
