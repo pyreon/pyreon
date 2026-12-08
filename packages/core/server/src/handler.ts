@@ -38,7 +38,13 @@ import {
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
-import { _holdEventStream, _holdResponseBody, _renderPosition, _withHandlerScope } from '@pyreon/runtime-server/internal'
+import {
+  _holdEventStream,
+  _holdResponseBody,
+  _markPerVisitor,
+  _renderPosition,
+  _withHandlerScope,
+} from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
   hasIslandToHydrate,
@@ -57,7 +63,9 @@ import {
   shellDocumentAttrs,
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
-import { provideRequestLocals } from './locals'
+import type { CacheFront } from './cache-front'
+import { _applyMiddlewareHeaders, _headerNames, _setCacheFront } from './cache-front'
+import { _localsCarryVisitorData, provideRequestLocals } from './locals'
 import { recordResponseError, withResponseHooks } from './response-hooks'
 
 
@@ -320,18 +328,23 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     islands: renderModulePreloads(clientPreload?.islands),
   }
 
-  // The handler runs the response hooks middleware registered
-  // (`response-hooks.ts`: a logger, compression) on every response it answers,
-  // unless an outer entry (zero's `createServer`) claimed the request first.
-  const handle = withResponseHooks(async function handler(req: Request): Promise<Response> {
-    const url = new URL(req.url)
-    const path = url.pathname + url.search
+  // Middleware runs once per request: here, or in front of a cache wrapped
+  // around this handler (`front` below), which carries what it produced.
+  const carried = new WeakMap<Request, { ctx: MiddlewareContext; rendered: boolean }>()
+  const middlewareHeaders = new WeakMap<Request, ReadonlySet<string>>()
 
-    // ── Middleware pipeline ────────────────────────────────────────────────────
+  /**
+   * Run the middleware chain for `req`: the context it populated, or the
+   * answer (a middleware's, or a 500). In front of a cache (`front`), the
+   * request is also marked per-visitor when its page will receive visitor
+   * data, inside the same try (a throwing getter answers 500).
+   */
+  async function runMiddleware(req: Request, inFront: boolean): Promise<MiddlewareContext | Response> {
+    const url = new URL(req.url)
     const ctx: MiddlewareContext = {
       req,
       url,
-      path,
+      path: url.pathname + url.search,
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
       locals: {},
       islandLocals: {},
@@ -350,8 +363,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
         const result = await mw(ctx)
         if (result instanceof Response) return _holdEventStream(result, req)
       }
+      if (inFront && _localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     } catch (err) {
-      logServerError('Middleware failed', path, err)
+      logServerError('Middleware failed', ctx.path, err)
       recordResponseError(req, err)
       callOnError(onError, err, req, 'middleware')
       return new Response('Internal Server Error', {
@@ -359,6 +373,40 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
         headers: { 'Content-Type': 'text/plain' },
       })
     }
+    middlewareHeaders.set(req, _headerNames(ctx.headers))
+
+    return ctx
+  }
+
+  const front: CacheFront = {
+    wrap: (cached) => async (req) => {
+      const ctx = await runMiddleware(req, true)
+      if (ctx instanceof Response) return ctx
+      const state = { ctx, rendered: false }
+      carried.set(req, state)
+      const res = await cached(req)
+
+      return state.rendered ? res : _applyMiddlewareHeaders(res, ctx.headers)
+    },
+    middlewareHeaders: (req) => middlewareHeaders.get(req),
+  }
+
+  // The handler runs the response hooks middleware registered
+  // (`response-hooks.ts`: a logger, compression) on every response it answers,
+  // unless an outer entry (zero's `createServer`) claimed the request first.
+  const handle = withResponseHooks(async function handler(req: Request): Promise<Response> {
+    // ── Middleware pipeline ────────────────────────────────────────────────────
+    const state = carried.get(req)
+    let ctx: MiddlewareContext
+    if (state === undefined) {
+      const ran = await runMiddleware(req, false)
+      if (ran instanceof Response) return ran
+      ctx = ran
+    } else {
+      state.rendered = true
+      ctx = state.ctx
+    }
+    const path = ctx.path
 
     // ── PR-S6: HTTP method gating ───────────────────────────────────────────
     // Middleware (API routes, server actions, user middleware) gets first
@@ -532,7 +580,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // through `finish`: a per-visitor request's response grants no shared-cache
   // permission in any header. A nested `createHandler` for the same Request
   // (zero's, behind its ISR gate) joins the outer scope.
-  return _withHandlerScope(handle)
+  return _setCacheFront(_withHandlerScope(handle), front)
 }
 
 /**

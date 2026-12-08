@@ -4,7 +4,9 @@ import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
 import { islandSignaturesExpiring } from './server-island-token'
 import { claimResponseHooks } from './response-hooks'
-import { _detachedRunner, _openHandlerScope, _requestPerVisitor } from '@pyreon/runtime-server/internal'
+import { _detachedRunner, _openHandlerScope, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
+import type { CacheFront } from '@pyreon/server/internal'
+import { _cacheFront, withResponseHooks } from '@pyreon/server/internal'
 import { storedHeaders } from './isr-gate'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -278,22 +280,33 @@ export function createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
 ): ISRHandler {
-  return _createISRHandler(handler, config, false)
+  // A handler that runs middleware itself (`createHandler`, zero's
+  // `createServer`) exposes that phase as a cache front: it runs IN FRONT of
+  // this cache, in the request's handler scope, so the per-visitor rule and
+  // the middleware headers hold here exactly as in `mode: 'isr'` (#5072).
+  // The response hooks are claimed outside it, so they run on a HIT too.
+  const front = _cacheFront(handler)
+  const isr = _createISRHandler(handler, config, front)
+  if (front === undefined) return isr
+  const fronted = Object.assign(_withHandlerScope(withResponseHooks(front.wrap(isr))), isr)
+  _epochProbes.set(fronted, () => _isrEpochEntryCount(isr))
+
+  return fronted
 }
 
 /**
- * @internal `createISRHandler`, told whether zero's pipeline gate sits in
- * FRONT of it (`createServer`'s ISR modes). Only then is a page stored without
- * the headers its request's middleware set: the gate applies each later
- * request's own on top of a cached response (#5012). Any other composition (an
- * outer `createISRHandler` around `createServer` / `createHandler`) has
- * nothing in front to restore them, so the page is stored with every header,
- * as before (a cached page would otherwise lose its security headers).
+ * @internal `createISRHandler` with `front`, the middleware phase that sits in
+ * FRONT of it (zero's pipeline gate in `createServer`'s ISR modes, or the
+ * wrapped handler's own front). Only then is a page stored without the headers
+ * its request's middleware set: the front applies each later request's own on
+ * top of a cached response (#5012). Without one, nothing would put them back
+ * on a cached response, so the page is stored with every header (a cached
+ * page would otherwise lose its security headers).
  */
 export function _createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
-  gated: boolean,
+  front: CacheFront | undefined,
 ): ISRHandler {
   // Pluggable backing store. Default keeps the prior in-memory LRU
   // behaviour byte-identical (same `maxEntries` default, same Map +
@@ -680,7 +693,7 @@ export function _createISRHandler(
       const finalRes = perVisitor ? null : filtered(res)
       if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
-        const headers = storedHeaders(finalRes, req, gated)
+        const headers = storedHeaders(finalRes, req, front)
         await store.set(key, { html, headers, timestamp: Date.now() })
         await recordTags(key, originalReq)
       }
@@ -935,7 +948,7 @@ export function _createISRHandler(
     // Stored (and shared with coalesced requests) WITHOUT the headers this
     // request's middleware set: those belong to this visitor, and the gate
     // applies each later request's own on top of a cached response (#5012).
-    const stored = storedHeaders(res, req, gated)
+    const stored = storedHeaders(res, req, front)
     if (_ticketCurrent(ticket)) {
       await store.set(key, { html, headers: stored, timestamp: Date.now() })
       await recordTags(key, req)

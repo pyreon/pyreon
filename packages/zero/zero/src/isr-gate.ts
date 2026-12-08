@@ -12,7 +12,7 @@
  *
  * The split:
  *
- * - {@link PipelineGate.wrapCache} runs the middleware chain for every request
+ * - {@link PipelineGate.wrap} runs the middleware chain for every request
  *   that reaches the cache. A middleware `Response` answers immediately (never
  *   cached). Otherwise the request's middleware results (`ctx.locals`,
  *   `ctx.headers`) are carried to the render through a `WeakMap<Request>`, and
@@ -28,38 +28,31 @@
  * - A HIT / STALE / coalesced response was rendered for someone else: this
  *   request's middleware headers are applied on top of it, so security
  *   headers, cookies and per-request headers set by middleware reach it too.
+ *
+ * The gate is also `createServer`'s {@link CacheFront}: an outer
+ * `createISRHandler(createServer(...))` runs it in front of its cache the
+ * same way (#5072).
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _localsCarryVisitorData } from '@pyreon/server/internal'
+import type { CacheFront } from '@pyreon/server/internal'
+import { _applyMiddlewareHeaders, _headerNames, _localsCarryVisitorData } from '@pyreon/server/internal'
 import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { recordResponseError } from './response-hooks'
 
 /**
- * The NAMES of the headers the app and route middleware set for a request,
- * recorded when its chain finished (in front of the cache, or in the page
- * handler). Names, not the live object: the render adds headers to the same
- * object afterwards (a server-island signature's expiry), and those are the
- * page's. Weak: an entry lives as long as its `Request`.
- */
-const _middlewareHeaders = new WeakMap<Request, ReadonlySet<string>>()
-
-function headerNames(headers: Headers): ReadonlySet<string> {
-  const names = new Set<string>()
-  headers.forEach((_v, k) => names.add(k))
-  return names
-}
-
-/**
  * `res`'s headers as ISR stores them (and shares them with coalesced
- * requests). Behind the gate (`gated`): WITHOUT the ones the middleware of
- * `req` set (#5012 review H4). Without a gate in front, every header (nothing
- * would put the middleware's back on a cached response).
- * Those belong to that visitor (`x-user: alice`, a rate-limit counter); the
- * gate applies each later request's own middleware headers on top of a
- * cached response. The content type stays (the page's).
+ * requests). With a front (`front`, the middleware phase in front of the
+ * cache): WITHOUT the ones the middleware of `req` set (#5012 review H4) —
+ * those belong to that visitor (`x-user: alice`, a rate-limit counter), and
+ * the front applies each later request's own on top of a cached response.
+ * Names, recorded when the chain finished: the render adds headers to the
+ * same object afterwards (a server-island signature's expiry), and those are
+ * the page's. Without a front, every header (nothing would put the
+ * middleware's back on a cached response). The content type stays (the
+ * page's).
  */
-export function storedHeaders(res: Response, req: Request, gated: boolean): Record<string, string> {
-  const own = gated ? _middlewareHeaders.get(req) : undefined
+export function storedHeaders(res: Response, req: Request, front: CacheFront | undefined): Record<string, string> {
+  const own = front?.middlewareHeaders(req)
   const out: Record<string, string> = {}
   res.headers.forEach((v, k) => {
     if (own !== undefined && k !== 'content-type' && own.has(k)) return
@@ -78,11 +71,10 @@ interface CarriedState {
   rendered: boolean
 }
 
-export interface PipelineGate {
+/** zero's middleware phase as a {@link CacheFront}, shared by every page handler of one `createServer`. */
+export interface PipelineGate extends CacheFront {
   /** The page handler's only middleware — restore the carried state, or run the chain. */
   pageMiddleware: Middleware
-  /** Put the middleware chain in front of a cache wrapping a `pageMiddleware` handler. */
-  wrapCache(cached: RequestHandler): RequestHandler
 }
 
 /** Log line + body match `@pyreon/server`'s `createHandler` for a throwing middleware. */
@@ -95,31 +87,9 @@ function middlewareFailed(path: string, err: unknown): Response {
   })
 }
 
-/**
- * Apply the headers middleware set for THIS request to a response rendered
- * for another one. The stored content type wins (middleware does not choose a
- * page's type; the context starts with the HTML default).
- */
-function applyMiddlewareHeaders(res: Response, headers: Headers): Response {
-  const out = new Headers(res.headers)
-  let changed = false
-  for (const [key, value] of headers) {
-    if (key === 'content-type' || key === 'set-cookie') continue
-    out.set(key, value)
-    changed = true
-  }
-  const cookies = headers.getSetCookie()
-  if (cookies.length > 0) {
-    out.delete('set-cookie')
-    for (const c of cookies) out.append('set-cookie', c)
-    changed = true
-  }
-  if (!changed) return res
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out })
-}
-
 export function createPipelineGate(middleware: readonly Middleware[]): PipelineGate {
   const carried = new WeakMap<Request, CarriedState>()
+  const middlewareHeaders = new WeakMap<Request, ReadonlySet<string>>()
 
   const pageMiddleware: Middleware = async (ctx) => {
     const state = carried.get(ctx.req)
@@ -135,10 +105,13 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       const result = await mw(ctx)
       if (result instanceof Response) return result
     }
-    _middlewareHeaders.set(ctx.req, headerNames(ctx.headers))
+    middlewareHeaders.set(ctx.req, _headerNames(ctx.headers))
   }
 
-  const wrapCache = (cached: RequestHandler): RequestHandler => async (req) => {
+  const wrap = (cached: RequestHandler): RequestHandler => async (req) => {
+    // An outer front of this gate (`createISRHandler(createServer(...))`)
+    // already ran the chain for this request and applies its headers.
+    if (carried.has(req)) return cached(req)
     const url = new URL(req.url)
     const ctx: MiddlewareContext = {
       req,
@@ -162,12 +135,12 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       recordResponseError(req, err)
       return middlewareFailed(ctx.path, err)
     }
-    _middlewareHeaders.set(req, headerNames(ctx.headers))
+    middlewareHeaders.set(req, _headerNames(ctx.headers))
     const state: CarriedState = { locals: ctx.locals, headers: ctx.headers, rendered: false }
     carried.set(req, state)
     const res = await cached(req)
-    return state.rendered ? res : applyMiddlewareHeaders(res, ctx.headers)
+    return state.rendered ? res : _applyMiddlewareHeaders(res, ctx.headers)
   }
 
-  return { pageMiddleware, wrapCache }
+  return { pageMiddleware, wrap, middlewareHeaders: (req) => middlewareHeaders.get(req) }
 }

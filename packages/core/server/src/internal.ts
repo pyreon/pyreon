@@ -15,3 +15,5 @@ export {
 } from './response-hooks'
 export type { ResponseHook, ResponseOutcome } from './response-hooks'
 export { _localsCarryVisitorData, _registerFrameworkLocal } from './locals'
+export type { CacheFront } from './cache-front'
+export { _applyMiddlewareHeaders, _cacheFront, _headerNames, _setCacheFront } from './cache-front'

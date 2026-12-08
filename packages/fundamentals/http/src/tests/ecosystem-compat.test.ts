@@ -151,6 +151,7 @@ describe('@pyreon/zero — api routes', () => {
           path: url.pathname,
           headers: new Headers(),
           locals: {},
+          islandLocals: {},
         })
         if (!response) throw new Error('no route matched')
         return {

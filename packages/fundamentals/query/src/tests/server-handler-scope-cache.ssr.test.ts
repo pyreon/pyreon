@@ -245,8 +245,9 @@ describe('ISR decides from the mark, never from a header (H1)', () => {
     expect(p(await anon.text())).toBe('<p>Hi guest</p>')
   })
 
-  it('bare createISRHandler around createHandler (no gate): the mark set during the render decides, a rebuilding responseFilter cannot override it', async () => {
-    const isr = createISRHandler(createHandler({ App, routes, middleware: [auth] }), {
+  it('createISRHandler around a handler with no cache front (a plain function): the mark set during the render decides, a rebuilding responseFilter cannot override it', async () => {
+    const inner = createHandler({ App, routes, middleware: [auth] })
+    const isr = createISRHandler((req: Request) => inner(req), {
       revalidate: 60,
       responseFilter: (res: Response) => new Response(res.body, { status: res.status, headers: { 'content-type': 'text/html' } }),
     })
@@ -333,6 +334,69 @@ describe('ISR keeps the security headers middleware sets on every HIT (#5067 rev
     await hit.text()
     expect([miss.headers.get('x-isr-cache'), show(miss)]).toEqual(['MISS', EXPECTED])
     expect([hit.headers.get('x-isr-cache'), show(hit)]).toEqual(['HIT', EXPECTED])
+  })
+})
+
+describe('an outer createISRHandler runs the wrapped entry’s middleware in front of its cache (#5072, probe A5)', () => {
+  const tagged: Middleware = (ctx) => {
+    const user = email(ctx.req)
+    if (user) ctx.locals.user = user
+    ctx.headers.set('x-req-for', user ?? 'anon')
+  }
+  const shapes: [string, (middleware: Middleware[]) => (req: Request) => Promise<Response>][] = [
+    ['createISRHandler(createServer(...))', (middleware) => createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } }, middleware }), { revalidate: 60 })],
+    ['createISRHandler(createHandler(...))', (middleware) => createISRHandler(createHandler({ App, routes, middleware }), { revalidate: 60 })],
+    ["createServer mode: 'isr'", (middleware) => isrServer(middleware)],
+  ]
+
+  it.each(shapes)('%s: a signed-in visitor is never served the shared entry; a HIT carries only its own middleware headers', async (_label, make) => {
+    const isr = make([tagged])
+    const seen: string[] = []
+    for (const who of ['alice@x', null, null, 'bob@x', null]) {
+      const res = await isr(new Request('http://x/q', who ? { headers: { 'x-forwarded-email': who } } : {}))
+      seen.push(`${res.headers.get('x-isr-cache')} ${p(await res.text())} for=${res.headers.get('x-req-for')} cc=${res.headers.get('cache-control') ?? '-'}`)
+    }
+    expect(seen).toEqual([
+      'BYPASS <p>Hi alice@x</p> for=alice@x cc=private',
+      'MISS <p>Hi guest</p> for=anon cc=-',
+      'HIT <p>Hi guest</p> for=anon cc=-',
+      'BYPASS <p>Hi bob@x</p> for=bob@x cc=private',
+      'HIT <p>Hi guest</p> for=anon cc=-',
+    ])
+  })
+
+  it.each(shapes)('%s: middleware runs once per request; a middleware answer is never cached', async (_label, make) => {
+    let runs = 0
+    const counting: Middleware = (ctx) => {
+      runs++
+      if (ctx.req.headers.get('x-deny') !== null) return new Response('denied', { status: 401 })
+    }
+    const isr = make([counting])
+    for (let i = 0; i < 3; i++) await (await isr(new Request('http://x/q'))).text()
+    expect(runs).toBe(3)
+    const denied = await isr(new Request('http://x/q', { headers: { 'x-deny': '1' } }))
+    expect([denied.status, await denied.text(), runs]).toEqual([401, 'denied', 4])
+  })
+
+  it('the response hooks middleware registers run on a HIT too, and once on a MISS', async () => {
+    const seen: string[] = []
+    const logger: Middleware = (ctx) => {
+      onResponse(ctx, (res) => {
+        seen.push(res.headers.get('x-isr-cache') ?? '-')
+        return res
+      })
+    }
+    const isr = createISRHandler(createHandler({ App, routes, middleware: [logger] }), { revalidate: 60 })
+    await (await isr(new Request('http://x/q'))).text()
+    await (await isr(new Request('http://x/q'))).text()
+    expect(seen).toEqual(['MISS', 'HIT'])
+  })
+
+  it('the fronted handler keeps the invalidation methods', async () => {
+    const isr = createISRHandler(createHandler({ App, routes }), { revalidate: 60 })
+    await (await isr(new Request('http://x/q'))).text()
+    expect(await isr.revalidateNow('/q')).toEqual({ dropped: true })
+    expect((await isr(new Request('http://x/q'))).headers.get('x-isr-cache')).toBe('MISS')
   })
 })
 
