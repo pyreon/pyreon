@@ -641,14 +641,8 @@ export function createISRHandler(
       // Its own handler scope (the inner handler joins it), so the render's
       // per-visitor mark is read here: a marked render is never stored,
       // whatever its headers or `responseFilter` say (#5012).
-      const scope = _openHandlerScope(req)
-      let perVisitor = false
-      const rendering = scope.run(() => handler(req)).finally(() => {
-        perVisitor = scope.perVisitor
-        scope.release()
-      })
-      const res = await Promise.race([
-        rendering,
+      const { response: res, perVisitor } = await Promise.race([
+        renderInScope(req),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
             controller.abort()
@@ -666,8 +660,8 @@ export function createISRHandler(
       // this, an in-flight revalidation started before the invalidator
       // would re-populate the cache AFTER the delete, defeating the
       // invalidation's intent.
-      const finalRes = config.responseFilter ? (config.responseFilter(res) ?? null) : res
-      if (!perVisitor && finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
+      const finalRes = perVisitor ? null : filtered(res)
+      if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
         const headers = storedHeaders(finalRes, req)
         await store.set(key, { html, headers, timestamp: Date.now() })
