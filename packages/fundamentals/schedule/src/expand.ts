@@ -140,19 +140,27 @@ function dayCandidates(plan: Plan, k: number): number[] | null {
   const n = plan.interval
 
   if (plan.freq === YEAR) {
-    const y = yearOf(civilFromDays(plan.startDay)) + k * n
+    const y = plan.startYear + k * n
 
     return y > 9999 ? null : yearCandidates(plan, y)
   }
   if (plan.freq === MONTH) {
-    const c = civilFromDays(plan.startDay)
-    const index = yearOf(c) * 12 + monthOf(c) - 1 + k * n
+    const index = plan.startMonthIndex + k * n
     const y = Math.floor(index / 12)
 
     if (y > 9999) return null
     const month = (index % 12) + 1
 
-    return sortedUnique((nthOnly(plan) ? nthWeekdayDays(plan, y, month) : monthDayList(plan, y, month)).filter((d) => matches(plan, d)))
+    if (!nthOnly(plan)) return sortedUnique(monthDayList(plan, y, month).filter((d) => matches(plan, d)))
+    // The n-th weekdays of this month already pass the weekday filter and there is no month-day filter: only the month
+    // and year-day filters are left to ask.
+    if (plan.months !== null && !contains(plan.months, month)) return []
+    const days = nthWeekdayDays(plan, y, month)
+
+    stats.candidates += days.length
+    if (plan.yearDays !== null) return sortedUnique(days.filter((d) => yearDayMatches(plan.yearDays as number[], d, y)))
+
+    return days.length < 2 ? days : sortedUnique(days)
   }
   if (plan.freq === WEEK) {
     const first = plan.startDay - ((weekdayOf(plan.startDay) - plan.wkst + 7) % 7) + k * n * 7
@@ -290,8 +298,41 @@ export function* walk(plan: Plan, lo: number, hi: number): Generator<number, voi
   }
 }
 
+/**
+ * The rule's first own occurrence at or after `lo`: the loop of `ruleWalls` without the generator, for a rule that has
+ * neither `also` nor `except`. `null` when the rule ends first.
+ */
+function firstOwn(plan: Plan, lo: number): number | null {
+  const sub = plan.freq >= HOURLY
+  let emitted = 0
+  let empty = 0
+
+  for (let k = plan.count !== Infinity ? 0 : firstPeriod(plan, lo); ; k++) {
+    const walls = sub ? dayPeriods(plan, plan.startDay + k) : periodWalls(plan, k)
+
+    if (walls === null) return null
+    if (walls.length === 0) {
+      empty += sub && heavyDay ? 12 : 1
+      if (empty > MAX_EMPTY) return null
+      continue
+    }
+    empty = 0
+    for (const w of walls) {
+      if (w < plan.startWall) continue
+      if (w > plan.until || emitted >= plan.count) return null
+      emitted++
+      if (w >= lo) return w
+    }
+  }
+}
+
 /** The first occurrence at or after `lo`, or `null`. */
 export function firstFrom(plan: Plan, lo: number, hi = Infinity): number | null {
+  if (plan.also.length === 0 && plan.except.size === 0) {
+    const w = firstOwn(plan, lo)
+
+    return w !== null && w <= hi ? w : null
+  }
   for (const w of walk(plan, lo, hi)) return w
 
   return null
