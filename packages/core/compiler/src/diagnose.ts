@@ -50,6 +50,20 @@ function compilerExportSubpath(name: string): 'analyze' | 'audits' | 'validate' 
 
 export const ERROR_PATTERNS: ErrorPattern[] = [
   {
+    // #5012: `@pyreon/runtime-server` (dev) when an effect / computed registers
+    // with a server request scope that already ended.
+    pattern: /effect\(\) or computed\(\) was created after its server request ended/,
+    diagnose: () => ({
+      cause:
+        "An `effect()` or `computed()` was created after its server request ended: in a timer, an un-awaited promise, or a response body read after the handler returned. The request's reactive scope is already disposed, so it ran once and will never run again.",
+      fix: 'Create it while the request is active. For a streamed response body, return `holdUntilBodyEnds(response, request)` (the server package): the request then stays open until the body has been sent, failed or been cancelled (a `text/event-stream` answer is held automatically). Long-lived reactivity belongs at module load. Work that outlives the response must not rely on request state: capture what it needs in a closure.',
+      fixCode: `// API route: the effect lives as long as the body is open
+GET: ({ request }) => holdUntilBodyEnds(new Response(new ReadableStream({
+  start(c) { effect(() => c.enqueue(encode(price()))) },
+}), { headers: { 'content-type': 'application/x-ndjson' } }), request)`,
+    }),
+  },
+  {
     // Context ownership is LAZY: a component becomes its children's context
     // owner on its first provide(), so a provide() after children mounted is
     // invisible to them (dev warns from @pyreon/core's context.ts).

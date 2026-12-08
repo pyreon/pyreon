@@ -989,7 +989,9 @@ const handler = createHandler({
   mode: 'stream',
   middleware: [
     async (ctx) => {
-      ctx.locals.user = await getUser(ctx.headers.get('cookie'))
+      // Unset for anonymous visitors: a key with a value makes the page per-visitor.
+      const user = await getUser(ctx.req.headers.get('cookie'))
+      if (user) ctx.locals.user = user
     },
     async (ctx) => {
       if (ctx.path.startsWith('/admin') && !ctx.locals.user?.admin) {

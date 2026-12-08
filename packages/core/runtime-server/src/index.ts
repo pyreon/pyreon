@@ -16,7 +16,7 @@
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import { EffectScope, registerSingleton } from '@pyreon/reactivity'
-import { _setRequestOwnerReader } from '@pyreon/reactivity/internal'
+import { _setRequestOwnerReader, _setStoppedScopeAddHook } from '@pyreon/reactivity/internal'
 import {
   _childText,
   _isVNodeLike,
@@ -27,6 +27,7 @@ import {
   setContextStackProvider,
 } from '@pyreon/core/internal'
 import { _setRenderPositionReader } from './render-position'
+import { type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/runtime-server
@@ -368,9 +369,40 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
 // Each request (a bare `renderToString` / `renderToStream`, or a
 // `runWithRequestContext` call) runs in its own ALS store. Concurrent requests
 // never share context frames, registries or reactive owners.
+//
+// Two kinds of frame (#5012). A HANDLER frame is what a server entry
+// (`createHandler`, zero's `createServer`) opens for one incoming request
+// before any user code runs: its middleware, API routes, server actions and
+// response hooks run there. A RENDER frame is what every render API opens
+// (`renderToString`, `renderToStream`, `runWithRequestContext`, so
+// `renderPage`): the page, its loaders, islands, OG images. A render API
+// inherits only a RENDER frame; called from a handler frame it opens a fresh
+// one, exactly as it did on a server with no handler frame at all. So nothing
+// middleware put in its frame (stores, query cache, context, ids, styles) is
+// reachable from the page render: there is no reference path to it. Data goes
+// from middleware to the page only through `ctx.locals`, which marks the
+// request per-visitor (`VisitorMark`).
+
+/**
+ * Whether the response of a request may be stored by a shared cache. Shared by
+ * a handler frame and every render frame opened inside it, so a page render
+ * that received visitor data marks the response the handler sends. It carries
+ * no state the render can read back.
+ */
+interface VisitorMark {
+  perVisitor: boolean
+}
 
 /** One server request: what everything rendered inside it is scoped to. */
 interface RequestCtx {
+  /** See the section comment: a server entry's handler frame, or a render frame. */
+  readonly kind: 'handler' | 'render'
+  /** The `Request` a handler frame serves (a nested entry for the same one joins it). */
+  readonly request: object | undefined
+  /** See {@link VisitorMark}. */
+  readonly mark: VisitorMark
+  /** A handler frame's own styler bag (see `handlerScope`). */
+  readonly styles: Record<string, unknown> | undefined
   /** The request-scoped context stack (`provide()` frames). */
   readonly stack: Map<symbol, unknown>[]
   /**
@@ -391,7 +423,7 @@ interface RequestCtx {
    */
   holds: number
   /** Per-request registries opened with it; disposed with it (`releaseRequest`). */
-  readonly registries: [RegistrySeam, Map<string, unknown>][]
+  readonly registries: Map<string, Map<string, unknown>>
   /**
    * Set on a late Suspense boundary's fork (`forkRequestCtx`): a wait inside
    * the boundary is not a wait of the stream's shell, so it does not release
@@ -442,8 +474,25 @@ const _fallbackStack: Map<symbol, unknown>[] = []
 setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
 _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 
-function newRequestCtx(): RequestCtx {
-  return { stack: [_requestIdFrame()], scope: new EffectScope(), holds: 1, registries: [], position: { path: [], next: 0, scope: undefined } }
+function newRequestCtx(kind: 'handler' | 'render', request: object | undefined, mark: VisitorMark): RequestCtx {
+  return {
+    kind,
+    request,
+    mark,
+    styles: kind === 'handler' ? {} : undefined,
+    stack: [_requestIdFrame()],
+    scope: new EffectScope(),
+    holds: 1,
+    registries: new Map(),
+    position: { path: [], next: 0, scope: undefined },
+  }
+}
+
+/** The active RENDER frame, or `undefined` (none, or a handler frame: a render never inherits one). */
+function activeRender(): RequestCtx | undefined {
+  const active = _contextAls.getStore()
+
+  return active !== undefined && active.kind === 'render' ? active : undefined
 }
 
 /** The next render position under `req` (a slot in tree order). */
@@ -469,6 +518,10 @@ _setRenderPositionReader(() => {
  */
 function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
   return {
+    kind: req.kind,
+    request: req.request,
+    mark: req.mark,
+    styles: req.styles,
     stack: req.stack.slice(),
     scope: req.scope,
     registries: req.registries,
@@ -502,20 +555,19 @@ function releaseRequest(req: RequestCtx): void {
   } catch (err) {
     console.error('[Pyreon SSR] An effect cleanup threw while a request ended:', err)
   }
-  for (const [seam, map] of req.registries) {
+  for (const [name, map] of req.registries) {
+    const key = REGISTRY_DISPOSERS[name]
     const dispose =
-      seam.disposeKey === undefined
+      key === undefined
         ? undefined
-        : (globalThis as unknown as Record<string, undefined | ((m: Map<string, unknown>) => void)>)[
-            seam.disposeKey
-          ]
+        : (globalThis as unknown as Record<string, undefined | ((m: Map<string, unknown>) => void)>)[key]
     if (typeof dispose !== 'function') continue
     try {
-      // Inside the registry's own scope, so a disposer that looks itself up
-      // (a store deleting its entry) finds this request's map.
-      seam.als.run(map, dispose, map)
+      // Inside the request, so a disposer that looks itself up (a store
+      // deleting its entry) finds this request's map.
+      _contextAls.run(req, dispose, map)
     } catch (err) {
-      console.error(`[Pyreon SSR] Disposing the request registry (${seam.disposeKey}) threw:`, err)
+      console.error(`[Pyreon SSR] Disposing the request registry (${key}) threw:`, err)
     }
   }
 }
@@ -527,56 +579,53 @@ function releaseRequest(req: RequestCtx): void {
 // correct in a browser — one process, one user — and a cross-request bleed on a
 // server, where one process serves everyone.
 //
-// Each such registry gets its OWN AsyncLocalStorage here (own = no key
-// collisions between packages) and is wired from the `globalThis` seam that
-// package publishes when it loads on a server. `@pyreon/store` was fixed this
-// way first; `@pyreon/storage` and `@pyreon/state-tree` had the identical shape
-// and were not swept with it.
+// Each request owns one map per registry name (`RequestCtx.registries`),
+// created on first use. The packages ask for it on EVERY registry access
+// through one resolver published here, so the order in which a package and
+// this module load does not matter: a request opened before `@pyreon/store`
+// first loads (a lazy route chunk importing it mid-request) still gets its own
+// store map (#5012 review F12). Before, each package published a setter that
+// this module wired only when a request OPENED, so every request already in
+// flight when the package loaded fell back to the process-wide default map,
+// shared with every other request in that window.
 //
-// Activated lazily, per render — see `tryAutoWireRegistryIsolation`.
-
-interface RegistrySeam {
-  /** The `globalThis` property the owning package publishes its setter on. */
-  readonly seamKey: string
-  /**
-   * The `globalThis` property the owning package publishes its registry
-   * DISPOSER on, called with a request's map when the request ends. Only a
-   * package whose entries own something beyond the map (a store's own
-   * `effectScope` and plugin cleanups) needs one: dropping the map would leave
-   * those subscribed to whatever outlives the request.
-   */
-  readonly disposeKey?: string
-  readonly als: AsyncLocalStorage<Map<string, unknown>>
-  active: boolean
-}
-
-const _storeAls = new AsyncLocalStorage<Map<string, unknown>>()
-
-const _registrySeams: RegistrySeam[] = [
-  {
-    seamKey: '__PYREON_STORE_SET_REGISTRY_PROVIDER__',
-    disposeKey: '__PYREON_STORE_DISPOSE_REGISTRY__',
-    als: _storeAls,
-    active: false,
-  },
-  {
-    seamKey: '__PYREON_STORAGE_SET_REGISTRY_PROVIDER__',
-    als: new AsyncLocalStorage<Map<string, unknown>>(),
-    active: false,
-  },
-  {
-    seamKey: '__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__',
-    als: new AsyncLocalStorage<Map<string, unknown>>(),
-    active: false,
-  },
-]
-
-/** The store's seam — `configureStoreIsolation` is its public, explicit path. */
-const _storeSeam = _registrySeams[0] as RegistrySeam
+// `undefined` outside a request: the package then uses its process default,
+// the documented behaviour outside a server request (a browser, a script).
 
 /**
- * Wire up per-request store isolation.
- * Call once at server startup, passing a `setStoreRegistryProvider` function.
+ * Per registry name, the `globalThis` property its package publishes a
+ * DISPOSER on, called with a request's map when the request ends. Only a
+ * package whose entries own something beyond the map (a store's own
+ * `effectScope` and plugin cleanups) needs one: dropping the map would leave
+ * those subscribed to whatever outlives the request.
+ */
+const REGISTRY_DISPOSERS: Readonly<Record<string, string>> = {
+  store: '__PYREON_STORE_DISPOSE_REGISTRY__',
+}
+
+/** The active request's map for registry `name`, created on first use; `undefined` outside a request. */
+function requestRegistry(name: string): Map<string, unknown> | undefined {
+  const req = _contextAls.getStore()
+  if (req === undefined) return undefined
+  let map = req.registries.get(name)
+  if (map === undefined) {
+    map = new Map<string, unknown>()
+    req.registries.set(name, map)
+  }
+
+  return map
+}
+
+;(
+  globalThis as { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined }
+).__PYREON_REQUEST_REGISTRY__ = requestRegistry
+
+/**
+ * Wire up per-request store isolation through an explicit setter.
+ *
+ * No longer needed: `@pyreon/store` resolves its registry through the
+ * request on every access by itself. Kept for code that calls it (it installs
+ * the same per-request provider).
  *
  * @example
  * import { configureStoreIsolation } from "@pyreon/runtime-server"
@@ -585,69 +634,99 @@ const _storeSeam = _registrySeams[0] as RegistrySeam
 export function configureStoreIsolation(
   setStoreRegistryProvider: (fn: () => Map<string, unknown> | undefined) => void,
 ): void {
-  // Return the ALS store, or `undefined` — NOT a fresh Map. Outside a render
-  // there is no request scope, and fabricating a throwaway map for those calls
-  // means a store written outside a render is silently dropped on the next
-  // read. `undefined` tells the registry to use its process default, so
-  // isolation applies exactly where it has something to say.
-  setStoreRegistryProvider(() => _storeAls.getStore())
-  _storeSeam.active = true
+  // Return the request's map, or `undefined` — NOT a fresh Map. Outside a
+  // request, fabricating a throwaway map means a store written there is
+  // silently dropped on the next read. `undefined` tells the registry to use
+  // its process default.
+  setStoreRegistryProvider(() => requestRegistry('store'))
 }
 
 /**
- * Auto-wire per-request store isolation from the `globalThis` seam
- * `@pyreon/store` publishes when it loads on a server.
- *
- * `configureStoreIsolation` is the explicit path and still wins, but nobody was
- * on it: `@pyreon/server` and `@pyreon/zero` own the server and neither depends
- * on `@pyreon/store` — which is exactly why the API takes a setter as an
- * argument — so the only party who could opt in was the application author, via
- * a paragraph in a package they never import. The default was a process-global
- * registry shared by every concurrent request.
- *
- * Consulted LAZILY, per render rather than at module init, because import order
- * is not ours to choose: this module may well evaluate before the app first
- * imports `@pyreon/store`. One `globalThis` property read per render call is
- * not measurable against rendering a page.
- */
-function tryAutoWireRegistryIsolation(seam: RegistrySeam): void {
-  const setProvider = (
-    globalThis as unknown as Record<
-      string,
-      undefined | ((fn: () => Map<string, unknown> | undefined) => void)
-    >
-  )[seam.seamKey]
-  if (typeof setProvider !== 'function') return
-  // Return the ALS store, or `undefined` — NOT a fresh Map. See
-  // `configureStoreIsolation`'s note: fabricating a throwaway map outside a
-  // request silently drops whatever was written there.
-  setProvider(() => seam.als.getStore())
-  seam.active = true
-}
-
-/**
- * Open a request — a fresh context stack and owner scope, plus a fresh
- * per-request registry for every isolatable package that is actually loaded (a
- * no-op for each one that is absent) — and run `fn` inside it. The opener holds
- * the request and must `releaseRequest` it exactly once.
- *
- * Nested `als.run` rather than one shared Map: a single map would let two
- * packages collide on the same user key, and each package's provider must be
- * able to answer `undefined` for its own scope independently.
+ * Open a request — a fresh context stack and owner scope; its registries are
+ * created on first use — and run `fn` inside it. The opener holds the request
+ * and must `releaseRequest` it exactly once.
  */
 function openRequest<T>(fn: (req: RequestCtx) => T): T {
-  const req = newRequestCtx()
-  let call = (): T => _contextAls.run(req, fn, req)
-  for (const seam of _registrySeams) {
-    if (!seam.active) tryAutoWireRegistryIsolation(seam)
-    if (!seam.active) continue
-    const map = new Map<string, unknown>()
-    req.registries.push([seam, map])
-    const inner = call
-    call = () => seam.als.run(map, inner)
+  // A render opened inside a handler (or another render) shares its mark, so
+  // visitor data this render receives marks the response that frame sends.
+  const req = newRequestCtx('render', undefined, _contextAls.getStore()?.mark ?? { perVisitor: false })
+
+  return _contextAls.run(req, fn, req)
+}
+
+// ─── Handler frames (#5012) ──────────────────────────────────────────────────
+// See `./request-scope`. The handler frame gets its own styler bag, so rules a
+// render it calls directly inserts (an email) stay in this request and never
+// reach the process-wide buffer; `withStylerSSRScope` never hands it to a
+// page render.
+
+function handlerScope(req: RequestCtx): HandlerScope {
+  let held = true
+  const bag = req.styles ?? {}
+  const release = (): void => {
+    if (!held) return
+    held = false
+    // Inside the request, so release-time lookups (a store disposing itself)
+    // resolve to it.
+    _contextAls.run(req, releaseRequest, req)
   }
 
-  return call()
+  return {
+    run: (fn) => _stylerSSRAls.run(bag, () => _contextAls.run(req, fn)),
+    get perVisitor() {
+      return req.mark.perVisitor
+    },
+    finish(response) {
+      const out = req.mark.perVisitor ? _privateResponse(response) : response
+      release()
+      return out
+    },
+    release,
+  }
+}
+
+_setRequestScopeImpl({
+  openHandler(request) {
+    const active = _contextAls.getStore()
+    // The same `Request` while its handler frame is open: zero's inner
+    // `createHandler` behind its ISR gate. Anything else gets its own frame.
+    if (active !== undefined && active.kind === 'handler' && active.request === request && active.holds > 0) {
+      return handlerScope(holdRequest(active))
+    }
+
+    return handlerScope(newRequestCtx('handler', request, { perVisitor: false }))
+  },
+  holdActive() {
+    const active = _contextAls.getStore()
+    if (active === undefined || active.kind !== 'handler' || active.holds <= 0) return undefined
+
+    return handlerScope(holdRequest(active))
+  },
+  markPerVisitor() {
+    const active = _contextAls.getStore()
+    if (active !== undefined) active.mark.perVisitor = true
+  },
+  perVisitor() {
+    return _contextAls.getStore()?.mark.perVisitor === true
+  },
+  outside: (fn) => _contextAls.exit(() => _stylerSSRAls.exit(fn)),
+})
+
+// Dev: an effect / computed created after its request ended (an un-awaited
+// promise, a body read after the handler returned) is disposed at once and
+// never runs again. Say so instead of failing silently.
+if (process.env.NODE_ENV !== 'production') {
+  let warned = false
+  _setStoppedScopeAddHook((scope) => {
+    if (warned || _contextAls.getStore()?.scope !== scope) return
+    warned = true
+    console.warn(
+      '[Pyreon] An effect() or computed() was created after its server request ended (in a timer, an un-awaited ' +
+        'promise, or a response body read after the handler returned). It ran once and will never run again. ' +
+        'Create it while the request is active; for a streamed response body, return holdUntilBodyEnds(response) ' +
+        "from @pyreon/server so the request stays open until the body ends.",
+    )
+  })
 }
 
 /** Render `root` under `req`, which the caller holds; release it when the render ends. */
@@ -704,7 +783,10 @@ const _stylerSSRAls = new AsyncLocalStorage<Record<string, unknown>>()
  * no longer depends on which pages rendered before it.
  */
 function withStylerSSRScope<T>(fn: () => T): T {
-  if (_stylerSSRAls.getStore() !== undefined) return fn()
+  // Reuse the active bag only inside a render frame (a nested render). A
+  // handler frame's bag holds the rules ITS renders inserted (an email built
+  // in an API route); the page render must never see them.
+  if (_stylerSSRAls.getStore() !== undefined && activeRender() !== undefined) return fn()
   return _stylerSSRAls.run({}, fn)
 }
 
@@ -815,7 +897,10 @@ export async function renderToString(root: VNode | null): Promise<string> {
   // Per-component trims restore the stack to each component's entry length, so
   // inherited request frames survive the render untouched. Bare calls (no
   // surrounding request context) keep the fresh isolated stack.
-  const active = _contextAls.getStore()
+  // Only a RENDER frame is inherited: called from a handler frame (an email
+  // rendered by an API route) this opens a fresh request, as on a server with
+  // no handler frame, so the render never sees the handler's state (#5012).
+  const active = activeRender()
   if (active !== undefined) return renderHeld(holdRequest(active), root)
   // NOT `withStylerSSRScope` — see its doc comment. String-mode SSR reads the
   // buffer AFTER this returns, which is the documented pattern; scoping here
@@ -1162,7 +1247,8 @@ class StreamRequestHold {
   private req: RequestCtx | undefined
 
   run(body: () => Promise<void>): Promise<void> {
-    const active = _contextAls.getStore()
+    // Inherits a RENDER frame only (see `renderToString`).
+    const active = activeRender()
     if (active !== undefined) {
       this.req = holdRequest(active)
       return body()
@@ -1587,7 +1673,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
   // inside an active `_contextAls` run, so `getStore()` is defined here.
   /* v8 ignore next */
-  const req = _contextAls.getStore() ?? newRequestCtx()
+  const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, { perVisitor: false })
 
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)

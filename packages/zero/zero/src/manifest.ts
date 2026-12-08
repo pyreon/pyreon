@@ -297,7 +297,7 @@ plugins: [pyreon(), zero({ mode: 'ssr', adapter: denoAdapter() })]   // Deno.ser
       signature:
         'function createISRHandler(handler: (req: Request) => Promise<Response>, config: ISRConfig): ISRHandler',
       summary:
-        "Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-`cacheKey`-derived key), and served stale until expiry while a background revalidate fires. An entry whose server-island signatures are past half their lifetime (`x-pyreon-island-expires`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned `ISRHandler` is still a callable `(req) => Promise<Response>` for `Bun.serve({ fetch: ... })`, but ALSO exposes imperative invalidation: `.revalidateNow(key)` drops one entry (returns `{ dropped: boolean }`), `.revalidateAll()` drops everything (when the store implements `clear()`), and `.revalidateTag(tag)` drops every entry recorded under a tag (returns `{ dropped: number }`) — pair with `config.tagsForRequest(req) => string[]`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. `config.store` swaps the backing (`createMemoryStore` default; `createFsStore(dir)` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route `revalidate` export + `Adapter.revalidate`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a `mode: 'isr'` app with per-route `revalidate` exports gets BOTH.",
+        "Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-`cacheKey`-derived key), and served stale until expiry while a background revalidate fires. Around `createHandler` or zero's `createServer` it runs their middleware IN FRONT of the cache, in the request's handler scope, as `mode: 'isr'` does: middleware runs once per request (a HIT too), a request whose `ctx.locals` carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and response hooks run on every response. An entry whose server-island signatures are past half their lifetime (`x-pyreon-island-expires`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned `ISRHandler` is still a callable `(req) => Promise<Response>` for `Bun.serve({ fetch: ... })`, but ALSO exposes imperative invalidation: `.revalidateNow(key)` drops one entry (returns `{ dropped: boolean }`), `.revalidateAll()` drops everything (when the store implements `clear()`), and `.revalidateTag(tag)` drops every entry recorded under a tag (returns `{ dropped: number }`) — pair with `config.tagsForRequest(req) => string[]`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. `config.store` swaps the backing (`createMemoryStore` default; `createFsStore(dir)` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route `revalidate` export + `Adapter.revalidate`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a `mode: 'isr'` app with per-route `revalidate` exports gets BOTH.",
       example: `import { createISRHandler, createServer } from '@pyreon/zero/server'
 
 const ssrHandler = createServer({ routes })
@@ -743,16 +743,18 @@ plugins: [pyreon(), zero({
     {
       name: 'useRequestLocals',
       kind: 'hook',
-      signature: 'function useRequestLocals(): Record<string, unknown>',
+      signature: 'function useRequestLocals(): Readonly<RequestLocals>',
       summary:
-        'Bridge middleware-attached request locals into the component tree. Middleware sets `ctx.locals.user = currentUser`; components call `useRequestLocals()` to read during SSR (also works inside server-island fragments and server loaders). IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Non-generic: cast the fields you read. Returns an empty record outside a request context.',
+        'Bridge middleware-attached request locals into the component tree: the ONE channel from middleware to the page (middleware, API routes and actions run in their own request scope, so a store or query client they fill never reaches the page). Middleware sets `ctx.locals.user = currentUser` (leave it UNSET for anonymous visitors); components call `useRequestLocals()` to read a frozen snapshot during SSR (also inside server-island fragments and server loaders). A key set to a value makes the response per-visitor: `Cache-Control: private`, no shared-cache header, never stored or served by ISR. IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Type keys by augmenting `RequestLocals`. Returns an empty record outside a request context.',
       mistakes: [
         'Importing from `@pyreon/zero` or `@pyreon/zero/server` — the only home is `@pyreon/server`',
-        'Calling with a type argument — the API is non-generic; cast the read instead',
+        'Calling with a type argument — the API is non-generic; augment `RequestLocals` instead',
+        'Setting the key for anonymous visitors too — their pages then lose ISR and CDN caching; leave it unset',
       ],
       example: `// middleware
 async function authMiddleware(ctx, next) {
-  ctx.locals.user = await verifyToken(ctx.req.headers.get('authorization'))
+  const user = await verifyToken(ctx.req.headers.get('authorization'))
+  if (user) ctx.locals.user = user // unset for anonymous visitors: their pages stay cacheable
   return next()
 }
 

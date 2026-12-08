@@ -16,7 +16,7 @@
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
-import { REMOTE_ADDRESS } from '@pyreon/server'
+import { REMOTE_ADDRESS, remoteAddress } from '@pyreon/server'
 import { describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
 import { dataEndpointTarget } from '../data-endpoint-middleware'
@@ -92,9 +92,11 @@ describe('the data endpoint gates and serves ONE target', () => {
 describe('middleware runs before an ISR cache HIT', () => {
   const ipAllowlist = (calls: { n: number }): Middleware => (ctx) => {
     calls.n++
-    ctx.headers.set('x-gate', String(ctx.locals.remoteAddress))
-    if (ctx.locals.remoteAddress !== '10.0.0.5') return new Response('Forbidden', { status: 403 })
-    ctx.locals.who = 'insider'
+    // The socket peer is on the Request (#5012); nothing goes into
+    // `ctx.locals`, which would make the page per-visitor (never cached).
+    const ip = remoteAddress(ctx.req)
+    ctx.headers.set('x-gate', String(ip))
+    if (ip !== '10.0.0.5') return new Response('Forbidden', { status: 403 })
   }
   const from = (ip: string, path = '/internal', init?: RequestInit) => {
     const r = req(path, init)

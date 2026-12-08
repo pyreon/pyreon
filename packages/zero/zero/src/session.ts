@@ -19,6 +19,7 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { useRequestLocals } from '@pyreon/server'
+import { _registerFrameworkLocal } from '@pyreon/server/internal'
 import {
   createSigner,
   markPrivate,
@@ -71,6 +72,18 @@ const SESSION_LOCAL = '__pyreonSession'
 // Request → session, so loaders (which receive only `request`) can reach it.
 // A WeakMap keyed by the Request object: collected with the request.
 const byRequest = new WeakMap<Request, Session>()
+// Session → whether its verified data is non-empty, read WITHOUT `touch()`.
+const _hasData = new WeakMap<object, () => boolean>()
+
+// `ctx.locals` reaches the page, and a key set to a value there makes the
+// response per-visitor (#5012). The session object is set on every request,
+// for anonymous visitors too: it counts only when it holds data. An object
+// this module did not create counts.
+_registerFrameworkLocal(SESSION_LOCAL, (value) => {
+  const hasData = typeof value === 'object' && value !== null ? _hasData.get(value) : undefined
+
+  return hasData === undefined || hasData()
+})
 
 function isLocalHttp(url: URL): boolean {
   return url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]')
@@ -147,6 +160,7 @@ export function sessionMiddleware(options: SessionOptions): Middleware {
         await commit()
       },
     }
+    _hasData.set(session, () => Object.keys(data).length > 0)
     ctx.locals[SESSION_LOCAL] = session
     byRequest.set(ctx.req, session)
   }

@@ -7,7 +7,7 @@ import type { CreateActionMiddlewareOptions } from './actions-core'
 import { createActionRerenderMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApp } from './app'
-import { createISRHandler } from './isr'
+import { _createISRHandler } from './isr'
 import type { PipelineGate } from './isr-gate'
 import { createPipelineGate } from './isr-gate'
 import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipeline'
@@ -16,6 +16,9 @@ import { withRouteOgMeta } from './og-route'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
+import { _withHandlerScope } from '@pyreon/runtime-server/internal'
+import type { CacheFront } from '@pyreon/server/internal'
+import { _setCacheFront } from '@pyreon/server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -260,7 +263,11 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // The page handlers' only middleware: it runs `allMiddleware`, except for a
   // request whose middleware already ran in front of the ISR cache (see
   // `isr-gate.ts`) — a cache must never sit in front of the gates.
-  const gate = createPipelineGate(allMiddleware)
+  // The legacy `notFoundComponent` (no `_404` route) answers LAST in the chain:
+  // after middleware, API routes and endpoints, only for a page request that
+  // matches no route (#5067 review).
+  const notFound = legacyNotFoundMiddleware(options)
+  const gate = createPipelineGate(notFound ? [...allMiddleware, notFound] : allMiddleware, options.onError)
 
   const { App } = createApp({
     routes: options.routes,
@@ -370,42 +377,65 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // `options.notFoundComponent` is a legacy fallback for apps that
   // don't carry `_404.tsx` in their routes tree. When set AND the
   // routes tree has no reachable `notFoundComponent`, we render the
-  // standalone shape as a final fallback. The canonical pattern is
-  // `_404.tsx` inside a `_layout.tsx` directory — that goes through
-  // PR L5's router-driven path and gets layout chrome for free.
+  // standalone shape as the LAST middleware (`legacyNotFoundMiddleware`,
+  // wired into the gate above). The canonical pattern is `_404.tsx` inside a
+  // `_layout.tsx` directory — that goes through PR L5's router-driven path
+  // and gets layout chrome for free.
   // `withResponseHooks` (from `@pyreon/server`) claims the request at this,
   // the OUTERMOST layer, so the response hooks middleware registered (a
   // logger, compression) run on the FINAL response: outside the ISR cache
   // (which stores identity bodies) and after `og:image` injection (which
   // rewrites the HTML). The `createHandler`s composed inside see the request
   // claimed and leave the hooks alone.
-  if (!options.notFoundComponent) return withPipelineOptions(withResponseHooks(handler), options)
+  // The request's HANDLER scope is opened outside everything (#5012): the ISR
+  // gate's middleware, API routes, actions and the response hooks run in it,
+  // and every response leaves through its exit (the per-visitor header rule).
+  // The page render opens its own scope; the inner `createHandler`s join this
+  // one for the same Request.
+  // This entry's cache front: an outer `createISRHandler(createServer(...))`
+  // runs the middleware in front of its cache through it (#5072).
+  const front = serverCacheFront(gate, isEndpoint, handler)
 
+  return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
+}
+
+/**
+ * The legacy `notFoundComponent` fallback (no `_404` route in the tree) as the
+ * LAST middleware of the chain: a GET/HEAD page request that matches no route
+ * gets the standalone 404 page, with the headers middleware set for it. Every
+ * earlier middleware, API route and framework endpoint has answered first.
+ * `undefined` when there is no legacy component or the tree has its own 404.
+ */
+function legacyNotFoundMiddleware(options: CreateServerOptions): Middleware | undefined {
   const NotFound = options.notFoundComponent
-  const hasRouteTreeNotFound = routeTreeHasNotFound(options.routes)
+  if (!NotFound || routeTreeHasNotFound(options.routes)) return undefined
 
-  return withPipelineOptions(withResponseHooks(async (req: Request) => {
-    // Route-tree notFoundComponent present → handler handles 404 via
-    // resolveRoute's `isNotFound` fallback (PR L5). Skip the legacy
-    // wrapper entirely — handler.ts sets status 404 + renders layout
-    // chrome correctly.
-    if (hasRouteTreeNotFound) return handler(req)
+  return async (ctx) => {
+    if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') return undefined
+    if (routePatternsCache(options.routes).some((p) => matchPattern(p, ctx.url.pathname))) return undefined
+    const headers = new Headers(ctx.headers)
+    headers.set('Content-Type', 'text/html; charset=utf-8')
 
-    // Legacy fallback: routes tree has no notFoundComponent but the
-    // caller passed `options.notFoundComponent`. Run the URL-pattern
-    // check + standalone render for backward compat.
-    const url = new URL(req.url)
-    const pathname = url.pathname
-    if (!routePatternsCache(options.routes).some((p) => matchPattern(p, pathname))) {
-      const fullHtml = await render404Page(NotFound, options.template)
-      return new Response(fullHtml, {
-        status: 404,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-      })
-    }
+    return new Response(await render404Page(NotFound, options.template), { status: 404, headers })
+  }
+}
 
-    return handler(req)
-  }), options)
+/**
+ * `createServer`'s cache front (#5072): the gate, for page requests.
+ * Endpoints and non-GET/HEAD requests skip the outer cache and go straight to
+ * `handler`, which runs their middleware through `createHandler`, as
+ * `mode: 'isr'` routes them around its own cache.
+ */
+function serverCacheFront(gate: PipelineGate, isEndpoint: (pathname: string) => boolean, handler: RequestHandler): CacheFront {
+  return {
+    wrap: (cached) => {
+      const fronted = gate.wrap(cached)
+
+      return (req) =>
+        (req.method !== 'GET' && req.method !== 'HEAD') || isEndpoint(new URL(req.url).pathname) ? handler(req) : fronted(req)
+    },
+    middlewareHeaders: (req) => gate.middlewareHeaders(req),
+  }
 }
 
 /**
@@ -504,7 +534,7 @@ export function wirePerRouteModes(
   // gates as a render); without a gate (tests, custom embeddings) the cache
   // wraps a handler that runs its own middleware, as before.
   const isrHandler = needsIsr
-    ? gateCache(createISRHandler(isrBase, config.isr ?? { revalidate: 60 }), gate)
+    ? gateCache((front) => _createISRHandler(isrBase, config.isr ?? { revalidate: 60 }, front), gate)
     : null
   // CSR shell for 'spa' routes: the built template with the injection
   // placeholders blanked. `startClient` sees no SSR content and takes the
@@ -529,7 +559,7 @@ export function wirePerRouteModes(
   // The CSR shell is a response too: the app and route middleware (redirects,
   // security headers) run before it is served.
   const serveSpaShell: RequestHandler = gate
-    ? gate.wrapCache(async () => spaShellResponse())
+    ? gate.wrap(async () => spaShellResponse())
     : async () => spaShellResponse()
 
   const basePrefix = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
@@ -565,7 +595,7 @@ export function wireRenderMode(
       // didn't provide config.isr — beats silently falling back to
       // SSR (which is what the pre-PR-S5 code did).
       const isrConfig = config.isr ?? { revalidate: 60 }
-      const isr = gateCache(createISRHandler(baseHandler, isrConfig), gate)
+      const isr = gateCache((front) => _createISRHandler(baseHandler, isrConfig, front), gate)
       if (!isEndpoint) return isr
       return (req) => (isEndpoint(new URL(req.url).pathname) ? baseHandler(req) : isr(req))
     }
@@ -584,9 +614,12 @@ export function wireRenderMode(
   }
 }
 
-/** The cache behind the middleware chain when a gate is supplied (`isr-gate.ts`). */
-function gateCache(cached: RequestHandler, gate: PipelineGate | undefined): RequestHandler {
-  return gate ? gate.wrapCache(cached) : cached
+/**
+ * The cache behind the middleware chain when a gate is supplied
+ * (`isr-gate.ts`). `makeCache(front)` is given the gate when it is in front.
+ */
+function gateCache(makeCache: (front: CacheFront | undefined) => RequestHandler, gate: PipelineGate | undefined): RequestHandler {
+  return gate ? gate.wrap(makeCache(gate)) : makeCache(undefined)
 }
 
 /** Walk the route tree looking for any record with a `notFoundComponent`. */

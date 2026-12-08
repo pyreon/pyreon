@@ -261,15 +261,15 @@ describe('forwarded headers are only read when a proxy is declared', () => {
     const mw = rateLimitMiddleware({ max: 1, window: 60 })
 
     const a = ctxWith({ 'X-Forwarded-For': 'spoofed' })
-    a.locals['remoteAddress'] = '203.0.113.9'
+    ;((a.req as unknown) as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '203.0.113.9'
     mw(a)
 
     const b = ctxWith({ 'X-Forwarded-For': 'spoofed-differently' })
-    b.locals['remoteAddress'] = '203.0.113.9'
+    ;((b.req as unknown) as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '203.0.113.9'
     expect(mw(b)?.status).toBe(429) // same peer → same bucket
 
     const c = ctxWith({})
-    c.locals['remoteAddress'] = '203.0.113.10'
+    ;((c.req as unknown) as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '203.0.113.10'
     expect(mw(c)).toBeUndefined() // different peer → own bucket
 
     expect(warn).not.toHaveBeenCalled()
@@ -287,5 +287,33 @@ describe('forwarded headers are only read when a proxy is declared', () => {
     expect(mw(ctxWith({ Authorization: 'Bearer t', 'X-Forwarded-For': 'two' }))?.status).toBe(429)
     expect(warn).not.toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+describe('the removed ctx.locals.remoteAddress (#5067)', () => {
+  it('a custom keyFn that still reads it gets a [Pyreon] warning once in dev; the key is not page data; production has no such property', async () => {
+    const { createTestContext } = await import('../testing')
+    const { _localsCarryVisitorData, _newLocals } = await import('@pyreon/server/internal')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const mw = rateLimitMiddleware({ max: 1, window: 60, keyFn: (ctx) => String(ctx.locals.remoteAddress) })
+      const first = createTestContext('/api')
+      expect(mw(first)).toBeUndefined()
+      expect(mw(createTestContext('/api'))?.status).toBe(429) // the one-bucket symptom the warning names
+      const said = warn.mock.calls.filter((c) => String(c[0]).includes('[Pyreon] ctx.locals.remoteAddress is no longer set'))
+      expect(said).toHaveLength(1)
+      expect([Object.keys(first.locals), _localsCarryVisitorData(first.locals)]).toEqual([[], false])
+      first.locals.remoteAddress = '10.0.0.1'
+      expect([first.locals.remoteAddress, Object.keys(first.locals), _localsCarryVisitorData(first.locals)]).toEqual(['10.0.0.1', ['remoteAddress'], true])
+      const env = process.env.NODE_ENV
+      process.env.NODE_ENV = 'production'
+      try {
+        expect('remoteAddress' in _newLocals()).toBe(false)
+      } finally {
+        process.env.NODE_ENV = env
+      }
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
