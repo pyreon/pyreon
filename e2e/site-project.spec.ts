@@ -1,5 +1,5 @@
 import { expect, type Browser, type Page, test } from '@playwright/test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { SITE_LINKS } from '../docs/src/site-links'
 import { auditContrast, SITE_WIDTHS } from './site-audit'
@@ -24,7 +24,21 @@ function postsOfBuild(): string[] {
   return [...rss.matchAll(/<link>https:\/\/pyreon\.dev\/blog\/([a-z0-9-]+)<\/link>/g)].map((m) => m[1] as string)
 }
 
+/** Every index page of this build, in order: `/blog`, then `/blog/page/2` … `/blog/page/N`. */
+function indexPagesOfBuild(): string[] {
+  const dir = resolve(DIST, 'blog/page')
+  const numbers = existsSync(dir)
+    ? readdirSync(dir)
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n > 1)
+        .sort((a, b) => a - b)
+    : []
+
+  return ['/blog', ...numbers.map((n) => `/blog/page/${n}`)]
+}
+
 const posts = postsOfBuild()
+const INDEX_PAGES = indexPagesOfBuild()
 const POST = '/blog/components-run-once'
 const TAG = '/blog/tags/javascript'
 const ROUTES = ['/blog', '/blog/page/2', POST, TAG, '/showcase', '/open']
@@ -145,7 +159,7 @@ test.describe('/blog', () => {
     const featured = page.locator('#site-main a[href^="/blog/"]').filter({ has: page.locator('h2') }).first()
     await expect(featured).toHaveAttribute('href', `/blog/${posts[0]}`)
     const hrefs = new Set<string>()
-    for (const route of ['/blog', '/blog/page/2']) {
+    for (const route of INDEX_PAGES) {
       await page.goto(route)
       for (const h of await page.locator('#site-main ol a[href^="/blog/"], #site-main a:has(h2)[href^="/blog/"]').evaluateAll((as) => as.map((a) => a.getAttribute('href') ?? ''))) {
         if (!/\/(tags|page)\//.test(h)) hrefs.add(h)
@@ -168,7 +182,7 @@ test.describe('/blog', () => {
     await page.goto('/blog')
     await page.getByRole('link', { name: 'Older posts →' }).click()
     await expect(page).toHaveURL(/\/blog\/page\/2$/)
-    await expect(page.getByText('Page 2 of 2')).toBeVisible()
+    await expect(page.getByText(`Page 2 of ${INDEX_PAGES.length}`)).toBeVisible()
     await page.getByRole('link', { name: '← Newer posts' }).click()
     await expect(page).toHaveURL(/\/blog$/)
   })
