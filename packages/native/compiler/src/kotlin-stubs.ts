@@ -1265,7 +1265,28 @@ inline fun <reified T> pyreonSchemaInput(value: T): Map<String, Any?> = emptyMap
 fun pyreonSchemaInput(value: Map<String, Any?>): Map<String, Any?> = value
 @Suppress("UNUSED_PARAMETER")
 inline fun <reified T> pyreonSchemaValue(value: T): Any? = null
-// Copied VERBATIM from PyreonSchema.kt (schema-stub-parity.test.ts): every optional field read calls these.
+// Copied VERBATIM from PyreonSchema.kt (schema-stub-parity.test.ts): a typed argument's per-property null rules.
+class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap()) {
+    /** [value] (a converted typed value) with each null property resolved. */
+    fun apply(value: Any?): Any? {
+        if (value is List<*>) return value.map { apply(it) }
+        if (value !is Map<*, *>) return value
+        val out = LinkedHashMap<String, Any?>()
+        for ((k, v) in value) {
+            if (k !is String) continue
+            if (v === PyreonTypedNil && k in absent) continue
+            out[k] = if (v === PyreonTypedNil && k in nulls) null else nested[k]?.apply(v) ?: v
+        }
+        return out
+    }
+}
+@Suppress("UNUSED_PARAMETER")
+inline fun <reified T> pyreonSchemaInput(value: T, nils: PyreonSchemaNils): Map<String, Any?> = emptyMap()
+@Suppress("UNUSED_PARAMETER")
+inline fun <reified T> pyreonSchemaValue(value: T, nils: PyreonSchemaNils): Any? = null
+fun pyreonSchemaWithoutAbsent(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
+    return value.filterNot { (k, v) -> v == null && k in keys }
+}
 object PyreonTypedNil
 fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean {
     if (!input.containsKey(key)) return false

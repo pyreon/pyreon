@@ -7064,13 +7064,16 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
           // optional TS one — every call/literal site omitting it failed the
           // real compile. An already-optional type (`x?: string | undefined`)
           // is left as-is — no double wrap.
-          const isAlreadyOptional =
-            fieldType.kind === 'union' &&
-            fieldType.branches.some((b) => b.kind === 'undefined' || b.kind === 'null')
-          const type =
-            m.optional === true && !isAlreadyOptional
-              ? ({ kind: 'union', branches: [fieldType, { kind: 'undefined' }] } as TypeIR)
-              : fieldType
+          //
+          // `x?: string | null` keeps its `undefined` too (flat, as one more branch): the native type is the same
+          // `T?`, but what a nil MEANS differs (an absent key or `null`), and a schema reading a typed value needs it.
+          const hasUndefined = fieldType.kind === 'union' && fieldType.branches.some((b) => b.kind === 'undefined')
+          const type: TypeIR =
+            m.optional !== true || hasUndefined
+              ? fieldType
+              : fieldType.kind === 'union'
+                ? { kind: 'union', branches: [...fieldType.branches, { kind: 'undefined' }] }
+                : { kind: 'union', branches: [fieldType, { kind: 'undefined' }] }
 
           return { name: memberName(m)!, type }
         })

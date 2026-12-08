@@ -43,7 +43,9 @@ function schemaDefault(arg: AnyNode | undefined, entry: ZodSchemaDefnIR['fields'
   }
   if (t === 'number') {
     const n = numericLiteral(node)
-    if (n === undefined || !Number.isFinite(n) || (integer && !Number.isInteger(n))) return undefined
+    // An `.int()` field is an Int / Long natively: a whole number past 2^53 has no exact literal there (`String(1e21)` is
+    // `1e+21`, which neither target compiles as an integer), so it is not lowered.
+    if (n === undefined || !Number.isFinite(n) || (integer && !Number.isSafeInteger(n))) return undefined
     return { value: n }
   }
   if (node.type === 'Literal' && typeof node.value === (t === 'string' ? 'string' : 'boolean')) return { value: node.value as string | boolean }
@@ -66,7 +68,7 @@ function schemaDefault(arg: AnyNode | undefined, entry: ZodSchemaDefnIR['fields'
  * `optional` makes the field `T?` natively; `nulls` (only when a null is accepted) says whether an absent key is
  * accepted too; `absentValue` is what an absent key becomes (see the IR). An `.optional()`-only field keeps the shape
  * it always had, so its schema's payload, and the struct names hashed from it, do not change. A default whose value
- * the target cannot write leaves the absent key nil (the field `T?`), named in a warning.
+ * the target cannot write (`.default()` or `.catch()`) leaves the absent key nil (the field `T?`), named in a warning.
  */
 export function applyPresence(
   entry: ZodSchemaDefnIR['fields'][number],
@@ -81,9 +83,9 @@ export function applyPresence(
       `${label}: \`.catch()\` is lowered to native for an ABSENT key only — on the web its fallback also replaces a \`null\`, a value of the wrong type and a value that fails a check, which fail \`parse\` on iOS/Android instead. Validate (or default) the value before parsing where that matters.`,
     )
   }
-  if (typeof absent !== 'string' && absent.value === undefined && absent.from === 'default') {
+  if (typeof absent !== 'string' && absent.value === undefined) {
     ctx.report(
-      `${label}: the \`.default()\` value is not a literal iOS/Android can write (a string, number or boolean of the field's type, \`[]\` or \`{}\`), so an absent key parses to nil there where the web applies the default. Write the default inline as such a literal, or apply it after parsing.`,
+      `${label}: the \`.${absent.from}()\` value is not a literal iOS/Android can write (a string, number or boolean of the field's type, a whole number within ±(2^53 − 1) for an \`.int()\` field, \`[]\` or \`{}\`), so an absent key parses to nil there where the web applies the ${absent.from === 'default' ? 'default' : 'fallback'}. Write it inline as such a literal, or apply it after parsing.`,
     )
   }
   recordPresence(entry, typeof absent !== 'string' && absent.value === undefined ? 'nil' : absent, acceptsNull)

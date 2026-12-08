@@ -6,28 +6,31 @@
 // both. `.default(d)` makes an absent key parse to `d` wherever it sits in the chain (`.nullable().default(d)` still
 // accepts `null`, `.optional().default(d)` still rejects it), and `.catch(d)` makes an absent key `d` as well.
 //
-// Input reaches `parse` THREE ways, and each is a path of its own natively:
+// Input reaches `parse` in FOUR shapes, each a path of its own natively:
 //   - JSON TEXT (a decoded response): Swift `JSONSerialization` (`null` is `NSNull`), Kotlin the runtime's reader.
-//   - an object LITERAL in the source (`S.parse({ f: null, id: 'i' })`): lowered to a `[String: Any]` /
-//     `Map<String, Any?>` literal, so a `null` there is whatever the literal lowering writes.
-//   - a TYPED value (`S.parse(pet)` with `pet: Pet`): a native struct / data class, converted by `pyreonSchemaInput`.
-//     A native struct holds `f?: T` and `f: T | null` both as `T? = nil`, so its nil reaches `parse` as a TYPED NIL:
-//     accepted by a field that accepts an absent key or a `null`, and read as the `null` when the field accepts both.
-//     A typed value cannot express a missing key for a required property, a `null` for a property whose type has
-//     none, or a value of the wrong type: those cells do not exist on this path (counted below).
+//   - an object LITERAL of constants (`S.parse({ f: null, id: 'i' })`): a `[String: Any]` / `Map<String, Any?>` literal.
+//   - an object literal holding a VARIABLE (`S.parse({ f: v, id: 'i' })`, the everyday `{ name: name() }`): what a nil
+//     `v` is comes from its TypeScript type, settled at emit: `T | undefined` leaves the key out, `T | null` writes
+//     `null`, and `T | null | undefined` writes `null` with a build warning (its nil may be either on the web).
+//   - a TYPED value (`S.parse(pet)` with `pet: Pet`): a struct / data class converted by `pyreonSchemaInput`, told per
+//     property by the emit what the TypeScript type says a nil is: `f?: T` → an absent key, `f: T | null` → `null`.
+//     Only `f?: T | null` stays ambiguous: its nil reaches `parse` as a typed nil, read as the `null` when the field
+//     accepts one and else as an absent key, with a build warning at the parse site.
 //
 // The matrix: 10 field kinds (string, number, int, boolean, nested object, array, array of objects, record, a record
-// with nullable values, and a field INSIDE a nested object) × 10 modifier chains × 4 inputs (absent, null, a value, a
-// value of the wrong type), on each path where the input is expressible. Each cell is `ok:<value>` — the parsed field
+// with nullable values, and a field INSIDE a nested object) × 10 modifier chains, × 4 inputs (absent, null, a value, a
+// value of the wrong type) on the JSON and literal paths, and × every TypeScript shape (`f: T`, `f?: T`, `f: T | null`,
+// `f?: T | null`; for a variable `T | undefined`, `T | null`, `T | null | undefined`) holding a value and each nil it
+// allows on the typed and variable paths, crossed against every chain. Each cell is `ok:<value>` — the parsed field
 // rendered as JSON, `nil` for no value — or `fail:<field>`.
 //
-// Known, pinned differences (each asserted to give its documented native result, not skipped):
+// Known, pinned differences (each asserted to give its documented native result, not skipped, and warned at build time):
 //   - `.catch(d)` substitutes `d` for a `null` or a wrong-typed value on the web; natively only the absent key is
-//     lowered (a warning says so), so those cells fail.
-//   - an object `.default({ … })` is not lowered (a warning says so): the absent key parses to nil.
-//   - typed `.nullable().default(d)` / `.default(d).nullable()` with the property left out: the struct's nil cannot say
-//     it was absent, and reads as the `null` (nil) where the web applies `d`.
-//
+//     lowered, so those cells fail.
+//   - an object `.default({ … })` / `.catch({ … })` is not lowered: the absent key parses to nil.
+//   - a nil whose TypeScript type is both optional and nullable is read as described above, which differs from the web
+//     where the web's value was the other one.
+
 // Not compared: whether a nil came from `null` or from an absent key in the PARSED value. The native field is one `T?`,
 // so a `.nullish()` field cannot carry the difference the web keeps on re-serialisation (see the PR).
 
@@ -185,29 +188,33 @@ const KINDS: readonly Kind[] = [
 interface Chain {
   readonly name: string
   readonly mod: (k: Kind) => string
-  /** The typed path's property: `f?:` (may be left out) and `| null`. */
-  readonly tsAbsent: boolean
-  readonly tsNull: boolean
+  /** Whether the chain accepts a `null` (what a typed or literal nil the type cannot place reads as, see the header). */
+  readonly null: boolean
 }
 
 const CHAINS: readonly Chain[] = [
-  { name: ' (required)', mod: () => '', tsAbsent: false, tsNull: false },
-  { name: '.optional()', mod: () => '.optional()', tsAbsent: true, tsNull: false },
-  { name: '.nullable()', mod: () => '.nullable()', tsAbsent: false, tsNull: true },
-  { name: '.nullish()', mod: () => '.nullish()', tsAbsent: true, tsNull: true },
-  { name: '.nullable().optional()', mod: () => '.nullable().optional()', tsAbsent: true, tsNull: true },
-  { name: '.default(d)', mod: (k) => `.default(${k.dflt})`, tsAbsent: true, tsNull: false },
-  { name: '.nullable().default(d)', mod: (k) => `.nullable().default(${k.dflt})`, tsAbsent: true, tsNull: true },
-  { name: '.default(d).nullable()', mod: (k) => `.default(${k.dflt}).nullable()`, tsAbsent: true, tsNull: true },
-  { name: '.optional().default(d)', mod: (k) => `.optional().default(${k.dflt})`, tsAbsent: true, tsNull: false },
-  { name: '.catch(d)', mod: (k) => `.catch(${k.dflt})`, tsAbsent: true, tsNull: false },
+  { name: ' (required)', mod: () => '', null: false },
+  { name: '.optional()', mod: () => '.optional()', null: false },
+  { name: '.nullable()', mod: () => '.nullable()', null: true },
+  { name: '.nullish()', mod: () => '.nullish()', null: true },
+  { name: '.nullable().optional()', mod: () => '.nullable().optional()', null: true },
+  { name: '.default(d)', mod: (k) => `.default(${k.dflt})`, null: false },
+  { name: '.nullable().default(d)', mod: (k) => `.nullable().default(${k.dflt})`, null: true },
+  { name: '.default(d).nullable()', mod: (k) => `.default(${k.dflt}).nullable()`, null: true },
+  { name: '.optional().default(d)', mod: (k) => `.optional().default(${k.dflt})`, null: false },
+  { name: '.catch(d)', mod: (k) => `.catch(${k.dflt})`, null: false },
 ]
 
 /** The chains `@pyreon/validate`'s `s` lowers the same way as zod (its `.catch()` is a different, terminal rule). */
 const SHARED_CHAINS = CHAINS.filter((c) => !c.name.startsWith('.catch')).map((c) => c.name)
 
-type Path = 'json' | 'literal' | 'typed'
+type Path = 'json' | 'literal' | 'typed' | 'litvar'
 type Input = 'absent' | 'null' | 'value' | 'wrong type'
+/**
+ * What the TypeScript type of a typed property / a literal's variable says a nil is: `required` (no nil), `absent`
+ * (`f?: T`, `T | undefined`), `null` (`T | null`) or `either` (`f?: T | null`, `T | null | undefined`).
+ */
+type Shape = 'required' | 'absent' | 'null' | 'either'
 
 interface Cell {
   readonly path: Path
@@ -215,6 +222,8 @@ interface Cell {
   readonly chain: Chain
   readonly binding: string
   readonly input: Input
+  /** The typed and litvar paths: the property's / variable's TypeScript shape. */
+  readonly shape?: Shape
   /** The object the web parses, as a JS value. */
   readonly object: Record<string, unknown>
   readonly label: string
@@ -223,53 +232,78 @@ interface Cell {
 const ABSENT = Symbol('absent')
 const binding = (k: Kind, m: number): string => `S_${k.name}_${m}`
 
-/** The object a cell parses: the field set to `v` (or left out), plus a required `id`. */
-function objectFor(k: Kind, v: unknown): Record<string, unknown> {
-  const field: Record<string, unknown> = v === ABSENT ? {} : { f: v }
+/** The object a cell parses: the field set to `v` (or left out, or present as `undefined`), plus a required `id`. */
+function objectFor(k: Kind, v: unknown, undefinedKey = false): Record<string, unknown> {
+  const field: Record<string, unknown> = undefinedKey ? { f: undefined } : v === ABSENT ? {} : { f: v }
   return k.nested ? { id: 'i', box: field } : { ...field, id: 'i' }
 }
 
-/** Whether `path` can express `input` for this property (see the header). */
-function expressible(path: Path, chain: Chain, input: Input): boolean {
-  if (path !== 'typed') return true
-  if (input === 'absent') return chain.tsAbsent
-  if (input === 'null') return chain.tsNull
+/** Marks a key that is present and holds `undefined` (a literal's `T | undefined` variable holding nothing). */
+const UNDEFINED = Symbol('undefined')
 
-  return input === 'value'
+/** The object a cell parses, with `f` set to `undefined` (key present) for {@link UNDEFINED}. */
+function objectWith(k: Kind, v: unknown): Record<string, unknown> {
+  return v === UNDEFINED ? objectFor(k, ABSENT, true) : objectFor(k, v)
 }
 
-const PATHS: readonly Path[] = ['json', 'literal', 'typed']
+const fourInputs = (kind: Kind, value: unknown): (readonly [Input, unknown])[] => [
+  ['absent', ABSENT],
+  ['null', null],
+  ['value', value],
+  ['wrong type', kind.wrong],
+]
 
-const ALL_CELLS: { cell: Cell; expressible: boolean }[] = PATHS.flatMap((path) =>
-  KINDS.flatMap((kind) =>
-    CHAINS.flatMap((chain, m) =>
-      (
-        [
-          ['absent', ABSENT],
-          ['null', null],
-          ['value', path === 'typed' ? kind.typed.value : kind.value],
-          ['wrong type', kind.wrong],
-        ] as const
-      ).map(([input, v]) => ({
-        expressible: expressible(path, chain, input),
-        cell: {
-          path,
-          kind,
-          chain,
-          binding: binding(kind, m),
-          input,
-          object: objectFor(kind, v),
-          label: `[${path}] ${kind.name}${chain.name} ← ${input}`,
-        },
-      })),
+/** The inputs a typed property of `shape` can hold: a value, and the nil(s) its type allows. */
+const TYPED_INPUTS: Record<Shape, readonly Input[]> = {
+  required: ['value'],
+  absent: ['value', 'absent'],
+  null: ['value', 'null'],
+  either: ['value', 'absent', 'null'],
+}
+
+const SHAPES: readonly Shape[] = ['required', 'absent', 'null', 'either']
+const VAR_SHAPES: readonly Shape[] = ['absent', 'null', 'either']
+
+const cellOf = (path: Path, kind: Kind, chain: Chain, m: number, input: Input, v: unknown, shape?: Shape): Cell => ({
+  path,
+  kind,
+  chain,
+  binding: binding(kind, m),
+  input,
+  ...(shape ? { shape } : {}),
+  object: objectWith(kind, v),
+  label: `[${path}] ${kind.name}${chain.name}${shape ? ` {${shape}}` : ''} ← ${input}`,
+})
+
+const JSON_CELLS: Cell[] = KINDS.flatMap((kind) =>
+  CHAINS.flatMap((chain, m) => fourInputs(kind, kind.value).map(([input, v]) => cellOf('json', kind, chain, m, input, v))),
+)
+const LITERAL_CELLS: Cell[] = JSON_CELLS.map((c) => ({ ...c, path: 'literal', label: c.label.replace('[json]', '[literal]') }))
+
+/** A typed property of every shape, crossed against every chain, holding a value and each nil its type allows. */
+const TYPED_CELLS: Cell[] = KINDS.flatMap((kind) =>
+  CHAINS.flatMap((chain, m) =>
+    SHAPES.flatMap((shape) =>
+      TYPED_INPUTS[shape].map((input) =>
+        cellOf('typed', kind, chain, m, input, input === 'value' ? kind.typed.value : input === 'null' ? null : ABSENT, shape),
+      ),
     ),
   ),
 )
 
-const cellsOf = (path: Path): Cell[] => ALL_CELLS.filter((c) => c.expressible && c.cell.path === path).map((c) => c.cell)
-const JSON_CELLS = cellsOf('json')
-const LITERAL_CELLS = cellsOf('literal')
-const TYPED_CELLS = cellsOf('typed')
+/**
+ * A literal whose `f` is a VARIABLE: `T | undefined` (its nil is `undefined`, the key present), `T | null`, or both
+ * (its nil may be either on the web), holding a value or its nil.
+ */
+const LITVAR_CELLS: Cell[] = KINDS.flatMap((kind) =>
+  CHAINS.flatMap((chain, m) =>
+    VAR_SHAPES.flatMap((shape) =>
+      TYPED_INPUTS[shape].map((input) =>
+        cellOf('litvar', kind, chain, m, input, input === 'value' ? kind.typed.value : input === 'null' ? null : UNDEFINED, shape),
+      ),
+    ),
+  ),
+)
 
 /** The field declaration of one schema, in the `X` DSL. */
 const shapeOf = (k: Kind, chain: Chain): string =>
@@ -302,20 +336,45 @@ const LITERAL_SRC = `${ZOD_SRC}
 ${LITERAL_CELLS.map((c, i) => `export function lit_${i}(n: number) { return ${c.binding}.parse(${JSON.stringify(c.object)}) }`).join('\n')}
 `
 
-/** The typed path's property declaration for one chain. */
-const tsProp = (k: Kind, c: Chain): string => `f${c.tsAbsent ? '?' : ''}: ${k.ts}${c.tsNull ? ' | null' : ''}`
+/** A property / variable type of `shape` over the kind's TypeScript type. */
+const tsType = (k: Kind, shape: Shape): string => `${k.ts}${shape === 'null' || shape === 'either' ? ' | null' : ''}`
+
+/** The typed path's property declaration. */
+const tsProp = (k: Kind, shape: Shape): string => `f${shape === 'absent' || shape === 'either' ? '?' : ''}: ${tsType(k, shape)}`
+
+const typedName = (k: Kind, m: number, shape: Shape): string => `${k.name}_${m}_${shape}`
 
 const TYPED_SRC = `${ZOD_SRC}
 export interface Y { y: string }
 export interface O { k: string }
 ${KINDS.flatMap((k) =>
-  CHAINS.map((c, m) =>
-    k.nested
-      ? `export interface B_${k.name}_${m} { ${tsProp(k, c)} }\nexport interface I_${k.name}_${m} { id: string; box: B_${k.name}_${m} }`
-      : `export interface I_${k.name}_${m} { ${tsProp(k, c)}; id: string }`,
+  CHAINS.flatMap((c, m) =>
+    SHAPES.map((shape) => {
+      const n = typedName(k, m, shape)
+      return k.nested
+        ? `export interface B_${n} { ${tsProp(k, shape)} }\nexport interface I_${n} { id: string; box: B_${n} }`
+        : `export interface I_${n} { ${tsProp(k, shape)}; id: string }`
+    }),
   ),
 ).join('\n')}
-${KINDS.flatMap((k) => CHAINS.map((_, m) => `export function typed_${k.name}_${m}(p: I_${k.name}_${m}) { return ${binding(k, m)}.parse(p) }`)).join('\n')}
+${KINDS.flatMap((k) => CHAINS.flatMap((_, m) => SHAPES.map((shape) => `export function typed_${typedName(k, m, shape)}(p: I_${typedName(k, m, shape)}) { return ${binding(k, m)}.parse(p) }`))).join('\n')}
+`
+
+/** A literal-with-variable function's parameter type: `T | undefined`, `T | null`, or both. */
+const varType = (k: Kind, shape: Shape): string =>
+  shape === 'absent' ? `${k.ts} | undefined` : shape === 'null' ? `${k.ts} | null` : `${k.ts} | null | undefined`
+
+const LITVAR_SRC = `${ZOD_SRC}
+export interface Y { y: string }
+export interface O { k: string }
+${KINDS.flatMap((k) =>
+  CHAINS.flatMap((_, m) =>
+    VAR_SHAPES.map(
+      (shape) =>
+        `export function litvar_${typedName(k, m, shape)}(v: ${varType(k, shape)}) { return ${binding(k, m)}.parse(${k.nested ? `{ id: 'i', box: { f: v } }` : `{ f: v, id: 'i' }`}) }`,
+    ),
+  ),
+).join('\n')}
 `
 
 /** The same schemas as live web values, built from the same text. */
@@ -324,8 +383,8 @@ function webParse(lib: 'z' | 's', cell: Cell): { ok: true; value: unknown } | { 
   // The native error names the failing FIELD of the struct that threw (`f`, also inside `box`), not an element index
   // or a map key below it: the path entry at the field's depth.
   const depth = cell.kind.nested ? 1 : 0
-  // A fresh copy: a web parse must not see another cell's mutation.
-  const input = JSON.parse(JSON.stringify(cell.object)) as unknown
+  // A fresh copy (keeping a key that holds `undefined`): a web parse must not see another cell's mutation.
+  const input = structuredClone(cell.object) as unknown
   if (lib === 'z') {
     const r = (schema as z.ZodType).safeParse(input)
     if (r.success) return { ok: true, value: r.data }
@@ -348,16 +407,26 @@ function webVerdict(lib: 'z' | 's', cell: Cell): string {
 }
 
 /**
+ * The cell native code actually sees. A typed `either` property's nil cannot say which it was: it reads as the `null`
+ * when the chain accepts one, else as an absent key. A literal's `either` variable's nil is written as `null`.
+ */
+function effective(c: Cell): Cell {
+  if (c.shape !== 'either' || c.input === 'value') return c
+  const asNull = c.path === 'litvar' || c.chain.null
+  return { ...c, input: asNull ? 'null' : 'absent', object: objectFor(c.kind, asNull ? null : ABSENT) }
+}
+
+/**
  * The documented native result of a cell the native lowering does not reproduce (see the header), or undefined when
  * the native result must be the web's.
  */
-function knownDifference(c: Cell): string | undefined {
+function knownDifference(cell: Cell): string | undefined {
+  const c = effective(cell)
   const lowersDefault = c.kind.name !== 'object'
   if (c.chain.name === '.catch(d)' && (c.input === 'null' || c.input === 'wrong type')) return 'fail:f'
   if (!lowersDefault && c.input === 'absent' && (c.chain.name.includes('.default(') || c.chain.name === '.catch(d)')) return 'ok:nil'
-  if (c.path === 'typed' && c.input === 'absent' && (c.chain.name === '.nullable().default(d)' || c.chain.name === '.default(d).nullable()')) {
-    return 'ok:nil'
-  }
+  // An `either` nil: whatever the web gives for what native code reads it as.
+  if (c !== cell) return webVerdict('z', c)
 
   return undefined
 }
@@ -397,21 +466,31 @@ const swiftLiteralMain = (): string =>
 
 /** The typed value of a cell, constructed natively (`f` left out for an absent key, nil for `null`). */
 function typedValue(c: Cell, target: 'swift' | 'kotlin'): string {
-  const m = CHAINS.indexOf(c.chain)
+  const n = typedName(c.kind, CHAINS.indexOf(c.chain), c.shape!)
   const lit = c.input === 'null' ? (target === 'swift' ? 'nil' : 'null') : target === 'swift' ? c.kind.typed.swift : c.kind.typed.kotlin
   const f = c.input === 'absent' ? '' : target === 'swift' ? `f: ${lit}` : `f = ${lit}`
   if (c.kind.nested) {
-    return target === 'swift'
-      ? `I_${c.kind.name}_${m}(id: "i", box: B_${c.kind.name}_${m}(${f}))`
-      : `I_${c.kind.name}_${m}(id = "i", box = B_${c.kind.name}_${m}(${f}))`
+    return target === 'swift' ? `I_${n}(id: "i", box: B_${n}(${f}))` : `I_${n}(id = "i", box = B_${n}(${f}))`
   }
   const id = target === 'swift' ? 'id: "i"' : 'id = "i"'
 
-  return `I_${c.kind.name}_${m}(${f ? `${f}, ` : ''}${id})`
+  return `I_${n}(${f ? `${f}, ` : ''}${id})`
 }
 
+/** The argument a litvar cell passes: the kind's typed value, or nil. */
+const litvarArg = (c: Cell, target: 'swift' | 'kotlin'): string =>
+  c.input === 'value' ? (target === 'swift' ? c.kind.typed.swift : c.kind.typed.kotlin) : target === 'swift' ? 'nil' : 'null'
+
+const litvarCall = (c: Cell, target: 'swift' | 'kotlin'): string =>
+  `litvar_${typedName(c.kind, CHAINS.indexOf(c.chain), c.shape!)}(${litvarArg(c, target)})`
+
 const swiftTypedMain = (): string =>
-  TYPED_CELLS.map((c) => `print(verdict(typed_${c.kind.name}_${CHAINS.indexOf(c.chain)}(${typedValue(c, 'swift')})) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
+  TYPED_CELLS.map(
+    (c) => `print(verdict(typed_${typedName(c.kind, CHAINS.indexOf(c.chain), c.shape!)}(${typedValue(c, 'swift')})) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`,
+  ).join('\n')
+
+const swiftLitvarMain = (): string =>
+  LITVAR_CELLS.map((c) => `print(verdict(${litvarCall(c, 'swift')}) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
 
 const kotlinHelpers = `/** The field as JSON text, "nil" for no value (a required field is passed as the nullable type). */
 fun <T : Any> show(x: T?, render: (T) -> String): String = if (x == null) "nil" else render(x)
@@ -458,8 +537,13 @@ const kotlinLiteralCases = (): string[] =>
 
 const kotlinTypedCases = (): string[] =>
   TYPED_CELLS.map((c) =>
-    kotlinGuard(`verdict(typed_${c.kind.name}_${CHAINS.indexOf(c.chain)}(${typedValue(c, 'kotlin')})) { v -> show(${readOf(c)}) { x -> ${c.kind.kotlin} } }`),
+    kotlinGuard(
+      `verdict(typed_${typedName(c.kind, CHAINS.indexOf(c.chain), c.shape!)}(${typedValue(c, 'kotlin')})) { v -> show(${readOf(c)}) { x -> ${c.kind.kotlin} } }`,
+    ),
   )
+
+const kotlinLitvarCases = (): string[] =>
+  LITVAR_CELLS.map((c) => kotlinGuard(`verdict(${litvarCall(c, 'kotlin')}) { v -> show(${readOf(c)}) { x -> ${c.kind.kotlin} } }`))
 
 describe('null / absent / value × presence modifier — the web oracle', () => {
   it('zod and @pyreon/validate agree on every cell of the chains both lower (one rule, two libraries)', () => {
@@ -491,10 +575,29 @@ describe('null / absent / value × presence modifier — the web oracle', () => 
     expect(at('string.catch(d) ← wrong type')).toBe('ok:"d"')
   })
 
-  it('counts the cells each path can express', () => {
-    const count = (path: Path, can: boolean): number => ALL_CELLS.filter((c) => c.cell.path === path && c.expressible === can).length
-    expect([count('json', true), count('literal', true), count('typed', true)]).toEqual([400, 400, 230])
-    expect([count('json', false), count('literal', false), count('typed', false)]).toEqual([0, 0, 170])
+  it('counts the cells of each path', () => {
+    expect([JSON_CELLS.length, LITERAL_CELLS.length, TYPED_CELLS.length, LITVAR_CELLS.length]).toEqual([400, 400, 800, 700])
+  })
+
+  it('expects the WEB verdict wherever the TypeScript type says what a nil is (review cases A, B, C)', () => {
+    const find = (cells: readonly Cell[], label: string): Cell => {
+      const c = cells.find((x) => x.label === label)
+      if (!c) throw new Error(`no cell ${label}`)
+      return c
+    }
+    const expected = (c: Cell): string => expectedOf([c])[0]!
+    // A: `.optional()` + typed `{ tag: string | null }` holding null: rejected, as on the web.
+    const a = find(TYPED_CELLS, '[typed] string.optional() {null} ← null')
+    expect([expected(a), webVerdict('z', a)]).toEqual(['fail:f', 'fail:f'])
+    // B: `.nullable()` + typed `{ tag?: string }` left out: rejected, as on the web.
+    const b = find(TYPED_CELLS, '[typed] string.nullable() {absent} ← absent')
+    expect([expected(b), webVerdict('z', b)]).toEqual(['fail:f', 'fail:f'])
+    // C: `.optional()` + literal `{ tag }` with `tag: string | undefined` holding undefined: accepted, as on the web.
+    const cc = find(LITVAR_CELLS, '[litvar] string.optional() {absent} ← absent')
+    expect([expected(cc), webVerdict('z', cc)]).toEqual(['ok:nil', 'ok:nil'])
+    // A typed `.nullable().default(d)` property `f?: T` left out now takes the default; only `f?: T | null` cannot.
+    expect(expected(find(TYPED_CELLS, '[typed] string.nullable().default(d) {absent} ← absent'))).toBe('ok:"d"')
+    expect(expected(find(TYPED_CELLS, '[typed] string.nullable().default(d) {either} ← absent'))).toBe('ok:nil')
   })
 })
 
@@ -510,14 +613,31 @@ describe('null / absent / value × presence modifier — the native emit', () =>
     }
   })
 
-  it('warns by name for exactly what it does not lower: .catch() beyond an absent key, an object .default()', () => {
+  it('warns by name for exactly what it does not lower: .catch() beyond an absent key, an object .default() / .catch()', () => {
     const { warnings } = schemaCode(ZOD_SRC, 'swift')
-    const catches = warnings.filter((w) => w.includes('.catch()'))
-    const objectDefaults = warnings.filter((w) => w.includes('.default()'))
+    const catches = warnings.filter((w) => w.includes('.catch()') && w.includes('ABSENT key only'))
+    const notLiteral = warnings.filter((w) => w.includes('value is not a literal'))
     expect(catches).toHaveLength(KINDS.length)
-    expect(objectDefaults).toHaveLength(4)
-    expect(objectDefaults.every((w) => w.includes('S_object_'))).toBe(true)
-    expect(warnings).toHaveLength(catches.length + objectDefaults.length)
+    // The object kind's four `.default({ … })` chains and its `.catch({ … })`.
+    expect(notLiteral).toHaveLength(5)
+    expect(notLiteral.every((w) => w.includes('S_object_'))).toBe(true)
+    expect(notLiteral.filter((w) => w.includes('.catch()'))).toHaveLength(1)
+    expect(warnings).toHaveLength(catches.length + notLiteral.length)
+  })
+
+  it('warns at the parse site for a nil whose TypeScript type is both optional and nullable, and only there', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const extra = (src: string): string[] => {
+        const base = new Set(schemaCode(ZOD_SRC, target).warnings)
+        return schemaCode(src, target).warnings.filter((w) => !base.has(w))
+      }
+      const typed = extra(TYPED_SRC)
+      expect(typed).toHaveLength(KINDS.length * CHAINS.length)
+      expect(typed.every((w) => /property `(box\.)?f`/.test(w) && w.includes('both optional and nullable'))).toBe(true)
+      const litvar = extra(LITVAR_SRC)
+      expect(litvar).toHaveLength(KINDS.length * CHAINS.length)
+      expect(litvar.every((w) => w.includes('`f`') && w.includes('both optional and nullable'))).toBe(true)
+    }
   })
 
   it.skipIf(!canRunSwiftSchema())(
@@ -551,6 +671,18 @@ describe('null / absent / value × presence modifier — the native emit', () =>
       const { out, warnings } = runSwiftSchema(code, `${swiftHelpers}\n${swiftTypedMain()}`, { collections: true })
       expect(out).toHaveLength(TYPED_CELLS.length)
       expect(mismatches(TYPED_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunSwiftSchema())(
+    'Swift: every cell of the literal-with-variable path gives the web verdict and value',
+    () => {
+      const { code } = schemaCode(LITVAR_SRC, 'swift')
+      const { out, warnings } = runSwiftSchema(code, `${swiftHelpers}\n${swiftLitvarMain()}`, { collections: true })
+      expect(out).toHaveLength(LITVAR_CELLS.length)
+      expect(mismatches(LITVAR_CELLS, out)).toEqual([])
       expect(warnings).toEqual([])
     },
     300_000,
@@ -591,6 +723,19 @@ describe('null / absent / value × presence modifier — the native emit', () =>
       const { out, warnings } = runKotlinTypedSchema(`${code}\n\n${kotlinHelpers}\n\n${decls}`, calls)
       expect(out).toHaveLength(TYPED_CELLS.length)
       expect(mismatches(TYPED_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunKotlinTypedSchema())(
+    'Kotlin: every cell of the literal-with-variable path gives the web verdict and value (the real kotlinx serializer)',
+    () => {
+      const { code } = schemaCode(LITVAR_SRC, 'kotlin', { keepSerialization: true })
+      const { decls, calls } = kotlinChunks('litvarCells', kotlinLitvarCases())
+      const { out, warnings } = runKotlinTypedSchema(`${code}\n\n${kotlinHelpers}\n\n${decls}`, calls)
+      expect(out).toHaveLength(LITVAR_CELLS.length)
+      expect(mismatches(LITVAR_CELLS, out)).toEqual([])
       expect(warnings).toEqual([])
     },
     300_000,

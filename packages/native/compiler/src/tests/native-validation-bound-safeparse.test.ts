@@ -175,6 +175,27 @@ export function App() { return <Text>x</Text> }`
     }
   })
 
+  it('a non-literal .catch() value is named like a non-literal .default(): the absent key is nil natively', () => {
+    const src = `${HEAD}const FALLBACK = 'x'
+const s = zodSchema(z.object({ n: z.string().catch(FALLBACK) }))
+export function App() { return <Text>x</Text> }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(warn(src, target).join('\n')).toMatch(/the `\.catch\(\)` value is not a literal iOS\/Android can write/)
+    }
+  })
+
+  it('an .int() default past 2^53 is not lowered (it has no integer literal on either target) and is named', () => {
+    const src = `${HEAD}const s = zodSchema(z.object({ big: z.number().int().default(1e21), ok: z.number().int().default(9007199254740991) }))
+export function App() { return <Text>x</Text> }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { code, warnings } = transform(src, { target })
+      expect(code).not.toContain('1e+21')
+      expect(code).toContain('9007199254740991')
+      expect(warnings.join('\n')).toMatch(/field `big`: the `\.default\(\)` value is not a literal[\s\S]*2\^53/)
+      expect(warnings.join('\n')).not.toMatch(/field `ok`/)
+    }
+  })
+
   it('an OBJECT-level chain names the modifier instead of calling the inline shape “not an inline literal”', () => {
     const src = `${HEAD}const s = zodSchema(z.object({ n: z.string() }).refine((v) => v.n.length > 2))
 export function App() { return <Text>x</Text> }`

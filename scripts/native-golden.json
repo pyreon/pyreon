@@ -7332,8 +7332,8 @@
       "warnings": 1
     },
     "golden-fixture:validate-68.tsx|swift": {
-      "sha": "ff8dbeeef7d160be1aa6f08ff097bfd4bcf7121691719012bb85dc11db303b62",
-      "bytes": 3951,
+      "sha": "3ef1b4529af76c18bd767232992b6febba2f32d3b01c19cf08233dc47cf1ac13",
+      "bytes": 3970,
       "warnings": 0
     },
     "golden-fixture:validate-68.tsx|kotlin": {
@@ -7412,13 +7412,13 @@
       "warnings": 0
     },
     "golden-fixture:validate-76.tsx|swift": {
-      "sha": "4414f70bbf7a3eff0673863e73ab0a39283147c66f9b7cf978691015eb9a0dae",
-      "bytes": 1224,
+      "sha": "87a2faa27ccfb40a7ad7faf83b412ab14b46ea9363c833f8e63cee51b4db6521",
+      "bytes": 1247,
       "warnings": 0
     },
     "golden-fixture:validate-76.tsx|kotlin": {
-      "sha": "06c8ac227ff02d4b46cc8a146f9a2c2d64d4d6c9bb0436bfdecca57e5cbf8338",
-      "bytes": 1374,
+      "sha": "fadb188f2ad21390b9558765e93a9b6b1daa4d3203bcf2300821e42f213790f7",
+      "bytes": 1414,
       "warnings": 0
     },
     "golden-fixture:validate-77.tsx|swift": {

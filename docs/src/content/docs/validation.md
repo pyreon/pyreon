@@ -1201,9 +1201,15 @@ The adapters wrap JavaScript schema libraries (zod / valibot / arktype), so they
 
 A field that may hold no value follows the web on both targets: `.optional()` accepts an absent key and rejects an explicit JSON `null`, `.nullable()` accepts `null` but still requires the key, and `.nullish()` (or `.nullable().optional()`) accepts both. Natively each is an optional property (`T?`), so after parsing a `null` and an absent key are both nil: a `.nullish()` field does not remember which one it was, and encoding the struct back to JSON omits the field where the web writes `"f": null`.
 
-`.default(d)` is lowered wherever it sits in the chain when `d` is a string, number or boolean literal of the field's type, `[]` or `{}`: an absent key parses to `d`, and a `.nullable()` in the same chain still accepts `null`. Any other default leaves the absent key nil, with a build warning. `.catch(d)` is lowered for an absent key only: on the web it also replaces a `null`, a wrong-typed or an invalid value, which natively fail `parse` (also warned).
+`.default(d)` is lowered wherever it sits in the chain when `d` is a string, number or boolean literal of the field's type (for an `.int()` field, a whole number within ±(2^53 − 1)), `[]` or `{}`: an absent key parses to `d`, and a `.nullable()` in the same chain still accepts `null`. Any other default (or `.catch()` fallback) leaves the absent key nil, with a build warning. `.catch(d)` is lowered for an absent key only: on the web it also replaces a `null`, a wrong-typed or an invalid value, which natively fail `parse` (also warned).
 
-The same rules hold for every input: JSON text, an object literal (`Pet.safeParse({ name: 'a', tag: null })`) and a typed value (`Pet.safeParse(pet)`). A typed value's nil property is the one approximation: a native struct holds `tag?: string` and `tag: string | null` alike as an optional, so its nil is accepted by a field that accepts an absent key or a `null`, and is read as the `null` when the field accepts both. A failed read says which it was: `missing` (with a hint when the field is `.nullable()`, which requires the key) or `wrongType`.
+These rules hold for JSON text and for an object literal of constants (`Pet.safeParse({ name: 'a', tag: null })`). Where the input carries a nil, its TypeScript type decides what the nil is, at build time:
+
+- A variable in an object literal (`Pet.safeParse({ name: name(), tag: tag() })`): typed `T | undefined`, a nil leaves the key out (an absent key, as `undefined` is on the web); typed `T | null`, it is `null`. Typed `T | null | undefined`, it is written as `null` and the build warns, because on the web it may be either.
+- A typed value (`Pet.safeParse(pet)`): a property declared `tag?: T` left out is an absent key, one declared `tag: T | null` holding null is `null`, through nested objects and lists of objects. A property declared `tag?: T | null` cannot say which its nil was natively: it is read as `null` when the field accepts one and as an absent key otherwise (so a `.nullable().default(d)` field gives nil where the web gives `d` for a left-out property), and the build warns at the `parse` call.
+- An `undefined` written literally in an object literal (`{ tag: undefined }`) is read as `null`.
+
+A failed read says which it was: `missing` (with a hint when the field is `.nullable()`, which requires the key) or `wrongType`.
 
 ## API Reference
 

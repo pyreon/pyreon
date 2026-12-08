@@ -206,6 +206,50 @@ public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] {
     value
 }
 
+/// What the TypeScript type of each property of a typed value says its nil is, as the emit read it: `absent` keys
+/// (`f?: T`) are left out when nil, `nulls` keys (`f: T | null`) are a JSON `null`, and `nested` applies the same to
+/// a struct-valued property (or to every element of a list of structs). A property whose type is both (`f?: T | null`)
+/// is in neither set and stays a `PyreonTypedNil`.
+public struct PyreonSchemaNils {
+    public let absent: Set<String>
+    public let nulls: Set<String>
+    public let nested: [String: PyreonSchemaNils]
+
+    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:]) {
+        self.absent = absent
+        self.nulls = nulls
+        self.nested = nested
+    }
+
+    /// `value` (a converted typed value) with each nil property resolved.
+    public func apply(_ value: Any) -> Any {
+        if let list = value as? [Any] { return list.map(apply) }
+        guard var object = value as? [String: Any] else { return value }
+        for key in absent where object[key] is PyreonTypedNil { object.removeValue(forKey: key) }
+        for key in nulls where object[key] is PyreonTypedNil { object[key] = NSNull() }
+        for (key, rules) in nested {
+            if let inner = object[key] { object[key] = rules.apply(inner) }
+        }
+        return object
+    }
+}
+
+/// A typed value as schema input, its nil properties resolved by what their TypeScript types say (`nils`).
+public func pyreonSchemaInput<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> [String: Any] {
+    nils.apply(pyreonSchemaValue(value)) as? [String: Any] ?? [:]
+}
+
+/// A typed value nested in a literal, its nil properties resolved by what their TypeScript types say (`nils`).
+public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> Any {
+    nils.apply(pyreonSchemaValue(value))
+}
+
+/// An object literal whose variables' nils mean an ABSENT key (`T | undefined`): every nil entry is left out. A
+/// `null` the literal means is `NSNull` here, never nil, so it stays.
+public func pyreonSchemaWithoutAbsent(_ object: [String: Any?]) -> [String: Any] {
+    object.compactMapValues { $0 }
+}
+
 /// A typed value as the plain value (`String`, `NSNumber`, `Bool`, `[Any]`,
 /// `[String: Any]`, `NSNull`, `PyreonTypedNil`) a schema reads for a field.
 /// A nil optional PROPERTY is a `PyreonTypedNil`; any other nil (a `nil`

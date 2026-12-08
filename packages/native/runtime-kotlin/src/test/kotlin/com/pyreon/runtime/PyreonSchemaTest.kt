@@ -77,7 +77,24 @@ fun testSchemaTypedJsonReader() {
     check((pyreonSchemaJson("""{"tag":null}""") as Map<String, Any?>)["tag"] == null)
 }
 
+// What a typed value's null property is, as the emit read it from the TypeScript type (applied to the reader's tree).
+fun testSchemaNilRules() {
+    val tree = pyreonSchemaTypedJson("""{"x":null,"inner":{"a":null,"b":null,"c":null},"list":[{"a":null,"b":"q"}]}""")
+    val innerRules = PyreonSchemaNils(absent = setOf("a"), nulls = setOf("b"))
+    val input = pyreonSchemaObjectOf(PyreonSchemaNils(nulls = setOf("x"), nested = mapOf("inner" to innerRules, "list" to innerRules)).apply(tree))
+    check(input.containsKey("x") && input["x"] == null) { "x=${input["x"]}" }
+    val inner = input["inner"] as Map<*, *>
+    check(!inner.containsKey("a")) { "an `a?: T` property left out is an absent key" }
+    check(inner.containsKey("b") && inner["b"] == null) { "a `b: T | null` property holding null is a JSON null" }
+    check(inner["c"] === PyreonTypedNil) { "a property typed both stays a typed nil" }
+    val first = (input["list"] as List<*>).first() as Map<*, *>
+    check(!first.containsKey("a") && first["b"] == "q")
+    val literal = pyreonSchemaWithoutAbsent(mapOf("id" to "i", "gone" to null, "kept" to null), setOf("gone"))
+    check(literal.keys == setOf("id", "kept")) { "keys=${literal.keys}" }
+}
+
 fun main() {
+    testSchemaNilRules()
     testSchemaErrorMessages()
     testSchemaFieldReads()
     testSchemaTypedJsonReader()

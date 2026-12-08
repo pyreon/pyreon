@@ -138,9 +138,54 @@ inline fun <reified T> pyreonSchemaInput(value: T): Map<String, Any?> {
 /** Already a map (a literal lowered elsewhere): passed through. */
 fun pyreonSchemaInput(value: Map<String, Any?>): Map<String, Any?> = value
 
+/** A typed value as schema input, its null properties resolved by what their TypeScript types say ([nils]). */
+inline fun <reified T> pyreonSchemaInput(value: T, nils: PyreonSchemaNils): Map<String, Any?> =
+    pyreonSchemaObjectOf(nils.apply(pyreonSchemaValue(value)))
+
 /** A typed value as the plain value (String/Int/Double/Boolean/List/Map/null/[PyreonTypedNil]) a schema reads. */
 inline fun <reified T> pyreonSchemaValue(value: T): Any? =
     pyreonSchemaTypedJson(pyreonSchemaFormat.encodeToString(serializer<T>(), value))
+
+/** A typed value nested in a literal, its null properties resolved by what their TypeScript types say ([nils]). */
+inline fun <reified T> pyreonSchemaValue(value: T, nils: PyreonSchemaNils): Any? =
+    nils.apply(pyreonSchemaValue(value))
+
+/** A converted value as the String-keyed map a schema reads, else empty (which every required field rejects). */
+fun pyreonSchemaObjectOf(value: Any?): Map<String, Any?> {
+    if (value !is Map<*, *>) return emptyMap()
+    val out = LinkedHashMap<String, Any?>()
+    for ((k, v) in value) if (k is String) out[k] = v
+    return out
+}
+
+/**
+ * What the TypeScript type of each property of a typed value says its null is, as the emit read it: [absent] keys
+ * (`f?: T`) are left out when null, [nulls] keys (`f: T | null`) are a JSON `null`, and [nested] applies the same to a
+ * class-valued property (or to every element of a list of them). A property whose type is both (`f?: T | null`) is in
+ * neither set and stays a [PyreonTypedNil].
+ */
+class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap()) {
+    /** [value] (a converted typed value) with each null property resolved. */
+    fun apply(value: Any?): Any? {
+        if (value is List<*>) return value.map { apply(it) }
+        if (value !is Map<*, *>) return value
+        val out = LinkedHashMap<String, Any?>()
+        for ((k, v) in value) {
+            if (k !is String) continue
+            if (v === PyreonTypedNil && k in absent) continue
+            out[k] = if (v === PyreonTypedNil && k in nulls) null else nested[k]?.apply(v) ?: v
+        }
+        return out
+    }
+}
+
+/**
+ * An object literal whose variables' nulls mean an ABSENT key (`T | undefined`): those [keys] are left out when null.
+ * A `null` the literal means stays.
+ */
+fun pyreonSchemaWithoutAbsent(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
+    return value.filterNot { (k, v) -> v == null && k in keys }
+}
 
 /**
  * [pyreonSchemaJson] for a typed value's JSON: a `null` object member is [PyreonTypedNil] (the serializer writes a

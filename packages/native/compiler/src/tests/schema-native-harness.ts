@@ -50,11 +50,13 @@ export function schemaCode(
 export function kotlinSchemaRuntime(): string {
   const stripped = readFileSync(KOTLIN_SCHEMA, 'utf8')
     .replace(/^import kotlinx\.serialization\.[^\n]*\n/gm, '')
+    // The `nils` overloads (two-line expression bodies) first, so the block pattern below cannot run past them.
+    .replace(/inline fun <reified T> pyreonSchema(?:Input|Value)\(value: T, nils: PyreonSchemaNils\)[^\n]*\n[^\n]*\n/g, '')
     .replace(/inline fun <reified T> pyreonSchemaInput[\s\S]*?\n}\n/, '')
     .replace(/inline fun <reified T> pyreonSchemaValue[^\n]*\n[^\n]*\n/, '')
     .replace(/@PublishedApi\ninternal val pyreonSchemaFormat[\s\S]*?\n}\n/, '')
   if (/^import kotlinx|Json\.encodeToString|pyreonSchemaFormat/m.test(stripped)) throw new Error('kotlinSchemaRuntime: a kotlinx reference survived the strip')
-  if (!stripped.includes('sealed class PyreonSchemaError') || !stripped.includes('fun pyreonSchemaJson')) {
+  if (!stripped.includes('sealed class PyreonSchemaError') || !stripped.includes('fun pyreonSchemaJson') || !stripped.includes('class PyreonSchemaNils')) {
     throw new Error('kotlinSchemaRuntime: the strip removed what the schema harness needs')
   }
 
