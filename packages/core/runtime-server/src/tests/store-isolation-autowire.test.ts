@@ -17,6 +17,7 @@ import { renderToString, runWithRequestContext } from '../index'
  * F12).
  */
 type Host = { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined }
+
 const resolve = (name: string): Map<string, unknown> | undefined =>
   (globalThis as Host).__PYREON_REQUEST_REGISTRY__?.(name)
 
@@ -34,6 +35,7 @@ describe('per-request registry resolver', () => {
       const first = resolve('store')
       expect(resolve('store')).toBe(first)
       expect(resolve('storage')).not.toBe(first)
+
       return first
     })
     const b = await runWithRequestContext(async () => resolve('store'))
@@ -57,6 +59,7 @@ describe('per-request registry resolver', () => {
       await opened
       resolve('late-pkg')!.set('who', 'alice')
       releaseA()
+
       return resolve('late-pkg')!.get('who')
     })
     const b = runWithRequestContext(async () => {

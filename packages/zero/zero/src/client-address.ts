@@ -37,5 +37,6 @@ export function trustedClientAddress(ctx: MiddlewareContext, hops: number): stri
     const realIp = ctx.req.headers.get('x-real-ip')?.trim()
     if (realIp) return realIp
   }
+
   return remoteAddress(ctx.req)
 }

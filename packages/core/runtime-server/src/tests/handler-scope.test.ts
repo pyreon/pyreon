@@ -25,6 +25,7 @@ import {
  */
 
 type Host = { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined }
+
 const registry = (name: string): Map<string, unknown> | undefined =>
   (globalThis as Host).__PYREON_REQUEST_REGISTRY__?.(name)
 
@@ -302,6 +303,7 @@ describe('holding a streamed body', () => {
           if (runs >= 1) c.close()
         },
       })
+
       return _holdResponseBody(new Response(body), req)
     })
     const out = scope.run(() => scope.finish(res))

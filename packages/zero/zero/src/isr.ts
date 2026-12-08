@@ -857,23 +857,34 @@ export function createISRHandler(
     }
   }
 
+  /**
+   * Render `req` in its request's handler scope (joined when zero's
+   * `createServer` opened it; else opened here), so the render's per-visitor
+   * mark is read from the mark itself, never from a header (#5012).
+   */
+  async function renderInScope(req: Request): Promise<{ response: Response; perVisitor: boolean }> {
+    const scope = _openHandlerScope(req)
+    try {
+      const response = await scope.run(() => handler(req))
+
+      return { response, perVisitor: scope.perVisitor }
+    } finally {
+      scope.release()
+    }
+  }
+
+  /** `config.responseFilter` applied (`null`: do not cache). */
+  function filtered(res: Response): Response | null {
+    return config.responseFilter ? (config.responseFilter(res) ?? null) : res
+  }
+
   async function renderMissWith(
     req: Request,
     key: string,
     ticket: RenderTicket,
     onCached?: (snap: MissSnapshot) => void,
   ): Promise<Response> {
-    // In the request's handler scope (joined when zero's `createServer`
-    // opened it; else opened here), so this render's per-visitor mark is
-    // read here, from the mark itself (#5012).
-    const scope = _openHandlerScope(req)
-    let rawRes: Response
-    try {
-      rawRes = await scope.run(() => handler(req))
-    } finally {
-      scope.release()
-    }
-    const perVisitor = scope.perVisitor
+    const { response: rawRes, perVisitor } = await renderInScope(req)
 
     // PR-S4: apply responseFilter BEFORE consuming the body so the user
     // can re-construct a Response with `res.body` (otherwise the body
@@ -882,11 +893,7 @@ export function createISRHandler(
     // cache + serve.
     // Marked during the render (the page received visitor data): never
     // stored or shared, whatever `responseFilter` or the headers say (#5012).
-    const res = perVisitor
-      ? null
-      : config.responseFilter
-        ? (config.responseFilter(rawRes) ?? null)
-        : rawRes
+    const res = perVisitor ? null : filtered(rawRes)
     if (res === null) {
       const html = await rawRes.text()
       const headers: Record<string, string> = {}

@@ -12,8 +12,7 @@ import { createRouter, RouterView } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { createHandler, holdUntilBodyEnds, remoteAddress, renderPage, useRequestLocals } from '@pyreon/server'
 import { onResponse } from '@pyreon/server/internal'
-import { createISRHandler, createServer } from '@pyreon/zero/server'
-import { getContext } from '@pyreon/zero/server'
+import { createISRHandler, createServer, getContext } from '@pyreon/zero/server'
 import { sessionMiddleware } from '@pyreon/zero/session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -28,16 +27,20 @@ const auth: Middleware = (ctx) => {
   const user = email(ctx.req)
   if (user) ctx.locals.user = user
 }
+
 const pub: Middleware = (ctx) => {
   ctx.headers.set('cache-control', 'public, s-maxage=60')
 }
+
 const Nav: ComponentFn = () => h('p', null, `Hi ${String(useRequestLocals().user ?? 'guest')}`)
 const routes = [{ path: '/q', component: Nav }]
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
+
 afterEach(() => warn.mockRestore())
 
 const isrServer = (middleware: Middleware[], extra: Record<string, unknown> = {}) =>
@@ -132,6 +135,7 @@ describe('the snapshot the page receives', () => {
       } catch (err) {
         writeError = err
       }
+
       return h('p', null, `${String(useRequestLocals().late ?? 'none')}`)
     }
     const handler = createHandler({
@@ -200,6 +204,7 @@ describe('one exit: every response of a per-visitor request', () => {
           const headers = new Headers(res.headers)
           headers.set('cache-control', 'public, max-age=600')
           headers.set('cdn-cache-control', 'max-age=600')
+
           return new Response(res.body, { status: res.status, headers })
         })
       }],
@@ -326,6 +331,7 @@ describe('holdUntilBodyEnds (non-SSE streamed bodies)', () => {
             if (sent === 3) c.close()
           },
         })
+
         return holdUntilBodyEnds(new Response(body, { headers: { 'content-type': 'application/x-ndjson' } }), ctx.req)
       }],
     })

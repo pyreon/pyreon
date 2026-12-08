@@ -32,6 +32,7 @@ describe('store registry: per request, whatever the load order', () => {
       useS = store.defineStore('f12', () => ({ who: signal('nobody') })) as unknown as UseS
       useS().store.who.set('alice')
       releaseA()
+
       return useS().store.who()
     })
     const b = rs.runWithRequestContext(async () => {

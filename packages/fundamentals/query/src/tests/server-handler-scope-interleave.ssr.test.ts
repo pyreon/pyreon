@@ -29,6 +29,7 @@ function prng(seed: number): () => number {
     a = (a + 0x6d2b79f5) | 0
     let t = Math.imul(a ^ (a >>> 15), 1 | a)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
@@ -75,6 +76,7 @@ describe.each(Object.keys(MODES) as (keyof typeof MODES)[])('%s: 300 interleaved
       const who = Math.floor(rand() * 4)
       const headers: Record<string, string> = { 'x-delay': String(Math.floor(rand() * 6)) }
       if (who > 0) headers['x-id'] = `v${who}-${i}`
+
       return new Request('http://x/q', { headers })
     })
     const bodies = await Promise.all(requests.map(async (r) => (await handler(r)).text()))

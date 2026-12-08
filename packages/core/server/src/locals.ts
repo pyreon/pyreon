@@ -25,11 +25,11 @@ const _frameworkLocals: Map<PropertyKey, ((value: unknown) => boolean) | null> =
 /**
  * @internal Register a key the framework writes into `ctx.locals`. Without
  * `carriesVisitorData`, its value never makes a request per-visitor; with it,
- * the value does exactly when the predicate says so (zero's session: when its
+ * the value does exactly when `valueCarriesVisitorData` says so (zero's session: when its
  * verified data is not empty).
  */
-export function _registerFrameworkLocal(key: PropertyKey, carriesVisitorData?: (value: unknown) => boolean): void {
-  _frameworkLocals.set(key, carriesVisitorData ?? null)
+export function _registerFrameworkLocal(key: PropertyKey, valueCarriesVisitorData?: (value: unknown) => boolean): void {
+  _frameworkLocals.set(key, valueCarriesVisitorData ?? null)
 }
 
 // A CSP nonce and the island signing helper carry no visitor data.

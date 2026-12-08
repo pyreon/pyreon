@@ -255,11 +255,13 @@ describe('the handler scope ends with the response', () => {
 const GUEST = '<p>guest|guest|null|guest|-|nobody|guest|0</p>'
 
 const Who: Context<string> = { id: Symbol('who'), defaultValue: 'nobody' }
+
 const useAuth = defineStore('handler-scope-auth', () => ({
   user: signal<string>('guest'),
   roles: signal<string[]>([]),
   plain: { name: 'guest' },
 }))
+
 const useTree = model({ state: { user: 'guest' } }).asHook('handler-scope-tree')
 let cookieHeader = ''
 
@@ -401,6 +403,7 @@ describe('render APIs in an API route or middleware never inherit its state (G8,
           const { createRouter } = await import('@pyreon/router')
           const result = await renderPage(App, () => createRouter({ routes: [{ path: '/', component: () => h('p', null, `${String(useSession().store.user())};${createUniqueId()}`) }], url: '/' }), '/', { request: ctx.req })
           html = result.kind === 'html' ? result.appHtml : result.kind
+
           return new Response(html)
         },
       ],
