@@ -184,6 +184,8 @@ import {
   annotatedBindingType,
   namedEnum,
   spellsEnumCase,
+  exprIsFunctionValued,
+  typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import type { EnumTyping } from './infer-type'
@@ -2339,6 +2341,9 @@ function emitSwiftComponent(c: ComponentIR): string {
     // pyreonRouter. Mark _usesRouter so the View struct gets the
     // injection in its body.
   }
+  // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }` as
+  // a handler), never read bare: after the loop, so a function declared below the value is known.
+  for (const d of c.decls) if (d.kind === 'value' && isFunctionValuedHere(d.expr)) _functionNames.add(d.name)
   const lines: string[] = []
   // `swiftIdent` backtick-escapes Swift-reserved keywords. Pyreon
   // user code commonly exports functions named `guard` (route guard
@@ -3599,6 +3604,21 @@ function isClosureInit(e: ExprIR): boolean {
 }
 
 /**
+ * Whether a binding holds a function, so a zero-argument call of it is a CALL (`cb()`), never the bare read a signal's
+ * `count()` lowers to. By its declared type (a function, optional or not) or by what its initialiser evaluates to
+ * (`exprIsFunctionValued`): `const cb = c() ? f : g` and `let g: (() => string) | undefined` were emitted as `cb`, a
+ * closure where a value was expected.
+ */
+function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
+  return typeIsFunctionOrOptionalFunction(s.declaredType) || isFunctionValuedHere(s.expr)
+}
+
+/** `exprIsFunctionValued` with this emitter's view of which names are functions where `e` is written. */
+function isFunctionValuedHere(e: ExprIR): boolean {
+  return exprIsFunctionValued(e, (ref) => isFunctionInScope(ref.name, ref), _exprInferCtx)
+}
+
+/**
  * A statement list, with the early-return guard lowered:
  * `if (b.tags === undefined) return 0` followed by reads of `b.tags` →
  * `guard let tags = b.tags else { return 0 }` and the rest reading `tags`.
@@ -4140,9 +4160,11 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     case 'declare':
       _activeInferCtx.locals.set(s.name, s.declaredType)
       _exprInferCtx.locals.set(s.name, s.declaredType)
+      // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
+      if (typeIsFunctionOrOptionalFunction(s.declaredType)) _functionNames.add(s.name)
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
-      if (isClosureInit(s.expr)) _functionNames.add(s.name)
+      if (bindsFunction(s)) _functionNames.add(s.name)
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `let`.
     // A collection local is ALWAYS `var` — subscript-assign (`m[k] = v`)
@@ -12766,7 +12788,8 @@ function swiftForwardedOptionalSlot(value: ExprIR): string | null {
  * and `{cond && <X/>}` keep their raw view emit.
  */
 function swiftExprProducesView(e: ExprIR): boolean {
-  if (e.kind === 'jsx-element') return true
+  // A fragment child (`<Stack><><A/><B/></></Stack>`) is views too: it was stringified into `Text(verbatim:)`.
+  if (e.kind === 'jsx-element' || e.kind === 'jsx-fragment') return true
   // A render prop invoked, a view slot read, or a view helper called — all
   // views, though none is JSX at this position.
   if (swiftCallRendersView(e)) return true

@@ -74,26 +74,9 @@ describe('a file importing only packages pays nothing for cross-file resolution'
     expect(configReads(8)).toBe(one)
   })
 
-  it('costs about what the same source without its imports costs (relative bound, measured here)', () => {
-    const dir = appDir()
-    const n = 40
-    const run = (withImports: boolean): number => {
-      const t0 = performance.now()
-      // Each call makes its own module index, as a lone `transform` does.
-      for (let i = 0; i < n; i++) transform((withImports ? IMPORTS : '') + BODY(i), { target: 'kotlin', filename: join(dir, 'src', `M${i}.tsx`) })
-
-      return performance.now() - t0
-    }
-    run(true)
-    run(false)
-    let base = Number.POSITIVE_INFINITY
-    let imported = Number.POSITIVE_INFINITY
-    // Interleaved best-of, so a load spike lands on both sides.
-    for (let r = 0; r < 5; r++) {
-      base = Math.min(base, run(false))
-      imported = Math.min(imported, run(true))
-    }
-    // Before the fix: 1.6x to 2.7x (the inlining parses plus a config read per call). Now within noise of 1x.
-    expect(imported).toBeLessThan(base * 1.35 + 5)
-  }, 60_000)
+  // No wall-clock assertion here. A relative timing bound (import-bearing source under 1.35x the import-free one) was
+  // tried and failed a required job on CI three times in a row at 1.4x to 1.9x with the fix in place: on a slow runner
+  // the two import statements are a real share of a one-line file's parse, so the ratio there overlaps the 1.6x to 2.7x
+  // the regression produced locally. The two tests above are the lock: the inlining pass is what reads the configs, so
+  // a file that reads nothing but its own path did not run it.
 })

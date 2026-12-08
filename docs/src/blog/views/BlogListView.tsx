@@ -9,8 +9,8 @@ import { Stack, Wrap } from '../../site/kit/primitives'
 import { Eyebrow, Heading, Lede, renderInline } from '../../site/kit/type'
 import { breakpoints, radius } from '../../site/theme'
 import { coverVariants } from '../cover'
-import { upNext } from '../planned'
-import { Actions, CardMeta, ListHead, Pager, PlannedGrid, PostGrid, ReadMore, SubscribeBand, TagChips } from './parts'
+import { splitUpNext, upNext } from '../planned'
+import { Actions, CardMeta, ListHead, Pager, PlannedGrid, PlannedMore, PostGrid, ReadMore, SubscribeBand, TagChips } from './parts'
 
 /**
  * `/blog`, `/blog/page/<n>`, `/blog/tags/<tag>` and its pages, rendered by
@@ -109,7 +109,7 @@ export function BlogList(view: BlogListView) {
   const first = view.kind === 'index' && view.page === 1
   const featured = first ? view.posts[0] : undefined
   const rest = featured ? view.posts.slice(1) : view.posts
-  const next = first ? upNext(planned, view.posts.map((p) => p.title)) : []
+  const next = splitUpNext(first ? upNext(planned, view.posts.map((p) => p.title)) : [])
   const posts = tag ? copy.tag.posts[tag.count === 1 ? 0 : 1] : ''
   const allHref = view.config.basePath || '/'
 
@@ -135,7 +135,7 @@ export function BlogList(view: BlogListView) {
       <Section size="tight">
         <Wrap>
           <Stack gap={250}>
-            {view.total === 0 && next.length === 0 ? <Empty /> : null}
+            {view.total === 0 && next.shown.length === 0 ? <Empty /> : null}
             {featured ? <Featured post={featured} label={copy.latest} readPost={copy.readPost} /> : null}
             {rest.length > 0 ? (
               <>
@@ -144,11 +144,12 @@ export function BlogList(view: BlogListView) {
               </>
             ) : null}
             <Pager copy={copy} page={view.page} pageCount={view.pageCount} href={view.href} />
-            {next.length > 0 ? (
+            {next.shown.length > 0 ? (
               <section aria-labelledby="up-next" data-up-next="">
                 <Stack gap={250}>
                   <ListHead id="up-next" title={copy.upNext.title} text={copy.upNext.text} />
-                  <PlannedGrid posts={next} planned={copy.upNext.planned} />
+                  <PlannedGrid posts={next.shown} planned={copy.upNext.planned} />
+                  {next.last !== null ? <PlannedMore count={next.more} last={next.last} more={copy.upNext.more} /> : null}
                 </Stack>
               </section>
             ) : null}

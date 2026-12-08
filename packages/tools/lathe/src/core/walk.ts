@@ -48,12 +48,44 @@ export function collectRefNames(type: IrType | undefined, into: Set<string>): vo
   for (const c of childTypes(type)) collectRefNames(c, into)
 }
 
-/** Every type an operation carries directly: parameters, body, response. */
+/**
+ * Every type an operation carries directly: parameters, body, response, error
+ * bodies and stream event.
+ *
+ * The error bodies and the stream event used to be left out, so each reader of
+ * this list missed them: `filters` kept only the models a kept operation's
+ * SUCCESS response reached, and the endpoint still imported its `Error` model
+ * from a `schemas.ts` that no longer exported it (#4952), and the dangling-ref
+ * check after a plugin's transform could not see a reference from there.
+ * {@link mapOperationTypes} rewrites the same positions, so the two cannot
+ * disagree about what an operation carries.
+ */
 export function operationTypes(op: IrOperation): IrType[] {
-  const out = [...op.pathParams, ...op.queryParams, ...op.headerParams, ...op.cookieParams].map((p) => p.type)
-  if (op.body) out.push(op.body.type)
-  if (op.response) out.push(op.response)
+  const out: IrType[] = []
+  mapOperationTypes(op, (t) => {
+    out.push(t)
+    return t
+  })
   return out
+}
+
+/**
+ * `op` with every type {@link operationTypes} lists rewritten through `fn`,
+ * in the same order. Positions without a type are left absent.
+ */
+export function mapOperationTypes(op: IrOperation, fn: (type: IrType) => IrType): IrOperation {
+  const params = (list: IrOperation['pathParams']): IrOperation['pathParams'] => list.map((p) => ({ ...p, type: fn(p.type) }))
+  return {
+    ...op,
+    pathParams: params(op.pathParams),
+    queryParams: params(op.queryParams),
+    headerParams: params(op.headerParams),
+    cookieParams: params(op.cookieParams),
+    ...(op.body ? { body: { ...op.body, type: fn(op.body.type) } } : {}),
+    ...(op.response ? { response: fn(op.response) } : {}),
+    ...(op.errors ? { errors: op.errors.map((e) => ({ ...e, type: fn(e.type) })) } : {}),
+    ...(op.stream ? { stream: { ...op.stream, event: fn(op.stream.event) } } : {}),
+  }
 }
 
 /**
@@ -97,11 +129,7 @@ export function renameRefs(type: IrType, rename: (name: string) => string): IrTy
  */
 export function documentTypes(doc: IrDocument): IrType[] {
   const out: IrType[] = doc.models.map((m) => m.type)
-  for (const op of doc.operations) {
-    out.push(...operationTypes(op))
-    for (const e of op.errors ?? []) out.push(e.type)
-    if (op.stream) out.push(op.stream.event)
-  }
+  for (const op of doc.operations) out.push(...operationTypes(op))
   for (const w of doc.webhooks ?? []) if (w.payload) out.push(w.payload)
   return out
 }

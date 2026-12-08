@@ -193,6 +193,26 @@ export interface LatheSection {
    * Swift access level (default `internal`).
    */
   nativeModels?: { kotlinPackage?: string; swiftAccess?: "internal" | "public" }
+  /**
+   * The credential the generated native modules send (`target: 'multiplatform'`):
+   * `bearer: { from, store, token }` names a `@pyreon/store` store whose token
+   * signal every native request sends as `Authorization: Bearer <token>`.
+   */
+  nativeAuth?: {
+    bearer: {
+      /**
+       * The app module that exports the store, as a path relative to the project
+       * root (`'./src/auth'`). A package or tsconfig-alias specifier is refused:
+       * Lathe compiles that file with the native modules to verify them, and it
+       * cannot locate the file from one.
+       */
+      from: string
+      /** The hook `defineStore` returned (`useAuth`). */
+      store: string
+      /** The store's token signal (`token`). */
+      token: string
+    }
+  }
 }
 
 /** One entry of {@link LatheSection.projects}. */

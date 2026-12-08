@@ -231,6 +231,7 @@ function* pipeline(
       native,
       baseUrl: config.baseUrl,
       validator: config.validator,
+      nativeAuth: config.nativeAuth,
     }))
       push(f);
   }
@@ -675,7 +676,7 @@ function reachOf(
   const baseUrl = config.baseUrl ?? doc.baseUrl;
   const models = new Map(doc.models.map((m) => [m.name, m.type]));
   for (const op of doc.operations) {
-    out.set(op.id, decide(op, op.baseUrl ?? baseUrl, models));
+    out.set(op.id, decide(op, op.baseUrl ?? baseUrl, models, config.nativeAuth !== undefined));
   }
   return out;
 }
@@ -684,6 +685,7 @@ function decide(
   op: IrOperation,
   baseUrl: string,
   models: ReadonlyMap<string, IrType>,
+  nativeAuth: boolean,
 ): { reach: Reach; reason?: string } {
   if (baseUrl === "") {
     return {
@@ -711,10 +713,10 @@ function decide(
     // decoded INTO its declared event type; a non-GET one is TRIGGERED
     // (`enabled` + a `json` body prop). Asked of the emitter, so the report and
     // the native layout agree about which streams get a component.
-    if (hasNativeStreamComponent(op)) return { reach: "web+native" };
+    if (hasNativeStreamComponent(op, nativeAuth)) return { reach: "web+native" };
     return {
       reach: "web-only",
-      reason: nativeStreamBlocker(op) ?? "no native stream component is generated for it.",
+      reason: nativeStreamBlocker(op, nativeAuth) ?? "no native stream component is generated for it.",
     };
   }
   if (isMutation(op)) {

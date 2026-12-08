@@ -416,8 +416,10 @@ const route = useRoute<'/user/:id/posts/:postId'>()
 
 route().params.id // string (typed!)
 route().params.postId // string (typed!)
-// route().params.foo  // TypeScript error -- "foo" does not exist
+route().params.foo // also compiles: see below
 ```
+
+`useRoute()` types `params` as `ExtractParams<TPath> & Record<string, string>`: the names in the path are known (autocomplete, and a rename in the path breaks the reads that used the old name), but an unknown name is **not** a type error, because one component can render under several routes. Check a name you are unsure of against the route's path.
 
 The `ExtractParams` utility type works at compile time:
 
@@ -1655,8 +1657,11 @@ const routes = [
   {
     path: "/search",
     component: SearchResults,
+    // The default loader key is path + params and ignores the query, so without this
+    // `/search?q=b` would be served the cached result of `/search?q=a`.
+    loaderKey: ({ query }) => `search:${query.q ?? ""}`,
     loader: async ({ query, signal }) => {
-      const res = await fetch(`/api/search?q=${query.q ?? ""}`, { signal })
+      const res = await fetch(`/api/search?q=${encodeURIComponent(query.q ?? "")}`, { signal })
       return res.json()
     },
   },
