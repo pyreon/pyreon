@@ -4,6 +4,8 @@ import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
 import { islandSignaturesExpiring } from './server-island-token'
 import { claimResponseHooks } from './response-hooks'
+import { _detachedRunner, _openHandlerScope, _requestPerVisitor } from '@pyreon/runtime-server/internal'
+import { storedHeaders } from './isr-gate'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 // Zero cost in prod (gate folds to `false`, optional-chain short-circuits).
@@ -287,6 +289,11 @@ export function createISRHandler(
       )
   const revalidating = new Set<string>()
   const revalidateMs = config.revalidate * 1000
+  // Background revalidation runs in the async context of THIS call (server
+  // start), never in the triggering visitor's: a revalidation started from a
+  // request otherwise inherits every AsyncLocalStorage store of it (its
+  // request scope, a tracing span, a foreign per-request store) (#5012).
+  const runDetached = _detachedRunner()
 
   // PR-S5: invalidation epochs for the revalidateNow / in-flight render
   // race. A render (cold miss or background revalidation) takes a TICKET
@@ -631,8 +638,17 @@ export function createISRHandler(
       // Bound the revalidation so a hung handler can't pin `key` in
       // `revalidating` forever. PR-S5: abort the inner handler via the
       // AbortController so its loaders / DB queries actually stop.
+      // Its own handler scope (the inner handler joins it), so the render's
+      // per-visitor mark is read here: a marked render is never stored,
+      // whatever its headers or `responseFilter` say (#5012).
+      const scope = _openHandlerScope(req)
+      let perVisitor = false
+      const rendering = scope.run(() => handler(req)).finally(() => {
+        perVisitor = scope.perVisitor
+        scope.release()
+      })
       const res = await Promise.race([
-        handler(req),
+        rendering,
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
             controller.abort()
@@ -651,12 +667,9 @@ export function createISRHandler(
       // would re-populate the cache AFTER the delete, defeating the
       // invalidation's intent.
       const finalRes = config.responseFilter ? (config.responseFilter(res) ?? null) : res
-      if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
+      if (!perVisitor && finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
-        const headers: Record<string, string> = {}
-        finalRes.headers.forEach((v, k) => {
-          headers[k] = v
-        })
+        const headers = storedHeaders(finalRes, req)
         await store.set(key, { html, headers, timestamp: Date.now() })
         await recordTags(key, originalReq)
       }
@@ -713,6 +726,17 @@ export function createISRHandler(
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
     }
 
+    // A per-visitor request (its middleware put visitor data in
+    // `ctx.locals`, which the page receives): never served from the cache,
+    // never stored, never shared with coalesced requests (#5012). Decided
+    // from the request's mark, never from a header.
+    if (_requestPerVisitor()) {
+      const res = await handler(req)
+      const headers = new Headers(res.headers)
+      headers.set('x-isr-cache', 'BYPASS')
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+    }
+
     const url = new URL(req.url)
     const key = deriveKey(req, url)
     // The store's `get` is responsible for any LRU bookkeeping — the
@@ -730,7 +754,7 @@ export function createISRHandler(
 
       if (age > revalidateMs) {
         // Stale — serve cached but revalidate in background
-        revalidate(url, req)
+        runDetached(() => revalidate(url, req))
       }
 
       return new Response(entry.html, {
@@ -839,14 +863,30 @@ export function createISRHandler(
     ticket: RenderTicket,
     onCached?: (snap: MissSnapshot) => void,
   ): Promise<Response> {
-    const rawRes = await handler(req)
+    // In the request's handler scope (joined when zero's `createServer`
+    // opened it; else opened here), so this render's per-visitor mark is
+    // read here, from the mark itself (#5012).
+    const scope = _openHandlerScope(req)
+    let rawRes: Response
+    try {
+      rawRes = await scope.run(() => handler(req))
+    } finally {
+      scope.release()
+    }
+    const perVisitor = scope.perVisitor
 
     // PR-S4: apply responseFilter BEFORE consuming the body so the user
     // can re-construct a Response with `res.body` (otherwise the body
     // stream is locked once res.text() runs). Filter returning null →
     // skip cache entirely; non-null result becomes the response we
     // cache + serve.
-    const res = config.responseFilter ? (config.responseFilter(rawRes) ?? null) : rawRes
+    // Marked during the render (the page received visitor data): never
+    // stored or shared, whatever `responseFilter` or the headers say (#5012).
+    const res = perVisitor
+      ? null
+      : config.responseFilter
+        ? (config.responseFilter(rawRes) ?? null)
+        : rawRes
     if (res === null) {
       const html = await rawRes.text()
       const headers: Record<string, string> = {}
@@ -874,11 +914,15 @@ export function createISRHandler(
       })
     }
 
+    // Stored (and shared with coalesced requests) WITHOUT the headers this
+    // request's middleware set: those belong to this visitor, and the gate
+    // applies each later request's own on top of a cached response (#5012).
+    const stored = storedHeaders(res, req)
     if (_ticketCurrent(ticket)) {
-      await store.set(key, { html, headers, timestamp: Date.now() })
+      await store.set(key, { html, headers: stored, timestamp: Date.now() })
       await recordTags(key, req)
     }
-    onCached?.({ html, headers })
+    onCached?.({ html, headers: stored })
 
     return new Response(html, {
       status: 200,

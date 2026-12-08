@@ -1553,7 +1553,9 @@ async function dispatchDevPipeline(
 		headers: new Headers({ "Content-Type": "text/html; charset=utf-8" }),
 		locals: {},
 	};
-	if (req.socket?.remoteAddress) ctx.locals.remoteAddress = req.socket.remoteAddress;
+	// The socket peer, on the Request (read with `remoteAddress(req)`), never in `ctx.locals`: every locals key
+	// reaches the page and makes it per-visitor (#5012).
+	if (req.socket?.remoteAddress) (webReq as unknown as Record<symbol, unknown>)[Symbol.for("pyreon.remoteAddress")] = req.socket.remoteAddress;
 	// This pipeline is the outermost entry in dev: it runs the request's
 	// response hooks, as `createServer` does in production. A reported error
 	// (a failed server action) reaches them marked as reported.

@@ -16,6 +16,7 @@ import { withRouteOgMeta } from './og-route'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
+import { _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -379,12 +380,17 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // (which stores identity bodies) and after `og:image` injection (which
   // rewrites the HTML). The `createHandler`s composed inside see the request
   // claimed and leave the hooks alone.
-  if (!options.notFoundComponent) return withPipelineOptions(withResponseHooks(handler), options)
+  // The request's HANDLER scope is opened outside everything (#5012): the ISR
+  // gate's middleware, API routes, actions and the response hooks run in it,
+  // and every response leaves through its exit (the per-visitor header rule).
+  // The page render opens its own scope; the inner `createHandler`s join this
+  // one for the same Request.
+  if (!options.notFoundComponent) return withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options)
 
   const NotFound = options.notFoundComponent
   const hasRouteTreeNotFound = routeTreeHasNotFound(options.routes)
 
-  return withPipelineOptions(withResponseHooks(async (req: Request) => {
+  return withPipelineOptions(_withHandlerScope(withResponseHooks(async (req: Request) => {
     // Route-tree notFoundComponent present → handler handles 404 via
     // resolveRoute's `isNotFound` fallback (PR L5). Skip the legacy
     // wrapper entirely — handler.ts sets status 404 + renders layout
@@ -405,7 +411,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     }
 
     return handler(req)
-  }), options)
+  })), options)
 }
 
 /**

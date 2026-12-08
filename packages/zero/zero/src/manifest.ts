@@ -743,16 +743,18 @@ plugins: [pyreon(), zero({
     {
       name: 'useRequestLocals',
       kind: 'hook',
-      signature: 'function useRequestLocals(): Record<string, unknown>',
+      signature: 'function useRequestLocals(): Readonly<RequestLocals>',
       summary:
-        'Bridge middleware-attached request locals into the component tree. Middleware sets `ctx.locals.user = currentUser`; components call `useRequestLocals()` to read during SSR (also works inside server-island fragments and server loaders). IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Non-generic: cast the fields you read. Returns an empty record outside a request context.',
+        'Bridge middleware-attached request locals into the component tree: the ONE channel from middleware to the page (middleware, API routes and actions run in their own request scope, so a store or query client they fill never reaches the page). Middleware sets `ctx.locals.user = currentUser` (leave it UNSET for anonymous visitors); components call `useRequestLocals()` to read a frozen snapshot during SSR (also inside server-island fragments and server loaders). A key set to a value makes the response per-visitor: `Cache-Control: private`, no shared-cache header, never stored or served by ISR. IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Type keys by augmenting `RequestLocals`. Returns an empty record outside a request context.',
       mistakes: [
         'Importing from `@pyreon/zero` or `@pyreon/zero/server` — the only home is `@pyreon/server`',
-        'Calling with a type argument — the API is non-generic; cast the read instead',
+        'Calling with a type argument — the API is non-generic; augment `RequestLocals` instead',
+        'Setting the key for anonymous visitors too — their pages then lose ISR and CDN caching; leave it unset',
       ],
       example: `// middleware
 async function authMiddleware(ctx, next) {
-  ctx.locals.user = await verifyToken(ctx.req.headers.get('authorization'))
+  const user = await verifyToken(ctx.req.headers.get('authorization'))
+  if (user) ctx.locals.user = user // unset for anonymous visitors: their pages stay cacheable
   return next()
 }
 

@@ -30,8 +30,34 @@
  *   headers, cookies and per-request headers set by middleware reach it too.
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { REMOTE_ADDRESS } from '@pyreon/server'
+import { _localsCarryVisitorData } from '@pyreon/server/internal'
+import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { recordResponseError } from './response-hooks'
+
+/**
+ * The headers the app and route middleware set for a request, recorded when
+ * its chain finished (in front of the cache, or in the page handler). Weak:
+ * an entry lives as long as its `Request`.
+ */
+const _middlewareHeaders = new WeakMap<Request, Headers>()
+
+/**
+ * `res`'s headers as ISR stores them (and shares them with coalesced
+ * requests): WITHOUT the ones the middleware of `req` set (#5012 review H4).
+ * Those belong to that visitor (`x-user: alice`, a rate-limit counter); the
+ * gate applies each later request's own middleware headers on top of a
+ * cached response. The content type stays (the page's).
+ */
+export function storedHeaders(res: Response, req: Request): Record<string, string> {
+  const own = _middlewareHeaders.get(req)
+  const out: Record<string, string> = {}
+  res.headers.forEach((v, k) => {
+    if (own !== undefined && k !== 'content-type' && own.has(k)) return
+    out[k] = v
+  })
+
+  return out
+}
 
 type RequestHandler = (req: Request) => Promise<Response>
 
@@ -99,6 +125,7 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       const result = await mw(ctx)
       if (result instanceof Response) return result
     }
+    _middlewareHeaders.set(ctx.req, ctx.headers)
   }
 
   const wrapCache = (cached: RequestHandler): RequestHandler => async (req) => {
@@ -110,17 +137,20 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
       locals: {},
     }
-    const remote = (req as unknown as Record<symbol, unknown>)[REMOTE_ADDRESS]
-    if (typeof remote === 'string' && remote) ctx.locals.remoteAddress = remote
     try {
       for (const mw of middleware) {
         const result = await mw(ctx)
-        if (result instanceof Response) return result
+        if (result instanceof Response) return _holdEventStream(result, req)
       }
     } catch (err) {
       recordResponseError(req, err)
       return middlewareFailed(ctx.path, err)
     }
+    _middlewareHeaders.set(req, ctx.headers)
+    // The page will receive visitor data through `ctx.locals`: mark the
+    // request now, so the cache neither serves it a shared entry nor stores
+    // or shares its render (the same rule `provideRequestLocals` applies).
+    if (_localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     const state: CarriedState = { locals: ctx.locals, headers: ctx.headers, rendered: false }
     carried.set(req, state)
     const res = await cached(req)
