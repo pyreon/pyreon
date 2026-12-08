@@ -7,7 +7,7 @@
  */
 import { provide } from '@pyreon/core'
 import { _markPerVisitor } from '@pyreon/runtime-server/internal'
-import { type RequestLocals, RequestLocalsCtx } from './middleware'
+import { type IslandLocals, IslandLocalsCtx, type RequestLocals, RequestLocalsCtx } from './middleware'
 import { SERVER_ISLAND_MINT } from './server-island'
 
 /**
@@ -50,34 +50,53 @@ function carriesVisitorData(key: PropertyKey, value: unknown): boolean {
  * properties (string and symbol keys), each read ONCE, now. A getter runs
  * here; a non-enumerable property is not copied (the page cannot see it).
  */
+/** Which channel a snapshot is taken of, for its error messages. */
+interface Channel {
+  /** The middleware field (`ctx.locals`). */
+  readonly field: string
+  /** Who receives the snapshot (`the page`). */
+  readonly receiver: string
+  /** The reading API (`useRequestLocals()`). */
+  readonly reader: string
+}
+
+const PAGE: Channel = { field: 'ctx.locals', receiver: 'the page', reader: 'useRequestLocals()' }
+const ISLAND: Channel = { field: 'ctx.islandLocals', receiver: 'the island fragment', reader: 'useIslandLocals()' }
+
 /**
- * `locals[key]`, read for the page (its snapshot, or the ISR gate's presence
- * check before the cache): a throwing getter becomes a `[Pyreon]` error that
- * says why the key is read at all.
+ * `locals[key]`, read for its receiver (the snapshot, or the ISR gate's
+ * presence check before the cache): a throwing getter becomes a `[Pyreon]`
+ * error that says why the key is read at all.
  */
-function readLocal(locals: Readonly<RequestLocals>, key: PropertyKey): unknown {
+function readLocal(locals: Readonly<RequestLocals>, key: PropertyKey, channel: Channel = PAGE): unknown {
   try {
     return Reflect.get(locals, key)
   } catch (err) {
     throw new Error(
-      `[Pyreon] Reading ctx.locals[${String(key)}] for the page threw. The page receives a snapshot of ctx.locals ` +
-        'taken when its render starts, so every key is read then: store a plain value, not a getter that can throw.',
+      `[Pyreon] Reading ${channel.field}[${String(key)}] for ${channel.receiver} threw. ${channel.reader} returns a ` +
+        `snapshot of ${channel.field} taken when the render starts, so every key is read then: store a plain value, ` +
+        'not a getter that can throw.',
       { cause: err },
     )
   }
 }
 
-function snapshotLocals(locals: RequestLocals): Readonly<RequestLocals> {
+/**
+ * The receiver's view of `locals`: a frozen copy of its own enumerable
+ * properties (string and symbol keys), each read ONCE, now. A getter runs
+ * here; a non-enumerable property is not copied (the receiver cannot see it).
+ */
+function snapshotLocals(locals: RequestLocals | IslandLocals, channel: Channel): Readonly<RequestLocals> {
   const snap: Record<PropertyKey, unknown> = {}
   for (const key of Reflect.ownKeys(locals)) {
-    if (Object.prototype.propertyIsEnumerable.call(locals, key)) snap[key] = readLocal(locals, key)
+    if (Object.prototype.propertyIsEnumerable.call(locals, key)) snap[key] = readLocal(locals, key, channel)
   }
   Object.freeze(snap)
   if (process.env.NODE_ENV === 'production') return snap
   const readOnly = (key: PropertyKey): never => {
     throw new Error(
-      `[Pyreon] useRequestLocals() is read-only: the page cannot change ctx.locals[${String(key)}]. ` +
-        'Middleware owns ctx.locals; keep per-render state in a store, a signal or the route loader.',
+      `[Pyreon] ${channel.reader} is read-only: ${channel.receiver} cannot change ${channel.field}[${String(key)}]. ` +
+        `Middleware owns ${channel.field}; keep per-render state in a store, a signal or the route loader.`,
     )
   }
 
@@ -102,9 +121,25 @@ function snapshotLocals(locals: RequestLocals): Readonly<RequestLocals> {
  * middleware to the page (#5012).
  */
 export function provideRequestLocals(locals: RequestLocals): void {
-  const snap = snapshotLocals(locals)
+  const snap = snapshotLocals(locals, PAGE)
   if (_localsCarryVisitorData(snap)) _markPerVisitor()
   provide(RequestLocalsCtx, snap)
+}
+
+/**
+ * @internal Provide island locals (`ctx.islandLocals`) to a server-island
+ * fragment render, for `useIslandLocals()`: a frozen snapshot taken now, and
+ * the request is marked per-visitor when a key carries a value (the same
+ * presence rule as the page's). Called ONLY by `renderServerIslandFragment`:
+ * no page render ever provides it. Returns whether it marked the request.
+ */
+export function _provideIslandLocals(locals: IslandLocals): boolean {
+  const snap = snapshotLocals(locals, ISLAND)
+  const perVisitor = _localsCarryVisitorData(snap)
+  if (perVisitor) _markPerVisitor()
+  provide(IslandLocalsCtx, snap)
+
+  return perVisitor
 }
 
 /**

@@ -79,6 +79,7 @@ export { island } from './island'
 
 // Middleware
 export type {
+  IslandLocals,
   Middleware,
   MiddlewareContext,
   RequestLocals,
@@ -86,7 +87,7 @@ export type {
   ServerErrorInfo,
   ServerErrorPhase,
 } from './middleware'
-export { useRequestLocals } from './middleware'
+export { useIslandLocals, useRequestLocals } from './middleware'
 export { provideRequestLocals } from './locals'
 // Shared string-mode page renderer (handler + zero SSG + zero dev SSR)
 export type {

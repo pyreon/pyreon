@@ -671,6 +671,21 @@ const CartBadge = serverIsland(() => import('../islands/CartBadge'), {
 
 How it works: every render emits only a `<pyreon-server-island>` marker (name + codec-encoded props — the same lossless codec client islands use). On the client the marker **self-activates on mount** and fetches `GET /_pyreon/fragment/<name>?props=…` — an endpoint `createServer` auto-mounts — then swaps the returned HTML in. The fragment renders per request with full request context (`useRequestLocals()` works inside it, exactly like a page).
 
+**Personalise the island, keep the shell shared: `ctx.islandLocals`.** Anything middleware puts in `ctx.locals` reaches the page, so a visitor with data there gets a per-visitor (uncached, `private`) page — the shell too. Data only an island needs goes in `ctx.islandLocals` instead. It never reaches the page render (no API reads it there; `useIslandLocals()` returns `{}` and warns in dev), so it does not make the page per-visitor: the shell is cached and shared as for an anonymous visitor. The island reads it with `useIslandLocals()` while its fragment renders, and a fragment that receives a value there is answered `private, no-store`.
+
+```ts
+// middleware: only for a visitor who has a cart; the shell stays cacheable
+const cartMiddleware: Middleware = async (ctx) => {
+  const cartId = cartIdFrom(ctx.req) // your cookie lookup
+  if (cartId) ctx.islandLocals.cartCount = await countCart(cartId)
+}
+
+// islands/CartBadge.tsx — rendered only in its fragment
+export default () => <span class="badge">Cart ({String(useIslandLocals().cartCount ?? 0)})</span>
+```
+
+Type the keys by augmenting `IslandLocals` (`declare module '@pyreon/server' { interface IslandLocals { cartCount?: number } }`). zero's session is page data: when it holds data the page can read it (`useSession()`, `getSession({ request })` in a loader), so a signed-in visitor's page is per-visitor whatever the islands do. To keep shells shared for signed-in visitors, do not run `sessionMiddleware` for page requests: run it only for the fragment endpoint and your API routes (for example, with `const session = sessionMiddleware({ secret })`: `(ctx) => (ctx.url.pathname.startsWith('/_pyreon/fragment/') || ctx.url.pathname.startsWith('/api/') ? session(ctx) : undefined)`), and in the island read the session with `useSession()` (the fragment is then `private`) or copy what it needs into `ctx.islandLocals`.
+
 Contracts worth knowing:
 
 - **Always deferred** — even on a fully-SSR page the island arrives via the fragment fetch. That's what makes the surrounding page's cacheability unconditional.
@@ -679,7 +694,7 @@ Contracts worth knowing:
 - **Set `PYREON_ISLAND_SECRET`** (≥ 32 characters, e.g. `openssl rand -base64 32`; comma-separated to rotate — the first signs, all verify), or pass `createServer({ serverIslands: { secret } })`. Without one, each server process signs with its own random secret, so a fragment only verifies on the process that rendered its page — fine for one instance, broken behind a load balancer. Prerendered (SSG) pages are signed at build time and only with this shared secret (set it at build time and on the server); without it their markers stay unsigned, the build warns, and their fragments are refused.
 - **Signature lifetime**: SSR and ISR signatures last `serverIslands.maxAge` seconds (default one day). The ISR cache never serves a page past half that lifetime — it re-renders it — so a visitor always has at least half of it to fetch the fragments. A CDN that caches page HTML must not keep it longer than that either. Prerendered pages are signed without expiry (rotate the secret to revoke).
 - **Client-rendered markers** (an SPA navigation renders the page in the browser, where nothing can sign) get a `403` first; the client then fetches the current page's server HTML once — through the same middleware — takes the signed marker with the same name and props from it, and retries. That costs one extra page request per navigation that renders server islands; a marker whose props only the client could compute finds no match and keeps its fallback.
-- **Never trust a prop for authorization.** A signature proves the server rendered those props on that page, not for this visitor: authorize from the request (`useRequestLocals()`, the session).
+- **Never trust a prop for authorization.** A signature proves the server rendered those props on that page, not for this visitor: authorize from the request (`useRequestLocals()`, `useIslandLocals()`, the session).
 - **Fragments default to `Cache-Control: no-store`**. The `cache` option sets a custom value for deferred-but-public fragments — never cache a fragment that varies on cookies (the same auth caveat as ISR's `cacheKey`).
 - **Failure degrades to the fallback** — a failed fragment fetch leaves the fallback content in place and flags the marker (`data-island-error="fragment-failed"`); the page never breaks.
 - **Cold starts work**: the endpoint warms lazy route modules once on a registry miss, so a fragment request hitting a freshly-restarted server (pages served from CDN cache) still resolves.

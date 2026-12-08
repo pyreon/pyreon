@@ -1552,6 +1552,7 @@ async function dispatchDevPipeline(
 		path: url.pathname + url.search,
 		headers: new Headers({ "Content-Type": "text/html; charset=utf-8" }),
 		locals: {},
+		islandLocals: {},
 	};
 	// The socket peer, on the Request (read with `remoteAddress(req)`), never in `ctx.locals`: every locals key
 	// reaches the page and makes it per-visitor (#5012).

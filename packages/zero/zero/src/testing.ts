@@ -44,6 +44,7 @@ export function createTestContext(
     path,
     headers: new Headers(),
     locals: {},
+    islandLocals: {},
   }
 }
 

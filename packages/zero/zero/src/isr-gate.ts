@@ -146,6 +146,7 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       path: url.pathname + url.search,
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
       locals: {},
+      islandLocals: {},
     }
     try {
       for (const mw of middleware) {

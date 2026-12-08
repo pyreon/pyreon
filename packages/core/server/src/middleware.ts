@@ -42,6 +42,19 @@ export interface RequestLocals {
   [key: string]: unknown
 }
 
+/**
+ * Per-request data middleware hands to server-island fragments ONLY, never to
+ * the page: see `MiddlewareContext.islandLocals`. Augment it to type your keys:
+ *
+ * @example
+ * declare module '@pyreon/server' {
+ *   interface IslandLocals { cartCount?: number }
+ * }
+ */
+export interface IslandLocals {
+  [key: string]: unknown
+}
+
 export interface MiddlewareContext {
   /** The incoming request */
   req: Request
@@ -64,6 +77,16 @@ export interface MiddlewareContext {
    * stored or served by ISR. Leave a key unset for anonymous visitors.
    */
   locals: RequestLocals
+  /**
+   * Per-request data for server-island fragments only. An island reads it with
+   * `useIslandLocals()` while its fragment renders (zero's
+   * `/_pyreon/fragment/…` endpoint, or `renderServerIslandFragment`). The page
+   * render never receives it (no API reads it there), so it does not make the
+   * page per-visitor: a cached page shell stays shared while its islands are
+   * personalised. A fragment that receives a key set to a value (not
+   * `undefined` / `null`) is per-visitor (`Cache-Control: private`).
+   */
+  islandLocals: IslandLocals
   /**
    * Report an error your middleware CAUGHT and handled (so the handler never
    * sees it) to the server's `onError` hook — e.g. an API route that turns a
@@ -134,3 +157,41 @@ export function useRequestLocals(): Readonly<RequestLocals> {
   return useContext(RequestLocalsCtx)
 }
 
+/** What a render outside a server-island fragment reads (see `useIslandLocals`). */
+const NO_ISLAND_LOCALS: Readonly<IslandLocals> = Object.freeze({})
+
+/**
+ * Context for island locals, provided only while a server-island fragment
+ * renders. Registry-keyed for the same reason as {@link RequestLocalsCtx}.
+ */
+export const IslandLocalsCtx: Context<Readonly<IslandLocals>> = {
+  id: Symbol.for('pyreon.server.islandLocals'),
+  defaultValue: NO_ISLAND_LOCALS,
+}
+
+/**
+ * Read the island locals inside a server island while its fragment renders:
+ * a frozen snapshot of `ctx.islandLocals`, taken when the fragment render
+ * started. Anywhere else (the page, the island's placeholder in the page) it
+ * returns an empty object: the page never receives island data. Dev warns
+ * when it is read outside a fragment.
+ *
+ * @example
+ * ```tsx
+ * // middleware: ctx.islandLocals.cartCount = await countCart(ctx.req)
+ * const Cart = () => <span>{String(useIslandLocals().cartCount ?? 0)}</span>
+ * export const CartIsland = serverIsland(async () => ({ default: Cart }), { name: 'cart' })
+ * ```
+ */
+export function useIslandLocals(): Readonly<IslandLocals> {
+  const locals = useContext(IslandLocalsCtx)
+  if (process.env.NODE_ENV !== 'production' && locals === NO_ISLAND_LOCALS) {
+    console.warn(
+      '[Pyreon] useIslandLocals() was read outside a server-island fragment render, so it returned {}. ' +
+        'Island locals reach only the island fragment (never the page): read them inside the serverIsland() component; ' +
+        'data the page itself needs goes in ctx.locals.',
+    )
+  }
+
+  return locals
+}

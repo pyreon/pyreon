@@ -171,7 +171,7 @@ const CommandPalette = island(
         'Passing children — island props cross the fragment boundary as codec-encoded data; children are dropped (same contract as client islands)',
         'Setting `cache` on a cookie-varying fragment — the same auth poisoning class as ISR cacheKey; the no-store default exists for a reason',
         'Expecting the fragment to hydrate interactivity — fragments are server-rendered HTML; composing a client island() INSIDE a server island is a documented follow-up, not v1',
-        'Rendering personalized data in the PAGE around the island — the page is the cacheable part; everything request-specific belongs inside the island',
+        'Rendering personalized data in the PAGE around the island — the page is the cacheable part; everything request-specific belongs inside the island, and data only the island needs goes in `ctx.islandLocals` (read with `useIslandLocals()`), never `ctx.locals` (which makes the page per-visitor)',
         'Two serverIsland() declarations with the same name — the endpoint serves the FIRST registration (dev-mode warns)',
       ],
       example: `import { serverIsland } from '@pyreon/zero' // or '@pyreon/server'
@@ -223,7 +223,35 @@ declare module '@pyreon/server' {
 function Header() {
   return <span>{useRequestLocals().user?.name ?? 'Guest'}</span>
 }`,
-      seeAlso: ['createHandler', 'holdUntilBodyEnds', 'remoteAddress'],
+      seeAlso: ['createHandler', 'holdUntilBodyEnds', 'remoteAddress', 'useIslandLocals'],
+    },
+    {
+      name: 'useIslandLocals',
+      kind: 'function',
+      signature: 'useIslandLocals(): Readonly<IslandLocals>',
+      summary:
+        'Read middleware `ctx.islandLocals` inside a server island while its fragment renders: data for islands ONLY, so a cached page shell stays shared while its islands are personalised. The page render never receives it (no API reads it there; `useIslandLocals()` returns `{}` and warns in dev), so it does not make the page per-visitor, unlike `ctx.locals`. A frozen snapshot taken when the fragment render starts; a fragment that receives a key set to a value (not `undefined` / `null`) answers `Cache-Control: private, no-store` whatever the island\'s `cache` says. Type keys by augmenting `interface IslandLocals`. `renderServerIslandFragment(name, props, locals, islandLocals)` provides it for a custom endpoint.',
+      mistakes: [
+        'Reading it in the page around the island — the page never receives island locals; it gets `{}`. Data the page renders goes in `ctx.locals` (which makes the page per-visitor)',
+        'Putting per-visitor data an island alone needs in `ctx.locals` — that marks the page per-visitor, so the shell is never cached or shared; use `ctx.islandLocals`',
+        'Expecting zero\'s session to keep the shell shared — a session with data is page data (the page can read it), so it marks the page; run `sessionMiddleware` only for the fragment endpoint and API routes to keep signed-in shells shared',
+      ],
+      example: `import type { Middleware } from '@pyreon/server'
+import { useIslandLocals } from '@pyreon/server'
+
+declare module '@pyreon/server' {
+  interface IslandLocals { cartCount?: number }
+}
+
+// Only for a visitor with a cart; the page shell stays cacheable.
+export const cart: Middleware = async (ctx) => {
+  const id = cartIdFrom(ctx.req)
+  if (id) ctx.islandLocals.cartCount = await countCart(id)
+}
+
+// islands/CartBadge.tsx, rendered only in its fragment
+export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
+      seeAlso: ['serverIsland', 'useRequestLocals'],
     },
     {
       name: 'holdUntilBodyEnds',

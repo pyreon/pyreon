@@ -3,7 +3,7 @@ import { effect, signal } from '@pyreon/reactivity'
 import { createRouter, RouterView } from '@pyreon/router'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _openHandlerScope, _requestPerVisitor } from '@pyreon/runtime-server/internal'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createHandler, holdUntilBodyEnds } from '../handler'
 import { _localsCarryVisitorData, _registerFrameworkLocal, provideRequestLocals } from '../locals'
 import { useRequestLocals } from '../middleware'
@@ -196,5 +196,55 @@ describe('holdUntilBodyEnds and the automatic SSE hold', () => {
     const res = await handler(new Request('http://x/s'))
     expect(await res.text()).toBe('replaced')
     expect(cancelled).toBe(true)
+  })
+})
+
+describe('island locals: the fragment-only channel', () => {
+  it('renderServerIslandFragment provides them to the island only; island data marks the fragment and answers private', async () => {
+    const { serverIsland } = await import('../server-island')
+    const { renderServerIslandFragment } = await import('../server-island-render')
+    const { _resetServerIslands } = await import('../server-island')
+    const { useIslandLocals } = await import('../middleware')
+    const Badge = () => h('b', null, `${String(useIslandLocals().cart ?? 0)}|${String(useRequestLocals().user ?? '-')}`)
+    serverIsland(async () => Badge, { name: 'LocalsBadge', cache: 'public, max-age=60' })
+    try {
+      const scope = _openHandlerScope(new Request('http://x/'))
+      const mine = await scope.run(() => renderServerIslandFragment('LocalsBadge', null, {}, { cart: 3 }))
+      expect([mine, scope.perVisitor]).toEqual([{ kind: 'html', html: '<b>3|-</b>', cacheControl: 'private, no-store' }, true])
+      scope.release()
+      const anon = _openHandlerScope(new Request('http://x/'))
+      const theirs = await anon.run(() => renderServerIslandFragment('LocalsBadge', null, { user: null }, { cart: undefined }))
+      expect([theirs, anon.perVisitor]).toEqual([{ kind: 'html', html: '<b>0|-</b>', cacheControl: 'public, max-age=60' }, false])
+      anon.release()
+    } finally {
+      _resetServerIslands()
+    }
+  })
+
+  it('a throwing getter on ctx.islandLocals fails the fragment with a [Pyreon] error naming the channel', async () => {
+    const { serverIsland, _resetServerIslands } = await import('../server-island')
+    const { renderServerIslandFragment } = await import('../server-island-render')
+    serverIsland(async () => () => h('b', null, 'x'), { name: 'ThrowingLocals' })
+    const islandLocals = {}
+    Object.defineProperty(islandLocals, 'boom', { get: () => { throw new Error('nope') }, enumerable: true })
+    try {
+      await expect(renderServerIslandFragment('ThrowingLocals', null, {}, islandLocals)).rejects.toThrow(
+        '[Pyreon] Reading ctx.islandLocals[boom] for the island fragment threw',
+      )
+    } finally {
+      _resetServerIslands()
+    }
+  })
+
+  it('useIslandLocals() outside a fragment render returns {} and warns (dev)', async () => {
+    const { useIslandLocals } = await import('../middleware')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const seen = await runWithRequestContext(async () => useIslandLocals())
+      expect(seen).toEqual({})
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('[Pyreon] useIslandLocals() was read outside'))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

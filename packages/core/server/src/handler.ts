@@ -334,6 +334,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       path,
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
       locals: {},
+      islandLocals: {},
     }
     // Also without an `onError`: a response hook (a request logger) sees a
     // reported error, marked as reported, on a request that still succeeded.
