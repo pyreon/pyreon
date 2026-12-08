@@ -6,7 +6,7 @@
  *
  * ```tsx
  * // src/routes/posts/[slug].tsx
-import type { OgImage } from '@pyreon/zero/server'
+ * import type { OgImage } from '@pyreon/zero/server'
  *
  * export const loader = async ({ params }) => getPost(params.slug)
  *

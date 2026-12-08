@@ -50,19 +50,27 @@ function carriesVisitorData(key: PropertyKey, value: unknown): boolean {
  * properties (string and symbol keys), each read ONCE, now. A getter runs
  * here; a non-enumerable property is not copied (the page cannot see it).
  */
+/**
+ * `locals[key]`, read for the page (its snapshot, or the ISR gate's presence
+ * check before the cache): a throwing getter becomes a `[Pyreon]` error that
+ * says why the key is read at all.
+ */
+function readLocal(locals: Readonly<RequestLocals>, key: PropertyKey): unknown {
+  try {
+    return Reflect.get(locals, key)
+  } catch (err) {
+    throw new Error(
+      `[Pyreon] Reading ctx.locals[${String(key)}] for the page threw. The page receives a snapshot of ctx.locals ` +
+        'taken when its render starts, so every key is read then: store a plain value, not a getter that can throw.',
+      { cause: err },
+    )
+  }
+}
+
 function snapshotLocals(locals: RequestLocals): Readonly<RequestLocals> {
   const snap: Record<PropertyKey, unknown> = {}
   for (const key of Reflect.ownKeys(locals)) {
-    if (!Object.prototype.propertyIsEnumerable.call(locals, key)) continue
-    try {
-      snap[key] = (locals as Record<PropertyKey, unknown>)[key]
-    } catch (err) {
-      throw new Error(
-        `[Pyreon] Reading ctx.locals[${String(key)}] for the page threw. The page receives a snapshot of ctx.locals ` +
-          'taken when its render starts, so every key is read then: store a plain value, not a getter that can throw.',
-        { cause: err },
-      )
-    }
+    if (Object.prototype.propertyIsEnumerable.call(locals, key)) snap[key] = readLocal(locals, key)
   }
   Object.freeze(snap)
   if (process.env.NODE_ENV === 'production') return snap
@@ -110,7 +118,7 @@ export function provideRequestLocals(locals: RequestLocals): void {
 export function _localsCarryVisitorData(locals: Readonly<RequestLocals>): boolean {
   for (const key of Reflect.ownKeys(locals)) {
     if (!Object.prototype.propertyIsEnumerable.call(locals, key)) continue
-    if (carriesVisitorData(key, Reflect.get(locals, key))) return true
+    if (carriesVisitorData(key, readLocal(locals, key))) return true
   }
 
   return false

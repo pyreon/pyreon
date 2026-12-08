@@ -709,6 +709,7 @@ _setRequestScopeImpl({
   perVisitor() {
     return _contextAls.getStore()?.mark.perVisitor === true
   },
+  outside: (fn) => _contextAls.exit(() => _stylerSSRAls.exit(fn)),
 })
 
 // Dev: an effect / computed created after its request ended (an un-awaited

@@ -276,6 +276,23 @@ describe('ISR decides from the mark, never from a header (H1)', () => {
   })
 })
 
+describe('a throwing getter on ctx.locals in front of the ISR cache (#5067 review item 7)', () => {
+  it('answers 500 and reports the [Pyreon] error naming the key, never a bare rejection', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const isr = isrServer([(ctx) => {
+        Object.defineProperty(ctx.locals, 'boom', { get: () => { throw new Error('nope') }, enumerable: true })
+      }])
+      const res = await isr(new Request('http://x/q'))
+      expect(res.status).toBe(500)
+      const logged = error.mock.calls.flat().find((e): e is Error => e instanceof Error)
+      expect(logged?.message).toContain('[Pyreon] Reading ctx.locals[boom] for the page threw')
+    } finally {
+      error.mockRestore()
+    }
+  })
+})
+
 describe('ISR stores the render’s headers, not the middleware’s (H4)', () => {
   it('a per-visitor header set by middleware is never replayed to another visitor', async () => {
     const isr = isrServer([(ctx) => {

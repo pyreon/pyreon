@@ -407,6 +407,51 @@ describe('request-scope helpers', () => {
     expect(als.run('caller', () => run(() => als.getStore()))).toBeUndefined()
   })
 
+  it('_detachedRunner without AsyncLocalStorage.snapshot (an edge runtime): the work runs outside the visitor’s request scope', async () => {
+    const { _detachedRunner } = await import('../internal')
+    const { AsyncLocalStorage } = await import('node:async_hooks')
+    const host = AsyncLocalStorage as unknown as { snapshot: unknown }
+    const original = host.snapshot
+    host.snapshot = undefined
+    try {
+      const run = _detachedRunner()
+      const req = new Request('http://x/')
+      const scope = _openHandlerScope(req)
+      const seen = await scope.run(async () => {
+        _markPerVisitor()
+        registry('detached')!.set('who', 'alice')
+        provide(Who, 'alice')
+
+        return run(() => ({ mark: _requestPerVisitor(), registry: registry('detached'), who: useContext(Who) }))
+      })
+      scope.release()
+      expect(seen).toEqual({ mark: false, registry: undefined, who: 'nobody' })
+    } finally {
+      host.snapshot = original
+    }
+  })
+
+  it('a held body without a Content-Type warns once in dev (Bun drops a string body’s implicit type when it is re-wrapped)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      // A fresh copy of the module: its once-flag is unset whatever ran before.
+      vi.resetModules()
+      const fresh = await import('../request-scope')
+      const req = new Request('http://x/')
+      const scope = fresh._openHandlerScope(req)
+      const hold = (init?: ResponseInit) => scope.run(() => fresh._holdResponseBody(new Response(new ReadableStream(), init), req))
+      hold({ headers: { 'content-type': 'text/plain' } })
+      const said = () => warn.mock.calls.filter((c) => String(c[0]).includes('holdUntilBodyEnds: the held response has no Content-Type')).length
+      expect(said()).toBe(0)
+      hold()
+      hold()
+      scope.release()
+      expect(said()).toBe(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('a held body: an aborted request releases at once; abort later releases; cancel releases; a failing body errors and releases', async () => {
     const make = (body: ReadableStream<Uint8Array>, signal?: AbortSignal) => {
       const req = new Request('http://x/', signal ? { signal } : {})

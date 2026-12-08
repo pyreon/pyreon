@@ -152,15 +152,16 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
         const result = await mw(ctx)
         if (result instanceof Response) return _holdEventStream(result, req)
       }
+      // The page will receive visitor data through `ctx.locals`: mark the
+      // request now, so the cache neither serves it a shared entry nor stores
+      // or shares its render (the same rule `provideRequestLocals` applies).
+      // Inside the try: a throwing getter answers 500 with its `[Pyreon]` error.
+      if (_localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     } catch (err) {
       recordResponseError(req, err)
       return middlewareFailed(ctx.path, err)
     }
     _middlewareHeaders.set(req, headerNames(ctx.headers))
-    // The page will receive visitor data through `ctx.locals`: mark the
-    // request now, so the cache neither serves it a shared entry nor stores
-    // or shares its render (the same rule `provideRequestLocals` applies).
-    if (_localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     const state: CarriedState = { locals: ctx.locals, headers: ctx.headers, rendered: false }
     carried.set(req, state)
     const res = await cached(req)

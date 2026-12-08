@@ -58,6 +58,8 @@ export interface RequestScopeImpl {
   markPerVisitor(): void
   /** Whether the active request is per-visitor. */
   perVisitor(): boolean
+  /** Run `fn` outside every request: no handler or render frame, no styler bag. */
+  outside<T>(fn: () => T): T
 }
 
 /**
@@ -219,6 +221,9 @@ function isEventStream(response: Response): boolean {
 const _unreadBodies: FinalizationRegistry<() => void> | undefined =
   typeof FinalizationRegistry === 'function' ? new FinalizationRegistry((release) => release()) : undefined
 
+/** Dev: the missing-Content-Type warning of {@link _holdResponseBody} is said once per process. */
+let _warnedUntyped = false
+
 /**
  * Keep the ACTIVE handler scope open while `response`'s body is being sent, so
  * a stream an API route or middleware returns keeps running in its request
@@ -232,12 +237,17 @@ const _unreadBodies: FinalizationRegistry<() => void> | undefined =
  * `text/event-stream` answer is held automatically.
  *
  * Returns `response` as is outside a handler scope, for a HEAD request or a
- * response with no body. Reads only the headers of `request` and nothing of
- * `response` but its `.body`.
+ * response with no body. Reads only the headers of `request`, and of
+ * `response` its headers (copied FIRST) and then its `.body`: on Bun, reading
+ * `.body` first drops the type a `Blob` body carries. A string or
+ * `ArrayBuffer` body's implicit type is never in Bun's `headers` (Bun adds it
+ * when it sends the original), so a held one needs an explicit `Content-Type`
+ * (dev warns when it has none).
  */
 export function _holdResponseBody(response: Response, request: object): Response {
   const impl = getImpl()
   if (impl === undefined || (request as { method?: string }).method === 'HEAD') return response
+  const headers = new Headers(response.headers)
   const body = response.body
   if (body === null) return response
   const scope = impl.holdActive()
@@ -285,7 +295,15 @@ export function _holdResponseBody(response: Response, request: object): Response
     _unreadBodies?.register(stream, release, release)
   }
 
-  const out = new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers })
+  if (process.env.NODE_ENV !== 'production' && !_warnedUntyped && !headers.has('content-type')) {
+    _warnedUntyped = true
+    console.warn(
+      '[Pyreon] holdUntilBodyEnds: the held response has no Content-Type header. Set one explicitly: the body is ' +
+        're-wrapped to keep its request open, and Bun adds the implicit type of a string or ArrayBuffer body only ' +
+        'when it sends the original response.',
+    )
+  }
+  const out = new Response(stream, { status: response.status, statusText: response.statusText, headers })
   _heldResponses.add(out)
 
   return out
@@ -334,12 +352,27 @@ export function _releaseResponseBody(response: Response): void {
 }
 
 /**
- * A runner that executes a function in the async context of THIS call, not
- * of its caller: every AsyncLocalStorage store (a request scope, a tracing
- * span, a foreign per-request store) is what it was here. Take it once at
- * server start for background work a request triggers (an ISR revalidation),
- * so that work never inherits the triggering visitor's context.
+ * A runner for background work a request triggers (an ISR revalidation), so
+ * that work never inherits the triggering visitor's context. Take it once at
+ * server start.
+ *
+ * With `AsyncLocalStorage.snapshot()` (Node 18.16+, Bun, Deno, workerd), the
+ * function runs in the async context of THIS call: every AsyncLocalStorage
+ * store (a request scope, a tracing span, a foreign per-request store) is
+ * what it was here. A runtime without it gets the fallback, which guarantees
+ * less: the function runs outside every Pyreon request (no handler or render
+ * frame, no styler bag), so nothing of the visitor's request scope reaches
+ * it, but other AsyncLocalStorage stores (a tracing span) are the caller's.
  */
 export function _detachedRunner(): <T>(fn: () => T) => T {
-  return AsyncLocalStorage.snapshot()
+  const snapshot = (AsyncLocalStorage as { snapshot?: () => <T>(fn: () => T) => T }).snapshot
+  if (typeof snapshot === 'function') return snapshot.call(AsyncLocalStorage)
+
+  return (fn) => {
+    const impl = getImpl()
+    /* v8 ignore next -- the renderer installs `impl` when it loads; every caller loads it */
+    if (impl === undefined) return fn()
+
+    return impl.outside(fn)
+  }
 }
