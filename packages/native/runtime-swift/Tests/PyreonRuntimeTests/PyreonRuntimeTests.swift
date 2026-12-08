@@ -498,8 +498,17 @@ final class PyreonRuntimeTests: XCTestCase {
         XCTAssertNil(first?["a"])
         XCTAssertEqual(first?["b"] as? String, "q")
         let none: String? = nil
-        let literal = pyreonSchemaWithoutAbsent(["id": "i", "gone": none.map { $0 as Any }, "kept": NSNull()])
-        XCTAssertEqual(Set(literal.keys), ["id", "kept"])
+        // Only the keys named absent are left out when nil; any other nil entry is a JSON null (as in Kotlin).
+        let literal = pyreonSchemaWithoutAbsent(["id": "i", "gone": none.map { $0 as Any }, "kept": NSNull(), "nulled": none.map { $0 as Any }], ["gone"])
+        XCTAssertEqual(Set(literal.keys), ["id", "kept", "nulled"])
+        XCTAssertTrue(literal["nulled"] is NSNull)
+        // A Record's values: `each` applies the rules to every value (here a record of structs inside a struct).
+        struct Holder: Codable { var byId: [String: Inner] }
+        let record = pyreonSchemaInput(Holder(byId: ["k": Inner(a: nil, b: nil, c: nil)]), nils: PyreonSchemaNils(nested: ["byId": PyreonSchemaNils(each: innerRules)]))
+        let k = (record["byId"] as? [String: Any])?["k"] as? [String: Any]
+        XCTAssertNil(k?["a"], "a record value's `a?: T` left out is an absent key")
+        XCTAssertTrue(k?["b"] is NSNull, "a record value's `b: T | null` holding null is a JSON null")
+        XCTAssertTrue(k?["c"] is PyreonTypedNil)
     }
 
     /// Reading a field: what an optional field holds, and the error a failed read reports.

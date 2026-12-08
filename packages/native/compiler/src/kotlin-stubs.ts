@@ -1266,7 +1266,7 @@ fun pyreonSchemaInput(value: Map<String, Any?>): Map<String, Any?> = value
 @Suppress("UNUSED_PARAMETER")
 inline fun <reified T> pyreonSchemaValue(value: T): Any? = null
 // Copied VERBATIM from PyreonSchema.kt (schema-stub-parity.test.ts): a typed argument's per-property null rules.
-class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap()) {
+class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap(), val each: PyreonSchemaNils? = null) {
     /** [value] (a converted typed value) with each null property resolved. */
     fun apply(value: Any?): Any? {
         if (value is List<*>) return value.map { apply(it) }
@@ -1275,7 +1275,8 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
         for ((k, v) in value) {
             if (k !is String) continue
             if (v === PyreonTypedNil && k in absent) continue
-            out[k] = if (v === PyreonTypedNil && k in nulls) null else nested[k]?.apply(v) ?: v
+            val own = if (each != null) each.apply(v) else v
+            out[k] = if (own === PyreonTypedNil && k in nulls) null else nested[k]?.apply(own) ?: own
         }
         return out
     }

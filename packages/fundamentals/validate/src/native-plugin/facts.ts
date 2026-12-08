@@ -17,6 +17,13 @@ export interface ValidateFacts {
    * with, and components parse in source order. `Pet.safeParse(x)` resolves through this map.
    */
   readonly bindings: Map<string, 'object' | 'union'>
+  /**
+   * Each object binding's declaration (one declarator) and the local name of its `s` namespace, from the same
+   * pre-pass: a parse site reads the schema it validates against.
+   */
+  readonly declarations: Map<string, { readonly node: unknown; readonly namespace: string }>
+  /** Per schema (binding or synthesized inline name), its field paths (`schemaPaths`), read once; null when it did not lower. */
+  readonly paths: Map<string, { readonly fields: string[]; readonly nilSensitive: string[] } | null>
   /** Bindings whose `.parse(x)` / `.safeParse(x)` lowered over the struct's static `parse` — `finishModule` checks each has a struct to call. */
   readonly parseBindings: Set<string>
   /** Dedup for inline schemas keyed by the source text of the `s.object({ … })` node: two byte-identical ones share ONE struct. */
@@ -31,6 +38,8 @@ export function validateFacts(source: { fileState<T>(key: string, init: () => T)
   return source.fileState<ValidateFacts>(FACTS_KEY, () => ({
     names: new Set(),
     bindings: new Map(),
+    declarations: new Map(),
+    paths: new Map(),
     parseBindings: new Set(),
     inlineByShape: new Map(),
     inlineCounter: 0,

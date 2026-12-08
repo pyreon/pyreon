@@ -7067,13 +7067,17 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
           //
           // `x?: string | null` keeps its `undefined` too (flat, as one more branch): the native type is the same
           // `T?`, but what a nil MEANS differs (an absent key or `null`), and a schema reading a typed value needs it.
+          // That branch is marked `optionalMember`: the one native nil cannot say which it was, so text keeps
+          // printing it as `null`, as it did when the `?` was dropped here.
           const hasUndefined = fieldType.kind === 'union' && fieldType.branches.some((b) => b.kind === 'undefined')
+          const hasNull = fieldType.kind === 'union' && fieldType.branches.some((b) => b.kind === 'null')
+          const added: TypeIR = hasNull ? { kind: 'undefined', optionalMember: true } : { kind: 'undefined' }
           const type: TypeIR =
             m.optional !== true || hasUndefined
               ? fieldType
               : fieldType.kind === 'union'
-                ? { kind: 'union', branches: [...fieldType.branches, { kind: 'undefined' }] }
-                : { kind: 'union', branches: [fieldType, { kind: 'undefined' }] }
+                ? { kind: 'union', branches: [...fieldType.branches, added] }
+                : { kind: 'union', branches: [fieldType, added] }
 
           return { name: memberName(m)!, type }
         })
@@ -7380,7 +7384,8 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // unresolved reference on both targets. (The TYPE-level
       // `undefined` is a separate TypeIR kind, handled in the type
       // emitters.)
-      if (node.name === 'undefined') return { kind: 'literal', value: null }
+      // `undefined: true` keeps which nil the source wrote, for the readers that must tell them apart (see ExprIR).
+      if (node.name === 'undefined') return { kind: 'literal', value: null, undefined: true }
       const pluginAlias = ctx.pluginAliases.get(node.name as string)
       if (pluginAlias !== undefined) return structuredClone(pluginAlias)
       // Hook-field-alias lowering: a name bound via `const { data } =

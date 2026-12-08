@@ -130,3 +130,80 @@ function recordPresence(entry: ZodSchemaDefnIR['fields'][number], absent: Absent
   entry.optional = true
   if (acceptsNull) entry.nulls = absent === 'nil' ? 'nullish' : 'nullable'
 }
+
+/**
+ * The dotted paths of a schema's fields (a nested object's as `box.f`, a record value's as `byId.*.f`; a list's
+ * elements add no segment): every field (`fields`), and those whose ABSENT key and `null` parse differently
+ * (`nilSensitive`): `.optional()` (absent → nil, `null` fails), `.nullable()` (the reverse), any `.default()` /
+ * `.catch()` (absent → the default). A required field (both fail) and `.nullish()` / `.nullable().optional()` without a
+ * default (both nil) are not sensitive. Only there can a nil whose TypeScript type is both optional and nullable —
+ * which natively cannot say which it was — change the verdict, so only there is it warned at a parse site; a value of
+ * unknown type is warned at any field. (A `.catch(d)` field is sensitive: the IR does not keep a `.catch()` apart from
+ * a `.default()`, and the field already carries its own `.catch()` warning.)
+ */
+export interface SchemaPaths {
+  readonly fields: string[]
+  readonly nilSensitive: string[]
+}
+
+export function schemaPaths(schema: ZodSchemaDefnIR): SchemaPaths {
+  const aux = new Map<string, ZodSchemaDefnIR>()
+  const collect = (defs: readonly ZodSchemaDefnIR[] | undefined): void => {
+    for (const d of defs ?? []) {
+      aux.set(d.bindingName, d)
+      collect(d.auxSchemas)
+    }
+  }
+  collect(schema.auxSchemas)
+  const out: SchemaPaths = { fields: [], nilSensitive: [] }
+  const walk = (s: ZodSchemaDefnIR, path: string, depth: number): void => {
+    if (depth > 8) return
+    for (const f of s.fields) {
+      const at = path ? `${path}.${f.name}` : f.name
+      const absent = f.absentValue !== undefined ? 'default' : f.optional !== true || f.nulls === 'nullable' ? 'fail' : 'nil'
+      const nul = f.nulls !== undefined ? 'nil' : 'fail'
+      out.fields.push(at)
+      if (absent !== nul) out.nilSensitive.push(at)
+      const t = f.type
+      const inner =
+        typeof t === 'string'
+          ? undefined
+          : t.kind === 'object'
+            ? t.schemaName
+            : t.kind === 'array' && typeof t.element !== 'string'
+              ? t.element.schemaName
+              : t.kind === 'record' && typeof t.value !== 'string'
+                ? t.value.schemaName
+                : undefined
+      const nested = inner === undefined ? undefined : aux.get(inner)
+      if (nested) walk(nested, typeof t !== 'string' && t.kind === 'record' ? `${at}.*` : at, depth + 1)
+    }
+  }
+  walk(schema, '', 0)
+
+  return out
+}
+
+/**
+ * Run a schema walker for what it RETURNS only: its warnings are dropped (the declaration's own recognition reports
+ * them) and the per-file state it writes (the synthesized names it takes) lands in a private store, so the real
+ * recognition names nothing differently. A parse site uses it to read the schema of a binding it validates against.
+ */
+export function quietly<T>(ctx: ModuleParseContext, run: (ctx: ModuleParseContext) => T): T {
+  const own = new Map<string, unknown>()
+  const muted = new Proxy(ctx, {
+    get(target, key, receiver) {
+      if (key === 'report') return () => {}
+      if (key === 'fileState') {
+        return <S>(k: string, init: () => S): S => {
+          if (!own.has(k)) own.set(k, init())
+          return own.get(k) as S
+        }
+      }
+      const v = Reflect.get(target, key, receiver) as unknown
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v
+    },
+  })
+
+  return run(muted)
+}

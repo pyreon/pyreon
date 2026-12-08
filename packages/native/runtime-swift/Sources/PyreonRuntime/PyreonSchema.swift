@@ -207,24 +207,28 @@ public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] {
 }
 
 /// What the TypeScript type of each property of a typed value says its nil is, as the emit read it: `absent` keys
-/// (`f?: T`) are left out when nil, `nulls` keys (`f: T | null`) are a JSON `null`, and `nested` applies the same to
-/// a struct-valued property (or to every element of a list of structs). A property whose type is both (`f?: T | null`)
-/// is in neither set and stays a `PyreonTypedNil`.
-public struct PyreonSchemaNils {
+/// (`f?: T`) are left out when nil, `nulls` keys (`f: T | null`) are a JSON `null`, `nested` applies the same to a
+/// struct-valued property (or to every element of a list of structs), and `each` to every value of a `Record` (a
+/// map is a dictionary too, so the emit says which rules are a map's). A property whose type is both (`f?: T | null`)
+/// is in neither set and stays a `PyreonTypedNil`. A class: `each` holds one of its own kind.
+public final class PyreonSchemaNils {
     public let absent: Set<String>
     public let nulls: Set<String>
     public let nested: [String: PyreonSchemaNils]
+    public let each: PyreonSchemaNils?
 
-    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:]) {
+    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:], each: PyreonSchemaNils? = nil) {
         self.absent = absent
         self.nulls = nulls
         self.nested = nested
+        self.each = each
     }
 
     /// `value` (a converted typed value) with each nil property resolved.
     public func apply(_ value: Any) -> Any {
         if let list = value as? [Any] { return list.map(apply) }
         guard var object = value as? [String: Any] else { return value }
+        if let each { object = object.mapValues(each.apply) }
         for key in absent where object[key] is PyreonTypedNil { object.removeValue(forKey: key) }
         for key in nulls where object[key] is PyreonTypedNil { object[key] = NSNull() }
         for (key, rules) in nested {
@@ -244,10 +248,14 @@ public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) 
     nils.apply(pyreonSchemaValue(value))
 }
 
-/// An object literal whose variables' nils mean an ABSENT key (`T | undefined`): every nil entry is left out. A
-/// `null` the literal means is `NSNull` here, never nil, so it stays.
-public func pyreonSchemaWithoutAbsent(_ object: [String: Any?]) -> [String: Any] {
-    object.compactMapValues { $0 }
+/// An object literal whose values' nils mean an ABSENT key (`T | undefined`): those `keys` are left out when nil. Any
+/// other nil entry (a `null` the literal means) is a JSON `null` (`NSNull`), never dropped, as in Kotlin's twin.
+public func pyreonSchemaWithoutAbsent(_ object: [String: Any?], _ keys: Set<String>) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for (key, value) in object {
+        if let value { out[key] = value } else if !keys.contains(key) { out[key] = NSNull() }
+    }
+    return out
 }
 
 /// A typed value as the plain value (`String`, `NSNumber`, `Bool`, `[Any]`,

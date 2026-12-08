@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { jvmPath, kotlinToolchain } from './differential-harness'
+import { canRunKotlin, jvmPath, kotlinToolchain } from './differential-harness'
 import { transform } from './first-party-plugins'
 
 const SWIFT_SCHEMA = join(__dirname, '../../../runtime-swift/Sources/PyreonRuntime/PyreonSchema.swift')
@@ -21,8 +21,11 @@ const SWIFT_COLLECTIONS = join(__dirname, '../../../runtime-swift/Sources/Pyreon
 /** The Swift half runs on macOS only: the shipped `PyreonSchema.swift` reads NSNumber booleans through CoreFoundation. */
 export const canRunSwiftSchema = (): boolean => isSwiftcAvailable() && process.platform === 'darwin'
 export const canRunKotlinSchema = (): boolean => isKotlincAvailable() && jvmPath() !== undefined
-/** The typed path needs the REAL kotlinx-serialization (runtime jars + kotlinc's plugin): `pyreonSchemaInput` runs it. */
-export const canRunKotlinTypedSchema = (): boolean => kotlinToolchain() !== undefined
+/**
+ * The typed path needs the REAL kotlinx-serialization (runtime jars + kotlinc's plugin): `pyreonSchemaInput` runs it.
+ * Through `canRunKotlin`, so under `PYREON_REQUIRE_NATIVE_VALIDATE=1` a missing toolchain fails instead of skipping.
+ */
+export const canRunKotlinTypedSchema = (): boolean => canRunKotlin()
 
 /**
  * The schema declarations the compiler emitted for `src`, minus the platform imports this harness replaces. With

@@ -169,10 +169,23 @@ export function bindServices(decls: readonly DeclIR[]): Map<string, ServiceDescr
 
 /**
  * `JSON.stringify` replacer for `moduleTag`: a `service` declaration hashes as
- * the pre-descriptor `{ kind, name }` it replaced (see `legacyKind`).
+ * the pre-descriptor `{ kind, name }` it replaced (see `legacyKind`), and the two nil markers (a literal's
+ * `undefined`, a union's `optionalMember` branch) hash as the IR did before it carried them.
  */
 export function hashServiceDeclsAsLegacy(_key: string, value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
+    // A literal `undefined` hashes as the `null` literal it was before it carried the flag (see ExprIR).
+    if ((value as { kind?: unknown }).kind === 'literal' && (value as { undefined?: unknown }).undefined === true) {
+      const { undefined: _flag, ...rest } = value as Record<string, unknown>
+      return rest
+    }
+    // The `undefined` a `?` adds to an `x?: T | null` property hashes as absent, as before the parser kept it.
+    if ((value as { kind?: unknown }).kind === 'union') {
+      const branches = (value as { branches?: unknown }).branches
+      if (Array.isArray(branches) && branches.some((b) => (b as { optionalMember?: unknown } | null)?.optionalMember === true)) {
+        return { ...(value as object), branches: branches.filter((b) => (b as { optionalMember?: unknown }).optionalMember !== true) }
+      }
+    }
     const v = value as {
       kind?: unknown
       hook?: unknown

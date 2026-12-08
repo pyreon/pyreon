@@ -1229,21 +1229,24 @@ public func pyreonSchemaInput<T: Encodable>(_ value: T) -> [String: Any] { [:] }
 public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] { value }
 public func pyreonSchemaValue<T: Encodable>(_ value: T) -> Any { value }
 // Copied VERBATIM from PyreonSchema.swift (schema-stub-parity.test.ts): a typed argument's per-property nil rules.
-public struct PyreonSchemaNils {
+public final class PyreonSchemaNils {
     public let absent: Set<String>
     public let nulls: Set<String>
     public let nested: [String: PyreonSchemaNils]
+    public let each: PyreonSchemaNils?
 
-    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:]) {
+    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:], each: PyreonSchemaNils? = nil) {
         self.absent = absent
         self.nulls = nulls
         self.nested = nested
+        self.each = each
     }
 
     /// \`value\` (a converted typed value) with each nil property resolved.
     public func apply(_ value: Any) -> Any {
         if let list = value as? [Any] { return list.map(apply) }
         guard var object = value as? [String: Any] else { return value }
+        if let each { object = object.mapValues(each.apply) }
         for key in absent where object[key] is PyreonTypedNil { object.removeValue(forKey: key) }
         for key in nulls where object[key] is PyreonTypedNil { object[key] = NSNull() }
         for (key, rules) in nested {
@@ -1254,8 +1257,12 @@ public struct PyreonSchemaNils {
 }
 public func pyreonSchemaInput<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> [String: Any] { [:] }
 public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> Any { value }
-public func pyreonSchemaWithoutAbsent(_ object: [String: Any?]) -> [String: Any] {
-    object.compactMapValues { $0 }
+public func pyreonSchemaWithoutAbsent(_ object: [String: Any?], _ keys: Set<String>) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for (key, value) in object {
+        if let value { out[key] = value } else if !keys.contains(key) { out[key] = NSNull() }
+    }
+    return out
 }
 // Copied VERBATIM from PyreonSchema.swift (schema-stub-parity.test.ts): every optional field read calls these.
 public struct PyreonTypedNil {

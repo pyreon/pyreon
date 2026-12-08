@@ -7412,8 +7412,8 @@
       "warnings": 0
     },
     "golden-fixture:validate-76.tsx|swift": {
-      "sha": "87a2faa27ccfb40a7ad7faf83b412ab14b46ea9363c833f8e63cee51b4db6521",
-      "bytes": 1247,
+      "sha": "4a481507772ea37d296c713055cdf13d1c785b06859f05202274c8344a62af24",
+      "bytes": 1255,
       "warnings": 0
     },
     "golden-fixture:validate-76.tsx|kotlin": {

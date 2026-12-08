@@ -66,27 +66,67 @@ function valueTypeOf(t: TypeIR): TypeIR {
   return values.length === 1 ? values[0]! : { kind: 'union', branches: values }
 }
 
+/**
+ * One parse call: the schema's name, and which dotted field paths (`box.f`, `byId.*.f` for a `Record`'s values; a
+ * list's elements add no segment) a nil can change the verdict of. `sensitive`: a nil typed both optional and nullable
+ * matters only where the schema parses an absent key and a `null` differently (`.optional()`, `.nullable()`, a
+ * `.default()`); `field`: a nil of unknown type matters wherever the schema has the field. The recognizer computes the
+ * paths from the schema (`schemaPaths`); when it could not, every path counts.
+ */
+interface Site {
+  readonly schema: string
+  readonly sensitive: (path: string) => boolean
+  readonly field: (path: string) => boolean
+}
+
+function siteOf(e: ExtExprIR): Site {
+  // A record's values are `*` in a schema path; a literal names the key there (`byId.a.f`), a typed value `*`.
+  const matches = (pattern: readonly string[], at: readonly string[]): boolean =>
+    pattern.length === at.length && pattern.every((seg, i) => seg === '*' || seg === at[i])
+  const matcher = (paths: unknown): ((path: string) => boolean) => {
+    if (!Array.isArray(paths)) return () => true
+    const list = paths.filter((p): p is string => typeof p === 'string').map((p) => p.split('.'))
+    return (path) => list.some((p) => matches(p, path.split('.')))
+  }
+
+  return { schema: schemaNameOf(e), sensitive: matcher(e.payload.nilSensitive), field: matcher(e.payload.schemaFields) }
+}
+
+const join = (path: string, name: string): string => (path ? `${path}.${name}` : name)
+
 /** The per-property nil rules of a typed value (see `PyreonSchemaNils`), and the properties whose type is both. */
 interface NilSpec {
   readonly absent: string[]
   readonly nulls: string[]
   readonly nested: [string, NilSpec][]
+  /** The rules of every value of a `Record`. */
+  readonly each?: NilSpec | undefined
   /** Dotted paths of the properties typed both optional and nullable (warned at the parse site). */
   readonly either: string[]
 }
 
+const resolves = (spec: NilSpec): boolean => spec.absent.length + spec.nulls.length + spec.nested.length > 0 || spec.each !== undefined
+
+const hasRules = (spec: NilSpec | undefined): spec is NilSpec => spec !== undefined && resolves(spec)
+
 /**
- * The nil rules of a typed value of type `t`, read from its struct's property types (through nested structs and lists
- * of structs). Undefined when there is nothing to resolve.
+ * The nil rules of a typed value of type `t`, read from its struct's property types (through nested structs, lists
+ * of structs and `Record`s of them, at any depth). Undefined when there is nothing to resolve.
  */
 function nilSpec(t: TypeIR, ctx: EmitContext, path = '', depth = 0): NilSpec | undefined {
   if (depth > 8) return undefined
   const core = valueTypeOf(t)
   if (core.kind === 'array' || core.kind === 'set') return nilSpec(core.element, ctx, path, depth + 1)
+  if (core.kind === 'map') {
+    const inner = nilSpec(core.value, ctx, join(path, '*'), depth + 1)
+    if (inner === undefined) return undefined
+
+    return { absent: [], nulls: [], nested: [], either: inner.either, ...(resolves(inner) ? { each: inner } : {}) }
+  }
   if (core.kind !== 'typeRef' && core.kind !== 'object') return undefined
   const spec: NilSpec = { absent: [], nulls: [], nested: [], either: [] }
   for (const f of ctx.rowFields(core)) {
-    const at = path ? `${path}.${f.name}` : f.name
+    const at = join(path, f.name)
     const rule = nilRule(f.type)
     if (rule === 'absent') spec.absent.push(f.name)
     else if (rule === 'null') spec.nulls.push(f.name)
@@ -94,21 +134,19 @@ function nilSpec(t: TypeIR, ctx: EmitContext, path = '', depth = 0): NilSpec | u
     const inner = nilSpec(f.type, ctx, at, depth + 1)
     if (inner) {
       spec.either.push(...inner.either)
-      if (inner.absent.length + inner.nulls.length + inner.nested.length > 0) spec.nested.push([f.name, inner])
+      if (resolves(inner)) spec.nested.push([f.name, inner])
     }
   }
 
-  return spec.absent.length + spec.nulls.length + spec.nested.length + spec.either.length > 0 ? spec : undefined
+  return resolves(spec) || spec.either.length > 0 ? spec : undefined
 }
-
-const hasRules = (spec: NilSpec | undefined): spec is NilSpec =>
-  spec !== undefined && spec.absent.length + spec.nulls.length + spec.nested.length > 0
 
 function swiftNils(spec: NilSpec): string {
   const parts: string[] = []
   if (spec.absent.length > 0) parts.push(`absent: [${spec.absent.map(swiftStr).join(', ')}]`)
   if (spec.nulls.length > 0) parts.push(`nulls: [${spec.nulls.map(swiftStr).join(', ')}]`)
   if (spec.nested.length > 0) parts.push(`nested: [${spec.nested.map(([k, v]) => `${swiftStr(k)}: ${swiftNils(v)}`).join(', ')}]`)
+  if (spec.each !== undefined) parts.push(`each: ${swiftNils(spec.each)}`)
 
   return `PyreonSchemaNils(${parts.join(', ')})`
 }
@@ -118,24 +156,149 @@ function kotlinNils(spec: NilSpec): string {
   if (spec.absent.length > 0) parts.push(`absent = setOf(${spec.absent.map(kotlinStr).join(', ')})`)
   if (spec.nulls.length > 0) parts.push(`nulls = setOf(${spec.nulls.map(kotlinStr).join(', ')})`)
   if (spec.nested.length > 0) parts.push(`nested = mapOf(${spec.nested.map(([k, v]) => `${kotlinStr(k)} to ${kotlinNils(v)}`).join(', ')})`)
+  if (spec.each !== undefined) parts.push(`each = ${kotlinNils(spec.each)}`)
 
   return `PyreonSchemaNils(${parts.join(', ')})`
 }
 
-/** Warn, once per property, that a typed value's property is both optional and nullable (see the matrix header). */
-function warnEither(spec: NilSpec | undefined, schema: string, ctx: EmitContext): void {
-  for (const at of spec?.either ?? []) {
+/**
+ * Warn, once per property, that a typed value's property is both optional and nullable (see the matrix header), where
+ * that can change the verdict: the schema has the field, and its absent key and `null` parse differently.
+ */
+function warnEither(spec: NilSpec | undefined, site: Site, path: string, ctx: EmitContext): void {
+  for (const own of spec?.either ?? []) {
+    const at = join(path, own)
+    if (!site.sensitive(at)) continue
     ctx.warn(
-      `\`${schema}.parse(…)\`: property \`${at}\` of the typed argument is both optional and nullable (\`?:\` and \`| null\`), so on iOS/Android its nil cannot say which it was: it reads as \`null\` when the schema field accepts one and as an absent key otherwise, where the web keeps the difference (and a \`.default()\` does not apply to it). Declare the property \`${at.split('.').pop()}?: T\` or \`${at.split('.').pop()}: T | null\`.`,
+      `\`${site.schema}.parse(…)\`: property \`${at}\` of the typed argument is both optional and nullable (\`?:\` and \`| null\`), and the schema parses an absent \`${leaf(at)}\` and a \`null\` one differently, so on iOS/Android its nil cannot say which it was: it reads as \`null\` when the schema field accepts one and as an absent key otherwise, where the web keeps the difference (and a \`.default()\` does not apply to it). Declare the property \`${leaf(at)}?: T\` or \`${leaf(at)}: T | null\`.`,
     )
   }
 }
 
+const leaf = (path: string): string => path.split('.').pop() ?? path
+
 /** Warn that a literal's value is typed both optional and nullable: its nil is written as `null`. */
-function warnEitherValue(field: string, schema: string, ctx: EmitContext): void {
+function warnEitherValue(path: string, site: Site, ctx: EmitContext): void {
+  if (!site.sensitive(path)) return
   ctx.warn(
-    `\`${schema}.parse({ … })\`: the value of \`${field}\` is typed both optional and nullable (\`| null | undefined\`), so on iOS/Android its nil is written as \`null\`, where the web passes an absent key when it holds \`undefined\`. Type it \`T | undefined\` or \`T | null\`.`,
+    `\`${site.schema}.parse({ … })\`: the value of \`${path}\` may be \`null\` or \`undefined\` (typed \`| null | undefined\`, or an expression with both), and the schema parses the two differently, so on iOS/Android its nil is written as \`null\`, where the web passes an absent key when it holds \`undefined\`. Type it \`T | undefined\` or \`T | null\`.`,
   )
+}
+
+/** Warn that a branch of a literal's nil-making expression has a type the compiler does not know: its nil is unsettled. */
+function warnUnknownValue(path: string, site: Site, ctx: EmitContext): void {
+  if (!site.field(path)) return
+  ctx.warn(
+    `\`${site.schema}.parse({ … })\`: a branch of the value of \`${path}\` has a type that is not known to the native compiler, so whether a nil from it is an absent key (\`undefined\`) or a \`null\` cannot be settled at build time. On iOS such a nil reaches the schema as neither and fails the field; on Android it is a \`null\`. Give that branch a declared type (\`T | undefined\` or \`T | null\`).`,
+  )
+}
+
+const unparen = (e: ExprIR): ExprIR => (e.kind === 'paren' ? unparen(e.inner) : e)
+
+/** `undefined` written in the source (an absent key in an object literal). */
+const isUndefinedLiteral = (e: ExprIR): boolean => {
+  const x = unparen(e)
+  return x.kind === 'literal' && x.value === null && x.undefined === true
+}
+
+/**
+ * An expression that makes its own nil: `undefined`, a ternary, or `??` / `||` / `&&`. Its nil rule is read from its
+ * branches (the nil literals they write and the types of the rest), not from one inferred type: the inference types
+ * a ternary with a nil branch `unknown`.
+ */
+const isNilExpression = (e: ExprIR): boolean => {
+  const x = unparen(e)
+  return x.kind === 'ternary' || x.kind === 'logical' || isUndefinedLiteral(x)
+}
+
+/** The nils an expression can produce, the types of the values it can produce, and whether any branch is untyped. */
+interface ExprNils {
+  readonly absent: boolean
+  readonly nul: boolean
+  readonly unknown: boolean
+  readonly values: readonly TypeIR[]
+}
+
+const NO_NILS: ExprNils = { absent: false, nul: false, unknown: false, values: [] }
+
+const merge = (a: ExprNils, b: ExprNils): ExprNils => ({
+  absent: a.absent || b.absent,
+  nul: a.nul || b.nul,
+  unknown: a.unknown || b.unknown,
+  values: [...a.values, ...b.values],
+})
+
+/** What a typed value contributes: its nils (from its type) and its value type. */
+function typedNils(t: TypeIR): ExprNils {
+  if (t.kind === 'unknown') return { ...NO_NILS, unknown: true }
+  const rule = nilRule(t)
+
+  return { absent: rule === 'absent' || rule === 'either', nul: rule === 'null' || rule === 'either', unknown: false, values: [valueTypeOf(t)] }
+}
+
+function exprNils(e: ExprIR, ctx: EmitContext): ExprNils {
+  const x = unparen(e)
+  if (x.kind === 'literal') {
+    if (x.value !== null) return { ...NO_NILS, values: [ctx.inferType(x)] }
+    return x.undefined === true ? { ...NO_NILS, absent: true } : { ...NO_NILS, nul: true }
+  }
+  if (x.kind === 'ternary') return merge(exprNils(x.then, ctx), exprNils(x.otherwise, ctx))
+  if (x.kind === 'logical') {
+    // `a && b` gives `a` when it is falsy (its nil included), else `b`.
+    if (x.op === '&&') return merge(exprNils(x.left, ctx), exprNils(x.right, ctx))
+    // `a ?? b` / `a || b` give `a` only when it holds a value: `a`'s nil never comes out, `b`'s does (so an untyped
+    // `a` leaves the rule decidable: `x ?? ''` is never nil).
+    const left = typedNils(ctx.inferType(x.left))
+
+    return merge({ ...NO_NILS, values: left.values }, exprNils(x.right, ctx))
+  }
+  if (x.kind === 'unary' && x.op === 'non-null') return { ...typedNils(ctx.inferType(x.argument)), absent: false, nul: false }
+  if (x.kind === 'template' || isLiteralObject(x) || x.kind === 'array') return { ...NO_NILS, values: [ctx.inferType(x)] }
+
+  return typedNils(ctx.inferType(x))
+}
+
+/** The rule of an {@link ExprNils}, and the one type of the values it produces (`unknown` when they differ). */
+function ruleOf(n: ExprNils): { rule: NilRule | undefined; type: TypeIR } {
+  const rule: NilRule | undefined = n.absent && n.nul ? 'either' : n.absent ? 'absent' : n.nul ? 'null' : undefined
+  const distinct = [...new Map(n.values.map((t) => [JSON.stringify(t), t])).values()]
+
+  return { rule, type: distinct.length === 1 ? distinct[0]! : { kind: 'unknown' } }
+}
+
+/**
+ * How one field of an object literal reaches the schema. A field whose value is the literal `undefined` is LEFT OUT
+ * (the web reads it as an absent key). Any other field whose value can be nil is written by what that nil is, settled
+ * at build time: `absent` leaves the key out when nil, `null` writes a JSON `null`, `either` writes `null` and warns
+ * (where it matters), and an untyped value warns. A field with no nil is written as it is.
+ */
+interface LiteralField {
+  readonly name: string
+  readonly value: ExprIR
+  /** What a nil of the value is, and the type of its values (for the conversion a typed value needs). */
+  readonly rule: NilRule | undefined
+  readonly type: TypeIR
+  /** The value makes its own nil (a ternary, `??`, …): written through the rule, never verbatim. */
+  readonly expression: boolean
+}
+
+function literalFields(e: Extract<ExprIR, { kind: 'object' }>, site: Site, path: string, ctx: EmitContext): LiteralField[] {
+  return e.fields.flatMap((f): LiteralField[] => {
+    const at = join(path, f.name)
+    if (isUndefinedLiteral(f.value)) return []
+    if (isLiteralObject(f.value) || f.value.kind === 'array' || f.value.kind === 'literal') {
+      return [{ name: f.name, value: f.value, rule: undefined, type: { kind: 'unknown' }, expression: false }]
+    }
+    const expression = isNilExpression(f.value)
+    const n = expression ? exprNils(f.value, ctx) : typedNils(ctx.inferType(f.value))
+    const { rule, type } = ruleOf(n)
+    // Only an expression's untyped branch is warned: a bare untyped value (a plugin-owned read such as a form's
+    // `values().name`, typed `unknown` by the inference) is written as it is, as before.
+    if (expression && n.unknown) warnUnknownValue(at, site, ctx)
+    if (rule === 'either') warnEitherValue(at, site, ctx)
+
+    return [{ name: f.name, value: f.value, rule, type: expression ? type : ctx.inferType(f.value), expression }]
+  })
 }
 
 /**
@@ -145,33 +308,28 @@ function warnEitherValue(field: string, schema: string, ctx: EmitContext): void 
  * Recurses so nested objects/arrays lower to nested dictionaries. This is what keeps
  * `s.object(…).safeParse({ n: 1 })` validating a runtime map the way the web `safeParse(unknown)` does.
  *
- * A field holding a VARIABLE is written by what its TypeScript type says a nil is: `T | undefined` → the key is left
- * out (the literal goes through `pyreonSchemaWithoutAbsent`), `T | null` → `NSNull`, both → `NSNull` and a warning.
+ * A field is written by what its value's nil is (see {@link LiteralField}); the keys whose nil is absent go through
+ * `pyreonSchemaWithoutAbsent`, which leaves them out when nil.
  */
-function swiftDynamicValue(e: ExprIR, ctx: EmitContext, schema: string): string {
+function swiftDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = ''): string {
   if (isLiteralObject(e)) {
-    if (e.fields.length === 0) return `[String: Any]()`
-    let absent = false
-    const entries = e.fields
-      .map((f) => {
-        const rule = nilRuleOfValue(f.value, ctx)
-        if (rule === 'absent') absent = true
-        if (rule === 'either') warnEitherValue(f.name, schema, ctx)
+    const fields = literalFields(e, site, path, ctx)
+    if (fields.length === 0) return `[String: Any]()`
+    const absent = fields.filter((f) => f.rule === 'absent').map((f) => f.name)
+    const entries = fields.map((f) => `${swiftStr(f.name)}: ${swiftField(f, ctx, site, join(path, f.name))}`).join(', ')
 
-        return `${swiftStr(f.name)}: ${rule === 'absent' ? swiftOptionalValue(f.value, ctx) : swiftDynamicValue(f.value, ctx, schema)}`
-      })
-      .join(', ')
-
-    return absent ? `pyreonSchemaWithoutAbsent([${entries}])` : `[${entries}] as [String: Any]`
+    return absent.length > 0
+      ? `pyreonSchemaWithoutAbsent([${entries}], [${absent.map(swiftStr).join(', ')}])`
+      : `[${entries}] as [String: Any]`
   }
   if (e.kind === 'array') {
     if (e.elements.length === 0) return `[Any]()`
-    const elems = e.elements.map((el) => swiftDynamicValue(el, ctx, schema)).join(', ')
+    const elems = e.elements.map((el) => swiftDynamicValue(el, ctx, site, path)).join(', ')
     return `[${elems}]`
   }
-  // `null` (and `undefined`, which lowers to the same literal) is `NSNull`, what JSON's `null` decodes to. A bare `nil`
-  // in an `Any` position is an `Optional<Any>.none` in a box: neither nil nor `NSNull`, so the schema read it as a value
-  // of the wrong type and `.nullable()` failed `{ f: null }` (with a swiftc "implicitly coerced" warning).
+  // `null` is `NSNull`, what JSON's `null` decodes to. A bare `nil` in an `Any` position is an `Optional<Any>.none` in
+  // a box: neither nil nor `NSNull`, so the schema read it as a value of the wrong type and `.nullable()` failed
+  // `{ f: null }` (with a swiftc "implicitly coerced" warning).
   if (e.kind === 'literal' && e.value === null) return 'NSNull()'
   // A typed value (struct, inline object, or a collection of them) nested in a literal: the schema reads plain
   // values, so it goes through its own Codable encoding. So does an OPTIONAL value (`string | null`), whose nil would
@@ -179,11 +337,21 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext, schema: string): string 
   const type = ctx.inferType(e)
   if (swiftNeedsConversion(type) || isOptionalEncodable(type)) {
     const spec = nilSpec(type, ctx)
-    warnEither(spec, schema, ctx)
+    warnEither(spec, site, path, ctx)
     return `pyreonSchemaValue(${ctx.expr(e)}${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''})`
   }
 
   return ctx.expr(e)
+}
+
+/** One literal field's value, in Swift. */
+function swiftField(f: LiteralField, ctx: EmitContext, site: Site, path: string): string {
+  if (f.rule === 'absent') return swiftOptionalValue(f.value, f.type, ctx, site, path)
+  // An expression with a `null` (or both): the value, or `NSNull` when nil. Emitted bare, its nil was a boxed
+  // `Optional.none`, which no field reads as `null`.
+  if (f.expression && f.rule !== undefined) return `${swiftOptionalValue(f.value, f.type, ctx, site, path)} ?? NSNull()`
+
+  return swiftDynamicValue(f.value, ctx, site, path)
 }
 
 /**
@@ -192,17 +360,11 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext, schema: string): string 
  */
 const swiftNeedsConversion = (t: TypeIR): boolean => schemaInputNeedsConversion(t) || valueTypeOf(t).kind === 'map'
 
-/** The nil rule of a literal field's value: only a non-literal expression has one (a literal is what it says). */
-function nilRuleOfValue(e: ExprIR, ctx: EmitContext): NilRule | undefined {
-  if (isLiteralObject(e) || e.kind === 'array' || e.kind === 'literal') return undefined
-  return nilRule(ctx.inferType(e))
-}
-
-/** A `T | undefined` value as an `Any?` that is nil when it is (so `pyreonSchemaWithoutAbsent` leaves the key out). */
-function swiftOptionalValue(e: ExprIR, ctx: EmitContext): string {
-  const type = ctx.inferType(e)
+/** A nil-able value as an `Any?` that is nil when it is (so `pyreonSchemaWithoutAbsent` leaves the key out). */
+function swiftOptionalValue(e: ExprIR, type: TypeIR, ctx: EmitContext, site: Site, path: string): string {
   if (!swiftNeedsConversion(valueTypeOf(type))) return `(${ctx.expr(e)}).map { $0 as Any }`
   const spec = nilSpec(type, ctx)
+  warnEither(spec, site, path, ctx)
 
   return `(${ctx.expr(e)}).map { pyreonSchemaValue($0${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''}) }`
 }
@@ -229,35 +391,28 @@ function isOptionalEncodable(t: TypeIR): boolean {
  * (and passes an existing dictionary through untouched), told by the emit what each property's TypeScript type says
  * its nil is (`nilSpec`).
  */
-function swiftSchemaInput(e: ExprIR, ctx: EmitContext, schema: string): string {
-  if (isLiteralObject(e)) return swiftDynamicValue(e, ctx, schema)
+function swiftSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
+  if (isLiteralObject(e)) return swiftDynamicValue(e, ctx, site)
   const spec = nilSpec(ctx.inferType(e), ctx)
-  warnEither(spec, schema, ctx)
+  warnEither(spec, site, '', ctx)
 
   return `pyreonSchemaInput(${ctx.expr(e)}${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''})`
 }
 
 /** The Kotlin twin of {@link swiftDynamicValue}: an object literal becomes a `Map<String, Any?>`, an array a `listOf`. */
-function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, schema: string): string {
+function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = ''): string {
   if (isLiteralObject(e)) {
-    if (e.fields.length === 0) return `mapOf<String, Any?>()`
-    const absent: string[] = []
-    const entries = e.fields
-      .map((f) => {
-        const rule = nilRuleOfValue(f.value, ctx)
-        if (rule === 'absent') absent.push(f.name)
-        if (rule === 'either') warnEitherValue(f.name, schema, ctx)
-
-        return `${kotlinStr(f.name)} to ${kotlinDynamicValue(f.value, ctx, schema)}`
-      })
-      .join(', ')
+    const fields = literalFields(e, site, path, ctx)
+    if (fields.length === 0) return `mapOf<String, Any?>()`
+    const absent = fields.filter((f) => f.rule === 'absent').map((f) => f.name)
+    const entries = fields.map((f) => `${kotlinStr(f.name)} to ${kotlinField(f, ctx, site, join(path, f.name))}`).join(', ')
     const map = `mapOf<String, Any?>(${entries})`
 
     return absent.length > 0 ? `pyreonSchemaWithoutAbsent(${map}, setOf(${absent.map(kotlinStr).join(', ')}))` : map
   }
   if (e.kind === 'array') {
     if (e.elements.length === 0) return `listOf<Any?>()`
-    const elems = e.elements.map((el) => kotlinDynamicValue(el, ctx, schema)).join(', ')
+    const elems = e.elements.map((el) => kotlinDynamicValue(el, ctx, site, path)).join(', ')
     return `listOf<Any?>(${elems})`
   }
   // A typed value (data class, inline object, or a collection of them) nested in a literal: the schema reads
@@ -265,17 +420,28 @@ function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, schema: string): string
   const type = ctx.inferType(e)
   if (schemaInputNeedsConversion(type)) {
     const spec = nilSpec(type, ctx)
-    warnEither(spec, schema, ctx)
+    warnEither(spec, site, path, ctx)
     return `pyreonSchemaValue(${ctx.expr(e)}${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''})`
   }
 
   return ctx.expr(e)
 }
 
-function kotlinSchemaInput(e: ExprIR, ctx: EmitContext, schema: string): string {
-  if (isLiteralObject(e)) return kotlinDynamicValue(e, ctx, schema)
+/** One literal field's value, in Kotlin: a nil is `null` either way (an absent one's key is dropped by the caller). */
+function kotlinField(f: LiteralField, ctx: EmitContext, site: Site, path: string): string {
+  if (!f.expression || f.rule === undefined) return kotlinDynamicValue(f.value, ctx, site, path)
+  // An expression that makes its own nil, typed by its branches (the inference types it `unknown`).
+  if (!schemaInputNeedsConversion(valueTypeOf(f.type))) return ctx.expr(f.value)
+  const spec = nilSpec(f.type, ctx)
+  warnEither(spec, site, path, ctx)
+
+  return `(${ctx.expr(f.value)})?.let { pyreonSchemaValue(it${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''}) }`
+}
+
+function kotlinSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
+  if (isLiteralObject(e)) return kotlinDynamicValue(e, ctx, site)
   const spec = nilSpec(ctx.inferType(e), ctx)
-  warnEither(spec, schema, ctx)
+  warnEither(spec, site, '', ctx)
 
   return `pyreonSchemaInput(${ctx.expr(e)}${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''})`
 }
@@ -288,8 +454,8 @@ const schemaNameOf = (e: ExtExprIR): string => String(e.payload.schemaName)
  * emitted as a dynamic `[String: Any]` / `Map<String, Any?>` (never a synthesized struct).
  */
 export const safeParseExpr: ExprEmitter = {
-  swift: (e, ctx) => `PyreonZodSchema_${schemaNameOf(e)}.safeParseResult(${swiftSchemaInput(e.args[0]!, ctx, schemaNameOf(e))})`,
-  kotlin: (e, ctx) => `PyreonZodSchema_${schemaNameOf(e)}.safeParseResult(${kotlinSchemaInput(e.args[0]!, ctx, schemaNameOf(e))})`,
+  swift: (e, ctx) => `PyreonZodSchema_${schemaNameOf(e)}.safeParseResult(${swiftSchemaInput(e.args[0]!, ctx, siteOf(e))})`,
+  kotlin: (e, ctx) => `PyreonZodSchema_${schemaNameOf(e)}.safeParseResult(${kotlinSchemaInput(e.args[0]!, ctx, siteOf(e))})`,
   typing: {
     // `safeParse(x)` yields a `PyreonParseResult<T>`, not a TypeIR the inferer models — but its fields are typed
     // below, and the value is rarely stored bare, so `unknown` here is sufficient and never a broken emit (a
@@ -342,8 +508,11 @@ function resultExpr(library: 'validate' | 'validation'): ExprEmitter {
           : undefined
 
   return {
-    swift: (e, ctx) => `${fn} { try ${struct(e)}.parse(${swiftSchemaInput(e.args[0]!, ctx, schemaNameOf(e))}) }`,
-    kotlin: (e, ctx) => `${fn} { ${struct(e)}.parse(${kotlinSchemaInput(e.args[0]!, ctx, schemaNameOf(e))}) }`,
+    swift: (e, ctx) => `${fn} { try ${struct(e)}.parse(${swiftSchemaInput(e.args[0]!, ctx, siteOf(e))}) }`,
+    kotlin: (e, ctx) => `${fn} { ${struct(e)}.parse(${kotlinSchemaInput(e.args[0]!, ctx, siteOf(e))}) }`,
+    // `nilSensitive` (what the parse-site warnings read) is not part of the node's identity: it hashes as the
+    // `{ schemaName }` payload it had before, so the names `moduleTag` derives do not move.
+    legacyHash: (e) => ({ ...e, payload: { schemaName: schemaNameOf(e) } }),
     typing: {
       type: (e) => ({ kind: 'typeRef', name: resultType, args: [{ kind: 'typeRef', name: struct(e), args: [] }] }),
       member: (e, property) => member([{ kind: 'typeRef', name: struct(e), args: [] }], property) ?? { kind: 'unknown' },

@@ -12,6 +12,7 @@ export {
   tryNamespacedSchemaDefnFromTopLevel,
 } from './native-plugin/recognize'
 export { synthesizedSchemaName } from './native-plugin/synth-names'
+export { quietly, schemaPaths, type SchemaPaths } from './native-plugin/presence'
 export {
   createSchemaItem,
   createSchemaStructRefinement,

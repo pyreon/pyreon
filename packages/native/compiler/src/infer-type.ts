@@ -2395,9 +2395,10 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         // When the left resolves to a concrete non-optional type, that's the
         // result. Otherwise the fallback (right) carries the type — the more
         // literal side (`quotes.data() ?? []` → the `[]` array type).
-        // `a ?? null` (the web's undefined → null) is still optional: the fallback IS the absence.
+        // `a ?? null` (the web's undefined → null) is still optional: the fallback IS the absence. `a ?? undefined`
+        // (null → undefined) is too, with the nil the source wrote.
         if (expr.right.kind === 'literal' && expr.right.value === null && unwrapped.kind !== 'unknown') {
-          return { kind: 'union', branches: [unwrapped, { kind: 'null' }] }
+          return { kind: 'union', branches: [unwrapped, expr.right.undefined === true ? { kind: 'undefined' } : { kind: 'null' }] }
         }
         if (unwrapped.kind !== 'unknown' && !typeIsOptional(unwrapped)) return unwrapped
         return inferType(expr.right, ctx)

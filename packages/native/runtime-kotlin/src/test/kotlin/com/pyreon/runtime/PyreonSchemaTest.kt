@@ -91,6 +91,15 @@ fun testSchemaNilRules() {
     check(!first.containsKey("a") && first["b"] == "q")
     val literal = pyreonSchemaWithoutAbsent(mapOf("id" to "i", "gone" to null, "kept" to null), setOf("gone"))
     check(literal.keys == setOf("id", "kept")) { "keys=${literal.keys}" }
+    // A Record's values: `each` applies the rules to every value (here a record of objects inside an object).
+    val record = pyreonSchemaObjectOf(
+        PyreonSchemaNils(nested = mapOf("byId" to PyreonSchemaNils(each = innerRules)))
+            .apply(pyreonSchemaTypedJson("{\"byId\":{\"k\":{\"a\":null,\"b\":null,\"c\":null}}}")),
+    )
+    val k = (record["byId"] as Map<*, *>)["k"] as Map<*, *>
+    check(!k.containsKey("a")) { "a record value's `a?: T` left out is an absent key" }
+    check(k.containsKey("b") && k["b"] == null) { "a record value's `b: T | null` holding null is a JSON null" }
+    check(k["c"] === PyreonTypedNil)
 }
 
 fun main() {

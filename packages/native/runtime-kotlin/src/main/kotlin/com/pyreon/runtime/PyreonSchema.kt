@@ -160,11 +160,12 @@ fun pyreonSchemaObjectOf(value: Any?): Map<String, Any?> {
 
 /**
  * What the TypeScript type of each property of a typed value says its null is, as the emit read it: [absent] keys
- * (`f?: T`) are left out when null, [nulls] keys (`f: T | null`) are a JSON `null`, and [nested] applies the same to a
- * class-valued property (or to every element of a list of them). A property whose type is both (`f?: T | null`) is in
- * neither set and stays a [PyreonTypedNil].
+ * (`f?: T`) are left out when null, [nulls] keys (`f: T | null`) are a JSON `null`, [nested] applies the same to a
+ * class-valued property (or to every element of a list of them), and [each] to every value of a `Record` (a map is a
+ * map too, so the emit says which rules are a map's). A property whose type is both (`f?: T | null`) is in neither
+ * set and stays a [PyreonTypedNil].
  */
-class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap()) {
+class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap(), val each: PyreonSchemaNils? = null) {
     /** [value] (a converted typed value) with each null property resolved. */
     fun apply(value: Any?): Any? {
         if (value is List<*>) return value.map { apply(it) }
@@ -173,15 +174,16 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
         for ((k, v) in value) {
             if (k !is String) continue
             if (v === PyreonTypedNil && k in absent) continue
-            out[k] = if (v === PyreonTypedNil && k in nulls) null else nested[k]?.apply(v) ?: v
+            val own = if (each != null) each.apply(v) else v
+            out[k] = if (own === PyreonTypedNil && k in nulls) null else nested[k]?.apply(own) ?: own
         }
         return out
     }
 }
 
 /**
- * An object literal whose variables' nulls mean an ABSENT key (`T | undefined`): those [keys] are left out when null.
- * A `null` the literal means stays.
+ * An object literal whose values' nulls mean an ABSENT key (`T | undefined`): those [keys] are left out when null.
+ * A `null` the literal means stays (Swift's twin takes the same key set).
  */
 fun pyreonSchemaWithoutAbsent(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
     return value.filterNot { (k, v) -> v == null && k in keys }

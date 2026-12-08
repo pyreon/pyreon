@@ -40,7 +40,7 @@ describe('schema stubs are byte-for-byte copies of the runtime', () => {
     'public struct PyreonTypedNil',
     'public func pyreonSchemaPresent',
     'public func pyreonSchemaIsNull',
-    'public struct PyreonSchemaNils',
+    'public final class PyreonSchemaNils',
     'public func pyreonSchemaWithoutAbsent',
     'public struct PyreonParseResult',
     'public struct PyreonValidateIssue',
