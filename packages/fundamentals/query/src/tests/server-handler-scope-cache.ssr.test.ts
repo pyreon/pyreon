@@ -12,7 +12,7 @@ import { createRouter, RouterView } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { createHandler, holdUntilBodyEnds, remoteAddress, renderPage, useRequestLocals } from '@pyreon/server'
 import { onResponse } from '@pyreon/server/internal'
-import { createServer } from '@pyreon/zero/server'
+import { createISRHandler, createServer } from '@pyreon/zero/server'
 import { getContext } from '@pyreon/zero/server'
 import { sessionMiddleware } from '@pyreon/zero/session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -235,6 +235,19 @@ describe('ISR decides from the mark, never from a header (H1)', () => {
       responseFilter: (res: Response) => new Response(res.body, { status: res.status, headers: { 'content-type': 'text/html' } }),
     })
     await (await isr(new Request('http://x/q', { headers: ALICE }))).text()
+    const anon = await isr(new Request('http://x/q'))
+    expect(anon.headers.get('x-isr-cache')).toBe('MISS')
+    expect(p(await anon.text())).toBe('<p>Hi guest</p>')
+  })
+
+  it('bare createISRHandler around createHandler (no gate): the mark set during the render decides, a rebuilding responseFilter cannot override it', async () => {
+    const isr = createISRHandler(createHandler({ App, routes, middleware: [auth] }), {
+      revalidate: 60,
+      responseFilter: (res: Response) => new Response(res.body, { status: res.status, headers: { 'content-type': 'text/html' } }),
+    })
+    const alice = await isr(new Request('http://x/q', { headers: ALICE }))
+    expect(alice.headers.get('x-isr-cache')).toBe('BYPASS')
+    expect(p(await alice.text())).toBe('<p>Hi alice@x</p>')
     const anon = await isr(new Request('http://x/q'))
     expect(anon.headers.get('x-isr-cache')).toBe('MISS')
     expect(p(await anon.text())).toBe('<p>Hi guest</p>')
