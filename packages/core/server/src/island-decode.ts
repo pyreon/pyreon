@@ -37,64 +37,62 @@ export function decodeIslandProps(value: unknown): unknown {
 
   const obj = value as Record<string, unknown>
   const tag = obj[TAG]
-  if (typeof tag === 'string') {
-    const v = obj[VALUE]
-    switch (tag) {
-      case 'd':
-        return typeof v === 'string' ? new Date(v) : value
-      case 'B':
-        return typeof v === 'string' ? BigInt(v) : value
-      case 'r':
-        if (v && typeof v === 'object') {
-          const r = v as { source?: unknown; flags?: unknown }
-          if (typeof r.source === 'string' && typeof r.flags === 'string') {
-            try {
-              return new RegExp(r.source, r.flags)
-            } catch {
-              return value // bogus regex source → leave verbatim
-            }
-          }
-        }
-        return value
-      case 'm':
-        if (Array.isArray(v)) {
-          const m = new Map()
-          for (const entry of v) {
-            if (Array.isArray(entry) && entry.length === 2) {
-              m.set(decodeIslandProps(entry[0]), decodeIslandProps(entry[1]))
-            }
-          }
-          return m
-        }
-        return value
-      case 's':
-        if (Array.isArray(v)) {
-          const s = new Set()
-          for (const item of v) s.add(decodeIslandProps(item))
-          return s
-        }
-        return value
-      case 'e':
-        // Escape — the wrapped value is itself a plain object that
-        // happens to have `__pyreon_t` as one of its keys. Decode
-        // recursively (in case nested values are themselves tagged).
-        if (v && typeof v === 'object' && !Array.isArray(v)) {
-          const out: Record<string, unknown> = {}
-          for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-            setOwn(out, k, decodeIslandProps(val))
-          }
-          return out
-        }
-        return value
-      default:
-        // Unknown tag — leave verbatim. Forward-compatible.
-        return value
+  if (typeof tag === 'string') return decodeTagged(tag, obj[VALUE], value)
+
+  return decodeEntries(obj)
+}
+
+/** A tagged value; anything malformed (or an unknown tag) is left verbatim. */
+function decodeTagged(tag: string, v: unknown, value: unknown): unknown {
+  switch (tag) {
+    case 'd':
+      return typeof v === 'string' ? new Date(v) : value
+    case 'B':
+      return typeof v === 'string' ? BigInt(v) : value
+    case 'r':
+      return decodeRegExp(v, value)
+    case 'm':
+      return Array.isArray(v) ? decodeMap(v) : value
+    case 's':
+      return Array.isArray(v) ? new Set(v.map(decodeIslandProps)) : value
+    case 'e':
+      // Escape — the wrapped value is itself a plain object that
+      // happens to have `__pyreon_t` as one of its keys. Decode
+      // recursively (in case nested values are themselves tagged).
+      return v && typeof v === 'object' && !Array.isArray(v) ? decodeEntries(v as Record<string, unknown>) : value
+    default:
+      // Unknown tag — leave verbatim. Forward-compatible.
+      return value
+  }
+}
+
+function decodeRegExp(v: unknown, value: unknown): unknown {
+  if (!v || typeof v !== 'object') return value
+  const r = v as { source?: unknown; flags?: unknown }
+  if (typeof r.source !== 'string' || typeof r.flags !== 'string') return value
+  try {
+    return new RegExp(r.source, r.flags)
+  } catch {
+    return value // bogus regex source → leave verbatim
+  }
+}
+
+function decodeMap(entries: unknown[]): Map<unknown, unknown> {
+  const m = new Map()
+  for (const entry of entries) {
+    if (Array.isArray(entry) && entry.length === 2) {
+      m.set(decodeIslandProps(entry[0]), decodeIslandProps(entry[1]))
     }
   }
 
+  return m
+}
+
+function decodeEntries(obj: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [k, val] of Object.entries(obj)) {
     setOwn(out, k, decodeIslandProps(val))
   }
+
   return out
 }

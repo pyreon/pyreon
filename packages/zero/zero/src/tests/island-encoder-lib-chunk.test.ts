@@ -23,9 +23,11 @@ import { testCacheDir } from './vite-test-cache'
 
 /** `@pyreon/server/client` as a consumer without the `bun` condition resolves it: the `import` target. */
 const serverDir = realpathSync(join(import.meta.dirname, '..', '..', 'node_modules', '@pyreon', 'server'))
+
 const exportsMap = (JSON.parse(readFileSync(join(serverDir, 'package.json'), 'utf8')) as {
   exports: Record<string, { import: string }>
 }).exports
+
 const SHIPPED_CLIENT = join(serverDir, exportsMap['./client']!.import)
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-island-encoder-lib-'))
