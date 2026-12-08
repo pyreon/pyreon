@@ -18,6 +18,7 @@ function host(html = ''): HTMLElement {
   const el = document.createElement('div')
   el.innerHTML = html
   document.body.appendChild(el)
+
   return el
 }
 

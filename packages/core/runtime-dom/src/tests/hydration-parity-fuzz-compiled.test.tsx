@@ -90,6 +90,7 @@ const RUNTIME_DEPS = {
   _wrapSpread,
   signal,
 }
+
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 
@@ -107,9 +108,11 @@ const lowerResidualJsx = (code: string) =>
  * a harness artifact, not a runtime bug (found and confirmed at seed 167).
  */
 type Backend = (source: string, ssr: boolean) => string
+
 const BACKENDS: [string, Backend][] = [
   ['JavaScript', (source, ssr) => transformJSX_JS(source, 'fuzz.tsx', (ssr ? { ssr: true } : {}) as never).code],
 ]
+
 try {
   const native = createRequire(import.meta.url)('../../../compiler/native/pyreon-compiler.node') as {
     transformJsx: (source: string, filename: string, ssr: boolean, known: null) => { code: string }
@@ -118,6 +121,7 @@ try {
 } catch {
   // The JavaScript backend runs without the optional addon; Rust runs when built.
 }
+
 /** The backend the running sweep compiles with (both are swept). */
 let backend: Backend = BACKENDS[0]![1]
 
@@ -129,6 +133,7 @@ function nodeShape(el: Node): string {
     if (n.nodeType === 8) continue
     out += n.nodeType === 3 ? `t${JSON.stringify((n as Text).data)}` : `<${(n as Element).localName}>${nodeShape(n)}</>`
   }
+
   return out
 }
 
@@ -140,6 +145,7 @@ function nodeShape(el: Node): string {
  */
 let shapeScoped = true
 let preexistingShapeDiffs = 0
+
 function sameShape(a: Node, b: Node): boolean {
   if (nodeShape(a) === nodeShape(b)) return true
   if (!shapeScoped) preexistingShapeDiffs++
@@ -151,6 +157,7 @@ function compileSpec(spec: Spec, ssr = false): (S: SigInst[]) => () => unknown {
   if (!ssr) shapeScoped = !code.includes('_mountSlot(')
   const body = lowerResidualJsx(code.replace(/^import[^\n]*\n/gm, '').replace(/^export\s+/gm, ''))
   const fn = new Function(...DEP_NAMES, 'S', `${body}\nreturn App`)
+
   return (S) => fn(...DEP_VALUES, S) as () => unknown
 }
 
@@ -158,6 +165,7 @@ function compileSpec(spec: Spec, ssr = false): (S: SigInst[]) => () => unknown {
 function sameTruthiness(specs: SigSpec[], S: SigInst[]): void {
   for (let i = 0; i < specs.length; i++) if (specs[i]!.kind === 'string') S[i]!.set('same' + i)
 }
+
 /** Every signal back to its initial value. */
 function flipBack(specs: SigSpec[], S: SigInst[]): void {
   for (let i = 0; i < specs.length; i++) S[i]!.set(specs[i]!.initial as never)
@@ -167,6 +175,7 @@ function snapshot(host: HTMLElement): Node[] {
   const out: Node[] = []
   const walk = document.createTreeWalker(host, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) out.push(n)
+
   return out
 }
 
@@ -192,7 +201,7 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
   // 98.8% (2513/2543), zero root swaps at 300 seeds.
   const RETENTION_FLOOR = 0.98
 
-  for (const [backendName, compileWith] of BACKENDS)
+  for (const [backendName, compileWith] of BACKENDS) {
   it(`${SEEDS} seeded trees hold all five oracles on the compiled path (${backendName})`, { timeout: TIMEOUT_MS }, async () => {
     backend = compileWith
     preexistingShapeDiffs = 0
@@ -318,4 +327,5 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
     expect(failures, failures.join('\n')).toEqual([])
     expect(retention).toBeGreaterThanOrEqual(RETENTION_FLOOR)
   })
+  }
 })

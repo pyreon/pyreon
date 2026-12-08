@@ -670,8 +670,9 @@ describe('JS syntax and optional native parity — compiled conditional branch (
       `const App = () => <div>{a?.() ? <b>s</b> : x}</div>`,
       `const App = () => <div>{!on() ? <b>s</b> : x}</div>`,
       `const App = () => <div>{on() ? <b>s</b> : x}</div>`,
-    ])
+    ]) {
       compareWithSignals(src, ['on', 'a', 'other', 'x'])
+    }
   })
 })
 

@@ -6329,28 +6329,28 @@ export function transformJSX_JS(
    * `cond_children_pure` in native/src/lib.rs.
    */
   function condJsxPure(node: N): boolean {
-    if (node.type === 'JSXElement') {
-      for (const a of jsxAttrs(node)) {
-        if (a.type !== 'JSXAttribute') return false
-        const v = a.value
-        if (!v) continue
-        if (v.type === 'JSXElement' || v.type === 'JSXFragment') {
-          if (!condJsxPure(v)) return false
-          continue
-        }
-        if (v.type !== 'JSXExpressionContainer' || v.expression.type === 'JSXEmptyExpression') continue
-        const nm = jsxAttrName(a)
-        if (!condValuePure(v.expression, nm === 'key' || nm === 'ref' || EVENT_RE.test(nm))) return false
-      }
-    }
+    if (node.type === 'JSXElement' && !jsxAttrs(node).every(condAttrPure)) return false
     for (const c of jsxChildren(node)) {
       if (c.type === 'JSXSpreadChild') return false
       if ((c.type === 'JSXElement' || c.type === 'JSXFragment') && !condJsxPure(c)) return false
-      if (c.type === 'JSXExpressionContainer' && c.expression.type !== 'JSXEmptyExpression' && !condValuePure(c.expression, false))
+      if (c.type === 'JSXExpressionContainer' && c.expression.type !== 'JSXEmptyExpression' && !condValuePure(c.expression, false)) {
         return false
+      }
     }
 
     return true
+  }
+
+  /** One attribute of a `condJsxPure` element (a spread refuses). */
+  function condAttrPure(a: N): boolean {
+    if (a.type !== 'JSXAttribute') return false
+    const v = a.value
+    if (!v) return true
+    if (v.type === 'JSXElement' || v.type === 'JSXFragment') return condJsxPure(v)
+    if (v.type !== 'JSXExpressionContainer' || v.expression.type === 'JSXEmptyExpression') return true
+    const nm = jsxAttrName(a)
+
+    return condValuePure(v.expression, nm === 'key' || nm === 'ref' || EVENT_RE.test(nm))
   }
 
   /**
@@ -7896,6 +7896,18 @@ export function transformJSX_JS(
      * Returns false (nothing emitted, nothing registered) when the shape does
      * not qualify. Mirrors `emit_cond_child` in native/src/lib.rs.
      */
+    /**
+     * `{() => (T ? A : B)}` — the documented reactive idiom — is the same
+     * conditional as `{T ? A : B}`: an arrow with no parameters and an
+     * expression body is lowered by its body. Mirrors the Rust `cond_expr`.
+     */
+    function condChildExpr(childExpr: N): N {
+      if (childExpr.type !== 'ArrowFunctionExpression' || childExpr.body?.type === 'BlockStatement') return childExpr
+      if ((childExpr.params?.length ?? 0) !== 0) return childExpr
+
+      return unwrapTypeLayers(childExpr.body)
+    }
+
     function emitCondChild(expr: N, parentRef: string, childNodeIdx: number, sole: boolean): boolean {
       let test: N
       let cons: N
@@ -8090,15 +8102,7 @@ export function transformJSX_JS(
       const exprIsDirectJSX = childExpr.type === 'JSXElement' || childExpr.type === 'JSXFragment'
       const wasTypeWrapped = childExpr !== child.expression
       if (containsJSXInExpr(childExpr) && (!exprIsDirectJSX || wasTypeWrapped)) {
-        // `{() => (T ? A : B)}`, the documented reactive idiom, is the same
-        // conditional: its body is lowered when it is exactly one.
-        const condExpr =
-          childExpr.type === 'ArrowFunctionExpression' &&
-          childExpr.body?.type !== 'BlockStatement' &&
-          (childExpr.params?.length ?? 0) === 0
-            ? unwrapTypeLayers(childExpr.body)
-            : childExpr
-        if (tplWalk && isReactive && emitCondChild(condExpr, parentRef, childNodeIdx, sole)) return '<!>'
+        if (tplWalk && isReactive && emitCondChild(condChildExpr(childExpr), parentRef, childNodeIdx, sole)) return '<!>'
         needsMountSlotImport = true
         const placeholder = hoistPlaceholderRef(parentRef, childNodeIdx)
         const d = nextDisp()

@@ -250,7 +250,7 @@ for (const [name, compile] of backends) {
         disposers.push(dom.mount(core.h(compileApp(compile, `const App = () => <main>${arm}</main>`, {}, false).App as never, null), ref))
         expect(strip(host.innerHTML)).toBe(strip(ref.innerHTML))
         const ta = host.querySelector('textarea')
-        if (ta) expect(ta.value).toBe((ref.querySelector('textarea') as HTMLTextAreaElement).value)
+        if (ta) expect(ta.value).toBe(ref.querySelector('textarea')!.value)
       })
     }
   })

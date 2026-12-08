@@ -4,7 +4,7 @@ import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reac
 import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
 import { _detachAsUnit, detachNode } from './nodes'
-import { _slotHydrator } from './parked-text'
+import { _slotHydrator, type SlotHydrator } from './parked-text'
 import { isMidSlotText } from './slot-brands'
 import { _tpl, type CachedTemplate, serverSlot, tplOf } from './template'
 
@@ -54,6 +54,43 @@ function condValue(br: CondBranch, v: unknown): VNodeChild {
   if (br === 0) return falsyText(v)
   if (typeof br === 'string') return _tpl(br, NULL_BIND) as unknown as VNodeChild
   return br === null ? null : br()
+}
+
+/**
+ * Hydration half of `_cond` (see there): ADOPT the server nodes of the arm the
+ * test picks now, through the same range handling `_mountSlot` uses, and
+ * return the key, the cleanup that owns those nodes and the anchor the
+ * boundary continues from.
+ */
+function adoptArm(
+  read: () => unknown,
+  a: CondBranch,
+  b: CondBranch,
+  parent: Node,
+  open: Comment | null,
+  owner: ReturnType<typeof getContextOwner>,
+): { key: unknown; cl: () => void; anchor: Comment } {
+  const hydrate = _slotHydrator as SlotHydrator
+  const v = runUntracked(read)
+  const value = runUntracked(() => runWithContextOwner(owner, () => condValue(v ? a : b, v)))
+  // Handed over as an accessor that reads NOTHING, so the hydrator takes
+  // exactly the path it takes for `_mountSlot` (range adoption, and the report
+  // of a value the server did not render — in production too, #4582) and the
+  // binding it builds never re-runs: the boundary owns the test and swaps the
+  // arm itself. The anchor goes BEFORE the range (a sole slot's after it), so
+  // the walk never sees it.
+  const fixed = (): VNodeChild => value
+  const anchor = document.createComment('')
+  let cl: () => void
+  if (open === null) {
+    cl = hydrate(fixed as unknown as VNodeChild, parent, null)
+    parent.appendChild(anchor)
+  } else {
+    ;(open.parentNode as Node).insertBefore(anchor, open)
+    cl = hydrate(fixed as unknown as VNodeChild, parent, open)
+  }
+
+  return { key: condKey(v, b), cl, anchor }
 }
 
 /**
@@ -118,30 +155,10 @@ export function _cond(
   if (_slotHydrator !== null) {
     const open = serverSlot(placeholder, sole)
     if (open !== undefined) {
-      // ADOPT the server nodes of the arm the test picks now, through the same
-      // range handling `_mountSlot` uses (a literal value: walked against the
-      // range, markers dropped, unclaimed server nodes swept), then run the
-      // client boundary below from that state: same key, same nodes, the same
-      // keep / flip behaviour as a client mount. The anchor goes BEFORE the
-      // range (a sole slot's is appended after it), so the walk never sees it.
-      const v = runUntracked(read)
-      key = condKey(v, b)
-      const value = runUntracked(() => runWithContextOwner(owner, () => condValue(v ? a : b, v)))
-      // Handed over as an accessor that reads NOTHING, so the hydrator takes
-      // exactly the path it takes for `_mountSlot` (range adoption, and the
-      // report of a value the server did not render — in production too,
-      // #4582) and the binding it builds never re-runs: this boundary owns
-      // the test and swaps the arm itself.
-      const fixed = (): VNodeChild => value
-      const anchor = document.createComment('')
-      if (open === null) {
-        cl = _slotHydrator(fixed as unknown as VNodeChild, parent, null)
-        parent.appendChild(anchor)
-      } else {
-        ;(open.parentNode as Node).insertBefore(anchor, open)
-        cl = _slotHydrator(fixed as unknown as VNodeChild, parent, open)
-      }
-      placeholder = anchor
+      const adopted = adoptArm(read, a, b, parent, open, owner)
+      key = adopted.key
+      cl = adopted.cl
+      placeholder = adopted.anchor
     } else if (isMidSlotText(placeholder)) {
       // A MID slot whose server content was one text node, which the verifier
       // collapsed to that node (`MID_SLOT_TEXT`): `_mountSlot` mounts before it
