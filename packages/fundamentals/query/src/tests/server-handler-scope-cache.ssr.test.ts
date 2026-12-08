@@ -1,0 +1,330 @@
+// @vitest-environment node
+//
+// #5012: `ctx.locals` is the ONE channel from middleware to the page. The page
+// receives a frozen snapshot taken when its render starts, and a request whose
+// locals carry a value (not `undefined` / `null`, framework keys excepted) is
+// per-visitor: every response it sends grants no shared-cache permission (one
+// exit, `finish`), and ISR, deciding from the request's mark and never from a
+// header, neither serves it a shared entry nor stores or shares its render.
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { type ComponentFn, h } from '@pyreon/core'
+import { createRouter, RouterView } from '@pyreon/router'
+import type { Middleware } from '@pyreon/server'
+import { createHandler, holdUntilBodyEnds, remoteAddress, renderPage, useRequestLocals } from '@pyreon/server'
+import { onResponse } from '@pyreon/server/internal'
+import { createServer } from '@pyreon/zero/server'
+import { getContext } from '@pyreon/zero/server'
+import { sessionMiddleware } from '@pyreon/zero/session'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const p = (html: string) => html.match(/<p>[^]*?<\/p>/)?.[0] ?? '(no p)'
+const App = () => h(RouterView, null)
+const email = (req: Request) => req.headers.get('x-forwarded-email')
+const ALICE = { 'x-forwarded-email': 'alice@x' }
+
+/** The documented auth guard: the key stays UNSET for anonymous visitors. */
+const auth: Middleware = (ctx) => {
+  const user = email(ctx.req)
+  if (user) ctx.locals.user = user
+}
+const pub: Middleware = (ctx) => {
+  ctx.headers.set('cache-control', 'public, s-maxage=60')
+}
+const Nav: ComponentFn = () => h('p', null, `Hi ${String(useRequestLocals().user ?? 'guest')}`)
+const routes = [{ path: '/q', component: Nav }]
+
+let warn: ReturnType<typeof vi.spyOn>
+beforeEach(() => {
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+})
+afterEach(() => warn.mockRestore())
+
+const isrServer = (middleware: Middleware[], extra: Record<string, unknown> = {}) =>
+  createServer({ routes, config: { mode: 'isr', isr: { revalidate: 60, ...extra } }, middleware })
+
+describe('locals: presence marks the request (string, stream, ISR)', () => {
+  it.each(['string', 'stream'] as const)('createHandler %s: alice private with every shared-cache header gone; anonymous keeps the app’s', async (mode) => {
+    const handler = createHandler({ App, routes, mode, middleware: [pub, auth] })
+    const alice = await handler(new Request('http://x/q', { headers: ALICE }))
+    expect(p(await alice.text())).toBe('<p>Hi alice@x</p>')
+    expect(alice.headers.get('cache-control')).toBe('private')
+    expect(alice.headers.get('x-pyreon-per-visitor')).toBe('locals')
+    const anon = await handler(new Request('http://x/q'))
+    expect(p(await anon.text())).toBe('<p>Hi guest</p>')
+    expect(anon.headers.get('cache-control')).toBe('public, s-maxage=60')
+    expect(anon.headers.get('x-pyreon-per-visitor')).toBeNull()
+  })
+
+  it('ISR: alice BYPASS (never stored); anonymous MISS then HIT; a logged-in visitor is never served the shared entry', async () => {
+    const isr = isrServer([auth])
+    const alice = await isr(new Request('http://x/q', { headers: ALICE }))
+    expect(alice.headers.get('x-isr-cache')).toBe('BYPASS')
+    expect(p(await alice.text())).toBe('<p>Hi alice@x</p>')
+    const a1 = await isr(new Request('http://x/q'))
+    expect([a1.headers.get('x-isr-cache'), p(await a1.text())]).toEqual(['MISS', '<p>Hi guest</p>'])
+    const a2 = await isr(new Request('http://x/q'))
+    expect([a2.headers.get('x-isr-cache'), p(await a2.text())]).toEqual(['HIT', '<p>Hi guest</p>'])
+    const bob = await isr(new Request('http://x/q', { headers: { 'x-forwarded-email': 'bob@x' } }))
+    expect([bob.headers.get('x-isr-cache'), p(await bob.text())]).toEqual(['BYPASS', '<p>Hi bob@x</p>'])
+  })
+
+  it('a custom cacheKey does not lift it (probeCacheKey: a locale key)', async () => {
+    const isr = isrServer([auth], { cacheKey: (req: Request) => `${new URL(req.url).pathname}::${req.headers.get('accept-language') ?? 'en'}` })
+    const alice = await isr(new Request('http://x/q', { headers: ALICE }))
+    expect(alice.headers.get('x-isr-cache')).toBe('BYPASS')
+    await alice.text()
+    const anon = await isr(new Request('http://x/q'))
+    expect(p(await anon.text())).toBe('<p>Hi guest</p>')
+  })
+
+  it('null and undefined count as absent', async () => {
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [pub, (ctx) => {
+        ctx.locals.user = null
+        ctx.locals.flag = undefined
+      }],
+    })
+    const res = await handler(new Request('http://x/q'))
+    expect(res.headers.get('cache-control')).toBe('public, s-maxage=60')
+  })
+
+  it('framework locals never mark: CSP nonce, remote address (on the Request), zero getContext, an empty session', async () => {
+    const isr = isrServer([
+      (ctx) => {
+        ctx.locals.cspNonce = 'n0nce'
+        getContext(ctx).userId = 'alice'
+      },
+      sessionMiddleware({ secret: 'x'.repeat(32) }),
+    ])
+    const req = new Request('http://x/q')
+    ;(req as unknown as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '10.0.0.1'
+    expect(remoteAddress(req)).toBe('10.0.0.1')
+    expect((await isr(req)).headers.get('x-isr-cache')).toBe('MISS')
+    expect((await isr(new Request('http://x/q'))).headers.get('x-isr-cache')).toBe('HIT')
+  })
+
+  it('a session WITH data marks', async () => {
+    const isr = isrServer([
+      sessionMiddleware({ secret: 'x'.repeat(32) }),
+      async (ctx) => {
+        if (email(ctx.req)) {
+          const s = ctx.locals.__pyreonSession as { set(k: string, v: unknown): Promise<void> }
+          await s.set('user', email(ctx.req))
+        }
+      },
+    ])
+    expect((await isr(new Request('http://x/q', { headers: ALICE }))).headers.get('x-isr-cache')).toBe('BYPASS')
+  })
+})
+
+describe('the snapshot the page receives', () => {
+  it('a key middleware adds after the render started never reaches it; a write throws', async () => {
+    let late!: () => void
+    const gate = new Promise<void>((r) => (late = r))
+    let writeError: unknown
+    const Page: ComponentFn = () => {
+      late()
+      try {
+        ;(useRequestLocals() as Record<string, unknown>).user = 'x'
+      } catch (err) {
+        writeError = err
+      }
+      return h('p', null, `${String(useRequestLocals().late ?? 'none')}`)
+    }
+    const handler = createHandler({
+      App,
+      routes: [{ path: '/q', component: Page, loader: async () => sleep(5) }],
+      middleware: [(ctx) => {
+        void gate.then(() => {
+          ctx.locals.late = 'alice@x'
+        })
+      }],
+    })
+    const res = await handler(new Request('http://x/q'))
+    expect(p(await res.text())).toBe('<p>none</p>')
+    expect(String(writeError)).toContain('[Pyreon] useRequestLocals() is read-only')
+  })
+
+  it('a getter runs once when the render starts; a non-enumerable key is not visible (and does not mark)', async () => {
+    let reads = 0
+    const Page: ComponentFn = () => {
+      const l = useRequestLocals()
+      return h('p', null, `${String(l.computed)}|${String(l.computed)}|${String(l.hidden ?? 'hidden')}`)
+    }
+    const handler = createHandler({
+      App,
+      routes: [{ path: '/q', component: Page }],
+      middleware: [pub, (ctx) => {
+        Object.defineProperty(ctx.locals, 'hidden', { value: 'alice@x', enumerable: false })
+      }],
+    })
+    const res = await handler(new Request('http://x/q'))
+    expect(p(await res.text())).toBe('<p>undefined|undefined|hidden</p>')
+    expect(res.headers.get('cache-control')).toBe('public, s-maxage=60')
+    const withGetter = createHandler({
+      App,
+      routes: [{ path: '/q', component: Page }],
+      middleware: [(ctx) => {
+        Object.defineProperty(ctx.locals, 'computed', { get: () => ++reads, enumerable: true })
+      }],
+    })
+    expect(p(await (await withGetter(new Request('http://x/q'))).text())).toBe('<p>1|1|hidden</p>')
+    expect(reads).toBe(1)
+  })
+})
+
+describe('one exit: every response of a per-visitor request', () => {
+  it('G1: a page a middleware renders with renderPage({ locals }) and answers with', async () => {
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [pub, auth, async (ctx) => {
+        const r = await renderPage(App, () => createRouter({ routes, url: '/q' }), '/q', { request: ctx.req, locals: ctx.locals })
+        return new Response(r.kind === 'html' ? r.appHtml : '', { headers: ctx.headers })
+      }],
+    })
+    const res = await handler(new Request('http://x/q', { headers: ALICE }))
+    expect(await res.text()).toContain('Hi alice@x')
+    expect(res.headers.get('cache-control')).toBe('private')
+  })
+
+  it('a response hook that sets public cannot undo it', async () => {
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [auth, (ctx) => {
+        onResponse(ctx, (res) => {
+          const headers = new Headers(res.headers)
+          headers.set('cache-control', 'public, max-age=600')
+          headers.set('cdn-cache-control', 'max-age=600')
+          return new Response(res.body, { status: res.status, headers })
+        })
+      }],
+    })
+    const res = await handler(new Request('http://x/q', { headers: ALICE }))
+    expect(res.headers.get('cache-control')).toBe('private, max-age=600')
+    expect(res.headers.get('cdn-cache-control')).toBeNull()
+  })
+
+  it('a loader redirect and a failing render of a marked request are private too', async () => {
+    const handler = createHandler({
+      App,
+      routes: [
+        { path: '/r', component: Nav, loader: async () => { const { redirect } = await import('@pyreon/router'); redirect(`/u/${String(useRequestLocals().user)}`) } },
+        { path: '/e', component: () => { throw new Error('boom') } },
+      ],
+      middleware: [pub, auth],
+    })
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const r = await handler(new Request('http://x/r', { headers: ALICE }))
+    expect(r.status).toBe(307)
+    expect(r.headers.get('cache-control')).toBe('private')
+    const e = await handler(new Request('http://x/e', { headers: ALICE }))
+    expect(e.status).toBe(500)
+    expect(e.headers.get('cache-control')).toBe('private')
+    err.mockRestore()
+  })
+})
+
+describe('ISR decides from the mark, never from a header (H1)', () => {
+  it('a responseFilter that rebuilds the headers cannot get a marked render stored', async () => {
+    const isr = isrServer([auth], {
+      responseFilter: (res: Response) => new Response(res.body, { status: res.status, headers: { 'content-type': 'text/html' } }),
+    })
+    await (await isr(new Request('http://x/q', { headers: ALICE }))).text()
+    const anon = await isr(new Request('http://x/q'))
+    expect(anon.headers.get('x-isr-cache')).toBe('MISS')
+    expect(p(await anon.text())).toBe('<p>Hi guest</p>')
+  })
+
+  it('a marked request never coalesces onto, or leads, a shared render', async () => {
+    const Slow: ComponentFn = () => h('p', null, `Hi ${String(useRequestLocals().user ?? 'guest')}`)
+    const isr = createServer({
+      routes: [{ path: '/q', component: Slow, loader: async () => sleep(20) }],
+      config: { mode: 'isr', isr: { revalidate: 60 } },
+      middleware: [auth],
+    })
+    const [alice, anon, bob] = await Promise.all([
+      isr(new Request('http://x/q', { headers: ALICE })),
+      isr(new Request('http://x/q')),
+      isr(new Request('http://x/q', { headers: { 'x-forwarded-email': 'bob@x' } })),
+    ])
+    expect(p(await alice.text())).toBe('<p>Hi alice@x</p>')
+    expect(p(await anon.text())).toBe('<p>Hi guest</p>')
+    expect(p(await bob.text())).toBe('<p>Hi bob@x</p>')
+  })
+})
+
+describe('ISR stores the render’s headers, not the middleware’s (H4)', () => {
+  it('a per-visitor header set by middleware is never replayed to another visitor', async () => {
+    const isr = isrServer([(ctx) => {
+      const user = email(ctx.req)
+      if (user) ctx.headers.set('x-user', user)
+      ctx.headers.set('x-request', 'r')
+    }])
+    const first = await isr(new Request('http://x/q', { headers: ALICE }))
+    expect(first.headers.get('x-isr-cache')).toBe('MISS')
+    expect(first.headers.get('x-user')).toBe('alice@x')
+    const anon = await isr(new Request('http://x/q'))
+    expect(anon.headers.get('x-isr-cache')).toBe('HIT')
+    expect(anon.headers.get('x-user')).toBeNull()
+    expect(anon.headers.get('x-request')).toBe('r')
+  })
+})
+
+describe('ISR background revalidation is detached from the triggering visitor', () => {
+  it('runs in the context the ISR handler was created in, not the request’s (a foreign AsyncLocalStorage)', async () => {
+    const foreign = new AsyncLocalStorage<string>()
+    const seenInRender: (string | undefined)[] = []
+    const Page: ComponentFn = () => {
+      seenInRender.push(foreign.getStore())
+      return h('p', null, 'x')
+    }
+    const isr = createServer({ routes: [{ path: '/q', component: Page }], config: { mode: 'isr', isr: { revalidate: 0.001 } } })
+    await (await isr(new Request('http://x/q'))).text()
+    await sleep(5)
+    await foreign.run('alice-span', async () => {
+      const stale = await isr(new Request('http://x/q'))
+      expect(stale.headers.get('x-isr-cache')).toBe('STALE')
+      await stale.text()
+    })
+    await sleep(20)
+    expect(seenInRender).toEqual([undefined, undefined])
+  })
+})
+
+describe('holdUntilBodyEnds (non-SSE streamed bodies)', () => {
+  it('keeps the request alive until the body ends', async () => {
+    const { effect, signal } = await import('@pyreon/reactivity')
+    const s = signal(0)
+    let runs = 0
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [(ctx) => {
+        let sent = 0
+        const body = new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (sent === 0) effect(() => { s(); runs++ })
+            c.enqueue(new TextEncoder().encode(`${sent++}\n`))
+            if (sent === 3) c.close()
+          },
+        })
+        return holdUntilBodyEnds(new Response(body, { headers: { 'content-type': 'application/x-ndjson' } }), ctx.req)
+      }],
+    })
+    const res = await handler(new Request('http://x/stream'))
+    const reader = res.body!.getReader()
+    await reader.read()
+    s.set(1)
+    expect(runs).toBe(2)
+    while (!(await reader.read()).done) {
+      /* drain */
+    }
+    s.set(2)
+    expect(runs).toBe(2)
+  })
+})
