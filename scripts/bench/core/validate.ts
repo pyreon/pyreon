@@ -199,13 +199,50 @@ const INT_VALID = [0, 30, 150, 7, 88, 42, 111, 1]
 const INT_INVALID = [999, -1, 3.5, 151, 1e9, -100, 200, 0.001]
 
 // ─── Adapters (each returns boolean ok — never throws) ────────────────────────
+// A parse is a call whose OUTCOME is read: on a failure every adapter reads the number of issues. Without that read
+// ArkType 3 (which builds its error list on first access) and Zod (lazy error object) would be timed for the verdict
+// only, while Pyreon and Valibot build their issues eagerly. The count goes to `issuesSeen`, folded into the sink.
 
 const ARK_ERR = type.errors
+let issuesSeen = 0
 const adapters = {
-  pyreon: { user: pyrUser, nested: pyrNested, arr: pyrArr, du: pyrDU, str: pyrStr, int: pyrInt, run: (sch: any, x: unknown) => sch.parse(x).ok },
-  zod: { user: zUser, nested: zNested, arr: zArr, du: zDU, str: zStr, int: zInt, run: (sch: any, x: unknown) => sch.safeParse(x).success },
-  valibot: { user: vUser, nested: vNested, arr: vArr, du: vDU, str: vStr, int: vInt, run: (sch: any, x: unknown) => v.safeParse(sch, x).success },
-  arktype: { user: aUser, nested: aNested, arr: aArr, du: aDU, str: aStr, int: aInt, run: (sch: any, x: unknown) => !(sch(x) instanceof ARK_ERR) },
+  pyreon: {
+    user: pyrUser, nested: pyrNested, arr: pyrArr, du: pyrDU, str: pyrStr, int: pyrInt,
+    run: (sch: any, x: unknown) => {
+      const r = sch.parse(x)
+      if (!r.ok) issuesSeen += r.issues.length
+
+      return r.ok
+    },
+  },
+  zod: {
+    user: zUser, nested: zNested, arr: zArr, du: zDU, str: zStr, int: zInt,
+    run: (sch: any, x: unknown) => {
+      const r = sch.safeParse(x)
+      if (!r.success) issuesSeen += r.error.issues.length
+
+      return r.success
+    },
+  },
+  valibot: {
+    user: vUser, nested: vNested, arr: vArr, du: vDU, str: vStr, int: vInt,
+    run: (sch: any, x: unknown) => {
+      const r = v.safeParse(sch, x)
+      if (!r.success) issuesSeen += r.issues.length
+
+      return r.success
+    },
+  },
+  arktype: {
+    user: aUser, nested: aNested, arr: aArr, du: aDU, str: aStr, int: aInt,
+    run: (sch: any, x: unknown) => {
+      const r = sch(x)
+      if (!(r instanceof ARK_ERR)) return true
+      issuesSeen += (r as unknown as { issues: readonly unknown[] }).issues.length
+
+      return false
+    },
+  },
 } as const
 
 type LibName = keyof typeof adapters
