@@ -171,7 +171,8 @@ export interface WatcherNode extends Subscriber {
 }
 
 /** A plain function in the queue: a signal direct updater or `subscribe()` listener. */
-type QueueEntry = WatcherNode | (() => void)
+type QueuedFn = (() => void) & { _f?: number }
+type QueueEntry = WatcherNode | QueuedFn
 
 // ─── Hot module state ───────────────────────────────────────────────────────
 
@@ -226,17 +227,6 @@ export const _q: QueueEntry[] = []
  * Capacity is bounded by the deepest fan-out ever walked.
  */
 export const _st: { p: Link[]; c: Link[] } = { p: [], c: [] }
-
-/**
- * Queue bookkeeping for plain functions (direct updaters, `subscribe()`
- * listeners), kept HERE rather than as a property on the function: a user's
- * function must not be mutated (a frozen listener threw; `_f` on a listener
- * made `EffectScope` mistake it for a graph node). `q`: queued and not yet run
- * (dedup); `r`: ran in the current pass (a re-queue opens the next pass, so a
- * listener that keeps re-triggering itself hits `MAX_PASSES`). Both are empty
- * outside a flush.
- */
-export const _fq: { q: Set<() => void>; r: Set<() => void> } = { q: new Set(), r: new Set() }
 
 export const MAX_PASSES = 32
 
@@ -378,10 +368,14 @@ export function enqueueNode(n: Subscriber): void {
  * function that is never queued stays a bare function.
  */
 export function enqueueFn(fn: () => void): void {
-  const q = _fq.q
-  if (!q.has(fn)) {
-    q.add(fn)
-    _q.push(fn)
+  const q = fn as QueuedFn
+  const f = q._f
+  if (f === undefined) {
+    q._f = F_QUEUED
+    _q.push(q)
+  } else if ((f & F_QUEUED) === 0) {
+    q._f = f | F_QUEUED
+    _q.push(q)
   }
 }
 
@@ -467,9 +461,9 @@ export function unconfirmed(sub: Subscriber): Link | null {
 
 // ─── Flush ──────────────────────────────────────────────────────────────────
 
-/** A queue entry leaves its pass (functions keep no flag: see `_fq`). */
-function clearRan(e: QueueEntry): void {
-  if (typeof e !== 'function') e._f &= ~F_RAN
+function dispatch(e: QueueEntry): void {
+  if (typeof e !== 'function') e.run()
+  else e()
 }
 
 /**
@@ -483,7 +477,7 @@ function settleDropped(e: QueueEntry): void {
     const n = e
     if ((n._f & F_DISPOSED) === 0) settleUnread(n._deps)
     n._f &= ~(F_MARKED | F_QUEUED | F_RAN | F_DIRECT_STALE)
-  } else _fq.q.delete(e)
+  } else (e as QueuedFn)._f = 0
 }
 
 function warnMaxPasses(dropped: number): void {
@@ -560,26 +554,7 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
       try {
         for (; i < q.length; i++) {
           const e = q[i] as QueueEntry
-          if (typeof e === 'function') {
-            if (_fq.r.has(e)) {
-              for (let k = passStart; k < i; k++) clearRan(q[k] as QueueEntry)
-              _fq.r.clear()
-              if (h !== null) {
-                h._f &= ~F_RAN
-                h = null
-              }
-              passStart = i
-              if (++passes >= MAX_PASSES) {
-                warnMaxPasses(q.length - i)
-                break
-              }
-            }
-            _fq.q.delete(e)
-            _fq.r.add(e)
-            e()
-            continue
-          }
-          const f = e._f
+          const f = (e as Subscriber)._f
           // A watcher created inside another run (depth > 0) never runs while
           // a shallower watcher is still queued: its owner may be that one,
           // and the owner's run may dispose it (a <Show> going false over the
@@ -609,8 +584,7 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
             scanned = q.length
           }
           if ((f & F_RAN) !== 0) {
-            for (let k = passStart; k < i; k++) clearRan(q[k] as QueueEntry)
-            _fq.r.clear()
+            for (let k = passStart; k < i; k++) (q[k] as Subscriber)._f &= ~F_RAN
             if (h !== null) {
               h._f &= ~F_RAN
               h = null
@@ -621,8 +595,8 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
               break
             }
           }
-          e._f = (f & ~F_QUEUED) | F_RAN
-          e.run()
+          ;(e as Subscriber)._f = (f & ~F_QUEUED) | F_RAN
+          dispatch(e)
         }
         break
       } catch (e) {
@@ -638,8 +612,7 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
     }
   } finally {
     if (h !== null) h._f &= ~F_RAN
-    for (let k = passStart; k < i && k < q.length; k++) clearRan(q[k] as QueueEntry)
-    if (_fq.r.size !== 0) _fq.r.clear()
+    for (let k = passStart; k < i && k < q.length; k++) (q[k] as Subscriber)._f &= ~F_RAN
     // Anything not run: MAX_PASSES dropped the rest. The length is re-read:
     // settling can append.
     for (let k = i; k < q.length; k++) settleDropped(q[k] as QueueEntry)
