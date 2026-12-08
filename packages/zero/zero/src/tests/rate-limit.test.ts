@@ -261,15 +261,15 @@ describe('forwarded headers are only read when a proxy is declared', () => {
     const mw = rateLimitMiddleware({ max: 1, window: 60 })
 
     const a = ctxWith({ 'X-Forwarded-For': 'spoofed' })
-    a.locals['remoteAddress'] = '203.0.113.9'
+    ;((a.req as unknown) as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '203.0.113.9'
     mw(a)
 
     const b = ctxWith({ 'X-Forwarded-For': 'spoofed-differently' })
-    b.locals['remoteAddress'] = '203.0.113.9'
+    ;((b.req as unknown) as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '203.0.113.9'
     expect(mw(b)?.status).toBe(429) // same peer → same bucket
 
     const c = ctxWith({})
-    c.locals['remoteAddress'] = '203.0.113.10'
+    ;((c.req as unknown) as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '203.0.113.10'
     expect(mw(c)).toBeUndefined() // different peer → own bucket
 
     expect(warn).not.toHaveBeenCalled()

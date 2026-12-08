@@ -35,11 +35,19 @@ import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/intern
 import { recordResponseError } from './response-hooks'
 
 /**
- * The headers the app and route middleware set for a request, recorded when
- * its chain finished (in front of the cache, or in the page handler). Weak:
- * an entry lives as long as its `Request`.
+ * The NAMES of the headers the app and route middleware set for a request,
+ * recorded when its chain finished (in front of the cache, or in the page
+ * handler). Names, not the live object: the render adds headers to the same
+ * object afterwards (a server-island signature's expiry), and those are the
+ * page's. Weak: an entry lives as long as its `Request`.
  */
-const _middlewareHeaders = new WeakMap<Request, Headers>()
+const _middlewareHeaders = new WeakMap<Request, ReadonlySet<string>>()
+
+function headerNames(headers: Headers): ReadonlySet<string> {
+  const names = new Set<string>()
+  headers.forEach((_v, k) => names.add(k))
+  return names
+}
 
 /**
  * `res`'s headers as ISR stores them (and shares them with coalesced
@@ -125,7 +133,7 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       const result = await mw(ctx)
       if (result instanceof Response) return result
     }
-    _middlewareHeaders.set(ctx.req, ctx.headers)
+    _middlewareHeaders.set(ctx.req, headerNames(ctx.headers))
   }
 
   const wrapCache = (cached: RequestHandler): RequestHandler => async (req) => {
@@ -146,7 +154,7 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       recordResponseError(req, err)
       return middlewareFailed(ctx.path, err)
     }
-    _middlewareHeaders.set(req, ctx.headers)
+    _middlewareHeaders.set(req, headerNames(ctx.headers))
     // The page will receive visitor data through `ctx.locals`: mark the
     // request now, so the cache neither serves it a shared entry nor stores
     // or shares its render (the same rule `provideRequestLocals` applies).
