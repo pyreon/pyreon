@@ -15,10 +15,12 @@ import { createISRHandler } from '../isr'
 
 const routes = [{ path: '/q', component: () => h('p', null, 'q') }]
 const apiRoutes = [{ pattern: '/api/ping', module: { GET: () => new Response('pong') } }]
+
 const mw: Middleware = (ctx) => {
   ctx.headers.set('x-frame-options', 'DENY')
   if (ctx.url.pathname === '/mw-api') return new Response('mw-pong')
 }
+
 const make = () => createServer({ routes, apiRoutes, middleware: [mw], notFoundComponent: () => h('p', null, 'NF'), config: { mode: 'ssr', ssr: { mode: 'string' } } })
 
 describe('the legacy notFoundComponent runs after middleware', () => {
