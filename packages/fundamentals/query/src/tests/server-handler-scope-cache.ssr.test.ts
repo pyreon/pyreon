@@ -400,7 +400,7 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     const isr = createISRHandler((req: Request) => inner(req), { revalidate: 60 })
     for (let i = 0; i < 3; i++) await (await isr(new Request('http://x/q'))).text()
     expect(runs).toBe(1)
-    const said = warn.mock.calls.filter((c) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))
+    const said = warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))
     expect(said).toHaveLength(1)
     expect(String(said[0]?.[0])).toContain('[Pyreon] createISRHandler cached a handler whose middleware ran AFTER the cache lookup')
   })
