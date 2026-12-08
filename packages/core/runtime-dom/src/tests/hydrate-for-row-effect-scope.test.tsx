@@ -29,7 +29,10 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('hydrated <For> rows own their callback effects', () => {
+// Locks `<For>` row adoption during hydration (`runRowCallback`'s per-row
+// effect scope), not `mountReactive`; the reactive-boundary cleanup paths are
+// locked in `mountreactive-cleanup-paths.test.ts`.
+describe('<For> row adoption during hydration: row callbacks own their effects', () => {
   it('a removed hydrated row stops running its effect, and dispose stops the rest', async () => {
     const tick = signal(0)
     let runs = 0
@@ -104,21 +107,34 @@ describe('hydrated <For> rows own their callback effects', () => {
     host.innerHTML = html
     document.body.appendChild(host)
 
+    // hydrateRoot does not rethrow a row callback's error: the throw escapes the
+    // list's effect, which reports it as an unhandled effect error, and
+    // hydrateRoot returns a working disposer. Any throw out of hydrateRoot fails
+    // this test.
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
-    let dispose: (() => void) | undefined
+    let dispose: () => void
+    let reported: string[][]
     try {
       dispose = hydrateRoot(host, app(() => [1, 2], true))
-    } catch {
-      // the failing row's own error, if the list rethrows it
+      reported = quiet.mock.calls.map((args) => args.map((a) => (a instanceof Error ? a.message : String(a))))
     } finally {
       quiet.mockRestore()
     }
+    expect(reported).toEqual([['[pyreon] Unhandled effect error:', 'row 2 fails']])
+    // The rows went through adoption (row-plan replay), and the throw aborted it
+    // before the list recorded a completed adoption.
+    expect(counts['runtime.hydrate.rowReplay']).toBe(1)
+    expect(counts['runtime.mountFor.hydrateAdopt']).toBeUndefined()
 
     runs = 0
     tick.set(1)
     // Row 1 was adopted and keeps its effect; row 2's half-filled collector was
     // stopped with the throw, so its effect never runs again.
     expect(runs).toBe(1)
-    dispose?.()
+
+    dispose()
+    runs = 0
+    tick.set(2)
+    expect(runs).toBe(0)
   })
 })
