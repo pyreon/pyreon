@@ -22,10 +22,12 @@ describe('planTabs refusals', () => {
       el('Tabs', [], [text('  \n'), child(el('For')), text('stray'), child({ kind: 'identifier', name: 'x' } as ExprIR)]),
     )
     expect(tabs).toEqual([])
-    expect(warnings).toHaveLength(3)
+    expect(warnings).toHaveLength(4)
     expect(warnings[0]).toContain('this <For> is DROPPED')
     expect(warnings[1]).toContain('this text is DROPPED')
     expect(warnings[2]).toContain('this `identifier` expression is DROPPED')
+    // With every child dropped there is no tab bar left: that is named too.
+    expect(warnings[3]).toContain('<Tabs>: no usable <Tab> entries, so it renders NOTHING on iOS/Android.')
   })
 
   it('a computed value, a missing value, and a duplicate value are named', () => {

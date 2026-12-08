@@ -93,7 +93,7 @@ import type {
 } from './types'
 import { collectDeclaredTypeNames, liftInlineObjectStructs } from './inline-object-structs'
 import { liftModuleInlineObjectTypes } from './module-inline-object-types'
-import { liftSlotParamStructs, planViewBlock } from './render-slots'
+import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
 import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
 import { typeShapeKey, lowerRouteParams } from './expr-utils'
@@ -7283,10 +7283,13 @@ function tryParseMapFromPairs(
   // auto-call suppression) is exactly what any other callback gets.
   const fn = parseExpr(fnNode, ctx)
   if (fn.kind !== 'arrow' || fn.params.length !== 1) return null
-  const body =
+  const returned =
     fn.stmts !== undefined && fn.stmts.length === 1 && fn.stmts[0]!.kind === 'return'
       ? (fn.stmts[0] as Extract<StatementIR, { kind: 'return' }>).expr
       : fn.body
+  // The AST check above saw through parens (`(x) => ([k, v])`); the IR keeps them, so this must too, or a
+  // parenthesised pair was refused as "not `xs.map((x) => [k, v])`".
+  const body = returned === undefined ? undefined : unparenExpr(returned)
   if (body === undefined || body.kind !== 'array' || body.elements.length !== 2) return null
 
   return {
