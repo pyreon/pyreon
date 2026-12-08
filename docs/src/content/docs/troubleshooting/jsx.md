@@ -221,9 +221,9 @@ Use `onInput` for keypress-by-keypress updates (native DOM events).
 
 ---
 
-### Ternary for conditionals whose branch reads a signal eagerly
+### A conditional that rebuilds where you expected it to be kept
 
-A compiled `{T ? A : B}` / `{T && A}` child lowers to `_cond` (keeps the branch while the truthiness holds, as cheap as `<Show>`) only when each branch is pure to evaluate. A branch with an `on*` handler, `ref` or `key` VALUE that reads a signal at render (`onClick={make(x())}`), a spread, or a non-JSX arm (`renderRow()`, a nested ternary) keeps the old `_mountSlot` emit, which rebuilds the branch on every change of anything the expression read. Read the signal inside the handler instead (`onClick={() => handle(x())}`), or use `<Show>`.
+A compiled `{T ? A : B}`, `{T && A}` or `{() => (T ? A : B)}` child whose branches are provably pure to evaluate (lowered to `_cond`), and `<Show>` / `<Switch>` keep their branch while the truthiness holds — but `_cond` is emitted ONLY when each branch is provably pure to evaluate. Still rebuilt on every re-run of anything the expression reads: a conditional the compiler cannot prove pure (a branch whose `on*` / `ref` / `key` value, or a component prop written as JSX, reads a signal at render; a spread), `||` and `??` arms, nested ternaries, branches that are a call or an identifier, conditionals inside SVG/MathML content, and accessors written by hand with `h()`: the compiled `{() => (T ? A : B)}` keeps its branch, while the same accessor passed through `h()` (`h('div', null, () => c() ? h(A) : h(B))`) is a plain reactive child and rebuilds on every re-run. Read the signal inside the handler instead (`onClick={() => handle(x())}`), keep a JSX prop free of render-time reads, or use `<Show>`.
 
 ---
 
