@@ -1,0 +1,345 @@
+/**
+ * The HANDLER scope of one server request (#5012).
+ *
+ * A server entry (`@pyreon/server`'s `createHandler`, `@pyreon/zero`'s
+ * `createServer` and its dev server) opens it for the incoming `Request`
+ * before any user code runs. Its middleware, API routes, server actions and
+ * response hooks run inside it, so every request-scoped primitive (a
+ * `defineStore` store, a module-level `QueryClient`, `useCookie`, a state-tree
+ * hook, `provide()`, the owner of an `effect()`) is per request there too.
+ * Before, they ran with no request scope and fell back to the process-wide
+ * instance every other request read.
+ *
+ * The page render does NOT run in it. Every render API opens its own render
+ * frame and never inherits a handler frame, so nothing middleware put in its
+ * scope reaches the page; data goes from middleware to the page only through
+ * `ctx.locals`, and a page that receives visitor data that way marks the
+ * request per-visitor ({@link _markPerVisitor}). Every response the entry
+ * sends goes through {@link HandlerScope.finish}, which applies the
+ * per-visitor header rule ({@link _privateResponse}).
+ *
+ * Lives in its own module so `@pyreon/runtime-server/internal` exports it
+ * without the renderer; the renderer installs the implementation.
+ */
+
+import { AsyncLocalStorage } from 'node:async_hooks'
+
+/** A request's handler scope, as opened by a server entry. */
+export interface HandlerScope {
+  /**
+   * Run `fn` inside the scope: its context stack, effect owner, per-request
+   * registries and styler bag. Can be called again later (from another async
+   * context) to re-enter it.
+   */
+  run<T>(fn: () => T): T
+  /** Whether a render of this request received visitor data (request locals). */
+  readonly perVisitor: boolean
+  /**
+   * The response this entry sends, finished: when the request is per-visitor,
+   * with no shared-cache permission in any header ({@link _privateResponse});
+   * then this opener's hold is released. Call it once, inside the scope.
+   */
+  finish(response: Response): Response
+  /**
+   * Drop this opener's hold without a response (a thrown error). The scope
+   * ends (effects disposed, registries released) when the last hold goes: the
+   * opener's, and any body held with `holdUntilBodyEnds`. Idempotent.
+   */
+  release(): void
+}
+
+/** What the renderer installs. */
+export interface RequestScopeImpl {
+  /** Open a handler scope for `request`, or join the active one opened for the same `Request`. */
+  openHandler(request: object): HandlerScope
+  /** One more hold on the ACTIVE handler scope, or `undefined` outside one. */
+  holdActive(): HandlerScope | undefined
+  /** Mark the active request (handler or render frame) per-visitor. */
+  markPerVisitor(): void
+  /** Whether the active request is per-visitor. */
+  perVisitor(): boolean
+}
+
+/**
+ * Where the renderer installs the implementation: REGISTRY-keyed on
+ * `globalThis`, not a module variable. A server bundle can load this module
+ * twice (zero's build aliases `@pyreon/runtime-server` to a path, so the
+ * renderer's `./request-scope` and the `./internal` subpath other packages
+ * import resolve to two module ids): with a module variable, the copy that
+ * server entries call would never see the implementation.
+ */
+const IMPL: unique symbol = Symbol.for('pyreon.request.scopeImpl') as never
+
+function getImpl(): RequestScopeImpl | undefined {
+  return (globalThis as unknown as Record<symbol, RequestScopeImpl | undefined>)[IMPL]
+}
+
+/** @internal Installed once by the renderer, which owns the request context. */
+export function _setRequestScopeImpl(next: RequestScopeImpl): void {
+  ;(globalThis as unknown as Record<symbol, RequestScopeImpl | undefined>)[IMPL] = next
+}
+
+/**
+ * Open the handler scope for `request` (or join the active one opened for the
+ * same `Request` object: zero's inner `createHandler` behind its ISR gate).
+ * Any other request opened inside one (an ISR background revalidation, a form
+ * action's re-render) gets its own scope. The caller must `finish` or
+ * `release` it exactly once.
+ */
+export function _openHandlerScope(request: object): HandlerScope {
+  const impl = getImpl()
+  if (impl !== undefined) return impl.openHandler(request)
+
+  /* v8 ignore next 2 -- the renderer installs `impl` when it loads; every caller loads it */
+  return { run: (fn) => fn(), perVisitor: false, finish: (r) => r, release: () => {} }
+}
+
+/**
+ * Wrap a server entry's request handler in the request's handler scope: the
+ * scope opens before `handler` runs (or joins the one an outer entry opened
+ * for the same `Request`), and every response leaves through
+ * {@link HandlerScope.finish}. A rejection releases the scope and rethrows.
+ */
+export function _withHandlerScope(handler: (req: Request) => Promise<Response>): (req: Request) => Promise<Response> {
+  return async (req) => {
+    const scope = _openHandlerScope(req)
+    let res: Response
+    try {
+      res = await scope.run(() => handler(req))
+    } catch (err) {
+      scope.release()
+      throw err
+    }
+
+    return scope.run(() => scope.finish(res))
+  }
+}
+
+/**
+ * Mark the active request per-visitor: its page received data that varies by
+ * visitor (`ctx.locals`). Every response of the request then grants no shared
+ * cache permission ({@link _privateResponse}), and ISR neither serves it from
+ * nor stores it in the cache. No-op outside a request.
+ */
+export function _markPerVisitor(): void {
+  getImpl()?.markPerVisitor()
+}
+
+/** Whether the active request is per-visitor (see {@link _markPerVisitor}). */
+export function _requestPerVisitor(): boolean {
+  return getImpl()?.perVisitor() === true
+}
+
+/**
+ * Response header saying a response was kept out of shared caches because its
+ * request is per-visitor. Its value is always `locals`: the mark's wire form,
+ * informational only. Nothing decides from it (ISR asks the mark).
+ */
+export const PER_VISITOR_HEADER = 'x-pyreon-per-visitor'
+
+/**
+ * Headers that grant a SHARED cache (a CDN, a reverse proxy) permission to
+ * store a response, besides `Cache-Control`: the targeted fields of RFC 9213
+ * (`CDN-Cache-Control` and every vendor's `*-CDN-Cache-Control`) and any other
+ * vendor `*-Cache-Control` (`Akamai-Cache-Control`), Fastly's and Akamai's
+ * `Surrogate-Control` / `Edge-Control`, and nginx's `X-Accel-Expires`. Each
+ * overrides `Cache-Control` at the cache it targets.
+ */
+function isSharedCacheHeader(name: string): boolean {
+  return (
+    (name !== 'cache-control' && name.endsWith('cache-control')) ||
+    name === 'surrogate-control' ||
+    name === 'edge-control' ||
+    name === 'x-accel-expires'
+  )
+}
+
+/** `value` without the directives that let a shared cache store it, `private` first. */
+export function _privateCacheControl(value: string | null): string {
+  if (value === null) return 'private'
+  const kept = value
+    .split(',')
+    .map((t) => t.trim())
+    .filter((t) => {
+      const name = t.split('=')[0]!.trim().toLowerCase()
+
+      return t !== '' && name !== 'public' && name !== 's-maxage' && name !== 'proxy-revalidate' && name !== 'private'
+    })
+
+  return ['private', ...kept].join(', ')
+}
+
+/**
+ * Make `headers` grant no shared cache permission in ANY header:
+ * `Cache-Control` loses `public` / `s-maxage` / `proxy-revalidate` and gets
+ * `private` (set to `private` when absent, so neither a CDN that caches
+ * responses without `Cache-Control` by default nor an `Expires` lets it be
+ * shared), every targeted CDN header is removed, and {@link PER_VISITOR_HEADER}
+ * is set. Throws when `headers` is immutable.
+ */
+export function _privateHeaders(headers: Headers): void {
+  headers.set('cache-control', _privateCacheControl(headers.get('cache-control')))
+  const targeted: string[] = []
+  headers.forEach((_v, name) => {
+    if (isSharedCacheHeader(name.toLowerCase())) targeted.push(name)
+  })
+  for (const name of targeted) headers.delete(name)
+  headers.set(PER_VISITOR_HEADER, 'locals')
+}
+
+/**
+ * `response` with {@link _privateHeaders} applied: the same object when its
+ * headers are mutable, else a copy (a `Response.redirect`, a proxied `fetch`).
+ * Its body is never read.
+ */
+export function _privateResponse(response: Response): Response {
+  try {
+    _privateHeaders(response.headers)
+    return response
+  } catch {
+    const headers = new Headers(response.headers)
+    _privateHeaders(headers)
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+  }
+}
+
+/** Is `response` a server-sent-events stream? Reads ONLY its headers (see `_holdResponseBody`). */
+function isEventStream(response: Response): boolean {
+  const type = response.headers.get('content-type')
+
+  return type !== null && type.trimStart().toLowerCase().startsWith('text/event-stream')
+}
+
+/**
+ * Backstop for a held body nobody ever reads (a wrapper that answers with a
+ * different response, an in-process caller that drops it): when the held
+ * stream is garbage, its request is released. The explicit paths (end,
+ * error, cancel, `request.signal` abort) release first in every other case.
+ */
+const _unreadBodies: FinalizationRegistry<() => void> | undefined =
+  typeof FinalizationRegistry === 'function' ? new FinalizationRegistry((release) => release()) : undefined
+
+/**
+ * Keep the ACTIVE handler scope open while `response`'s body is being sent, so
+ * a stream an API route or middleware returns keeps running in its request
+ * (its effects live, its stores and query cache readable) until the body ends,
+ * errors or is cancelled (a client disconnect), `request.signal` aborts, or the
+ * held stream is dropped unread. The body is pulled inside the scope.
+ *
+ * Without it, the handler scope ends when the handler returns, and an effect
+ * created later in the body is disposed at once (dev warns).
+ * `holdUntilBodyEnds` (`@pyreon/server`) is the public form; a
+ * `text/event-stream` answer is held automatically.
+ *
+ * Returns `response` as is outside a handler scope, for a HEAD request or a
+ * response with no body. Reads only the headers of `request` and nothing of
+ * `response` but its `.body`.
+ */
+export function _holdResponseBody(response: Response, request: object): Response {
+  const impl = getImpl()
+  if (impl === undefined || (request as { method?: string }).method === 'HEAD') return response
+  const body = response.body
+  if (body === null) return response
+  const scope = impl.holdActive()
+  if (scope === undefined) return response
+  const reader = body.getReader()
+  let held = true
+  const signal = (request as { signal?: AbortSignal }).signal
+  const release = (): void => {
+    if (!held) return
+    held = false
+    signal?.removeEventListener('abort', release)
+    _unreadBodies?.unregister(release)
+    scope.release()
+  }
+  // `highWaterMark: 0`: pull the user's body only when the consumer reads,
+  // never ahead (a body nobody reads is never started).
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const chunk = await scope.run(() => reader.read())
+          if (chunk.done) {
+            release()
+            controller.close()
+            return
+          }
+          controller.enqueue(chunk.value)
+        } catch (err) {
+          release()
+          controller.error(err)
+        }
+      },
+      cancel(reason) {
+        release()
+        return scope.run(() => reader.cancel(reason))
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  if (signal?.aborted === true) release()
+  else {
+    signal?.addEventListener('abort', release, { once: true })
+    // The STREAM, not the response: a server reading the body holds the
+    // stream (through its reader) even after it dropped the response object.
+    _unreadBodies?.register(stream, release, release)
+  }
+
+  const out = new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers })
+  _heldResponses.add(out)
+
+  return out
+}
+
+/**
+ * {@link _holdResponseBody} for a middleware's or API route's answer, applied
+ * by the server entries: only a `text/event-stream` body is held automatically
+ * (decided from its headers alone). Every other response is returned AS IS
+ * (the same object) and its body is never touched: reading `.body` of a
+ * string, `Blob`, `ArrayBuffer`, `FormData` or `Bun.file` response makes Bun
+ * drop its implicit `Content-Type`, its `Content-Length` and its sendfile /
+ * `Range` path. A HEAD answer is not touched at all (reading its headers makes
+ * Bun add the GET's Content-Type).
+ */
+export function _holdEventStream(response: Response, request: object): Response {
+  if ((request as { method?: string }).method === 'HEAD' || !isEventStream(response)) return response
+
+  return _holdResponseBody(response, request)
+}
+
+/**
+ * Responses {@link _holdResponseBody} returned holding their request. Weak,
+ * and registry-keyed on `globalThis`: `zero dev` holds a body through Vite's
+ * SSR copy of this module and releases a replaced one through the config-side
+ * copy (`applyResponseHooks`), so both copies must see the same set.
+ */
+const _heldResponses: WeakSet<Response> = ((globalThis as unknown as Record<symbol, WeakSet<Response> | undefined>)[
+  Symbol.for('pyreon.request.heldResponses')
+] ??= new WeakSet<Response>())
+
+/**
+ * Release the hold {@link _holdResponseBody} put on `response`'s request when
+ * the response is REPLACED and nobody reads it (a response hook that answers
+ * with a different response): its body is cancelled, which ends the hold. A
+ * replacement that reads it (a compression hook piping the body) has locked
+ * it, and the hold then ends with that read. Any other response is left
+ * alone (its body is never touched).
+ */
+export function _releaseResponseBody(response: Response): void {
+  if (!_heldResponses.has(response)) return
+  const body = response.body
+  if (body === null || body.locked || response.bodyUsed) return
+  _heldResponses.delete(response)
+  body.cancel('replaced').catch(() => {})
+}
+
+/**
+ * A runner that executes a function in the async context of THIS call, not
+ * of its caller: every AsyncLocalStorage store (a request scope, a tracing
+ * span, a foreign per-request store) is what it was here. Take it once at
+ * server start for background work a request triggers (an ISR revalidation),
+ * so that work never inherits the triggering visitor's context.
+ */
+export function _detachedRunner(): <T>(fn: () => T) => T {
+  return AsyncLocalStorage.snapshot()
+}

@@ -1,4 +1,3 @@
-import { isServer } from '@pyreon/reactivity'
 import type { SchemaIssue, SchemaParseResult } from '@pyreon/validation'
 import { extractParseFn, formatIssues } from '@pyreon/validation'
 import { createInstance } from './instance'
@@ -25,49 +24,35 @@ import { MODEL_BRAND } from './types'
 // nothing on the render path calls it, and nothing upstream could: neither
 // `@pyreon/server` nor `@pyreon/zero` depends on `@pyreon/state-tree`.
 //
-// So this mirrors `@pyreon/store`'s registry EXACTLY: a `getRegistry()`
-// indirection plus, under `isServer`, a `globalThis` setter that
-// @pyreon/runtime-server picks up lazily inside `runWithRequestContext` /
-// `renderToString` / `renderToStream`. Neither package imports the other.
+// So this mirrors `@pyreon/store`'s registry: a `getHookRegistry()`
+// indirection that asks @pyreon/runtime-server's `__PYREON_REQUEST_REGISTRY__`
+// resolver for the active request's map on EVERY access (load order does not
+// matter), and uses the process default outside a request. Neither package
+// imports the other.
 const _defaultHookRegistry = new Map<string, unknown>()
-let _registryProvider: () => Map<string, unknown> | undefined = () => _defaultHookRegistry
+let _registryProvider: (() => Map<string, unknown> | undefined) | undefined
 
 /**
- * Override the `asHook` registry provider.
- * Called by @pyreon/runtime-server to inject a per-request isolated registry so
- * hook singletons never leak between concurrent SSR requests.
+ * Override the `asHook` registry provider (an explicit, custom per-request
+ * registry). Not needed with @pyreon/runtime-server, which isolates the
+ * registry per request by itself.
  *
  * A provider returns `undefined` to mean "no request scope here — use the
- * process default". That is load-bearing: an ALS-backed provider is out of
- * scope for every call that is not inside a render, and the obvious spelling
- * (`() => als.getStore() ?? new Map()`) fabricates a THROWAWAY map for those
- * calls, so a hook instantiated outside a render would be re-created on every
- * read — silently breaking the singleton contract exactly where isolation has
- * nothing to say.
+ * process default". That is load-bearing: the obvious spelling
+ * (`() => als.getStore() ?? new Map()`) fabricates a THROWAWAY map outside a
+ * request, so a hook instantiated there would be re-created on every read.
  */
 export function setHookRegistryProvider(fn: () => Map<string, unknown> | undefined): void {
   _registryProvider = fn
 }
 
 function getHookRegistry(): Map<string, unknown> {
-  return _registryProvider() ?? _defaultHookRegistry
-}
-
-/**
- * Publish the setter on a `globalThis` seam so the SSR renderer wires
- * per-request isolation WITHOUT anyone remembering to — the same shape and the
- * same reason as `@pyreon/store`'s `__PYREON_STORE_SET_REGISTRY_PROVIDER__`.
- *
- * Server-only: in a browser the singleton is the feature.
- */
-if (isServer) {
-  ;(
-    globalThis as {
-      __PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__?: (
-        fn: () => Map<string, unknown> | undefined,
-      ) => void
-    }
-  ).__PYREON_STATE_TREE_SET_REGISTRY_PROVIDER__ = setHookRegistryProvider
+  return (
+    (_registryProvider === undefined
+      ? (globalThis as { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined })
+          .__PYREON_REQUEST_REGISTRY__?.('state-tree')
+      : _registryProvider()) ?? _defaultHookRegistry
+  )
 }
 
 /** Destroy a hook singleton by id so next call re-creates the instance. */

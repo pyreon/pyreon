@@ -1,71 +1,115 @@
 import { h } from '@pyreon/core'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { renderToString, runWithRequestContext } from '../index'
 
 /**
- * `configureStoreIsolation` has always existed and works, but it is opt-in —
- * and the two layers that own the server (`@pyreon/server`, `@pyreon/zero`)
- * cannot call it, because neither depends on `@pyreon/store`. That is the whole
- * reason the API takes a setter as an argument. So the only party who could opt
- * in was the application author, via a paragraph in a package they never
- * import, and the default was a process-global registry shared by every
- * concurrent request.
+ * Per-request registries for packages keyed by a user-chosen id
+ * (`@pyreon/store`, `@pyreon/storage`, `@pyreon/state-tree`). This module
+ * publishes ONE resolver, `__PYREON_REQUEST_REGISTRY__(name)`, and each package
+ * asks it on every registry access. Neither package imports the other, so
+ * these specs drive the resolver directly; the consuming half is locked in each
+ * package (`store/src/tests/registry-seam.ssr.test.ts`).
  *
- * `@pyreon/store` now publishes its setter on a `globalThis` seam when it loads
- * on a server, and this module picks it up at its own choke point — the
- * `__PYREON_STYLER_COLLECT__` shape, for the same reason.
- *
- * These specs drive the seam directly rather than importing `@pyreon/store`,
- * which this package does not depend on. The publishing half is locked in the
- * store package.
+ * Before, each package published a setter that this module wired only when a
+ * request OPENED. A request already in flight when the package first loaded (a
+ * lazy route chunk importing `@pyreon/store` mid-request) used the process
+ * default map, shared with every other request in that window (#5012 review
+ * F12).
  */
-type Seam = { __PYREON_STORE_SET_REGISTRY_PROVIDER__?: (fn: () => Map<string, unknown>) => void }
+type Host = { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined }
+const resolve = (name: string): Map<string, unknown> | undefined =>
+  (globalThis as Host).__PYREON_REQUEST_REGISTRY__?.(name)
 
-/**
- * Activation is one-way and module-scoped — it is startup wiring, not per-call
- * state — so the seam is registered ONCE here and every spec reads the provider
- * it produced. Re-registering per test would silently no-op after the first.
- */
-let provider: (() => Map<string, unknown>) | null = null
-
-beforeAll(async () => {
-  // Registered AFTER this module loaded, which models the real import order:
-  // the renderer may well evaluate before the app first imports `@pyreon/store`.
-  ;(globalThis as Seam).__PYREON_STORE_SET_REGISTRY_PROVIDER__ = (fn) => {
-    provider = fn
-  }
-  await renderToString(h('div', null, 'x'))
-})
-
-afterAll(() => {
-  delete (globalThis as Seam).__PYREON_STORE_SET_REGISTRY_PROVIDER__
-})
-
-describe('store-isolation auto-wiring', () => {
-  test('a seam published after load is consulted at the render choke point', () => {
-    expect(provider, 'the seam was never consulted').not.toBeNull()
+describe('per-request registry resolver', () => {
+  test('is published when the renderer loads', () => {
+    expect(typeof (globalThis as Host).__PYREON_REQUEST_REGISTRY__).toBe('function')
   })
 
-  test('each request gets a DIFFERENT registry', async () => {
-    const read = provider as unknown as () => Map<string, unknown>
-    const a = await runWithRequestContext(async () => read())
-    const b = await runWithRequestContext(async () => read())
+  test('answers undefined outside a request (the package then uses its process default)', () => {
+    expect(resolve('store')).toBeUndefined()
+  })
+
+  test('each request gets its own map, the same one on every access, one per name', async () => {
+    const a = await runWithRequestContext(async () => {
+      const first = resolve('store')
+      expect(resolve('store')).toBe(first)
+      expect(resolve('storage')).not.toBe(first)
+      return first
+    })
+    const b = await runWithRequestContext(async () => resolve('store'))
+    expect(a).toBeInstanceOf(Map)
     expect(a).not.toBe(b)
   })
 
   test('a value written in one request is invisible to the next', async () => {
-    // The actual defect: a store populated during request A was readable by B.
-    const read = provider as unknown as () => Map<string, unknown>
     await runWithRequestContext(async () => {
-      read().set('user', 'alice')
+      resolve('store')!.set('user', 'alice')
     })
-    expect(await runWithRequestContext(async () => read().get('user'))).toBeUndefined()
+    expect(await runWithRequestContext(async () => resolve('store')!.get('user'))).toBeUndefined()
   })
 
-  test('rendering still works when no seam is present', async () => {
-    // `@pyreon/store` is an optional peer of the server stack — a renderer with
-    // no store in the graph must be unaffected.
-    delete (globalThis as Seam).__PYREON_STORE_SET_REGISTRY_PROVIDER__
+  test('a request opened BEFORE the registry was first asked for still gets its own map (F12)', async () => {
+    let releaseA!: () => void
+    const gateA = new Promise<void>((r) => (releaseA = r))
+    let bOpened!: () => void
+    const opened = new Promise<void>((r) => (bOpened = r))
+    const a = runWithRequestContext(async () => {
+      await opened
+      resolve('late-pkg')!.set('who', 'alice')
+      releaseA()
+      return resolve('late-pkg')!.get('who')
+    })
+    const b = runWithRequestContext(async () => {
+      bOpened()
+      await gateA
+      return resolve('late-pkg')!.get('who')
+    })
+    expect(await Promise.all([a, b])).toEqual(['alice', undefined])
+  })
+
+  test('a nested request shadows the outer one', async () => {
+    await runWithRequestContext(async () => {
+      resolve('store')!.set('who', 'outer')
+      await runWithRequestContext(async () => {
+        expect(resolve('store')!.get('who')).toBeUndefined()
+      })
+      expect(resolve('store')!.get('who')).toBe('outer')
+    })
+  })
+
+  test('the store registry is handed to its disposer, inside the request, when the request ends', async () => {
+    const seen: [Map<string, unknown>, Map<string, unknown> | undefined][] = []
+    const g = globalThis as { __PYREON_STORE_DISPOSE_REGISTRY__?: ((m: Map<string, unknown>) => void) | undefined }
+    const prev = g.__PYREON_STORE_DISPOSE_REGISTRY__
+    g.__PYREON_STORE_DISPOSE_REGISTRY__ = (m) => seen.push([m, resolve('store')])
+    try {
+      const map = await runWithRequestContext(async () => resolve('store'))
+      expect(seen).toEqual([[map, map]])
+      // A registry nobody asked for is not created just to be disposed.
+      await runWithRequestContext(async () => undefined)
+      expect(seen).toHaveLength(1)
+    } finally {
+      g.__PYREON_STORE_DISPOSE_REGISTRY__ = prev
+    }
+  })
+
+  test('a throwing disposer is reported, never fails the render', async () => {
+    const g = globalThis as { __PYREON_STORE_DISPOSE_REGISTRY__?: ((m: Map<string, unknown>) => void) | undefined }
+    const prev = g.__PYREON_STORE_DISPOSE_REGISTRY__
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    g.__PYREON_STORE_DISPOSE_REGISTRY__ = () => {
+      throw new Error('boom')
+    }
+    try {
+      await expect(runWithRequestContext(async () => resolve('store') && 'ok')).resolves.toBe('ok')
+      expect(err).toHaveBeenCalledWith(expect.stringContaining('__PYREON_STORE_DISPOSE_REGISTRY__'), expect.any(Error))
+    } finally {
+      g.__PYREON_STORE_DISPOSE_REGISTRY__ = prev
+      err.mockRestore()
+    }
+  })
+
+  test('rendering works when no package ever asks for a registry', async () => {
     await expect(renderToString(h('div', null, 'no-store'))).resolves.toBe('<div>no-store</div>')
   })
 })

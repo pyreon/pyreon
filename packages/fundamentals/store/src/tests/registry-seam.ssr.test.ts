@@ -1,47 +1,54 @@
 // @vitest-environment node
 //
-// The seam publishes only when `document` is undefined, so this file must run
-// in a real node environment — the package's default is happy-dom, where the
-// browser arm is correct and the seam is deliberately absent.
+// A real node environment: the server renderer and the store meet only through
+// `globalThis`, and the package's default happy-dom environment is a browser.
 import { describe, expect, it } from 'vitest'
 
-type Seam = { __PYREON_STORE_SET_REGISTRY_PROVIDER__?: (fn: () => Map<string, unknown>) => void }
-
 /**
- * `@pyreon/store` publishes its registry setter on `globalThis` when it loads
- * on a server, so `@pyreon/runtime-server` can wire per-request isolation
- * without anyone remembering to.
- *
- * The explicit `configureStoreIsolation` path always existed and works, but it
- * is opt-in — and the layers that own the server (`@pyreon/server`,
- * `@pyreon/zero`) cannot call it, because neither depends on this package.
- * That is why the API takes a setter as an argument, and it is also why nobody
- * was on it: the default was a process-global registry shared by every
- * concurrent request.
- *
- * This file locks the PUBLISHING half. The consuming half is locked in
- * `runtime-server`'s `store-isolation-autowire.test.ts` — neither package
- * depends on the other, so neither can test the pair end-to-end.
+ * `@pyreon/store` asks `@pyreon/runtime-server`'s `__PYREON_REQUEST_REGISTRY__`
+ * resolver for the active request's registry on EVERY access, so the order in
+ * which the two load does not matter (#5012 review F12, the reviewer's
+ * `probeF12.ts`). Before, the store published a setter that the renderer wired
+ * only when a request OPENED: a request already in flight when the store first
+ * loaded (a lazy route chunk importing it mid-request) shared the process
+ * default registry with every other request in that window.
  */
-describe('the server registry seam', () => {
-  it('is published on a server', async () => {
-    await import('../registry')
-    expect(typeof (globalThis as Seam).__PYREON_STORE_SET_REGISTRY_PROVIDER__).toBe('function')
+describe('store registry: per request, whatever the load order', () => {
+  it('two requests opened BEFORE the store first loads each get their own store', async () => {
+    // Vitest isolates each file, so nothing has imported `../index` yet.
+    const rs = await import('@pyreon/runtime-server')
+    const { signal } = await import('@pyreon/reactivity')
+    type UseS = () => { store: { who: { (): string; set(v: string): void } } }
+    let useS: UseS | undefined
+    let releaseA!: () => void
+    const gateA = new Promise<void>((r) => (releaseA = r))
+    let bOpened!: () => void
+    const opened = new Promise<void>((r) => (bOpened = r))
+
+    const a = rs.runWithRequestContext(async () => {
+      await opened
+      // The store module evaluates for the first time HERE, mid-request.
+      const store = await import('../index')
+      useS = store.defineStore('f12', () => ({ who: signal('nobody') })) as unknown as UseS
+      useS().store.who.set('alice')
+      releaseA()
+      return useS().store.who()
+    })
+    const b = rs.runWithRequestContext(async () => {
+      bOpened()
+      await gateA
+      return useS!().store.who()
+    })
+
+    expect(await Promise.all([a, b])).toEqual(['alice', 'nobody'])
+    // Outside any request: the process default, untouched by either request.
+    expect(useS!().store.who()).toBe('nobody')
   })
 
-  it('actually swaps the provider — it is the real setter, not a stub', async () => {
-    const { getRegistry } = await import('../registry')
-    const before = getRegistry()
-
+  it('an explicit provider still wins', async () => {
+    const { getRegistry, setRegistryProvider } = await import('../registry')
     const mine = new Map<string, unknown>()
-    ;(globalThis as Seam).__PYREON_STORE_SET_REGISTRY_PROVIDER__?.(() => mine)
-
+    setRegistryProvider(() => mine)
     expect(getRegistry()).toBe(mine)
-    expect(getRegistry()).not.toBe(before)
-
-    // Restore the default so the rest of the suite is unaffected.
-    const { setRegistryProvider } = await import('../registry')
-    setRegistryProvider(() => before)
-    expect(getRegistry()).toBe(before)
   })
 })
