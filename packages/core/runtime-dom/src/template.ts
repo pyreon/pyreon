@@ -1038,7 +1038,56 @@ export function _tpl(
 ): NativeItem {
   if ((flags & TPL_REMOUNTABLE) !== 0) return new RemountableItem(html, bind, flags & TPL_SVG_ROOT, key)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl')
-  const tpl = tplOf(html, flags)
+  let tpl = _tplCache.get(html)
+  if (!tpl) {
+    tpl = document.createElement('template')
+    if ((flags & TPL_SVG_ROOT) !== 0) {
+      // Parse inside an `<svg>` wrapper so root + descendants land in the SVG
+      // namespace, then MOVE the parsed children into the cache template's
+      // content — moving preserves `namespaceURI`, and the cloned root inherits it.
+      const wrapper = document.createElement('template')
+      wrapper.innerHTML = `<svg>${html}</svg>`
+      const svg = wrapper.content.firstElementChild
+      if (svg) {
+        while (svg.firstChild) tpl.content.appendChild(svg.firstChild)
+      } else {
+        tpl.innerHTML = html
+      }
+    } else {
+      tpl.innerHTML = html
+    }
+    // Strip the compiler's mount-hole declarations BEFORE the template is
+    // reachable by any clone or signature walk, so the attribute is invisible
+    // to user DOM. Guarded by a string test: a build without
+    // `templatizeComponentChildren` never contains one and pays a single
+    // `includes` per newly parsed template.
+    if (html.includes(HOLE_ATTR)) stripMarkers(tpl.content, HOLE_ATTR, _tplHoleEls)
+    // Same guard for the dangerouslySetInnerHTML declarations. NOTE the two
+    // `includes` probes cannot confuse each other: HOLE_ATTR is baked as a
+    // bare valueless attribute and HTML_ATTR likewise, and neither string is
+    // a substring of the other ("data-pyreon-hole" vs "data-pyreon-html").
+    if (html.includes(HTML_ATTR)) stripMarkers(tpl.content, HTML_ATTR, _tplHtmlEls)
+    // Remember the root to clone. `buildTpl` runs once per ROW, and reading
+    // `tpl.content.firstElementChild` there costs two DOM getter calls per
+    // clone for a node that never changes once parsed (markers are stripped
+    // above, before this point). A JS field read replaces both.
+    //
+    // The clone source is a copy OWNED BY THE PAGE DOCUMENT (#4390). A clone of
+    // `tpl.content` belongs to the template's inert document (no
+    // `defaultView`) until it is inserted, and compiled refs and binds run on
+    // the clone before that: a ref read `el.ownerDocument.defaultView` as
+    // `null` (`@pyreon/virtual` never observed scroll), where an h()-built
+    // element is the page document's from `createElement`. Importing the root
+    // ONCE here makes every clone the page document's, with nothing added per
+    // clone and no adoption walk on insertion. `tpl.content` stays as parsed:
+    // the adoption verifier's signature walk reads it.
+    const parsed = tpl.content.firstElementChild
+    ;(tpl as CachedTemplate)._root = parsed === null ? null : (document.importNode(parsed, true) as Element)
+    // FIFO eviction — drop the oldest entry once we hit the cap. Map iteration
+    // order is insertion order, so `keys().next()` is the oldest.
+    if (_tplCache.size >= TPL_CACHE_MAX) _tplCache.delete(_tplCache.keys().next().value as string)
+    _tplCache.set(html, tpl)
+  }
   // Cache-HIT is a no-op — no LRU touch. The previous `delete + set` re-insert
   // cost 2 Map ops per call and dominated the hot path (a 10,000-row create paid
   // 20,000 Map ops on LRU bookkeeping alone). FIFO can evict a frequently-used
@@ -1070,65 +1119,6 @@ export function _tpl(
   }
 
   return buildTpl(tpl, html, bind)
-}
-
-/**
- * The parsed template for `html`, from the cache or parsed now (see `_tpl`).
- * Shared by `_tpl` and `_cond`'s static branches, so one HTML string is parsed
- * once and cloned from one root whichever helper meets it first.
- */
-export function tplOf(html: string, flags: number): CachedTemplate {
-  let tpl = _tplCache.get(html)
-  if (tpl !== undefined) return tpl
-  tpl = document.createElement('template')
-  if ((flags & TPL_SVG_ROOT) !== 0) {
-    // Parse inside an `<svg>` wrapper so root + descendants land in the SVG
-    // namespace, then MOVE the parsed children into the cache template's
-    // content — moving preserves `namespaceURI`, and the cloned root inherits it.
-    const wrapper = document.createElement('template')
-    wrapper.innerHTML = `<svg>${html}</svg>`
-    const svg = wrapper.content.firstElementChild
-    if (svg) {
-      while (svg.firstChild) tpl.content.appendChild(svg.firstChild)
-    } else {
-      tpl.innerHTML = html
-    }
-  } else {
-    tpl.innerHTML = html
-  }
-  // Strip the compiler's mount-hole declarations BEFORE the template is
-  // reachable by any clone or signature walk, so the attribute is invisible
-  // to user DOM. Guarded by a string test: a build without
-  // `templatizeComponentChildren` never contains one and pays a single
-  // `includes` per newly parsed template.
-  if (html.includes(HOLE_ATTR)) stripMarkers(tpl.content, HOLE_ATTR, _tplHoleEls)
-  // Same guard for the dangerouslySetInnerHTML declarations. NOTE the two
-  // `includes` probes cannot confuse each other: HOLE_ATTR is baked as a
-  // bare valueless attribute and HTML_ATTR likewise, and neither string is
-  // a substring of the other ("data-pyreon-hole" vs "data-pyreon-html").
-  if (html.includes(HTML_ATTR)) stripMarkers(tpl.content, HTML_ATTR, _tplHtmlEls)
-  // Remember the root to clone. `buildTpl` runs once per ROW, and reading
-  // `tpl.content.firstElementChild` there costs two DOM getter calls per
-  // clone for a node that never changes once parsed (markers are stripped
-  // above, before this point). A JS field read replaces both.
-  //
-  // The clone source is a copy OWNED BY THE PAGE DOCUMENT (#4390). A clone of
-  // `tpl.content` belongs to the template's inert document (no
-  // `defaultView`) until it is inserted, and compiled refs and binds run on
-  // the clone before that: a ref read `el.ownerDocument.defaultView` as
-  // `null` (`@pyreon/virtual` never observed scroll), where an h()-built
-  // element is the page document's from `createElement`. Importing the root
-  // ONCE here makes every clone the page document's, with nothing added per
-  // clone and no adoption walk on insertion. `tpl.content` stays as parsed:
-  // the adoption verifier's signature walk reads it.
-  const parsed = tpl.content.firstElementChild
-  ;(tpl as CachedTemplate)._root = parsed === null ? null : (document.importNode(parsed, true) as Element)
-  // FIFO eviction — drop the oldest entry once we hit the cap. Map iteration
-  // order is insertion order, so `keys().next()` is the oldest.
-  if (_tplCache.size >= TPL_CACHE_MAX) _tplCache.delete(_tplCache.keys().next().value as string)
-  _tplCache.set(html, tpl)
-
-  return tpl
 }
 
 /**

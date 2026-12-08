@@ -3,10 +3,10 @@ import type { VNodeChild } from '@pyreon/core'
 import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
-import { _detachAsUnit, detachNode } from './nodes'
+import { _detachAsUnit } from './nodes'
 import { _slotHydrator, type SlotHydrator } from './parked-text'
 import { isMidSlotText } from './slot-brands'
-import { _tpl, type CachedTemplate, serverSlot, tplOf } from './template'
+import { _tpl, serverSlot } from './template'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -67,8 +67,8 @@ function falsyText(v: unknown): VNodeChild {
  * `mountReactive` mounts — and swaps it in before the template's own `<!>`,
  * which stays in the DOM as the anchor: no extra marker, no classification.
  *
- * - A static HTML branch is a clone of the shared template cache (`tplOf`);
- *   nothing is allocated per instance beyond the node.
+ * - A static HTML branch is a `_tpl` clone (its bind is a shared no-op, so
+ *   nothing is bound); every arm then mounts through `mountOwned`.
  * - A thunk's value (a compiled template, a component, a fragment, text, an
  *   array) is mounted through `mountOwned`, whose cleanup removes it.
  * - `test` with `.direct` (a signal or computed: the compiler passes
@@ -79,7 +79,8 @@ function falsyText(v: unknown): VNodeChild {
  * Teardown disposes the branch's bindings and leaves its nodes: `_cond` is only
  * emitted inside a template's bind, so its anchor and branch are inside the
  * template root and leave with it (the `mountChildAsUnit` contract). A flip
- * removes the old branch through `detachNode`, so a bulk-detach window skips it.
+ * removes the old branch through its mount's removers (`detachNode`), so a
+ * bulk-detach window skips it.
  *
  * Re-entrancy: a branch whose build or mount writes `test` (an ErrorBoundary
  * catching a child throw re-runs it) is superseded by the nested run; the
@@ -106,11 +107,11 @@ export function _cond(
   sole?: 0 | 1,
   receiver?: object,
 ): () => void {
-  const read = (): unknown => (receiver === undefined ? test() : test.call(receiver))
+  // `call` with an undefined receiver is a plain call (module code is strict).
+  const read = (): unknown => test.call(receiver)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
   const owner = getContextOwner()
   let key: unknown = COND_UNSET
-  let node: Node | null = null
   let cl: (() => void) | null | undefined = null
   // Untracked, under the owner captured here (as `mountReactive` mounts).
   const under = <T,>(f: () => T): T => runUntracked(() => runWithContextOwner(owner, f))
@@ -156,9 +157,8 @@ export function _cond(
     }
     const my = ++gen
     const br = v ? a : b
-    let n: Node | null = null
     let value: VNodeChild = null
-    if (typeof br === 'string') n = ((tplOf(br, 0) as CachedTemplate)._root as Element).cloneNode(true)
+    if (typeof br === 'string') value = _tpl(br, NULL_BIND) as unknown as VNodeChild
     else if (br === 0) value = falsyText(v)
     else if (br !== null) {
       value = under(br)
@@ -172,24 +172,18 @@ export function _cond(
     }
     key = k
     if (cl) runUntracked(cl)
-    if (node) detachNode(node)
     cl = null
-    node = null
-    const p = placeholder.parentNode as Node
-    let c: (() => void) | undefined
-    if (n) p.insertBefore(n, placeholder)
-    // Any other value — a compiled template, a component, text, a fragment —
+    // The arm — a compiled template, a component, text, a fragment — mounts
     // through `mountOwned`, whose cleanup disposes and removes what it mounted
     // (`mountChild` reads a template's `el` before its `cleanup`).
-    else if (value != null) {
-      c = under(() => mountOwned(value, p, placeholder))
+    if (value != null) {
+      const c = under(() => mountOwned(value, placeholder.parentNode as Node, placeholder))
       if (my !== gen) {
         runUntracked(c)
         return
       }
+      cl = c
     }
-    node = n
-    cl = c
   }
   if (test.direct && typeof a !== 'function' && typeof b !== 'function') {
     update(test._v)
