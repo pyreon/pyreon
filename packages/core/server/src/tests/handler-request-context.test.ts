@@ -13,7 +13,8 @@ describe('createHandler — REMOTE_ADDRESS', () => {
     let inLocals: unknown = 'unset'
     const probe: Middleware = (ctx) => {
       seen = remoteAddress(ctx.req)
-      inLocals = 'remoteAddress' in ctx.locals
+      // Not an own enumerable key: dev keeps only a warning accessor there.
+      inLocals = Object.keys(ctx.locals).includes('remoteAddress') || ctx.locals.remoteAddress !== undefined
     }
     const handler = createHandler({ App, routes, middleware: [probe] })
     const req = new Request('http://localhost/')

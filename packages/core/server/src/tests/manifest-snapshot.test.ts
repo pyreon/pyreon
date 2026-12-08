@@ -31,6 +31,7 @@ describe('gen-docs — server snapshot', () => {
       'server/remoteAddress',
       'server/renderPage',
       'server/serverIsland',
+      'server/useIslandLocals',
       'server/useRequestLocals',
     ])
   })

@@ -3338,7 +3338,7 @@ const CartBadge = serverIsland(() => import('../islands/CartBadge'), {
 - Passing children — island props cross the fragment boundary as codec-encoded data; children are dropped (same contract as client islands)
 - Setting \`cache\` on a cookie-varying fragment — the same auth poisoning class as ISR cacheKey; the no-store default exists for a reason
 - Expecting the fragment to hydrate interactivity — fragments are server-rendered HTML; composing a client island() INSIDE a server island is a documented follow-up, not v1
-- Rendering personalized data in the PAGE around the island — the page is the cacheable part; everything request-specific belongs inside the island
+- Rendering personalized data in the PAGE around the island — the page is the cacheable part; everything request-specific belongs inside the island, and data only the island needs goes in \`ctx.islandLocals\` (read with \`useIslandLocals()\`), never \`ctx.locals\` (which makes the page per-visitor)
 - Two serverIsland() declarations with the same name — the endpoint serves the FIRST registration (dev-mode warns)`,
   },
 
@@ -3366,10 +3366,33 @@ declare module '@pyreon/server' {
 function Header() {
   return <span>{useRequestLocals().user?.name ?? 'Guest'}</span>
 }`,
-    notes: 'Read middleware `ctx.locals` inside components during SSR (and inside server-island fragments / loaders): a frozen snapshot taken when the render started (each own enumerable key read once then; keys added later are not seen; a write throws `[Pyreon] useRequestLocals() is read-only`). Type keys by augmenting `interface RequestLocals` from `@pyreon/server`. A request whose locals hold a key set to a value (not `undefined` / `null`; framework keys excepted) is per-visitor: no shared caching of any response, never stored or served by ISR. Returns an empty record outside a request context (client render). See also: createHandler, holdUntilBodyEnds, remoteAddress.',
+    notes: 'Read middleware `ctx.locals` inside components during SSR (and inside server-island fragments / loaders): a frozen snapshot taken when the render started (each own enumerable key read once then; keys added later are not seen; a write throws `[Pyreon] useRequestLocals() is read-only`). Type keys by augmenting `interface RequestLocals` from `@pyreon/server`. A request whose locals hold a key set to a value (not `undefined` / `null`; framework keys excepted) is per-visitor: no shared caching of any response, never stored or served by ISR. Returns an empty record outside a request context (client render). See also: createHandler, holdUntilBodyEnds, remoteAddress, useIslandLocals.',
     mistakes: `- Importing it from \`@pyreon/zero\` — it lives in \`@pyreon/server\` (zero does not re-export it)
 - Calling it with a type argument \`useRequestLocals<{ user }>()\` — the API is non-generic; augment \`RequestLocals\` instead
 - Writing to it from a component — it is read-only; middleware owns \`ctx.locals\``,
+  },
+
+  'server/useIslandLocals': {
+    signature: 'useIslandLocals(): Readonly<IslandLocals>',
+    example: `import type { Middleware } from '@pyreon/server'
+import { useIslandLocals } from '@pyreon/server'
+
+declare module '@pyreon/server' {
+  interface IslandLocals { cartCount?: number }
+}
+
+// Only for a visitor with a cart; the page shell stays cacheable.
+export const cart: Middleware = async (ctx) => {
+  const id = cartIdFrom(ctx.req)
+  if (id) ctx.islandLocals.cartCount = await countCart(id)
+}
+
+// islands/CartBadge.tsx, rendered only in its fragment
+export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
+    notes: `Read middleware \`ctx.islandLocals\` inside a server island while its fragment renders: data for islands ONLY, so a cached page shell stays shared while its islands are personalised. The page render never receives it (no API reads it there; \`useIslandLocals()\` returns \`{}\` and warns in dev), so it does not make the page per-visitor, unlike \`ctx.locals\`. A frozen snapshot taken when the fragment render starts; a fragment that receives a key set to a value (not \`undefined\` / \`null\`) answers \`Cache-Control: private, no-store\` whatever the island's \`cache\` says. Type keys by augmenting \`interface IslandLocals\`. \`renderServerIslandFragment(name, props, locals, islandLocals)\` provides it for a custom endpoint. See also: serverIsland, useRequestLocals.`,
+    mistakes: `- Reading it in the page around the island — the page never receives island locals; it gets \`{}\`. Data the page renders goes in \`ctx.locals\` (which makes the page per-visitor)
+- Putting per-visitor data an island alone needs in \`ctx.locals\` — that marks the page per-visitor, so the shell is never cached or shared; use \`ctx.islandLocals\`
+- Expecting zero's session to keep the shell shared — a session with data is page data (the page can read it), so it marks the page; run \`sessionMiddleware\` only for the fragment endpoint and API routes to keep signed-in shells shared`,
   },
 
   'server/holdUntilBodyEnds': {
@@ -13252,7 +13275,7 @@ app.post('/api/webhooks/posts-changed', async () => {
   const { dropped } = await tagged.revalidateTag('posts')
   return Response.json({ dropped })
 })`,
-    notes: `Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-\`cacheKey\`-derived key), and served stale until expiry while a background revalidate fires. An entry whose server-island signatures are past half their lifetime (\`x-pyreon-island-expires\`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned \`ISRHandler\` is still a callable \`(req) => Promise<Response>\` for \`Bun.serve({ fetch: ... })\`, but ALSO exposes imperative invalidation: \`.revalidateNow(key)\` drops one entry (returns \`{ dropped: boolean }\`), \`.revalidateAll()\` drops everything (when the store implements \`clear()\`), and \`.revalidateTag(tag)\` drops every entry recorded under a tag (returns \`{ dropped: number }\`) — pair with \`config.tagsForRequest(req) => string[]\`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. \`config.store\` swaps the backing (\`createMemoryStore\` default; \`createFsStore(dir)\` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route \`revalidate\` export + \`Adapter.revalidate\`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a \`mode: 'isr'\` app with per-route \`revalidate\` exports gets BOTH. See also: zero, Adapter, ISRStore, createMemoryStore.`,
+    notes: `Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-\`cacheKey\`-derived key), and served stale until expiry while a background revalidate fires. Around \`createHandler\` or zero's \`createServer\` it runs their middleware IN FRONT of the cache, in the request's handler scope, as \`mode: 'isr'\` does: middleware runs once per request (a HIT too), a request whose \`ctx.locals\` carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and response hooks run on every response. An entry whose server-island signatures are past half their lifetime (\`x-pyreon-island-expires\`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned \`ISRHandler\` is still a callable \`(req) => Promise<Response>\` for \`Bun.serve({ fetch: ... })\`, but ALSO exposes imperative invalidation: \`.revalidateNow(key)\` drops one entry (returns \`{ dropped: boolean }\`), \`.revalidateAll()\` drops everything (when the store implements \`clear()\`), and \`.revalidateTag(tag)\` drops every entry recorded under a tag (returns \`{ dropped: number }\`) — pair with \`config.tagsForRequest(req) => string[]\`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. \`config.store\` swaps the backing (\`createMemoryStore\` default; \`createFsStore(dir)\` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route \`revalidate\` export + \`Adapter.revalidate\`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a \`mode: 'isr'\` app with per-route \`revalidate\` exports gets BOTH. See also: zero, Adapter, ISRStore, createMemoryStore.`,
     mistakes: `- Treating the returned handler as a plain function — it ALSO carries \`.revalidateNow(key)\` and \`.revalidateAll()\` methods. Webhook-driven invalidation is the canonical way to bust the cache; waiting for the TTL is the fallback
 - Calling \`.revalidateAll()\` against a store that does not implement \`clear()\` — throws a clear error. External stores (Redis with TTL-only) must opt in by implementing the method
 - Expecting \`revalidateNow(key)\` against a store without \`delete?()\` to physically drop the entry — returns \`{ dropped: false }\` honestly; such stores rely on TTL for eviction
