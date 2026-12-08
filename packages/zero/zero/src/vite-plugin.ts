@@ -8,6 +8,8 @@ import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
+import { _privateHeaders } from "@pyreon/runtime-server/internal";
+import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
@@ -99,8 +101,6 @@ import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
 import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
-import { _privateHeaders } from "@pyreon/runtime-server/internal";
-import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 
 const VIRTUAL_ROUTES_ID = "virtual:zero/routes";
 

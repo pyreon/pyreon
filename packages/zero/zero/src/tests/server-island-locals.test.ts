@@ -113,6 +113,7 @@ describe('ctx.islandLocals reaches the island fragment, never the page', () => {
       } catch (err) {
         error = err
       }
+
       return h('b', null, 'x')
     })
     const path = fragmentOf(await (await server(req('/pricing'))).text())

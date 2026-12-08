@@ -15,4 +15,4 @@ for (const kind of Object.keys(bodies)) {
   out[kind] = { type: res.headers.get('content-type'), length: res.headers.get('content-length'), bytes: (await res.arrayBuffer()).byteLength }
 }
 server.stop(true)
-console.log(JSON.stringify(out))
+process.stdout.write(`${JSON.stringify(out)}\n`)
