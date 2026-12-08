@@ -61,11 +61,13 @@ function countingMount(onMount?: (value: VNodeChild) => void) {
     const node = document.createTextNode(key)
     p.insertBefore(node, a)
     onMount?.(value)
+
     return () => {
       cleanups[key] = (cleanups[key] ?? 0) + 1
       node.parentNode?.removeChild(node)
     }
   }
+
   return { fn, cleanups }
 }
 
@@ -163,6 +165,7 @@ describe('mountReactive cleanup paths (direct)', () => {
           a,
           leaf.fn,
         )
+
         return () => {
           innerDisposals.push(1)
           d()
@@ -217,8 +220,10 @@ describe('mountReactive cleanup paths (real h() + mount)', () => {
       onUnmount(() => {
         unmounts[name] = (unmounts[name] ?? 0) + 1
       })
+
       return h('b', null, name)
     }
+
     return h('p', null, () => {
       const s = show()
       return s === null ? null : h(Child, { name: s })
@@ -267,12 +272,14 @@ describe('mountReactive cleanup paths (real h() + mount)', () => {
       onUnmount(() => {
         unmounts.a = (unmounts.a ?? 0) + 1
       })
+
       return h('b', { ref: (node: Element | null) => node && show.peek() === 'a' && show.set('b') }, 'a')
     }
     const Other = () => {
       onUnmount(() => {
         unmounts.b = (unmounts.b ?? 0) + 1
       })
+
       return h('b', null, 'b')
     }
     const dispose = mount(
