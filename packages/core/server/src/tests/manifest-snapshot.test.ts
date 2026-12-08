@@ -22,13 +22,17 @@ describe('gen-docs — server snapshot', () => {
     expect(Object.keys(record).sort()).toEqual([
       'server/activateServerIslands',
       'server/createHandler',
+      'server/holdUntilBodyEnds',
       'server/hydrateIslands',
       'server/hydrateIslandsAuto',
       'server/island',
       'server/islandsOnlyPages',
+      'server/keepCacheFront',
       'server/prerender',
+      'server/remoteAddress',
       'server/renderPage',
       'server/serverIsland',
+      'server/useIslandLocals',
       'server/useRequestLocals',
     ])
   })

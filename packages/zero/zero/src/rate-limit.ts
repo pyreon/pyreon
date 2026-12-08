@@ -27,7 +27,7 @@ export interface RateLimitConfig {
    * the deployment declares that a proxy is actually there.
    *
    * - `false` (default) — do NOT read `X-Forwarded-For` / `X-Real-IP`.
-   *   Uses `ctx.locals.remoteAddress` when a host adapter has populated it,
+   *   Uses the socket peer a host adapter published on the Request (`remoteAddress(req)`),
    *   otherwise ONE shared bucket for every caller (and a once-per-process
    *   warning saying so). Correct for a directly-exposed server.
    * - `true` / `1` — exactly one trusted proxy: take the LAST entry of

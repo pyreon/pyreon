@@ -66,6 +66,8 @@
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/runtime-server": "workspace:^",
+    "@pyreon/state-tree": "workspace:*",
+    "@pyreon/store": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",

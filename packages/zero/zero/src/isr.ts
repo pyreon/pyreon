@@ -4,6 +4,10 @@ import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
 import { islandSignaturesExpiring } from './server-island-token'
 import { claimResponseHooks } from './response-hooks'
+import { _detachedRunner, _openHandlerScope, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
+import type { CacheFront } from '@pyreon/server/internal'
+import { _cacheFront, _noteFrontlessRender, _setCacheFront, withResponseHooks } from '@pyreon/server/internal'
+import { storedHeaders } from './isr-gate'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 // Zero cost in prod (gate folds to `false`, optional-chain short-circuits).
@@ -276,6 +280,37 @@ export function createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
 ): ISRHandler {
+  // A handler that runs middleware itself (`createHandler`, zero's
+  // `createServer`) exposes that phase as a cache front: it runs IN FRONT of
+  // this cache, in the request's handler scope, so the per-visitor rule and
+  // the middleware headers hold here exactly as in `mode: 'isr'` (#5072).
+  // The response hooks are claimed outside it, so they run on a HIT too.
+  const front = _cacheFront(handler)
+  const isr = _createISRHandler(handler, config, front)
+  if (front === undefined) return isr
+  // The result keeps the front, so an ISR handler wrapped in another one
+  // (nesting) still runs the middleware in front of the outer cache; the
+  // front's re-entry guard lets the inner one through without running it again.
+  const fronted = _setCacheFront(Object.assign(_withHandlerScope(withResponseHooks(front.wrap(isr))), isr), front)
+  _epochProbes.set(fronted, () => _isrEpochEntryCount(isr))
+
+  return fronted
+}
+
+/**
+ * @internal `createISRHandler` with `front`, the middleware phase that sits in
+ * FRONT of it (zero's pipeline gate in `createServer`'s ISR modes, or the
+ * wrapped handler's own front). Only then is a page stored without the headers
+ * its request's middleware set: the front applies each later request's own on
+ * top of a cached response (#5012). Without one, nothing would put them back
+ * on a cached response, so the page is stored with every header (a cached
+ * page would otherwise lose its security headers).
+ */
+export function _createISRHandler(
+  handler: (req: Request) => Promise<Response>,
+  config: ISRConfig,
+  front: CacheFront | undefined,
+): ISRHandler {
   // Pluggable backing store. Default keeps the prior in-memory LRU
   // behaviour byte-identical (same `maxEntries` default, same Map +
   // delete+re-insert LRU bump) so existing callers see no behavioural
@@ -287,6 +322,11 @@ export function createISRHandler(
       )
   const revalidating = new Set<string>()
   const revalidateMs = config.revalidate * 1000
+  // Background revalidation runs in the async context of THIS call (server
+  // start), never in the triggering visitor's: a revalidation started from a
+  // request otherwise inherits every AsyncLocalStorage store of it (its
+  // request scope, a tracing span, a foreign per-request store) (#5012).
+  const runDetached = _detachedRunner()
 
   // PR-S5: invalidation epochs for the revalidateNow / in-flight render
   // race. A render (cold miss or background revalidation) takes a TICKET
@@ -631,8 +671,11 @@ export function createISRHandler(
       // Bound the revalidation so a hung handler can't pin `key` in
       // `revalidating` forever. PR-S5: abort the inner handler via the
       // AbortController so its loaders / DB queries actually stop.
-      const res = await Promise.race([
-        handler(req),
+      // Its own handler scope (the inner handler joins it), so the render's
+      // per-visitor mark is read here: a marked render is never stored,
+      // whatever its headers or `responseFilter` say (#5012).
+      const { response: res, perVisitor } = await Promise.race([
+        renderInScope(req),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
             controller.abort()
@@ -650,13 +693,10 @@ export function createISRHandler(
       // this, an in-flight revalidation started before the invalidator
       // would re-populate the cache AFTER the delete, defeating the
       // invalidation's intent.
-      const finalRes = config.responseFilter ? (config.responseFilter(res) ?? null) : res
+      const finalRes = perVisitor ? null : filtered(res)
       if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
-        const headers: Record<string, string> = {}
-        finalRes.headers.forEach((v, k) => {
-          headers[k] = v
-        })
+        const headers = storedHeaders(finalRes, req, front)
         await store.set(key, { html, headers, timestamp: Date.now() })
         await recordTags(key, originalReq)
       }
@@ -713,6 +753,17 @@ export function createISRHandler(
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
     }
 
+    // A per-visitor request (its middleware put visitor data in
+    // `ctx.locals`, which the page receives): never served from the cache,
+    // never stored, never shared with coalesced requests (#5012). Decided
+    // from the request's mark, never from a header.
+    if (_requestPerVisitor()) {
+      const res = await handler(req)
+      const headers = new Headers(res.headers)
+      headers.set('x-isr-cache', 'BYPASS')
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+    }
+
     const url = new URL(req.url)
     const key = deriveKey(req, url)
     // The store's `get` is responsible for any LRU bookkeeping — the
@@ -730,7 +781,7 @@ export function createISRHandler(
 
       if (age > revalidateMs) {
         // Stale — serve cached but revalidate in background
-        revalidate(url, req)
+        runDetached(() => revalidate(url, req))
       }
 
       return new Response(entry.html, {
@@ -833,20 +884,46 @@ export function createISRHandler(
     }
   }
 
+  /**
+   * Render `req` in its request's handler scope (joined when zero's
+   * `createServer` opened it; else opened here), so the render's per-visitor
+   * mark is read from the mark itself, never from a header (#5012).
+   */
+  async function renderInScope(req: Request): Promise<{ response: Response; perVisitor: boolean }> {
+    // Dev: a handler that turns out to run middleware here had its front
+    // hidden by a wrapper; its front warns (`keepCacheFront`).
+    if (process.env.NODE_ENV !== 'production' && front === undefined) _noteFrontlessRender(req)
+    const scope = _openHandlerScope(req)
+    try {
+      const response = await scope.run(() => handler(req))
+
+      return { response, perVisitor: scope.perVisitor }
+    } finally {
+      scope.release()
+    }
+  }
+
+  /** `config.responseFilter` applied (`null`: do not cache). */
+  function filtered(res: Response): Response | null {
+    return config.responseFilter ? (config.responseFilter(res) ?? null) : res
+  }
+
   async function renderMissWith(
     req: Request,
     key: string,
     ticket: RenderTicket,
     onCached?: (snap: MissSnapshot) => void,
   ): Promise<Response> {
-    const rawRes = await handler(req)
+    const { response: rawRes, perVisitor } = await renderInScope(req)
 
     // PR-S4: apply responseFilter BEFORE consuming the body so the user
     // can re-construct a Response with `res.body` (otherwise the body
     // stream is locked once res.text() runs). Filter returning null →
     // skip cache entirely; non-null result becomes the response we
     // cache + serve.
-    const res = config.responseFilter ? (config.responseFilter(rawRes) ?? null) : rawRes
+    // Marked during the render (the page received visitor data): never
+    // stored or shared, whatever `responseFilter` or the headers say (#5012).
+    const res = perVisitor ? null : filtered(rawRes)
     if (res === null) {
       const html = await rawRes.text()
       const headers: Record<string, string> = {}
@@ -874,11 +951,15 @@ export function createISRHandler(
       })
     }
 
+    // Stored (and shared with coalesced requests) WITHOUT the headers this
+    // request's middleware set: those belong to this visitor, and the gate
+    // applies each later request's own on top of a cached response (#5012).
+    const stored = storedHeaders(res, req, front)
     if (_ticketCurrent(ticket)) {
-      await store.set(key, { html, headers, timestamp: Date.now() })
+      await store.set(key, { html, headers: stored, timestamp: Date.now() })
       await recordTags(key, req)
     }
-    onCached?.({ html, headers })
+    onCached?.({ html, headers: stored })
 
     return new Response(html, {
       status: 200,

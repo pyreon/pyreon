@@ -9,7 +9,8 @@ import { h } from '@pyreon/core'
 import { createRouter, RouterProvider } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { provideRequestLocals, RequestLocalsCtx, useRequestLocals } from '../middleware'
+import { provideRequestLocals } from '../locals'
+import { RequestLocalsCtx, useRequestLocals } from '../middleware'
 import {
   _resetServerIslands,
   getRegisteredServerIslands,

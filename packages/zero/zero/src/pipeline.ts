@@ -12,6 +12,7 @@
  * the server package — and so the action / island registries it reads are
  * the same instances the user's route modules register into.
  */
+import { _holdEventStream, _openHandlerScope } from '@pyreon/runtime-server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
@@ -178,11 +179,31 @@ export async function runRequestPipeline(
   pipeline: RequestPipeline,
   ctx: MiddlewareContext,
 ): Promise<Response | undefined> {
-  for (const mw of pipeline.middleware) {
-    const result = await mw(ctx)
-    if (result instanceof Response) return result
+  // In the request's HANDLER scope, as `createServer` runs it (#5012): what
+  // middleware, API routes and actions use is per request. Loaded through
+  // Vite's SSR graph, so it is the app's own runtime-server. An answer
+  // leaves through the scope's exit; a request that falls through to the
+  // page render releases it (the render opens its own).
+  const scope = _openHandlerScope(ctx.req)
+  let answered: Response | undefined
+  try {
+    answered = await scope.run(async () => {
+      for (const mw of pipeline.middleware) {
+        const result = await mw(ctx)
+        if (result instanceof Response) return _holdEventStream(result, ctx.req)
+      }
+      return undefined
+    })
+  } catch (err) {
+    scope.release()
+    throw err
   }
-  return undefined
+  if (answered === undefined) {
+    scope.release()
+    return undefined
+  }
+
+  return scope.run(() => scope.finish(answered))
 }
 
 /**

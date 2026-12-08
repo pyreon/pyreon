@@ -266,7 +266,7 @@ const server = createServer(async (req, res) => {
     ...(hasBody ? { body: Readable.toWeb(req), duplex: "half" } : {}),
   })
   // The client's socket address, for rate limiting and logging (read by
-  // @pyreon/server as ctx.locals.remoteAddress). Set on the Request, not a
+  // remoteAddress(req) from @pyreon/server). Set on the Request, not a
   // header, so a client cannot forge it.
   request[Symbol.for("pyreon.remoteAddress")] = req.socket.remoteAddress
 

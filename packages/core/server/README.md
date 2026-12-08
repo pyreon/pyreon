@@ -35,7 +35,8 @@ const handler = createHandler({
                                     // — zero defaults its mode:'ssr' apps to 'stream' one layer up
   collectStyles: () => sheet.getStyleTag(), // inline @pyreon/styler CSS into <head>
   middleware: [
-    async (ctx) => { ctx.locals.user = await getUser(ctx.headers.get('cookie')) },
+    // Unset for anonymous visitors: a key with a value makes the page per-visitor (no shared caching).
+    async (ctx) => { const user = await getUser(ctx.req.headers.get('cookie')); if (user) ctx.locals.user = user },
     async (ctx) => {
       if (ctx.path.startsWith('/admin') && !ctx.locals.user?.admin) {
         return new Response('Forbidden', { status: 403 })
@@ -203,7 +204,8 @@ const html = processTemplate(DEFAULT_TEMPLATE, {
 createHandler({
   middleware: [
     // Set request-scoped data
-    async (ctx) => { ctx.locals.user = await getUser(ctx.headers.get('cookie')) },
+    // Unset for anonymous visitors: a key with a value makes the page per-visitor (no shared caching).
+    async (ctx) => { const user = await getUser(ctx.req.headers.get('cookie')); if (user) ctx.locals.user = user },
     // Short-circuit with a Response
     async (ctx) => {
       if (ctx.path === '/api/health') return new Response('OK')

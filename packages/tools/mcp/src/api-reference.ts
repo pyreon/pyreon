@@ -3262,16 +3262,19 @@ export default createHandler({
   mode: "stream",  // or "string"
   onError: (error, { phase, request }) => Sentry.captureException(error, { tags: { phase } }),
 })`,
-    notes: 'Build a production SSR handler from your `App`, `routes`, and optional template / client entry / middleware. The template is precompiled once at handler-creation (split into 4 parts to skip three string scans per request); a missing `<!--pyreon-app-->` placeholder throws at creation time, not per request. Middleware runs before render with `ctx.locals` for cross-middleware data passing — return a `Response` to short-circuit the chain. `mode: "stream"` uses `renderToStream` so Suspense boundaries flush out-of-order, and writes the `useHead()` registered before the first flush point into `<head>` (anything later arrives as a delta by inline script); `mode: "string"` uses `renderToString` (default). `onError(error, { request, phase })` receives every unexpected server error (`phase`: `middleware` — including API routes —, `render`, `stream`, `action` from zero server actions, or `reported` via `ctx.reportError`) to forward to Sentry / OpenTelemetry; it runs after the console line, never changes the 500 response, and a throwing hook is caught. `clientPreload: { app?, islands? }` (base-prefixed hrefs) emits `<link rel=modulepreload>` for what the client entry loads with a dynamic import, per page kind: `app` on a page that starts the app, `islands` on an islands-only page with an island to hydrate (string mode in the head; streaming puts the app set in the head and the islands set before the scripts). `@pyreon/zero` fills it from the client manifest for `startClientLazy`. See also: prerender, island, useRequestLocals.',
+    notes: `Build a production SSR handler from your \`App\`, \`routes\`, and optional template / client entry / middleware. The template is precompiled once at handler-creation (split into 4 parts to skip three string scans per request); a missing \`<!--pyreon-app-->\` placeholder throws at creation time, not per request. Middleware, API routes and response hooks run in the request's HANDLER scope (#5012): request-scoped state they use (\`defineStore\` stores, a module-level \`QueryClient\`, \`useCookie\`, state-tree hooks, \`provide()\`, effects) is per request and never reaches the page, which renders in its own fresh scope. \`ctx.locals\` is the one channel from middleware to the page: the page receives a frozen snapshot, and a key set to a value (not \`undefined\` / \`null\`; framework keys like \`cspNonce\` excepted) makes the request per-visitor, so EVERY response it sends leaves through one exit that sets \`Cache-Control: private\` and removes every shared-cache header (\`CDN-Cache-Control\`, any \`*-Cache-Control\`, \`Surrogate-Control\`, \`Edge-Control\`, \`X-Accel-Expires\`), plus \`x-pyreon-per-visitor: locals\`. Return a \`Response\` to short-circuit the chain; a \`text/event-stream\` answer keeps the handler scope open until its body ends (\`holdUntilBodyEnds\` for any other streamed body). \`mode: "stream"\` uses \`renderToStream\` so Suspense boundaries flush out-of-order, and writes the \`useHead()\` registered before the first flush point into \`<head>\` (anything later arrives as a delta by inline script); \`mode: "string"\` uses \`renderToString\` (default). \`onError(error, { request, phase })\` receives every unexpected server error (\`phase\`: \`middleware\` — including API routes —, \`render\`, \`stream\`, \`action\` from zero server actions, or \`reported\` via \`ctx.reportError\`) to forward to Sentry / OpenTelemetry; it runs after the console line, never changes the 500 response, and a throwing hook is caught. \`clientPreload: { app?, islands? }\` (base-prefixed hrefs) emits \`<link rel=modulepreload>\` for what the client entry loads with a dynamic import, per page kind: \`app\` on a page that starts the app, \`islands\` on an islands-only page with an island to hydrate (string mode in the head; streaming puts the app set in the head and the islands set before the scripts). \`@pyreon/zero\` fills it from the client manifest for \`startClientLazy\`. See also: prerender, island, useRequestLocals.`,
     mistakes: `- Omitting \`<!--pyreon-app-->\` from the custom template — throws at handler-creation, not per request
 - Returning a \`Response\` from middleware and expecting downstream middleware to still run — the chain short-circuits on the first \`Response\`
 - Reading \`ctx.locals\` from inside the component without \`useRequestLocals()\` — the component tree only sees locals when bridged through that hook
+- Filling a store or a module-level \`QueryClient\` in middleware and expecting the page to read it — middleware runs in its own request scope; pass the data through \`ctx.locals\` and seed the page's store from \`useRequestLocals()\`
+- Setting \`ctx.locals.user = null\` / a value for anonymous visitors when their pages should stay cacheable — leave the key unset (null also counts as absent); any key with a value makes the response per-visitor
+- Keeping a rate limiter or counter in a \`defineStore\` store in middleware — stores are per request there; use a module-level \`Map\` or an external store
 - Expecting \`onError\` to replace the response or to be awaited — it is a reporter: the client always gets the generic 500, and a returned promise is not awaited
 - Forgetting to escape user data inserted into a custom template — \`createHandler\` only escapes its own loader-data injection (\`</script>\` → \`<\\/script>\`); your template content is your responsibility`,
   },
 
   'server/renderPage': {
-    signature: 'renderPage(App: ComponentFn, router: RenderablePageRouter, path: string, options?: RenderPageOptions): Promise<RenderPageResult>',
+    signature: 'renderPage(App: ComponentFn, router: RenderablePageRouter | (() => RenderablePageRouter), path: string, options?: RenderPageOptions): Promise<RenderPageResult>',
     example: `import { renderPage } from "@pyreon/server"
 
 const result = await renderPage(App, router, "/posts/42", {
@@ -3280,7 +3283,7 @@ const result = await renderPage(App, router, "/posts/42", {
 })
 if (result.kind === "redirect") return Response.redirect(result.to, result.status)
 if (result.kind === "html") compose(template, result)`,
-    notes: `The ONE string-mode page-render pipeline — preload (lazy components + loaders, with \`redirect()\` catching) → render with head collection → CSS-in-JS style collect → loader-data inline script → HTTP status (404 via the router's \`notFoundComponent\` chain). Shared by \`createHandler\`, zero's SSG prerender entry, and zero's dev SSR middleware so per-page concerns can never drift between them again. **Islands-only pages:** when the matched chain's merged meta declares \`hydrate: 'islands'\` (zero's \`export const hydrate = 'islands'\`), the head gets \`ISLANDS_ONLY_MARKER\` (\`<meta name="pyreon-hydrate" content="islands">\`), the loader-data script is left out (the loader output is in the HTML; store state is still shipped for islands that share a store), \`routeModules\` is empty, and \`result.hydrate\` is \`'islands'\` (\`'app'\` otherwise). \`createHandler\`'s streaming path honours the same meta. Returns discriminated parts (\`kind: "html" | "redirect" | "unmatched"\`) for the caller to compose into its own template; template injection and streaming stay caller-specific by design. The router MUST be a per-request instance created AT \`path\` — \`preloadRoute\` warms caches but does not navigate. **\`collectStyles\` is OPTIONAL and defaults to the CSS-in-JS collector registered on \`globalThis.__PYREON_STYLER_COLLECT__\`** (set by \`@pyreon/styler\`'s singleton on SSR init), so a page never ships class names whose CSS was left behind — pass one explicitly only to override the engine or add reset semantics. See also: createHandler, useRequestLocals.`,
+    notes: `The ONE string-mode page-render pipeline — preload (lazy components + loaders, with \`redirect()\` catching) → render with head collection → CSS-in-JS style collect → loader-data inline script → HTTP status (404 via the router's \`notFoundComponent\` chain). Shared by \`createHandler\`, zero's SSG prerender entry, and zero's dev SSR middleware so per-page concerns can never drift between them again. **Islands-only pages:** when the matched chain's merged meta declares \`hydrate: 'islands'\` (zero's \`export const hydrate = 'islands'\`), the head gets \`ISLANDS_ONLY_MARKER\` (\`<meta name="pyreon-hydrate" content="islands">\`), the loader-data script is left out (the loader output is in the HTML; store state is still shipped for islands that share a store), \`routeModules\` is empty, and \`result.hydrate\` is \`'islands'\` (\`'app'\` otherwise). \`createHandler\`'s streaming path honours the same meta. Returns discriminated parts (\`kind: "html" | "redirect" | "unmatched"\`) for the caller to compose into its own template; template injection and streaming stay caller-specific by design. The router MUST be a per-request instance created AT \`path\` — \`preloadRoute\` warms caches but does not navigate; pass a function that creates it to create it inside the render's own request scope (its computeds then belong to the render). Always renders in a FRESH request scope: called from middleware or an API route it sees none of the caller's stores, query cache or context. **\`collectStyles\` is OPTIONAL and defaults to the CSS-in-JS collector registered on \`globalThis.__PYREON_STYLER_COLLECT__\`** (set by \`@pyreon/styler\`'s singleton on SSR init), so a page never ships class names whose CSS was left behind — pass one explicitly only to override the engine or add reset semantics. See also: createHandler, useRequestLocals.`,
     mistakes: `- Creating the router at a DIFFERENT url than \`path\` — \`preloadRoute\` does not navigate; the render shows the router's creation url, not \`path\`
 - Expecting \`kind: "unmatched"\` without setting \`bailOnUnmatched: true\` — by default an empty match renders through (the notFoundComponent chain is the framework's 404 story)
 - Wrapping the call in your own \`runWithRequestContext\` AND providing locals separately — pass \`locals\` in options; renderPage opens the request context itself
@@ -3335,7 +3338,7 @@ const CartBadge = serverIsland(() => import('../islands/CartBadge'), {
 - Passing children — island props cross the fragment boundary as codec-encoded data; children are dropped (same contract as client islands)
 - Setting \`cache\` on a cookie-varying fragment — the same auth poisoning class as ISR cacheKey; the no-store default exists for a reason
 - Expecting the fragment to hydrate interactivity — fragments are server-rendered HTML; composing a client island() INSIDE a server island is a documented follow-up, not v1
-- Rendering personalized data in the PAGE around the island — the page is the cacheable part; everything request-specific belongs inside the island
+- Rendering personalized data in the PAGE around the island — the page is the cacheable part; everything request-specific belongs inside the island, and data only the island needs goes in \`ctx.islandLocals\` (read with \`useIslandLocals()\`), never \`ctx.locals\` (which makes the page per-visitor)
 - Two serverIsland() declarations with the same name — the endpoint serves the FIRST registration (dev-mode warns)`,
   },
 
@@ -3353,16 +3356,78 @@ const stop = activateServerIslands('/my-app') // subpath deploy
   },
 
   'server/useRequestLocals': {
-    signature: 'useRequestLocals(): Record<string, unknown>',
+    signature: 'useRequestLocals(): Readonly<RequestLocals>',
     example: `import { useRequestLocals } from '@pyreon/server'
 
+declare module '@pyreon/server' {
+  interface RequestLocals { user?: { name: string } }
+}
+
 function Header() {
-  const user = useRequestLocals().user as { name: string } | undefined
-  return <span>{user?.name ?? 'Guest'}</span>
+  return <span>{useRequestLocals().user?.name ?? 'Guest'}</span>
 }`,
-    notes: 'Read middleware `ctx.locals` inside components during SSR (and inside server-island fragments / server loaders). Non-generic — cast the fields you read. Returns an empty record outside a request context (client render).',
+    notes: 'Read middleware `ctx.locals` inside components during SSR (and inside server-island fragments / loaders): a frozen snapshot taken when the render started (each own enumerable key read once then; keys added later are not seen; a write throws `[Pyreon] useRequestLocals() is read-only`). Type keys by augmenting `interface RequestLocals` from `@pyreon/server`. A request whose locals hold a key set to a value (not `undefined` / `null`; framework keys excepted) is per-visitor: no shared caching of any response, never stored or served by ISR. Returns an empty record outside a request context (client render). See also: createHandler, holdUntilBodyEnds, remoteAddress, useIslandLocals.',
     mistakes: `- Importing it from \`@pyreon/zero\` — it lives in \`@pyreon/server\` (zero does not re-export it)
-- Calling it with a type argument \`useRequestLocals<{ user }>()\` — the API is non-generic; cast the read instead`,
+- Calling it with a type argument \`useRequestLocals<{ user }>()\` — the API is non-generic; augment \`RequestLocals\` instead
+- Writing to it from a component — it is read-only; middleware owns \`ctx.locals\``,
+  },
+
+  'server/useIslandLocals': {
+    signature: 'useIslandLocals(): Readonly<IslandLocals>',
+    example: `import type { Middleware } from '@pyreon/server'
+import { useIslandLocals } from '@pyreon/server'
+
+declare module '@pyreon/server' {
+  interface IslandLocals { cartCount?: number }
+}
+
+// Only for a visitor with a cart; the page shell stays cacheable.
+export const cart: Middleware = async (ctx) => {
+  const id = cartIdFrom(ctx.req)
+  if (id) ctx.islandLocals.cartCount = await countCart(id)
+}
+
+// islands/CartBadge.tsx, rendered only in its fragment
+export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
+    notes: `Read middleware \`ctx.islandLocals\` inside a server island while its fragment renders: data for islands ONLY, so a cached page shell stays shared while its islands are personalised. The page render never receives it (no API reads it there; \`useIslandLocals()\` returns \`{}\` and warns in dev), so it does not make the page per-visitor, unlike \`ctx.locals\`. A frozen snapshot taken when the fragment render starts; a fragment that receives a key set to a value (not \`undefined\` / \`null\`), or whose island calls \`useIslandLocals()\` at all (even with none), answers \`Cache-Control: private, no-store\` whatever the island's \`cache\` says. Type keys by augmenting \`interface IslandLocals\`. \`renderServerIslandFragment(name, props, locals, islandLocals)\` provides it for a custom endpoint. See also: serverIsland, useRequestLocals.`,
+    mistakes: `- Reading it in the page around the island — the page never receives island locals; it gets \`{}\`. Data the page renders goes in \`ctx.locals\` (which makes the page per-visitor)
+- Putting per-visitor data an island alone needs in \`ctx.locals\` — that marks the page per-visitor, so the shell is never cached or shared; use \`ctx.islandLocals\`
+- Expecting zero's session to keep the shell shared — a session with data is page data (the page can read it), so it marks the page; run \`sessionMiddleware\` only for the fragment endpoint and API routes to keep signed-in shells shared`,
+  },
+
+  'server/keepCacheFront': {
+    signature: 'keepCacheFront<H extends (req: Request) => Promise<Response>>(wrapper: H, wrapped: (req: Request) => Promise<Response>): H',
+    example: `import { keepCacheFront } from '@pyreon/server'
+import { createISRHandler, createServer } from '@pyreon/zero/server'
+
+const server = createServer({ routes })
+const logged = keepCacheFront((req: Request) => {
+  console.log(req.url)
+  return server(req)
+}, server)
+export default createISRHandler(logged, { revalidate: 60 })`,
+    notes: `Forward the cache front of \`wrapped\` (a \`createHandler\`, zero \`createServer\` or \`createISRHandler\` result) to \`wrapper\`, a function of yours that calls it. \`@pyreon/zero\`'s \`createISRHandler\` runs the middleware of a handler with a front IN FRONT of its cache (once per request, a HIT too; a signed-in visitor never gets the shared page; a HIT carries its own request's middleware headers). A plain wrapper hides the front: the cache then looks up before any middleware ran, and dev warns once with a \`[Pyreon]\` message naming this function. Returns \`wrapper\`. See also: createHandler.`,
+    mistakes: `- Wrapping a server handler in your own function before \`createISRHandler\` without it — middleware then runs only on a MISS
+- Handing \`wrapped\` a NEW \`Request\` (a clone, a rewritten URL) — the front recognises the request by identity, so the middleware runs again`,
+  },
+
+  'server/holdUntilBodyEnds': {
+    signature: 'holdUntilBodyEnds(response: Response, request?: Request): Response',
+    example: `import { holdUntilBodyEnds } from '@pyreon/server'
+
+export const GET = ({ request }: { request: Request }) =>
+  holdUntilBodyEnds(new Response(ndjsonStream(), { headers: { 'content-type': 'application/x-ndjson' } }), request)`,
+    notes: `Keep the request's handler scope (its stores, query cache, effects) alive until \`response\`'s body has been sent, failed or been cancelled (or \`request.signal\` aborts), and return the response to send. For a streamed body an API route or middleware returns (NDJSON, a chunked download) that creates effects or reads request state while it is sent: without it the scope ends when the handler returns and an effect created later is disposed at once (dev warns). A \`text/event-stream\` answer is held automatically. Outside a server request, or for a HEAD request or a bodiless response, the response is returned as is. See also: createHandler.`,
+    mistakes: '- Creating an effect in a streamed body after the handler returned without it — the request scope has ended, the effect runs once and never again',
+  },
+
+  'server/remoteAddress': {
+    signature: 'remoteAddress(request: Request): string | undefined',
+    example: `import { remoteAddress } from '@pyreon/server'
+
+const logIp: Middleware = (ctx) => console.log(remoteAddress(ctx.req) ?? 'unknown')`,
+    notes: `The client's socket address a runtime adapter published on the Request under \`REMOTE_ADDRESS\` (zero's node and bun adapters, \`zero dev\`), or \`undefined\`. Nothing in the request can forge it. Not in \`ctx.locals\` (it was before 0.56): every locals key reaches the page and makes it per-visitor. See also: createHandler.`,
+    mistakes: '- Reading `ctx.locals.remoteAddress` — no longer set; use `remoteAddress(ctx.req)`',
   },
 
   'server/hydrateIslands': {
@@ -13248,7 +13313,7 @@ app.post('/api/webhooks/posts-changed', async () => {
   const { dropped } = await tagged.revalidateTag('posts')
   return Response.json({ dropped })
 })`,
-    notes: `Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-\`cacheKey\`-derived key), and served stale until expiry while a background revalidate fires. An entry whose server-island signatures are past half their lifetime (\`x-pyreon-island-expires\`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned \`ISRHandler\` is still a callable \`(req) => Promise<Response>\` for \`Bun.serve({ fetch: ... })\`, but ALSO exposes imperative invalidation: \`.revalidateNow(key)\` drops one entry (returns \`{ dropped: boolean }\`), \`.revalidateAll()\` drops everything (when the store implements \`clear()\`), and \`.revalidateTag(tag)\` drops every entry recorded under a tag (returns \`{ dropped: number }\`) — pair with \`config.tagsForRequest(req) => string[]\`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. \`config.store\` swaps the backing (\`createMemoryStore\` default; \`createFsStore(dir)\` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route \`revalidate\` export + \`Adapter.revalidate\`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a \`mode: 'isr'\` app with per-route \`revalidate\` exports gets BOTH. See also: zero, Adapter, ISRStore, createMemoryStore.`,
+    notes: `Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-\`cacheKey\`-derived key), and served stale until expiry while a background revalidate fires. Around \`createHandler\` or zero's \`createServer\` it runs their middleware IN FRONT of the cache, in the request's handler scope, as \`mode: 'isr'\` does: middleware runs once per request (a HIT too), a request whose \`ctx.locals\` carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and response hooks run on every response. An entry whose server-island signatures are past half their lifetime (\`x-pyreon-island-expires\`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned \`ISRHandler\` is still a callable \`(req) => Promise<Response>\` for \`Bun.serve({ fetch: ... })\`, but ALSO exposes imperative invalidation: \`.revalidateNow(key)\` drops one entry (returns \`{ dropped: boolean }\`), \`.revalidateAll()\` drops everything (when the store implements \`clear()\`), and \`.revalidateTag(tag)\` drops every entry recorded under a tag (returns \`{ dropped: number }\`) — pair with \`config.tagsForRequest(req) => string[]\`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. \`config.store\` swaps the backing (\`createMemoryStore\` default; \`createFsStore(dir)\` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route \`revalidate\` export + \`Adapter.revalidate\`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a \`mode: 'isr'\` app with per-route \`revalidate\` exports gets BOTH. See also: zero, Adapter, ISRStore, createMemoryStore.`,
     mistakes: `- Treating the returned handler as a plain function — it ALSO carries \`.revalidateNow(key)\` and \`.revalidateAll()\` methods. Webhook-driven invalidation is the canonical way to bust the cache; waiting for the TTL is the fallback
 - Calling \`.revalidateAll()\` against a store that does not implement \`clear()\` — throws a clear error. External stores (Redis with TTL-only) must opt in by implementing the method
 - Expecting \`revalidateNow(key)\` against a store without \`delete?()\` to physically drop the entry — returns \`{ dropped: false }\` honestly; such stores rely on TTL for eviction
@@ -13542,19 +13607,21 @@ plugins: [pyreon(), zero({
   },
 
   'zero/useRequestLocals': {
-    signature: 'function useRequestLocals(): Record<string, unknown>',
+    signature: 'function useRequestLocals(): Readonly<RequestLocals>',
     example: `// middleware
 async function authMiddleware(ctx, next) {
-  ctx.locals.user = await verifyToken(ctx.req.headers.get('authorization'))
+  const user = await verifyToken(ctx.req.headers.get('authorization'))
+  if (user) ctx.locals.user = user // unset for anonymous visitors: their pages stay cacheable
   return next()
 }
 
 // component
 import { useRequestLocals } from '@pyreon/server'
 const user = useRequestLocals().user as User | null`,
-    notes: 'Bridge middleware-attached request locals into the component tree. Middleware sets `ctx.locals.user = currentUser`; components call `useRequestLocals()` to read during SSR (also works inside server-island fragments and server loaders). IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Non-generic: cast the fields you read. Returns an empty record outside a request context. See also: cspMiddleware.',
+    notes: 'Bridge middleware-attached request locals into the component tree: the ONE channel from middleware to the page (middleware, API routes and actions run in their own request scope, so a store or query client they fill never reaches the page). Middleware sets `ctx.locals.user = currentUser` (leave it UNSET for anonymous visitors); components call `useRequestLocals()` to read a frozen snapshot during SSR (also inside server-island fragments and server loaders). A key set to a value makes the response per-visitor: `Cache-Control: private`, no shared-cache header, never stored or served by ISR. IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Type keys by augmenting `RequestLocals`. Returns an empty record outside a request context. See also: cspMiddleware.',
     mistakes: `- Importing from \`@pyreon/zero\` or \`@pyreon/zero/server\` — the only home is \`@pyreon/server\`
-- Calling with a type argument — the API is non-generic; cast the read instead`,
+- Calling with a type argument — the API is non-generic; augment \`RequestLocals\` instead
+- Setting the key for anonymous visitors too — their pages then lose ISR and CDN caching; leave it unset`,
   },
 
   'zero/defineAction': {

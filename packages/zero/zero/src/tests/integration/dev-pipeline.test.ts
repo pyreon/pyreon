@@ -105,6 +105,20 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect(await ok.text()).toContain("secret page");
 	});
 
+	it("a page whose locals carry visitor data is per-visitor in dev as in production (#5067)", async () => {
+		const anon = await devFetch(`${baseUrl}/`, "anonymous page", { observe: state, headers: { accept: "text/html" } });
+		expect(anon.status).toBe(200);
+		await anon.text();
+		expect([anon.headers.get("cache-control"), anon.headers.get("x-pyreon-per-visitor")]).toEqual(["public, s-maxage=60", null]);
+		const mine = await devFetch(`${baseUrl}/`, "signed-in page", {
+			observe: state,
+			headers: { accept: "text/html", "x-user": "alice" },
+		});
+		expect(mine.status).toBe(200);
+		await mine.text();
+		expect([mine.headers.get("cache-control"), mine.headers.get("x-pyreon-per-visitor")]).toEqual(["private", "locals"]);
+	});
+
 	it("a server action answers at /_zero/actions/* — after the entry middleware", async () => {
 		// Actions register when their module evaluates; the home page imports it.
 		await devFetch(`${baseUrl}/`, "home (registers the action)", {

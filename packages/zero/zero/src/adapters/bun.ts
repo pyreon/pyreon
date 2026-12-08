@@ -220,7 +220,7 @@ const httpServer = Bun.serve({
     }
 
     // Fall through to SSR handler. The client's socket address rides on the
-    // Request (read by @pyreon/server as ctx.locals.remoteAddress) for rate
+    // Request (read with remoteAddress(req) from @pyreon/server) for rate
     // limiting and logging — never a header, which a client could forge.
     req[Symbol.for("pyreon.remoteAddress")] = remoteAddress
     try {
