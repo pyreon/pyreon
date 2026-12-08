@@ -1,5 +1,5 @@
-/* oxlint-disable max-params -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing */
-import type { NativeItem, VNodeChild } from '@pyreon/core'
+/* oxlint-disable max-params, max-lines-per-function -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing; and its hydration and client halves share one closure state (key, nodes, anchor), which splitting into functions cost bytes in every bundle that imports it (the runtime-dom size budget) */
+import type { VNodeChild } from '@pyreon/core'
 import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
@@ -31,6 +31,10 @@ export type CondTest = (() => unknown) & {
 const COND_UNSET = {}
 const NULL_BIND = (): null => null
 
+/** Dev: did a `_cond` effect's first run track nothing? (See `mountReactive`'s
+ *  `_structuralDead`.) A WeakMap keyed by the anchor: an entry dies with it. */
+const _condDead = /* @__PURE__ */ new WeakMap<Node, boolean>()
+
 /**
  * What a `_cond` boundary compares between runs. Truthiness for `T ? A : B`;
  * for `T && A` a falsy value is ITSELF the key, since `0` and `''` render
@@ -46,51 +50,8 @@ function condKey(v: unknown, b: CondBranch): unknown {
  * `false`, `null`, `undefined`), on the client and in hydration alike.
  */
 function falsyText(v: unknown): VNodeChild {
-  return typeof v === 'number' || typeof v === 'bigint' ? (v as VNodeChild) : null
-}
-
-/** An arm as a value the hydration walk adopts (the server rendered it). */
-function condValue(br: CondBranch, v: unknown): VNodeChild {
-  if (br === 0) return falsyText(v)
-  if (typeof br === 'string') return _tpl(br, NULL_BIND) as unknown as VNodeChild
-  return br === null ? null : br()
-}
-
-/**
- * Hydration half of `_cond` (see there): ADOPT the server nodes of the arm the
- * test picks now, through the same range handling `_mountSlot` uses, and
- * return the key, the cleanup that owns those nodes and the anchor the
- * boundary continues from.
- */
-function adoptArm(
-  read: () => unknown,
-  a: CondBranch,
-  b: CondBranch,
-  parent: Node,
-  open: Comment | null,
-  owner: ReturnType<typeof getContextOwner>,
-): { key: unknown; cl: () => void; anchor: Comment } {
-  const hydrate = _slotHydrator as SlotHydrator
-  const v = runUntracked(read)
-  const value = runUntracked(() => runWithContextOwner(owner, () => condValue(v ? a : b, v)))
-  // Handed over as an accessor that reads NOTHING, so the hydrator takes
-  // exactly the path it takes for `_mountSlot` (range adoption, and the report
-  // of a value the server did not render — in production too, #4582) and the
-  // binding it builds never re-runs: the boundary owns the test and swaps the
-  // arm itself. The anchor goes BEFORE the range (a sole slot's after it), so
-  // the walk never sees it.
-  const fixed = (): VNodeChild => value
-  const anchor = document.createComment('')
-  let cl: () => void
-  if (open === null) {
-    cl = hydrate(fixed as unknown as VNodeChild, parent, null)
-    parent.appendChild(anchor)
-  } else {
-    ;(open.parentNode as Node).insertBefore(anchor, open)
-    cl = hydrate(fixed as unknown as VNodeChild, parent, open)
-  }
-
-  return { key: condKey(v, b), cl, anchor }
+  // Only ever called with a FALSY value: the falsy numbers are 0, -0, NaN, 0n.
+  return v === 0 || v !== v || v === 0n ? (v as VNodeChild) : null
 }
 
 /**
@@ -108,9 +69,8 @@ function adoptArm(
  *
  * - A static HTML branch is a clone of the shared template cache (`tplOf`);
  *   nothing is allocated per instance beyond the node.
- * - A thunk whose value is a compiled template (one root) is inserted as is;
- *   any other value (a component, a fragment, text, an array) is mounted
- *   through `mountOwned`, whose cleanup removes what it mounted.
+ * - A thunk's value (a compiled template, a component, a fragment, text, an
+ *   array) is mounted through `mountOwned`, whose cleanup removes it.
  * - `test` with `.direct` (a signal or computed: the compiler passes
  *   `row.done` for `{row.done() ? …}`, with the receiver rule `_bindText`
  *   uses) and branches that run no user code subscribe directly: no effect.
@@ -151,64 +111,78 @@ export function _cond(
   const owner = getContextOwner()
   let key: unknown = COND_UNSET
   let node: Node | null = null
-  let cl: (() => void) | null = null
+  let cl: (() => void) | null | undefined = null
+  // Untracked, under the owner captured here (as `mountReactive` mounts).
+  const under = <T,>(f: () => T): T => runUntracked(() => runWithContextOwner(owner, f))
   if (_slotHydrator !== null) {
     const open = serverSlot(placeholder, sole)
-    if (open !== undefined) {
-      const adopted = adoptArm(read, a, b, parent, open, owner)
-      key = adopted.key
-      cl = adopted.cl
-      placeholder = adopted.anchor
-    } else if (isMidSlotText(placeholder)) {
-      // A MID slot whose server content was one text node, which the verifier
-      // collapsed to that node (`MID_SLOT_TEXT`): `_mountSlot` mounts before it
-      // and removes it. Here the placeholder stays as the anchor, so it must be
-      // a node the branch never renders into: swap the server text for an empty
-      // anchor and mount fresh (text carries no state to adopt).
+    // A MID slot whose server text the verifier collapsed to its text node
+    // (`MID_SLOT_TEXT`): `_mountSlot` mounts before it and removes it; here
+    // the text is swapped for the anchor and the arm mounts fresh below.
+    const midText = open === undefined && isMidSlotText(placeholder)
+    if (open !== undefined || midText) {
       const anchor = document.createComment('')
-      ;(placeholder.parentNode as Node).replaceChild(anchor, placeholder)
+      if (midText) {
+        parent.replaceChild(anchor, placeholder)
+      } else {
+        // ADOPT the server nodes of the arm the test picks now. The value goes
+        // to the slot hydrator as an accessor that reads NOTHING, so it takes
+        // exactly `_mountSlot`'s path (range adoption, and the report of a
+        // value the server did not render — in production too, #4582) and the
+        // binding it builds never re-runs: this boundary owns the test and
+        // continues below from this key and these nodes. The anchor goes
+        // BEFORE the range (a sole slot's after it), so the walk never sees it.
+        const v = runUntracked(read)
+        const arm = v ? a : b
+        const value = under(() =>
+          typeof arm === 'string' ? (_tpl(arm, NULL_BIND) as unknown as VNodeChild) : arm === 0 ? falsyText(v) : arm && arm(),
+        )
+        key = condKey(v, b)
+        if (open) parent.insertBefore(anchor, open)
+        cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
+        if (!open) parent.appendChild(anchor)
+      }
       placeholder = anchor
     }
   }
   let gen = 0
   const update = (v: unknown): void => {
     const k = condKey(v, b)
-    if (Object.is(k, key)) {
+    // `===`, not `Object.is`: a NaN key (the `&&` false side) re-renders its
+    // own "NaN" text, which is invisible; nothing else can differ.
+    if (k === key) {
       if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond.keep')
       return
     }
     const my = ++gen
     const br = v ? a : b
     let n: Node | null = null
-    let c: (() => void) | null = null
     let value: VNodeChild = null
     if (typeof br === 'string') n = ((tplOf(br, 0) as CachedTemplate)._root as Element).cloneNode(true)
     else if (br === 0) value = falsyText(v)
     else if (br !== null) {
-      value = runUntracked(() => runWithContextOwner(owner, br))
-      if ((value as NativeItem | null)?.__isNative === true) {
-        // `el` before `cleanup`: a re-mountable item rebuilds on a later read.
-        n = (value as unknown as NativeItem).el
-        c = (value as unknown as NativeItem).cleanup ?? null
-        value = null
-      }
+      value = under(br)
       // The build re-entered this boundary (it wrote `test`): the nested run
-      // owns the slot now.
+      // owns the slot now; dispose what this run built (a template's
+      // bindings) without mounting it.
       if (my !== gen) {
-        if (c !== null) runUntracked(c)
+        runUntracked(() => (value as { cleanup?: (() => void) | null } | null)?.cleanup?.())
         return
       }
     }
     key = k
-    if (cl !== null) runUntracked(cl)
-    if (node !== null) detachNode(node)
+    if (cl) runUntracked(cl)
+    if (node) detachNode(node)
     cl = null
     node = null
     const p = placeholder.parentNode as Node
-    if (n !== null) p.insertBefore(n, placeholder)
-    else if (value != null && typeof value !== 'boolean') {
-      const v2 = value
-      c = runUntracked(() => runWithContextOwner(owner, () => mountOwned(v2, p, placeholder)))
+    let c: (() => void) | undefined
+    if (n) p.insertBefore(n, placeholder)
+    // Any other value — a compiled template, a component, text, a fragment —
+    // through `mountOwned`, whose cleanup disposes and removes what it mounted
+    // (`mountChild` reads a template's `el` before its `cleanup`).
+    else if (value != null) {
+      c = under(() => mountOwned(value, p, placeholder))
       if (my !== gen) {
         runUntracked(c)
         return
@@ -217,27 +191,26 @@ export function _cond(
     node = n
     cl = c
   }
-  if (typeof test.direct === 'function' && typeof a !== 'function' && typeof b !== 'function') {
+  if (test.direct && typeof a !== 'function' && typeof b !== 'function') {
     update(test._v)
     const unsub = test.direct(() => update(test._v))
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(unsub, 1, 'child', parent)
 
     return unsub
   }
-  // Dev: a test that tracked nothing on its first run can never re-run, so its
-  // graph node is dropped instead of labelled (the dead-binding rule).
-  let first = true
-  let dead = false
   const e = _effectOwned(() => {
     update(read())
-    if (process.env.NODE_ENV !== 'production' && first) {
-      first = false
-      dead = _frameReads()?.length === 0
+    // Dev: a test that tracked nothing on its first run can never re-run, so
+    // its graph node is dropped instead of labelled (the dead-binding rule).
+    // Keyed by the anchor, which exists before the effect: no production local.
+    if (process.env.NODE_ENV !== 'production' && !_condDead.has(placeholder)) {
+      _condDead.set(placeholder, _frameReads()?.length === 0)
     }
   })
   if (process.env.NODE_ENV !== 'production') {
-    if (dead) _rdDropBinding(e)
+    if (_condDead.get(placeholder) === true) _rdDropBinding(e)
     else _rdLabelBinding(e, 'child', parent, undefined, 1)
+    _condDead.set(placeholder, false)
   }
 
   return () => {
@@ -246,6 +219,7 @@ export function _cond(
     // template (see the teardown note above): the same for an arm a client
     // mount built and one hydration adopted, whose removers otherwise detach.
     const c = cl
-    if (c !== null) runUntracked(() => _detachAsUnit(placeholder.parentNode ?? parent, c))
+    if (c) runUntracked(() => _detachAsUnit(placeholder.parentNode ?? parent, c))
   }
 }
+
