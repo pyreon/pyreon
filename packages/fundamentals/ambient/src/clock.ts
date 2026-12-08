@@ -15,7 +15,7 @@
  *   cost one timer, and a reader is dropped from the list when it fires or goes away.
  */
 import { createReactiveContext, provide, useContext } from '@pyreon/core'
-import { effect, getCurrentScope, isServer, onScopeDispose, signal, isClient } from '@pyreon/reactivity'
+import { effect, getCurrentScope, isServer, onScopeDispose, runUntracked, signal, isClient } from '@pyreon/reactivity'
 import { timeZone } from './locale'
 import { programmerError, quote, warnOnce } from './warn'
 import { nextLocalBoundary } from './zone-math'
@@ -413,16 +413,30 @@ export function useNow(options?: NowOptions): () => number {
   }
   let held = take(first, needsZone(first) ? zoneNow() : '')
   const current = signal<Ticker>(held)
+  /**
+   * A coarser ticker last published at its own boundary, so its instant can be older than the one the reader already
+   * saw. Until it publishes again the reader keeps `carried`: its instant never goes backwards, and a granularity
+   * function that reads it cannot move the reader back and forth between the two tickers.
+   */
+  let carried: { instant: number; stale: number } | null = null
+  const read = (): number => {
+    const value = current().value()
+
+    return carried !== null && value === carried.stale ? carried.instant : value
+  }
 
   // Reactive reader: the granularity and the zone are tracked, and a change moves the reader to the matching ticker.
   const stop = effect(() => {
     const every = everyNow()
     const zone = needsZone(every) ? zoneNow() : ''
     if (held.spent || held.key !== keyOf(every, zone)) {
+      const before = runUntracked(read)
       const next = take(every, zone)
+      const stale = runUntracked(() => next.value())
 
       release(held)
       held = next
+      carried = before > stale ? { instant: before, stale } : null
       current.set(next)
     }
     // The function is read again after every update of the ticker the reader now holds: it sees the new instant and may move on.
@@ -434,7 +448,7 @@ export function useNow(options?: NowOptions): () => number {
     release(held)
   })
 
-  return () => current().value()
+  return read
 }
 
 /** Test hook: the number of tickers with a reader, and of those with a pending timer. */
