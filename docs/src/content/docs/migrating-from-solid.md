@@ -5,6 +5,10 @@ description: Pyreon and Solid share the same fine-grained-reactivity model — t
 
 Pyreon and Solid are the same family: compiled JSX, fine-grained signals, components that run **once**, `cloneNode` templates with per-node bindings. If you know Solid, the mental model transfers exactly. What changes is mostly the shape of a few APIs.
 
+:::note[Which Solid this page maps from]
+This page maps from **Solid 1.x** (1.9), the version `@pyreon/solid-compat` mirrors and this repository's benchmarks run. Solid 2.0, released on 17 November 2026, changed the API surface: its `solid-js` entry no longer exports `createSelector`, `batch`, `onMount` or `<Index>`, all of which appear below. Coming from Solid 2.0, use the Pyreon side of each comparison, and read the Solid side as the 1.x equivalent of your code.
+:::
+
 ## Signals: callable-with-method, not a tuple
 
 The one difference you'll touch constantly. Solid's `createSignal` returns a `[getter, setter]` tuple; Pyreon's `signal` returns a single callable that carries `.set` / `.update`.
