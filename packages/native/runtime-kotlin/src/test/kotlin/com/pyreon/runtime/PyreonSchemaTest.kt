@@ -89,8 +89,12 @@ fun testSchemaNilRules() {
     check(inner["c"] === PyreonTypedNil) { "a property typed both stays a typed nil" }
     val first = (input["list"] as List<*>).first() as Map<*, *>
     check(!first.containsKey("a") && first["b"] == "q")
-    val literal = pyreonSchemaWithoutAbsent(mapOf("id" to "i", "gone" to null, "kept" to null), setOf("gone"))
-    check(literal.keys == setOf("id", "kept")) { "keys=${literal.keys}" }
+    val literal = pyreonSchemaWithUndefined(mapOf("id" to "i", "gone" to null, "kept" to null), setOf("gone"))
+    check(literal.keys == setOf("id", "gone", "kept") && literal["gone"] === PyreonUndefined && literal["kept"] == null) { "literal=$literal" }
+    // An object field reads `undefined` as an absent key; a record reader finds no value in it.
+    check(pyreonSchemaAbsent(literal, "gone") && pyreonSchemaAbsent(literal, "missing") && !pyreonSchemaAbsent(literal, "kept"))
+    check(!pyreonSchemaHasValue(literal, "gone", acceptsNull = false) && !pyreonSchemaIsNull(PyreonUndefined))
+    check(PyreonSchemaError.failedRead(literal, "gone", "String") is PyreonSchemaError.Missing)
     // A Record's values: `each` applies the rules to every value (here a record of objects inside an object).
     val record = pyreonSchemaObjectOf(
         PyreonSchemaNils(nested = mapOf("byId" to PyreonSchemaNils(each = innerRules)))
@@ -100,11 +104,14 @@ fun testSchemaNilRules() {
     check(!k.containsKey("a")) { "a record value's `a?: T` left out is an absent key" }
     check(k.containsKey("b") && k["b"] == null) { "a record value's `b: T | null` holding null is a JSON null" }
     check(k["c"] === PyreonTypedNil)
-    // A Record's null VALUE: `null` → a JSON null (the reader made it a typed nil), `absent` → no entry.
+    // A Record's null VALUE: `null` → a JSON null (the reader made it a typed nil), `absent` → `undefined`, `either` → a
+    // typed nil.
     val nulled = PyreonSchemaNils(nilValues = "null").apply(pyreonSchemaTypedJson("{\"a\":null,\"c\":\"x\"}")) as Map<*, *>
     check(nulled.containsKey("a") && nulled["a"] == null) { "nulled=$nulled" }
-    val dropped = PyreonSchemaNils(nilValues = "absent").apply(pyreonSchemaTypedJson("{\"a\":null,\"c\":\"x\"}")) as Map<*, *>
-    check(dropped.keys == setOf("c")) { "dropped=$dropped" }
+    val undefined = PyreonSchemaNils(nilValues = "absent").apply(pyreonSchemaTypedJson("{\"a\":null,\"c\":\"x\"}")) as Map<*, *>
+    check(undefined["a"] === PyreonUndefined && undefined["c"] == "x") { "undefined=$undefined" }
+    val either = PyreonSchemaNils(nilValues = "either").apply(mapOf("a" to null)) as Map<*, *>
+    check(either["a"] === PyreonTypedNil) { "either=$either" }
     check(pyreonSchemaUntyped(null) == null && pyreonSchemaUntyped("v") == "v")
 }
 

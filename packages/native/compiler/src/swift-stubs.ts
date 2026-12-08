@@ -1113,7 +1113,7 @@ public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
     /// The failure of reading \`field\` from \`input\`: \`missing\` when there is no value at all, else \`wrongType\`.
     public static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError {
         let raw = input[field]
-        return raw == nil || raw is PyreonTypedNil ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
+        return raw == nil || raw is PyreonTypedNil || raw is PyreonUndefined ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
     }
 
     /// The same text Kotlin's PyreonSchemaError carries as its message, so a caught Pet.parse(x) failure
@@ -1251,7 +1251,7 @@ public final class PyreonSchemaNils {
         if let each { object = object.mapValues(each.apply) }
         if let nilValues {
             for (key, v) in object where v is NSNull || v is PyreonTypedNil {
-                if nilValues == "null" { object[key] = NSNull() } else { object.removeValue(forKey: key) }
+                object[key] = pyreonSchemaNilValue(nilValues)
             }
         }
         for key in absent where object[key] is PyreonTypedNil { object.removeValue(forKey: key) }
@@ -1262,12 +1262,19 @@ public final class PyreonSchemaNils {
         return object
     }
 }
+public func pyreonSchemaNilValue(_ rule: String) -> Any {
+    switch rule {
+    case "null": return NSNull()
+    case "absent": return PyreonUndefined()
+    default: return PyreonTypedNil()
+    }
+}
 public func pyreonSchemaInput<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> [String: Any] { [:] }
 public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> Any { value }
-public func pyreonSchemaWithoutAbsent(_ object: [String: Any?], _ keys: Set<String>) -> [String: Any] {
+public func pyreonSchemaWithUndefined(_ object: [String: Any?], _ keys: Set<String>) -> [String: Any] {
     var out: [String: Any] = [:]
     for (key, value) in object {
-        if let value { out[key] = value } else if !keys.contains(key) { out[key] = NSNull() }
+        if let value { out[key] = value } else { out[key] = keys.contains(key) ? PyreonUndefined() : NSNull() }
     }
     return out
 }
@@ -1280,8 +1287,15 @@ public func pyreonSchemaUntyped(_ value: Any) -> Any {
 public struct PyreonTypedNil {
     public init() {}
 }
+public struct PyreonUndefined {
+    public init() {}
+}
+public func pyreonSchemaAbsent(_ input: [String: Any], _ key: String) -> Bool {
+    guard let raw = input[key] else { return true }
+    return raw is PyreonUndefined
+}
 public func pyreonSchemaPresent(_ input: [String: Any], _ key: String, acceptsNull: Bool) -> Any? {
-    guard let raw = input[key], !(raw is PyreonTypedNil) else { return nil }
+    guard let raw = input[key], !(raw is PyreonTypedNil), !(raw is PyreonUndefined) else { return nil }
     return acceptsNull && raw is NSNull ? nil : raw
 }
 public func pyreonSchemaIsNull(_ value: Any) -> Bool {

@@ -320,12 +320,13 @@ const readsOptionally = (f: Presence): boolean => f.optional === true || f.absen
  * Open the block that reads an optional field when it holds a value, binding it to `raw`; `swiftOptionalClose` closes
  * it. What the web accepts in place of a value decides (see `nulls`, `pyreonSchemaPresent`): an absent key and a typed
  * value's nil are no value, and so is a JSON `null` (`NSNull` once decoded) when the field accepts one. A `.nullable()`
- * field still REQUIRES its key, unless a default covers an absent one, so its absence throws first. A `null` the field
+ * field still REQUIRES its key, unless a default covers an absent one, so its absence (`pyreonSchemaAbsent`: a missing
+ * key, or one holding `undefined`) throws first. A `null` the field
  * does not accept is a value, which fails the type check in the block, as on the web.
  */
 function swiftOptionalOpen(lines: string[], field: Presence, key: string, expected: string): void {
   if (field.nulls === 'nullable' && field.absentValue === undefined) {
-    lines.push(`        if input[${swiftStr(key)}] == nil {`)
+    lines.push(`        if pyreonSchemaAbsent(input, ${swiftStr(key)}) {`)
     lines.push(`            throw PyreonSchemaError.missing(field: ${swiftStr(key)}, expected: ${swiftStr(expected)}, nullable: true)`)
     lines.push(`        }`)
   }
@@ -347,7 +348,7 @@ function swiftOptionalClose(lines: string[], field: Presence & { type: ZodFieldT
     lines.push(`        }`)
     return
   }
-  lines.push(field.nulls !== undefined ? `        } else if input[${swiftStr(key)}] == nil {` : `        } else {`)
+  lines.push(field.nulls !== undefined ? `        } else if pyreonSchemaAbsent(input, ${swiftStr(key)}) {` : `        } else {`)
   lines.push(`            result.${swiftName} = ${swiftDefault(field.absentValue, field.type)}`)
   lines.push(`        }`)
 }

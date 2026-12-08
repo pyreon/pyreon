@@ -38,10 +38,13 @@ describe('schema stubs are byte-for-byte copies of the runtime', () => {
   it.each([
     'public enum PyreonSchemaError',
     'public struct PyreonTypedNil',
+    'public struct PyreonUndefined',
+    'public func pyreonSchemaAbsent',
+    'public func pyreonSchemaNilValue',
     'public func pyreonSchemaPresent',
     'public func pyreonSchemaIsNull',
     'public final class PyreonSchemaNils',
-    'public func pyreonSchemaWithoutAbsent',
+    'public func pyreonSchemaWithUndefined',
     'public func pyreonSchemaUntyped',
     'public struct PyreonParseResult',
     'public struct PyreonValidateIssue',
@@ -59,10 +62,13 @@ describe('schema stubs are byte-for-byte copies of the runtime', () => {
   it.each([
     'sealed class PyreonSchemaError',
     'object PyreonTypedNil',
+    'object PyreonUndefined',
+    'fun pyreonSchemaAbsent(',
+    'fun pyreonSchemaNilValue(',
     'fun pyreonSchemaHasValue',
     'fun pyreonSchemaIsNull',
     'class PyreonSchemaNils(',
-    'fun pyreonSchemaWithoutAbsent(',
+    'fun pyreonSchemaWithUndefined(',
     'fun pyreonSchemaUntyped(',
     'data class PyreonParseResult',
     'data class PyreonValidateIssue',
@@ -84,14 +90,14 @@ describe('schema stubs are byte-for-byte copies of the runtime', () => {
   it('Swift conversion helpers', () => {
     const re = /public func pyreonSchema\w+[^{]*/g
     const stub = signatures(SWIFT_UI_STUBS, re)
-    expect(stub.length).toBe(9)
+    expect(stub.length).toBe(11)
     expect(stub.filter((sig) => !signatures(swift, re).includes(sig))).toEqual([])
   })
 
   it('Kotlin conversion helpers', () => {
     const re = /(?:inline )?fun (?:<reified T> )?pyreonSchema\w+\([^)]*\): [^=\n{]+/g
     const stub = signatures(KOTLIN_COMPOSE_STUBS, re)
-    expect(stub.length).toBe(9)
+    expect(stub.length).toBe(11)
     expect(stub.filter((sig) => !signatures(kotlin, re).includes(sig))).toEqual([])
   })
 })

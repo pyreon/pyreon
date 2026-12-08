@@ -97,13 +97,13 @@ function kotlinHasValue(field: Presence, key: string): string {
 }
 
 /**
- * A `.nullable()`-only field still REQUIRES its key, unless a default covers an absent one: an absent key throws, as on
- * the web (twin of the Swift check).
+ * A `.nullable()`-only field still REQUIRES its key, unless a default covers an absent one: an absent key (or one
+ * holding `undefined`, see `pyreonSchemaAbsent`) throws, as on the web (twin of the Swift check).
  */
 function kotlinRequireKey(lines: string[], field: Presence, key: string, expected: string): void {
   if (field.nulls !== 'nullable' || field.absentValue !== undefined) return
   lines.push(
-    `            if (!input.containsKey(${kotlinStr(key)})) throw PyreonSchemaError.Missing(${kotlinStr(key)}, ${kotlinStr(expected)}, nullable = true)`,
+    `            if (pyreonSchemaAbsent(input, ${kotlinStr(key)})) throw PyreonSchemaError.Missing(${kotlinStr(key)}, ${kotlinStr(expected)}, nullable = true)`,
   )
 }
 
@@ -119,12 +119,12 @@ function kotlinDefault(d: SchemaDefault, t: ZodFieldType, kotlinType: string): s
 /**
  * What an optional field is when it holds no value (the `else` of `kotlinHasValue`): null, or its default when the
  * key is absent. A field that accepts a `null` keeps null for the `null`, and for a typed value's nil (read as the
- * `null`), so only a missing key takes the default.
+ * `null`), so only an absent key (missing, or holding `undefined`) takes the default.
  */
 function kotlinNoValue(field: Presence & { type: ZodFieldType }, key: string, kotlinType: string): string {
   if (field.absentValue === undefined) return 'null'
   const d = kotlinDefault(field.absentValue, field.type, kotlinType)
-  return field.nulls !== undefined ? `if (input.containsKey(${kotlinStr(key)})) null else ${d}` : d
+  return field.nulls !== undefined ? `if (pyreonSchemaAbsent(input, ${kotlinStr(key)})) ${d} else null` : d
 }
 
 /** The field's declared type: nullable when it may hold no value. */

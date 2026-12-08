@@ -29,7 +29,7 @@ sealed class PyreonSchemaError(message: String) : Exception(message) {
     companion object {
         /** The failure of reading `field` from `input`: [Missing] when there is no value at all, else [WrongType]. */
         fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =
-            if (!input.containsKey(field) || input[field] === PyreonTypedNil) Missing(field, expected) else WrongType(field, expected)
+            if (!input.containsKey(field) || input[field] === PyreonTypedNil || input[field] === PyreonUndefined) Missing(field, expected) else WrongType(field, expected)
     }
 }
 
@@ -42,13 +42,24 @@ sealed class PyreonSchemaError(message: String) : Exception(message) {
 object PyreonTypedNil
 
 /**
- * Whether an optional field holds a value: its key is present and holds neither a typed nil nor, when the field
- * accepts one, a JSON `null`. A `null` the field does not accept counts as a value, and fails the type check.
+ * A value that was `undefined` on the web where its key is PRESENT: a `Record`'s value typed `T | undefined`, or an
+ * object literal's `{ f: undefined }`. The web keeps the difference from a missing key, and so do the readers: an
+ * object FIELD reads it as an absent key ([pyreonSchemaHasValue], [pyreonSchemaAbsent]), any other reader (a
+ * `z.record` value) finds no value of its type and rejects it, as zod does.
+ */
+object PyreonUndefined
+
+/** Whether an object field's key is absent: missing, or holding `undefined` ([PyreonUndefined]). */
+fun pyreonSchemaAbsent(input: Map<String, Any?>, key: String): Boolean = !input.containsKey(key) || input[key] === PyreonUndefined
+
+/**
+ * Whether an optional field holds a value: its key is present and holds neither `undefined`, a typed nil nor, when
+ * the field accepts one, a JSON `null`. A `null` the field does not accept counts as a value, and fails the type check.
  */
 fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean {
     if (!input.containsKey(key)) return false
     val raw = input[key]
-    return raw !== PyreonTypedNil && !(acceptsNull && raw == null)
+    return raw !== PyreonTypedNil && raw !== PyreonUndefined && !(acceptsNull && raw == null)
 }
 
 /** Whether a record value is a `null`: a JSON one, or a typed value's nil. */
@@ -163,8 +174,9 @@ fun pyreonSchemaObjectOf(value: Any?): Map<String, Any?> {
  * (`f?: T`) are left out when null, [nulls] keys (`f: T | null`) are a JSON `null`, [nested] applies the same to a
  * class-valued property (or to every element of a list of them), and [each] to every value of a `Record` (a map is a
  * map too, so the emit says which rules are a map's). [nilValues] says what a `Record`'s null VALUE is: `"null"` a
- * JSON `null` (`Record<string, T | null>`; the reader made it a typed nil, as for any object member), `"absent"` no
- * entry (`T | undefined`). A property whose type is both (`f?: T | null`) is in neither
+ * JSON `null` (`Record<string, T | null>`; the reader made it a typed nil, as for any object member), `"absent"`
+ * [PyreonUndefined] (`T | undefined`: an object field reads it as an absent key, a `z.record` rejects it), `"either"`
+ * a [PyreonTypedNil] (`T | null | undefined`, as a property typed both). A property whose type is both (`f?: T | null`) is in neither
  * set and stays a [PyreonTypedNil].
  */
 class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<String> = emptySet(), val nested: Map<String, PyreonSchemaNils> = emptyMap(), val each: PyreonSchemaNils? = null, val nilValues: String? = null) {
@@ -177,20 +189,27 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
             if (k !is String) continue
             if (v === PyreonTypedNil && k in absent) continue
             val nil = v == null || v === PyreonTypedNil
-            if (nil && nilValues == "absent") continue
-            val own = if (nil && nilValues == "null") null else if (each != null) each.apply(v) else v
+            val own = if (nil && nilValues != null) pyreonSchemaNilValue(nilValues) else if (each != null) each.apply(v) else v
             out[k] = if (own === PyreonTypedNil && k in nulls) null else nested[k]?.apply(own) ?: own
         }
         return out
     }
 }
 
+/** A `Record`'s nil value by its [PyreonSchemaNils.nilValues] rule: a JSON `null`, `undefined`, or a typed nil. */
+fun pyreonSchemaNilValue(rule: String): Any? = when (rule) {
+    "null" -> null
+    "absent" -> PyreonUndefined
+    else -> PyreonTypedNil
+}
+
 /**
- * An object literal whose values' nulls mean an ABSENT key (`T | undefined`): those [keys] are left out when null.
- * A `null` the literal means stays (Swift's twin takes the same key set).
+ * An object literal whose values' nulls are `undefined` (`T | undefined`): those [keys] hold [PyreonUndefined] when
+ * null (an object field reads it as an absent key, a `z.record` rejects it). A `null` the literal means stays (Swift's
+ * twin takes the same key set).
  */
-fun pyreonSchemaWithoutAbsent(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
-    return value.filterNot { (k, v) -> v == null && k in keys }
+fun pyreonSchemaWithUndefined(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
+    return value.mapValues { (k, v) -> if (v == null && k in keys) PyreonUndefined else v }
 }
 
 /**

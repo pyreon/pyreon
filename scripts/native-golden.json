@@ -3072,13 +3072,13 @@
       "warnings": 0
     },
     "golden-fixture:form-plugin-declines.tsx|swift": {
-      "sha": "184925651b470b6de9d8743577a96f66d62d43a0ea86ffa8f2636a7215f94c29",
-      "bytes": 289,
+      "sha": "e9e7348eb5d371a865e7de59b666d8254f7f273eee05ac522577d8873d64882e",
+      "bytes": 265,
       "warnings": 9
     },
     "golden-fixture:form-plugin-declines.tsx|kotlin": {
-      "sha": "7557b8af01d2a9ed1e81617d87a00943d6b4eaa51f570cfffe802f84882f21b9",
-      "bytes": 312,
+      "sha": "3cc8d4db93e17ab49f1e52af196ff2fa67b9593f3f465e7023e456c383d63b85",
+      "bytes": 288,
       "warnings": 9
     },
     "golden-fixture:form-plugin-destructure.tsx|swift": {
@@ -3102,13 +3102,13 @@
       "warnings": 1
     },
     "golden-fixture:form-plugin-partial-config.tsx|swift": {
-      "sha": "eed4d80f0385637b894b13dac1a6d2c9277939839ce94f83a4acdbd2a4750df7",
-      "bytes": 738,
+      "sha": "b30d78f9120dbe11770b0279832dd0479b341978a1c9734fc0d3c8896d6d07d7",
+      "bytes": 714,
       "warnings": 1
     },
     "golden-fixture:form-plugin-partial-config.tsx|kotlin": {
-      "sha": "d95e13c2ff076ff98958b8dfe6224eb9a81d9dab51834d8a18e254404ac15b85",
-      "bytes": 724,
+      "sha": "d73179053bb17fbeb20f371f1331f59ad9cfb3134ece59b1e33f8cc0124dcdad",
+      "bytes": 700,
       "warnings": 1
     },
     "golden-fixture:form-plugin-schema-submit.tsx|swift": {
@@ -7412,12 +7412,12 @@
       "warnings": 0
     },
     "golden-fixture:validate-76.tsx|swift": {
-      "sha": "4a481507772ea37d296c713055cdf13d1c785b06859f05202274c8344a62af24",
+      "sha": "dbec084fa8acf85add477e028af2fa9db62226e80cdae69fb89b6952dc7d92f1",
       "bytes": 1255,
       "warnings": 0
     },
     "golden-fixture:validate-76.tsx|kotlin": {
-      "sha": "fadb188f2ad21390b9558765e93a9b6b1daa4d3203bcf2300821e42f213790f7",
+      "sha": "1d674246e905af903c47ebfb9bd37c7eac0c020b302b83829853368aa6d74976",
       "bytes": 1414,
       "warnings": 0
     },
@@ -7882,13 +7882,13 @@
       "warnings": 0
     },
     "registry:@pyreon/form|swift": {
-      "sha": "a2dd27354a4708a5649fd149d8a3fc2b68efcf5ef9b53ef8cad05ac91b9c72e4",
-      "bytes": 331,
+      "sha": "3659e13cf982446567b9f69a83bb886cea71bf1ba51bb8355a7e19cd9cb8e3ab",
+      "bytes": 307,
       "warnings": 0
     },
     "registry:@pyreon/form|kotlin": {
-      "sha": "e32eb99f06914bd08addc4d4d4d8b06ef6017bbd46f75cc54ecfe42d3850c373",
-      "bytes": 350,
+      "sha": "25a22aa44038fea02129535ce11259526289bcfaf5720911e1f287560bd02b71",
+      "bytes": 326,
       "warnings": 0
     },
     "registry:@pyreon/storage|swift": {

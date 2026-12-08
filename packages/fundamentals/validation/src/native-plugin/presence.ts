@@ -132,8 +132,9 @@ function recordPresence(entry: ZodSchemaDefnIR['fields'][number], absent: Absent
 }
 
 /**
- * The dotted paths of a schema's fields (a nested object's as `box.f`, a record value's as `byId.*.f`; a list's
- * elements add no segment): every field (`fields`), and those whose ABSENT key and `null` parse differently
+ * The dotted paths of a schema's fields (a nested object's as `box.f`, a record's values as `byId.*` and their fields
+ * as `byId.*.f`; a list's elements add no segment): every field (`fields`), and those whose ABSENT key (for a record
+ * value, `undefined`) and `null` parse differently
  * (`nilSensitive`): `.optional()` (absent → nil, `null` fails), `.nullable()` (the reverse), any `.default()` /
  * `.catch()` (absent → the default). A required field (both fail) and `.nullish()` / `.nullable().optional()` without a
  * default (both nil) are not sensitive. Only there can a nil whose TypeScript type is both optional and nullable —
@@ -174,6 +175,12 @@ export function schemaPaths(schema: ZodSchemaDefnIR): SchemaPaths {
       out.fields.push(at)
       if (absent !== nul) out.nilSensitive.push(at)
       const t = f.type
+      // A record's values are read by the record: `undefined` fails whatever the value schema, `null` parses to nil
+      // when the values are `.nullable()`, so there the two differ.
+      if (typeof t !== 'string' && t.kind === 'record') {
+        out.fields.push(`${at}.*`)
+        if (t.valueNullable === true) out.nilSensitive.push(`${at}.*`)
+      }
       const inner = nestedSchemaName(t)
       const nested = inner === undefined ? undefined : aux.get(inner)
       if (nested) walk(nested, typeof t !== 'string' && t.kind === 'record' ? `${at}.*` : at, depth + 1)

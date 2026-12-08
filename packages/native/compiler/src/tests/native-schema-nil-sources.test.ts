@@ -3,7 +3,7 @@
 //   - a `Record` of structs at any depth (a record of structs holding a list of structs, a record of records): its
 //     values' nil properties get the same per-property rules as a struct's (`PyreonSchemaNils(each:)`);
 //   - a literal mixing a key whose nil is ABSENT with one whose nil is a `null`: only the absent one is left out, on
-//     both targets (Swift's `pyreonSchemaWithoutAbsent` dropped every nil entry);
+//     both targets (Swift's `pyreonSchemaWithUndefined` dropped every nil entry);
 //   - the build warnings: a value whose type the compiler does not know warns; a both-optional-and-nullable nil warns
 //     only where the schema parses its two nils differently (not for `.nullish()`, not for a property the schema does
 //     not have).
@@ -97,10 +97,10 @@ describe('nils from records at any depth and mixed literals', () => {
     const swift = schemaCode(SRC, 'swift').code
     expect(swift).toContain('PyreonSchemaNils(nested: ["byId": PyreonSchemaNils(each: PyreonSchemaNils(nested: ["items": PyreonSchemaNils(nulls: ["tag"])]))])')
     expect(swift).toContain('PyreonSchemaNils(nested: ["byId": PyreonSchemaNils(each: PyreonSchemaNils(nested: ["sub": PyreonSchemaNils(each: PyreonSchemaNils(absent: ["tag"]))]))])')
-    expect(swift).toContain('pyreonSchemaWithoutAbsent(["id": "i", "other": (other).map { $0 as Any }, "tag": (b ? t : nil).map { $0 as Any } ?? NSNull()], ["other"])')
+    expect(swift).toContain('pyreonSchemaWithUndefined(["id": "i", "other": (other).map { $0 as Any }, "tag": (b ? t : nil).map { $0 as Any } ?? NSNull()], ["other"])')
     const kotlin = schemaCode(SRC, 'kotlin').code
     expect(kotlin).toContain('PyreonSchemaNils(nested = mapOf("byId" to PyreonSchemaNils(each = PyreonSchemaNils(nested = mapOf("items" to PyreonSchemaNils(nulls = setOf("tag")))))))')
-    expect(kotlin).toContain('pyreonSchemaWithoutAbsent(mapOf<String, Any?>("id" to "i", "other" to other, "tag" to if (b) t else null), setOf("other"))')
+    expect(kotlin).toContain('pyreonSchemaWithUndefined(mapOf<String, Any?>("id" to "i", "other" to other, "tag" to if (b) t else null), setOf("other"))')
   })
 
   it('a Record of lists of structs (no schema reads one): the list adds no level, its structs get the rule', () => {
@@ -181,7 +181,7 @@ ${body}
   })
 
   it('warns by name for `a && b` with a non-boolean `b` (no native lowering), not for a boolean one', () => {
-    // A plain `string` operand: the compiler's own `&&` warning names it; an optional one: the schema plugin does.
+    // The compiler's own `&&` warning names every non-boolean operand, plain or optional (the plugin adds none).
     for (const t of ['string', 'string | undefined', 'string | null']) {
       const ws = warningsOf(`export function f(v: ${t}, b: boolean) { return Opt.parse({ id: "i", tag: b && v }) }`)
       expect(ws.filter((w) => w.includes('non-boolean'))).toHaveLength(1)
@@ -192,6 +192,33 @@ ${body}
 
   it('warns for an untyped literal value, not for a form read emitted with a literal default', () => {
     expect(warningsOf('export function f(v: any) { return Opt.parse({ id: "i", tag: v }) }').filter((w) => w.includes('does not know'))).toHaveLength(1)
+  })
+
+  // Review round 6, C3: whether a value can be nil is a TYPE the read declares (the form plugin types `form.values()`
+  // from its initial values, and `onSubmit`'s `values` the same), never a pattern matched on emitted text.
+  describe('a form read is typed by the form plugin, not recognised by its emitted text', () => {
+    const formSrc = (read: string): string => `import { useForm } from '@pyreon/form'
+import { zodSchema } from '@pyreon/validation'
+import { z } from 'zod'
+import { Stack, Text } from '@pyreon/primitives'
+export const Opt = zodSchema(z.object({ tag: z.string().optional() }))
+export function C() {
+  const form = useForm({ initialValues: { name: '' }, onSubmit: (values) => { Opt.parse({ tag: values.name }) } })
+  const ok = () => Opt.parse({ tag: ${read} }).ok
+  return <Stack><Text>{ok() ? 'y' : 'n'}</Text></Stack>
+}`
+    it.each(['swift', 'kotlin'] as const)('%s: `form.values().name` and `values.name` go in bare, with no warning', (target) => {
+      const { code, warnings } = schemaCode(formSrc('form.values().name'), target)
+      expect(warnings).toEqual([])
+      expect(code).not.toContain('pyreonSchemaUntyped')
+      expect(code).toContain(target === 'swift' ? '["tag": (form.values["name"] ?? "")]' : '"tag" to (form.values.value["name"] ?: "")')
+    })
+    it.each(['swift', 'kotlin'] as const)('%s: a read the form does not type is floored and warned, though its text has the same shape', (target) => {
+      // `notAKey` is not an initial value: its read emits the same `(… ?? "")` text, and is not typed.
+      const { code, warnings } = schemaCode(formSrc('form.values().notAKey'), target)
+      expect(code).toContain(target === 'swift' ? 'pyreonSchemaUntyped((form.values["notAKey"] ?? ""))' : 'pyreonSchemaUntyped((form.values.value["notAKey"] ?: ""))')
+      expect(warnings.filter((w) => w.includes('does not know'))).toHaveLength(1)
+    })
   })
 
   it('names the schema of an inline adapter call too', () => {

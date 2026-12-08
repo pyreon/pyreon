@@ -25,7 +25,7 @@ public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
     /// The failure of reading `field` from `input`: `missing` when there is no value at all, else `wrongType`.
     public static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError {
         let raw = input[field]
-        return raw == nil || raw is PyreonTypedNil ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
+        return raw == nil || raw is PyreonTypedNil || raw is PyreonUndefined ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
     }
 
     /// The same text Kotlin's PyreonSchemaError carries as its message, so a caught Pet.parse(x) failure
@@ -59,10 +59,25 @@ public struct PyreonTypedNil {
     public init() {}
 }
 
-/// The value an optional field holds, or nil when it holds none: an absent key, a typed nil, and, when the field
-/// accepts one, a JSON `null` (`NSNull`). A `null` the field does not accept is returned and fails the type check.
+/// A value that was `undefined` on the web where its key is PRESENT: a `Record`'s value typed `T | undefined`, or an
+/// object literal's `{ f: undefined }`. The web keeps the difference from a missing key, and so do the readers: an
+/// object FIELD reads it as an absent key (`pyreonSchemaPresent`, `pyreonSchemaAbsent`), any other reader (a
+/// `z.record` value) finds no value of its type and rejects it, as zod does.
+public struct PyreonUndefined {
+    public init() {}
+}
+
+/// Whether an object field's key is absent: missing, or holding `undefined` (`PyreonUndefined`).
+public func pyreonSchemaAbsent(_ input: [String: Any], _ key: String) -> Bool {
+    guard let raw = input[key] else { return true }
+    return raw is PyreonUndefined
+}
+
+/// The value an optional field holds, or nil when it holds none: an absent key (or one holding `undefined`), a typed
+/// nil, and, when the field accepts one, a JSON `null` (`NSNull`). A `null` the field does not accept is returned and
+/// fails the type check.
 public func pyreonSchemaPresent(_ input: [String: Any], _ key: String, acceptsNull: Bool) -> Any? {
-    guard let raw = input[key], !(raw is PyreonTypedNil) else { return nil }
+    guard let raw = input[key], !(raw is PyreonTypedNil), !(raw is PyreonUndefined) else { return nil }
     return acceptsNull && raw is NSNull ? nil : raw
 }
 
@@ -210,8 +225,10 @@ public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] {
 /// (`f?: T`) are left out when nil, `nulls` keys (`f: T | null`) are a JSON `null`, `nested` applies the same to a
 /// struct-valued property (or to every element of a list of structs), and `each` to every value of a `Record` (a
 /// map is a dictionary too, so the emit says which rules are a map's). `nilValues` says what a `Record`'s nil VALUE
-/// is: `"null"` a JSON `null` (`Record<string, T | null>`), `"absent"` no entry (`T | undefined`). A property whose type is both (`f?: T | null`)
-/// is in neither set and stays a `PyreonTypedNil`. A class: `each` holds one of its own kind.
+/// is: `"null"` a JSON `null` (`Record<string, T | null>`), `"absent"` a `PyreonUndefined` (`T | undefined`: an
+/// object field reads it as an absent key, a `z.record` rejects it), `"either"` a `PyreonTypedNil` (`T | null |
+/// undefined`, as a property typed both). A property whose type is both (`f?: T | null`) is in neither set and stays a
+/// `PyreonTypedNil`. A class: `each` holds one of its own kind.
 public final class PyreonSchemaNils {
     public let absent: Set<String>
     public let nulls: Set<String>
@@ -234,7 +251,7 @@ public final class PyreonSchemaNils {
         if let each { object = object.mapValues(each.apply) }
         if let nilValues {
             for (key, v) in object where v is NSNull || v is PyreonTypedNil {
-                if nilValues == "null" { object[key] = NSNull() } else { object.removeValue(forKey: key) }
+                object[key] = pyreonSchemaNilValue(nilValues)
             }
         }
         for key in absent where object[key] is PyreonTypedNil { object.removeValue(forKey: key) }
@@ -243,6 +260,15 @@ public final class PyreonSchemaNils {
             if let inner = object[key] { object[key] = rules.apply(inner) }
         }
         return object
+    }
+}
+
+/// A `Record`'s nil value by its `PyreonSchemaNils.nilValues` rule: a JSON `null`, `undefined`, or a typed nil.
+public func pyreonSchemaNilValue(_ rule: String) -> Any {
+    switch rule {
+    case "null": return NSNull()
+    case "absent": return PyreonUndefined()
+    default: return PyreonTypedNil()
     }
 }
 
@@ -256,12 +282,13 @@ public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) 
     nils.apply(pyreonSchemaValue(value))
 }
 
-/// An object literal whose values' nils mean an ABSENT key (`T | undefined`): those `keys` are left out when nil. Any
-/// other nil entry (a `null` the literal means) is a JSON `null` (`NSNull`), never dropped, as in Kotlin's twin.
-public func pyreonSchemaWithoutAbsent(_ object: [String: Any?], _ keys: Set<String>) -> [String: Any] {
+/// An object literal whose values' nils are `undefined` (`T | undefined`): those `keys` hold a `PyreonUndefined` when
+/// nil (an object field reads it as an absent key, a `z.record` rejects it). Any other nil entry (a `null` the literal
+/// means) is a JSON `null` (`NSNull`), as in Kotlin's twin.
+public func pyreonSchemaWithUndefined(_ object: [String: Any?], _ keys: Set<String>) -> [String: Any] {
     var out: [String: Any] = [:]
     for (key, value) in object {
-        if let value { out[key] = value } else if !keys.contains(key) { out[key] = NSNull() }
+        if let value { out[key] = value } else { out[key] = keys.contains(key) ? PyreonUndefined() : NSNull() }
     }
     return out
 }

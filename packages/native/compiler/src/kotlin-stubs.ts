@@ -1202,7 +1202,7 @@ sealed class PyreonSchemaError(message: String) : Exception(message) {
     companion object {
         /** The failure of reading \`field\` from \`input\`: [Missing] when there is no value at all, else [WrongType]. */
         fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =
-            if (!input.containsKey(field) || input[field] === PyreonTypedNil) Missing(field, expected) else WrongType(field, expected)
+            if (!input.containsKey(field) || input[field] === PyreonTypedNil || input[field] === PyreonUndefined) Missing(field, expected) else WrongType(field, expected)
     }
 }
 
@@ -1276,8 +1276,7 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
             if (k !is String) continue
             if (v === PyreonTypedNil && k in absent) continue
             val nil = v == null || v === PyreonTypedNil
-            if (nil && nilValues == "absent") continue
-            val own = if (nil && nilValues == "null") null else if (each != null) each.apply(v) else v
+            val own = if (nil && nilValues != null) pyreonSchemaNilValue(nilValues) else if (each != null) each.apply(v) else v
             out[k] = if (own === PyreonTypedNil && k in nulls) null else nested[k]?.apply(own) ?: own
         }
         return out
@@ -1287,15 +1286,22 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
 inline fun <reified T> pyreonSchemaInput(value: T, nils: PyreonSchemaNils): Map<String, Any?> = emptyMap()
 @Suppress("UNUSED_PARAMETER")
 inline fun <reified T> pyreonSchemaValue(value: T, nils: PyreonSchemaNils): Any? = null
-fun pyreonSchemaWithoutAbsent(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
-    return value.filterNot { (k, v) -> v == null && k in keys }
+fun pyreonSchemaNilValue(rule: String): Any? = when (rule) {
+    "null" -> null
+    "absent" -> PyreonUndefined
+    else -> PyreonTypedNil
+}
+fun pyreonSchemaWithUndefined(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
+    return value.mapValues { (k, v) -> if (v == null && k in keys) PyreonUndefined else v }
 }
 fun pyreonSchemaUntyped(value: Any?): Any? = value
 object PyreonTypedNil
+object PyreonUndefined
+fun pyreonSchemaAbsent(input: Map<String, Any?>, key: String): Boolean = !input.containsKey(key) || input[key] === PyreonUndefined
 fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean {
     if (!input.containsKey(key)) return false
     val raw = input[key]
-    return raw !== PyreonTypedNil && !(acceptsNull && raw == null)
+    return raw !== PyreonTypedNil && raw !== PyreonUndefined && !(acceptsNull && raw == null)
 }
 fun pyreonSchemaIsNull(value: Any?): Boolean = value == null || value === PyreonTypedNil
 

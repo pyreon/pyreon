@@ -1536,9 +1536,12 @@ export function forMissingByWarning(what: string, target: 'swift' | 'kotlin'): s
  * sides are boolean-or-unresolvable. See `nonBooleanLogicalWarning` for why
  * this warns rather than desugars, and why `unknown` must stay silent.
  *
- * `null` / `undefined` operands are excluded on purpose: `x && y` where `x` is
- * nullable is a shape the OPTIONAL machinery already handles at the condition
- * seam, and flagging it here would fire on correct code.
+ * A bare `null` / `undefined` operand stays silent. An OPTIONAL operand
+ * (`string | undefined`, `boolean | null`) is named: neither target's `&&` /
+ * `||` takes one, in value position or in a condition (`if (b && v)` emitted
+ * `if b && v`, which does not compile), and it reached the verbatim emit with
+ * no warning. The optional machinery lowers a BARE optional condition
+ * (`if (v)`), never one inside a `&&` / `||` that reaches this path.
  */
 export function classifyNonBooleanLogicalOperand(t: TypeIR): { name: string } | undefined {
   switch (t.kind) {
@@ -1558,10 +1561,25 @@ export function classifyNonBooleanLogicalOperand(t: TypeIR): { name: string } | 
       // A named struct / data class. `Promise` is excluded — an awaited value
       // is not a truthiness test anyone writes here.
       return t.name === 'Promise' ? undefined : { name: t.name }
+    case 'union': {
+      // An optional (`T | undefined`, `boolean | null`) or a union of kinds: neither target's `&&` / `||` takes one
+      // (Swift "optional type cannot be used as a boolean", Kotlin "condition type mismatch"), in value position or
+      // in a condition, so it is named. A union the inferer could not resolve a branch of stays silent.
+      if (t.branches.some((b) => b.kind === 'unknown')) return undefined
+      return { name: t.branches.map(typeNameForLogical).join(' | ') }
+    }
     default:
-      // boolean, union, function, null, undefined, unknown — silent.
+      // boolean, function, null, undefined, unknown — silent.
       return undefined
   }
+}
+
+/** A union branch's name in the non-boolean `&&` / `||` warning. */
+function typeNameForLogical(t: TypeIR): string {
+  if (t.kind === 'typeRef') return t.name
+  if (t.kind === 'union') return t.branches.map(typeNameForLogical).join(' | ')
+
+  return t.kind
 }
 
 /**
