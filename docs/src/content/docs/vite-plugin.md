@@ -232,7 +232,7 @@ interface PyreonCollapseOptions {
 | ----------- | --------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plain`     | `boolean` | No                    | Compile every app module (outside `node_modules`) as Plain Mode — no `'use plain'` directive needed; a module opts out with `'use classic'`. Default `false`. See [Plain Mode](/docs/plain-mode). |
 | `include` / `exclude` | `FilterPattern` | No | Restrict/exclude which modules the JSX transform runs on. Default: every JSX-bearing module except `node_modules` (where only `@pyreon/*` packages are transformed). |
-| `compat`    | `'react' \| 'vue' \| 'solid' \| 'svelte' \| 'preact'` | No | Alias an existing framework's imports (`react`, `react-dom`, `vue`, …) to Pyreon's matching compat layer — drop-in migration with zero source changes. |
+| `compat`    | `'react' \| 'vue' \| 'solid' \| 'svelte' \| 'preact'` | No | Alias an existing framework's imports (`react`, `react-dom`, `vue`, …) to Pyreon's matching compat layer, so JS / TSX code that imports them runs on Pyreon. Not a zero-change migration: templates and single-file components (`.vue`, `.svelte`) are not compiled and must be rewritten as JSX, and each layer documents the APIs it does not support (see the compat pages). |
 | `ssr`       | `object`  | No                    | Enable SSR dev middleware. When provided, the plugin adds middleware to Vite's dev server that handles server-rendered requests.                                                        |
 | `ssr.entry` | `string`  | Yes (if `ssr` is set) | Path to the server entry file, relative to the project root. This file must export a `handler` function (or a default export) with the signature `(req: Request) => Promise<Response>`. |
 | `islands`   | `boolean` | No                    | Auto-discover `island()` declarations + emit a virtual registry. Default: `true`. Set `false` to opt out of auto-registration (e.g., when using `hydrateIslands({ ... })` manually).    |
@@ -519,6 +519,8 @@ When `--ssr` is passed to `vite build`, the plugin detects `env.isSsrBuild === t
 
 - `build.ssr: true` -- Tells Vite to build for server (no code splitting, no CSS extraction)
 - `build.rollupOptions.input` -- Uses your server entry as the input
+
+Every `@pyreon/*` package is bundled into the server (`ssr.noExternal`). Their optional peer dependencies (`docx`, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document`, `ws` for `@pyreon/sync`, the `@codemirror/lang-*` packages for `@pyreon/code`, `sharp` for `@pyreon/zero`) follow Vite's usual rules: one you installed in your app stays an external import that Node loads at runtime, one you did not install becomes a stub that throws when it is used, and one your `ssr.noExternal` names is bundled. A peer imported lazily (`await import(...)`) is needed only when its feature runs; one imported statically (`@pyreon/sync/server` imports `ws`) is needed when the server starts. The plugin adds one rule: in a production node SSR build, a peer that resolves only from inside the `@pyreon/*` package (a workspace or linked install, where the peer is that package's devDependency) also stays external instead of being bundled. Edge builds (`ssr.noExternal: true`, `ssr.target: 'webworker'`) are unchanged.
 
 ### Production Server
 

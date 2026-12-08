@@ -165,6 +165,16 @@ export interface IrModel {
    * synthesized (a hoisted recursive schema, a request/response split).
    */
   source?: IrModelSource | undefined;
+  /**
+   * The name before the TypeScript identifier rules made `name` of it
+   * (`typeStem`): the spec's name in PascalCase, without TypeScript's `_` for a
+   * global or keyword, its `Model` for a name the emitted TypeScript binds, or
+   * the number that tells two TypeScript names apart (`Error`, never `Error_` /
+   * `Error_2`). An emitter for ANOTHER language names the model from this by its
+   * own rules. `naming.model` sets it to the chosen name. Absent on a document a
+   * plugin built: `name` is used then.
+   */
+  stem?: string | undefined;
 }
 
 /** A declared model's identity in the input document. */

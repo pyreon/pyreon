@@ -41,7 +41,9 @@ beforeAll(() => {
   cpSync(join(ROOT, 'package.json'), join(fixture, 'package.json'))
   mkdirSync(join(fixture, 'src', 'verify'), { recursive: true })
   cpSync(join(ROOT, 'src', 'verify', 'lower.ts'), join(fixture, 'src', 'verify', 'lower.ts'))
-  // This entry has only type imports besides the optional native packages. Keep
+  cpSync(join(ROOT, 'src', 'verify', 'native-auth.ts'), join(fixture, 'src', 'verify', 'native-auth.ts'))
+  // This entry imports its sibling `native-auth.ts` (which has only type imports) and, besides those, only types
+  // and the optional native packages. Keep
   // the real package metadata and JS builder; omit unrelated entries and DTS.
   writeFileSync(
     join(fixture, 'vl-tools.config.mjs'),

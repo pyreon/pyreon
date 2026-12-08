@@ -121,7 +121,8 @@ const page = useUrlState('page', 1)
 
 const active = useUrlState('active', false)
 // URL ?active=true  →  active() === true
-// URL ?active=1     →  active() === false  (only "true" is true)
+// URL ?active=1     →  active() === true   ("true" and "1" are true, "false" and "0" false)
+// URL ?active=yes   →  active() === false  (anything else is the default)
 ```
 
 :::warning[Match the default's type to the desired coercion]
@@ -343,7 +344,7 @@ tags()                              // ['typescript', 'pyreon']
 An empty array (or one equal to the default array) removes the parameter, consistent with the [default-cleanup rule](#default-values-clean-the-url).
 
 :::note[`comma` vs `repeat`]
-Use `comma` for the shortest URLs. Use `repeat` if your values may legitimately contain commas (the comma encoder splits on `,` so a value like `"a,b"` would be read back as two entries). Repeat format avoids that ambiguity.
+Use `comma` for the shortest URLs. A value that contains a comma still round-trips: the comma format escapes `,` inside an element (and `%`, so the escape is reversible), so `["a,b", "c"]` reads back as two entries, `"a,b"` and `"c"`. Use `repeat` when another system reads or writes the URL and expects `?tags=a&tags=b`.
 :::
 
 ## Custom Serializers
@@ -393,13 +394,14 @@ import { setUrlRouter } from '@pyreon/url-state'
 
 const router = useRouter()
 setUrlRouter(router)
-// useUrlState now calls router.replace(url) for every write
+// useUrlState now writes through the router: router.replace(url) by default,
+// router.push(url) for a signal created with { replace: false }
 ```
 
 `setUrlRouter` takes any object with a `replace(path)` method (the `UrlRouter` interface) — you are not forced to use `@pyreon/router`.
 
-:::warning[When a router is set, the `replace` option is ignored]
-With a router registered, **every** URL write goes through `router.replace(url)` regardless of the per-signal `replace` option — there is no `pushState` path through the router. Register the router before any `useUrlState` write that should be routed; calling `setUrlRouter` afterwards only affects subsequent writes.
+:::note[The `replace` option with a router]
+With a router registered, a write goes through `router.replace(url)`, and a write from a signal created with `replace: false` goes through `router.push(url)`, so the user can press Back to undo it. Both pass `{ scroll: false, viewTransition: false }` as the second argument, because a parameter write edits the current page. A router without a `push` method falls back to `replace` and warns once in development. Register the router before any `useUrlState` write that should be routed; calling `setUrlRouter` afterwards only affects subsequent writes.
 :::
 
 :::note[Register the router after it exists]
@@ -496,13 +498,17 @@ Configure `useUrlState` to write URLs through a router instead of the raw histor
 function setUrlRouter(router: UrlRouter | null): void
 
 interface UrlRouter {
-  replace(path: string): void | Promise<void>
+  replace(path: string, options?: UrlNavigateOptions): void | Promise<unknown>
+  // Optional: used for writes from a signal created with { replace: false }
+  push?(path: string, options?: UrlNavigateOptions): void | Promise<unknown>
+  // Optional: where the route lives ('history' when absent). @pyreon/router's useRouter() provides it.
+  mode?: 'history' | 'hash' | 'memory'
 }
 ```
 
 ### `batchUrlUpdates(fn)`
 
-Collapse every `useUrlState` write invoked inside `fn` into ONE history entry (one `replaceState` / `pushState` / `router.replace`). Returns whatever `fn` returns. Signal values update synchronously inside the batch; debounce is bypassed; if any write used `replace: false`, the batched write is a `pushState`.
+Collapse every `useUrlState` write invoked inside `fn` into ONE history entry (one `replaceState` / `pushState` / `router.replace` / `router.push`). Returns whatever `fn` returns. Signal values update synchronously inside the batch; debounce is bypassed; if any write used `replace: false`, the batched write is a `pushState`.
 
 ```ts
 function batchUrlUpdates<T>(fn: () => T): T
@@ -523,7 +529,7 @@ The callable signal returned for each parameter.
 
 | Property         | Type                   | Default   | Description                                                              |
 | ---------------- | ---------------------- | --------- | ------------------------------------------------------------------------ |
-| `replace`        | `boolean`              | `true`    | `replaceState` (true) vs `pushState` (false). Ignored when a router is set |
+| `replace`        | `boolean`              | `true`    | `replaceState` (true) vs `pushState` (false); with a router, `router.replace` vs `router.push` |
 | `debounceMs`       | `number`               | `0`       | Milliseconds to debounce URL writes (signal updates stay synchronous)    |
 | `arrayFormat`    | `ArrayFormat`          | `'comma'` | Array encoding strategy                                                  |
 | `clearOnDefault` | `boolean`              | `true`    | Drop the param when it equals the default; `false` keeps it written      |

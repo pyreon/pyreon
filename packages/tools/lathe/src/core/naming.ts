@@ -80,6 +80,18 @@ function title(w: string): string {
 }
 
 /**
+ * A type name with no language's rules applied yet: PascalCase, and a leading
+ * digit prefixed (`pet-owner` -> `PetOwner`, `UserID` -> `UserId`, `Error_` ->
+ * `Error`). {@link typeIdent} adds TypeScript's suffix to it; the `swift` /
+ * `kotlin` plugins add THEIR rule to it (`Error` -> `ErrorModel`, #4943), so
+ * neither inherits a suffix meant for the other (`IrModel.stem`).
+ */
+export function typeStem(input: string): string {
+  const out = pascal(input)
+  return /^[0-9]/.test(out) ? `_${out}` : out
+}
+
+/**
  * Make a string safe to use as a bare identifier on every target.
  *
  * A leading digit is prefixed rather than dropped (`2fa` -> `_2fa`), because
@@ -95,8 +107,7 @@ export function ident(input: string): string {
 
 /** {@link ident}, but PascalCase — for types, models and components. */
 export function typeIdent(input: string): string {
-  let out = pascal(input)
-  if (/^[0-9]/.test(out)) out = `_${out}`
+  let out = typeStem(input)
   if (RESERVED.has(out) || TYPE_RESERVED.has(out)) out = `${out}_`
   return out
 }

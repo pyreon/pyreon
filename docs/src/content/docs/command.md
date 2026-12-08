@@ -519,6 +519,8 @@ export const Localized = () => (
 
 `palette.messages` gives the current words: each read of a field resolves it again. In a layout of your own, read it inside an accessor (`aria-label={() => palette.messages.back}`), because a component body runs once.
 
+`palette.messages` is typed `Readonly<PaletteMessages>`, and its text fields are read-only at run time too: assigning to one throws (`results`, `failed` and `unavailable` are plain properties). Pass the words to `createPalette` or `<CommandPalette>` instead. The `messages` option is typed `Partial<PaletteMessagesInput>` (any subset of the words), and the functions in it (`results`, `failed`, `unavailable`) are called without `this`: close over a value instead of reading another field through `this`. Upgrading from 0.55: see [Command palette words, errors and retry](/docs/upgrading-to-v1#command-palette-words-errors-and-retry).
+
 ### Styling
 
 `@pyreon/command/style.css` is a small default look (system colours, logical properties so it mirrors in right-to-left text, larger targets on touch, an opening animation only when the user has not asked for reduced motion). Or style the classes: `pcmd` (the dialog), `pcmd-panel`, `pcmd-header`, `pcmd-input`, `pcmd-btn` (`pcmd-back`, `pcmd-close`), `pcmd-list`, `pcmd-group`, `pcmd-heading`, `pcmd-item`, `pcmd-title`, `pcmd-subtitle`, `pcmd-reason`, `pcmd-mark`, `pcmd-kbd`, `pcmd-empty`, `pcmd-loading`, `pcmd-error`, `pcmd-retry`. State is on data attributes: `data-active`, `data-disabled`, `data-recent`, `data-page`, `data-running`. Colours and sizes are custom properties on `.pcmd` (`--pcmd-bg`, `--pcmd-fg`, `--pcmd-active-bg`, `--pcmd-width`, ...).

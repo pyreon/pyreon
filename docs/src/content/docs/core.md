@@ -779,18 +779,20 @@ function ThemedButton() {
 Provide a context value to all descendants. Automatically handles cleanup on unmount. This is the recommended way to provide context inside components.
 
 ```tsx
-import { createContext, provide, useContext } from '@pyreon/core'
+import { createReactiveContext, provide, useContext, type VNodeChild } from '@pyreon/core'
 
-const ThemeContext = createContext('light')
+const ThemeContext = createReactiveContext('light')
 
 function ThemeProvider(props: { mode: string; children: VNodeChild }) {
-  provide(ThemeContext, props.mode)
+  // Provide an accessor: `props.mode` is read again whenever the parent changes it.
+  // `provide(ThemeContext, props.mode)` would hand descendants the value at setup, once.
+  provide(ThemeContext, () => props.mode)
   return <>{props.children}</>
 }
 
 function ThemedContent() {
-  const mode = useContext(ThemeContext) // "dark"
-  return <div class={mode}>Themed content</div>
+  const mode = useContext(ThemeContext) // () => "dark"
+  return <div class={() => mode()}>Themed content</div>
 }
 
 // Usage

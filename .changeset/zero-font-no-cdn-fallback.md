@@ -7,7 +7,7 @@
 
 The download is sturdier and stricter:
 
-- It is retried 4 times, waiting 1 s, 3 s and 9 s, inside the 60 s deadline.
+- It makes up to 4 attempts (3 retries), waiting 1 s, 3 s and 9 s between them, inside the 60 s deadline.
 - A 200 that is not a usable stylesheet counts as a failure and is never cached: an empty body, a proxy's HTML block page, or CSS with no `@font-face` or font file. A poisoned cache entry from an earlier build is dropped. Before, an empty 200 linked the Google CDN even under `'error'`.
 - Google URLs reach the HTML only by choice: in dev, with `selfHost: false`, or through the explicit fallback.
 - The download cache defaults to `node_modules/.cache/zero-fonts`, which a fresh install, a new CI runner or a new Docker layer does not keep. `PYREON_FONT_CACHE_DIR` moves it to a directory CI can cache or an image can carry.

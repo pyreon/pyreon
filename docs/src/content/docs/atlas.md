@@ -241,7 +241,7 @@ Explicit entries win — Vite matches in order, and these are placed first.
 pyreon atlas dev . --port=5210
 ```
 
-The workbench is a `@pyreon/zero` app that ships inside `@pyreon/atlas` (`/` and `/:component` file routes under one layout), served by zero's dev mode with the real Pyreon compiler over your source. Your components are imported by absolute path, so your own `src/routes` and `index.html` are never touched. `atlas dev` and `atlas build` need `vite`, `@pyreon/vite-plugin` and `@pyreon/zero` as dev dependencies (`atlas scan` needs none of them):
+The workbench is a `@pyreon/zero` app that ships inside `@pyreon/atlas` (`/` and `/:component` file routes under one layout), served by zero's dev mode with the real Pyreon compiler over your source. Your components are imported by absolute path, so your own `src/routes` and `index.html` are never touched. `atlas dev` and `atlas build` need `vite` (`^8.3.8`, the range `@pyreon/zero` requires; Vite 6 and 7 do not work), `@pyreon/vite-plugin` and `@pyreon/zero` as dev dependencies (`atlas scan` needs none of them):
 
 ```bash
 bun add -d vite @pyreon/vite-plugin @pyreon/zero
