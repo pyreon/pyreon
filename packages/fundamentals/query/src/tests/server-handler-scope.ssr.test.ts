@@ -336,7 +336,6 @@ describe('rounds 1–6: middleware state never reaches the page', () => {
     const isr = createServer({ routes, config: { mode: 'isr', isr: { revalidate: 60 } }, middleware: [mw] })
     const isrAlice = await isr(new Request('http://x/q'))
     bodies.push(await isrAlice.text())
-    await sleep(5)
     const anon = await isr(new Request('http://x/q'))
     bodies.push(await anon.text())
     // No locals: nothing marks the request (no over-marking, D3/O1), so the

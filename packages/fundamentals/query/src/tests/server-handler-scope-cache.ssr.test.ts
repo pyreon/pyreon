@@ -260,17 +260,28 @@ describe('ISR decides from the mark, never from a header (H1)', () => {
   })
 
   it('a marked request never coalesces onto, or leads, a shared render', async () => {
+    // Deterministic: the anonymous render is held open (its loader waits on a
+    // gate) while the signed-in requests arrive, so they COULD coalesce onto
+    // it; the gate opens only once all three are in flight.
+    let entered = (): void => undefined
+    const anonInRender = new Promise<void>((r) => (entered = r))
+    let release = (): void => undefined
+    const gate = new Promise<void>((r) => (release = r))
     const Slow: ComponentFn = () => h('p', null, `Hi ${String(useRequestLocals().user ?? 'guest')}`)
     const isr = createServer({
-      routes: [{ path: '/q', component: Slow, loader: async () => sleep(20) }],
+      routes: [{ path: '/q', component: Slow, loader: async () => {
+        entered()
+        await gate
+      } }],
       config: { mode: 'isr', isr: { revalidate: 60 } },
       middleware: [auth],
     })
-    const [alice, anon, bob] = await Promise.all([
-      isr(new Request('http://x/q', { headers: ALICE })),
-      isr(new Request('http://x/q')),
-      isr(new Request('http://x/q', { headers: { 'x-forwarded-email': 'bob@x' } })),
-    ])
+    const anonP = isr(new Request('http://x/q'))
+    await anonInRender
+    const aliceP = isr(new Request('http://x/q', { headers: ALICE }))
+    const bobP = isr(new Request('http://x/q', { headers: { 'x-forwarded-email': 'bob@x' } }))
+    release()
+    const [alice, anon, bob] = await Promise.all([aliceP, anonP, bobP])
     expect(p(await alice.text())).toBe('<p>Hi alice@x</p>')
     expect(p(await anon.text())).toBe('<p>Hi guest</p>')
     expect(p(await bob.text())).toBe('<p>Hi bob@x</p>')
@@ -404,20 +415,31 @@ describe('ISR background revalidation is detached from the triggering visitor', 
   it('runs in the context the ISR handler was created in, not the request’s (a foreign AsyncLocalStorage)', async () => {
     const foreign = new AsyncLocalStorage<string>()
     const seenInRender: (string | undefined)[] = []
+    // Deterministic: the clock is moved past the window, and the background
+    // revalidation's render resolves a promise instead of being waited for.
+    let revalidated = (): void => undefined
+    const secondRender = new Promise<void>((r) => (revalidated = r))
     const Page: ComponentFn = () => {
       seenInRender.push(foreign.getStore())
+      if (seenInRender.length === 2) revalidated()
       return h('p', null, 'x')
     }
-    const isr = createServer({ routes: [{ path: '/q', component: Page }], config: { mode: 'isr', isr: { revalidate: 0.001 } } })
-    await (await isr(new Request('http://x/q'))).text()
-    await sleep(5)
-    await foreign.run('alice-span', async () => {
-      const stale = await isr(new Request('http://x/q'))
-      expect(stale.headers.get('x-isr-cache')).toBe('STALE')
-      await stale.text()
-    })
-    await sleep(20)
-    expect(seenInRender).toEqual([undefined, undefined])
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const isr = createServer({ routes: [{ path: '/q', component: Page }], config: { mode: 'isr', isr: { revalidate: 60 } } })
+      await (await isr(new Request('http://x/q'))).text()
+      clock.mockReturnValue(now + 61_000)
+      await foreign.run('alice-span', async () => {
+        const stale = await isr(new Request('http://x/q'))
+        expect(stale.headers.get('x-isr-cache')).toBe('STALE')
+        await stale.text()
+      })
+      await secondRender
+      expect(seenInRender).toEqual([undefined, undefined])
+    } finally {
+      clock.mockRestore()
+    }
   })
 })
 
