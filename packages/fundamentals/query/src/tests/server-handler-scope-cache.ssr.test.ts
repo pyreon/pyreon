@@ -394,6 +394,31 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     expect([denied.status, await denied.text(), runs]).toEqual([401, 'denied', 4])
   })
 
+  it.each(shapes.filter(([label]) => !label.includes('keepCacheFront')))('%s: the SAME Request handled twice (a retrying wrapper) runs the middleware both times', async (_label, make) => {
+    let runs = 0
+    const counted: Middleware = (ctx) => {
+      runs++
+      tagged(ctx)
+      ctx.headers.set('x-frame-options', 'DENY')
+    }
+    const isr = make([counted])
+    await (await isr(new Request('http://x/q'))).text() // the shared entry exists
+    const anon = new Request('http://x/q')
+    const alice = new Request('http://x/q', { headers: ALICE })
+    const seen: string[] = []
+    for (const req of [anon, anon, alice, alice]) {
+      const before = runs
+      const res = await isr(req)
+      seen.push(`${res.headers.get('x-isr-cache')} ${p(await res.text())} xfo=${res.headers.get('x-frame-options')} mw=${runs - before}`)
+    }
+    expect(seen).toEqual([
+      'HIT <p>Hi guest</p> xfo=DENY mw=1',
+      'HIT <p>Hi guest</p> xfo=DENY mw=1',
+      'BYPASS <p>Hi alice@x</p> xfo=DENY mw=1',
+      'BYPASS <p>Hi alice@x</p> xfo=DENY mw=1',
+    ])
+  })
+
   it('a wrapper that hides the front: dev warns once with the fix (keepCacheFront), and middleware runs only on a MISS', async () => {
     let runs = 0
     const inner = createHandler({ App, routes, middleware: [() => void runs++] })
@@ -403,6 +428,13 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     const said = warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))
     expect(said).toHaveLength(1)
     expect(String(said[0]?.[0])).toContain('[Pyreon] createISRHandler cached a handler whose middleware ran AFTER the cache lookup')
+  })
+
+  it('a wrapper that hides zero’s createServer: the warning is said exactly once', async () => {
+    const server = createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } }, middleware: [tagged] })
+    const isr = createISRHandler((req: Request) => server(req), { revalidate: 60 })
+    await (await isr(new Request('http://x/q'))).text()
+    expect(warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))).toHaveLength(1)
   })
 
   it('the response hooks middleware registers run on a HIT too, and once on a MISS', async () => {

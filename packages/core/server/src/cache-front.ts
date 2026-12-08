@@ -213,9 +213,15 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
       if (ctx instanceof Response) return ctx
       const state = { ctx, rendered: false }
       carried.set(req, state)
-      const res = await cached(req)
+      try {
+        const res = await cached(req)
 
-      return state.rendered ? res : _applyMiddlewareHeaders(res, ctx.headers)
+        return state.rendered ? res : _applyMiddlewareHeaders(res, ctx.headers)
+      } finally {
+        // Only for this pass: the same Request handled again (a retry) runs
+        // the chain again. An inner front's pass ends before this one does.
+        carried.delete(req)
+      }
     },
     middlewareHeaders: (req) => names.get(req),
     enter(req) {
@@ -227,6 +233,8 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
       }
       if (process.env.NODE_ENV !== 'production' && !warnedHidden && _frontlessRenders.has(req)) {
         warnedHidden = true
+        // Said once per request too: zero's createServer has two fronts.
+        _frontlessRenders.delete(req)
         console.warn(
           '[Pyreon] createISRHandler cached a handler whose middleware ran AFTER the cache lookup: a function wrapping ' +
             'it hid its cache front, so a HIT skips the middleware (security headers, auth) and a signed-in visitor can ' +
