@@ -565,6 +565,13 @@ function genCondChild(c: Ctx, s: string, el: string): string {
       `<i onClick={mk(${s}())}>h</i>`,
       `<Comp2 icon={<i onClick={mk(${s}())} />} />`,
       `<i>{...props.kids}</i>`,
+      // review 3 of #5041: update / class expressions and member reads decide
+      // `_cond` vs `_mountSlot` identically in both backends
+      '<b title={x++}>u</b>',
+      '<b title={class { static { v() } }}>c</b>',
+      '<b title={store.label}>m</b>',
+      "<b title={'$' + p}>o</b>",
+      '<ui.Panel />',
     ])
   const form = q()
   if (form < 0.3) return `{${test} && ${arm()}}`
@@ -654,6 +661,13 @@ const asyncStream = (seed: number) => mulberry32((seed ^ 0x3c6ef372) >>> 0)
 const ASYNC_RATE = 0.3
 const isAsyncSeed = (seed: number) => asyncStream(seed)() < ASYNC_RATE
 
+const CLASS_SITES = [
+  'export class K { #p = 1; r() { return <div>{on() ? <b title={this.#p}>x</b> : null}</div> } }',
+  'export class K { static s = <i title={k}>s</i>; static { this.t = <b title={class { static { v() } }}>t</b> } }',
+  'const KC = class { #q() {} r(on) { return <div>{on() && <i title={x++}>{k}</i>}</div> } }',
+  'class KD { p = <p title={k}>{k ? <b>a</b> : null}</p> }',
+]
+
 function genComponent(seed: number): string {
   const rnd = mulberry32(seed)
   const nSignals = Math.floor(rnd() * 3)
@@ -732,6 +746,11 @@ function genComponent(seed: number): string {
       : `  return ${genElement(c)}`,
     `}`,
   ]
+  // Class bodies (review 3 of #5041): Rust did not walk an EXPORTED class or a
+  // class expression, so their JSX shipped untransformed; private fields and
+  // static blocks ride along. Its own stream, so other seeds are unchanged.
+  const rnd10 = mulberry32((seed ^ 0x1b873593) >>> 0)
+  if (rnd10() < 0.12) lines.push(pick(rnd10, CLASS_SITES))
   // Wrapper form (backend-parity #1/#2 shapes): the component is the same body
   // in a different container — an arrow, an object-literal property, a
   // higher-order return, or a defaulted props param. Drawn from rnd3 so the

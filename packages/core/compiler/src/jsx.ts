@@ -5408,6 +5408,10 @@ export function transformJSX_JS(
   }
 
   function _isDynamicImpl(node: N): boolean {
+    // An update (`x++`) is always dynamic, and a class expression runs user
+    // code where it is written (static blocks, initializers, computed keys):
+    // mirrors `is_dynamic` in lib.rs, so both backends wrap the same values.
+    if (node.type === 'UpdateExpression' || node.type === 'ClassExpression') return true
     // Call expression (non-pure)
     if (node.type === 'CallExpression') {
       if (isPureStaticCall(node)) {

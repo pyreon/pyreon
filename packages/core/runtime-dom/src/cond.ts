@@ -1,6 +1,6 @@
 /* oxlint-disable max-params, max-lines-per-function -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing; and its hydration and client halves share one closure state (key, nodes, anchor), which splitting into functions cost bytes in every bundle that imports it (the runtime-dom size budget) */
 import type { VNodeChild } from '@pyreon/core'
-import { getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
+import { batch, getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _effectOwned, _frameReads, _rdDropBinding, _rdLabelBinding, _rdLabelDirect } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
 import { _detachAsUnit } from './nodes'
@@ -88,9 +88,11 @@ function under<T>(owner: ReturnType<typeof getContextOwner>, f: () => T): T {
  * removes the old branch through its mount's removers (`detachNode`), so a
  * bulk-detach window skips it.
  *
- * Re-entrancy: a branch whose build or mount writes `test` (an ErrorBoundary
- * catching a child throw re-runs it) is superseded by the nested run; the
- * outer run disposes what it built (`gen`, as `mountReactive`'s `generation`).
+ * Re-entrancy: user code that runs while a branch is built, torn down, mounted
+ * or adopted (a binding, a ref, a component's setup or onMount, an onUnmount,
+ * an ErrorBoundary re-running) and writes `test` does not run a nested swap:
+ * the write is recorded and applied through the same path once the current
+ * step completed (`busy` / `pending`), on a client mount and in hydration.
  *
  * ORDER: the boundary always subscribes to the test BEFORE any binding of the
  * branch it builds (the effect reads the test first; the direct tier subscribes
@@ -126,7 +128,7 @@ export function _cond(
   // FIRST run, after that run has read the test: the boundary subscribes before
   // any binding of the adopted branch, so on a flip it tears the branch down
   // before those bindings see the new value, as on a client mount.
-  let hy = false
+  let adopt = false
   let open: Comment | null | undefined
   if (_slotHydrator !== null) {
     open = serverSlot(placeholder, sole)
@@ -138,15 +140,27 @@ export function _cond(
       const anchor = document.createComment('')
       if (midText) parent.replaceChild(anchor, placeholder)
       else {
-        hy = true
-        // The anchor goes BEFORE the range (a sole slot's after it, once the
-        // walk is done), so the walk never sees it.
+        adopt = true
+        // The anchor goes BEFORE the range; a sole slot's goes after it once
+        // the adopting walk is done (the walk owns the parent's whole child
+        // list). Nothing mounts before that: see `busy`.
         if (open) parent.insertBefore(anchor, open)
       }
       placeholder = anchor
     }
   }
-  let gen = 0
+  // ONE state machine for a client mount and hydration. A run reads the test,
+  // returns on the same key, and otherwise: builds the new arm, tears the
+  // current one down, then OBTAINS the new one (mounts it, or on the first
+  // hydrated run adopts the server nodes) and records its cleanup. Every step
+  // after the read can run user code (a binding, a ref, a component's setup or
+  // onMount, an onUnmount) that writes the test and re-enters this boundary:
+  // `busy` turns such a nested run into a recorded `pending` re-run, applied
+  // through this same path once the current step completed, so the boundary
+  // never holds two arms, never loses a cleanup and never mounts before its
+  // anchor is in place — whichever path built the arm.
+  let busy = false
+  let pending = false
   // A signal test whose arms run no user code subscribes directly (no effect).
   const direct = test.direct !== undefined && typeof a !== 'function' && typeof b !== 'function'
   // ONE closure is both the subscriber (direct tier) and the effect body: the
@@ -159,6 +173,11 @@ export function _cond(
     if (process.env.NODE_ENV !== 'production' && !direct && !_condDead.has(placeholder)) {
       _condDead.set(placeholder, _frameReads()?.length === 0)
     }
+    if (busy) {
+      pending = true
+      return
+    }
+    pending = false
     const k = condKey(v, b)
     // `===`, not `Object.is`: a NaN key (the `&&` false side) re-renders its
     // own "NaN" text, which is invisible; nothing else can differ.
@@ -166,57 +185,53 @@ export function _cond(
       if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond.keep')
       return
     }
-    const my = ++gen
-    const br = v ? a : b
-    let value: VNodeChild = null
-    if (typeof br === 'string') value = _tpl(br, NULL_BIND) as unknown as VNodeChild
-    else if (br === 0) value = falsyText(v)
-    else if (br !== null) {
-      value = under(owner, br)
-      // The build re-entered this boundary (it wrote `test`): the nested run
-      // owns the slot now; dispose what this run built (a template's
-      // bindings) without mounting it.
-      if (my !== gen) {
-        runUntracked(() => (value as { cleanup?: (() => void) | null } | null)?.cleanup?.())
-        return
-      }
+    busy = true
+    try {
+      const br = v ? a : b
+      // A throw while BUILDING leaves the key and the current arm as they are,
+      // so the next run retries (as `_mountSlot` does).
+      const value: VNodeChild =
+        typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && under(owner, br)
+      key = k
+      if (cl) runUntracked(cl)
+      cl = null
+      // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
+      // value goes to the slot hydrator as an accessor that reads NOTHING, so
+      // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
+      // production too) or mount it through `mountOwned`, whose cleanup
+      // disposes and removes what it mounted.
+      if (adopt) {
+        adopt = false
+        cl = under(owner, () => (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null))
+        if (!open) parent.appendChild(placeholder)
+      } else if (value != null) cl = under(owner, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
+    } finally {
+      busy = false
     }
-    key = k
-    if (hy) {
-      // ADOPT the server nodes of this arm. The value goes to the slot hydrator
-      // as an accessor that reads NOTHING, so it takes exactly `_mountSlot`'s
-      // path (range adoption, and the report of a value the server did not
-      // render — in production too, #4582) and the binding it builds never
-      // re-runs: this boundary owns the test.
-      hy = false
-      cl = under(owner, () => (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null))
-      if (!open) parent.appendChild(placeholder)
-
-      return
-    }
-    if (cl) runUntracked(cl)
-    cl = null
-    // The arm — a compiled template, a component, text, a fragment — mounts
-    // through `mountOwned`, whose cleanup disposes and removes what it mounted
-    // (`mountChild` reads a template's `el` before its `cleanup`).
-    if (value != null) {
-      const c = under(owner, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
-      if (my !== gen) {
-        runUntracked(c)
-        return
-      }
-      cl = c
+    if (pending) {
+      pending = false
+      update()
     }
   }
   if (direct) {
     // Subscribe BEFORE the first run builds the branch (see HYDRATION above).
     const unsub = (test.direct as (fn: () => void) => () => void)(update)
-    update()
+    // In a batch, as every later run is (a write's delivery is one): a write
+    // by user code in this run is delivered after it, in subscription order.
+    batch(update)
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(unsub, 1, 'child', parent)
 
     return unsub
   }
-  const e = _effectOwned(update)
+  // The first run in a batch, as every later run is (signal writes deliver
+  // inside one): a write by user code in the arm (a ref, a component's setup
+  // or onMount, a binding) is delivered after this run, in subscription order
+  // — this boundary first, so it disposes the arm before the arm's own
+  // bindings see the new value — instead of re-running this effect nested.
+  let e!: ReturnType<typeof _effectOwned>
+  batch(() => {
+    e = _effectOwned(update)
+  })
   if (process.env.NODE_ENV !== 'production') {
     if (_condDead.get(placeholder) === true) _rdDropBinding(e)
     else _rdLabelBinding(e, 'child', parent, undefined, 1)

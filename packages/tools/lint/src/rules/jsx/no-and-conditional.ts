@@ -6,7 +6,7 @@ export const noAndConditional: Rule = {
     id: 'pyreon/no-and-conditional',
     category: 'jsx',
     description:
-      'Style preference for <Show> over `&&` with JSX. Opt-in — NOT a correctness rule. Both render reactively, but they are not the same boundary: a compiled `{cond && <el/>}` whose branch provably reads nothing while built lowers to `_cond`, which keeps the mounted branch (components included) while the truthiness holds; `<Show>` keeps only compiled-template children and rebuilds a component child on every re-run. `<Show>` adds `fallback`, but bare `&&` is fully valid conditional rendering.',
+      'Style preference for <Show> over `&&` with JSX. Opt-in — NOT a correctness rule. Both render reactively, but they are not the same boundary: a compiled `{cond && <el/>}` whose branch makes no read the compiler can see while built lowers to `_cond`, which keeps the mounted branch (components included) while the truthiness holds; `<Show>` keeps only compiled-template children and rebuilds a component child on every re-run. `<Show>` adds `fallback`, but bare `&&` is fully valid conditional rendering.',
     // Opt-in: `&&`-with-JSX is not a bug, so this must not gate CI on correct
     // code — it was promoted to `error` under `strict`/`lib`, firing on every
     // valid conditional.

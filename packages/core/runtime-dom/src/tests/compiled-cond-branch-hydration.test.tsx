@@ -380,4 +380,85 @@ for (const [name, compile] of backends) {
       console.error = prevErr
     }
   })
+
+  // Delta review 3 of #5041: re-entrant adoption inside an ErrorBoundary and in a streamed Suspense boundary.
+  for (const when of ['setup', 'onMount'] as const) {
+    it(`an ErrorBoundary around an adopted arm whose ${when} writes the test (${name})`, async () => {
+      const on = signal(true)
+      let armed = false
+      const W = () => {
+        const fire = () => {
+          if (!armed) return
+          armed = false
+          on.set(false)
+        }
+        if (when === 'setup') fire()
+        else core.onMount(fire)
+
+        return core.h('em', null, 'W')
+      }
+      const src = `const App = () => <div>{S.on() ? <ErrorBoundary fallback={(e) => <p>caught</p>}><W/></ErrorBoundary> : <i>off</i>}</div>`
+      const S = { on, W }
+      const html = await renderToString(core.h(compileApp(compile, src, S, true).App as never, null) as never)
+      const host = document.createElement('div')
+      host.innerHTML = html
+      document.body.appendChild(host)
+      armed = true
+      const errors: unknown[] = []
+      const pe = console.error
+      console.error = (...a: unknown[]) => errors.push(a)
+      try {
+        const client = compileApp(compile, src, S, false)
+        expect(client.out).toContain('_cond(')
+        disposers.push(dom.hydrateRoot(host, core.h(client.App as never, null)))
+        expect(strip(host.innerHTML)).toBe('<div><i>off</i></div>')
+        on.set(true)
+        expect(strip(host.innerHTML)).toBe('<div><em>W</em></div>')
+        on.set(false)
+        expect(strip(host.innerHTML)).toBe('<div><i>off</i></div>')
+      } finally {
+        console.error = pe
+      }
+      expect(errors).toEqual([])
+    })
+  }
+
+  it(`a streamed Suspense boundary whose adopted _cond arm writes the test from a ref (${name})`, async () => {
+    const on = signal(true)
+    let armed = false
+    const fireRef = () => {
+      if (!armed) return
+      armed = false
+      on.set(false)
+    }
+    const S = { on, fireRef }
+    const src = `const App = () => <main><Suspense fallback={<p>loading</p>}><div><u>x</u>{S.on() ? <b ref={() => S.fireRef()}>A</b> : <i>B</i>}<u>y</u></div></Suspense></main>`
+    const stream = server.renderToStream(core.h(compileApp(compile, src, S, true).App as never, null) as never) as ReadableStream<string>
+    let html = ''
+    const reader = stream.getReader()
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      html += value
+    }
+    const host = document.createElement('div')
+    host.innerHTML = html
+    document.body.appendChild(host)
+    for (const t of Array.from(host.querySelectorAll('template[id^="pyreon-t-"]')) as HTMLTemplateElement[]) {
+      host.querySelector(`#pyreon-s-${t.id.slice('pyreon-t-'.length)}`)!.replaceWith(t.content.cloneNode(true))
+      t.remove()
+    }
+    for (const sc of Array.from(host.querySelectorAll('script'))) sc.remove()
+    armed = true
+    const client = compileApp(compile, src, S, false)
+    expect(client.out).toContain('_cond(')
+    disposers.push(dom.hydrateRoot(host, core.h(client.App as never, null)))
+    const inner = () => strip(host.querySelector('main div')!.innerHTML)
+    expect(inner()).toBe('<u>x</u><i>B</i><u>y</u>')
+    on.set(true)
+    expect(inner()).toBe('<u>x</u><b>A</b><u>y</u>')
+    on.set(false)
+    expect(inner()).toBe('<u>x</u><i>B</i><u>y</u>')
+  })
 }
+

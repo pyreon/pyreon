@@ -8,13 +8,30 @@
  *  - arms the template path refuses (`<style>`, `<textarea defaultValue>`,
  *    `<noscript>`, `<script>`) render as the same elements do unconditionally;
  *  - a guarded read in a branch (`user().name`) never runs with the value that
- *    removes the branch, on a client mount and after hydration (final review).
+ *    removes the branch, on a client mount and after hydration (final review);
+ *  - user code in an arm being adopted (ref, setup, onMount) writes the test:
+ *    one arm, the written one, then flips (delta review 3).
  */
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import { hydrateRoot, mount } from '../index'
-import { ArrowCond, GuardCond, GuardMidAnd, InputCond, MidCond, RefusedArms, RefusedArmsReference } from './fixtures/cond-branch.fixture'
+import {
+  ArrowCond,
+  GuardCond,
+  GuardMidAnd,
+  InputCond,
+  MidCond,
+  ReLastRef,
+  ReMidAndOnMount,
+  ReMidRef,
+  ReMidTernaryOnMount,
+  ReSoleArrowSetup,
+  ReSoleRef,
+  RefusedArms,
+  RefusedArmsReference,
+  setFire,
+} from './fixtures/cond-branch.fixture'
 
 function host(html = ''): HTMLElement {
   const el = document.createElement('div')
@@ -109,6 +126,47 @@ describe('_cond in a real browser (compiled)', () => {
         root.remove()
       })
     }
+  }
+
+  // Delta review 3: user code in the arm being adopted writes the test. Each
+  // must settle on the other arm, with one arm in the DOM, and keep flipping.
+  for (const [label, Comp, server, settled, back] of [
+    ['mid, ref', ReMidRef, '<div class="rm"><u>x</u><!--$--><b>A</b><!--/$--><u>y</u></div>', '<u>x</u><i>B</i><u>y</u>', '<u>x</u><b>A</b><u>y</u>'],
+    ['last, ref', ReLastRef, '<div class="rl"><u>x</u><!--$--><b>A</b><!--/$--></div>', '<u>x</u><i>B</i>', '<u>x</u><b>A</b>'],
+    ['sole, ref', ReSoleRef, '<div class="rs"><b>A</b></div>', '<i>B</i>', '<b>A</b>'],
+    ['sole arrow, component setup', ReSoleArrowSetup, '<div class="rsa"><em>W</em></div>', '<i>B</i>', '<em>W</em>'],
+    ['mid &&, onMount', ReMidAndOnMount, '<div class="rma"><u>x</u><!--$--><em>W</em><!--/$--><u>y</u></div>', '<u>x</u><u>y</u>', '<u>x</u><em>W</em><u>y</u>'],
+    ['mid ternary, onMount', ReMidTernaryOnMount, '<div class="rmt"><u>x</u><!--$--><em>W</em><!--/$--><u>y</u></div>', '<u>x</u><i>B</i><u>y</u>', '<u>x</u><em>W</em><u>y</u>'],
+  ] as const) {
+    it(`hydration, ${label} writes the test during adoption: one arm, the written one, then flips`, () => {
+      const on = signal(true)
+      let fired = false
+      setFire(() => {
+        if (fired) return
+        fired = true
+        on.set(false)
+      })
+      const root = host(server)
+      const errors: unknown[] = []
+      const prev = console.error
+      console.error = (...a: unknown[]) => errors.push(a)
+      let dispose = () => {}
+      try {
+        dispose = hydrateRoot(root, h(Comp, { on }))
+        const inner = () => root.firstElementChild!.innerHTML.replace(/<!--[^>]*-->/g, '')
+        expect(inner()).toBe(settled)
+        on.set(true)
+        expect(inner()).toBe(back)
+        on.set(false)
+        expect(inner()).toBe(settled)
+      } finally {
+        console.error = prev
+        setFire(() => {})
+      }
+      expect(errors).toEqual([])
+      dispose()
+      root.remove()
+    })
   }
 
   it('refused arms (style, textarea defaultValue, noscript, script) render like the same elements unconditionally', () => {

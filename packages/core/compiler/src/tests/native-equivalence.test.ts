@@ -651,6 +651,12 @@ describe('JS syntax and optional native parity — compiled conditional branch (
     `const App = (props) => <div>{props.on ? <span title={store.label}>{store.label}</span> : null}{props.on ? <L t={new B().x} u={a?.b} v={tag\`x\`} w={[...l]} k={'k' in s}/> : null}</div>`,
     `const App = (props) => <div>{props.on ? <ui.Panel/> : null}{props.on ? <L t={\`a\${loc}\`} s={{ c: 'r', [k]: 1 }} f={() => s.x} n={-loc + 1}/> : null}</div>`,
     `const App = (props) => <div>{async () => (props.on ? <i>a</i> : null)}{() => (props.on ? <i>a</i> : null)}</div>`,
+    // review 3: update / class expressions are dynamic in both backends; exported
+    // classes and class expressions are walked by both
+    `const App = (props) => <div>{props.on ? <b title={x++}>x</b> : null}{props.on ? <b title={class { static { v() } }}>x</b> : null}<i title={x++} data-c={class {}}>y</i></div>`,
+    `export class K { #p = 1; r() { return <div>{on() ? <b title={this.#p}>x</b> : null}</div> } }`,
+    `export default class { static s = <i title={k}>s</i>; r() { return <p title={k}>x</p> } }`,
+    `const KC = class { #q() {} static { this.t = <b title={k}>t</b> } r(on) { return <div>{on() && <i>{k}</i>}</div> } }`,
   ]) {
     it(src.slice(0, 80), () => compare(src))
   }

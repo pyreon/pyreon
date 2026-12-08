@@ -2318,6 +2318,9 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
         }
         Expression::UnaryExpression(u) => is_dynamic(&u.argument, ctx),
         Expression::UpdateExpression(_) => true, // updates are always dynamic
+        // A class expression runs user code where it is written (static blocks,
+        // static initializers, computed keys): dynamic, as jsx.ts classifies it.
+        Expression::ClassExpression(_) => true,
         Expression::SequenceExpression(s) => s.expressions.iter().any(|e| is_dynamic(e, ctx)),
         Expression::ParenthesizedExpression(p) => is_dynamic(&p.expression, ctx),
         Expression::TemplateLiteral(t) => t.expressions.iter().any(|e| is_dynamic(e, ctx)),
@@ -5323,6 +5326,42 @@ fn pop_prop_derived_scope(ctx: &mut Ctx, mark: usize) {
 /// Statement walker. Block-scoping frame: a bare `VariableDeclaration`
 /// registers into its ENCLOSING scope; every other statement (block, for-head,
 /// switch body, …) is itself a scope boundary for the registry.
+/// Walk a class body's methods, property initializers and static blocks for
+/// JSX: a class declaration, `export class` and `export default class` alike.
+fn walk_class_body(class: &Class, ctx: &mut Ctx) {
+    for element in &class.body.body {
+        match element {
+            ClassElement::MethodDefinition(method) => {
+                maybe_register_component_props_fn(&method.value, ctx);
+                let shadows = if !ctx.signal_vars.is_empty() {
+                    let s = find_shadowing_names(&method.value, ctx);
+                    for name in &s { ctx.shadowed_signals.insert(name.clone()); }
+                    s
+                } else { vec![] };
+                let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
+                    let s = find_shadowing_jsx_fn_names(&method.value, ctx);
+                    for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
+                    s
+                } else { vec![] };
+                if let Some(body) = &method.value.body {
+                    walk_fn_body(&method.value.params, &body.statements, ctx);
+                }
+                for name in &shadows { ctx.shadowed_signals.remove(name); }
+                for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
+            }
+            ClassElement::PropertyDefinition(prop) => {
+                if let Some(value) = &prop.value {
+                    walk_expression(value, ctx);
+                }
+            }
+            ClassElement::StaticBlock(block) => {
+                walk_block_stmts(&block.body, ctx);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn walk_statement(stmt: &Statement, ctx: &mut Ctx) {
     let scoped = match stmt {
         Statement::VariableDeclaration(_) => false,
@@ -5391,40 +5430,7 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
         Statement::BlockStatement(block) => {
             walk_block_stmts(&block.body, ctx);
         }
-        Statement::ClassDeclaration(class) => {
-            // Walk class body methods for JSX
-            for element in &class.body.body {
-                match element {
-                    ClassElement::MethodDefinition(method) => {
-                        maybe_register_component_props_fn(&method.value, ctx);
-                        let shadows = if !ctx.signal_vars.is_empty() {
-                            let s = find_shadowing_names(&method.value, ctx);
-                            for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-                            s
-                        } else { vec![] };
-                        let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
-                            let s = find_shadowing_jsx_fn_names(&method.value, ctx);
-                            for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
-                            s
-                        } else { vec![] };
-                        if let Some(body) = &method.value.body {
-                            walk_fn_body(&method.value.params, &body.statements, ctx);
-                        }
-                        for name in &shadows { ctx.shadowed_signals.remove(name); }
-                        for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-                    }
-                    ClassElement::PropertyDefinition(prop) => {
-                        if let Some(value) = &prop.value {
-                            walk_expression(value, ctx);
-                        }
-                    }
-                    ClassElement::StaticBlock(block) => {
-                        walk_block_stmts(&block.body, ctx);
-                    }
-                    _ => {}
-                }
-            }
-        }
+        Statement::ClassDeclaration(class) => walk_class_body(class, ctx),
         Statement::ForStatement(for_stmt) => {
             if let Some(ForStatementInit::VariableDeclaration(d)) = &for_stmt.init {
                 let mut names = Vec::new();
@@ -5498,6 +5504,7 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
         }
         Statement::ExportDefaultDeclaration(exp) => {
             match &exp.declaration {
+                ExportDefaultDeclarationKind::ClassDeclaration(class) => walk_class_body(class, ctx),
                 ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
                     maybe_register_component_props_fn(func, ctx);
                     maybe_register_jsx_fn_decl(func, ctx);
@@ -5560,6 +5567,7 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
                         for name in &shadows { ctx.shadowed_signals.remove(name); }
                         for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
                     }
+                    Declaration::ClassDeclaration(class) => walk_class_body(class, ctx),
                     _ => {}
                 }
             }
@@ -5618,6 +5626,7 @@ fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
         Expression::JSXElement(el) => {
             handle_jsx_element(el, ctx);
         }
+        Expression::ClassExpression(class) => walk_class_body(class, ctx),
         Expression::JSXFragment(frag) => {
             let old = ctx.parent_is_jsx;
             let old_eager = ctx.parent_eager_mount;
