@@ -473,6 +473,50 @@ export interface LatheSection {
    * ```
    */
   nativeModels?: NativeModelsConfig;
+  /**
+   * The credential the generated NATIVE modules send (`target: 'multiplatform'`).
+   *
+   * A native module is compiled ahead of time, so it cannot read what the web
+   * client is given at run time through `configureApi({ use })`. This names a
+   * `@pyreon/store` store instead, and every native module's client is written
+   * `createHttp({ …, use: [bearer(() => useAuth().store.token())] })`, which
+   * `@pyreon/http`'s native plugin lowers: the token is read on each request,
+   * and an empty one sends no `Authorization` header, as on the web.
+   *
+   * A streaming operation then stays web-only (the native stream runtime does
+   * not apply client middleware), and the reach report says so.
+   *
+   * @example
+   * ```ts
+   * // src/auth.ts: export const useAuth = defineStore('auth', () => ({ token: signal('') }))
+   * export default defineConfig({
+   *   lathe: {
+   *     input: './openapi.yaml',
+   *     target: 'multiplatform',
+   *     nativeAuth: { bearer: { from: './src/auth', store: 'useAuth', token: 'token' } },
+   *   },
+   * })
+   * ```
+   */
+  nativeAuth?: NativeAuthConfig;
+}
+
+/** See `LatheSection.nativeAuth`. */
+export interface NativeAuthConfig {
+  /** Send `Authorization: Bearer <token>` on every native request. */
+  bearer: {
+    /**
+     * The app module that exports the store, as a path relative to the project
+     * root (like `output`): `'./src/auth'`. The generated modules import it
+     * relative to themselves, and `lathe generate` compiles it with them when it
+     * verifies the native output.
+     */
+    from: string;
+    /** The hook `defineStore` returned, exported by `from` (`useAuth`). */
+    store: string;
+    /** The store's signal holding the token (`token`, read as `useAuth().store.token()`). */
+    token: string;
+  };
 }
 
 /** See `LatheSection.nativeModels`. */
@@ -562,6 +606,18 @@ export interface ResolvedConfig {
   refRoot?: string | undefined
   refOrigins?: readonly string[] | undefined
   nativeModels: { kotlinPackage: string; swiftAccess: "internal" | "public" }
+  /** `nativeAuth`, validated, with `from` resolved to the specifier the native modules import. */
+  nativeAuth?: ResolvedNativeAuth | undefined
+}
+
+/** See `LatheSection.nativeAuth`. */
+export interface ResolvedNativeAuth {
+  /** `from` as configured: relative to the project root. */
+  from: string;
+  /** The import specifier the native modules write: `from`, relative to the output directory. */
+  specifier: string;
+  store: string;
+  token: string;
 }
 
 /**
@@ -732,6 +788,8 @@ export function resolveConfig(
     );
   }
 
+  const nativeAuth = resolveNativeAuth(section?.nativeAuth, target, section?.output ?? "./src/gen");
+
   return {
     name: "",
     requestedPlugins: plugins,
@@ -758,7 +816,78 @@ export function resolveConfig(
     refRoot: section?.refRoot,
     refOrigins,
     nativeModels: { kotlinPackage, swiftAccess },
+    ...(nativeAuth ? { nativeAuth } : {}),
   }
+}
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** Validate `nativeAuth` and resolve its import specifier against `output`. */
+function resolveNativeAuth(
+  auth: NativeAuthConfig | undefined,
+  target: "web" | "multiplatform",
+  output: string,
+): ResolvedNativeAuth | undefined {
+  if (auth === undefined) return undefined;
+  if (target !== "multiplatform") {
+    throw new Error(
+      "[Pyreon] lathe: `nativeAuth` configures the native modules, which only `target: 'multiplatform'` generates. " +
+        "Set `target: 'multiplatform'`, or remove `nativeAuth` (the web client takes its credential at run time: `configureApi({ use: [auth.<scheme>(() => token())] })`).",
+    );
+  }
+  const bearer = auth.bearer as NativeAuthConfig["bearer"] | undefined;
+  if (bearer === undefined || typeof bearer !== "object") {
+    throw new Error("[Pyreon] lathe: `nativeAuth` needs `bearer: { from, store, token }`.");
+  }
+  if (typeof bearer.from !== "string" || !/^\.\.?\//.test(bearer.from)) {
+    throw new Error(
+      `[Pyreon] lathe: \`nativeAuth.bearer.from\` must be the path of the app module that exports the store, relative to the project root (\`'./src/auth'\`); got \`${String(bearer.from)}\`. ` +
+        "It is compiled with the native modules, so a package or alias specifier, which Lathe cannot locate, is not accepted.",
+    );
+  }
+  for (const key of ["store", "token"] as const) {
+    const v = bearer[key];
+    if (typeof v !== "string" || !IDENTIFIER.test(v)) {
+      throw new Error(
+        `[Pyreon] lathe: \`nativeAuth.bearer.${key}\` must be an identifier (${key === "store" ? "the hook `defineStore` returned, e.g. `useAuth`" : "the store's token signal, e.g. `token`"}); got \`${String(v)}\`.`,
+      );
+    }
+  }
+
+  return { from: bearer.from, specifier: importSpecifier(bearer.from, output), store: bearer.store, token: bearer.token };
+}
+
+/**
+ * `from` as the generated modules import it: read from the project root, as
+ * `output` is, so it is re-expressed relative to `output`.
+ */
+function importSpecifier(from: string, output: string): string {
+  if (output.startsWith("/") || /^[A-Za-z]:[\\/]/.test(output)) {
+    throw new Error(
+      `[Pyreon] lathe: \`nativeAuth.bearer.from\` \`${from}\` is relative to the project root, but \`output\` \`${output}\` is absolute, so the import between them cannot be written. Use a relative \`output\`.`,
+    );
+  }
+  const parts = (p: string): string[] => {
+    const out: string[] = [];
+    for (const seg of p.split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg === ".." && out.length > 0 && out[out.length - 1] !== "..") out.pop();
+      else out.push(seg);
+    }
+    return out;
+  };
+  const a = parts(output);
+  const b = parts(from);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  if (a.slice(i).includes("..")) {
+    throw new Error(
+      `[Pyreon] lathe: \`output\` \`${output}\` climbs above the project root, so the import of \`nativeAuth.bearer.from\` \`${from}\` cannot be written relative to it. Write the output inside the project.`,
+    );
+  }
+  const rel = [...a.slice(i).map(() => ".."), ...b.slice(i)].join("/");
+
+  return rel.startsWith("..") ? rel : `./${rel}`;
 }
 
 /**

@@ -19,6 +19,7 @@
  * Done once, on the IR, so no emitter needs to know the markers exist.
  */
 import type { IrField, IrModel, IrOperation, IrType, IrWebhook } from '../core/ir'
+import { typeStem } from '../core/naming'
 import { childTypes, collectRefNames } from '../core/walk'
 
 type Direction = 'request' | 'response'
@@ -123,6 +124,7 @@ export function splitByDirection(
     if (input) {
       variants.push({
         name: input,
+        stem: typeStem(`${m.stem ?? m.name}Input`),
         type: project(m.type, 'request', toInput),
         doc: m.doc ? `${m.doc}\n\nThe REQUEST shape: server-assigned (readOnly) fields removed.` : 'The REQUEST shape: server-assigned (readOnly) fields removed.',
       })
