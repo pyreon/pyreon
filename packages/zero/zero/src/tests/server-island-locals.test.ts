@@ -84,7 +84,7 @@ describe('ctx.islandLocals reaches the island fragment, never the page', () => {
     }
   })
 
-  it('the fragment sees the data and answers private; an anonymous fragment keeps the island’s cache', async () => {
+  it('the fragment sees the data and answers private; so does an anonymous render of an island that reads island locals (#5067 review 3)', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const server = app()
     const path = fragmentOf(await (await server(req('/pricing'))).text())
@@ -94,7 +94,20 @@ describe('ctx.islandLocals reaches the island fragment, never the page', () => {
     expect(mine.headers.get('cache-control')).toBe('private, no-store')
     const anon = await server(req(path))
     expect(await anon.text()).toBe('<b>cart 0</b>')
-    expect(anon.headers.get('cache-control')).toBe('public, max-age=60')
+    // Not the island's `cache`: the same URL is fetched next by a visitor
+    // who has a cart, and a browser or CDN would replay `cart 0` to them.
+    expect(anon.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  it('an island that never reads island locals keeps its own cache for an anonymous visitor', async () => {
+    const server = app(() => h('b', null, 'static'))
+    const path = fragmentOf(await (await server(req('/pricing'))).text())
+    const seen: (string | null)[][] = []
+    for (const headers of [undefined, { 'x-cart': '3' }]) {
+      const res = await server(req(path, headers))
+      seen.push([await res.text(), res.headers.get('cache-control')])
+    }
+    expect(seen).toEqual([['<b>static</b>', 'public, max-age=60'], ['<b>static</b>', 'private, no-store']])
   })
 
   it('the page cannot read it by any API: useIslandLocals() is {} (dev warns) and useRequestLocals() has no key', async () => {
@@ -134,6 +147,6 @@ describe('ctx.islandLocals reaches the island fragment, never the page', () => {
         return [await res.text(), res.headers.get('cache-control')]
       }),
     )
-    expect(got).toEqual(visitors.map((v) => [`<b>cart ${v.cart ?? 0}</b>`, v.cart === null ? 'public, max-age=60' : 'private, no-store']))
+    expect(got).toEqual(visitors.map((v) => [`<b>cart ${v.cart ?? 0}</b>`, 'private, no-store']))
   })
 })

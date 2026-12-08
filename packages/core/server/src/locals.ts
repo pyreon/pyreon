@@ -170,15 +170,14 @@ export function provideRequestLocals(locals: RequestLocals): void {
  * fragment render, for `useIslandLocals()`: a frozen snapshot taken now, and
  * the request is marked per-visitor when a key carries a value (the same
  * presence rule as the page's). Called ONLY by `renderServerIslandFragment`:
- * no page render ever provides it. Returns whether it marked the request.
+ * no page render ever provides it. Returns the snapshot it provided.
  */
-export function _provideIslandLocals(locals: IslandLocals): boolean {
+export function _provideIslandLocals(locals: IslandLocals): Readonly<IslandLocals> {
   const snap = snapshotLocals(locals, ISLAND)
-  const perVisitor = _localsCarryVisitorData(snap)
-  if (perVisitor) _markPerVisitor()
+  if (_localsCarryVisitorData(snap)) _markPerVisitor()
   provide(IslandLocalsCtx, snap)
 
-  return perVisitor
+  return snap
 }
 
 /**

@@ -214,7 +214,8 @@ describe('island locals: the fragment-only channel', () => {
       scope.release()
       const anon = _openHandlerScope(new Request('http://x/'))
       const theirs = await anon.run(() => renderServerIslandFragment('LocalsBadge', null, { user: null }, { cart: undefined }))
-      expect([theirs, anon.perVisitor]).toEqual([{ kind: 'html', html: '<b>0|-</b>', cacheControl: 'public, max-age=60' }, false])
+      // An island that reads island locals is never cacheable, even with none.
+      expect([theirs, anon.perVisitor]).toEqual([{ kind: 'html', html: '<b>0|-</b>', cacheControl: 'private, no-store' }, false])
       anon.release()
     } finally {
       _resetServerIslands()

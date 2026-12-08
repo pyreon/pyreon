@@ -20,8 +20,8 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { decodeIslandProps } from './island-codec'
-import { _provideIslandLocals, provideRequestLocals } from './locals'
-import type { IslandLocals, RequestLocals } from './middleware'
+import { _localsCarryVisitorData, _provideIslandLocals, provideRequestLocals } from './locals'
+import { _islandLocalsWereRead, type IslandLocals, type RequestLocals } from './middleware'
 import { getRegisteredServerIslands } from './server-island'
 
 export type FragmentResult =
@@ -44,8 +44,9 @@ export type FragmentResult =
  *
  * `locals` is what the page's middleware put in `ctx.locals`;
  * `islandLocals` is `ctx.islandLocals`, which only this render receives
- * (`useIslandLocals()`). A fragment that receives island data answers
- * `private, no-store` whatever the island's `cache` says.
+ * (`useIslandLocals()`). A fragment that receives island data, or whose
+ * island reads island locals at all, answers `private, no-store` whatever
+ * the island's `cache` says.
  */
 export async function renderServerIslandFragment(
   name: string,
@@ -73,18 +74,21 @@ export async function renderServerIslandFragment(
     typeof mod === 'function' ? mod : (mod as { default: ComponentFn }).default
   ) as ComponentFn
 
-  let islandData = false
+  let provided: Readonly<IslandLocals> = {}
   const html = await runWithRequestContext(async () => {
     provideRequestLocals(locals)
     // The ONLY render that receives island locals (`useIslandLocals()`).
-    islandData = _provideIslandLocals(islandLocals)
+    provided = _provideIslandLocals(islandLocals)
     return renderToString(h(Component, props as never))
   })
+  // Personal: this visitor's island data, or an island that reads island
+  // locals at all (its anonymous render must not be cached for the URL a
+  // signed-in visitor fetches next).
+  const personal = _localsCarryVisitorData(provided) || _islandLocalsWereRead(provided)
 
   return {
     kind: 'html',
     html,
-    // Island data is this visitor's: never the island's shared `cache`.
-    cacheControl: islandData ? 'private, no-store' : (entry.options.cache ?? 'no-store'),
+    cacheControl: personal ? 'private, no-store' : (entry.options.cache ?? 'no-store'),
   }
 }

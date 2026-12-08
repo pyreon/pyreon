@@ -157,6 +157,22 @@ export function useRequestLocals(): Readonly<RequestLocals> {
   return useContext(RequestLocalsCtx)
 }
 
+/**
+ * The island-locals snapshots a fragment render READ (`useIslandLocals`), so
+ * `renderServerIslandFragment` answers that fragment `private, no-store`.
+ * Weak, keyed by the per-render snapshot; registry-keyed on `globalThis` for
+ * the same reason as {@link RequestLocalsCtx}.
+ */
+function islandLocalsReads(): WeakSet<object> {
+  return ((globalThis as unknown as Record<symbol, WeakSet<object> | undefined>)[Symbol.for('pyreon.server.islandLocalsReads')] ??=
+    new WeakSet<object>())
+}
+
+/** @internal Did a render read `snapshot` through `useIslandLocals()`? */
+export function _islandLocalsWereRead(snapshot: object): boolean {
+  return islandLocalsReads().has(snapshot)
+}
+
 /** What a render outside a server-island fragment reads (see `useIslandLocals`). */
 const NO_ISLAND_LOCALS: Readonly<IslandLocals> = Object.freeze({})
 
@@ -185,7 +201,10 @@ export const IslandLocalsCtx: Context<Readonly<IslandLocals>> = {
  */
 export function useIslandLocals(): Readonly<IslandLocals> {
   const locals = useContext(IslandLocalsCtx)
-  if (process.env.NODE_ENV !== 'production' && locals === NO_ISLAND_LOCALS) {
+  // Its fragment varies by visitor even for one without island data (an
+  // anonymous render then a signed-in one share the URL): never cacheable.
+  if (locals !== NO_ISLAND_LOCALS) islandLocalsReads().add(locals)
+  else if (process.env.NODE_ENV !== 'production') {
     console.warn(
       '[Pyreon] useIslandLocals() was read outside a server-island fragment render, so it returned {}. ' +
         'Island locals reach only the island fragment (never the page): read them inside the serverIsland() component; ' +
