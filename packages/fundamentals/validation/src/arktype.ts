@@ -17,8 +17,14 @@ interface ArkError {
   message: string
 }
 
-interface ArkErrors extends Array<ArkError> {
-  summary: string
+/**
+ * ArkType's error collection. In ArkType 2 it is an array of errors; in ArkType 3 it is a plain object whose errors
+ * are in `issues`. Both carry the same brand (see {@link isArkErrors}).
+ */
+type ArkErrors = (ArkError[] | { readonly issues: readonly ArkError[] }) & { summary: string }
+
+function arkErrorList(errors: ArkErrors): readonly ArkError[] {
+  return Array.isArray(errors) ? errors : errors.issues
 }
 
 /**
@@ -32,14 +38,15 @@ type ArkTypeCallable = (data: unknown) => unknown
  * leading space is ArkType's own no-autocomplete convention). Matching on
  * that brand — not on "an array with a `summary` key" — keeps a VALID
  * array output that happens to carry a `summary` property from being read
- * as a failure.
+ * as a failure. The brand is the whole test: ArkType 3's collection is no
+ * longer an array, and requiring one read every ArkType 3 failure as a success.
  */
 function isArkErrors(result: unknown): result is ArkErrors {
-  return Array.isArray(result) && (result as unknown as Record<string, unknown>)[' arkKind'] === 'errors'
+  return typeof result === 'object' && result !== null && (result as Record<string, unknown>)[' arkKind'] === 'errors'
 }
 
 function arkIssuesToGeneric(errors: ArkErrors): ValidationIssue[] {
-  return errors.map((err) => ({
+  return arkErrorList(errors).map((err) => ({
     path: flattenIssuePath(err.path),
     message: err.message,
   }))
@@ -134,7 +141,7 @@ export function arktypeField<T>(schema: ArkTypeCallable): ValidateFn<T> {
     try {
       const result = schema(value)
       if (!isArkErrors(result)) return undefined
-      return result[0]?.message
+      return arkErrorList(result)[0]?.message
     } catch (err) {
       return err instanceof Error ? err.message : String(err)
     }
