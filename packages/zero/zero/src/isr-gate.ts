@@ -33,9 +33,9 @@
  * `createISRHandler(createServer(...))` runs it in front of its cache the
  * same way (#5072).
  */
-import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import type { Middleware, MiddlewareContext, ServerErrorHandler } from '@pyreon/server'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _applyMiddlewareHeaders, _headerNames, _localsCarryVisitorData, _newLocals } from '@pyreon/server/internal'
+import { _applyMiddlewareHeaders, _callOnError, _headerNames, _localsCarryVisitorData, _newLocals } from '@pyreon/server/internal'
 import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { recordResponseError } from './response-hooks'
 
@@ -87,7 +87,7 @@ function middlewareFailed(path: string, err: unknown): Response {
   })
 }
 
-export function createPipelineGate(middleware: readonly Middleware[]): PipelineGate {
+export function createPipelineGate(middleware: readonly Middleware[], onError?: ServerErrorHandler): PipelineGate {
   const carried = new WeakMap<Request, CarriedState>()
   const middlewareHeaders = new WeakMap<Request, ReadonlySet<string>>()
 
@@ -120,6 +120,11 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
       locals: _newLocals(),
       islandLocals: {},
+      // As `createHandler` sets it: a reported error reaches the hooks and `onError`.
+      reportError: (err, phase) => {
+        recordResponseError(req, err, true)
+        _callOnError(onError, err, req, phase)
+      },
     }
     try {
       for (const mw of middleware) {
@@ -133,7 +138,10 @@ export function createPipelineGate(middleware: readonly Middleware[]): PipelineG
       if (_localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     } catch (err) {
       recordResponseError(req, err)
-      return middlewareFailed(ctx.path, err)
+      const res = middlewareFailed(ctx.path, err)
+      _callOnError(onError, err, req, 'middleware')
+
+      return res
     }
     middlewareHeaders.set(req, _headerNames(ctx.headers))
     const state: CarriedState = { locals: ctx.locals, headers: ctx.headers, rendered: false }

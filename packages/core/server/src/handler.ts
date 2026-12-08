@@ -279,7 +279,8 @@ function logServerError(what: string, path: string, err: unknown): void {
  * a Node server), so a throw or a rejection is caught and logged. Not awaited
  * on the response path: a slow error shipper must not delay the 500.
  */
-function callOnError(
+/** @internal Call `onError` without letting it change the response: a throwing or rejecting hook is logged. */
+export function _callOnError(
   onError: ServerErrorHandler | undefined,
   err: unknown,
   request: Request,
@@ -353,7 +354,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // reported error, marked as reported, on a request that still succeeded.
     ctx.reportError = (err, phase) => {
       recordResponseError(req, err, true)
-      callOnError(onError, err, req, phase)
+      _callOnError(onError, err, req, phase)
     }
     // A throwing middleware (an API route calling `req.json()` on a bad body,
     // a failing auth lookup) must cost ONE request a 500, not take the
@@ -367,7 +368,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     } catch (err) {
       logServerError('Middleware failed', ctx.path, err)
       recordResponseError(req, err)
-      callOnError(onError, err, req, 'middleware')
+      _callOnError(onError, err, req, 'middleware')
       return new Response('Internal Server Error', {
         status: 500,
         headers: { 'Content-Type': 'text/plain' },
@@ -486,7 +487,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             streamStatus,
             method === 'HEAD',
             typeof ctx.locals.cspNonce === 'string' ? ctx.locals.cspNonce : undefined,
-            onError ? (err: unknown) => callOnError(onError, err, req, 'stream') : undefined,
+            onError ? (err: unknown) => _callOnError(onError, err, req, 'stream') : undefined,
             isIslandsOnlyMeta(streamResolved?.meta),
             preload,
           )
@@ -500,7 +501,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           }
           logServerError('SSR render failed', path, err)
           recordResponseError(req, err)
-          callOnError(onError, err, req, 'render')
+          _callOnError(onError, err, req, 'render')
 
           return new Response('Internal Server Error', {
             status: 500,
@@ -565,7 +566,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     } catch (err) {
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
-      callOnError(onError, err, req, 'render')
+      _callOnError(onError, err, req, 'render')
       return new Response('Internal Server Error', {
         status: 500,
         headers: { 'Content-Type': 'text/plain' },

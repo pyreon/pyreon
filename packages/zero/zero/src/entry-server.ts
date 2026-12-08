@@ -263,7 +263,20 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // The page handlers' only middleware: it runs `allMiddleware`, except for a
   // request whose middleware already ran in front of the ISR cache (see
   // `isr-gate.ts`) — a cache must never sit in front of the gates.
-  const gate = createPipelineGate(allMiddleware)
+  const gate = createPipelineGate(allMiddleware, options.onError)
+  // This entry's cache front (#5072): the gate, for page requests. Endpoints
+  // and non-GET/HEAD requests skip the outer cache and go straight to this
+  // entry's handler, which runs their middleware through `createHandler`, as
+  // `mode: 'isr'` routes them around its own cache.
+  const front: CacheFront = {
+    wrap: (cached) => {
+      const fronted = gate.wrap(cached)
+
+      return (req) =>
+        (req.method !== 'GET' && req.method !== 'HEAD') || isEndpoint(new URL(req.url).pathname) ? handler(req) : fronted(req)
+    },
+    middlewareHeaders: (req) => gate.middlewareHeaders(req),
+  }
 
   const { App } = createApp({
     routes: options.routes,
@@ -387,11 +400,11 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // and every response leaves through its exit (the per-visitor header rule).
   // The page render opens its own scope; the inner `createHandler`s join this
   // one for the same Request.
-  // The gate is also this entry's cache front: an outer
+  // `front` is this entry's cache front: an outer
   // `createISRHandler(createServer(...))` runs the middleware in front of its
   // cache through it (#5072).
   if (!options.notFoundComponent) {
-    return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), gate)
+    return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
   }
 
   const NotFound = options.notFoundComponent
@@ -418,7 +431,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     }
 
     return handler(req)
-  })), options), gate)
+  })), options), front)
 }
 
 /**
