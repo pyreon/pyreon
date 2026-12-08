@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { build, type Rolldown } from 'vite'
 import { afterAll, describe, expect, it } from 'vitest'
 import { islandsRuntimeChunk } from '../client-flags-plugin'
+import { testCacheDir } from './vite-test-cache'
 
 /** `@pyreon/server/client` as a consumer without the `bun` condition resolves it: the `import` target. */
 const serverDir = realpathSync(join(import.meta.dirname, '..', '..', 'node_modules', '@pyreon', 'server'))
@@ -46,6 +47,7 @@ async function buildApp(): Promise<Rolldown.OutputChunk[]> {
   writeFileSync(join(root, 'leaf.js'), 'export default () => null\n')
   const { rolldownOptions } = islandsRuntimeChunk(true)
   const out = await build({
+    cacheDir: testCacheDir(),
     root,
     configFile: false,
     logLevel: 'silent',
