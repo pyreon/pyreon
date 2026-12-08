@@ -2016,17 +2016,19 @@ The locale detected from `Accept-Language` (`detectLocaleFromHeader`, used by `i
 
 ## Request Locals
 
-Bridge middleware locals into the component tree:
+Bridge middleware locals into the component tree. It is the one channel from middleware to the page: middleware, API routes and server actions run in their own request scope, so a store or query client they fill never reaches the page (see [Middleware scope vs page scope](/docs/server#middleware-scope-vs-page-scope)).
 
 ```tsx
 import { useRequestLocals } from '@pyreon/server'
 
-// middleware: ctx.locals.user = authenticatedUser
+// middleware: if (user) ctx.locals.user = user   (unset for anonymous visitors)
 function Dashboard() {
   const user = useRequestLocals().user as User
   return <h1>Welcome, {user.name}</h1>
 }
 ```
+
+A request whose locals hold a key set to a value is **per-visitor**: its responses get `Cache-Control: private` with every shared-cache header removed, and ISR neither serves it a cached page nor stores its render. Leave keys unset for anonymous visitors so their pages stay cached. zero's own keys (`cspNonce`, routing flags, an empty session) do not count; `getContext(ctx)` is middleware-only and never reaches the page. ISR also stores a page without the headers this request's middleware set (each request's own are applied on top of a cached page), and runs background revalidation outside the triggering visitor's async context.
 
 ## Testing Utilities
 

@@ -110,10 +110,22 @@ In `<script>window.X=${json}</script>` a `"__proto__":` key SETS THE PROTOTYPE i
 A module-level `Map` keyed by a user key (`defineStore('cart')`, `useCookie('session')`, `Model.asHook('cart')`) is correct in a browser and a cross-request bleed on a server. A cache of resolved values also makes any accessor-shaped seam beneath it unreachable (`setCookieSource`'s per-request accessor was read once, then short-circuited).
   - Isolate both the cached value and the bytes under it (e.g. `useMemoryStorage`'s backend map) behind the same per-request map.
   - A provider must be able to return `undefined` ("no request scope, use process default"). `() => als.getStore() ?? new Map()` fabricates a throwaway map outside a render and breaks refcounts and singletons.
-  - Wire from the choke point: `@pyreon/runtime-server`'s `withIsolatedRegistries` (inside `renderToString`/`renderToStream`/`runWithRequestContext`) picks up each package's `globalThis` setter.
+  - Resolve on EVERY access, never wire at request open: each package asks `globalThis.__PYREON_REQUEST_REGISTRY__(name)` (published by `@pyreon/runtime-server`, answered from the active request's `RequestCtx.registries`, created on first use) in its `getRegistry()`. Wiring a setter only when a request opened left every request already in flight when the package first loaded (a lazy route chunk importing `@pyreon/store`) on the process default map, shared with every other request in that window (#5012 review F12; `store/src/tests/registry-seam.ssr.test.ts`).
   - Sweep siblings with `grep -rn "new Map<" packages/fundamentals/*/src` when fixing one.
   - happy-dom hides this (`isServer` is false, `useCookie` reads `document.cookie`); regression specs use `// @vitest-environment node`.
   - Code: `packages/fundamentals/storage/src/{registry,custom}.ts`, `packages/fundamentals/state-tree/src/model.ts`. Tests: `storage/src/tests/ssr-request-isolation.test.ts`, `state-tree/src/tests/ssr-request-isolation.test.ts`.
+
+---
+
+### Inferring where request-scoped data came from to decide caching or serialisation (#5031, #5012).
+
+#5031 ran middleware and the page render in one request scope and then decided, per channel (store writes, query events, cookie entries, context frames, styler rules), whether the page received visitor data: by object identity, write events, "created before the render" flags and per-frame phases across async boundaries. Six security reviews each found a new cross-visitor leak (in-place mutation, `update` returning the same object, a late un-awaited write, `initialData`, `hydrate()`, a mutation, a cookie default, a response filter, a middleware-built page): every channel × every exit × every render API needed its own rule. **Rule: isolate by scope, and mark at ONE explicit channel.** Middleware, API routes and actions run in the request's handler scope; the page render runs in its own fresh scope and cannot reach the handler's state at all (there is no reference path, so nothing to infer). Data reaches the page only through `ctx.locals`: `provideRequestLocals` hands the page a frozen snapshot and marks the request per-visitor when any key holds a value; one exit (`HandlerScope.finish`) applies the header rule to every response, and ISR asks the mark, never a header. Code: `runtime-server/src/request-scope.ts`, `server/src/locals.ts`. Tests: `query/src/tests/server-handler-scope*.ssr.test.ts`.
+
+---
+
+### A render API that inherits a non-render request frame.
+
+`renderToString` / `renderToStream` inherited ANY active request context, so an email an API route rendered for carol saw the admin's stores, query cache, context and ids (#5031 round 6, G8). A render API inherits only a RENDER frame (`runWithRequestContext`, a page render, a nested render); from a handler frame it opens a fresh request, exactly as with no frame at all. Its styler bag follows the same rule (`withStylerSSRScope` reuses an active bag only inside a render frame). Test: `runtime-server/src/tests/handler-scope.test.ts`.
 
 ---
 

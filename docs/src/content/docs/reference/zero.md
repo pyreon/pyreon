@@ -118,7 +118,7 @@ export default function PostPage() { /* component body */ }
 | [`https`](#https-function) | function | Serves the dev server over TLS. |
 | [`validateEnv`](#validateenv-function) | function | Env-variable validation with type coercion. |
 | [`cspMiddleware`](#cspmiddleware-function) | function | CSP (Content Security Policy) middleware — emits `Content-Security-Policy` header per request with configurable… |
-| [`useRequestLocals`](#userequestlocals-hook) | hook | Bridge middleware-attached request locals into the component tree. |
+| [`useRequestLocals`](#userequestlocals-hook) | hook | Bridge middleware-attached request locals into the component tree: the ONE channel from middleware to the page… |
 | [`defineAction`](#defineaction-function) | function | Define a server action (import from `@pyreon/zero/actions`). |
 | [`Form`](#form-component) | component | A `<form method="post">` bound to a server action (`@pyreon/zero/actions`). |
 | [`useSubmission`](#usesubmission-hook) | hook | Reactive state of an action's submissions (`@pyreon/zero/actions`): `pending()`, `input()` (the FormData in flight —… |
@@ -1091,17 +1091,18 @@ plugins: [pyreon(), zero({
 ### `useRequestLocals` `hook`
 
 ```ts
-function useRequestLocals(): Record<string, unknown>
+function useRequestLocals(): Readonly<RequestLocals>
 ```
 
-Bridge middleware-attached request locals into the component tree. Middleware sets `ctx.locals.user = currentUser`; components call `useRequestLocals()` to read during SSR (also works inside server-island fragments and server loaders). IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Non-generic: cast the fields you read. Returns an empty record outside a request context.
+Bridge middleware-attached request locals into the component tree: the ONE channel from middleware to the page (middleware, API routes and actions run in their own request scope, so a store or query client they fill never reaches the page). Middleware sets `ctx.locals.user = currentUser` (leave it UNSET for anonymous visitors); components call `useRequestLocals()` to read a frozen snapshot during SSR (also inside server-island fragments and server loaders). A key set to a value makes the response per-visitor: `Cache-Control: private`, no shared-cache header, never stored or served by ISR. IMPORT IT FROM `@pyreon/server` — zero does not re-export it from any entry. Type keys by augmenting `RequestLocals`. Returns an empty record outside a request context.
 
 **Example**
 
 ```tsx
 // middleware
 async function authMiddleware(ctx, next) {
-  ctx.locals.user = await verifyToken(ctx.req.headers.get('authorization'))
+  const user = await verifyToken(ctx.req.headers.get('authorization'))
+  if (user) ctx.locals.user = user // unset for anonymous visitors: their pages stay cacheable
   return next()
 }
 
@@ -1113,7 +1114,8 @@ const user = useRequestLocals().user as User | null
 **Common mistakes**
 
 - Importing from `@pyreon/zero` or `@pyreon/zero/server` — the only home is `@pyreon/server`
-- Calling with a type argument — the API is non-generic; cast the read instead
+- Calling with a type argument — the API is non-generic; augment `RequestLocals` instead
+- Setting the key for anonymous visitors too — their pages then lose ISR and CDN caching; leave it unset
 
 **See also:** `cspMiddleware`
 
