@@ -9,7 +9,8 @@ import { h } from '@pyreon/core'
 import { RouterView } from '@pyreon/router'
 import { _openHandlerScope } from '@pyreon/runtime-server/internal'
 import { describe, expect, it, vi } from 'vitest'
-import { _applyMiddlewareHeaders, _cacheFront, _headerNames, _setCacheFront } from '../cache-front'
+import { _applyMiddlewareHeaders, _cacheFront, _callOnError, _headerNames, _noteFrontlessRender, _setCacheFront, keepCacheFront } from '../cache-front'
+import { _newLocals } from '../locals'
 import { createHandler } from '../handler'
 import type { Middleware } from '../middleware'
 import { useRequestLocals } from '../middleware'
@@ -91,5 +92,43 @@ describe('createHandler as a cache front', () => {
     expect(_cacheFront(plain)).toBeUndefined()
     const front = { wrap: (c: (r: Request) => Promise<Response>) => c, middlewareHeaders: () => undefined }
     expect(_cacheFront(_setCacheFront(plain, front))).toBe(front)
+  })
+
+  it('keepCacheFront forwards a front through a wrapper; a hidden front warns once when its entry runs for a front-less ISR render', async () => {
+    const handler = createHandler({ App, routes })
+    const wrapper = keepCacheFront((req: Request) => handler(req), handler)
+    expect(_cacheFront(wrapper)).toBe(_cacheFront(handler))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      for (let i = 0; i < 2; i++) {
+        const req = new Request('http://x/q')
+        _noteFrontlessRender(req)
+        await (await handler(req)).text()
+      }
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('keepCacheFront(wrapper, handler)'))).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('_callOnError: a throwing or rejecting hook is logged, never thrown', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const req = new Request('http://x/')
+      _callOnError(undefined, new Error('x'), req, 'middleware')
+      _callOnError(() => { throw new Error('hook') }, new Error('x'), req, 'middleware')
+      _callOnError(async () => { throw new Error('async hook') }, new Error('x'), req, 'render')
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(error.mock.calls.filter((c) => String(c[0]).includes('[Pyreon] The onError hook itself failed'))).toHaveLength(2)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('assigning the removed ctx.locals.remoteAddress (dev) defines an ordinary key', () => {
+    const locals = _newLocals()
+    locals.remoteAddress = '10.0.0.1'
+    expect([Object.keys(locals), locals.remoteAddress]).toEqual([['remoteAddress'], '10.0.0.1'])
   })
 })
