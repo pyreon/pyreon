@@ -269,7 +269,7 @@ The `register()` method returns props for binding an input element to a field. I
 ### Text Inputs
 
 ```tsx
-const LoginForm = defineComponent(() => {
+function LoginForm() {
   const form = useForm({
     initialValues: { email: '', password: '' },
     onSubmit: async (values) => {
@@ -277,14 +277,14 @@ const LoginForm = defineComponent(() => {
     },
   })
 
-  return () => (
+  return (
     <form onSubmit={form.handleSubmit}>
       <input type="email" placeholder="Email" {...form.register('email')} />
       <input type="password" placeholder="Password" {...form.register('password')} />
       <button type="submit">Log In</button>
     </form>
   )
-})
+}
 ```
 
 ### Checkboxes
@@ -532,7 +532,7 @@ form.reset(flattenValues(serverData)) // nested server payload → flat baseline
 
 ### Schema-Error Routing (leaf vs ancestor)
 
-There are two routing modes, depending on how you declare the field:
+There are three routing modes, depending on how you declare the field and the schema:
 
 - **Leaf routing** — per-field validators (above), or a **flat-keyed schema**, route to the exact **leaf**:
 
@@ -557,10 +557,29 @@ There are two routing modes, depending on how you declare the field:
   form.errors() // { address: 'City is required' } — on the ancestor field
   ```
 
+- **Nested schema over leaf fields** — a nested **declarative** schema (a raw Standard Schema such as `s` / zod / valibot, or a `@pyreon/validation` adapter; never a plain function) over a form with dot-path leaf fields is fed the **nested** value shape, rebuilt from the flat values, and each per-leaf error is split onto its leaf field:
+
+  ```ts
+  const form = useForm<{ name: string; 'address.city': string; 'address.zip': string }>({
+    initialValues: { name: 'x', 'address.city': '', 'address.zip': '10001' },
+    // Authored against the nested shape, typed against the flat one: the cast is needed
+    // until deep-path inference lands.
+    schema: s.object({
+      name: s.string(),
+      address: s.object({ city: s.string().min(1), zip: s.string() }),
+    }) as never,
+    onSubmit: async () => {},
+  })
+  await form.validate() // false
+  form.errors()['address.city'] // the city error, on the leaf field
+  ```
+
+  A nested error with no matching leaf field goes to the nearest ancestor object field instead.
+
 A schema error whose key matches **no** field (a real shape mismatch, or the path-less whole-form `""` key) marks the form invalid, sets `submitError`, and logs a dev warning — rather than being silently dropped (which previously let `onSubmit` fire with data the schema had rejected). Both the submit path and the blur path honor this.
 
 :::note
-Declaring **both** an object field `address` **and** a leaf `address.city` dev-warns — a schema error keyed `address.city` would surface on both. Pick one style per branch. Not yet typed: `values()` / `onSubmit` carry the flat dot-path keys (not a nested `NestValues<T>` inference), and a **nested** schema's error is not auto-split to per-leaf fields — use a flat-keyed schema or per-field validators for leaf routing.
+Declaring **both** an object field `address` **and** a leaf `address.city` dev-warns — a schema error keyed `address.city` would surface on both. Pick one style per branch. Not yet typed: `values()` / `onSubmit` carry the flat dot-path keys (not a nested `NestValues<T>` inference), and a nested schema over leaf fields needs the `as never` cast shown above. At run time its errors are split onto the leaf fields.
 :::
 
 ### Async Validators
@@ -721,13 +740,13 @@ const form = useForm({
 ### Tracking Submit State
 
 ```tsx
-const SubmitButton = defineComponent(() => {
-  return () => (
+function SubmitButton() {
+  return (
     <button type="submit" disabled={form.isSubmitting() || !form.isValid()}>
       {form.isSubmitting() ? 'Submitting...' : 'Submit'}
     </button>
   )
-})
+}
 ```
 
 Two more submit-lifecycle signals (react-hook-form parity):
@@ -736,31 +755,47 @@ Two more submit-lifecycle signals (react-hook-form parity):
 - **`form.isSubmitSuccessful()`** — `Signal<boolean>`, true only after the **most recent** submit's `onSubmit` ran without a validation failure or a thrown error. Set `false` at the start of every submit attempt and on `reset()`. Use it to show a "Saved ✓" confirmation.
 
 ```tsx
-const Status = defineComponent(() => {
-  return () => (form.isSubmitSuccessful() ? <p class="ok">Saved ✓</p> : null)
-})
+import { Show } from '@pyreon/core'
+
+function Status() {
+  return (
+    <Show when={form.isSubmitSuccessful}>
+      <p class="ok">Saved ✓</p>
+    </Show>
+  )
+}
 ```
 
 ### Tracking Validation State
 
 ```tsx
-const ValidatingIndicator = defineComponent(() => {
-  return () => (form.isValidating() ? <span class="spinner">Validating...</span> : null)
-})
+import { Show } from '@pyreon/core'
+
+function ValidatingIndicator() {
+  return (
+    <Show when={form.isValidating}>
+      <span class="spinner">Validating...</span>
+    </Show>
+  )
+}
 ```
 
 ### Submit Error Handling
 
 ```tsx
-const SubmitError = defineComponent(() => {
-  return () => {
+import { Show } from '@pyreon/core'
+
+function SubmitError() {
+  const message = () => {
     const err = form.submitError()
-    if (!err) return null
-    return (
-      <div class="error-banner">{err instanceof Error ? err.message : 'An error occurred'}</div>
-    )
+    return err instanceof Error ? err.message : 'An error occurred'
   }
-})
+  return (
+    <Show when={form.submitError}>
+      <div class="error-banner">{message}</div>
+    </Show>
+  )
+}
 ```
 
 ## Form Methods
@@ -1083,22 +1118,27 @@ item.value.set('new') // update the value directly
 ### Field Array in a Component
 
 ```tsx
-const TagEditor = defineComponent(() => {
+import { For } from '@pyreon/core'
+import { useFieldArray } from '@pyreon/form'
+
+function TagEditor() {
   const tags = useFieldArray<string>([''])
 
-  return () => (
+  return (
     <div>
-      {tags.items().map((item, index) => (
-        <div key={item.key} class="tag-row">
-          <input value={item.value()} onInput={(e) => tags.update(index, e.target.value)} />
-          <button onClick={() => tags.remove(index)}>Remove</button>
-        </div>
-      ))}
+      <For each={tags.items} by={(item) => item.key}>
+        {(item) => (
+          <div class="tag-row">
+            <input value={item.value()} onInput={(e) => item.value.set(e.currentTarget.value)} />
+            <button onClick={() => tags.remove(tags.items().indexOf(item))}>Remove</button>
+          </div>
+        )}
+      </For>
       <button onClick={() => tags.append('')}>Add Tag</button>
       <p>Tags: {tags.values().join(', ')}</p>
     </div>
   )
-})
+}
 ```
 
 ### Complex Field Array Items
@@ -1170,8 +1210,8 @@ interface FieldArrayItem<T> {
 ```tsx
 import { useField } from '@pyreon/form'
 
-function EmailField({ form }) {
-  const field = useField(form, 'email')
+function EmailField(props: { form: FormState<{ email: string }> }) {
+  const field = useField(props.form, 'email')
   return (
     <>
       <input {...field.register()} />
@@ -1308,7 +1348,7 @@ function SubmitButton() {
 ### Login Form
 
 ```tsx
-const LoginForm = defineComponent(() => {
+function LoginForm() {
   const form = useForm({
     initialValues: { email: '', password: '', remember: false },
     validators: {
@@ -1332,7 +1372,7 @@ const LoginForm = defineComponent(() => {
     },
   })
 
-  return () => (
+  return (
     <form onSubmit={form.handleSubmit} class="login-form">
       <div class="field">
         <label for="email">Email</label>
@@ -1364,13 +1404,13 @@ const LoginForm = defineComponent(() => {
       </button>
     </form>
   )
-})
+}
 ```
 
 ### Registration Form with Async Validation
 
 ```tsx
-const RegistrationForm = defineComponent(() => {
+function RegistrationForm() {
   const form = useForm({
     initialValues: {
       username: '',
@@ -1409,7 +1449,7 @@ const RegistrationForm = defineComponent(() => {
     },
   })
 
-  return () => (
+  return (
     <form onSubmit={form.handleSubmit}>
       <div class="field">
         <input placeholder="Username" {...form.register('username')} />
@@ -1442,18 +1482,21 @@ const RegistrationForm = defineComponent(() => {
       </button>
     </form>
   )
-})
+}
 ```
 
 ### Dynamic Survey Form
 
 ```tsx
+import { For } from '@pyreon/core'
+import { useFieldArray, useForm } from '@pyreon/form'
+
 interface Question {
   text: string
   answer: string
 }
 
-const SurveyForm = defineComponent(() => {
+function SurveyForm() {
   const questions = useFieldArray<Question>([{ text: '', answer: '' }])
 
   const form = useForm({
@@ -1473,7 +1516,7 @@ const SurveyForm = defineComponent(() => {
     },
   })
 
-  return () => (
+  return (
     <form onSubmit={form.handleSubmit}>
       <input placeholder="Survey Title" {...form.register('title')} />
       {form.fields.title.error() && <span class="error">{form.fields.title.error()}</span>}
@@ -1482,33 +1525,34 @@ const SurveyForm = defineComponent(() => {
 
       <h3>Questions ({questions.length()})</h3>
 
-      {questions.items().map((item, index) => (
-        <div key={item.key} class="question-card">
-          <input
-            placeholder={`Question ${index + 1}`}
-            value={item.value().text}
-            onInput={(e) =>
-              questions.update(index, {
-                ...item.value(),
-                text: e.target.value,
-              })
-            }
-          />
-          <div class="question-actions">
-            <button
-              type="button"
-              onClick={() => {
-                if (index > 0) questions.move(index, index - 1)
-              }}
-            >
-              Move Up
-            </button>
-            <button type="button" onClick={() => questions.remove(index)}>
-              Remove
-            </button>
-          </div>
-        </div>
-      ))}
+      <For each={questions.items} by={(item) => item.key}>
+        {(item) => {
+          // Read the position when it is needed: a move or a removal changes it.
+          const index = () => questions.items().indexOf(item)
+          return (
+            <div class="question-card">
+              <input
+                placeholder={() => `Question ${index() + 1}`}
+                value={() => item.value().text}
+                onInput={(e) => item.value.set({ ...item.value(), text: e.currentTarget.value })}
+              />
+              <div class="question-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (index() > 0) questions.move(index(), index() - 1)
+                  }}
+                >
+                  Move Up
+                </button>
+                <button type="button" onClick={() => questions.remove(index())}>
+                  Remove
+                </button>
+              </div>
+            </div>
+          )
+        }}
+      </For>
 
       <button type="button" onClick={() => questions.append({ text: '', answer: '' })}>
         Add Question
@@ -1519,7 +1563,7 @@ const SurveyForm = defineComponent(() => {
       </button>
     </form>
   )
-})
+}
 ```
 
 ### Server-Side Error Handling

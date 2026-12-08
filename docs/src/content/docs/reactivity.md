@@ -818,6 +818,28 @@ isStore(state) // true
 isStore({}) // false
 ```
 
+### Reading a store in JSX
+
+A store property read is a plain property access, not a call, and the compiler treats a bare member read in JSX as a static value. `{state.count}` is therefore rendered once and never updates. Wrap it in an accessor, or read it through a `computed`:
+
+```tsx
+import { computed, createStore } from '@pyreon/reactivity'
+
+function Counter() {
+  const state = createStore({ count: 0 })
+  const label = computed(() => `${state.count} clicks`)
+  return (
+    <button onClick={() => state.count++}>
+      {() => state.count} {/* live: the accessor re-reads the property */}
+      {state.count} {/* rendered once: stays 0 */}
+      {label()}
+    </button>
+  )
+}
+```
+
+The same holds for a nested read (`{state.user.name}`) and for a component prop: `<Child value={state.count} />` passes the value once. A call in a component prop becomes a live getter, so pass `value={count()}` with `const count = computed(() => state.count)`. Effects and computeds track store reads as usual.
+
 ### Store Features
 
 - **Fine-grained**: each property gets its own signal, so mutations only notify effects that read the specific changed property

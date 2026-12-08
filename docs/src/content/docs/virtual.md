@@ -1191,15 +1191,14 @@ const virtual = useVirtualizer(() => ({
 
 ### ARIA Attributes
 
-Add appropriate ARIA attributes to make virtualized lists accessible to screen readers:
+Only the visible rows are in the DOM, so a screen reader cannot count the list itself. Tell it the full size and each row's position. On a `role="list"` that is `aria-setsize` (the total) and `aria-posinset` (1-based) on each `listitem`. `aria-rowcount` / `aria-rowindex` belong to `table`, `grid` and `treegrid` rows; use them, on `role="row"` elements, when the virtualized content is a table or grid:
 
 ```tsx
-return () => (
+return (
   <div
     ref={(el) => parentRef.set(el)}
     role="list"
     aria-label="Items list"
-    aria-rowcount={items().length}
     style={{ height: '500px', overflow: 'auto' }}
   >
     <div
@@ -1209,25 +1208,25 @@ return () => (
         position: 'relative',
       }}
     >
-      {virtual.virtualItems().map((item) => (
-        <div
-          key={item.index}
-          role="listitem"
-          aria-rowindex={item.index + 1}
-          aria-setsize={items().length}
-          aria-posinset={item.index + 1}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: '100%',
-            height: `${item.size}px`,
-            transform: `translateY(${item.start}px)`,
-          }}
-        >
-          {items()[item.index].name}
-        </div>
-      ))}
+      <For each={virtual.virtualItems} by={(item) => item.index}>
+        {(item) => (
+          <div
+            role="listitem"
+            aria-setsize={items().length}
+            aria-posinset={item.index + 1}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              height: `${item.size}px`,
+              transform: `translateY(${item.start}px)`,
+            }}
+          >
+            {() => items()[item.index]?.name}
+          </div>
+        )}
+      </For>
     </div>
   </div>
 )

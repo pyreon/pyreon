@@ -312,7 +312,7 @@ Two separate primitive layers serve different needs:
 
 #### Layer 3a: `@pyreon/primitives` — canonical multi-platform
 
-The cross-platform vocabulary. 19 semantic primitives, documented one by one on the [primitives page](/docs/primitives), designed for **fundamentally the easiest DX** across all three targets:
+The cross-platform vocabulary. 22 canonical primitives, documented one by one on the [primitives page](/docs/primitives), designed for **fundamentally the easiest DX** across all three targets:
 
 | Category | Primitives |
 |----------|-----------|
@@ -321,8 +321,9 @@ The cross-platform vocabulary. 19 semantic primitives, documented one by one on 
 | Interaction | `<Button>`, `<Press>`, `<Link>`, `<Gesture>` |
 | Drawing | `<Canvas>` (+ `CanvasRect`, `CanvasCircle`, `CanvasLine`, `CanvasPath`, `CanvasText`) |
 | Input | `<Field>`, `<Toggle>`, `<Select>`, `<Modal>` |
-| Animation (not in the 19) | `<Transition>`, `<TransitionGroup>` |
-| Web content (not in the 19) | `<WebView>` |
+| Navigation | `<Tabs>` (with its `<Tab>` entries), `<Split>` |
+| Animation (not in the 22) | `<Transition>`, `<TransitionGroup>` |
+| Web content (not in the 22) | `<WebView>` |
 | Control flow | **Lowers to native:** `<For>`, `<Show>`, `<Suspense>`, `<ErrorBoundary>` (verified against the Swift stub type-check). **Does NOT:** `<Switch>`/`<Match>`, `<Dynamic>`, `<Portal>` — and `<Index>` — which fall through to the generic component emit and reproduce the tag verbatim (`Switch { Match(when:) { … } }`), so the native build fails with "cannot find 'Switch' in scope". Each now WARNS at compile time with a concrete alternative (nested `<Show>`; `<Modal>`; `<For each by>`). This row previously listed all eight as supported, which is how four of them stayed silently broken |
 
 Designed for cross-platform from scratch. Semantic names (`<Stack>` not `<View>` / `<VStack>` / `<div>`). One canonical event name per concept (`onPress` everywhere). Tokens-first styling (`padding={4}` resolves via theme).

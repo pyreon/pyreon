@@ -12,6 +12,10 @@
  * manifest is invisible to `mcp_overview` and uncounted, and a manifest entry
  * the server does not register advertises a tool that does not exist.
  *
+ * (2)⇄(3) is checked in BOTH directions too: a tool without a section is
+ * undocumented, and a tool-shaped section (`### some_tool`) without a tool
+ * describes something the server no longer has.
+ *
  * Closes the silent-drift footgun T2.5.12 was opened to fix: as new
  * MCP tools land, manifest entries drift ahead of the human-written
  * docs. By the time anyone notices, agents reading `mcp.md` see a
@@ -53,6 +57,8 @@ interface CheckResult {
   notInManifest: string[]
   /** In the manifest but not registered by the server. */
   notRegistered: string[]
+  /** Docs sections shaped like a tool name that no manifest tool has: a removed or renamed tool still described. */
+  orphaned: string[]
 }
 
 /** Tool names passed to `server.tool('<name>', …)`, in source order. */
@@ -136,6 +142,25 @@ function readDocSections(): Set<string> {
   return headers
 }
 
+/**
+ * The `### <name>` headings of the docs page that are shaped like a tool name: a lower-case identifier
+ * (`get_api`, `validate`). Headings such as `### Cursor` or `### What to check in the code` are prose.
+ */
+function parseToolSections(source: string): string[] {
+  return [...source.matchAll(/^###\s+([a-z][a-z0-9_]*)\s*$/gm)].map((m) => m[1]!)
+}
+
+/**
+ * Tool-shaped docs sections with no tool behind them. The other direction (a tool without a section) is
+ * `missing`; without this one a tool that was removed or renamed keeps its section, and the page describes
+ * a tool the server no longer has.
+ */
+function orphanSections(toolSections: readonly string[], toolNames: readonly string[]): string[] {
+  const known = new Set(toolNames.map((n) => n.toLowerCase()))
+
+  return [...new Set(toolSections)].filter((name) => !known.has(name)).sort()
+}
+
 function check(): CheckResult {
   const tools = readManifestTools()
   const sections = readDocSections()
@@ -156,14 +181,21 @@ function check(): CheckResult {
     tools.map((t) => t.name),
   )
 
+  const orphaned = orphanSections(
+    parseToolSections(readFileSync(DOCS_PATH, 'utf8')),
+    tools.map((t) => t.name),
+  )
+
   return {
     ok:
       missing.length === 0 &&
       unreachable.length === 0 &&
       notInManifest.length === 0 &&
-      notRegistered.length === 0,
+      notRegistered.length === 0 &&
+      orphaned.length === 0,
     notInManifest,
     notRegistered,
+    orphaned,
     toolCount: tools.length,
     documented: documented.sort(),
     missing: missing.sort((a, b) => a.tool.localeCompare(b.tool)),
@@ -248,6 +280,18 @@ function main(): void {
     console.error('')
   }
 
+  if (result.orphaned.length > 0) {
+    console.error('✗ docs/src/content/docs/mcp.md describes tools the server does not have.')
+    console.error('')
+    for (const name of result.orphaned) {
+      console.error(`    - "### ${name}" has no tool entry in packages/tools/mcp/src/manifest.ts`)
+    }
+    console.error('')
+    console.error('  Remove the section, or rename it to the tool it now documents. A heading that is not a tool')
+    console.error('  must not be a bare lower-case identifier (write it as prose or with a capital).')
+    console.error('')
+  }
+
   if (result.ok) {
     console.log(
       `✓ MCP docs gate clean. ${result.toolCount} tool(s) registered, ` +
@@ -256,6 +300,7 @@ function main(): void {
     process.exit(0)
   }
 
+  if (result.missing.length === 0) process.exit(1)
   console.error('✗ MCP docs drift detected.')
   console.error('')
   console.error(
@@ -279,4 +324,4 @@ if (import.meta.main) {
   main()
 }
 
-export { check, compareRegistrations, parseRegisteredTools, readDocSections, readManifestTools }
+export { check, compareRegistrations, orphanSections, parseRegisteredTools, parseToolSections, readDocSections, readManifestTools }

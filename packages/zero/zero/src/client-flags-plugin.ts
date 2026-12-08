@@ -79,6 +79,18 @@ const ISLANDS_RUNTIME_MODULE = new RegExp(`(?:${ISLANDS_RUNTIME_BOOTSTRAP.source
 const SERVER_ISLAND_MODULE =
   /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src[\\/](?:server-island|island-name)\.[cm]?[jt]s|lib[\\/]_chunks[\\/]server-island-[\w-]+\.js)$|[\\/]client-server-islands(?:-[\w-]+)?\.[cm]?[jt]s$/
 
+/**
+ * `island()` and the island prop encoder: `@pyreon/server`'s `island.ts` and
+ * `island-codec.ts` (from `lib/`, the `_chunks/island-<hash>.js` chunk that
+ * `@pyreon/server`'s own build makes of both, apart from the decoder; see its
+ * `vl-tools.config.mjs`). The browser runs them only when an island renders
+ * another `island()` (a demo that embeds a live chart); hydrating an island
+ * needs the decoder (`island-decode.ts`) alone. In the runtime group, every
+ * islands-only page downloaded them: 1,147 B gzip per page on pyreon.dev.
+ */
+const ISLAND_DECLARATION_MODULE =
+  /[\\/](?:core|@pyreon)[\\/]server[\\/](?:src[\\/]island(?:-codec)?\.[cm]?[jt]s|lib[\\/]_chunks[\\/]island-[\w-]+\.js)$/
+
 export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plugin {
   return {
     name: 'pyreon-zero:client-flags',
@@ -358,6 +370,9 @@ export function islandsRuntimeChunk(
   // downloaded it: about 600 B gzip on pyreon.dev. Its own dependencies (the
   // codec, the base) stay with the runtime.
   const serverIsland: ChunkGroup = { name: 'server-island', priority: 4, test: SERVER_ISLAND_MODULE, includeDependenciesRecursively: false }
+  // `island()` and the encoder load with the islands that call `island()` in
+  // the browser, never with the runtime (ISLAND_DECLARATION_MODULE).
+  const islandDeclaration: ChunkGroup = { name: 'island', priority: 4, test: ISLAND_DECLARATION_MODULE, includeDependenciesRecursively: false }
   if (!allIslandsOnly) {
     return {
       rolldownOptions: {
@@ -365,6 +380,7 @@ export function islandsRuntimeChunk(
           codeSplitting: {
             groups: [
               serverIsland,
+              islandDeclaration,
               // What the entry itself needs stays out of the shared chunks, so a
               // page with no island loads only the entry.
               { name: 'entry-deps', tags: ['$initial'], priority: 3 },
@@ -397,6 +413,7 @@ export function islandsRuntimeChunk(
         codeSplitting: {
           groups: [
             serverIsland,
+            islandDeclaration,
             // What the entry needs and the framework runtime does not (the
             // client dispatch, the islands registry, Vite's preload helper,
             // the app's own entry code) stays in the entry, so a page with no

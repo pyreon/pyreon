@@ -371,6 +371,64 @@ export function percentage(m: Money, percent: number | string | bigint, options?
   return make(divRound(minorBig('percentage', m, digits) * p.n, pow10(p.s) * 100n, mode), m.currency, digits)
 }
 
+/** Above this many parts the general path sorts once instead of picking the largest remainder per leftover unit. */
+const DOUBLE_PARTS_LIMIT = 64
+
+/**
+ * `allocate` in plain numbers, for the common case: whole-number ratios and an amount whose every product with a ratio
+ * is an exact double. Returns `undefined` for anything else (decimal or string ratios, a huge amount, an invalid input),
+ * which the bigint path then handles or reports. Same result as that path: floor shares, leftover units to the largest
+ * remainders, ties to the first.
+ */
+function allocateInDoubles(m: Money, ratios: readonly (number | string)[], digits: number): Money[] | undefined {
+  if (!Array.isArray(ratios)) return undefined
+  const n = ratios.length
+
+  if (n === 0 || n > DOUBLE_PARTS_LIMIT) return undefined
+  let weightSum = 0
+
+  for (let i = 0; i < n; i++) {
+    const r: unknown = ratios[i]
+
+    if (typeof r !== 'number' || !Number.isInteger(r) || r < 0) return undefined
+    weightSum += r
+  }
+  if (weightSum === 0 || weightSum > 0x7fffffff) return undefined
+  const minor = readMinor('allocate', m, digits)
+
+  if (typeof minor !== 'number') return undefined
+  const negative = minor < 0
+  const total = negative ? -minor : minor
+
+  if (total > Math.floor(Number.MAX_SAFE_INTEGER / weightSum)) return undefined
+  const shares = new Array<number>(n)
+  const rests = new Array<number>(n)
+  let left = total
+
+  for (let i = 0; i < n; i++) {
+    const product = total * (ratios[i] as number)
+    const rest = product % weightSum
+    // Exact: the remainder is taken off first, so the division has no fraction to round.
+    const share = (product - rest) / weightSum
+
+    shares[i] = share
+    rests[i] = rest
+    left -= share
+  }
+  for (; left > 0; left--) {
+    let best = 0
+
+    for (let i = 1; i < n; i++) if ((rests[i] as number) > (rests[best] as number)) best = i
+    rests[best] = -1
+    shares[best] = (shares[best] as number) + 1
+  }
+  const parts = new Array<Money>(n)
+
+  for (let i = 0; i < n; i++) parts[i] = make(negative ? -(shares[i] as number) : (shares[i] as number), m.currency, digits)
+
+  return parts
+}
+
 function ratiosOf(fn: string, ratios: unknown): bigint[] {
   if (!Array.isArray(ratios) || ratios.length === 0 || ratios.length > 100_000) {
     return badValue(fn, 'a non-empty array of ratios such as [1, 1, 2] or ["0.5", "0.5"]', ratios)
@@ -397,6 +455,9 @@ function ratiosOf(fn: string, ratios: unknown): bigint[] {
  */
 export function allocate(m: Money, ratios: readonly (number | string)[]): Money[] {
   const digits = digitsOfMoney('allocate', m)
+  const exact = allocateInDoubles(m, ratios, digits)
+
+  if (exact !== undefined) return exact
   const weights = ratiosOf('allocate', ratios)
   const minor = minorBig('allocate', m, digits)
   const negative = minor < 0n

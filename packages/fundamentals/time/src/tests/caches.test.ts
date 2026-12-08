@@ -29,6 +29,35 @@ describe('bounded caches (leak class C): what evicts, and the proof', () => {
     expect(zoneCacheSize()).toBe(1)
   })
 
+  it('isTimeZone keeps a zone it knows, so checking a name and then converting builds one formatter', () => {
+    clearZoneCache()
+    const Original = Intl.DateTimeFormat
+    let built = 0
+    const Counting = function (this: unknown, ...args: ConstructorParameters<typeof Intl.DateTimeFormat>) {
+      built++
+
+      return new Original(...args)
+    } as unknown as typeof Intl.DateTimeFormat
+
+    Counting.supportedLocalesOf = Original.supportedLocalesOf
+    Intl.DateTimeFormat = Counting
+    try {
+      expect(isTimeZone('Europe/Prague')).toBe(true)
+      expect(zoneCacheSize()).toBe(1)
+      expect(toPlainDateTime(Date.UTC(2026, 5, 15, 12), 'Europe/Prague')).toBe('2026-06-15T14:00')
+      expect(isTimeZone('Europe/Prague')).toBe(true)
+      expect(built).toBe(1)
+    } finally {
+      Intl.DateTimeFormat = Original
+    }
+  })
+
+  it('isTimeZone on many known zones stays within the limit', () => {
+    clearZoneCache()
+    for (const zone of Intl.supportedValuesOf('timeZone').slice(0, ZONE_LIMIT + 40)) expect(isTimeZone(zone)).toBe(true)
+    expect(zoneCacheSize()).toBe(ZONE_LIMIT)
+  })
+
   it('offset slots that collide overwrite each other and stay correct', () => {
     clearZoneCache()
     const a = Date.UTC(2026, 0, 1)

@@ -353,4 +353,33 @@ describe('every page islands-only', () => {
       '/repo/packages/zero/zero/src/client-islands.ts',
     ]) expect((si!.test as RegExp).test(id), id).toBe(false)
   })
+
+  it('puts island() and the prop encoder in a group of their own, above the runtime, in both shapes of app', async () => {
+    // Hydrating needs only the decoder; the declaration and the encoder load
+    // with the islands that render an island() in the browser.
+    const islandsOnly = project({ 'index.tsx': `${PAGE}export const hydrate = 'islands'\n` })
+    const mixed = project({ 'index.tsx': PAGE, 'docs.tsx': `${PAGE}export const hydrate = 'islands'\n` })
+    const hook = clientFlagsPlugin({}, 'ssg').config as unknown as Hook
+    for (const root of [islandsOnly, mixed]) {
+      const groups = (await hook({ root }, build))?.build?.rolldownOptions?.output?.codeSplitting?.groups ?? []
+      const runtime = groups.find((g) => g.name === 'islands-runtime')!
+      const decl = groups.find((g) => g.name === 'island')!
+      expect(decl.priority).toBeGreaterThan(runtime.priority)
+      expect(decl.includeDependenciesRecursively).toBe(false)
+      for (const id of [
+        '/repo/packages/core/server/src/island.ts',
+        '/repo/packages/core/server/src/island-codec.ts',
+        '/app/node_modules/@pyreon/server/lib/_chunks/island-C6Yqa0o4.js',
+      ]) expect((decl.test as RegExp).test(id), id).toBe(true)
+      for (const id of [
+        '/repo/packages/core/server/src/island-decode.ts',
+        '/repo/packages/core/server/src/island-name.ts',
+        '/repo/packages/core/server/src/client.ts',
+        '/repo/packages/core/server/src/server-island.ts',
+        '/app/node_modules/@pyreon/server/lib/client.js',
+        '/repo/packages/zero/zero/src/client-islands.ts',
+        '/repo/packages/zero/zero/src/tests/island.ts',
+      ]) expect((decl.test as RegExp).test(id), id).toBe(false)
+    }
+  })
 })

@@ -48,6 +48,11 @@ export const BUN_LOCKFILE_SUPPORT: Record<string, readonly number[]> = {
   // Reads 3: `bun install --frozen-lockfile` under 1.4.4 accepts the version-3
   // lockfile 1.4.0 wrote, and 1.4.4 writes 3 itself.
   '1.4.4': [1, 3],
+  // Reads 3: `bun install --frozen-lockfile` under 1.4.5 accepts the version-3
+  // lockfile 1.4.4 wrote, and 1.4.5 writes 3 itself. Version 1 was not
+  // measured under 1.4.5 (no version-1 lockfile is left to try it on), so it is
+  // not listed.
+  '1.4.5': [3],
 }
 
 export interface LockfileVerdict {

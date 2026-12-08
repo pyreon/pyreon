@@ -1,0 +1,5 @@
+---
+'@pyreon/vite-plugin': patch
+---
+
+A production node SSR build no longer bundles an optional peer dependency of a `@pyreon/*` package just because the peer resolves from inside that package. Every `@pyreon/*` package is bundled into the server (`ssr.noExternal`), so its `import('exceljs')` went through Vite, and in a workspace or linked install, where the peer is only the package's devDependency, Vite inlined the peer's whole graph into `entry-server.js`. The build then failed when that graph named a module nobody installed (unzipper 0.12 under exceljs requires `@aws-sdk/client-s3` for its S3 helper). Such a peer now stays an external import, written the way Vite writes one (`pdfmake/build/vfs_fonts.js` for a package without an `exports` map). Everything else keeps Vite's behaviour, so an app installed from npm builds as before: a peer you installed is external, one you did not install is a stub that throws when used, one your `ssr.noExternal` names is bundled. Dev and edge builds (`ssr.noExternal: true`, `ssr.target: 'webworker'`) are unchanged.

@@ -1,5 +1,5 @@
 import { formatBytes, formatCurrency, formatDate, formatNumber, formatUnit } from '../core'
-import { LOCALE_CAP, OPTIONS_CAP, VARIANT_CAP, clearTable, createTable, resolve, structuralKey, tableStats } from '../cache'
+import { IDENTITY_RING, LOCALE_CAP, OPTIONS_CAP, VARIANT_CAP, clearTable, createTable, resolve, structuralKey, tableStats } from '../cache'
 import { _dateTables } from '../datetime'
 import { _numberTables } from '../number'
 import { clearAllTables } from './helpers'
@@ -177,5 +177,27 @@ describe('bounds (leak class C)', () => {
       try { formatDate(0, { locale: 'en', timeZone: `Etc/GMT+${i}` }) } catch { /* invalid zone */ }
     }
     expect(tableStats(_dateTables().date).variants).toBeLessThanOrEqual(VARIANT_CAP)
+  })
+})
+
+describe('the identity ring', () => {
+  it('resolves a hoisted options object by identity without building its structural key again', () => {
+    let builds = 0
+    const table = createTable((_l, _v, o) => ({ id: ++builds, o }))
+    const hoisted = { maximumFractionDigits: 2 }
+    const a = resolve(table, 'en-US', '', hoisted)
+    expect(resolve(table, 'en-US', '', hoisted)).toBe(a)
+    expect(resolve(table, 'en-US', '', { maximumFractionDigits: 2 })).toBe(a)
+    expect(builds).toBe(1)
+  })
+
+  it('holds at most IDENTITY_RING option objects per slot, oldest overwritten first', () => {
+    const table = createTable((_l, _v, o) => ({ o }))
+    const objects = Array.from({ length: IDENTITY_RING + 3 }, (_, i) => ({ minimumIntegerDigits: (i % 3) + 1 }))
+    for (const o of objects) resolve(table, 'en-US', '', o)
+    const slot = table.byLocale.get('en-US')?.get('')
+    expect(slot?.seen?.length).toBe(IDENTITY_RING)
+    for (const o of objects.slice(-IDENTITY_RING)) expect(slot?.seen).toContain(o)
+    for (const o of objects.slice(0, objects.length - IDENTITY_RING)) expect(slot?.seen).not.toContain(o)
   })
 })

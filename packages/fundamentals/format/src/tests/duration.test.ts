@@ -282,3 +282,33 @@ describe('formatDuration: human defaults, smallest and carries', () => {
     })
   })
 })
+
+describe('formatDuration: the composed text stands in for Intl.DurationFormat only where it is the same text', () => {
+  const durations = [
+    { hours: 1, minutes: 5, seconds: 5, milliseconds: 500 },
+    { days: 2, hours: 1 },
+    { minutes: 1 },
+    { hours: 21, minutes: 8, seconds: 11 },
+    { years: 1, months: 2, weeks: 3, days: 4 },
+    { seconds: -5 },
+    { hours: -1, minutes: -5 },
+  ]
+  const locales = ['en-US', 'cs', 'de', 'fr', 'ja', 'ar', 'hi', 'pt-BR', 'es', 'zh', 'he', 'ru', 'pl', 'tr', 'ko', 'th', 'fi', 'fa', 'bn', 'uk']
+
+  it.each(locales)('%s: every style and duration equals the native text', (locale) => {
+    _clearDurationTable()
+    for (const style of ['long', 'short', 'narrow'] as const) {
+      for (const d of durations) {
+        expect(formatDuration(d, { locale, style, smallest: 'millisecond' })).toBe(new NativeDF(locale, { style }).format(d))
+      }
+    }
+  })
+
+  it('a unit text cached for a small integer is the same text the second time, and large values still format', () => {
+    _clearDurationTable()
+    const first = formatDuration({ hours: 3, minutes: 7 }, { ...en, style: 'long' })
+    expect(formatDuration({ hours: 3, minutes: 7 }, { ...en, style: 'long' })).toBe(first)
+    expect(formatDuration({ hours: 123_456 }, { ...en, style: 'long' })).toBe(new NativeDF('en-US', { style: 'long' }).format({ hours: 123_456 }))
+  })
+
+})

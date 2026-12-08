@@ -56,11 +56,20 @@ function entryOf(fn: string, zone: unknown): ZoneEntry {
   const hit = zones.get(zone)
 
   if (hit !== undefined) return hit
-  const made = build(zone)
+  const made = remember(zone)
 
   if (made === undefined) {
     return badRange(fn, `unknown time zone ${show(zone)}. Use an IANA name such as "Europe/Prague" or "UTC"; check user input with isTimeZone().`)
   }
+
+  return made
+}
+
+/** Build the entry of a zone the platform knows and keep it (the table stays within `ZONE_LIMIT`); `undefined` for an unknown name. */
+function remember(zone: string): ZoneEntry | undefined {
+  const made = build(zone)
+
+  if (made === undefined) return undefined
   if (zones.size >= ZONE_LIMIT) zones.delete(zones.keys().next().value as string)
   zones.set(zone, made)
 
@@ -85,7 +94,8 @@ export function clearZoneCache(): void {
  * @example isTimeZone('Mars/Olympus') // => false
  */
 export function isTimeZone(x: unknown): x is TimeZone {
-  return typeof x === 'string' && x !== '' && (zones.has(x) || build(x) !== undefined)
+  // A known zone is kept: checking a name and then converting with it builds the formatter once, not twice.
+  return typeof x === 'string' && x !== '' && (zones.has(x) || remember(x) !== undefined)
 }
 
 /** Wall-clock seconds (as if UTC) printed by `fmt` for the instant `sec * 1000`: month, day, year, hour, minute, second. */

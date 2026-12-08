@@ -11,8 +11,8 @@ This page is the map: what you get for free, and how to reach for the rest.
 | Concern | How it's covered | Where |
 | --- | --- | --- |
 | Form labels / errors / `aria-describedby` | Auto-wired by `useField` / `<Form>` | `@pyreon/form` |
-| Modal focus trap + restore | Automatic for modal overlays | `@pyreon/elements`, `@pyreon/ui-primitives` |
-| Keyboard navigation | Built into every interactive headless primitive | `@pyreon/ui-primitives` |
+| Modal focus trap + restore | Automatic for modal overlays | `@pyreon/elements`, `@pyreon/primitives` |
+| Keyboard models | Built into the interactive packages | `@pyreon/dnd`, `@pyreon/command`, `@pyreon/hotkeys` |
 | Reduced motion | Animations auto-respect `prefers-reduced-motion` | `@pyreon/kinetic` |
 | Correct ARIA serialization | Boolean `aria-*` render as `"true"`/`"false"`, not presence-only | `@pyreon/runtime-dom`, `@pyreon/runtime-server` |
 | Typed `role` | `AriaRole` autocomplete on every element | `@pyreon/core` |
@@ -121,23 +121,22 @@ It adds a programmatic-focus `tabindex` to the target automatically when it isn'
 
 A modal that doesn't trap focus lets keyboard and screen-reader users tab out to the inert background. Pyreon's modal surfaces handle the full WAI-ARIA dialog focus lifecycle for you:
 
-- **`<Overlay type="modal">`** (`@pyreon/elements`) and the headless **`ModalBase`** (`@pyreon/ui-primitives`) move focus **into** the dialog on open, **trap** Tab / Shift+Tab within it while open, and **restore** focus to the opener on close.
+- **`<Overlay type="modal">`** (`@pyreon/elements`) moves focus **into** the dialog on open, **traps** Tab / Shift+Tab within it while open, and **restores** focus to the opener on close.
 - The canonical multi-platform **`<Modal>`** (`@pyreon/primitives`) renders a native `<dialog>` on web, getting the trap + inert background from the platform.
 
 No wiring required — open a modal and focus is managed correctly.
 
-For a modal that interrupts with an urgent, response-requiring message (a confirmation, a destructive-action warning, an error), pass `alert` to `ModalBase` — it switches `role="dialog"` to `role="alertdialog"`, which screen readers announce more assertively. General dialogs leave it off. Pair it with `initialFocus={() => cancelRef()}` so focus lands on the **safe** choice (Cancel) on open — an accidental Enter then can't confirm the destructive action. By default the dialog focuses its first focusable descendant.
+For a modal that interrupts with an urgent, response-requiring message (a confirmation, a destructive-action warning, an error), WAI-ARIA uses `role="alertdialog"`, which screen readers announce more assertively; general dialogs use `role="dialog"`. Neither published modal takes an option for it, so put the role on the dialog element you render. In such a dialog, put the **safe** choice (Cancel) first, so it is the first focusable element and receives focus on open: an accidental Enter then cannot confirm the destructive action.
 
-## Keyboard navigation — built into the primitives
+## Keyboard models — built into the interactive packages
 
-Every interactive headless primitive in `@pyreon/ui-primitives` ships full keyboard support, so a keyboard user can operate it the moment you render it:
+The packages that own an interaction ship its keyboard model, so a keyboard user can operate it the moment you render it:
 
-- **Calendar** — Arrow keys move by day / week, Home/End to week edges, PageUp/PageDown by month (Shift = year), with WAI-ARIA grid roving focus.
-- **Color picker** — Arrow keys step the hue / saturation-brightness / alpha sliders, PageUp/Down for large steps, Home/End to min/max.
-- **Tabs**, **Radio group**, **Combobox**, **Tree** — arrow-key navigation between items per their ARIA roles.
-- **File upload** — the drop zone is a real `role="button"` tab stop: Enter/Space (or a click) opens the native file picker, with `aria-label`, `aria-disabled`, and `aria-busy` carried automatically.
+- **Sortable lists** (`@pyreon/dnd` `useSortable`) — Space or Enter picks an item up, the arrow keys move it, Space or Enter drops it, Escape cancels; Alt plus an arrow moves an item directly. Every step is announced, and each item is described by visually hidden instructions. See [Keyboard reordering & accessibility](/docs/dnd#keyboard-reordering-accessibility).
+- **Command palette** (`@pyreon/command`) — ArrowUp / ArrowDown, Home / End and PageUp / PageDown move through the results, Enter runs the active one, Escape goes back a page and then closes, and Backspace on an empty query goes back. The input carries the combobox ARIA, and a live region announces results, loading and errors.
+- **Shortcuts** (`@pyreon/hotkeys`) — scoped shortcuts that stay quiet while the user types in a form field unless you opt in with `enableOnInputs`.
 
-Pair the primitive's `getDayProps` / slider props / item props / `dropZoneProps` (which already carry `onKeyDown` + `tabIndex` + the right ARIA) onto your elements and the keyboard model comes with them.
+The headless components Pyreon's own UI kit uses (calendar, color picker, tabs, combobox, tree, file upload) live in `@pyreon/ui-primitives`, which is private and not published, so they are not available to an app.
 
 ## Multi-platform accessibility
 
@@ -192,4 +191,4 @@ Several are auto-fixable (`pyreon-lint --fix`), and each carries a prescriptive 
 
 ## Summary
 
-Reach for the framework primitives — `@pyreon/form`, `@pyreon/elements` / `@pyreon/ui-primitives`, `@pyreon/primitives`, `@pyreon/kinetic` — and accessibility comes with them. Add `announce()` and `<LiveRegion>` for the dynamic bits (route changes are already announced by `<RouterView>`), turn on the opt-in lint rules to guard the conventions, and you have an accessible app by default.
+Reach for the framework packages — `@pyreon/form`, `@pyreon/elements`, `@pyreon/primitives`, `@pyreon/dnd`, `@pyreon/command`, `@pyreon/kinetic` — and accessibility comes with them. Add `announce()` and `<LiveRegion>` for the dynamic bits (route changes are already announced by `<RouterView>`), turn on the opt-in lint rules to guard the conventions, and you have an accessible app by default.
