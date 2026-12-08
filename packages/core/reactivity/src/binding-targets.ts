@@ -146,7 +146,9 @@ interface FrameWrites {
 // One entry per open label frame: what it wrote (allocated on its first write)
 // and the run of the tracked binding it brackets (`null` for an untracked one).
 // Popped strictly LIFO with the label frame (see the header).
-// `r`: ids the owner read AGAIN since its previous write (see `_rdReRead`).
+// `r`: ids the owner read since its previous write (see `_rdNoteRead`), at
+// most `MAX_FRAME_READS` distinct ones, emptied at each write.
+const MAX_FRAME_READS = 256
 const _frames: { w: FrameWrites | null; owner: object | null; r: number[] | null }[] = []
 // What the most recently closed frame wrote, consumed by the registration that
 // follows the close.
@@ -190,27 +192,32 @@ export function _rdSetTrackFrame(frame: { e: unknown }): void {
 }
 
 /**
- * @internal — `graph.ts`'s `link` reports a read that adds no edge because
- * `sub` already read `dep` in this run (dev only). The graph keeps ONE edge per
- * source, so without this a source a combined `_bind` read for an earlier node
- * and reads again for a later one would be missing from the later node's reads.
+ * @internal — a tracked read of `dep` by `sub` (dev only): the development
+ * read of a signal and of a computed report every read here. The graph keeps
+ * ONE edge per source, so a source a combined `_bind` read for an earlier node
+ * and reads again for a later one adds no edge the second time; without this
+ * report it would be missing from the later node's reads. Reported from the
+ * dev-only read functions, never from `link`: a dead `NODE_ENV` branch there
+ * measured +18% on an effect re-run when the build only replaces the
+ * expression (see `no-dev-branch-in-hot-read.test.ts`).
  */
-export function _rdReRead(dep: object, sub: object): void {
+export function _rdNoteRead(dep: object, sub: object): void {
   const n = _frames.length
   if (n === 0) return
   const frame = _frames[n - 1] as (typeof _frames)[number]
   if (frame.owner !== sub) return
   const id = (dep as { __pxRdId?: number }).__pxRdId
   if (id === undefined) return
-  if (frame.r === null) frame.r = [id]
-  else if (!frame.r.includes(id)) frame.r.push(id)
+  const r = frame.r
+  if (r === null) frame.r = [id]
+  else if (r.length < MAX_FRAME_READS && !r.includes(id)) r.push(id)
 }
 
 /**
  * The source ids `owner` read since the previous write, or `null` when the
  * frame is untracked or the current tracking frame is not its owner: the
  * dependency edges its run added since then, plus the sources it read again
- * (`_rdReRead`).
+ * (`_rdNoteRead`).
  */
 function readsSinceLastWrite(
   w: FrameWrites,

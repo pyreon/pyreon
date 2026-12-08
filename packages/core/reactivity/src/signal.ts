@@ -1,5 +1,6 @@
 import { _notifyTraceListeners, isTracing } from './debug'
-import { F_DIRTY, type Link, _b, deliver, drain, endBatch, enqueueFn, propagate, trackSubscriber } from './graph'
+import { _rdNoteRead } from './binding-targets'
+import { F_DIRTY, type Link, _b, _t, deliver, drain, endBatch, enqueueFn, propagate, trackSubscriber } from './graph'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
 
@@ -496,6 +497,10 @@ export function signal<T>(initialValue: T, options?: SignalOptions): Signal<T> {
             )
           }
           trackSubscriber(read as SignalFn<T>)
+          // Dev: the written-target registry needs repeated reads too (see
+          // `_rdNoteRead`). Only this dev declaration reports them.
+          const sub = _t.e
+          if (sub !== null) _rdNoteRead(read, sub)
           return read._v
         }
       : () => {

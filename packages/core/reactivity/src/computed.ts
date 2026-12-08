@@ -27,6 +27,7 @@ import {
   unconfirmed,
   unlinkAllDeps,
 } from './graph'
+import { _rdNoteRead } from './binding-targets'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _ownerScope } from './scope'
 import { _addDirect, _removeDirect } from './signal'
@@ -443,6 +444,18 @@ function readComputed(this: ComputedNode): unknown {
 }
 
 /**
+ * The development read: `readComputed`, then report the read to the
+ * written-target registry (see `_rdNoteRead`). A separate function chosen at
+ * creation, so the production read stays the small one above.
+ */
+function readComputedDev(this: ComputedNode): unknown {
+  const v = readComputed.call(this)
+  const sub = _t.e
+  if (sub !== null) _rdNoteRead(this, sub)
+  return v
+}
+
+/**
  * @internal The graph node behind a computed callable (white-box tests and
  * the devtools walkers; not exported from the package entry).
  */
@@ -472,7 +485,9 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
     _cx.r = refreshComputed
   }
   const node = new ComputedNode(fn as () => unknown, (options?.equals as ComputedNode['_eq'] | undefined) ?? null)
-  const read = readComputed.bind(node) as unknown as ComputedFn<T>
+  const read = (process.env.NODE_ENV !== 'production' ? readComputedDev : readComputed).bind(
+    node,
+  ) as unknown as ComputedFn<T>
   Object.setPrototypeOf(read, ComputedProto)
   read._n = node
 

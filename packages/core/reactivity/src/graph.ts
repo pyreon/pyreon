@@ -68,7 +68,7 @@
  * module-level `let` (V8 pays a context load plus a hole check per access; see
  * `tests/no-hot-module-let.test.ts`).
  */
-import { _rdReRead, _rdSetTrackFrame } from './binding-targets'
+import { _rdSetTrackFrame } from './binding-targets'
 import type { ComputedNode } from './computed'
 
 // ─── Flags ────────────────────────────────────────────────────────────────────
@@ -251,13 +251,7 @@ function unlinkSub(l: Link): void {
 export function link(dep: Source, sub: Subscriber): void {
   const prev = sub._depsTail
   // The same source read again right after itself (`a(); a()`): one edge.
-  if (prev !== null && prev.dep === dep) {
-    // Dev: the binding-target registry splits a first run's reads per written
-    // node and needs reads that add no edge too. Only on the two repeat-read
-    // returns, so the steady state and the append path carry nothing.
-    if (process.env.NODE_ENV !== 'production') _rdReRead(dep, sub)
-    return
-  }
+  if (prev !== null && prev.dep === dep) return
   const next = prev !== null ? prev.nextDep : sub._deps
   if (next !== null) {
     if (next.dep === dep) {
@@ -269,10 +263,7 @@ export function link(dep: Source, sub: Subscriber): void {
     // run: a source whose newest edge comes from `sub` was read earlier in it
     // (`a(); b(); a()`) and keeps its one edge.
     const last = dep._subsTail
-    if (last !== null && last.sub === sub) {
-      if (process.env.NODE_ENV !== 'production') _rdReRead(dep, sub)
-      return
-    }
+    if (last !== null && last.sub === sub) return
   }
   // A new source, a reorder or a branch flip: insert the edge at the cursor.
   // The unconfirmed tail after it stays linked until the run completes
@@ -574,6 +565,15 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
  * queue gives (it would be the only entry): what its run queues runs after it
  * (`drainFrom`), a re-queue of itself counts as pass 1, and a throw drops the
  * rest.
+ *
+ * Two stores the dominant shape skips (node 26, 1 signal → 1 effect, 100
+ * writes, process medians of a focused harness: 1,221 → 1,180 ns; the
+ * pre-graph core measured 1,179 in the same runs):
+ *   - RAN is set only when the queue is about to run. Only `drainFrom` reads
+ *     it, and nothing the run does can reach `drainFrom` (the window is open),
+ *     so setting it after the run is the same as setting it before.
+ *   - The tracking frame is nulled and restored only when one is open: every
+ *     run restores the frame it found, so with none open it is still null.
  */
 export function deliver(subs: Link): void {
   if (subs.nextSub === null) {
@@ -582,20 +582,22 @@ export function deliver(subs: Link): void {
     // Unmarked implies unqueued (see "Marks" in the module header); a running
     // or computed subscriber takes the general walk.
     if ((f & (F_MARKED | F_RUNNING | F_DISPOSED | F_COMPUTED)) === 0) {
-      sub._f = f | F_DIRTY | F_RAN
+      sub._f = f | F_DIRTY
       _b.d = 1
       const prevSub = _t.e
-      _t.e = null
+      if (prevSub !== null) _t.e = null
       let ok = false
       try {
         ;(sub as WatcherNode).run()
         ok = true
       } finally {
         if (ok && _q.length === 0) {
-          sub._f &= ~F_RAN
-          _t.e = prevSub
+          if (prevSub !== null) _t.e = prevSub
           _b.d = 0
-        } else drainFrom(sub as WatcherNode, ok, prevSub)
+        } else {
+          sub._f |= F_RAN
+          drainFrom(sub as WatcherNode, ok, prevSub)
+        }
       }
 
       return

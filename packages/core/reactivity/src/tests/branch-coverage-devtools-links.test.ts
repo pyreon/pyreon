@@ -16,6 +16,7 @@ import {
   noteWrite,
   openWrites,
 } from '../binding-targets'
+import { _computedNode, computed } from '../computed'
 import { _bind } from '../effect'
 import { _rdNoteTarget } from '../reactive-devtools'
 import { signal } from '../signal'
@@ -59,6 +60,38 @@ describe('binding-targets — per-write reads inside a combined `_bind`', () => 
     expect(sourcesOf(first)).toEqual([[ida, idb]])
     expect(sourcesOf(second)).toEqual([[ida]])
     expect(_rdTargetBindings(second)[0]).toMatchObject({ kind: 'attr', key: 'title' })
+    dispose()
+  })
+
+  it('a computed read for one node and read again for the next is in both nodes’ reads', () => {
+    // The graph keeps one edge per source, so the second read adds no edge:
+    // the dev read of a computed reports it (`_rdNoteRead`).
+    const a = signal(1, { name: 'a' })
+    const c = computed(() => a() * 2)
+    const first = node()
+    const second = node()
+    const dispose = _bind(() => {
+      c()
+      _rdNoteTarget(first, 'class')
+      c()
+      _rdNoteTarget(second, 'attr', 'title')
+    })
+    const idc = (_computedNode(c) as unknown as { __pxRdId: number }).__pxRdId
+    expect(sourcesOf(first)).toEqual([[idc]])
+    expect(sourcesOf(second)).toEqual([[idc]])
+    dispose()
+  })
+
+  it('a run reading more than 256 sources before a write still names each one (the read list is capped, the edges are not)', () => {
+    const many = Array.from({ length: 300 }, (_, i) => signal(i))
+    const target = node()
+    const dispose = _bind(() => {
+      for (const s of many) s()
+      _rdNoteTarget(target, 'class')
+      _rdNoteTarget(node(), 'class')
+    })
+    // Every read added an edge, so the edge walk still names all 300.
+    expect(sourcesOf(target)[0]).toHaveLength(300)
     dispose()
   })
 
