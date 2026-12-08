@@ -413,6 +413,7 @@ describe('request-scope helpers', () => {
       const scope = _openHandlerScope(req)
       const held = scope.run(() => _holdResponseBody(new Response(body), req))
       scope.release()
+
       return { held, scope }
     }
     const pre = new AbortController()

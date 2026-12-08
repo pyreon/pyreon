@@ -8,6 +8,7 @@ import { isServer } from '@pyreon/reactivity'
 // asked on EVERY access, so a request opened before this module first loaded
 // is isolated too. `setRegistryProvider` remains the explicit override.
 const _defaultRegistry = new Map<string, unknown>()
+
 // Default: the active server request's map, from the resolver
 // `@pyreon/runtime-server` publishes on `globalThis`, else (undefined) the
 // process default. Called only when the slot holds a FUNCTION: in a browser,

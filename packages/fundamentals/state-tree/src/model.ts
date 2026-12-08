@@ -30,6 +30,7 @@ import { MODEL_BRAND } from './types'
 // matter), and uses the process default outside a request. Neither package
 // imports the other.
 const _defaultHookRegistry = new Map<string, unknown>()
+
 // Default: the active server request's map, from the resolver
 // `@pyreon/runtime-server` publishes on `globalThis`, else (undefined) the
 // process default. Called only when the slot holds a FUNCTION: in a browser,
@@ -323,6 +324,7 @@ export class ModelDefinition<
       if (!registry.has(id)) {
         registry.set(id, this.create())
       }
+
       return registry.get(id) as ModelInstance<
         TState,
         TViews,
@@ -432,6 +434,7 @@ export function model(
         : {}),
       ...(config.identifier !== undefined ? { _identifierKey: config.identifier } : {}),
     }
+
     return new ModelDefinition(cfg)
   }
 

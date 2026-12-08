@@ -50,6 +50,7 @@ export interface RegistryEntry<T = unknown> {
 // uses the process default outside a request. Neither package imports the
 // other.
 const _defaultRegistry = new Map<string, unknown>()
+
 // Default: the active server request's map, from the resolver
 // `@pyreon/runtime-server` publishes on `globalThis`, else (undefined) the
 // process default. Called only when the slot holds a FUNCTION: in a browser,
@@ -119,6 +120,7 @@ export function getScopedMap<V>(namespace: string): Map<string, V> {
     scoped = new Map<string, V>()
     registry.set(key, scoped)
   }
+
   return scoped
 }
 
@@ -220,6 +222,7 @@ export function getEntriesByBackend(backend: string): RegistryEntry[] {
     const entry = value as RegistryEntry
     if (entry.backend === backend) entries.push(entry)
   }
+
   return entries
 }
 
@@ -242,6 +245,7 @@ function sameValue(a: unknown, b: unknown): boolean {
       return true
     }
   }
+
   return false
 }
 
@@ -261,6 +265,7 @@ function firstDifference(
     if (typeof a === 'function' && typeof b === 'function') continue
     if (!sameValue(a, b)) return `\`${name}\` option`
   }
+
   return null
 }
 
