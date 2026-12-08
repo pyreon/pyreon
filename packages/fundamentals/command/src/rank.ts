@@ -48,6 +48,107 @@ function scoreOf(score: number, field: number, weight: number): number {
   return field === 0 ? score : Math.floor(score * weight)
 }
 
+/** The best-scoring text of one item, written by `scoreItem`. `text` is `undefined` when no text matched. */
+interface Best {
+  score: number
+  field: number
+  text: PreparedText | undefined
+}
+
+/** One entry per match, in parallel arrays. */
+interface Matches {
+  index: number[]
+  score: number[]
+  field: number[]
+  text: PreparedText[]
+}
+
+type PreparedAt = (index: number, field: number, text: string) => PreparedText
+
+/** Shared scratch: `search` reads it right after each `scoreItem` call and clears `text` when it is done. */
+const BEST: Best = { score: 0, field: -1, text: undefined }
+
+/** Score every text of one item and leave the best in `BEST`: the first text at full score, the others weighted. */
+function scoreItem(q: PreparedQuery, raw: string | readonly string[], index: number, weight: number, preparedAt: PreparedAt): void {
+  const best = BEST
+  best.text = undefined
+  best.field = -1
+  best.score = 0
+  if (typeof raw === 'string') {
+    const text = preparedAt(index, 0, raw)
+    const score = scorePrepared(q, text)
+    if (score === null) return
+    best.score = score
+    best.field = 0
+    best.text = text
+
+    return
+  }
+  for (let f = 0; f < raw.length; f++) {
+    const text = preparedAt(index, f, raw[f] as string)
+    const score = scorePrepared(q, text)
+    if (score === null) continue
+    const weighted = scoreOf(score, f, weight)
+    if (best.field === -1 || weighted > best.score) {
+      best.score = weighted
+      best.field = f
+      best.text = text
+    }
+  }
+}
+
+/** The positions (into `found`) of the best `kept` matches, best first. */
+function bestOrder<T>(found: Matches, items: readonly T[], kept: number, priority: ((item: T, index: number) => number) | undefined): number[] {
+  /** Negative when match `a` ranks before match `b`: score, then priority, then registration order. A total order. */
+  const before = (a: number, b: number): number => {
+    const byScore = (found.score[b] as number) - (found.score[a] as number)
+    if (byScore !== 0) return byScore
+    const ia = found.index[a] as number
+    const ib = found.index[b] as number
+    if (priority !== undefined) {
+      const d = priority(items[ib] as T, ib) - priority(items[ia] as T, ia)
+      if (d !== 0) return d
+    }
+
+    return ia - ib
+  }
+  const total = found.index.length
+  if (kept === total || kept > TOP_SELECT_LIMIT) return found.index.map((_, at) => at).sort(before)
+  // A few results out of many matches: keep the best `kept` in a small sorted array instead of sorting them all.
+  // The order is total, so the result is the same prefix a full sort gives.
+  const order: number[] = []
+  for (let at = 0; at < total; at++) {
+    if (order.length === kept && before(at, order[kept - 1] as number) >= 0) continue
+    let slot = order.length < kept ? order.length : kept - 1
+    while (slot > 0 && before(at, order[slot - 1] as number) < 0) {
+      order[slot] = order[slot - 1] as number
+      slot--
+    }
+    order[slot] = at
+  }
+
+  return order
+}
+
+/** The kept matches as results. Ranges are built here, for the kept results only: the same match again, this time recorded. */
+function resultsOf<T>(q: PreparedQuery, found: Matches, items: readonly T[], order: readonly number[], kept: number): Ranked<T>[] {
+  const out: Ranked<T>[] = new Array(kept)
+  for (let r = 0; r < kept; r++) {
+    const at = order[r] as number
+    const index = found.index[at] as number
+
+    out[r] = {
+      item: items[index] as T,
+      index,
+      score: found.score[at] as number,
+      field: found.field[at] as number,
+      ranges: (matchPrepared(q, found.text[at] as PreparedText) as FuzzyMatch).ranges,
+    }
+  }
+
+  return out
+}
+
 /**
  * A ranker keeps what is worth keeping between keystrokes: the prepared (split and folded) texts, so a text is processed
  * once, and the previous candidates, so a query that extends the previous one only looks at the items that matched it.
@@ -111,15 +212,14 @@ export function createRanker<T>(getText: (item: T) => string | readonly string[]
   function search(query: string, items: readonly T[], options?: RankOptions<T>): Ranked<T>[] {
     const weight = options?.secondaryWeight ?? DEFAULT_WEIGHT
     const anyOrder = options?.anyOrder !== false
+    const boost = options?.boost
+    const best = BEST
     const q: PreparedQuery = prepareQuery(query, options)
     const pool = reusable(items, anyOrder, q.key)
     const next: number[] = []
     const count = pool === null ? items.length : pool.length
     // One entry per MATCH, in parallel arrays: only the results that are returned become objects with ranges.
-    const matchIndex: number[] = []
-    const matchScore: number[] = []
-    const matchField: number[] = []
-    const matchText: PreparedText[] = []
+    const found: Matches = { index: [], score: [], field: [], text: [] }
     scanned = count
     if (slotItems !== items) {
       slotItems = items
@@ -129,95 +229,26 @@ export function createRanker<T>(getText: (item: T) => string | readonly string[]
     for (let k = 0; k < count; k++) {
       const index = pool === null ? k : (pool[k] as number)
       const item = items[index] as T
-      const raw = getText(item)
-      let bestScore = 0
-      let bestField = -1
-      let bestText: PreparedText | undefined
-      if (typeof raw === 'string') {
-        const text = preparedAt(index, 0, raw)
-        const score = scorePrepared(q, text)
-        if (score !== null) {
-          bestScore = score
-          bestField = 0
-          bestText = text
-        }
-      } else {
-        for (let f = 0; f < raw.length; f++) {
-          const text = preparedAt(index, f, raw[f] as string)
-          const score = scorePrepared(q, text)
-          if (score === null) continue
-          const weighted = scoreOf(score, f, weight)
-          if (bestField === -1 || weighted > bestScore) {
-            bestScore = weighted
-            bestField = f
-            bestText = text
-          }
-        }
-      }
-      if (bestText === undefined) continue
+      scoreItem(q, getText(item), index, weight, preparedAt)
+      if (best.text === undefined) continue
       next.push(index)
-      matchIndex.push(index)
-      matchScore.push(options?.boost !== undefined ? bestScore + options.boost(item, index) : bestScore)
-      matchField.push(bestField)
-      matchText.push(bestText)
+      found.index.push(index)
+      found.score.push(boost !== undefined ? best.score + boost(item, index) : best.score)
+      found.field.push(best.field)
+      found.text.push(best.text)
     }
+    best.text = undefined
     // Remember this query as the base of the next one. An empty query matches everything: keep nothing to narrow.
     lastItems = items
     lastAnyOrder = anyOrder
     lastKey = q.key
     candidates = q.key === '' ? null : next
 
-    const priority = options?.priority
-    /** Negative when match `a` ranks before match `b`: score, then priority, then registration order. A total order. */
-    const before = (a: number, b: number): number => {
-      const byScore = (matchScore[b] as number) - (matchScore[a] as number)
-      if (byScore !== 0) return byScore
-      const ia = matchIndex[a] as number
-      const ib = matchIndex[b] as number
-      if (priority !== undefined) {
-        const d = priority(items[ib] as T, ib) - priority(items[ia] as T, ia)
-        if (d !== 0) return d
-      }
-
-      return ia - ib
-    }
-    const total = matchIndex.length
+    const total = found.index.length
     const limit = options?.limit
     const kept = limit !== undefined && limit >= 0 && total > limit ? limit : total
-    let order: number[]
-    if (kept === total || kept > TOP_SELECT_LIMIT) {
-      order = matchIndex.map((_, at) => at)
-      order.sort(before)
-    } else {
-      // A few results out of many matches: keep the best `kept` in a small sorted array instead of sorting them all.
-      // The order is total, so the result is the same prefix a full sort gives.
-      order = []
-      for (let at = 0; at < total; at++) {
-        if (order.length === kept && before(at, order[kept - 1] as number) >= 0) continue
-        let slot = order.length < kept ? order.length : kept - 1
-        while (slot > 0 && before(at, order[slot - 1] as number) < 0) {
-          order[slot] = order[slot - 1] as number
-          slot--
-        }
-        order[slot] = at
-      }
-    }
-    const out: Ranked<T>[] = new Array(kept)
-    for (let r = 0; r < kept; r++) {
-      const at = order[r] as number
-      const index = matchIndex[at] as number
 
-      out[r] = {
-        item: items[index] as T,
-        index,
-        score: matchScore[at] as number,
-        field: matchField[at] as number,
-        // The ranges of the kept results only: the same match again, this time recorded.
-        ranges: (matchPrepared(q, matchText[at] as PreparedText) as FuzzyMatch).ranges,
-      }
-    }
-
-    return out
+    return resultsOf(q, found, items, bestOrder(found, items, kept, options?.priority), kept)
   }
 
   return {
