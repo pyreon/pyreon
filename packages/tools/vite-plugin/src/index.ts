@@ -81,6 +81,7 @@ import { injectIslandNames, islandNameEdits } from './island-auto-name'
 import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { AS_SPLIT_RE, plainMarkerLocalNames } from './plain-markers'
 import { isPyreonPackageFile } from './pyreon-package-file'
+import { bareSpecifierPackage, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type TextEdit } from './source-map-chain'
 import type { CollapseResolver } from './rocketstyle-collapse'
@@ -665,6 +666,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // Directory → "inside a `@pyreon/*` package". Per plugin instance, so it
   // lives exactly as long as one build and is bounded by its module count.
   const pyreonDirCache = new Map<string, boolean>()
+  // Node SSR builds keep `@pyreon/*` optional peers external: see
+  // `./optional-peers`. Set in `configResolved`; false for dev and edge.
+  let externalizeOptionalPeers = false
+  // Directory → optional peers of the `@pyreon/*` package it belongs to.
+  // Per plugin instance, bounded like `pyreonDirCache`.
+  const optionalPeerCache = new Map<string, ReadonlySet<string>>()
   // Collapse is build-only by design: the resolver computes each site's
   // class from a SEPARATE nested Vite SSR server's module graph and caches
   // it. In dev that frozen class would NOT react to the user's theme-source
@@ -755,6 +762,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
     configResolved(resolved) {
       isProductionBuild = resolved.command === 'build' && resolved.isProduction
+      // Optional chaining: test harnesses hand this hook a partial config.
+      externalizeOptionalPeers =
+        resolved.command === 'build' && resolved.ssr?.noExternal !== true && resolved.ssr?.target !== 'webworker'
       configOutputDirs = configuredOutputDirs(resolved)
       viteRoot = resolved.root
       viteCacheDir = resolved.cacheDir
@@ -998,6 +1008,16 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       if (id === HMR_RUNTIME_IMPORT) return HMR_RUNTIME_ID
       if (id === ISLANDS_REGISTRY_IMPORT) return ISLANDS_REGISTRY_ID
       if (id === DEV_ERROR_PRINTER_IMPORT) return DEV_ERROR_PRINTER_ID
+
+      // A `@pyreon/*` package's optional peer stays a runtime import in a
+      // node SSR build instead of being bundled from wherever it happens to
+      // resolve (see `./optional-peers`).
+      if (externalizeOptionalPeers && importer && this.environment?.config.consumer === 'server') {
+        const pkg = bareSpecifierPackage(id)
+        if (pkg && pyreonOptionalPeersOf(importer, optionalPeerCache).has(pkg)) {
+          return { id, external: true }
+        }
+      }
 
       // The dev-error-printer virtual module imports `@pyreon/compiler/diagnose`,
       // but the APP may not depend on `@pyreon/compiler` (most don't — it's a

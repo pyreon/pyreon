@@ -520,6 +520,8 @@ When `--ssr` is passed to `vite build`, the plugin detects `env.isSsrBuild === t
 - `build.ssr: true` -- Tells Vite to build for server (no code splitting, no CSS extraction)
 - `build.rollupOptions.input` -- Uses your server entry as the input
 
+Every `@pyreon/*` package is bundled into the server (`ssr.noExternal`), but the OPTIONAL peer dependencies those packages load lazily (`exceljs`, `docx`, `pdfmake` and `pptxgenjs` for `@pyreon/document`, `sharp` for `@pyreon/zero`) stay runtime imports in a node SSR build. Install the ones you use next to your app: Node loads them on first use, and a missing one fails only the feature that needs it. Edge builds (`ssr.noExternal: true`, `ssr.target: 'webworker'`) bundle everything as before.
+
 ### Production Server
 
 After building, you need a production server to serve the client assets and run the SSR handler. Here is an example with a generic Node.js HTTP server:
