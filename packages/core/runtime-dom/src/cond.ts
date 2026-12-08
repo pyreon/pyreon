@@ -92,12 +92,17 @@ function under<T>(owner: ReturnType<typeof getContextOwner>, f: () => T): T {
  * catching a child throw re-runs it) is superseded by the nested run; the
  * outer run disposes what it built (`gen`, as `mountReactive`'s `generation`).
  *
- * HYDRATION: an adopted slot (`serverSlot`) hands the slot hydrator the arm the
- * test picks now (as an accessor that reads nothing), so the server nodes are
- * adopted, and divergences reported, exactly as for `_mountSlot`; the boundary
- * then starts from that
- * key and those nodes, so a hydrated slot keeps and flips exactly like a
- * client mount and renders the same nodes (no leftover text for `&&`'s
+ * ORDER: the boundary always subscribes to the test BEFORE any binding of the
+ * branch it builds (the effect reads the test first; the direct tier subscribes
+ * before its first run), so on a flip it disposes the branch before those
+ * bindings see the new value: `{user() ? <b>{user().name}</b> : null}` never
+ * reads `null.name`, on a client mount or after hydration.
+ *
+ * HYDRATION: the first run hands the slot hydrator the arm the test picks (as
+ * an accessor that reads nothing), so the server nodes are adopted, and
+ * divergences reported, exactly as for `_mountSlot`; the boundary continues
+ * from that key and those nodes, so a hydrated slot keeps and flips exactly
+ * like a client mount and renders the same nodes (no leftover text for `&&`'s
  * falsy side).
  *
  * @param sole - `1` when the slot is its element's sole child (see `_mountSlot`)
@@ -117,34 +122,26 @@ export function _cond(
   const owner = getContextOwner()
   let key: unknown = COND_UNSET
   let cl: (() => void) | null | undefined = null
+  // HYDRATION: an adopted slot (`serverSlot`) is adopted by the boundary's
+  // FIRST run, after that run has read the test: the boundary subscribes before
+  // any binding of the adopted branch, so on a flip it tears the branch down
+  // before those bindings see the new value, as on a client mount.
+  let hy = false
+  let open: Comment | null | undefined
   if (_slotHydrator !== null) {
-    const open = serverSlot(placeholder, sole)
+    open = serverSlot(placeholder, sole)
     // A MID slot whose server text the verifier collapsed to its text node
     // (`MID_SLOT_TEXT`): `_mountSlot` mounts before it and removes it; here
     // the text is swapped for the anchor and the arm mounts fresh below.
     const midText = open === undefined && isMidSlotText(placeholder)
     if (open !== undefined || midText) {
       const anchor = document.createComment('')
-      if (midText) {
-        parent.replaceChild(anchor, placeholder)
-      } else {
-        // ADOPT the server nodes of the arm the test picks now. The value goes
-        // to the slot hydrator as an accessor that reads NOTHING, so it takes
-        // exactly `_mountSlot`'s path (range adoption, and the report of a
-        // value the server did not render — in production too, #4582) and the
-        // binding it builds never re-runs: this boundary owns the test and
-        // continues below from this key and these nodes. The anchor goes
-        // BEFORE the range (a sole slot's after it), so the walk never sees it.
-        // `call` with an undefined receiver is a plain call (module code is strict).
-        const v = runUntracked(() => test.call(receiver))
-        const arm = v ? a : b
-        const value = under(owner, () =>
-          typeof arm === 'string' ? (_tpl(arm, NULL_BIND) as unknown as VNodeChild) : arm === 0 ? falsyText(v) : arm && arm(),
-        )
-        key = condKey(v, b)
+      if (midText) parent.replaceChild(anchor, placeholder)
+      else {
+        hy = true
+        // The anchor goes BEFORE the range (a sole slot's after it, once the
+        // walk is done), so the walk never sees it.
         if (open) parent.insertBefore(anchor, open)
-        cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
-        if (!open) parent.appendChild(anchor)
       }
       placeholder = anchor
     }
@@ -185,6 +182,18 @@ export function _cond(
       }
     }
     key = k
+    if (hy) {
+      // ADOPT the server nodes of this arm. The value goes to the slot hydrator
+      // as an accessor that reads NOTHING, so it takes exactly `_mountSlot`'s
+      // path (range adoption, and the report of a value the server did not
+      // render — in production too, #4582) and the binding it builds never
+      // re-runs: this boundary owns the test.
+      hy = false
+      cl = under(owner, () => (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null))
+      if (!open) parent.appendChild(placeholder)
+
+      return
+    }
     if (cl) runUntracked(cl)
     cl = null
     // The arm — a compiled template, a component, text, a fragment — mounts
@@ -200,8 +209,9 @@ export function _cond(
     }
   }
   if (direct) {
-    update()
+    // Subscribe BEFORE the first run builds the branch (see HYDRATION above).
     const unsub = (test.direct as (fn: () => void) => () => void)(update)
+    update()
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(unsub, 1, 'child', parent)
 
     return unsub

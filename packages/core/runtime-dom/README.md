@@ -112,6 +112,7 @@ These symbols are emitted by `@pyreon/compiler`. Not for hand-written user code,
 | `_setChild(node, value)` | Static sole `{x}` child — mounts a VNode/VNode[] value (from any source), else sets `textContent`. A bare `{arr}` of VNodes renders the elements instead of coercing to `[object Object]` |
 | `_setChildAt(parent, placeholder, value)` | Static mixed `{x}` child at a `<!>` placeholder — mounts a VNode/VNode[] value, else inserts a text node |
 | `_mountSlot(...)` | Mount a reactive child slot under a template anchor |
+| `_cond(test, a, b, parent, placeholder, sole?, receiver?)` | A conditional child (`{T ? A : B}`, `{T && A}`, `{() => (T ? A : B)}`) whose branches provably read nothing while built: keeps the mounted branch while the test's truthiness holds |
 | `_applyProps(...)` | Spread props on a template element |
 | `_rsCollapse(...)` / `_rsCollapseH(...)` | Rocketstyle compile-time-collapse mount paths |
 

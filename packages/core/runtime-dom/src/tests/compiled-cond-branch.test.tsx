@@ -9,10 +9,10 @@
  * Real source through each compiler backend, lowered to `h()`, mounted.
  */
 import { createRequire } from 'node:module'
-import { transformJSX_JS } from '@pyreon/compiler'
+import { transformJSX, transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
-import { signal } from '@pyreon/reactivity'
+import { createStore, signal } from '@pyreon/reactivity'
 import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { transformSync } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -47,7 +47,9 @@ function load(compile: Backend, src: string, S: Record<string, unknown> = {}) {
     jsxFactory: 'h',
     jsxFragment: 'Fragment',
   }).code
-  const scope = { ...RUNTIME, S }
+  // S's components are also plain identifiers: a member tag (`<Panel/>`)
+  // is an eager property read, so a branch holding one is not lowered.
+  const scope = { ...RUNTIME, ...S, S }
   const App = new Function(...Object.keys(scope), `${body}\nreturn App`)(...Object.values(scope)) as (
     p: unknown,
   ) => unknown
@@ -145,7 +147,7 @@ for (const [name, compile] of backends) {
       }
       const n = signal(6)
       const label = signal('a')
-      const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <S.Panel label={S.label()}/> : null}</div>`, { n, label, Panel })
+      const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <Panel label={S.label()}/> : null}</div>`, { n, label, Panel })
       const { root } = mountApp(App)
       expect(strip(root.innerHTML)).toBe('<div><p>a</p></div>')
       n.set(7)
@@ -169,7 +171,7 @@ for (const [name, compile] of backends) {
         return core.h('b', null, core.useContext(Ctx))
       }
       const on = signal(false)
-      const { App } = load(compile, `const App = () => <S.Provider><div>{S.on() ? <S.Reader/> : <i>off</i>}</div></S.Provider>`, { on, Provider, Reader })
+      const { App } = load(compile, `const App = () => <Provider><div>{S.on() ? <Reader/> : <i>off</i>}</div></Provider>`, { on, Provider, Reader })
       const { root } = mountApp(App)
       expect(strip(root.innerHTML)).toBe('<div><i>off</i></div>')
       on.set(true)
@@ -305,7 +307,7 @@ for (const [name, compile] of backends) {
     it('a component child is set up again on every re-run', () => {
       const c = counter()
       const n = signal(6)
-      const { App } = load(compile, showSrc('<S.Panel/>'), { n, Panel: c.Panel })
+      const { App } = load(compile, showSrc('<Panel/>'), { n, Panel: c.Panel })
       mountApp(App)
       n.set(7)
       n.set(8)
@@ -315,7 +317,7 @@ for (const [name, compile] of backends) {
     it('a component child behind a TEXT fallback is set up again on every re-run', () => {
       const c = counter()
       const n = signal(1)
-      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/></Show></div>`, { n, Panel: c.Panel })
+      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><Panel/></Show></div>`, { n, Panel: c.Panel })
       const { root } = mountApp(App)
       expect(strip(root.innerHTML)).toBe('<div>loading</div>')
       n.set(6)
@@ -328,7 +330,7 @@ for (const [name, compile] of backends) {
     it('several children behind a text fallback are rebuilt on every re-run', () => {
       const c = counter()
       const n = signal(1)
-      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/><S.Panel/></Show></div>`, { n, Panel: c.Panel })
+      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><Panel/><Panel/></Show></div>`, { n, Panel: c.Panel })
       const { root } = mountApp(App)
       n.set(6)
       const first = root.querySelector('p')
@@ -344,7 +346,7 @@ for (const [name, compile] of backends) {
       const n = signal(6)
       const { App } = load(
         compile,
-        `const App = () => <div><Switch fallback={<i>none</i>}><Match when={() => S.n() > 5}><S.Panel/></Match><Match when={() => S.n() > 0}><b>small</b></Match></Switch></div>`,
+        `const App = () => <div><Switch fallback={<i>none</i>}><Match when={() => S.n() > 5}><Panel/></Match><Match when={() => S.n() > 0}><b>small</b></Match></Switch></div>`,
         { n, Panel: c.Panel },
       )
       const { root } = mountApp(App)
@@ -367,10 +369,10 @@ for (const [name, compile] of backends) {
       const src =
         shape === 'For'
           ? `const App = (props) => <table><tbody><For each={props.rows} by={(r) => r.id}>{(row) => (
-              <tr><td>{row.label()}</td><td>{row.done() ? <S.Badge/> : <em>todo</em>}</td></tr>
+              <tr><td>{row.label()}</td><td>{row.done() ? <Badge/> : <em>todo</em>}</td></tr>
             )}</For></tbody></table>`
           : `const App = (props) => <table><tbody>{props.rows().map((row) => (
-              <tr key={row.id}><td>{row.label()}</td><td>{row.done() ? <S.Badge/> : <em>todo</em>}</td></tr>
+              <tr key={row.id}><td>{row.label()}</td><td>{row.done() ? <Badge/> : <em>todo</em>}</td></tr>
             ))}</tbody></table>`
 
       it(`${shape}: a label write re-runs nothing else; removal disposes a branch once; clear-all works`, () => {
@@ -417,6 +419,44 @@ for (const [name, compile] of backends) {
     }
   })
 
+  // Final review of #5041: a read `isDynamic` cannot see (a store proxy, a
+  // getter, a constructor) in a position evaluated while the branch is built
+  // keeps the branch on `_mountSlot`, so it stays live exactly as on main.
+  describe(`an eager read the compiler cannot classify keeps the rebuilding emit (${name})`, () => {
+    it('store reads in an attribute, a text child and a component prop stay live', () => {
+      const store = createStore({ label: 'a' })
+      const on = signal(true)
+      const Label = (p: { text: string }) => core.h('em', null, () => p.text)
+      const { App, out } = load(
+        compile,
+        `const App = () => <div>{S.on() ? <span title={S.store.label}>{S.store.label}</span> : null}{S.on() ? <Label text={S.store.label}/> : null}</div>`,
+        { on, store, Label },
+      )
+      expect(out).not.toContain('_cond(')
+      const { root } = mountApp(App)
+      expect(strip(root.innerHTML)).toBe('<div><span title="a">a</span><em>a</em></div>')
+      store.label = 'b'
+      expect(strip(root.innerHTML)).toBe('<div><span title="b">b</span><em>b</em></div>')
+    })
+
+    it('a getter and a constructor read stay live', () => {
+      const v = signal('a')
+      const on = signal(true)
+      const g = {
+        get v() {
+          return v()
+        },
+      }
+      const Box = class {
+        x = v()
+      }
+      const { App } = load(compile, `const App = () => <div>{S.on() ? <i title={S.g.v} lang={new S.Box().x}>x</i> : null}</div>`, { on, g, Box })
+      const { root } = mountApp(App)
+      v.set('b')
+      expect(strip(root.innerHTML)).toBe('<div><i title="b" lang="b">x</i></div>')
+    })
+  })
+
   describe(`the arrow form and the shapes that still rebuild (${name})`, () => {
     function counter() {
       const st = { setups: 0, Panel: () => {
@@ -430,7 +470,7 @@ for (const [name, compile] of backends) {
     it('`{() => (T ? A : B)}` lowers to _cond and keeps the branch', () => {
       const st = counter()
       const n = signal(6)
-      const { App, out } = load(compile, `const App = () => <div>{() => (S.n() > 5 ? <S.Panel/> : null)}</div>`, { n, Panel: st.Panel })
+      const { App, out } = load(compile, `const App = () => <div>{() => (S.n() > 5 ? <Panel/> : null)}</div>`, { n, Panel: st.Panel })
       expect(out).toContain('_cond(')
       mountApp(App)
       n.set(7)
@@ -441,7 +481,7 @@ for (const [name, compile] of backends) {
     it('an `||` arm is not a _cond and still rebuilds on every re-run (documented)', () => {
       const st = counter()
       const n = signal(6)
-      const { App, out } = load(compile, `const App = () => <div>{S.n() > 5 ? (S.x || <S.Panel/>) : null}</div>`, { n, Panel: st.Panel, x: null })
+      const { App, out } = load(compile, `const App = () => <div>{S.n() > 5 ? (S.x || <Panel/>) : null}</div>`, { n, Panel: st.Panel, x: null })
       expect(out).not.toContain('_cond(')
       mountApp(App)
       n.set(7)
@@ -453,9 +493,9 @@ for (const [name, compile] of backends) {
   describe(`teardown leaves no subscriber behind (${name})`, () => {
     for (const [label, src] of [
       ['_cond, direct tier', `const App = () => <div>{S.on() ? <i>a</i> : <b>b</b>}</div>`],
-      ['_cond, effect tier', `const App = () => <div>{S.on() ? <S.Panel/> : null}</div>`],
-      ['<Show> (its verdict computed)', `const App = () => <div><Show when={() => S.on()}><S.Panel/></Show></div>`],
-      ['<Switch> (its picked-branch computed)', `const App = () => <div><Switch><Match when={() => S.on()}><S.Panel/></Match></Switch></div>`],
+      ['_cond, effect tier', `const App = () => <div>{S.on() ? <Panel/> : null}</div>`],
+      ['<Show> (its verdict computed)', `const App = () => <div><Show when={() => S.on()}><Panel/></Show></div>`],
+      ['<Switch> (its picked-branch computed)', `const App = () => <div><Switch><Match when={() => S.on()}><Panel/></Match></Switch></div>`],
     ] as const) {
       it(label, () => {
         const on = signal(true)
@@ -470,8 +510,36 @@ for (const [name, compile] of backends) {
     }
   })
 
+  // Two moments a branch can throw, with different retry rules:
+  // - while the arm is BUILT (its template's bind throws before the boundary
+  //   records the new key): retried on every re-run of the test, as on main;
+  // - while the built arm is MOUNTED (a component's setup throws; the mount
+  //   reports it): the key is recorded, so it is retried only on a flip.
   describe(`a branch that throws (${name})`, () => {
-    it('is retried only when the condition flips, not on a same-truthiness change', () => {
+    it('a throw while the arm is built is retried on every re-run, as on main', () => {
+      let calls = 0
+      const boom = () => {
+        calls++
+        throw new Error('boom')
+      }
+      const n = signal(1)
+      const prev = console.error
+      console.error = () => {}
+      try {
+        const { root } = mountApp(load(compile, `const App = () => <div>{S.n() > 0 ? <b>{S.boom()}</b> : <i>x</i>}</div>`, { n, boom }).App)
+        const first = calls
+        expect(first).toBeGreaterThan(0)
+        n.set(2)
+        n.set(3)
+        expect(calls).toBe(first * 3)
+        n.set(0)
+        expect(strip(root.innerHTML)).toBe('<div><i>x</i></div>')
+      } finally {
+        console.error = prev
+      }
+    })
+
+    it('a throw while the arm is mounted (component setup) is retried only when the condition flips', () => {
       let calls = 0
       function Boom(): never {
         calls++
@@ -482,7 +550,7 @@ for (const [name, compile] of backends) {
       const off = core.registerErrorHandler((e: unknown) => {
         errors.push(e)
       })
-      const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <S.Boom/> : <i>ok</i>}</div>`, { n, Boom })
+      const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <Boom/> : <i>ok</i>}</div>`, { n, Boom })
       const { root } = mountApp(App)
       expect(calls).toBe(1)
       n.set(7)
@@ -506,7 +574,7 @@ for (const [name, compile] of backends) {
         n.set(0)
         return core.h('b', null, 'flipper')
       }
-      const { App } = load(compile, `const App = () => <div>{S.n() > 0 ? <S.Flipper/> : <span>zero</span>}</div>`, { n, Flipper })
+      const { App } = load(compile, `const App = () => <div>{S.n() > 0 ? <Flipper/> : <span>zero</span>}</div>`, { n, Flipper })
       const { root, dispose } = mountApp(App)
       n.set(1)
       expect(strip(root.innerHTML)).toBe('<div><span>zero</span></div>')
@@ -522,7 +590,7 @@ for (const [name, compile] of backends) {
       }
       const { App } = load(
         compile,
-        `const App = () => <div><ErrorBoundary fallback={(e) => <p>caught</p>}><div>{S.on() ? <S.Thrower/> : <span>ok</span>}</div></ErrorBoundary></div>`,
+        `const App = () => <div><ErrorBoundary fallback={(e) => <p>caught</p>}><div>{S.on() ? <Thrower/> : <span>ok</span>}</div></ErrorBoundary></div>`,
         { on, Thrower },
       )
       const { root } = mountApp(App)
@@ -541,7 +609,7 @@ for (const [name, compile] of backends) {
         return core.h('p', null, 'p')
       }
       const n = signal(1)
-      const { App } = load(compile, `const App = () => <div>{S.n() ? <S.Panel/> : null}</div>`, { n, Panel })
+      const { App } = load(compile, `const App = () => <div>{S.n() ? <Panel/> : null}</div>`, { n, Panel })
       const { dispose } = mountApp(App)
       n.set(2)
       dispose()
@@ -593,3 +661,28 @@ describe('signal.trigger() after an in-place mutation still re-mounts', () => {
     expect(root.querySelector('p')!.className + root.textContent).toBe('by')
   })
 })
+
+// Plain Mode: the pre-pass turns `state()` into a signal before the backend, so
+// a conditional over it lowers to `_cond` and keeps / flips like any other.
+describe('a Plain Mode conditional at runtime', () => {
+  it('lowers to _cond, keeps the branch on the same truthiness, flips', () => {
+    const out = transformJSX(
+      `'use plain'\nimport { state } from '@pyreon/core/plain'\nlet n = state(6)\nexport const bump = (v: number) => { n = v }\nexport const App = () => <div>{n > 5 ? <label><input/></label> : <b>small</b>}</div>`,
+      'plain.tsx',
+    ).code
+    expect(out).toContain('_cond(')
+    const body = transformSync(out.replace(/^import\s.*$/gm, '').replace(/^export /gm, ''), { loader: 'tsx' }).code
+    const scope = { ...RUNTIME }
+    const mod = new Function(...Object.keys(scope), `${body}\nreturn { App, bump }`)(...Object.values(scope)) as {
+      App: (p: unknown) => unknown
+      bump: (v: number) => void
+    }
+    const { root } = mountApp(mod.App)
+    const input = root.querySelector('input')
+    mod.bump(7)
+    expect(root.querySelector('input')).toBe(input)
+    mod.bump(1)
+    expect(strip(root.innerHTML)).toBe('<div><b>small</b></div>')
+  })
+})
+

@@ -6,13 +6,15 @@
  *    server markup, sole and mid slot;
  *  - the arrow form keeps a component branch;
  *  - arms the template path refuses (`<style>`, `<textarea defaultValue>`,
- *    `<noscript>`, `<script>`) render as the same elements do unconditionally.
+ *    `<noscript>`, `<script>`) render as the same elements do unconditionally;
+ *  - a guarded read in a branch (`user().name`) never runs with the value that
+ *    removes the branch, on a client mount and after hydration (final review).
  */
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import { hydrateRoot, mount } from '../index'
-import { ArrowCond, InputCond, MidCond, RefusedArms, RefusedArmsReference } from './fixtures/cond-branch.fixture'
+import { ArrowCond, GuardCond, GuardMidAnd, InputCond, MidCond, RefusedArms, RefusedArmsReference } from './fixtures/cond-branch.fixture'
 
 function host(html = ''): HTMLElement {
   const el = document.createElement('div')
@@ -80,6 +82,34 @@ describe('_cond in a real browser (compiled)', () => {
     dispose()
     root.remove()
   })
+
+  for (const [label, Comp, server] of [
+    ['sole ternary', GuardCond, '<div class="guard"><b>a</b></div>'],
+    ['mid &&', GuardMidAnd, '<div class="guardmid"><u>x</u><!--$--><b>a</b><!--/$--><u>y</u></div>'],
+  ] as const) {
+    for (const mode of ['mount', 'hydrate'] as const) {
+      it(`${label}, ${mode}: a guarded read never sees the value that removes its branch`, () => {
+        const user = signal<{ name: string } | null>({ name: 'a' })
+        const root = host(mode === 'hydrate' ? server : '')
+        const dispose = mode === 'hydrate' ? hydrateRoot(root, h(Comp, { user })) : mount(h(Comp, { user }), root)
+        expect(root.querySelector('b')!.textContent).toBe('a')
+        const errors: unknown[] = []
+        const prev = console.error
+        console.error = (...a: unknown[]) => errors.push(a)
+        try {
+          user.set(null)
+          user.set({ name: 'b' })
+          user.set(null)
+        } finally {
+          console.error = prev
+        }
+        expect(errors).toEqual([])
+        expect(root.querySelector('b')).toBeNull()
+        dispose()
+        root.remove()
+      })
+    }
+  }
 
   it('refused arms (style, textarea defaultValue, noscript, script) render like the same elements unconditionally', () => {
     const g = globalThis as { __condScriptRan?: number; __condRefScriptRan?: number }

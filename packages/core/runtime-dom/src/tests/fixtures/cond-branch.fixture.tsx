@@ -43,3 +43,13 @@ export function RefusedArmsReference() {
     </main>
   )
 }
+
+// Final review of #5041: a guarded read in a branch (`user().name`) must never
+// run with the value that removes the branch, after hydration too.
+export function GuardCond(props: { user: Signal<{ name: string } | null> }) {
+  return <div class="guard">{props.user() ? <b>{props.user().name}</b> : <i>none</i>}</div>
+}
+
+export function GuardMidAnd(props: { user: Signal<{ name: string } | null> }) {
+  return <div class="guardmid"><u>x</u>{props.user() && <b>{props.user().name}</b>}<u>y</u></div>
+}

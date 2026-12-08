@@ -10,12 +10,19 @@
  * arrays and objects, children — through both backends; the `_cond` the
  * compiled code calls is replaced by a probe that builds each thunk arm inside
  * `_sampleReads`.
+ *
+ * The reads include the ones `isDynamic` cannot see (final review of #5041):
+ * a `createStore` proxy property (`S.store.label`), an object getter that
+ * reads a signal (`S.g.v`) and a constructor that reads one (`new S.Ctor()`),
+ * so an eager-position rule that only asks "is this classified dynamic?" fails
+ * here; the conservative rule (no member access, call or `new` in an eager
+ * position) passes.
  */
 import { createRequire } from 'node:module'
 import { transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
-import { signal } from '@pyreon/reactivity'
+import { createStore, signal } from '@pyreon/reactivity'
 import { _sampleReads } from '@pyreon/reactivity/internal'
 import { transformSync } from 'esbuild'
 import { describe, expect, it } from 'vitest'
@@ -55,7 +62,7 @@ function branch(r: () => number, depth: number): string {
   const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)] as T
   // Components are where a JSX prop is evaluated as written (a DOM attribute
   // holding JSX is wrapped), so they are drawn most.
-  const tag = pick(['i', 'S.Comp', 'S.Comp'])
+  const tag = pick(['i', 'Comp', 'Comp', 'S.Comp'])
   const nested = (): string => (depth < 2 ? branch(r, depth + 1) : '<u>u</u>')
   const attrs: string[] = []
   const n = Math.floor(r() * 3)
@@ -77,19 +84,29 @@ function branch(r: () => number, depth: number): string {
         `slot={{ a: ${nested()} }}`,
         `pick={S.flag ? ${nested()} : null}`,
         '{...S.attrs()}',
+        'title={S.store.label}',
+        'title={S.g.v}',
+        'title={new S.Ctor().x}',
+        'text={S.store.label}',
+        'text={`${S.g.v}!`}',
+        'title={local}',
+        'title={`t${local}`}',
+        'onClick={() => S.store.label}',
       ]),
     )
   }
   const kids: string[] = []
   const m = Math.floor(r() * 3)
   for (let k = 0; k < m; k++) {
-    kids.push(pick(['text', '{S.v()}', nested(), `{[${nested()}]}`, `{() => ${nested()}}`, '{S.label}']))
+    kids.push(
+      pick(['text', '{S.v()}', nested(), `{[${nested()}]}`, `{() => ${nested()}}`, '{S.label}', '{S.store.label}', '{S.g.v}', '{local}']),
+    )
   }
 
   return `<${tag} ${attrs.join(' ')}>${kids.join('')}</${tag}>`
 }
 
-function evaluate(code: string, S: Record<string, unknown>, cond: unknown): unknown {
+function evaluate(code: string, S: Record<string, unknown>, cond: unknown, Comp: unknown): unknown {
   const body = transformSync(code.replace(/^import\s.*$/gm, ''), {
     loader: 'tsx',
     jsx: 'transform',
@@ -102,6 +119,7 @@ function evaluate(code: string, S: Record<string, unknown>, cond: unknown): unkn
   }
   scope._cond = cond
   scope.S = S
+  scope.Comp = Comp
 
   return new Function(...Object.keys(scope), `${body}\nreturn App`)(...Object.values(scope))
 }
@@ -115,19 +133,30 @@ for (const [name, compile] of backends) {
       const impure: string[] = []
       for (let seed = 1; seed <= SEEDS; seed++) {
         const r = rng(seed)
-        const src = `const App = () => <div>{S.on() ? ${branch(r, 0)} : null}</div>`
+        const src = `const local = 'x'\nconst App = () => <div>{S.on() ? ${branch(r, 0)} : null}</div>`
         const out = compile(src)
         if (!out.includes('_cond(')) continue
         accepted++
+        const v = signal(1)
         const S = {
           on: signal(true),
-          v: signal(1),
+          v,
+          store: createStore({ label: 'l' }),
+          g: {
+            get v() {
+              return v()
+            },
+          },
+          Ctor: class {
+            x = v()
+          },
           flag: true,
           label: 'l',
           mk: (x: unknown) => () => x,
           attrs: () => ({}),
           Comp: (p: { children?: unknown }) => core.h('em', null, p.children as never),
         }
+        const Comp = S.Comp
         // The probe: build every thunk arm inside a collect frame.
         const probe = (_t: unknown, a: unknown, b: unknown): (() => void) => {
           for (const arm of [a, b]) {
@@ -140,7 +169,7 @@ for (const [name, compile] of backends) {
 
           return () => {}
         }
-        const App = evaluate(out, S, probe) as () => { cleanup?: (() => void) | null }
+        const App = evaluate(out, S, probe, Comp) as () => { cleanup?: (() => void) | null }
         App().cleanup?.()
       }
       expect(impure, impure.slice(0, 3).join('\n')).toEqual([])

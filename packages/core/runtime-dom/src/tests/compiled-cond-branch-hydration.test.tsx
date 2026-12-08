@@ -49,7 +49,9 @@ function compileApp(compile: Backend, source: string, S: Record<string, unknown>
     jsxFactory: 'h',
     jsxFragment: 'Fragment',
   }).code
-  const scope = { ...RUNTIME, S }
+  // S's components are also plain identifiers: a member tag (`<Panel/>`)
+  // is an eager property read, so a branch holding one is not lowered.
+  const scope = { ...RUNTIME, ...S, S }
 
   return { App: new Function(...Object.keys(scope), `${body}\nreturn App`)(...Object.values(scope)) as () => unknown, out }
 }
@@ -125,7 +127,7 @@ for (const [name, compile] of backends) {
         return core.h('p', null, 'panel')
       }
       const n = signal(6)
-      const { host, kept, total } = await roundTrip(compile, `const App = () => <div>{S.n() > 5 ? <S.Panel/> : <span>small</span>}</div>`, { n, Panel })
+      const { host, kept, total } = await roundTrip(compile, `const App = () => <div>{S.n() > 5 ? <Panel/> : <span>small</span>}</div>`, { n, Panel })
       expect(kept).toBe(total)
       const setupsAfterHydrate = setups
       const p = host.querySelector('p')
@@ -289,7 +291,7 @@ for (const [name, compile] of backends) {
   it(`a hydrated _cond leaves no subscriber on its test after teardown (${name})`, async () => {
     for (const src of [
       `const App = () => <div>{S.on() ? <i>a</i> : <b>b</b>}</div>`,
-      `const App = () => <div><b>x</b>{S.on() ? <S.Panel/> : null}<i>y</i></div>`,
+      `const App = () => <div><b>x</b>{S.on() ? <Panel/> : null}<i>y</i></div>`,
     ]) {
       const on = signal(true)
       const { dispose } = await roundTrip(compile, src, { on, Panel: () => core.h('p', null, 'p') })
@@ -298,6 +300,84 @@ for (const [name, compile] of backends) {
       expect(_hasSubscribers(on)).toBe(true)
       dispose()
       expect(_hasSubscribers(on)).toBe(false)
+    }
+  })
+
+  // Coverage asked by the final review of #5041.
+  it(`a _cond inside <Suspense>, rendered by renderToStream, hydrates, keeps and flips (${name})`, async () => {
+    const on = signal(true)
+    const n = signal(1)
+    const S = { on, n }
+    const src = `const App = () => <main><Suspense fallback={<p>loading</p>}><div>{S.on() ? <b>{S.n()}</b> : <i>off</i>}</div></Suspense></main>`
+    const stream = server.renderToStream(core.h(compileApp(compile, src, S, true).App as never, null) as never) as ReadableStream<string>
+    let html = ''
+    const reader = stream.getReader()
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      html += value
+    }
+    const host = document.createElement('div')
+    host.innerHTML = html
+    document.body.appendChild(host)
+    // The stream sends the fallback first and the resolved boundary as a
+    // <template> plus an inline swap script; happy-dom runs no inline script,
+    // so the swap it performs (`__NS`) is done here, exactly as written there.
+    expect(html).toContain('__NS(')
+    for (const t of Array.from(host.querySelectorAll('template[id^="pyreon-t-"]')) as HTMLTemplateElement[]) {
+      const slot = host.querySelector(`#pyreon-s-${t.id.slice('pyreon-t-'.length)}`)!
+      slot.replaceWith(t.content.cloneNode(true))
+      t.remove()
+    }
+    for (const sc of Array.from(host.querySelectorAll('script'))) sc.remove()
+    const serverB = host.querySelector('b')
+    expect(serverB?.textContent, html).toBe('1')
+    const client = compileApp(compile, src, S, false)
+    expect(client.out).toContain('_cond(')
+    disposers.push(dom.hydrateRoot(host, core.h(client.App as never, null)))
+    expect(host.querySelector('b')).toBe(serverB)
+    n.set(2)
+    expect(host.querySelector('b')).toBe(serverB)
+    expect(serverB!.textContent).toBe('2')
+    on.set(false)
+    expect(strip(host.querySelector('main')!.innerHTML)).toBe('<div><i>off</i></div>')
+    on.set(true)
+    expect(host.querySelector('b')!.textContent).toBe('2')
+  })
+
+  it(`an ErrorBoundary inside a hydrated branch: adopted, kept, catches a later child throw, recovers (${name})`, async () => {
+    const on = signal(true)
+    const n = signal(1)
+    const bad = signal(false)
+    let setups = 0
+    const Child = () => {
+      setups++
+      if (bad()) throw new Error('boom')
+      return core.h('span', null, 'ok')
+    }
+    const S = { on, n, bad, Child }
+    const src = `const App = () => <div>{S.on() ? <ErrorBoundary fallback={(e) => <p>caught</p>}><Child/></ErrorBoundary> : <i>off</i>}</div>`
+    const prevErr = console.error
+    console.error = () => {}
+    try {
+      const { host, out } = await roundTrip(compile, src, S)
+      expect(out).toContain('_cond(')
+      const span = host.querySelector('span')
+      expect(span?.textContent).toBe('ok')
+      setups = 0
+      n.set(2) // not read by the test: nothing re-runs
+      expect(host.querySelector('span')).toBe(span)
+      on.set(false)
+      bad.set(true)
+      on.set(true)
+      expect(strip(host.innerHTML)).toBe('<div><p>caught</p></div>')
+      on.set(false)
+      bad.set(false)
+      on.set(true)
+      expect(strip(host.innerHTML)).toBe('<div><span>ok</span></div>')
+      expect(setups).toBe(2)
+    } finally {
+      console.error = prevErr
     }
   })
 }

@@ -11472,6 +11472,10 @@ fn cond_arm(raw: &Expression, ctx: &mut Ctx) -> Option<CondArm> {
 
 /// Mirrors jsx.ts `condJsxPure` for an element.
 fn cond_el_pure(el: &JSXElement, ctx: &mut Ctx) -> bool {
+    // A member tag (`<ui.Panel/>`) is a property read made while building.
+    if matches!(el.opening_element.name, JSXElementName::MemberExpression(_)) {
+        return false;
+    }
     for attr in &el.opening_element.attributes {
         let a = match attr {
             JSXAttributeItem::Attribute(a) => a,
@@ -11505,48 +11509,60 @@ fn cond_el_pure(el: &JSXElement, ctx: &mut Ctx) -> bool {
 
 /// Mirrors jsx.ts `condValuePure`: a value the emitter defers (`should_wrap`)
 /// is read later, in its own binding; anything else is evaluated when the
-/// branch is built and must be static, with every JSX it holds outside a
-/// function body pure too.
+/// branch is built and must pass `cond_static_expr`.
 fn cond_value_pure(e: &Expression, always_eager: bool, ctx: &mut Ctx) -> bool {
     let raw_jsx = matches!(e, Expression::JSXElement(_) | Expression::JSXFragment(_));
     if !always_eager && !raw_jsx && should_wrap(e, ctx) {
         return true;
     }
-    let u = unwrap_type_layers(e);
-    match u {
+    cond_static_expr(e, ctx)
+}
+
+/// Mirrors jsx.ts `condStaticExpr`: the conservative eager rule. Literals,
+/// template literals and operators over allowed operands (not `in` /
+/// `instanceof` / `delete`), identifiers `is_dynamic` does not classify as
+/// reactive, function literals, array and object literals of allowed parts,
+/// and `cond_el_pure` JSX. Any member access, call, `new`, `await`, tagged
+/// template, optional chain or spread refuses.
+fn cond_static_expr(raw: &Expression, ctx: &mut Ctx) -> bool {
+    let n = unwrap_type_layers(raw);
+    match n {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_) => true,
+        Expression::Identifier(_) => !is_dynamic(n, ctx),
+        Expression::TemplateLiteral(t) => t.expressions.iter().all(|e| cond_static_expr(e, ctx)),
+        Expression::UnaryExpression(u) => u.operator != UnaryOperator::Delete && cond_static_expr(&u.argument, ctx),
+        Expression::BinaryExpression(b) => {
+            b.operator != BinaryOperator::In
+                && b.operator != BinaryOperator::Instanceof
+                && cond_static_expr(&b.left, ctx)
+                && cond_static_expr(&b.right, ctx)
+        }
+        Expression::LogicalExpression(l) => cond_static_expr(&l.left, ctx) && cond_static_expr(&l.right, ctx),
+        Expression::ConditionalExpression(c) => {
+            cond_static_expr(&c.test, ctx) && cond_static_expr(&c.consequent, ctx) && cond_static_expr(&c.alternate, ctx)
+        }
+        Expression::ArrayExpression(a) => a.elements.iter().all(|el| match el {
+            ArrayExpressionElement::SpreadElement(_) => false,
+            _ => el.as_expression().map_or(true, |e| cond_static_expr(e, ctx)),
+        }),
+        Expression::ObjectExpression(o) => o.properties.iter().all(|p| match p {
+            ObjectPropertyKind::SpreadProperty(_) => false,
+            ObjectPropertyKind::ObjectProperty(prop) => {
+                (!prop.computed || prop.key.as_expression().is_some_and(|k| cond_static_expr(k, ctx)))
+                    && cond_static_expr(&prop.value, ctx)
+            }
+        }),
         Expression::JSXElement(el) => cond_el_pure(el, ctx),
         Expression::JSXFragment(f) => cond_children_pure(&f.children, ctx),
-        _ => {
-            if is_dynamic(u, ctx) {
-                return false;
-            }
-            let mut v = CondNestedJsx { ctx, ok: true };
-            v.visit_expression(u);
-            v.ok
-        }
+        _ => false,
     }
-}
-
-/// Mirrors jsx.ts `condNestedJsxPure`: every JSX reachable outside a function
-/// body is `cond_el_pure` / `cond_children_pure`.
-struct CondNestedJsx<'c, 'a> {
-    ctx: &'c mut Ctx<'a>,
-    ok: bool,
-}
-
-impl<'v, 'c, 'a> Visit<'v> for CondNestedJsx<'c, 'a> {
-    fn visit_jsx_element(&mut self, it: &JSXElement<'v>) {
-        if self.ok && !cond_el_pure(it, self.ctx) {
-            self.ok = false;
-        }
-    }
-    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'v>) {
-        if self.ok && !cond_children_pure(&it.children, self.ctx) {
-            self.ok = false;
-        }
-    }
-    fn visit_function(&mut self, _: &Function<'v>, _: oxc_syntax::scope::ScopeFlags) {}
-    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'v>) {}
 }
 
 /// Mirrors jsx.ts `condJsxPure`'s child loop.
@@ -11892,7 +11908,9 @@ fn process_one_child(
                 // same conditional: its body is lowered when it is exactly one.
                 // Mirrors jsx.ts `condExpr`.
                 let cond_expr: &Expression = match expr {
-                    Expression::ArrowFunctionExpression(arrow) if arrow.params.items.is_empty() && arrow.params.rest.is_none() => {
+                    Expression::ArrowFunctionExpression(arrow)
+                        if !arrow.r#async && arrow.params.items.is_empty() && arrow.params.rest.is_none() =>
+                    {
                         match arrow.get_expression() {
                             Some(body) => unwrap_type_layers(body),
                             None => expr,

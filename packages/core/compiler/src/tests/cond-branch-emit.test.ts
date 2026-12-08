@@ -175,6 +175,39 @@ describe('_cond emit — fallbacks keep _mountSlot', () => {
     keeps(`const App = () => <div>{on() ? <i>a</i> : x() ? <b>b</b> : null}</div>`)
   })
 
+  // Final review of #5041: `isDynamic` cannot see a read behind a store proxy,
+  // a getter or a constructor, so an eager position admits only expressions
+  // that provably read nothing (the conservative rule, `condStaticExpr`).
+  it('a member access, call, new, tagged template, optional chain or member tag in an eager position', () => {
+    keeps(`const App = () => <div>{on() ? <span title={store.label}>a</span> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <span>{store.label}</span> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Label text={store.label}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Label text={new Box().x}/> : null}</div>`)
+    // (a tagged template as a prop is wrapped in _rp, so deferred; `key` is eager)
+    keeps(`const App = () => <div>{on() ? <i key={tag\`x\`}>a</i> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Label text={a?.b}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Label text={[...list]}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <Label text={'k' in store}/> : null}</div>`)
+    keeps(`const App = () => <div>{on() ? <ui.Panel/> : null}</div>`)
+    keeps(`const App = (props) => <For each={props.rows} by={(r) => r.id}>{(row) => <p>{row.done() ? <Todo id={row.id}/> : null}</p>}</For>`)
+  })
+
+  it('literals, operators, locals, function and object literals in an eager position still lower', () => {
+    for (const src of [
+      `const local = 'x'\nconst App = () => <div>{on() ? <span title={\`t\${local}\`} data-n={1 + 2}>a</span> : null}</div>`,
+      `const App = () => <div>{on() ? <Label text="t" style={{ color: 'red' }} items={[1, 2]} onPick={() => store.label}/> : null}</div>`,
+      `const local = 1\nconst App = () => <div>{on() ? <Label n={local > 0 ? local : -local}/> : null}</div>`,
+    ]) {
+      expect(emit(`const on = signal(true)\n${src}`, ['on'])).toContain('_cond(')
+    }
+  })
+
+  it('an async arrow child (it returns a promise, not the conditional)', () => {
+    const out = emit(`const on = signal(true)\nconst App = () => <div>{async () => (on() ? <i>a</i> : null)}</div>`, ['on'])
+    expect(out).not.toContain('_cond(')
+    expect(out).toContain('_mountSlot(async () =>')
+  })
+
   it('an arrow child with parameters, or a block body', () => {
     keeps(`const App = () => <div>{(v) => (on() ? <i>a</i> : null)}</div>`)
     keeps(`const App = () => <div>{() => { return on() ? <i>a</i> : null }}</div>`)

@@ -480,6 +480,19 @@ function forEachChild(node: N, cb: (child: N) => void): void {
  */
 const HOLE_SENTINEL = String.fromCharCode(0)
 
+/** `condStaticExpr` leaves: evaluating one reads nothing (a function's body is not run). */
+const COND_STATIC_LEAF = new Set([
+  'StringLiteral',
+  'NumericLiteral',
+  'BooleanLiteral',
+  'NullLiteral',
+  'BigIntLiteral',
+  'RegExpLiteral',
+  'Literal',
+  'ArrowFunctionExpression',
+  'FunctionExpression',
+])
+
 function jsxTagName(node: N): string {
   const opening = node.openingElement
   if (!opening) return ''
@@ -6329,7 +6342,10 @@ export function transformJSX_JS(
    * `cond_children_pure` in native/src/lib.rs.
    */
   function condJsxPure(node: N): boolean {
-    if (node.type === 'JSXElement' && !jsxAttrs(node).every(condAttrPure)) return false
+    if (node.type === 'JSXElement') {
+      // A member tag (`<ui.Panel/>`) is a property read made while building.
+      if (node.openingElement.name.type === 'JSXMemberExpression' || !jsxAttrs(node).every(condAttrPure)) return false
+    }
     for (const c of jsxChildren(node)) {
       if (c.type === 'JSXSpreadChild') return false
       if ((c.type === 'JSXElement' || c.type === 'JSXFragment') && !condJsxPure(c)) return false
@@ -6358,31 +6374,67 @@ export function transformJSX_JS(
    * free of reactive reads when the branch is BUILT? The emitter defers
    * exactly what `shouldWrap` wraps (an `_rp` prop, a `() =>` child or h()
    * attribute, a template binding or slot), so such a value is read later, in
-   * its own binding. Everything else is evaluated as written: a value written
+   * its own binding. Everything else is evaluated as written — a value written
    * as JSX (walked in place), `key` / `ref` / `on*` (never wrapped:
-   * `alwaysEager`) and whatever `shouldWrap` leaves bare. An eager value must
-   * not be `isDynamic`, and every JSX it holds outside a function body is
-   * built with it, so it must be pure too: `icon={<i onClick={mk(v())}/>}`,
-   * `items={[<i key={k()}/>]}`. Mirrors `cond_value_pure` in native/src/lib.rs.
+   * `alwaysEager`) and whatever `shouldWrap` leaves bare — and must pass
+   * `condStaticExpr`. Mirrors `cond_value_pure` in native/src/lib.rs.
    */
   function condValuePure(e: N, alwaysEager: boolean): boolean {
     if (!alwaysEager && e.type !== 'JSXElement' && e.type !== 'JSXFragment' && shouldWrap(e)) return true
-    const u = unwrapTypeLayers(e)
-    if (u.type === 'JSXElement' || u.type === 'JSXFragment') return condJsxPure(u)
 
-    return !isDynamic(u) && condNestedJsxPure(u)
+    return condStaticExpr(e)
   }
 
-  /** Every JSX reachable in `n` outside a function body is `condJsxPure`. */
-  function condNestedJsxPure(n: N): boolean {
-    if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') return true
+  /**
+   * The conservative eager rule: an expression evaluated while a branch is
+   * built PROVABLY reads nothing reactive. Allowed: literals, template literals
+   * and operators over allowed operands (not `in` / `instanceof` / `delete`,
+   * which reach into an object), identifiers the compiler does not classify as
+   * reactive (locals, params, imports used as values), function literals (their
+   * body is not evaluated), array and object literals of allowed parts, and JSX
+   * that is itself `condJsxPure`. Anything else — a member access (a store
+   * proxy or a getter can read a signal), a call, `new`, `await`, a tagged
+   * template, an optional chain, a spread — makes the branch impure, so it
+   * keeps the `_mountSlot` emit. `isDynamic` alone is not enough: it cannot
+   * see a read behind `store.label`. Mirrors `cond_static_expr` in lib.rs.
+   */
+  function condStaticExpr(raw: N): boolean {
+    const n = unwrapTypeLayers(raw)
+    if (COND_STATIC_LEAF.has(n.type)) return true
+    if (n.type === 'Identifier') return !isDynamic(n)
     if (n.type === 'JSXElement' || n.type === 'JSXFragment') return condJsxPure(n)
-    let ok = true
-    forEachChildFast(n, (c) => {
-      if (ok && !condNestedJsxPure(c)) ok = false
-    })
 
-    return ok
+    return condStaticCompound(n)
+  }
+
+  /** `condStaticExpr` for the composite shapes: every operand must pass. */
+  function condStaticCompound(n: N): boolean {
+    switch (n.type) {
+      case 'TemplateLiteral':
+        return n.expressions.every(condStaticExpr)
+      case 'UnaryExpression':
+        return n.operator !== 'delete' && condStaticExpr(n.argument)
+      case 'BinaryExpression':
+        return n.operator !== 'in' && n.operator !== 'instanceof' && condStaticExpr(n.left) && condStaticExpr(n.right)
+      case 'LogicalExpression':
+        return condStaticExpr(n.left) && condStaticExpr(n.right)
+      case 'ConditionalExpression':
+        return condStaticExpr(n.test) && condStaticExpr(n.consequent) && condStaticExpr(n.alternate)
+      case 'ArrayExpression':
+        return n.elements.every((el: N | null) => el === null || (el.type !== 'SpreadElement' && condStaticExpr(el)))
+      case 'ObjectExpression':
+        return n.properties.every(condStaticProp)
+      default:
+        return false
+    }
+  }
+
+  /** One property of an object literal under `condStaticExpr` (a spread refuses). */
+  function condStaticProp(p: N): boolean {
+    if (p.type !== 'Property' && p.type !== 'ObjectProperty' && p.type !== 'ObjectMethod') return false
+    if (p.computed && !condStaticExpr(p.key)) return false
+
+    return p.type === 'ObjectMethod' || condStaticExpr(p.value)
   }
 
   /** Fully static DOM subtree: literal/valueless attributes, text, static elements. */
@@ -7903,7 +7955,8 @@ export function transformJSX_JS(
      */
     function condChildExpr(childExpr: N): N {
       if (childExpr.type !== 'ArrowFunctionExpression' || childExpr.body?.type === 'BlockStatement') return childExpr
-      if ((childExpr.params?.length ?? 0) !== 0) return childExpr
+      // An `async` arrow returns a promise, not the conditional (main's emit).
+      if (childExpr.async || (childExpr.params?.length ?? 0) !== 0) return childExpr
 
       return unwrapTypeLayers(childExpr.body)
     }

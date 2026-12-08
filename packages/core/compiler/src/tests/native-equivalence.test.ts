@@ -647,6 +647,10 @@ describe('JS syntax and optional native parity — compiled conditional branch (
     `const App = (props) => <div>{props.on ? <i {...props}>b</i> : null}{props.on ? a() : <b/>}{props.x || <b/>}</div>`,
     `const App = (props) => <div>{props.on ? <i>a</i> : props.x ? <b>b</b> : null}</div>`,
     `const App = (props) => <svg><g>{props.on ? <circle r="1"/> : null}</g></svg>`,
+    // the conservative eager rule (final review of #5041) and the async arrow form
+    `const App = (props) => <div>{props.on ? <span title={store.label}>{store.label}</span> : null}{props.on ? <L t={new B().x} u={a?.b} v={tag\`x\`} w={[...l]} k={'k' in s}/> : null}</div>`,
+    `const App = (props) => <div>{props.on ? <ui.Panel/> : null}{props.on ? <L t={\`a\${loc}\`} s={{ c: 'r', [k]: 1 }} f={() => s.x} n={-loc + 1}/> : null}</div>`,
+    `const App = (props) => <div>{async () => (props.on ? <i>a</i> : null)}{() => (props.on ? <i>a</i> : null)}</div>`,
   ]) {
     it(src.slice(0, 80), () => compare(src))
   }
