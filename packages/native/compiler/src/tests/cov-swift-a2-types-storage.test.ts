@@ -145,9 +145,14 @@ import { s } from '@pyreon/validate'
     )
     // a spread cannot be flattened into a dictionary literal here — the
     // non-literal argument goes through `pyreonSchemaInput`, converting it
-    // through its own Codable encoding (see native-validate-typed-safeparse).
-    // The spread keeps its source: an override of `base`, not the one-field tuple `(n: 3)` it used to drop to.
-    expect(out).toContain('.parse(pyreonSchemaInput({ var c = base; c.n = 3; return c }()))')
+    // through its own Codable encoding (see native-validate-typed-safeparse);
+    // a spread is merged by `pyreonSchemaSpread` (see native-schema-null-presence).
+    // The spread keeps its source: its parts merged in source order, `base` as a typed value by its own type's
+    // nil rules (none: `{ n: number }` holds no nil), then the written field run, so the override `n: 3` wins as
+    // on the web. Not a struct copy of `base` (whose declared types would decide an override's nil), and not the
+    // one-field tuple `(n: 3)` it once dropped to.
+    expect(out).toContain('.parse(pyreonSchemaSpread([pyreonSchemaValue(base), ["n": 3] as [String: Any]]))')
+    expect(out).not.toContain('{ var c = base')
     // an identifier is a typed value too, so it goes through the same helper.
     expect(out).toContain('.parse(pyreonSchemaInput(base))')
   })
