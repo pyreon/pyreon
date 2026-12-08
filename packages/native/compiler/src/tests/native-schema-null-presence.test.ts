@@ -558,6 +558,7 @@ function effective(c: Cell): Cell {
   if (c.shape !== 'either' || c.input === 'value') return c
   const literalNil = c.path === 'litexpr' || (c.path === 'litvar' && c.kind.inRecord !== true)
   const asNull = literalNil || c.chain.null
+
   return { ...c, input: asNull ? 'null' : 'absent', object: objectFor(c.kind, asNull ? null : ABSENT) }
 }
 

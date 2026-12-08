@@ -149,6 +149,7 @@ ${body}
 `
     const swift = schemaCode(src, 'swift').warnings
     expect(schemaCode(src, 'kotlin').warnings).toEqual(swift)
+
     return swift
   }
 

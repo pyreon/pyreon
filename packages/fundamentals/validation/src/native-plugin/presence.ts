@@ -141,6 +141,15 @@ function recordPresence(entry: ZodSchemaDefnIR['fields'][number], absent: Absent
  * unknown type is warned at any field. (A `.catch(d)` field is sensitive: the IR does not keep a `.catch()` apart from
  * a `.default()`, and the field already carries its own `.catch()` warning.)
  */
+/** The nested object schema a field's type names: an object field's, an array's element's, a record's value's. */
+function nestedSchemaName(t: ZodSchemaDefnIR['fields'][number]['type']): string | undefined {
+  if (typeof t === 'string') return undefined
+  if (t.kind === 'object') return t.schemaName
+  if (t.kind === 'array') return typeof t.element === 'string' ? undefined : t.element.schemaName
+
+  return typeof t.value === 'string' ? undefined : t.value.schemaName
+}
+
 export interface SchemaPaths {
   readonly fields: string[]
   readonly nilSensitive: string[]
@@ -165,16 +174,7 @@ export function schemaPaths(schema: ZodSchemaDefnIR): SchemaPaths {
       out.fields.push(at)
       if (absent !== nul) out.nilSensitive.push(at)
       const t = f.type
-      const inner =
-        typeof t === 'string'
-          ? undefined
-          : t.kind === 'object'
-            ? t.schemaName
-            : t.kind === 'array' && typeof t.element !== 'string'
-              ? t.element.schemaName
-              : t.kind === 'record' && typeof t.value !== 'string'
-                ? t.value.schemaName
-                : undefined
+      const inner = nestedSchemaName(t)
       const nested = inner === undefined ? undefined : aux.get(inner)
       if (nested) walk(nested, typeof t !== 'string' && t.kind === 'record' ? `${at}.*` : at, depth + 1)
     }
@@ -201,6 +201,7 @@ export function quietly<T>(ctx: ModuleParseContext, run: (ctx: ModuleParseContex
         }
       }
       const v = Reflect.get(target, key, receiver) as unknown
+
       return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v
     },
   })
