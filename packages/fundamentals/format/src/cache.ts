@@ -128,6 +128,18 @@ export function guarded<F>(build: Builder<F>): Builder<F> {
   }
 }
 
+/** The formatter of a preset name, kept per slot (bounded by `OPTIONS_CAP`, oldest out first). */
+function resolveNamed<F>(table: Table<F>, slot: Slot<F>, locale: string, variant: string, name: string): F {
+  const named = slot.named ?? (slot.named = new Map())
+  const hit = named.get(name)
+  if (hit !== undefined) return hit
+  const made = table.build(locale, variant, name)
+  if (named.size >= OPTIONS_CAP) evictOldest(named)
+  named.set(name, made)
+
+  return made
+}
+
 /** Resolve the cached formatter for `(locale, variant, options)`, constructing it on a miss. */
 export function resolve<F>(
   table: Table<F>,
@@ -143,16 +155,7 @@ export function resolve<F>(
   if (options === undefined || options === null) {
     return slot.def ?? (slot.def = table.build(locale, variant, undefined))
   }
-  if (typeof options === 'string') {
-    const named = slot.named ?? (slot.named = new Map())
-    const hit = named.get(options)
-    if (hit !== undefined) return hit
-    const made = table.build(locale, variant, options)
-    if (named.size >= OPTIONS_CAP) evictOldest(named)
-    named.set(options, made)
-
-    return made
-  }
+  if (typeof options === 'string') return resolveNamed(table, slot, locale, variant, options)
   const seen = slot.seen ?? (slot.seen = [undefined, undefined, undefined, undefined])
   const ring = slot.made ?? (slot.made = [undefined, undefined, undefined, undefined])
   for (let i = 0; i < IDENTITY_RING; i++) if (seen[i] === options) return ring[i] as F
