@@ -125,7 +125,9 @@ export function computeGlobalSalt(root: string): string {
 
 /**
  * Content hash of a package's build INPUTS: its src/** file contents +
- * package.json + tsconfig.json + the global salt. Deterministic.
+ * package.json + tsconfig.json + its own build config (`vl-tools.config.mjs`,
+ * which can set the lib chunking) + the global salt. Deterministic. Without
+ * the build config, a change to only that file left the old lib/ in place.
  */
 export function computePkgHash(pkgPath: string, salt: string): string {
   const h = createHash('sha1').update(salt)
@@ -133,11 +135,11 @@ export function computePkgHash(pkgPath: string, salt: string): string {
     h,
     collectFiles(pkgPath, join(pkgPath, 'src'), (name) => !shouldSkipForHash(name)),
   )
-  for (const cfg of ['package.json', 'tsconfig.json']) {
+  for (const cfg of ['package.json', 'tsconfig.json', 'vl-tools.config.mjs']) {
     try {
       h.update(readFileSync(join(pkgPath, cfg)))
     } catch {
-      // tsconfig.json is optional — its absence contributes nothing.
+      // tsconfig.json and the build config are optional — absent, they contribute nothing.
     }
   }
   return h.digest('hex')

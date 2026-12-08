@@ -74,7 +74,7 @@
   "devDependencies": {
     "@pyreon/typescript": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "beasties": "^0.5.5",
     "shiki": "^4.6.1",
     "typescript": "^6.0.3",

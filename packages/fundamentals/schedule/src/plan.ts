@@ -1,6 +1,6 @@
 /** Compile a `Recurrence` into a validated `Plan` of plain numbers. Every rule error is raised here, with the fix. */
 import { isTimeZone } from '@pyreon/time/core'
-import { DAY, HOUR, MINUTE, civilFromDays, dayOf as civilDay, daysIn, monthOf, readWall, weekdayOf } from './civil'
+import { DAY, HOUR, MINUTE, civilFromDays, dayOf as civilDay, daysIn, monthOf, readWall, weekdayOf, yearOf } from './civil'
 import { badRange, badValue, show } from './errors'
 import type { Recurrence, WeekdaySpec } from './types'
 
@@ -24,6 +24,9 @@ export interface Plan {
   dateOnly: boolean
   startWall: number
   startDay: number
+  /** The start's year, and its month counted from year 0 (`year * 12 + month - 1`): the origin of yearly and monthly periods. */
+  startYear: number
+  startMonthIndex: number
   startTod: number
   wkst: number
   until: number
@@ -191,9 +194,10 @@ export function compile(fn: string, rule: Recurrence): Plan {
 
   if (rule.timeZone !== undefined && !isTimeZone(rule.timeZone)) return badValue(fn, 'timeZone to be an IANA zone name such as "Europe/Prague"', rule.timeZone)
   const startDay = Math.floor(head.start.wall / DAY)
+  const startCivil = civilFromDays(startDay)
   const plan: Plan = {
     ...lists,
-    freq: head.freq, interval: head.interval, dateOnly: head.dateOnly, startWall: head.start.wall, startDay, startTod: head.start.wall - startDay * DAY, wkst: head.wkst, until: head.until, count: head.count,
+    freq: head.freq, interval: head.interval, dateOnly: head.dateOnly, startWall: head.start.wall, startDay, startYear: yearOf(startCivil), startMonthIndex: yearOf(startCivil) * 12 + monthOf(startCivil) - 1, startTod: head.start.wall - startDay * DAY, wkst: head.wkst, until: head.until, count: head.count,
     nthInYear: head.freq === YEAR && lists.months === null,
     except: new Set(wallsOf(fn, 'except', rule.except, head.dateOnly)),
     also: [...new Set(wallsOf(fn, 'also', rule.also, head.dateOnly))].sort((a, b) => a - b),
