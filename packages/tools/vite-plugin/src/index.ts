@@ -33,7 +33,7 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join as pathJoin, relative as pathRelative } from 'node:path'
+import { dirname, isAbsolute, join as pathJoin, relative as pathRelative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   _getCompatTarget,
@@ -81,6 +81,7 @@ import { injectIslandNames, islandNameEdits } from './island-auto-name'
 import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { AS_SPLIT_RE, plainMarkerLocalNames } from './plain-markers'
 import { isPyreonPackageFile } from './pyreon-package-file'
+import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type TextEdit } from './source-map-chain'
 import type { CollapseResolver } from './rocketstyle-collapse'
@@ -95,10 +96,12 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 // `pyreon({ collapse })` is enabled AND a collapsible site is scanned;
 // collapse-off consumers never pull it (bundle-budget + cold-load).
 let _createCollapseResolver: ((root: string) => Promise<CollapseResolver>) | null = null
+
 async function loadCreateCollapseResolver(): Promise<(root: string) => Promise<CollapseResolver>> {
   if (!_createCollapseResolver) {
     _createCollapseResolver = (await import('./rocketstyle-collapse')).createCollapseResolver
   }
+
   return _createCollapseResolver
 }
 
@@ -491,6 +494,7 @@ function scanPyreonDeps(root: string): string[] {
       ...pkg.devDependencies,
       ...pkg.peerDependencies,
     }
+
     return Object.keys(all).filter((name) => name.startsWith('@pyreon/'))
   } catch {
     return []
@@ -533,6 +537,7 @@ function scanPyreonDepsTransitive(root: string): string[] {
     if (parent === dir) break
     dir = parent
   }
+
   return []
 }
 
@@ -656,6 +661,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         return r
       })
       .catch(() => null)
+
     return collapseResolverInit
   }
 
@@ -665,6 +671,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // Directory → "inside a `@pyreon/*` package". Per plugin instance, so it
   // lives exactly as long as one build and is bounded by its module count.
   const pyreonDirCache = new Map<string, boolean>()
+  // Directory → optional peers of the `@pyreon/*` package it belongs to.
+  // Per plugin instance, bounded like `pyreonDirCache`.
+  const optionalPeerCache = new Map<string, ReadonlySet<string>>()
   // Collapse is build-only by design: the resolver computes each site's
   // class from a SEPARATE nested Vite SSR server's module graph and caches
   // it. In dev that frozen class would NOT react to the user's theme-source
@@ -999,6 +1008,29 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       if (id === ISLANDS_REGISTRY_IMPORT) return ISLANDS_REGISTRY_ID
       if (id === DEV_ERROR_PRINTER_IMPORT) return DEV_ERROR_PRINTER_ID
 
+      // A `@pyreon/*` package's optional peer is never bundled into a node SSR
+      // build just because it resolves from inside the linked package (see
+      // `./optional-peers`). Decided per environment: an edge environment
+      // (`noExternal: true`, webworker) or an app whose `noExternal` names the
+      // peer keeps Vite's outcome, as does every case Vite already makes
+      // external or stubs.
+      const env = this.environment
+      if (isBuild && importer && env?.config.consumer === 'server' && env.config.ssr?.target !== 'webworker') {
+        const pkg = bareSpecifierPackage(id)
+        if (
+          pkg &&
+          pyreonOptionalPeersOf(importer, optionalPeerCache).has(pkg) &&
+          !noExternalMatches(env.config.resolve.noExternal, pkg)
+        ) {
+          const resolved = await this.resolve(id, importer, { skipSelf: true })
+          if (resolved && !resolved.external && isAbsolute(resolved.id)) {
+            return { id: externalSpecifier(id, pkg, resolved.id.split('?')[0] ?? resolved.id), external: true }
+          }
+
+          return resolved ?? undefined
+        }
+      }
+
       // The dev-error-printer virtual module imports `@pyreon/compiler/diagnose`,
       // but the APP may not depend on `@pyreon/compiler` (most don't — it's a
       // build-tool dep, not a runtime one). Resolve it from the PLUGIN's own
@@ -1012,6 +1044,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         const resolved = await this.resolve(id, fileURLToPath(import.meta.url), {
           skipSelf: true,
         })
+
         return resolved?.id
       }
 
@@ -1036,12 +1069,14 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           warnedUnaliased.add(id)
           this.warn(_unaliasedImportWarning(compat, id))
         }
+
         return
       }
 
       // Vite 8 resolves the "bun" condition natively via resolve.conditions.
       // Delegate to Vite's resolver instead of manual package.json parsing.
       const resolved = await this.resolve(target, importer, { skipSelf: true })
+
       return resolved?.id
     },
 
@@ -1193,6 +1228,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
             return { code: chain.code, map: chain.map() }
           }
         }
+
         return folded ? { code, map: null } : undefined
       }
 
@@ -1601,6 +1637,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // auto-discovers that file (R2, #777) so the user wires NOTHING.
       if (lpihEnabled) scripts.push(buildLpihClientScript(lpihIntervalMs))
       if (scripts.length === 0) return undefined
+
       return html.replace('</head>', `${scripts.join('\n')}\n</head>`)
     },
   }
@@ -1669,6 +1706,7 @@ function braceDepthAt(code: string, pos: number): number {
       i = _skipStringLiteral(code, i, ch)
     }
   }
+
   return depth
 }
 
@@ -1702,6 +1740,7 @@ function rewriteSignalEdits(code: string, moduleId: string): TextEdit[] {
     m = SIGNAL_PREFIX_RE.exec(code)
   }
   SIGNAL_PREFIX_RE.lastIndex = 0
+
   return edits
 }
 
@@ -1713,6 +1752,7 @@ function hasMultipleArgs(args: string): boolean {
     else if (ch === ')' || ch === ']' || ch === '}') depth--
     else if (ch === ',' && depth === 0) return true
   }
+
   return false
 }
 
@@ -1872,6 +1912,7 @@ function signalNameEdits(
     const inner = name !== null ? `name: ${JSON.stringify(name)}, ${locLiteral}` : locLiteral
     edits.push({ start: end, end, text: `, { ${inner} }` })
   }
+
   return edits
 }
 
@@ -2122,6 +2163,7 @@ function autoImportCanonicalPrimitives(
     }
   }
   if (newLines.length > 0) edits.push({ start: 0, end: 0, text: newLines.join('') })
+
   return edits
 }
 
@@ -2229,6 +2271,7 @@ function collectSourceFiles(root: string, skipDirs: ReadonlySet<string> = new Se
     }
   }
   walk(root)
+
   return files
 }
 
@@ -2334,6 +2377,7 @@ function scanIslandDeclarations(
     // Clean up if file no longer declares islands (e.g. after edit)
     registry.delete(key)
   }
+
   return changed
 }
 
@@ -2349,6 +2393,7 @@ function islandDeclsEqual(a: IslandDecl[] | undefined, b: IslandDecl[] | undefin
       return false
     }
   }
+
   return true
 }
 
@@ -2400,6 +2445,7 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
     // JSON.stringify gives proper escaping for both name (object key) and path.
     entries.push(`  ${JSON.stringify(name)}: () => import(${JSON.stringify(loaderAbsPath)}),`)
   }
+
   return [
     `// Auto-generated by @pyreon/vite-plugin (islands: true). Do not edit.`,
     `// Sourced from island() declarations in your project. Never-strategy`,
@@ -2586,6 +2632,7 @@ async function resolveImportedSignals(
       /* resolve error */
     }
     resolveCache.set(cacheKey, resolvedId)
+
     return resolvedId
   }
 
