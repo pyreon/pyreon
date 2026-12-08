@@ -1,8 +1,11 @@
 {
   "name": "@pyreon/lathe",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Spec-to-Pyreon code generator — OpenAPI in, typed schemas / endpoints / queries out, with a multiplatform mode that proves its own output lowers to Swift and Kotlin.",
   "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
   "publishConfig": {
     "access": "public"
   },
@@ -69,10 +72,13 @@
     "@faker-js/faker": "^10.6.0",
     "@pyreon/core": "workspace:*",
     "@pyreon/http": "workspace:*",
+    "@pyreon/lint": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/query": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/runtime-dom": "workspace:*",
+    "@pyreon/store": "workspace:*",
     "@pyreon/test-utils": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/validate": "workspace:*",
@@ -95,6 +101,8 @@
     "@pyreon/http": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/query": "workspace:*",
+    "@pyreon/reactivity": "workspace:*",
+    "@pyreon/store": "workspace:*",
     "@pyreon/validate": "workspace:*",
     "@pyreon/validation": "workspace:*"
   },
@@ -106,6 +114,12 @@
       "optional": true
     },
     "@pyreon/query": {
+      "optional": true
+    },
+    "@pyreon/reactivity": {
+      "optional": true
+    },
+    "@pyreon/store": {
       "optional": true
     },
     "@pyreon/validate": {

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/ambient",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "The ambient values every formatted thing depends on for Pyreon: locale, time zone and a shared clock with self-updating tickers, SSR-safe and request-scoped",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/ambient#readme",
@@ -65,6 +65,9 @@
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
     "happy-dom": "^21.0.4"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

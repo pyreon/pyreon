@@ -52,7 +52,10 @@ describe('scalar constraint guards — one arm per rule, per type', () => {
   })
 
   it('email / url / uuid each get their own check', () => {
-    expect(out).toContain('mailVal.range(of: "^[A-Z0-9._%+-]+@')
+    // `s.string().email()` lowers @pyreon/validate's own grammar (IDN domains
+    // included, #4821), not zod's ASCII approximation.
+    expect(out).toContain('mailVal.range(of: "^(?!\\\\.)')
+    expect(out).toContain('\\\\p{L}')
     expect(out).toContain('rule: "email"')
     // This schema is `@pyreon/validate`'s `s`, whose `.url()` is http(s)
     // with a host -- NOT zod's any-scheme rule, which this spec used to
@@ -156,8 +159,8 @@ export const U = zodSchema(z.discriminatedUnion('type', [
     expect(out).toContain('case sq_box(PyreonZodSchema_U_Sq_box)')
   })
 
-  it.fails(
-    'KNOWN BUG: an EMPTY discriminator literal emits a NAMELESS enum case — `case (PyreonZodSchema_U_)`, which is not parseable Swift, with no warning. `camelCase("")` returns "" by its own length guard and nothing downstream rejects it. Fix: refuse (or name) a variant whose discriminator literal is empty at the schema recognizer, the way every other unparseable variant shape is already dropped with a warning.',
+  it(
+    'an EMPTY discriminator literal is the case `variant`, never a NAMELESS enum case (was `case (PyreonZodSchema_U_)`, not parseable Swift, with no warning)',
     () => {
       const r = transform(
         `import { zodSchema } from '@pyreon/validation'
@@ -167,8 +170,8 @@ export const U = zodSchema(z.discriminatedUnion('type', [
 ]))`,
         { target: 'swift' },
       )
-      const nameless = /case \(PyreonZodSchema_U_\)/.test(r.code)
-      expect(nameless && r.warnings.length === 0).toBe(false)
+      expect(r.code).not.toMatch(/case \(/)
+      expect(r.code).toContain('case variant(PyreonZodSchema_U_Variant)')
     },
   )
 })

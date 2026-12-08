@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/runtime-server",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "SSR/SSG renderer for Pyreon — streaming HTML + static generation",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/core/runtime-server#readme",
@@ -55,6 +55,9 @@
     "@pyreon/vitest-config": "workspace:*",
     "esbuild": "^0.28.2",
     "parse5": "^8.1.1"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

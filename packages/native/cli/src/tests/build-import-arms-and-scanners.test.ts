@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { build, conditionalKotlinImports, findTsxFiles } from '../build'
+import { build, conditionalKotlinImports, findTsxFiles, importHeader } from '../build'
 import { parseAssetFilename, scanAssetDir } from '../assets'
 import { parseFontFilename, sanitizeFontResourceName, scanFontDir } from '../fonts'
 import { scanWebHostDir } from '../web-assets'
@@ -35,6 +35,8 @@ describe('conditionalKotlinImports — one arm per sub-package symbol', () => {
     ['focusable', 'Modifier.focusable()', 'androidx.compose.foundation.focusable'],
     ['coroutine launch', 'pyreonAsyncScope.launch { go() }', 'kotlinx.coroutines.launch'],
     ['encodeToString extension', 'Json.encodeToString(payload)', 'kotlinx.serialization.encodeToString'],
+    ['@JsonNames on an enum entry (0.55 legacy name)', '@SerialName("a/b") @JsonNames("a_b") `a_b`("a/b")', 'kotlinx.serialization.json.JsonNames'],
+    ['its opt-in marker', '@SerialName("a/b") @JsonNames("a_b") `a_b`("a/b")', 'kotlinx.serialization.ExperimentalSerializationApi'],
     ['border modifier', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.border'],
     ['BorderStroke', 'Modifier.border(BorderStroke(1.dp, c))', 'androidx.compose.foundation.BorderStroke'],
     ['semantics role', 'Modifier.semantics { role = Role.Button }', 'androidx.compose.ui.semantics.Role'],
@@ -54,6 +56,14 @@ describe('conditionalKotlinImports — one arm per sub-package symbol', () => {
       expect(conditionalKotlinImports(PLAIN), 'absent for a plain emit').not.toContain(`import ${imp}`)
     })
   }
+
+  it('SerialName (a rewritten struct property keeps its JSON key) comes from the header, exactly once', () => {
+    // `importHeader('kotlin')` imports it unconditionally (enum entries and rewritten struct properties both use
+    // it), so no conditional arm may add a second copy.
+    const struct = '@Serializable\ndata class T(@SerialName("") var _empty: String)'
+    const all = importHeader('kotlin') + conditionalKotlinImports(struct)
+    expect(all.split('\n').filter((l) => l === 'import kotlinx.serialization.SerialName')).toHaveLength(1)
+  })
 
   it('the trailing-lambda AND paren forms both key the focus/key arms', () => {
     // The `.clickable(` vs `.clickable {` trap, applied to the arms that
@@ -185,6 +195,36 @@ describe('native source resolution — the shapes a real install produces', () =
     expect(resolveNativeSources(app, { transitiveScope: 'direct' }).kotlin).toEqual([])
     const res = resolveNativeSources(app, { transitiveScope: 'first-party' })
     expect(res.kotlin.map((k) => k.package)).toEqual(['@pyreon/leaf'])
+  })
+
+  it('follows only the edges a consumer install installs: never a dependency’s devDependencies (#4849)', () => {
+    // A consumer install of `@pyreon/lib` installs its dependencies,
+    // optionalDependencies and required peers, never its devDependencies (a
+    // test-only `@pyreon/dev-only` there must not be wired: the published app
+    // cannot resolve it). An optional peer is the app's choice. The APP's own
+    // devDependencies are installed (it is the root of the install), so those
+    // are followed.
+    const app = join(root, 'app')
+    pkg(app, { name: 'app', dependencies: { '@pyreon/lib': '*' }, devDependencies: { '@pyreon/app-dev': '*' } })
+    const nm = join(app, 'node_modules')
+    pkg(join(nm, '@pyreon/lib'), {
+      name: '@pyreon/lib',
+      dependencies: { '@pyreon/dep': '*' },
+      optionalDependencies: { '@pyreon/optional': '*' },
+      peerDependencies: { '@pyreon/peer': '*', '@pyreon/optional-peer': '*' },
+      peerDependenciesMeta: { '@pyreon/optional-peer': { optional: true } },
+      devDependencies: { '@pyreon/dev-only': '*' },
+    })
+    for (const name of ['app-dev', 'dep', 'optional', 'peer', 'optional-peer', 'dev-only']) {
+      pkg(join(nm, '@pyreon', name), { name: `@pyreon/${name}` }, [`native/kotlin/${name}.kt`])
+    }
+    const res = resolveNativeSources(app, { transitiveScope: 'first-party' })
+    expect(res.kotlin.map((k) => k.package).sort()).toEqual([
+      '@pyreon/app-dev',
+      '@pyreon/dep',
+      '@pyreon/optional',
+      '@pyreon/peer',
+    ])
   })
 
   it('skips a dependency whose package has no manifest', () => {

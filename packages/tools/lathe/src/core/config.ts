@@ -12,6 +12,7 @@ import {
   type ClientName,
   type ResponseValidation,
 } from "../emit/client-runtime";
+import { isKotlinPackage } from "../emit/native-identifiers";
 import { ALL_VALIDATORS, type ValidatorName } from "../emit/validator";
 import type { LatheNaming, LatheOperationSettings } from "./customize";
 import type { LatheFormatter } from "./format";
@@ -32,7 +33,9 @@ export type PluginName =
   | "components"
   | "atlas"
   | "docs"
-  | "mcp";
+  | "mcp"
+  | "swift"
+  | "kotlin";
 
 export const ALL_PLUGINS: readonly PluginName[] = [
   "types",
@@ -45,6 +48,8 @@ export const ALL_PLUGINS: readonly PluginName[] = [
   "atlas",
   "docs",
   "mcp",
+  "swift",
+  "kotlin",
 ];
 
 export const DEFAULT_PLUGINS: readonly PluginName[] = [
@@ -88,6 +93,9 @@ export const PLUGIN_REQUIRES: Readonly<
   docs: [],
   // Each tool's `call` runs the generated endpoint.
   mcp: ["client"],
+  // Plain Swift / Kotlin model files: no TypeScript, no imports either way.
+  swift: [],
+  kotlin: [],
 };
 
 /**
@@ -106,6 +114,7 @@ export function expandPlugins(selected: readonly PluginName[]): PluginName[] {
     out.push(name);
   };
   for (const name of selected) visit(name);
+
   return out;
 }
 
@@ -219,9 +228,15 @@ export interface LatheSection {
   /**
    * What the generated client does with a response that does not match its
    * schema. `strict` (the default) rejects; `warn` logs and passes the raw body
-   * through, which is the usual choice in production when a backend may drift;
-   * `off` skips validation, which also skips its cost on large list responses.
-   * `configureApi({ validate })` switches it at runtime.
+   * through, which is the usual choice in production when a backend may drift.
+   * `configureApi({ validate })` switches between them at runtime.
+   *
+   * `off` declares the endpoints TYPES ONLY: response, error and stream-event
+   * bodies are typed from the model interfaces and no schema is referenced, so
+   * neither the schema modules nor the validator library ship with them. There
+   * is then nothing for a runtime `configureApi({ validate: 'strict' })` to
+   * check those endpoints against. `operations.<id>.responseValidation` decides
+   * the same per operation.
    *
    * Web client only. The native modules decode into typed structs, which is
    * validation in itself and is not configurable.
@@ -416,8 +431,9 @@ export interface LatheSection {
    * Format every generated source file before it is written AND before
    * `lathe check` compares — so committed, formatted output is not reported
    * stale. Receives the file's path so a formatter can pick its parser.
-   * Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) is
-   * never passed. Must be deterministic, like everything else here.
+   * Lathe's own bookkeeping (`lathe-manifest.json`, `api-surface.json`) and
+   * the `swift` / `kotlin` model files are never passed. Must be
+   * deterministic, like everything else here.
    *
    * @example
    * ```ts
@@ -438,6 +454,86 @@ export interface LatheSection {
    * @default false
    */
   strictNative?: boolean;
+  /**
+   * Options for the `swift` and `kotlin` plugins, which write the spec's models
+   * as plain native types -- `swift/Models.swift` (`Codable` structs) and
+   * `kotlin/Models.kt` (kotlinx.serialization `@Serializable` data classes) --
+   * for an iOS / Android app with its own networking. No Pyreon runtime is
+   * involved; point Xcode / Gradle at those files.
+   *
+   * @example
+   * ```ts
+   * export default defineConfig({
+   *   lathe: {
+   *     input: './openapi.yaml',
+   *     plugins: ['schemas', 'client', 'queries', 'swift', 'kotlin'],
+   *     nativeModels: { kotlinPackage: 'com.example.api', swiftAccess: 'public' },
+   *   },
+   * })
+   * ```
+   */
+  nativeModels?: NativeModelsConfig;
+  /**
+   * The credential the generated NATIVE modules send (`target: 'multiplatform'`).
+   *
+   * A native module is compiled ahead of time, so it cannot read what the web
+   * client is given at run time through `configureApi({ use })`. This names a
+   * `@pyreon/store` store instead, and every native module's client is written
+   * `createHttp({ …, use: [bearer(() => useAuth().store.token())] })`, which
+   * `@pyreon/http`'s native plugin lowers: the token is read on each request,
+   * and an empty one sends no `Authorization` header, as on the web.
+   *
+   * A streaming operation then stays web-only (the native stream runtime does
+   * not apply client middleware), and the reach report says so.
+   *
+   * @example
+   * ```ts
+   * // src/auth.ts: export const useAuth = defineStore('auth', () => ({ token: signal('') }))
+   * export default defineConfig({
+   *   lathe: {
+   *     input: './openapi.yaml',
+   *     target: 'multiplatform',
+   *     nativeAuth: { bearer: { from: './src/auth', store: 'useAuth', token: 'token' } },
+   *   },
+   * })
+   * ```
+   */
+  nativeAuth?: NativeAuthConfig;
+}
+
+/** See `LatheSection.nativeAuth`. */
+export interface NativeAuthConfig {
+  /** Send `Authorization: Bearer <token>` on every native request. */
+  bearer: {
+    /**
+     * The app module that exports the store, as a path relative to the project
+     * root (like `output`): `'./src/auth'`. The generated modules import it
+     * relative to themselves, and `lathe generate` compiles it with them when it
+     * verifies the native output.
+     */
+    from: string;
+    /** The hook `defineStore` returned, exported by `from` (`useAuth`). */
+    store: string;
+    /** The store's signal holding the token (`token`, read as `useAuth().store.token()`). */
+    token: string;
+  };
+}
+
+/** See `LatheSection.nativeModels`. */
+export interface NativeModelsConfig {
+  /**
+   * The Kotlin `package` of `kotlin/Models.kt`.
+   *
+   * @default 'api'
+   */
+  kotlinPackage?: string;
+  /**
+   * The access level of every Swift declaration. `public` when the file lives
+   * in a Swift package or framework other code imports.
+   *
+   * @default 'internal'
+   */
+  swiftAccess?: "internal" | "public";
 }
 
 /** How `format: int64` is generated — see `LatheSection.int64`. */
@@ -509,6 +605,19 @@ export interface ResolvedConfig {
   remoteHeaders?: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined
   refRoot?: string | undefined
   refOrigins?: readonly string[] | undefined
+  nativeModels: { kotlinPackage: string; swiftAccess: "internal" | "public" }
+  /** `nativeAuth`, validated, with `from` resolved to the specifier the native modules import. */
+  nativeAuth?: ResolvedNativeAuth | undefined
+}
+
+/** See `LatheSection.nativeAuth`. */
+export interface ResolvedNativeAuth {
+  /** `from` as configured: relative to the project root. */
+  from: string;
+  /** The import specifier the native modules write: `from`, relative to the output directory. */
+  specifier: string;
+  store: string;
+  token: string;
 }
 
 /**
@@ -524,6 +633,7 @@ export function resolveProjects(
   if (!projects || projects.length === 0) return [resolveConfig(section)];
 
   const seen = new Set<string>();
+
   return projects.map((p, i) => {
     if (!p.name) {
       throw new Error(
@@ -542,6 +652,7 @@ export function resolveProjects(
     // `exactOptionalPropertyTypes` treats `{ projects: undefined }` and an
     // absent key as different types, and only the absent key is legal here.
     const { projects: _drop, ...base } = { ...section, ...p };
+
     return { ...resolveConfig(base), name: p.name };
   });
 }
@@ -664,6 +775,21 @@ export function resolveConfig(
         `Use \`target: 'web'\` with ${client}, or \`client: 'pyreon'\` to reach iOS and Android.`,
     );
   }
+  const kotlinPackage = section?.nativeModels?.kotlinPackage ?? "api";
+  if (!isKotlinPackage(kotlinPackage)) {
+    throw new Error(
+      `[Pyreon] lathe: \`nativeModels.kotlinPackage\` \`${kotlinPackage}\` is not a Kotlin package name. Use dot-separated identifiers, e.g. \`com.example.api\`.`,
+    );
+  }
+  const swiftAccess = section?.nativeModels?.swiftAccess ?? "internal";
+  if (swiftAccess !== "internal" && swiftAccess !== "public") {
+    throw new Error(
+      `[Pyreon] lathe: unknown \`nativeModels.swiftAccess\` \`${String(swiftAccess)}\`. Known: internal, public.`,
+    );
+  }
+
+  const nativeAuth = resolveNativeAuth(section?.nativeAuth, target, section?.output ?? "./src/gen");
+
   return {
     name: "",
     requestedPlugins: plugins,
@@ -689,7 +815,79 @@ export function resolveConfig(
     remoteHeaders: section?.remoteHeaders,
     refRoot: section?.refRoot,
     refOrigins,
+    nativeModels: { kotlinPackage, swiftAccess },
+    ...(nativeAuth ? { nativeAuth } : {}),
   }
+}
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** Validate `nativeAuth` and resolve its import specifier against `output`. */
+function resolveNativeAuth(
+  auth: NativeAuthConfig | undefined,
+  target: "web" | "multiplatform",
+  output: string,
+): ResolvedNativeAuth | undefined {
+  if (auth === undefined) return undefined;
+  if (target !== "multiplatform") {
+    throw new Error(
+      "[Pyreon] lathe: `nativeAuth` configures the native modules, which only `target: 'multiplatform'` generates. " +
+        "Set `target: 'multiplatform'`, or remove `nativeAuth` (the web client takes its credential at run time: `configureApi({ use: [auth.<scheme>(() => token())] })`).",
+    );
+  }
+  const bearer = auth.bearer as NativeAuthConfig["bearer"] | undefined;
+  if (bearer === undefined || typeof bearer !== "object") {
+    throw new Error("[Pyreon] lathe: `nativeAuth` needs `bearer: { from, store, token }`.");
+  }
+  if (typeof bearer.from !== "string" || !/^\.\.?\//.test(bearer.from)) {
+    throw new Error(
+      `[Pyreon] lathe: \`nativeAuth.bearer.from\` must be the path of the app module that exports the store, relative to the project root (\`'./src/auth'\`); got \`${String(bearer.from)}\`. ` +
+        "It is compiled with the native modules, so a package or alias specifier, which Lathe cannot locate, is not accepted.",
+    );
+  }
+  for (const key of ["store", "token"] as const) {
+    const v = bearer[key];
+    if (typeof v !== "string" || !IDENTIFIER.test(v)) {
+      throw new Error(
+        `[Pyreon] lathe: \`nativeAuth.bearer.${key}\` must be an identifier (${key === "store" ? "the hook `defineStore` returned, e.g. `useAuth`" : "the store's token signal, e.g. `token`"}); got \`${String(v)}\`.`,
+      );
+    }
+  }
+
+  return { from: bearer.from, specifier: importSpecifier(bearer.from, output), store: bearer.store, token: bearer.token };
+}
+
+/**
+ * `from` as the generated modules import it: read from the project root, as
+ * `output` is, so it is re-expressed relative to `output`.
+ */
+function importSpecifier(from: string, output: string): string {
+  if (output.startsWith("/") || /^[A-Za-z]:[\\/]/.test(output)) {
+    throw new Error(
+      `[Pyreon] lathe: \`nativeAuth.bearer.from\` \`${from}\` is relative to the project root, but \`output\` \`${output}\` is absolute, so the import between them cannot be written. Use a relative \`output\`.`,
+    );
+  }
+  const parts = (p: string): string[] => {
+    const out: string[] = [];
+    for (const seg of p.split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg === ".." && out.length > 0 && out[out.length - 1] !== "..") out.pop();
+      else out.push(seg);
+    }
+    return out;
+  };
+  const a = parts(output);
+  const b = parts(from);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  if (a.slice(i).includes("..")) {
+    throw new Error(
+      `[Pyreon] lathe: \`output\` \`${output}\` climbs above the project root, so the import of \`nativeAuth.bearer.from\` \`${from}\` cannot be written relative to it. Write the output inside the project.`,
+    );
+  }
+  const rel = [...a.slice(i).map(() => ".."), ...b.slice(i)].join("/");
+
+  return rel.startsWith("..") ? rel : `./${rel}`;
 }
 
 /**
@@ -708,5 +906,6 @@ export function validRefOrigin(entry: string): string {
   if (!url || !/^https?:$/.test(url.protocol) || url.origin !== entry.replace(/\/$/, '')) {
     throw new Error(`[Pyreon] lathe: refOrigins entry \`${entry}\` is not an origin. Use \`https://host[:port]\`, or \`*\` for any public origin.`)
   }
+
   return url.origin
 }

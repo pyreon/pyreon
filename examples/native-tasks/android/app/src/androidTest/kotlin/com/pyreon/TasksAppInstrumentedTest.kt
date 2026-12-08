@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performMouseInput
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import androidx.test.uiautomator.By
 import androidx.core.view.ViewCompat
@@ -725,6 +726,41 @@ class TasksAppInstrumentedTest {
         } finally {
             shell("cmd uimode night no")
         }
+    }
+
+    /**
+     * @pyreon/feature's CRUD hooks against the loopback server's /groceries, and useQuery's refetch() (same script as
+     * the iOS test): Refresh's refetch() reloads after the plain reset mutation; each feature mutation refreshes the
+     * feature's live queries itself, with no Refresh tap.
+     */
+    @Test
+    fun featureCrudAndRefetch() {
+        composeRule.onNodeWithTag("login-username").performTextInput("abcde")
+        composeRule.onNodeWithTag("login-submit").performClick()
+        assertTagDisplayed("tasks-page", "after login-submit")
+        composeRule.onNodeWithTag("tasks-crud").performScrollTo().performClick()
+        assertTagDisplayed("crud-page", "after tasks-crud (/tasks -> /crud)")
+
+        composeRule.onNodeWithTag("crud-reset").performClick()
+        waitForTagText("crud-writes", "success/idle/idle/idle")
+        composeRule.onNodeWithTag("crud-refresh").performClick()
+        waitForTagText("crud-count", "2")
+        waitForTagText("crud-milk-done", "false")
+
+        composeRule.onNodeWithTag("crud-add").performClick()
+        waitForTagText("crud-writes", "success/success/idle/idle")
+        waitForTagText("crud-count", "3")
+
+        composeRule.onNodeWithTag("crud-done").performClick()
+        waitForTagText("crud-writes", "success/success/success/idle")
+        waitForTagText("crud-milk-done", "true")
+
+        composeRule.onNodeWithTag("crud-delete").performClick()
+        waitForTagText("crud-writes", "success/success/success/success")
+        waitForTagText("crud-count", "2")
+
+        composeRule.onNodeWithTag("crud-back").performClick()
+        assertTagDisplayed("tasks-page", "after crud-back (/crud -> /tasks)")
     }
 
     /**
@@ -2293,5 +2329,70 @@ class TasksAppInstrumentedTest {
         device.pressBack()
         assertTrue("did not return to the app", device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 20_000))
         assertTagDisplayed("webhost-page", "the hosted page must be kept, not replaced by the link")
+    }
+
+    /**
+     * A download the hosted page starts (#4828). Before, the WebView had no
+     * DownloadListener and the page's "export" did nothing. The page builds a
+     * CSV in a `blob:` URL behind a DETACHED `<a download="pyreon-tasks.csv">`
+     * clicked from script: the name must survive (WebView's listener does not
+     * pass the `download` attribute; the host's shim remembers it), the host
+     * must report it to `onDownload`, then read the blob from the page and open
+     * the system "save as" picker with it.
+     *
+     * The page sends `Content-Security-Policy: connect-src 'self'` (#4945),
+     * which refuses `fetch(blob:)`: the host used to read the blob that way and
+     * dropped the download with only a log line. It must keep the Blob from
+     * `URL.createObjectURL` and read it without the network stack, and a
+     * failure would have reached `onDownloadError` (`webhost-download-error`)
+     * instead of nothing.
+     */
+    @Test
+    fun webHostDownloadReachesOnDownloadAndTheSavePicker() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val pkg = composeRule.activity.packageName
+        composeRule.onNodeWithTag("login-username").performTextInput("abcde")
+        composeRule.onNodeWithTag("login-submit").performClick()
+        assertTagDisplayed("tasks-page", "after login-submit")
+        composeRule.onNodeWithTag("tasks-webhost").performScrollTo().performClick()
+        assertTagDisplayed("webhost-page", "after tasks-webhost")
+        // The page is ready once it has reported its size.
+        waitForWebResult("the page never loaded", 120_000) { it.startsWith("size:") }
+
+        clickInPage(device, "Download CSV")
+        // onDownload fires once the blob is fully read, which is also when the
+        // system picker opens and covers the app: the app's Compose tree is not
+        // reachable until the picker closes, so the callback is checked after.
+        val picker = java.util.regex.Pattern.compile(".*documentsui.*")
+        if (!device.wait(Until.hasObject(By.pkg(picker)), 20_000)) {
+            throw AssertionError(
+                "the page's blob download (under connect-src 'self') opened no save picker; onDownloadError: '${textOf("webhost-download-error")}'; visible: ${webTexts(device)}",
+            )
+        }
+        // The picker offers the page's file name.
+        assertTrue(
+            "the save picker does not offer pyreon-tasks.csv; visible: ${webTexts(device)}",
+            device.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile("pyreon-tasks.*\\.csv"))), 10_000),
+        )
+        // Cancel. The first Back may only close the keyboard over the file name.
+        var closed = false
+        for (attempt in 0 until 3) {
+            device.pressBack()
+            if (device.wait(Until.gone(By.pkg(picker)), 5_000)) {
+                closed = true
+                break
+            }
+        }
+        assertTrue("the save picker did not close", closed)
+        assertTrue("did not return to the app", device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 20_000))
+        assertTagDisplayed("webhost-page", "the hosted page must survive the save picker")
+        try {
+            composeRule.waitUntil(timeoutMillis = 20_000) { textOf("webhost-download").startsWith("pyreon-tasks.csv|") }
+        } catch (e: Throwable) {
+            throw AssertionError("onDownload never reported the download — webhost-download is '${textOf("webhost-download")}'", e)
+        }
+        android.util.Log.i("PyreonWebHostTest", "onDownload reported: ${textOf("webhost-download")}")
+        // Cancelling the picker is the user's choice, not a failed download.
+        assertEquals("no download error may be reported", "none", textOf("webhost-download-error"))
     }
 }

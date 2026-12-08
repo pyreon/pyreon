@@ -5,6 +5,9 @@ export default defineNodeConfig({
   excludeBrowserTests: true,
   // Logic in src/index.ts (zero's main re-export + setup). Keep measured.
   includeIndexInCoverage: true,
+  // Font tests must not inherit PYREON_FONT_CACHE_DIR / PYREON_FONT_FETCH_ERROR
+  // from the shell or CI job (src/tests/font-env.setup.ts).
+  setupFiles: ['./src/tests/font-env.setup.ts'],
   // Integration-tier: Vite build-time plugins, server-runtime
   // infrastructure, and JSX-component browser surfaces. These
   // run in real Vite builds / real Node servers / real browser
@@ -72,6 +75,9 @@ export default defineNodeConfig({
   // branches keep an exemption. Raise as tests land, never lower to absorb
   // a regression (BELOW_FLOOR_EXEMPTIONS in scripts/check-coverage.ts
   // mirrors these and the drift check requires they match exactly).
+  // One Vite cache dir per dev server / build in the tests, all under a
+  // per-run directory this removes at the end (src/tests/vite-test-cache.ts).
+  overrides: { test: { globalSetup: ['./src/tests/vite-test-cache.setup.ts'] } },
   coverageThresholds: {
     statements: 96,
     branches: 92,

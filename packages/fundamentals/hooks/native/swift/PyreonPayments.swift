@@ -28,14 +28,62 @@
 // `restore()` route through it. The container stays StoreKit-free + fully
 // unit-testable; the real StoreKit wiring is the app's / a device follow-up.
 //
+// ## The StoreKit 2 edge (`connectStore`)
+//
+// `connectStore(_ productIds:)` wires the container to the App Store itself,
+// so a paywall written once in the shared source works with no app code:
+//
+//   - products: `Product.products(for:)`, kept in the order the ids were
+//     given, `displayPrice` as the formatted price;
+//   - purchase: `Product.purchase()`; a VERIFIED transaction is finished and
+//     the id becomes owned; cancel / pending / unverified / unknown id each
+//     land in `error` (a `PyreonPaymentsError`) with `purchasing` cleared;
+//   - ownership: `Transaction.currentEntitlements` (verified, not revoked) is
+//     read at connect and by `restore()`, so a reinstall or a second device
+//     owns what was bought; `Transaction.updates` (Ask to Buy approvals,
+//     purchases made elsewhere) is listened to for the container's lifetime.
+//
+// Proven on an iOS Simulator against a local `.storekit` configuration
+// (StoreKit Testing, no App Store Connect account): examples/native-router-demo
+// `StoreKitTests/StoreKitPaymentsTests.swift`. A shipping app needs the same
+// product ids configured in App Store Connect; nothing in this file changes.
+//
 // ## Relationship to the PMTC compiler emit
 //
-// A later emit pass detects `const pay = usePayments(productIds)` and emits a
-// `PyreonPayments`; reads become container reads and the paywall buttons call
-// `purchase(_:)` / `restore()`. Until then, usable by hand-written SwiftUI.
+// `const pay = usePayments()` lowers to `@State private var pay = PyreonPayments()`;
+// reads become container reads, and `pay.connectStore([...])` / `pay.purchase(id)`
+// / `pay.restore()` flow through unchanged.
 
 import Foundation
 import Observation
+#if canImport(StoreKit)
+import StoreKit
+#endif
+
+/// Why a StoreKit purchase or restore did not complete. `errorDescription`
+/// is what the shared source reads as `pay.error.message`.
+public enum PyreonPaymentsError: LocalizedError, Equatable {
+    /// `purchase(id)` named an id the store did not return from `connectStore`.
+    case unknownProduct(String)
+    /// The user dismissed the purchase sheet.
+    case cancelled
+    /// The purchase waits for approval (Ask to Buy, SCA); `Transaction.updates` completes it.
+    case pending
+    /// StoreKit returned a transaction whose signature did not verify.
+    case unverified(String)
+    /// The store could not be reached or refused the request.
+    case store(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unknownProduct(let id): return "No store product \"\(id)\" was loaded. Pass it to connectStore first."
+        case .cancelled: return "The purchase was cancelled."
+        case .pending: return "The purchase is waiting for approval."
+        case .unverified(let id): return "The transaction for \"\(id)\" did not verify."
+        case .store(let message): return message
+        }
+    }
+}
 
 /// An in-app purchase product — id + display name + formatted price.
 /// Mirrors the Kotlin `PyreonProduct`.
@@ -139,4 +187,102 @@ public final class PyreonPayments {
     public func restore() {
         actions?.restore()
     }
+
+    // MARK: - StoreKit 2 edge
+
+    #if canImport(StoreKit)
+    @ObservationIgnored private var storeProducts: [String: Product] = [:]
+    @ObservationIgnored private var updates: Task<Void, Never>?
+
+    deinit { updates?.cancel() }
+    #endif
+
+    /// Wire the container to the App Store (StoreKit 2): load `productIds`,
+    /// read what the user already owns, and listen for transactions for the
+    /// container's lifetime. Idempotent, like `connect(register:)`.
+    public func connectStore(_ productIds: [String]) {
+        #if canImport(StoreKit)
+        guard actions == nil else { return }
+        connect {
+            PyreonPaymentActions(
+                purchase: { [weak self] id in Task { @MainActor in await self?.storePurchase(id) } },
+                restore: { [weak self] in Task { @MainActor in await self?.storeRestore() } }
+            )
+        }
+        updates = Task { @MainActor [weak self] in
+            for await result in Transaction.updates {
+                await self?.storeTransaction(result)
+            }
+        }
+        Task { @MainActor [weak self] in
+            await self?.storeLoad(productIds)
+            await self?.storeRestore()
+        }
+        #else
+        purchaseFailed(PyreonPaymentsError.store("StoreKit is not available on this platform."))
+        #endif
+    }
+
+    #if canImport(StoreKit)
+    @MainActor
+    private func storeLoad(_ productIds: [String]) async {
+        do {
+            let found = try await Product.products(for: productIds)
+            var byId: [String: Product] = [:]
+            for product in found { byId[product.id] = product }
+            storeProducts = byId
+            productsLoaded(productIds.compactMap { id in
+                byId[id].map { PyreonProduct(id: $0.id, displayName: $0.displayName, price: $0.displayPrice) }
+            })
+        } catch {
+            purchaseFailed(PyreonPaymentsError.store(error.localizedDescription))
+        }
+    }
+
+    @MainActor
+    private func storePurchase(_ productId: String) async {
+        guard let product = storeProducts[productId] else {
+            purchaseFailed(PyreonPaymentsError.unknownProduct(productId))
+            return
+        }
+        do {
+            switch try await product.purchase() {
+            case .success(let verification):
+                guard case .verified(let transaction) = verification else {
+                    purchaseFailed(PyreonPaymentsError.unverified(productId))
+                    return
+                }
+                await transaction.finish()
+                purchaseSucceeded(transaction.productID)
+            case .userCancelled:
+                purchaseFailed(PyreonPaymentsError.cancelled)
+            case .pending:
+                purchaseFailed(PyreonPaymentsError.pending)
+            @unknown default:
+                purchaseFailed(PyreonPaymentsError.store("The store returned an unknown purchase result."))
+            }
+        } catch {
+            purchaseFailed(PyreonPaymentsError.store(error.localizedDescription))
+        }
+    }
+
+    /// Ownership from the store's current entitlements (verified, not revoked).
+    @MainActor
+    private func storeRestore() async {
+        var owned: [String] = []
+        for await result in Transaction.currentEntitlements {
+            if case .verified(let transaction) = result, transaction.revocationDate == nil {
+                owned.append(transaction.productID)
+            }
+        }
+        restored(owned)
+    }
+
+    @MainActor
+    private func storeTransaction(_ result: VerificationResult<Transaction>) async {
+        guard case .verified(let transaction) = result else { return }
+        await transaction.finish()
+        if transaction.revocationDate == nil { purchaseSucceeded(transaction.productID) }
+    }
+    #endif
 }

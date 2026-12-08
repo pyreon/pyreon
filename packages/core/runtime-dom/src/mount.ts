@@ -59,12 +59,12 @@ import { setupDelegation } from './delegate'
 import { guardTeardown, releaseRef } from './teardown'
 import { _adoptParkedText, _parkedPending } from './parked-text'
 import { _adoptingCompiledBind, reportFirstText } from './hydration-debug'
+import { textChanged, textValue, type TextValue } from './text-value'
 import { _devInspectable, registerComponent, unregisterComponent } from './devtools'
 import { _takePendingForAdoption, detachNode, mountFor, mountKeyedList, mountReactive } from './nodes'
 import type { FirstRun } from './nodes'
 import { applyProps, applySelectValueProp } from './props'
 import { suspenseAttachOf } from './suspense-boundary'
-import type { RemountableNativeItem } from './template'
 
 // Dev-mode gate: see `pyreon/no-process-dev-gate` lint rule for why this
 // uses `import.meta.env.DEV` instead of `typeof process !== 'undefined'`.
@@ -211,21 +211,21 @@ export function mountChild(
   // NativeItem — pre-built DOM element from _tpl() or createTemplate().
   if ((child as unknown as NativeItem).__isNative) {
     const native = child as unknown as NativeItem
-    // A re-mountable item whose bindings were disposed by an earlier unmount
-    // must be rebuilt before it goes back in the DOM.
-    if ((native as Partial<RemountableNativeItem>).__dead === true) {
-      ;(native as RemountableNativeItem).__revive()
-    }
-    parent.insertBefore(native.el, anchor)
-    if (!native.cleanup) {
+    // Read ONCE, before any cleanup: a re-mountable item whose bindings an
+    // earlier unmount disposed rebuilds itself on this read, and a read after
+    // its cleanup would build it again (see `RemountableItem` in template.ts).
+    const el = native.el
+    parent.insertBefore(el, anchor)
+    const cleanup = native.cleanup
+    if (!cleanup) {
       if (_elementDepth > 0) return noop
-      return () => detachNode(native.el)
+      return () => detachNode(el)
     }
-    if (_elementDepth > 0) return native.cleanup
+    if (_elementDepth > 0) return cleanup
 
     return () => {
-      native.cleanup?.()
-      detachNode(native.el)
+      cleanup()
+      detachNode(el)
     }
   }
 
@@ -817,7 +817,11 @@ function mountComponent(
             })
           }
         } catch (err) {
-          const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
+          // Under the component's owner: the boundary is resolved through the
+          // owner chain, and this microtask runs outside it.
+          const handled =
+            propagateError(err, hooks) ||
+            runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
           if (!handled && process.env.NODE_ENV !== 'production') {
             console.error(`[Pyreon] <${componentName}> threw during async render:`, err)
           }
@@ -825,7 +829,9 @@ function mountComponent(
       })
       .catch((err) => {
         if (cancelled) return
-        const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
+        const handled =
+          propagateError(err, hooks) ||
+          runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
         if (!handled && process.env.NODE_ENV !== 'production') {
           console.error(`[Pyreon] <${componentName}> async render rejected:`, err)
         }
@@ -1137,14 +1143,15 @@ export function isPolyTextish(v: unknown): boolean {
  * The text write every poly text binding performs for a textish `v` — the ONE
  * implementation shared by the swap core and the lazy text-only phase of
  * `bindPolymorphicText` / `mountAccessorChild`, so the two cannot drift.
- * `written` is the string the binding last wrote (`null` before the first
+ * `written` is the value the binding last wrote, RAW (`null` before the first
  * write, which reads the node once so adopted SSR text that already matches
- * is left untouched). Returns the new `written`.
+ * is left untouched). A number goes to the DOM unconverted (see
+ * `text-value.ts`). Returns the new `written`.
  */
-export function writePolyText(text: Text, v: VNodeChild, written: string | null): string {
+export function writePolyText(text: Text, v: VNodeChild, written: TextValue | null): TextValue {
   // An array of strings writes ONE text node holding their concatenation, the
   // characters SSR renders, so an adopted server text node is kept as-is.
-  const next = typeof v === 'string' ? v : _childText(v)
+  const next = textValue(v)
   if (written === null) {
     written = text.data
     // Dev: inside a compiled template's ADOPTION bind this is server
@@ -1153,7 +1160,7 @@ export function writePolyText(text: Text, v: VNodeChild, written: string | null)
     if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
       reportFirstText(text, v, next, 'reactive')
   }
-  if (next !== written) text.data = next
+  if (textChanged(next, written)) text.data = next as string
 
   return next
 }
@@ -1167,11 +1174,11 @@ export function createPolyTextCore(
   let marker: Comment | null = null
   let mode: 'text' | 'sub' = 'text'
   let subCleanup: Cleanup = noop
-  // The string this core last wrote to `text`. Comparing against it instead of
-  // reading `text.data` back saves a DOM read per update; `null` until the
+  // The value this core last wrote to `text`, raw. Comparing against it instead
+  // of reading `text.data` back saves a DOM read per update; `null` until the
   // first text write, which reads the node once (an adopted SSR node whose
   // text already matches is left untouched).
-  let written: string | null = null
+  let written: TextValue | null = null
   // Bumped by every `apply`. A subtree mount can synchronously re-run the
   // binding that called `apply` (a ref or a nested boundary writing a signal
   // the accessor read), so a NESTED `apply` can land while this one's mount is
@@ -1267,7 +1274,7 @@ export function bindPolymorphicText(
   // through the same `writePolyText` the core uses.
   const ownerAtSetup = getContextOwner()
   let core: PolyTextCore | null = null
-  let written: string | null = null
+  let written: TextValue | null = null
   const dispose = _renderBind(() => {
     const v = child()
     if (core === null) {
@@ -1395,7 +1402,7 @@ function mountAccessorChild(
   // Built lazily, on the first non-text value (see `bindPolymorphicText`).
   let core: PolyTextCore | null = null
   let text: Text | null = null
-  let written: string | null = null
+  let written: TextValue | null = null
   let handoff: Cleanup | null = null
   let firstRunError: unknown = FIRST_RUN_OK
   // Holds the slot's position while the value is UNDECIDED (`isUndecidedChild`):
@@ -1454,10 +1461,10 @@ function mountAccessorChild(
       // (`() => loading() ? 'Loading…' : <Table/>`), so the binding upgrades
       // to a full subtree mount on the first non-text value (and back). An
       // unconditional `text.data = String(v)` rendered "[object Object]" for
-      // the VNode arm.
+      // the VNode arm. A number goes to the DOM unconverted (`text-value.ts`).
       if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-        written = typeof v === 'boolean' ? '' : String(v)
-        text = document.createTextNode(written)
+        written = typeof v === 'boolean' ? '' : v
+        text = document.createTextNode(written as string)
         into.insertBefore(text, at)
         _releaseRun(run)
         dropPlaceholder()
@@ -1556,10 +1563,9 @@ function mountChildren(children: VNodeChild[], parent: Node, anchor: Node | null
         (typeof c === 'string' || typeof c === 'number') &&
         parent.firstChild === null
       ) {
-        // A number is appended unconverted (see the primitive branch of
-        // `mountChild`); `textContent = 0` writes `''` in happy-dom.
-        if (typeof c === 'number') (parent as ParentNode).append(c as unknown as string)
-        else (parent as HTMLElement).textContent = c
+        // A number is handed to the DOM unconverted (see the primitive branch
+        // of `mountChild`, and `_replaceText` in template.ts).
+        ;(parent as HTMLElement).textContent = c as string
         return noop
       }
 

@@ -54,11 +54,10 @@ It reads the same declarations an install tool reads — root `workspaces` globs
 | Code | Severity | What it means |
 | --- | --- | --- |
 | `version-drift` | error / warning / info | one external dep declared with different ranges. Cross-major = error; same-major = warning; root-overridden = info. **Peer ranges are contracts, not pins** (excluded from the grouping), and a range that's a strict superset of the rest (`>=5 <7` ⊇ `^6.0.3`) reads as policy → info |
-| `internal-range` | error | a workspace member referenced by a bare semver (a registry install waiting to happen) or a `workspace:` pin whose major no longer exists |
+| `internal-range` | error | a workspace member referenced by a bare semver (a registry install waiting to happen) or a `workspace:` pin whose major no longer exists. It owns every edge to a workspace member, peers included: a bare peer range that also misses the workspace major is this one finding: its message says so, it carries `details.peerMajorMismatch: true`, and it stays at least a warning when `loom.severity` lowers `internal-range` to `info`. The retired `peer-mismatch` code is rejected in config with a message naming its replacement |
 | `cycle` | error | a cycle in the **runtime** dependency graph between workspace packages, as declared in `package.json` (`dependencies` + `peerDependencies`) — dev edges are deliberately excluded, because monorepos legitimately share test utilities both ways |
 | `phantom-dep` | error (published) / warning (private) | shipping source imports a package the manifest never declares — hoisting luck that explodes under isolated stores |
 | `prod-import-of-dev-dep` | warning (published) / info (private) | shipping source leans on a devDependency consumers won't have |
-| `peer-mismatch` | warning | an internal peer range disagreeing with the workspace copy by a major |
 | `unused-dep` | info | a declared dependency no source file imports — lexical evidence only; verify before removing |
 | `stale-ignore` | warning | a `loom.ignore` entry that does nothing: it matches no finding at any severity (the defect it excused is gone, or its `pkg` / `dep` / `code` never matched), or every finding it matches is already taken by an earlier entry (shadowed). An entry for a live `info` finding is not stale. Points at the file the entry is declared in; under `--no-imports` an entry for a lexical code is not judged |
 
@@ -97,7 +96,7 @@ pyreon loom build . --out=loom-dist --base=/deps/
 
 Prerenders the same five views to plain files — one page per view at its own URL (`/`, `/matrix`, `/cycles`, `/impact`, `/manifests`), so you can link someone straight to the cycles view. The scan is baked in once, so any static host serves it with no backend. Serve it over HTTP (a static host, or locally any static file server): opened straight from `file://`, the browser blocks its module scripts and the view links point at the filesystem root, so you get one view as inert HTML. `--out` defaults to `loom-dist`; `--base` sets the public path for a subdirectory deploy, as an absolute path such as `/deps/` (a relative `./` base does not make `file://` work); `--no-imports` behaves as it does for `scan`. The build is a snapshot — re-run it after dependency changes to refresh.
 
-`loom build` needs `vite`, `@pyreon/vite-plugin` **and** `@pyreon/zero` as dev dependencies (the site is a zero SSG app); when they are missing it names the exact install command. `loom scan` needs none of them.
+`loom build` needs `vite` (`^8.3.8`, the range `@pyreon/zero` requires), `@pyreon/vite-plugin` **and** `@pyreon/zero` as dev dependencies (the site is a zero SSG app); when they are missing it names the exact install command. `loom scan` needs none of them.
 
 ## Configuration
 

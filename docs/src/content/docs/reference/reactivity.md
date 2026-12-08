@@ -235,7 +235,7 @@ const initial = isClient ? navigator.onLine : true
 ### `computed` `function`
 
 ```ts
-<T>(fn: () => T, options?: { equals?: (a: T, b: T) => boolean }) => Computed<T>
+<T>(fn: () => T, options?: { equals?: (a: T, b: T) => boolean; name?: string }) => Computed<T>
 ```
 
 Create a derived value that caches its result and re-evaluates lazily. Dependencies are auto-tracked on each evaluation — no dependency array needed (unlike React `useMemo`). A write only MARKS the computed as possibly stale; the next read re-evaluates it if (and only if) a value it read really changed, resolving its own dependencies bottom-up first. By default a computed gates on `Object.is`, like `signal.set`, Solid `createMemo` and Vue `computed`: when the re-evaluated value equals the previous one (or your `equals` says so), the computed keeps the previous value and nothing below it re-evaluates or re-runs. A computed nobody reads evaluates zero times. A read inside `batch()` is always fresh.
@@ -245,7 +245,7 @@ Create a derived value that caches its result and re-evaluates lazily. Dependenc
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `fn` | `() => T` | Derivation — reads other signals/computeds; dependencies are auto-tracked on each run. |
-| `options?` | `{ equals?: (a: T, b: T) => boolean }` | Custom equality comparator, replacing the default `Object.is`. When it says the re-evaluated value equals the previous one, the computed keeps the PREVIOUS value (a stable reference) and nothing that reads it re-runs or re-evaluates. Use it when identity is the wrong test — typically a derivation that rebuilds a fresh array/object with unchanged contents. It does not change WHEN the computed evaluates: like every computed it is lazy and evaluates only when something reads it (directly or through an effect, binding or computed that depends on it). (Before 1.0 an explicit `equals` made the computed eager — one evaluation per dependency change even with no reader; that is gone.) |
+| `options?` | `{ equals?: (a: T, b: T) => boolean; name?: string }` | `name` is a dev-only debug name shown in devtools (`@pyreon/vite-plugin` injects it for `const x = computed(…)`). `equals`: custom equality comparator, replacing the default `Object.is`. When it says the re-evaluated value equals the previous one, the computed keeps the PREVIOUS value (a stable reference) and nothing that reads it re-runs or re-evaluates. Use it when identity is the wrong test — typically a derivation that rebuilds a fresh array/object with unchanged contents. It does not change WHEN the computed evaluates: like every computed it is lazy and evaluates only when something reads it (directly or through an effect, binding or computed that depends on it). (Before 1.0 an explicit `equals` made the computed eager — one evaluation per dependency change even with no reader; that is gone.) |
 
 **Returns** `Computed<T>` — A read-only callable — call to read the cached value; re-evaluates lazily, only when a dependency really changed, and an equal result stops propagation.
 
@@ -311,24 +311,25 @@ const kept = linked(options, (opts, prev): string =>
 ### `effect` `function`
 
 ```ts
-(fn: () => (() => void) | void) => () => void
+(fn: () => (() => void) | void, options?: { name?: string }) => Effect
 ```
 
-Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns a dispose function that unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. Effects run synchronously: once at creation, and again before the write (or the outermost `batch()`) that changed a dependency returns. An effect behind a computed re-runs only if the computed's value really changed. If the first run writes a signal it already read, the effect re-runs right after that first run, still before `effect()` returns (never nested inside itself). For DOM-specific effects with lighter overhead, use `renderEffect()` instead.
+Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. Effects run synchronously: once at creation, and again before the write (or the outermost `batch()`) that changed a dependency returns. An effect behind a computed re-runs only if the computed's value really changed. If the first run writes a signal it already read, the effect re-runs right after that first run, still before `effect()` returns (never nested inside itself). For DOM-specific effects with lighter overhead, use `renderEffect()` instead.
 
 **Parameters**
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `fn` | `() => (() => void) \| void` | Effect body — auto-tracks the signals it reads; may return a cleanup callback run before each re-run and on dispose. |
+| `options?` | `{ name?: string }` | `name` is a dev-only debug name shown in devtools (`@pyreon/vite-plugin` injects it for `const x = effect(…)`). |
 
-**Returns** `() => void` — A dispose function — call it to stop the effect and run its final cleanup.
+**Returns** `Effect` — `{ dispose() }` — call `dispose()` to stop the effect and run its final cleanup.
 
 **Example**
 
 ```tsx
 const count = signal(0)
-const dispose = effect(() => {
+const e = effect(() => {
   console.log("Count:", count())
   onCleanup(() => console.log("cleaning up"))
 })

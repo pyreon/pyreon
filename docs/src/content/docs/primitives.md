@@ -1161,6 +1161,13 @@ page sends back.
 | `onMessage` | `(message: string) => void` |
 | `domStorage` | `boolean`, default `true`; native only, literal value |
 | `grow` | `boolean`, default `false`; literal value on native |
+| `onLoad` | `() => void`, each time the page finishes loading |
+| `onError` | `(error: WebViewError) => void`, when the page fails to load; native only |
+| `reloadKey` | `string \| number`; a change loads the page again |
+| `backNavigation` | `boolean`, default `true` with `grow`, else `false`; native only |
+| `onDownload` | `(download: { url, filename, mimeType }) => void`; native only |
+| `onDownloadError` | `(error: { url, filename, message, reason }) => void`; native only |
+| `saveDownloads` | `boolean`, default `true`; native only, literal value |
 
 ```tsx
 // @check
@@ -1200,10 +1207,137 @@ export function ChartHost() {
   after the third crash in a row the view stays **empty** and logs a
   `[Pyreon] <WebView>` warning. On Android every WebView in the app shares the
   renderer, so that can empty several views at once, including ones whose
-  page did not cause it. An empty view stays empty until its `html` or `src`
-  changes: a new value loads it and starts a fresh count. The app gets no
-  callback (a follow-up may add one). iOS does not say whether its process
-  crashed or was reclaimed, so every termination counts towards the cap there.
+  page did not cause it. An empty view stays empty until its `html`, `src` or
+  `reloadKey` changes: a new value loads it and starts a fresh count. When the
+  host gives up it calls `onError` with `kind: 'crash'`. iOS does not say
+  whether its process crashed or was reclaimed, so every termination counts
+  towards the cap there.
+- **Load errors and retry**: `onLoad` runs each time the page (the main frame)
+  finishes loading a document, the first one and every page the user follows
+  inside the view. `onError` gets a `WebViewError` when the page fails to load:
+  `kind` is `'load'` (offline, DNS failure, connection refused, TLS), `'http'`
+  (the server answered 400 or more; `code` is the status) or `'crash'` (above).
+  A download that could not be saved is not a load failure: it goes to
+  `onDownloadError` (see Downloads below).
+  `code` is otherwise the platform's error code and `description` its message,
+  so branch on `kind`. A failed image or request inside the page is not
+  reported, and neither is a cancelled navigation. To retry, change
+  `reloadKey`: setting the same `src` again is not a change, so nothing would
+  reload. On Android the system error page stays under your own screen; on iOS
+  the view is blank. On the web `onLoad` is the `<iframe>`'s `load` event and
+  `onError` is never called, because a browser does not tell the page that an
+  `<iframe>` failed to load.
+
+  ```tsx
+  // @check
+  import { Button, Show, Stack, Text, WebView } from '@pyreon/primitives'
+  import { signal } from '@pyreon/reactivity'
+
+  export function Support() {
+    const failed = signal(false)
+    const attempt = signal(0)
+    return (
+      <Stack>
+        <Show when={() => failed()}>
+          <Text>Support can't be reached.</Text>
+          <Button
+            onPress={() => {
+              failed.set(false)
+              attempt.update((n) => n + 1)
+            }}
+          >
+            Try again
+          </Button>
+        </Show>
+        <WebView
+          src="https://support.example/"
+          grow
+          reloadKey={attempt()}
+          onLoad={() => failed.set(false)}
+          onError={() => failed.set(true)}
+        />
+      </Stack>
+    )
+  }
+  ```
+
+- **Back navigation**: a `grow` web view is usually a whole screen the user
+  navigates inside, so by default system Back on Android goes back in the
+  page's history while there is one (at the first page Back leaves the screen
+  as before), and iOS turns on the edge swipe back and forward. Set
+  `backNavigation={false}` to turn that off, or `backNavigation` to turn it on
+  for a view without `grow`. The web ignores the prop: the browser's own Back
+  already walks an `<iframe>`'s history. When the app gives the view a new
+  `html`, `src` or `reloadKey`, that page starts a new history: Back and the
+  swipe never return to the page the app replaced. A web view in a hidden tab
+  (`<Tabs>` keeps visited tabs alive) never takes Back from the visible tab.
+- **Handler types**: `WebViewError` is exported for annotating a named handler
+  (`function report(e: WebViewError) { … }`); both native runtimes declare it as
+  an alias of their `PyreonWebViewError`.
+- **Downloads (native)**: when the page starts a download (an `<a download>`
+  link, including the `blob:` and `data:` URLs a page builds for an export, a
+  `Content-Disposition: attachment` response, or a file type the engine cannot
+  display), the host saves the file where the user can find it and calls
+  `onDownload` with the URL, a safe file name (one path component, at most 255
+  UTF-8 bytes, bidi controls removed) and the MIME type:
+
+  | | `http(s)` | `blob:` / `data:` |
+  | --- | --- | --- |
+  | iOS | WebKit fetches it, then the share sheet (Save to Files, AirDrop, …) | same |
+  | Android | `DownloadManager` → Downloads, with the system notification | `blob:` streamed from the page, `data:` decoded by the host, then the system "save as" picker |
+
+  Only the page the app loaded can download, and only for the user: a
+  download must come from the MAIN frame on the host's origin, after a tap or
+  key press there (each one allows a single download), and one at a time. A
+  download from an iframe (an ad), without a gesture, or while another is in
+  flight is refused with a `[Pyreon] <WebView>` log, and `onDownload` is not
+  called. `onDownload` fires once the file is ready to hand over. A download
+  that cannot be fetched, read or saved is never silent: `onDownloadError`
+  gets its `url`, `filename`, a `message` and a `reason` (`'csp'`,
+  `'unreadable'`, `'too-large'`, `'fetch'`, `'storage'`, `'save'` or
+  `'navigated'`), and the host logs a `[Pyreon] <WebView>` warning whether or
+  not you pass the prop. It is never an `onError`: the page itself is fine.
+  On Android an `http(s)` download reaches `onDownload` once `DownloadManager`
+  has queued it; if it then fails (a 404, the network, a full disk),
+  `onDownloadError` follows. Dismissing the share sheet or the "save as"
+  picker, or cancelling the system download, is the user's choice and is not
+  reported.
+
+  `saveDownloads={false}` turns the saving off, so every allowed download only
+  reaches `onDownload` (as it starts) and the app decides (open an `http(s)`
+  URL itself, ignore it, or ask the page for the content over `onMessage`).
+  Nothing is written where the user can see it without the user choosing it.
+  On Android the page's cookies go only to its own origin (the host follows
+  redirects itself before `DownloadManager` gets the URL), a `blob:` link is
+  taken as it is clicked, so the usual `a.click(); URL.revokeObjectURL(url)`
+  works, and a `blob:` download streams over in chunks (up to 256 MB). The
+  host keeps the Blob the page passed to `URL.createObjectURL` and reads it
+  with `FileReader`, so a page Content-Security-Policy with
+  `connect-src 'self'` (which refuses `fetch` of a `blob:` URL) does not stop
+  the download; iOS is not affected either, because WebKit reads the blob
+  itself. The exception is a blob URL minted before the host's script reached
+  the page (while its first scripts run) or in another frame or a worker: that
+  one is read with `fetch`, so under such a policy it fails with
+  `reason: 'csp'`. The host keeps at most 32 such Blobs (256 MB in all),
+  oldest first, so one evicted from a page that mints many without revoking
+  them through `URL.revokeObjectURL` fails the same way. Create the URL in the
+  click handler, or allow `blob:` in `connect-src`. A `data:` URL is decoded
+  by the host, so no CSP applies to it. A `blob:` URL a page starts downloading without clicking a link is
+  refused (no gesture on a link). Before Android 10,
+  `DownloadManager` saves into the app's own Downloads directory unless the
+  app holds `WRITE_EXTERNAL_STORAGE`. On the web the browser downloads from
+  the `<iframe>` itself, with its own UI and errors, and `onDownload`,
+  `onDownloadError` and `saveDownloads` are ignored.
+
+  ```tsx
+  <WebView
+    src="https://reports.example/q3"
+    grow
+    onDownload={(d) => lastExport.set(d.filename)}
+    onDownloadError={(e) => exportFailed.set(e.reason)}
+  />
+  ```
+
 - **`window.open` (Android)**: a user-tapped `window.open(url)` hands `url` to
   the system browser. `w = window.open('')` followed later by
   `w.location = url` works too, however long it takes, until the page opens
@@ -1260,6 +1394,12 @@ export function ChartHost() {
 - Inside the page, `connectWebHost()` from this package reads the data
   (`window.__pyreonData`, updated on each `pyreondata` event) and sends messages
   back. See the [multiplatform guide](/docs/multiplatform) for the full pattern.
+- **When the bridge exists**: before the page's first script on iOS, on Android
+  when the system WebView supports androidx.webkit's document-start scripts, and
+  on the web for `html`. Elsewhere it appears after the page started and the
+  host dispatches a `pyreonready` window event. A page posting at startup uses
+  `window.pyreonPostMessage` if it is a function and otherwise waits for that
+  event; `connectWebHost().emit` queues until then.
 
 ## Escape hatches
 

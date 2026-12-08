@@ -187,7 +187,7 @@ plugins: [pyreon(), zero({ base: '/blog/', mode: 'ssg' })]
 
 **Common mistakes**
 
-- Setting `base` in BOTH `vite.config.base` AND `zero({ base })` and expecting them to merge — user's explicit `vite.config.base` overrides the plugin-returned base. Set base ONCE via `zero({ base })`; let it propagate to Vite + router automatically
+- Setting `base` in BOTH `vite.config.base` (or `vite build --base`) AND `zero({ base })` and expecting them to merge — an explicit `zero({ base })` wins; without it Vite's base (CLI flag, inline `build({ base })`, `vite.config.base`) is the ASSET base, and the ROUTE base (router links, `__ZERO_BASE__`, server routing) only when it is a path — a CDN URL or `./` leaves routes at `/`. `./` is rejected for every mode but `spa`, and `zero({ base })` itself must be a root-relative path (a CDN URL or `./` belongs in `vite.config.base`). Set base ONCE, in either place
 - Passing `layout` to `createApp` / `startClient` when fs-router already emits `_layout.tsx` as a parent route — double-mounts the layout. Drop the explicit option; `_layout.tsx` is the canonical layout registration
 - Mixing `mode: 'ssg'` with a runtime adapter that has no SSG branch (e.g. expecting `nodeAdapter` to write platform routing config under SSG) — node/bun/static adapters no-op for SSG; use vercel/cloudflare/netlify if you need platform routing emission
 - Configuring `ssg.paths` AND per-route `getStaticPaths` together for the same dynamic route — both produce the same path list and the SSG plugin renders each path TWICE (the second pass overwrites). Pick one: `ssg.paths` for top-down explicit lists, `getStaticPaths` for per-route enumerators
@@ -1219,7 +1219,7 @@ const sub = useSubmission(action)
 <Link href={path} prefetch="hover" activeClass={cls}>{children}</Link>
 ```
 
-Default navigation link built on an `<a>` tag. Only INTERNAL navigations are intercepted (`router.push()` + prefetch + `activeClass`); external URLs, `mailto:`/`tel:`, and `#hash` are detected from `href` at runtime and left to the browser — external links auto-get `target="_blank" rel="noopener noreferrer"`. `href` is generic (`CheckHref<T, RoutePath>`): once typed-routes codegen has run, a mistyped internal path is a compile error while dynamic strings + external URLs are always accepted. Built on `createLink` so consumers can swap the rendered element via `createLink(MyCustomLink)` without losing any of this.
+Default navigation link built on an `<a>` tag. An internal root-relative `href` renders with the router base (`/about` → `/blog/about` under `base: '/blog/'`), like `<RouterLink>`. Only INTERNAL navigations are intercepted (`router.push()` + prefetch + `activeClass`); external URLs, `mailto:`/`tel:`, and `#hash` are detected from `href` at runtime and left to the browser — external links auto-get `target="_blank" rel="noopener noreferrer"`. `href` is generic (`CheckHref<T, RoutePath>`): once typed-routes codegen has run, a mistyped internal path is a compile error while dynamic strings + external URLs are always accepted. Built on `createLink` so consumers can swap the rendered element via `createLink(MyCustomLink)` without losing any of this.
 
 **Example**
 
@@ -1250,7 +1250,7 @@ import { Link } from '@pyreon/zero/link'
 function useLink(props: LinkProps): UseLinkReturn
 ```
 
-Composable that returns all link behavior — `{ ref, handleClick, handleMouseEnter, handleTouchStart, isActive, isExactActive, classes }`. Use when `createLink` is too opinionated (e.g. you need a `<button>` link, a card-shaped link, or want to compose with another framework primitive). Internals: hover/viewport prefetch via IntersectionObserver, keyboard-modifier guard (Cmd+click opens new tab), active/exact-active path matching, class-string composition.
+Composable that returns all link behavior — `{ href, ref, handleClick, handleMouseEnter, handleTouchStart, isActive, isExactActive, classes, isInternal, target, rel }`. `href()` is the value to render: an internal root-relative path carries the router base (like `<RouterLink>`), anything else is returned as written. Use when `createLink` is too opinionated (e.g. you need a `<button>` link, a card-shaped link, or want to compose with another framework primitive). Internals: hover/viewport prefetch via IntersectionObserver, keyboard-modifier guard (Cmd+click opens new tab), active/exact-active path matching, class-string composition.
 
 **Example**
 
@@ -1292,7 +1292,7 @@ function CardLink(props: LinkProps) {
 function createLink(Component: (p: LinkRenderProps) => any): (props: LinkProps) => any
 ```
 
-HOC that wraps any component with link behavior. The wrapped component receives `LinkRenderProps` with all handlers + state pre-wired (`href`, `ref`, `onClick`, `onMouseEnter`, `onTouchStart`, `isActive`, `isExactActive`, `class`, `target`, `rel`). Use this to build styled link variants (button-links, card-links, design-system anchors) without re-implementing the prefetch + active-state machine.
+HOC that wraps any component with link behavior. The wrapped component receives `LinkRenderProps` with all handlers + state pre-wired (`href` — base-prefixed for an internal path, `ref`, `onClick`, `onMouseEnter`, `onTouchStart`, `isActive`, `isExactActive`, `class`, `target`, `rel`). Use this to build styled link variants (button-links, card-links, design-system anchors) without re-implementing the prefetch + active-state machine.
 
 **Example**
 
@@ -1981,7 +1981,7 @@ usePreloadFont('/fonts/auth-required.woff2', { crossorigin: 'use-credentials' })
 function fontPlugin(config: FontConfig = {}): Plugin
 ```
 
-Vite plugin that auto-optimizes Google Fonts and local fonts declared in `zero({ font: { google, local } })`. In dev mode, injects CDN links for fast startup; in build mode, downloads fonts at build time, self-hosts them from `/assets/fonts/` with hashed filenames, injects preload + preconnect hints into the HTML, applies `font-display: swap` to prevent FOIT (Flash of Invisible Text), and optionally generates size-adjusted fallback `@font-face` rules to reduce CLS. Self-hosting shares a 60-second download deadline across CSS and all font bodies; failure aborts active requests, warns and falls back to the CDN. Complete downloads are cached. Auto-wired by the zero plugin unless disabled via `zero({ font: false })`.
+Vite plugin that auto-optimizes Google Fonts and local fonts declared in `zero({ font: { google, local } })`. In dev mode, links the Google Fonts CDN (no download at dev startup, so the dev browser does contact Google); in build mode, downloads fonts at build time, self-hosts them from `<base>assets/fonts/` (the resolved build base) with hashed filenames, injects same-origin preload hints into the HTML (no preconnect or link to a Google host), applies `font-display: swap` to prevent FOIT (Flash of Invisible Text), and optionally generates size-adjusted fallback `@font-face` rules to reduce CLS. Self-hosting retries the download (4 attempts, waiting 1 s, 3 s and 9 s) inside one 60-second deadline shared by the CSS and all font bodies; each failed attempt aborts its requests. A 200 that is not a usable stylesheet (empty body, a proxy's HTML block page, CSS with no `@font-face` or font file) counts as a failure and is never cached. When it still fails, the build FAILS by default (`onFetchError: 'error'`) with a `[Pyreon]` error naming the fixes (retry with network access, vendor the files as `local` fonts, or opt in to the CDN), because a silent CDN fallback ships HTML that sends every visitor's IP address to Google. `onFetchError: 'fallback'` opts back in to the warn-and-link-the-CDN behaviour (the default up to 0.55); `selfHost: false` always links the CDN; `PYREON_FONT_FETCH_ERROR=fallback|error` sets the same thing from the environment (an explicit option wins). Complete downloads are cached in `node_modules/.cache/zero-fonts`, or in `PYREON_FONT_CACHE_DIR` when set (point CI at a directory it caches: a fresh install does not keep `node_modules/.cache`). Auto-wired by the zero plugin unless disabled via `zero({ font: false })`.
 
 **Example**
 
@@ -2014,6 +2014,7 @@ export default {
 - Forgetting to add fallback metrics when using variable-weight fonts — without CLS-reduction fallback overrides, layout shift occurs when the custom font replaces the system fallback
 - Declaring heavy fonts (e.g. all weights 100-900 of a variable font) without assessing the build-time download penalty — Google Fonts self-hosting downloads at build time; monitor your build duration
 - Setting `selfHost: false` in dev mode thinking it skips the download — `selfHost` controls the BUILD mode behavior; dev always uses CDN for speed
+- Setting `onFetchError: 'fallback'` on a build that is measured or deployed — a network blip on the build machine then ships a site whose HTML loads the fonts from Google (visitor IPs go to a third party, the font swap shifts layout) with a passing build; keep the default `'error'` there and use `onFetchError: process.env.CI ? undefined : 'fallback'` if offline local builds must pass
 
 **See also:** `fontImportPlugin` · `FontConfig` · `usePreloadFont`
 

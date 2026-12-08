@@ -87,8 +87,39 @@ type SegmentParams<S extends string> = S extends `${infer Before}:${infer After}
  * (`TS2589`). A segment walk gives TypeScript exactly one split point per
  * level; the per-segment colon scan only ever sees one short segment.
  */
-export type PathParamNames<S extends string> = S extends `${infer Head}/${infer Rest}`
-  ? SegmentParams<Head> | PathParamNames<Rest>
+export type PathParamNames<S extends string> = PathSegmentsParams<PathPart<AfterAuthority<S>>>
+
+/**
+ * Drop `scheme://authority` (or a leading `//authority`) — the runtime's
+ * `pathPartStart` cut. A port, an IPv6 literal (`http://[2001:db8::1]/x`) or
+ * `user:password@` declares no parameter.
+ */
+type AfterAuthority<S extends string> = S extends `${infer Scheme}://${infer Rest}`
+  ? Scheme extends `${string}${'/' | '?' | '#' | ':'}${string}` | ''
+    ? S
+    : AuthorityRest<Rest>
+  : S extends `//${infer Rest}`
+    ? AuthorityRest<Rest>
+    : S
+
+/** What follows an authority: from its first `/`, unless a `?` / `#` came first. */
+type AuthorityRest<R extends string> = R extends `${infer A}/${infer P}`
+  ? A extends `${string}${'?' | '#'}${string}`
+    ? ''
+    : `/${P}`
+  : ''
+
+/**
+ * The PATH part of a path template: everything before the first `?` (query)
+ * or `#` (fragment), exactly the runtime's `pathPartEnd` cut. A `:` after it
+ * (`/search?tag=a:b`, `/doc#x:y`) declares nothing — the runtime sends it as
+ * written — so neither side asks the caller for a parameter the other ignores.
+ */
+type PathPart<S extends string> = S extends `${infer P}?${string}` ? BeforeHash<P> : BeforeHash<S>
+type BeforeHash<S extends string> = S extends `${infer P}#${string}` ? P : S
+
+type PathSegmentsParams<S extends string> = S extends `${infer Head}/${infer Rest}`
+  ? SegmentParams<Head> | PathSegmentsParams<Rest>
   : SegmentParams<S>
 
 /** `'GET /users/:id'` — method and path in one literal. */
@@ -113,6 +144,20 @@ export type EndpointInput<P extends string> = ([PathParamNames<P>] extends [neve
   form?: FormFields | undefined
   multipart?: MultipartFields | undefined
   body?: BodyInit | null | undefined
+  /**
+   * Also a call option. Listed here so an input that declares ONLY headers or
+   * cookies — an operation whose one parameter is a required header — is still
+   * an input (`api.endpoint<S, V, { headers: { 'x-api-key': string } }>`); a
+   * type with no key in common with this one is not assignable to it.
+   */
+  headers?: EndpointCallOptions['headers']
+  cookies?: EndpointCallOptions['cookies']
+}
+
+/** The second argument of `endpoint.query(args, options)`. */
+export interface EndpointQueryOptions {
+  /** The endpoint's key in, the key to cache under out. */
+  key?: ((base: EndpointKey) => EndpointKey) | undefined
 }
 
 /** Per-call options every endpoint accepts, whatever its input type. */
@@ -354,8 +399,15 @@ export interface Endpoint<
   readonly key: ((...args: CallArgs<I & EndpointCallOptions>) => EndpointKey) & {
     readonly prefix: EndpointKey
   }
-  /** Options for `useQuery` — key, fetcher and cancellation all wired. */
-  query(...args: CallArgs<I & EndpointCallOptions>): QueryOptionsLike<TResponse>
+  /**
+   * Options for `useQuery` — key, fetcher and cancellation all wired.
+   *
+   * `options.key` receives the endpoint's key and returns the one to cache
+   * under — `(base) => [...base, { tenant }]` when headers or the caller
+   * change the result. Start from `base`, so invalidating the endpoint still
+   * matches; a loader that prefetches with the same `key` hits the hook's cache.
+   */
+  query(...args: [...CallArgs<I & EndpointCallOptions>, options?: EndpointQueryOptions]): QueryOptionsLike<TResponse>
   /**
    * Options for `useMutation`.
    *
@@ -513,8 +565,8 @@ export function defineEndpoint<
     path,
     errors: options.errors,
     key,
-    query: (args?: RawArgs) => ({
-      queryKey: buildKey(args),
+    query: (args?: RawArgs, queryOptions?: EndpointQueryOptions) => ({
+      queryKey: queryOptions?.key ? queryOptions.key(buildKey(args)) : buildKey(args),
       queryFn: ({ signal }: { signal: AbortSignal }) => call({ ...args, signal }),
     }),
     mutation: (mutationOptions?: {

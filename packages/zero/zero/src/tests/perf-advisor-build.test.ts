@@ -12,6 +12,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'vite'
+import { testCacheDir } from './vite-test-cache'
 import { describe, expect, it } from 'vitest'
 import { perfAdvisorPlugin } from '../perf-advisor-plugin'
 
@@ -32,6 +33,7 @@ describe('perfAdvisorPlugin — real vite build', () => {
       )
 
       await build({
+        cacheDir: testCacheDir(),
         root: dir,
         configFile: false,
         logLevel: 'silent',
@@ -61,6 +63,7 @@ describe('perfAdvisorPlugin — real vite build', () => {
       )
       await writeFile(join(dir, 'main.js'), "export const x = 1\nconsole.log('ok')\n")
       await build({
+        cacheDir: testCacheDir(),
         root: dir,
         configFile: false,
         logLevel: 'silent',

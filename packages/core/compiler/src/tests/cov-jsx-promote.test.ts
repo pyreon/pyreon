@@ -20,7 +20,8 @@ const SEL = 'const sel = createSelector(cur)\n'
 describe('jsx.ts — signal METHOD-call promotion (`{count().toFixed(2)}`)', () => {
   it('promotes a pure-primitive method on a bare signal read', () => {
     const out = bothAgree(`${SIG}export const A = () => <div>{count().toFixed(2)}</div>`)
-    expect(out).toContain('_bindDirect(count, (v) => { __t0.data = v.toFixed(2) })')
+    // `_setText` is the raw `.data` write, reported to devtools (#4446).
+    expect(out).toContain('_bindDirect(count, (v) => _setText(__t0, v.toFixed(2)))')
     expect(out).not.toContain('bindPolymorphicText')
   })
 
@@ -100,7 +101,7 @@ describe('jsx.ts — direct-tier ATTRIBUTE bindings', () => {
 describe('jsx.ts — selector-ternary promotion (`sel(k) ? a : b`)', () => {
   it('promotes a text child to `sel.subscribe`', () => {
     const out = bothAgree(`${SEL}export const A = () => <div>{() => sel(k) ? "X" : "Y"}</div>`)
-    expect(out).toContain('sel.subscribe(k, (m) => { __t0.data = (m ? "X" : "Y") })')
+    expect(out).toContain('sel.subscribe(k, (m) => _setText(__t0, (m ? "X" : "Y")))')
   })
 
   it('promotes an ATTRIBUTE the same way', () => {

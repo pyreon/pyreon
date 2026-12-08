@@ -103,6 +103,19 @@ fun <T> derivedStateOf(block: () -> T): State<T> = MutableState(block())
 @Composable
 fun <T> remember(calculation: () -> T): T = calculation()
 
+// The keyed overloads (androidx.compose.runtime): a computed over props is remembered per key set.
+@Composable
+fun <T> remember(key1: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(key1: Any?, key2: Any?, key3: Any?, calculation: () -> T): T = calculation()
+
+@Composable
+fun <T> remember(vararg keys: Any?, calculation: () -> T): T = calculation()
+
 // LaunchedEffect — used by PyreonSuspenseWrapper (PR-3.2). Stub
 // just invokes the block synchronously; runtime semantics are
 // irrelevant for stub-compilation.
@@ -440,6 +453,24 @@ fun Switch(
 @Retention(AnnotationRetention.RUNTIME)
 annotation class Serializable(val with: kotlin.reflect.KClass<out KSerializer<*>> = KSerializer::class)
 
+// An enum entry whose name is not its union value carries its wire name (emitKotlinEnum), and so does a
+// @Serializable property whose Kotlin name was rewritten (the empty key, an unquotable one; emitKotlinStruct). The
+// real annotation's targets exactly: a stub that accepts more would pass code the real one rejects.
+@Target(AnnotationTarget.PROPERTY, AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.BINARY)
+annotation class SerialName(val value: String)
+
+// kotlinx's opt-in marker for its experimental API, which \`@JsonNames\` is.
+@RequiresOptIn(level = RequiresOptIn.Level.WARNING)
+@Retention(AnnotationRetention.BINARY)
+annotation class ExperimentalSerializationApi
+
+// An enum entry whose 0.55 entry name differs from its wire name still reads the old name (emitKotlinEnum). Same
+// target as the real \`kotlinx.serialization.json.JsonNames\`.
+@ExperimentalSerializationApi
+@Target(AnnotationTarget.PROPERTY)
+annotation class JsonNames(vararg val names: String)
+
 // kotlinx's serializer interface, as far as an annotation names it.
 interface KSerializer<T>
 
@@ -589,6 +620,14 @@ class PointerInputScope {
     onDragEnd: () -> Unit = {},
     onDragCancel: () -> Unit = {},
     onHorizontalDrag: (PointerInputChange, Float) -> Unit,
+  ) {}
+  // <Press onSwipeUp/onSwipeDown>: the vertical twin, same real signature.
+  @Suppress("UNUSED_PARAMETER", "RedundantSuspendModifier")
+  suspend fun detectVerticalDragGestures(
+    onDragStart: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
+    onVerticalDrag: (PointerInputChange, Float) -> Unit,
   ) {}
 }
 
@@ -843,6 +882,7 @@ object Icons {
     val Search: ImageVector = ImageVector()
     val Settings: ImageVector = ImageVector()
     val List: ImageVector = ImageVector()
+    val Info: ImageVector = ImageVector()
   }
 }
 
@@ -1116,7 +1156,13 @@ fun PyreonGesture(
 // produces.
 @Composable
 @Suppress("UNUSED_PARAMETER")
-fun PyreonWebView(html: String? = null, src: String? = null, data: String? = null, onMessage: ((String) -> Unit)? = null, modifier: Modifier = Modifier, domStorage: Boolean = true) {}
+fun PyreonWebView(html: String? = null, src: String? = null, data: String? = null, onMessage: ((String) -> Unit)? = null, modifier: Modifier = Modifier, domStorage: Boolean = true, onDownload: ((PyreonWebViewDownload) -> Unit)? = null, saveDownloads: Boolean = true, onLoad: (() -> Unit)? = null, onError: ((PyreonWebViewError) -> Unit)? = null, reloadKey: String? = null, backNavigation: Boolean = false, onDownloadError: ((PyreonWebViewDownloadError) -> Unit)? = null) {}
+
+data class PyreonWebViewDownload(val url: String, val filename: String, val mimeType: String)
+data class PyreonWebViewError(val kind: String, val code: Int, val description: String, val url: String)
+typealias WebViewError = PyreonWebViewError
+data class PyreonWebViewDownloadError(val url: String, val filename: String, val message: String, val reason: String)
+typealias WebViewDownloadError = PyreonWebViewDownloadError
 
 // PyreonJson — mirror of @pyreon/native-runtime-kotlin's PyreonJson.kt.
 // Stub so the kotlinc validate gate resolves \`PyreonJson.encode(signal)\`
@@ -1299,9 +1345,11 @@ class PyreonFetch<T> {
   val isPending: MutableState<Boolean> = mutableStateOf(false)
   fun begin() {}
   fun resolve(value: T) {}
+  fun resolveEmpty() {}
   fun reject(e: Throwable) {}
   fun load(fetcher: () -> T) {}
   suspend fun run(launch: (suspend () -> Unit) -> Unit, fetcher: suspend () -> T) {}
+  suspend fun runAllowingEmpty(launch: (suspend () -> Unit) -> Unit, fetcher: suspend () -> T?) {}
   fun refetch() {}
 }
 
@@ -1320,6 +1368,7 @@ data class PyreonHttpRequest(
   val headers: Map<String, String> = emptyMap(),
   val body: String? = null,
   val upload: PyreonHttpUpload? = null,
+  val timeoutMs: Long? = null,
 )
 sealed class PyreonHttpUpload {
   class File(val file: PyreonUploadFile) : PyreonHttpUpload()
@@ -1338,6 +1387,7 @@ data class PyreonHttpResponse(
   val body: String = "",
 ) {
   val isOk: Boolean get() = status in 200..299
+  val isNoContent: Boolean get() = false
 }
 sealed class PyreonHttpError(message: String) : Exception(message) {
   class InvalidUrl(val url: String) : PyreonHttpError("invalid url: " + url)
@@ -1357,7 +1407,11 @@ object PyreonHttp {
     fallback: PyreonHttpExecutor? = null,
     middleware: List<PyreonHttpMiddleware> = emptyList(),
   ): PyreonHttpResponse = PyreonHttpResponse(200)
-  fun call(request: PyreonHttpRequest, fallback: PyreonHttpExecutor? = null): PyreonHttpResponse = PyreonHttpResponse(200)
+  fun call(
+    request: PyreonHttpRequest,
+    fallback: PyreonHttpExecutor? = null,
+    middleware: List<PyreonHttpMiddleware> = emptyList(),
+  ): PyreonHttpResponse = PyreonHttpResponse(200)
 }
 // The lowered \`createHttp({ use: [...] })\` middleware. Mirrors the REAL
 // PyreonHttp.kt surface: \`maxDelay\` is a Double, every policy field is
@@ -1375,10 +1429,13 @@ sealed class PyreonHttpMiddleware {
   class Retry(val policy: PyreonRetryPolicy = PyreonRetryPolicy()) : PyreonHttpMiddleware()
   class Logger(val production: Boolean = false) : PyreonHttpMiddleware()
   class Reject(val error: (PyreonHttpResponse) -> Throwable) : PyreonHttpMiddleware()
+  object ThrowHttpErrors : PyreonHttpMiddleware()
 }
 // The error \`@pyreon/feature\`'s lowered CRUD hooks reject with (\`Reject { it.messageError(…) }\`).
-class PyreonHttpMessageError(message: String, val status: Int, val errors: String? = null) : Exception(message)
+class PyreonHttpMessageError(message: String, val status: Int, val errors: String? = null, val name: String = "Error") : Exception(message)
 fun PyreonHttpResponse.messageError(method: String, url: String): PyreonHttpMessageError = PyreonHttpMessageError(method + url, status)
+fun PyreonHttpResponse.httpError(method: String, url: String): PyreonHttpMessageError = PyreonHttpMessageError(method + url, status)
+fun PyreonHttpResponse.fetchError(url: String): PyreonHttpMessageError = PyreonHttpMessageError(url, status)
 // PyreonURL — the runtime path-param encoder a templated endpoint URL calls.
 // Mirrors the REAL PyreonURL surface: four overloads (String / Int / Long /
 // Double), one per type a \`PathParams\` value can take once the compiler has
@@ -1553,22 +1610,29 @@ val LinearEasing: Easing = Easing()
 val FastOutSlowInEasing: Easing = Easing()
 val FastOutLinearInEasing: Easing = Easing()
 val LinearOutSlowInEasing: Easing = Easing()
-class TweenSpec
+// The real tween/spring both return a FiniteAnimationSpec, which is what every
+// enter/exit transition takes — so a spring spec has to be accepted wherever a
+// tween is (<Transition easing="spring">).
+open class FiniteAnimationSpec
+class TweenSpec : FiniteAnimationSpec()
+class SpringSpec : FiniteAnimationSpec()
 fun tween(durationMillis: Int, easing: Easing): TweenSpec = TweenSpec()
+@Suppress("UNUSED_PARAMETER")
+fun spring(dampingRatio: Float = 1f, stiffness: Float = 1500f): SpringSpec = SpringSpec()
 class EnterTransition
 class ExitTransition
-fun fadeIn(animationSpec: TweenSpec): EnterTransition = EnterTransition()
-fun fadeOut(animationSpec: TweenSpec): ExitTransition = ExitTransition()
+fun fadeIn(animationSpec: FiniteAnimationSpec): EnterTransition = EnterTransition()
+fun fadeOut(animationSpec: FiniteAnimationSpec): ExitTransition = ExitTransition()
 // A <Transition name> maps to a real enter/exit pair rather than always
 // fading, so the stub mirrors the Compose functions that emit can now
 // produce. ` +
   ` composes transitions in Compose, hence the operator stubs.
-fun scaleIn(animationSpec: TweenSpec): EnterTransition = EnterTransition()
-fun scaleOut(animationSpec: TweenSpec): ExitTransition = ExitTransition()
-fun slideInVertically(animationSpec: TweenSpec, initialOffsetY: (Int) -> Int = { it }): EnterTransition = EnterTransition()
-fun slideOutVertically(animationSpec: TweenSpec, targetOffsetY: (Int) -> Int = { it }): ExitTransition = ExitTransition()
-fun slideInHorizontally(animationSpec: TweenSpec, initialOffsetX: (Int) -> Int = { it }): EnterTransition = EnterTransition()
-fun slideOutHorizontally(animationSpec: TweenSpec, targetOffsetX: (Int) -> Int = { it }): ExitTransition = ExitTransition()
+fun scaleIn(animationSpec: FiniteAnimationSpec): EnterTransition = EnterTransition()
+fun scaleOut(animationSpec: FiniteAnimationSpec): ExitTransition = ExitTransition()
+fun slideInVertically(animationSpec: FiniteAnimationSpec, initialOffsetY: (Int) -> Int = { it }): EnterTransition = EnterTransition()
+fun slideOutVertically(animationSpec: FiniteAnimationSpec, targetOffsetY: (Int) -> Int = { it }): ExitTransition = ExitTransition()
+fun slideInHorizontally(animationSpec: FiniteAnimationSpec, initialOffsetX: (Int) -> Int = { it }): EnterTransition = EnterTransition()
+fun slideOutHorizontally(animationSpec: FiniteAnimationSpec, targetOffsetX: (Int) -> Int = { it }): ExitTransition = ExitTransition()
 operator fun EnterTransition.plus(other: EnterTransition): EnterTransition = this
 operator fun ExitTransition.plus(other: ExitTransition): ExitTransition = this
 @Composable
@@ -2368,8 +2432,15 @@ class PyreonDatabase(backend: PyreonDatabaseBackend) {
 // PyreonSecureStorage — the secret store, mirrored key-first (the runtime's
 // write(key, value); value-first was removed as a crossed-positional hazard).
 interface PyreonSecureBackend
+@Suppress("EnumEntryName")
+enum class PyreonSecureAccessibility {
+  afterFirstUnlock, afterFirstUnlockThisDeviceOnly, whenUnlocked, whenUnlockedThisDeviceOnly, whenPasscodeSetThisDeviceOnly,
+}
 @Suppress("FunctionName")
-fun PyreonSecureStorage(context: Context): PyreonSecureStorage =
+fun PyreonSecureStorage(
+  context: Context,
+  accessibility: PyreonSecureAccessibility = PyreonSecureAccessibility.afterFirstUnlockThisDeviceOnly,
+): PyreonSecureStorage =
   PyreonSecureStorage(object : PyreonSecureBackend {})
 class PyreonSecureStorage(backend: PyreonSecureBackend) {
   fun write(key: String, value: String): Boolean = true
@@ -2414,6 +2485,29 @@ fun PyreonVideoPlayer(
   modifier: Modifier = Modifier,
 ) {}
 
+interface PyreonWorkScheduler {
+  fun enqueueOnce(name: String)
+  fun enqueuePeriodic(name: String, everyMinutes: Long)
+  fun cancel(name: String)
+}
+class PyreonBackgroundTasks(private val scheduler: PyreonWorkScheduler) {
+  val runs = mutableStateOf(0L)
+  val lastRun = mutableStateOf("")
+  val scheduled = mutableStateOf<Set<String>>(emptySet())
+  fun isScheduled(name: String): Boolean = false
+  fun schedule(name: String, run: () -> Unit) {}
+  fun schedulePeriodic(name: String, everyMinutes: Long, run: () -> Unit) {}
+  fun cancel(name: String) {}
+  fun runTask(name: String): Boolean = false
+  fun dispose() {}
+}
+@Composable
+fun rememberPyreonBackgroundTasks(): PyreonBackgroundTasks = PyreonBackgroundTasks(object : PyreonWorkScheduler {
+  override fun enqueueOnce(name: String) {}
+  override fun enqueuePeriodic(name: String, everyMinutes: Long) {}
+  override fun cancel(name: String) {}
+})
+
 class PyreonProduct(val id: String, val displayName: String, val price: String)
 class PyreonPayments {
   val products = mutableStateOf<List<PyreonProduct>>(emptyList())
@@ -2423,6 +2517,7 @@ class PyreonPayments {
   fun owns(productId: String): Boolean = false
   fun purchase(productId: String) {}
   fun restore() {}
+  fun connectStore(productIds: List<String>) {}
 }
 
 class PyreonMapMarker(

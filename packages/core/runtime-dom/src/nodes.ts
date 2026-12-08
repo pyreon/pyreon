@@ -882,6 +882,9 @@ export function mountFor<T>(
       // only as an unhandled effect error in the console. SSR renders the same
       // source correctly, so it was also a guaranteed hydration divergence.
       if ((r as import('@pyreon/core').NativeItem | null | undefined)?.__isNative === true) {
+        // A keyed row's item may be one an earlier run of this list (or an
+        // earlier mount of the same memoised rows) disposed; its `el` read
+        // rebuilds it, so no dead check here (see `RemountableItem`).
         native = r as import('@pyreon/core').NativeItem
         container.insertBefore(native.el, before)
       } else {

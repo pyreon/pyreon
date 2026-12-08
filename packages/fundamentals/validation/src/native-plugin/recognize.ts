@@ -13,6 +13,9 @@ import {
   unwrapTypeLayers,
   type ModuleParseContext,
 } from '@pyreon/native-compiler/plugin-api'
+import { emailRule } from './email-rule'
+import { parseRecordField } from './record'
+import { auxTypeName, emptySchema, uniqueTypeName, variantCaseName } from './synth-names'
 import type { ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
@@ -46,6 +49,7 @@ function numericLiteral(node: AnyNode | undefined): number | undefined {
     const inner = numericLiteral(n.argument as AnyNode | undefined)
     return inner === undefined ? undefined : -inner
   }
+
   return undefined
 }
 
@@ -73,8 +77,42 @@ function noteUnreadableBound(modName: string, label: string, ctx: ModuleParseCon
 
 function warnDynamicKey(prop: AnyNode, where: string, ctx: ModuleParseContext): void {
   ctx.report(
-    `${where}: the computed key \`${dynamicKeyText(prop, ctx)}\` is only known at runtime, so this entry cannot be read at compile time and does not lower to native. Write the key literally (\`{ input: … }\`, not \`{ [kind]: … }\`).`,
+    `${where}: the computed key \`${dynamicKeyText(prop, ctx)}\` is only known at runtime, so this entry cannot be read at compile time and is dropped from the native struct (on iOS/Android it is neither parsed nor validated). Write the key literally (\`{ input: … }\`, not \`{ [kind]: … }\`).`,
   )
+}
+
+/** The source text of a node, whitespace collapsed and shortened, for a diagnostic that has to name it. */
+function nodeText(node: AnyNode | undefined, ctx: ModuleParseContext): string {
+  if (!node || typeof node.start !== 'number' || typeof node.end !== 'number') return '…'
+  const text = ctx.source.slice(node.start as number, node.end as number).replace(/\s+/g, ' ')
+
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text
+}
+
+/**
+ * An entry of a schema shape the walker cannot read as one literal key: a spread (`...base.shape`), or a key with no
+ * static string value. It is DROPPED, and said so by name — the fields a spread adds are validated on the web and
+ * not on iOS/Android, so a silent skip made a device accept what the web rejects (and a spread-only shape lowered
+ * to an empty struct with no warning at all). Returns how the entry is named in the schema's dropped-field list.
+ */
+function dropUnreadableEntry(prop: AnyNode, where: string, ctx: ModuleParseContext): string {
+  if (prop?.type === 'SpreadElement' || prop?.type === 'SpreadProperty' || prop?.type === 'RestElement') {
+    const named = `...${nodeText(prop.argument as AnyNode | undefined, ctx)}`
+    ctx.report(
+      `${where}: the spread \`${named}\` cannot be read at compile time, so every field it adds is dropped from the ` +
+        `native struct — on iOS/Android those fields are neither parsed nor validated, while the web validates them. ` +
+        `Write the fields inline in the shape.`,
+    )
+
+    return named
+  }
+  const named = prop?.type === 'Property' || prop?.type === 'ObjectProperty' ? nodeText(prop.key as AnyNode, ctx) : nodeText(prop, ctx)
+  ctx.report(
+    `${where}: the entry \`${named}\` has no key that can be read at compile time, so it is dropped from the native ` +
+      `struct — on iOS/Android it is neither parsed nor validated. Write the key as a plain name or string literal.`,
+  )
+
+  return named
 }
 
 /**
@@ -102,6 +140,7 @@ function tryPortableRegexLiteral(
     ctx.report(
       `${fieldLabel}: .regex() needs an inline regular-expression literal to lower natively — this argument is not one, so the field is NOT validated on device.`,
     )
+
     return null
   }
   const flags = re.flags ?? ''
@@ -113,6 +152,7 @@ function tryPortableRegexLiteral(
     ctx.report(
       `${fieldLabel}: .regex() flag(s) \`${unportableFlags.join('')}\` do not port to NSRegularExpression / java.util.regex, so the field is NOT validated on device. Only the \`i\` flag lowers.`,
     )
+
     return null
   }
   // JS-only constructs. Named groups and lookbehind exist in the newer
@@ -128,6 +168,7 @@ function tryPortableRegexLiteral(
     ctx.report(
       `${fieldLabel}: .regex() uses lookbehind, a named group or a Unicode property escape, which do not port identically to NSRegularExpression / java.util.regex — the field is NOT validated on device.`,
     )
+
     return null
   }
   // No character is refused here: both emitters embed the source through the
@@ -160,6 +201,7 @@ function urlRule(
     ctx.report(
       `${label}: the options argument is not an inline object, so whether it sets \`protocol\` cannot be read — the field is NOT URL-validated on device. Write the options inline: \`.url({ protocol: /^https?$/ })\`.`,
     )
+
     return null
   }
   let protocol: AnyNode | undefined
@@ -168,12 +210,14 @@ function urlRule(
       ctx.report(
         `${label}: a spread in the options cannot be read, so whether it sets \`protocol\` is unknown — the field is NOT URL-validated on device. Write \`protocol\` inline.`,
       )
+
       return null
     }
     if (hasDynamicKey(p)) {
       ctx.report(
         `${label}: the computed key \`${dynamicKeyText(p, ctx)}\` in the options cannot be read, so whether it sets \`protocol\` is unknown — the field is NOT URL-validated on device. Write \`protocol\` inline.`,
       )
+
       return null
     }
     if (staticPropKey(p) === 'protocol') protocol = p.value as AnyNode | undefined
@@ -181,6 +225,7 @@ function urlRule(
   if (protocol === undefined) return { kind: 'http' }
   const re = tryPortableRegexLiteral(protocol, `${label} protocol`, ctx)
   if (!re) return null
+
   return { kind: 'protocol', source: re.source, ignoreCase: re.ignoreCase }
 }
 
@@ -224,7 +269,8 @@ function extractTypeAndConstraints(
         if (n !== undefined) constraints.max = n
         else noteUnreadableBound(modName, label, ctx)
       } else if (modName === 'email') {
-        constraints.email = true
+        const rule = emailRule(firstArg, pyreonValidate, 'schema element .email()', ctx)
+        if (rule) constraints.email = rule
       } else if (modName === 'url') {
         const rule = urlRule(firstArg, pyreonValidate, 'schema element .url()', ctx)
         if (rule) constraints.url = rule
@@ -236,9 +282,9 @@ function extractTypeAndConstraints(
       } else if (modName === 'int') {
         integer = true
       } else if (modName === 'optional' || modName === 'nullable') {
-        // Applies at the field level only — an optional/nullable array ELEMENT is not part of the lowered contract.
+        // Applies at the field level only — an optional/nullable array ELEMENT or map VALUE is not part of the lowered contract.
         ctx.report(
-          `${label}: \`.${modName}()\` on an array element is NOT lowered to native — every element is required and non-null on iOS/Android. Make the array field itself optional, or enforce element nullability in a web-only helper.`,
+          `${label}: \`.${modName}()\` on an array element or map value is NOT lowered to native — every element and value is required and non-null on iOS/Android. Make the field itself optional, or enforce element nullability in a web-only helper.`,
         )
       } else {
         noteDroppedModifier(modName, label, ctx)
@@ -258,21 +304,12 @@ function extractTypeAndConstraints(
   ) {
     return null
   }
+
   return {
     method: baseCallee.property.name as string,
     constraints,
     integer,
   }
-}
-
-/**
- * Gap 4 v3.2 — capitalize the first character of an identifier.
- * Used to synthesize aux schema names: `userSchema` + `address` →
- * `userSchema_Address`.
- */
-function capitalizeFirst(s: string): string {
-  if (s.length === 0) return s
-  return s[0]!.toUpperCase() + s.slice(1)
 }
 
 /**
@@ -289,9 +326,9 @@ function parseNestedObjectShape(
   objectCallNode: AnyNode,
   name: string,
   ctx: ModuleParseContext,
-  prefix: string,
-  schemaFn: string | null,
+  walk: SchemaWalk,
 ): ZodSchemaDefnIR | null {
+  const { schemaFn } = walk
   // objectCallNode is `z.object({...})`. Wrap it as `<schemaFn>(z.object({...}))`
   // so the existing walker can extract fields + auxSchemas — EXCEPT for the
   // wrapper-LESS `s` DSL (`schemaFn === null`), whose own re-entry branch
@@ -319,15 +356,8 @@ function parseNestedObjectShape(
       },
     ],
   }
-  return tryNamespacedSchemaDefnFromTopLevel(
-    wrapped,
-    ctx,
-    schemaFn,
-    prefix,
-    // libraryDisplay — falls back to the namespace prefix for the
-    // wrapper-less form (`@pyreon/validate`'s `s.object(...)`).
-    /* libraryDisplay (unused here) */ schemaFn ?? prefix,
-  )
+
+  return walkSchemaDeclaration(wrapped, ctx, walk)
 }
 
 /**
@@ -338,11 +368,11 @@ function parseNestedObjectShape(
  */
 function tryParseInnerObjectElement(
   innerArg: AnyNode,
-  name: string,
+  name: () => string,
   ctx: ModuleParseContext,
-  prefix: string,
-  schemaFn: string | null,
+  walk: SchemaWalk,
 ): ZodSchemaDefnIR | null {
+  const { prefix } = walk
   if (innerArg.type !== 'CallExpression') return null
   const callee = innerArg.callee as AnyNode | undefined
   if (callee?.type !== 'MemberExpression') return null
@@ -350,7 +380,8 @@ function tryParseInnerObjectElement(
   if ((callee.object.name as string) !== prefix) return null
   if (callee.property?.type !== 'Identifier') return null
   if ((callee.property.name as string) !== 'object') return null
-  return parseNestedObjectShape(innerArg, name, ctx, prefix, schemaFn)
+
+  return parseNestedObjectShape(innerArg, name(), ctx, walk)
 }
 
 /**
@@ -366,9 +397,9 @@ function parseDiscriminatedUnion(
   innerCall: AnyNode,
   bindingName: string,
   ctx: ModuleParseContext,
-  prefix: string,
-  schemaFn: string | null,
+  walk: SchemaWalk,
 ): ZodSchemaDefnIR | null {
+  const { prefix, schemaFn, taken } = walk
   const callArgs = (innerCall.arguments as AnyNode[] | undefined) ?? []
   // First arg = discriminator field name (string literal).
   const discrArg = callArgs[0]
@@ -380,6 +411,7 @@ function parseDiscriminatedUnion(
     ctx.report(
       `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.discriminatedUnion() first arg must be a string literal field name — dropping.`,
     )
+
     return null
   }
   const discrField = discrArg.value
@@ -392,6 +424,7 @@ function parseDiscriminatedUnion(
     ctx.report(
       `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.discriminatedUnion() second arg must be a literal array of ${prefix}.object() variants — dropping.`,
     )
+
     return null
   }
   const variantNodes = (variantsArg.elements as AnyNode[] | undefined) ?? []
@@ -399,9 +432,11 @@ function parseDiscriminatedUnion(
     ctx.report(
       `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.discriminatedUnion() needs at least one variant — dropping.`,
     )
+
     return null
   }
   const auxSchemas: ZodSchemaDefnIR[] = []
+  const caseNames = new Set<string>()
   const variants: NonNullable<ZodSchemaDefnIR['discriminator']>['variants'] = []
   for (let i = 0; i < variantNodes.length; i++) {
     const variantNode = variantNodes[i]!
@@ -409,6 +444,7 @@ function parseDiscriminatedUnion(
       ctx.report(
         `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.discriminatedUnion() variant ${i} is not a ${prefix}.object() call — dropping.`,
       )
+
       return null
     }
     // Detect the literal value of the discriminator field BEFORE
@@ -418,21 +454,17 @@ function parseDiscriminatedUnion(
       ctx.report(
         `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.discriminatedUnion() variant ${i} doesn't expose ${prefix}.literal() at "${discrField}" — dropping.`,
       )
+
       return null
     }
-    const caseName = capitalizeFirst(literal.replace(/[^a-zA-Z0-9_]/g, '_'))
-    const variantSchemaName = `${bindingName}_${caseName}`
-    const variantSchema = parseNestedObjectShape(
-      variantNode,
-      variantSchemaName,
-      ctx,
-      prefix,
-      schemaFn,
-    )
+    const caseName = variantCaseName(literal, caseNames)
+    const variantSchemaName = uniqueTypeName(`${bindingName}_${caseName}`, taken, ctx)
+    const variantSchema = parseNestedObjectShape(variantNode, variantSchemaName, ctx, walk)
     if (!variantSchema) {
       ctx.report(
         `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.discriminatedUnion() variant ${i} has an unparseable ${prefix}.object() shape — dropping.`,
       )
+
       return null
     }
     auxSchemas.push(variantSchema)
@@ -444,6 +476,7 @@ function parseDiscriminatedUnion(
     discriminator: { field: discrField, variants },
   }
   if (auxSchemas.length > 0) result.auxSchemas = auxSchemas
+
   return result
 }
 
@@ -489,8 +522,10 @@ function extractDiscriminatorLiteral(
     ) {
       return null
     }
+
     return litArg.value
   }
+
   return null
 }
 
@@ -514,6 +549,24 @@ export function tryNamespacedSchemaDefnFromTopLevel(
   prefix: string,
   libraryDisplay: string,
 ): ZodSchemaDefnIR | null {
+  void libraryDisplay
+
+  return walkSchemaDeclaration(node, ctx, { prefix, schemaFn, taken: new Set() })
+}
+
+/**
+ * One walk over a schema tree: the namespace prefix, the wrapper call, and every type name the tree has taken so
+ * far (a nested object shares its parent's, so a synthesized name is unique across the whole tree; see
+ * `uniqueTypeName`).
+ */
+interface SchemaWalk {
+  readonly prefix: string
+  readonly schemaFn: string | null
+  readonly taken: Set<string>
+}
+
+function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: SchemaWalk): ZodSchemaDefnIR | null {
+  const { prefix, schemaFn, taken } = walk
   let varDecl: AnyNode | null = null
   if (
     node.type === 'ExportNamedDeclaration' &&
@@ -530,6 +583,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
   if (!declarator) return null
   if (declarator.id?.type !== 'Identifier') return null
   const bindingName = declarator.id.name as string
+  taken.add(bindingName)
 
   const init = declarator.init as AnyNode | undefined
   if (init?.type !== 'CallExpression') return null
@@ -554,13 +608,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
   const innerCallMethod = innerCallee.property.name as string
   // Gap 4 v3.3 — discriminated union shape.
   if (innerCallMethod === 'discriminatedUnion') {
-    return parseDiscriminatedUnion(
-      innerCall,
-      bindingName,
-      ctx,
-      prefix,
-      schemaFn,
-    )
+    return parseDiscriminatedUnion(innerCall, bindingName, ctx, walk)
   }
   if (innerCallMethod !== 'object') return null
 
@@ -569,6 +617,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
     ctx.report(
       `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.object() argument must be a literal shape — v1 emit needs the literal { field: ${prefix}.X() } map. Falling back to silent-drop.`,
     )
+
     return null
   }
 
@@ -580,14 +629,23 @@ export function tryNamespacedSchemaDefnFromTopLevel(
 
   // Walk shape's properties; each value should be a <prefix>.X() call (possibly chained).
   const fields: ZodSchemaDefnIR['fields'] = []
+  /** Every literal key of the shape, lowered or not — what a schema whose fields were ALL dropped names. */
+  const keys: string[] = []
+  const shapeWhere = `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.object() shape`
   for (const prop of (shapeArg.properties as AnyNode[] | undefined) ?? []) {
-    if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
+    // Every entry is either a field or REPORTED: a skip here is a field the device does not validate.
     if (hasDynamicKey(prop)) {
-      warnDynamicKey(prop, `${schemaFn ?? prefix} declaration \`${bindingName}\`: ${prefix}.object() shape`, ctx)
+      warnDynamicKey(prop, shapeWhere, ctx)
+      keys.push(dynamicKeyText(prop, ctx))
       continue
     }
+    // `''` is a real key (the web validates `{ "": … }`); the struct spells it `_empty` and reads it by its key.
     const fieldName = staticPropKey(prop)
-    if (!fieldName) continue
+    if (fieldName === undefined) {
+      keys.push(dropUnreadableEntry(prop, shapeWhere, ctx))
+      continue
+    }
+    keys.push(fieldName)
 
     // Walk the chain twice: once to find the BASE <prefix>.X() call,
     // and once (top-down) to collect constraint modifiers.
@@ -618,7 +676,8 @@ export function tryNamespacedSchemaDefnFromTopLevel(
           if (n !== undefined) constraints.max = n
           else noteUnreadableBound(modName, fieldLabel, ctx)
         } else if (modName === 'email') {
-          constraints.email = true
+          const rule = emailRule(firstArg, schemaFn === null, `schema field \`${fieldName}\` .email()`, ctx)
+          if (rule) constraints.email = rule
         } else if (modName === 'url') {
           const rule = urlRule(firstArg, schemaFn === null, `schema field \`${fieldName}\` .url()`, ctx)
           if (rule) constraints.url = rule
@@ -710,13 +769,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
       // schema named `<binding>_<field>` and reference it from the
       // field's type. The aux schema is added to `auxSchemas` so the
       // emitter renders it as its own struct/data class.
-      const nested = parseNestedObjectShape(
-        value,
-        `${bindingName}_${capitalizeFirst(fieldName)}`,
-        ctx,
-        prefix,
-        schemaFn,
-      )
+      const nested = parseNestedObjectShape(value, auxTypeName(bindingName, fieldName, '', taken, ctx), ctx, walk)
       if (!nested) {
         ctx.report(
           `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` is a nested ${prefix}.object() but its shape isn't a literal — dropping field.`,
@@ -740,13 +793,7 @@ export function tryNamespacedSchemaDefnFromTopLevel(
         | undefined
       // First check: is the inner element itself a z.object literal?
       const innerObjectSchema = innerArg
-        ? tryParseInnerObjectElement(
-            innerArg,
-            `${bindingName}_${capitalizeFirst(fieldName)}_Item`,
-            ctx,
-            prefix,
-            schemaFn,
-          )
+        ? tryParseInnerObjectElement(innerArg, () => auxTypeName(bindingName, fieldName, '_Item', taken, ctx), ctx, walk)
         : null
       if (innerObjectSchema) {
         auxSchemas.push(innerObjectSchema)
@@ -795,23 +842,29 @@ export function tryNamespacedSchemaDefnFromTopLevel(
       }
       if (optional) entry.optional = true
       fields.push(entry)
+    } else if (method === 'record') {
+      const recordType = parseRecordField(value, fieldLabel, prefix, ctx, {
+        objectValue: (arg) =>
+          tryParseInnerObjectElement(arg, () => auxTypeName(bindingName, fieldName, '_Value', taken, ctx), ctx, walk),
+        primitiveValue: (arg, label) => extractTypeAndConstraints(arg, prefix, ctx, schemaFn === null, label),
+        auxSchemas,
+      })
+      if (!recordType) continue
+      const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: recordType }
+      if (optional) entry.optional = true
+      fields.push(entry)
     } else {
       ctx.report(
-        `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` uses unsupported ${prefix}.${method}() — supported: ${prefix}.string / ${prefix}.number / ${prefix}.boolean / ${prefix}.array / ${prefix}.object. Dropping field.`,
+        `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\` uses unsupported ${prefix}.${method}() — supported: ${prefix}.string / ${prefix}.number / ${prefix}.boolean / ${prefix}.array / ${prefix}.record / ${prefix}.object. Dropping field.`,
       )
     }
-    void libraryDisplay
   }
 
-  if (fields.length === 0) {
-    ctx.report(
-      `${schemaFn ?? prefix} declaration \`${bindingName}\`: no recognized fields. Falling back to silent-drop.`,
-    )
-    return null
-  }
+  if (fields.length === 0) return emptySchema(`${schemaFn ?? prefix} declaration \`${bindingName}\``, bindingName, keys, ctx)
 
   const result: ZodSchemaDefnIR = { bindingName, fields }
   if (auxSchemas.length > 0) result.auxSchemas = auxSchemas
+
   return result
 }
 
@@ -927,18 +980,26 @@ export function tryArktypeSchemaDefnFromTopLevel(
     ctx.report(
       `arktypeSchema declaration \`${bindingName}\`: type() argument must be a literal shape. Falling back to silent-drop.`,
     )
+
     return null
   }
 
   const fields: ZodSchemaDefnIR['fields'] = []
+  const keys: string[] = []
+  const shapeWhere = `arktypeSchema declaration \`${bindingName}\`: type() shape`
   for (const prop of (shapeArg.properties as AnyNode[] | undefined) ?? []) {
-    if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
+    // Every entry is either a field or REPORTED (see the zod / valibot walker).
     if (hasDynamicKey(prop)) {
-      warnDynamicKey(prop, `arktypeSchema declaration \`${bindingName}\`: type() shape`, ctx)
+      warnDynamicKey(prop, shapeWhere, ctx)
+      keys.push(dynamicKeyText(prop, ctx))
       continue
     }
     const fieldName = staticPropKey(prop)
-    if (!fieldName) continue
+    if (fieldName === undefined) {
+      keys.push(dropUnreadableEntry(prop, shapeWhere, ctx))
+      continue
+    }
+    keys.push(fieldName)
     const value = unwrapTypeLayers(prop.value as AnyNode | undefined)
     if (value?.type !== 'Literal' || typeof value.value !== 'string') {
       ctx.report(
@@ -960,12 +1021,7 @@ export function tryArktypeSchemaDefnFromTopLevel(
     }
   }
 
-  if (fields.length === 0) {
-    ctx.report(
-      `arktypeSchema declaration \`${bindingName}\`: no recognized fields. Falling back to silent-drop.`,
-    )
-    return null
-  }
+  if (fields.length === 0) return emptySchema(`arktypeSchema declaration \`${bindingName}\``, bindingName, keys, ctx)
 
   return { bindingName, fields }
 }
@@ -1011,6 +1067,7 @@ export function warnUnloweredSchemaAdapter(node: AnyNode, ctx: ModuleParseContex
         `the native build then fails on a symbol that exists only in JS. Remove the object-level modifier ` +
         `(\`${adapter}(z.object({ … }))\`) and enforce that rule in a web-only helper, or validate per field.`,
     )
+
     return
   }
   ctx.report(

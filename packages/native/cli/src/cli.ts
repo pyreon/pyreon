@@ -17,7 +17,18 @@ import { stageWebBundle, webBundleOutSubdir, type WebBundleTarget } from './web-
 import { startLspServer } from './lsp'
 import { parseReport, symbolicate } from './symbolicate'
 import { scanFontDir } from './fonts'
-import { renderAndroidSrcDirsFile, stageIosWiring, wireApp } from './wire'
+import {
+  ANDROID_DEPENDENCIES_FILE,
+  ANDROID_PROGUARD_FILE,
+  degradedWarning,
+  gradleModuleProblem,
+  gradleModuleTakes,
+  renderAndroidDependenciesFile,
+  renderAndroidProguardFile,
+  renderAndroidSrcDirsFile,
+  stageIosWiring,
+  wireApp,
+} from './wire'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createCompiler, type CompilerPlugin, type NativeCompiler, type TargetLanguage } from '@pyreon/native-compiler'
@@ -25,7 +36,7 @@ import { pathToFileURL } from 'node:url'
 import { discoverPlugins } from './discover-plugins'
 import { buildPluginWebHosts, materializeBuiltWebHosts, type WebHostTarget } from './web-hosts'
 import { nearestPackageDir } from './native-sources'
-import { createTerm, finding, plural } from '@pyreon/ansi'
+import { createTerm, exitAfterFlush, finding, plural } from '@pyreon/ansi'
 import { explainReport, pluginsReport } from './plugin-commands'
 import {
   buildAllVerdict,
@@ -192,6 +203,12 @@ function usageError(message: string, fix = 'run pyreon-native --help for usage')
   console.error(finding(t, { severity: 'error', source: 'pyreon-native', message, fix }, { indent: 0, width: t.width }).join('\n'))
 }
 
+/** A non-fatal finding on stderr (the run still succeeds). */
+function usageWarning(message: string): void {
+  const t = createTerm({ isTTY: Boolean(process.stderr.isTTY) })
+  console.error(finding(t, { severity: 'warning', source: 'pyreon-native', message }, { indent: 0, width: t.width }).join('\n'))
+}
+
 // `--help` is a SUCCESSFUL request for help: it belongs on stdout with exit 0.
 // Every other caller here is an error path (unknown command, missing flag), so
 // stderr + a non-zero exit stays the default. This matters now that the CLI is
@@ -204,7 +221,7 @@ function printUsage(stream: 'out' | 'err' = 'err'): void {
 
 Usage:
   pyreon-native build  --target=<ios|android|all> --source=<dir> --out=<dir>
-  pyreon-native check  [--target=<ios|android>] [--typecheck] [--watch] [--json] --source=<file|dir>
+  pyreon-native check  [--target=<ios|android>] [--typecheck] [--watch] [--json] [--app-source=<dir>] --source=<file|dir>
   pyreon-native check  --lsp   (stdio LSP server — editor diagnostics)
   pyreon-native assets --target=<ios|android|web> --source=<dir> --out=<dir> [--app=<dir>] [--app-source=<dir>] [--no-plugins]
   pyreon-native stage-web --target=<ios|android> --source=<dir> --out=<dir>
@@ -229,7 +246,10 @@ reports per file — transform errors + unsupported-TS-subset warnings.
 --typecheck to ALSO run 'swiftc -typecheck' against the real SwiftUI SDK
 (macOS-only; skips elsewhere), catching type-corruption that the subset
 warnings + a -parse check miss. --watch re-checks on every source change
-(mtime poll). --json emits machine-readable findings (editor/CI). --lsp
+(mtime poll). --json emits machine-readable findings (editor/CI). A single
+file or a subdirectory is checked against the app's whole source tree, the
+one build compiles: --app-source when given, else the package's src/ or the
+top-level folder holding --source (app/ for app/screens). --lsp
 runs a stdio LSP server that publishes those findings as live editor
 diagnostics on open/change (no --source needed — documents arrive over
 JSON-RPC). Exit 0 on clean-or-warnings, 2 on errors.
@@ -639,7 +659,7 @@ if (meta.main === true) {
     // here would tear those down — the LSP would die before serving a
     // single request, and `--watch` would run one check then quit.
     if (!argv.includes('--lsp') && !argv.includes('--watch')) {
-      process.exit(code)
+      void exitAfterFlush(code)
     }
   })
 }
@@ -737,7 +757,11 @@ function runStageWeb(parsed: ParsedArgs): number {
  * fixed path dangles.
  *
  *   --app=<dir>            App dir to resolve from (default cwd).
- *   --android-out=<file>   Write the Gradle srcDirs list to this file.
+ *   --android-out=<file>   Write the Gradle srcDirs list to this file, and beside
+ *                          it pyreon-native.dependencies / pyreon-native-rules.pro:
+ *                          the artifacts and R8 rules of the use-gated capabilities
+ *                          (pyreon.native.kotlinOptIn) the app source uses.
+ *   --app-source=<dir>     The source scanned for those uses (default <app>/src).
  *   --ios-out=<dir>        The Xcode project dir. Stages co-located Swift into
  *                          <dir>/PyreonNative and links the SwiftPM runtimes
  *                          into <dir>/PyreonPackages, both of which the spec
@@ -755,13 +779,28 @@ function runWire(parsed: ParsedArgs): number {
   }
   const o = outFor()
   if (!parsed.json) emit(wireHeader(o, appDir))
-  const wiring = wireApp(appDir)
+  // The Android app module decides whether a DEGRADABLE opt-in can be wired: one that cannot take its artifacts
+  // gets the capability's fallback and a warning, not a failed build.
+  const androidModule = parsed.androidOut ? dirname(resolve(appDir, parsed.androidOut)) : undefined
+  const moduleTakes = androidModule === undefined ? undefined : gradleModuleTakes(androidModule)
+  const wiring = wireApp(appDir, resolve(parsed.appSource ?? join(appDir, 'src')), moduleTakes === undefined ? {} : { moduleTakes })
 
   let androidOut: string | undefined
   if (parsed.androidOut) {
     androidOut = resolve(appDir, parsed.androidOut)
     mkdirSync(dirname(androidOut), { recursive: true })
     writeFileSync(androidOut, renderAndroidSrcDirsFile(wiring))
+    // Beside the srcDirs list: what the USED opt-in capabilities need from Gradle (artifacts, R8 rules). Always
+    // written, so a capability the app stopped using leaves nothing behind.
+    writeFileSync(join(dirname(androidOut), ANDROID_DEPENDENCIES_FILE), renderAndroidDependenciesFile(wiring))
+    writeFileSync(join(dirname(androidOut), ANDROID_PROGUARD_FILE), renderAndroidProguardFile(wiring))
+    const degraded = degradedWarning(wiring, dirname(androidOut))
+    if (degraded !== undefined) usageWarning(degraded)
+    const gradleProblem = gradleModuleProblem(wiring, dirname(androidOut))
+    if (gradleProblem !== undefined) {
+      usageError(gradleProblem, 'add both blocks from a new create-multiplatform app, then build again')
+      return 2
+    }
   }
 
   let ios: { dir: string; staged: number; linked: number } | undefined
@@ -848,6 +887,7 @@ function runCheck(parsed: ParsedArgs): number {
     compiler: parsed.compiler,
     targets,
     ...(parsed.typecheck ? { typecheck: true } : {}),
+    ...(parsed.appSource !== undefined ? { appSource: parsed.appSource } : {}),
   }
   try {
     if (!parsed.json) {

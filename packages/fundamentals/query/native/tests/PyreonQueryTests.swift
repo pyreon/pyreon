@@ -229,6 +229,33 @@ struct PyreonQueryTests {
             check(calls.count == 5, "no live query under `user`")
         }
 
+        // invalidateQueries(key, exact: true) reaches only that key; the
+        // filterless invalidateAllQueries() reaches every live query.
+        do {
+            let cache = PyreonQueryCache()
+            let calls = Calls()
+            let list = PyreonQuery<Int>(queryKey: "todo", staleSeconds: 60, cache: cache)
+            let one = PyreonQuery<Int>(queryKey: "todo:7", staleSeconds: 60, cache: cache)
+            let other = PyreonQuery<Int>(queryKey: "user", staleSeconds: 60, cache: cache)
+            await list.run { calls.next(1) }
+            await one.run { calls.next(2) }
+            await other.run { calls.next(3) }
+            await cache.invalidateQueries("todo", exact: true).value
+            check(calls.count == 4, "exact: only the key `todo` itself, not `todo:7`")
+            await cache.invalidateQueries("todo", exact: false).value
+            check(calls.count == 6, "not exact: the root and everything under it")
+            await cache.invalidateAllQueries().value
+            check(calls.count == 9, "no filter: every live query")
+        }
+
+        // TanStack's undefined-data error, as the web message spells it.
+        do {
+            let e = PyreonQueryDataUndefined(queryHash: #"["todo",5]"#)
+            check(e.message == #"["todo",5] data is undefined"#, "the web message")
+            check((e as Error as? LocalizedError)?.errorDescription == e.message, "error.message reads it")
+            check(String(describing: e) == #"Error: ["todo",5] data is undefined"#, "String(error)")
+        }
+
         // An invalidated entry with no live query is still SERVED (no blank)
         // but stale whatever its age: the next screen to mount refetches it.
         do {
@@ -282,6 +309,24 @@ struct PyreonQueryTests {
             check(saved == 42, "a successful mutation returns its value")
             await waitFor { calls.count == 2 && !list.isFetching }
             check(calls.count == 2 && list.data == 2, "a successful mutation refetches the live `todo` query")
+        }
+
+        // A URL root covers the paths below it and its query strings, segment-safe,
+        // so invalidating `GET:<list url>` refreshes the list AND its detail queries.
+        do {
+            let root = "GET:https://h/books"
+            check(PyreonQueryCache.under(root, root), "a root covers itself")
+            check(PyreonQueryCache.under(root, root + "/1"), "a URL root covers a path below it")
+            check(PyreonQueryCache.under(root, root + "?q=a"), "a URL root covers its query strings")
+            check(!PyreonQueryCache.under(root, "GET:https://h/bookshelf"), "segment-safe")
+            check(PyreonQueryCache.under("todo", "todo:8") && !PyreonQueryCache.under("todo", "todos"), "`:` scoping unchanged")
+            let cache = PyreonQueryCache()
+            let calls = Calls()
+            let detail = PyreonQuery<Int>(queryKey: root + "/7", staleSeconds: 60, cache: cache)
+            await detail.run { calls.next(calls.count + 1) }
+            _ = try? await cache.settleMutation(invalidating: root) { 1 }
+            await waitFor { calls.count == 2 && !detail.isFetching }
+            check(calls.count == 2, "a mutation invalidating the list root refetches a live detail query")
         }
 
         // setQueryData: the optimistic write reaches the cache and every live

@@ -14,7 +14,7 @@ describe('gen-docs — i18n snapshot', () => {
     expect(renderLlmsFullSection(manifest)).toMatchInlineSnapshot(`
       "## @pyreon/i18n — Internationalization
 
-      Signal-based internationalization for Pyreon. \`createI18n\` returns a reactive \`t(key, values?)\` plus locale-reactive \`Intl\` formatters \`n()\` (number/currency/percent), \`d()\` (date/time), \`rt()\` (relative time) and \`l()\` (lists) — formatters are memoized per (locale, options) — plus \`dir()\` for the text direction of a locale. Translations support \`{{name}}\` interpolation, inline format specifiers (\`{{amount, currency}}\`, \`{{when, date}}\`, \`{{n, relativetime, day}}\`, \`{{items, list}}\`), \`_one\`/\`_other\`/\`_zero\` plural suffixes, \`context\` (gender/variant), \`defaultValue\`, and \`$t(key)\` nesting. Namespace lazy loading deduplicates concurrent requests. Two entry points: \`@pyreon/i18n\` (full — includes JSX \`Trans\` component, \`I18nProvider\`, \`useI18n\`) and \`@pyreon/i18n/core\` (framework-agnostic — only \`createI18n\`, \`interpolate\`, \`resolvePluralCategory\`, types). The \`/core\` entry transitively depends only on \`@pyreon/reactivity\` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.
+      Signal-based internationalization for Pyreon. \`createI18n\` returns a reactive \`t(key, values?)\` plus locale-reactive \`Intl\` formatters \`n()\` (number/currency/percent), \`d()\` (date/time), \`rt()\` (relative time) and \`l()\` (lists) — formatters are memoized per (locale, options) — plus \`dir()\` for the text direction of a locale. Translations support \`{{name}}\` interpolation, inline format specifiers (\`{{amount, currency}}\`, \`{{when, date}}\`, \`{{n, relativetime, day}}\`, \`{{items, list}}\`), \`_one\`/\`_other\`/\`_zero\` plural suffixes, \`context\` (gender/variant), \`defaultValue\`, and \`$t(key)\` nesting. Namespace lazy loading deduplicates concurrent requests. \`preferredLocales()\` reads the user's ordered locale preferences (web \`navigator.languages\`, iOS \`Locale.preferredLanguages\`, Android \`LocaleList.getDefault()\`) and \`matchLocale()\` picks the best supported locale from them, so an app chooses its starting locale before the first render. Two entry points: \`@pyreon/i18n\` (full — includes JSX \`Trans\` component, \`I18nProvider\`, \`useI18n\`) and \`@pyreon/i18n/core\` (framework-agnostic — only \`createI18n\`, \`interpolate\`, \`resolvePluralCategory\`, \`preferredLocales\`, \`matchLocale\`, types). The \`/core\` entry transitively depends only on \`@pyreon/reactivity\` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.
 
       \`\`\`typescript
       import { createI18n, I18nProvider, useI18n, Trans } from '@pyreon/i18n'
@@ -109,7 +109,7 @@ describe('gen-docs — i18n snapshot', () => {
 
   it('renders to MCP api-reference entries', () => {
     const record = renderApiReferenceEntries(manifest)
-    expect(Object.keys(record).length).toBe(15)
+    expect(Object.keys(record).length).toBe(17)
     expect(record['i18n/createI18n']!.notes).toContain('reactive')
     expect(record['i18n/createI18n']!.mistakes?.split('\n').length).toBe(7)
     // The two previously-undocumented public exports are now covered.
@@ -121,5 +121,8 @@ describe('gen-docs — i18n snapshot', () => {
     expect(record['i18n/rt']!.signature).toContain('Intl.RelativeTimeFormatUnit')
     expect(record['i18n/l']!.signature).toContain('Intl.ListFormatOptions')
     expect(record['i18n/dir']!.signature).toContain("'ltr' | 'rtl'")
+    // #4966: the starting-locale pair is in MCP get_api.
+    expect(record['i18n/preferredLocales']!.signature).toBe('() => string[]')
+    expect(record['i18n/matchLocale']!.notes).toContain('zh-Hant-TW')
   })
 })

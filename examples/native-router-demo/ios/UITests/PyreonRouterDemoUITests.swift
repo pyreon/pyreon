@@ -833,6 +833,110 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
     }
 
+    // Media — Image `fit` GEOMETRY. The square red fixture goes into two
+    // frames twice as wide as they are tall. `contain` keeps the whole
+    // square, so the edges of its frame are empty; `cover` fills the frame,
+    // so the same spots are red. `cover` must also stay INSIDE its frame:
+    // `.scaledToFill()` draws a 96x96 image over a 96x48 frame, and without
+    // `.clipped()` the extra 24 points paint over whatever is above and below.
+    //
+    // Every reading is a SCREEN pixel at a position computed from the row's
+    // layout: the 48-point dot, then the two 96x48 frames, 8 points apart,
+    // top-aligned. The elements' own accessibility frames are not used for
+    // that, because an image's accessibility frame is the drawn image, not
+    // the layout frame around it — the first version of this test read a
+    // contained image as "painted edge to edge" for that reason.
+    func test_imageFitGeometryFollowsTheProp() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+
+        XCTAssertTrue(
+            app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
+            "Home page did not render"
+        )
+        app.buttons["View media"].tap()
+        XCTAssertTrue(
+            app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
+            "Media page did not render"
+        )
+        let dot = app.descendants(matching: .any)["remote-dot"].firstMatch
+        XCTAssertTrue(dot.waitToExist(timeout: 15), "remote-dot element missing")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["fit-contain"].firstMatch.waitToExist(timeout: 15),
+            "fit-contain element missing"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["fit-cover"].firstMatch.waitToExist(timeout: 15),
+            "fit-cover element missing"
+        )
+
+        let window = app.windows.firstMatch.frame
+        let origin = dot.frame
+        XCTAssertEqual(origin.width, 48, accuracy: 1, "the dot is not the 48-point anchor the layout maths assumes")
+        let containLeft = origin.minX + 48 + 8
+        let coverLeft = containLeft + 96 + 8
+        let midY = origin.midY
+
+        // Red within a 6-point box centred on a screen point.
+        func isRed(_ screen: UIImage, x: CGFloat, y: CGFloat) -> Bool {
+            let unit = CGRect(
+                x: (x - 3) / window.width, y: (y - 3) / window.height,
+                width: 6 / window.width, height: 6 / window.height
+            )
+            guard let px = Self.averageColor(of: screen, in: unit) else { return false }
+            return px.r > 200 && px.g < 80 && px.b < 80
+        }
+
+        // Both images have loaded once the centres of their frames are red.
+        var screen = XCUIScreen.main.screenshot().image
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            screen = XCUIScreen.main.screenshot().image
+            if isRed(screen, x: containLeft + 48, y: midY), isRed(screen, x: coverLeft + 48, y: midY) { break }
+            usleep(500_000)
+        }
+        XCTAssertTrue(isRed(screen, x: containLeft + 48, y: midY), "the contained image never rendered red")
+        XCTAssertTrue(isRed(screen, x: coverLeft + 48, y: midY), "the covering image never rendered red")
+
+        XCTAssertFalse(
+            isRed(screen, x: containLeft + 8, y: midY),
+            "fit=contain painted the left edge of its frame — the image was cropped or stretched"
+        )
+        XCTAssertFalse(
+            isRed(screen, x: containLeft + 88, y: midY),
+            "fit=contain painted the right edge of its frame — the image was cropped or stretched"
+        )
+        XCTAssertTrue(
+            isRed(screen, x: coverLeft + 8, y: midY),
+            "fit=cover left the left edge of its frame empty — the image was not scaled to fill"
+        )
+        XCTAssertTrue(
+            isRed(screen, x: coverLeft + 88, y: midY),
+            "fit=cover left the right edge of its frame empty — the image was not scaled to fill"
+        )
+        // Overflow: 9 points above and below the cover frame. An unclipped
+        // cover image is 24 points taller than its frame on each side.
+        XCTAssertFalse(
+            isRed(screen, x: coverLeft + 48, y: origin.minY - 9),
+            "fit=cover drew above its frame — the scaled image is not clipped"
+        )
+        XCTAssertFalse(
+            isRed(screen, x: coverLeft + 48, y: origin.maxY + 9),
+            "fit=cover drew below its frame — the scaled image is not clipped"
+        )
+    }
+
+    /// Average colour of a region of a UIImage. `unit` is the region in unit
+    /// coordinates (0...1 on both axes, origin top-left).
+    private static func averageColor(of image: UIImage, in unit: CGRect) -> (r: Int, g: Int, b: Int)? {
+        guard let cg = image.cgImage else { return nil }
+        let w = CGFloat(cg.width)
+        let h = CGFloat(cg.height)
+        let rect = CGRect(x: unit.minX * w, y: unit.minY * h, width: unit.width * w, height: unit.height * h).integral
+        guard let cropped = cg.cropping(to: rect) else { return nil }
+        return averageColor(of: UIImage(cgImage: cropped))
+    }
+
     /// Average colour of a UIImage: draw the whole image into a 1x1 RGBA
     /// context — for the solid-red fixture the average IS the fixture
     /// colour, and averaging is immune to off-by-center sampling.
@@ -1153,6 +1257,33 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
     }
 
+    // Media — AUDIO playback state through the real iOS audio pipeline. The
+    // media page's <Audio> has no view on iOS; autoPlay+loop against the
+    // fixture server's clip and its onStatusChange drives the status text.
+    // "Audio: playing" can only render if the clip was fetched over HTTP and
+    // playback started; a dead server, a dropped emit or a player that never
+    // starts leaves the text at "Audio: waiting".
+    func test_audioPlaybackStateReachesUI() throws {
+        let app = XCUIApplication()
+        app.launchFresh()
+
+        XCTAssertTrue(
+            app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
+            "Home page did not render"
+        )
+        app.buttons["View media"].tap()
+        XCTAssertTrue(
+            app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
+            "Media page did not render"
+        )
+
+        XCTAssertTrue(
+            app.staticTexts["Audio: playing"].waitToExist(timeout: 30),
+            "Audio status never reached playing — the audio pipeline did "
+                + "not start (observed: \(app.staticTexts["audio-status"].firstMatch.label))"
+        )
+    }
+
     // Error handling — `throw` and `try`/`catch`/`finally` through the real
     // Swift error model. `parseQuantity` throws; `describeQuantity` calls it
     // WITHOUT catching, so it must be emitted `throws` (the fixed point) and
@@ -1454,13 +1585,13 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
     }
 
-    /// Route loader data, destructured. The page must render only once the
-    /// loader's data exists (`PyreonRouteLoader` holds it back), with both
-    /// destructured fields read, and its `onMount` must see the loaded title —
-    /// on the web the loader runs before the component mounts, and this is the
-    /// same order. Before, `useLoaderData` reads were optional and did not
-    /// compile, and a destructure was not lowered at all.
-    func test_routeLoaderDataIsDestructuredAndReadyBeforeMount() throws {
+    /// Route loader data, read through its accessor (`data().title`). The page
+    /// must render only once the loader's data exists (`PyreonRouteLoader`
+    /// holds it back), with both fields read, and its `onMount` must see the
+    /// loaded title — on the web the loader runs before the component mounts,
+    /// and this is the same order. Before, `useLoaderData` reads were optional
+    /// and did not compile.
+    func test_routeLoaderDataIsReadAndReadyBeforeMount() throws {
         let app = XCUIApplication()
         app.launchFresh()
         XCTAssertTrue(
@@ -1507,13 +1638,12 @@ final class PyreonRouterDemoUITests: XCTestCase {
 
         let draft = app.textFields["nav-feed-draft"]
         XCTAssertTrue(draft.waitToExist(timeout: 10))
-        draft.tap()
         // Return submits the field, which dismisses the keyboard. The keyboard
         // has to be gone before the tab switch: iOS lays it OVER the tab bar,
         // and XCUITest still reports the occluded tab button as existing, so a
         // tap on "Me" would land on the keyboard and leave the Feed tab on
         // screen. A user has to dismiss the keyboard first too.
-        draft.typeText("hello\n")
+        draft.tapAndType("hello\n", in: app)
         XCTAssertEqual(app.staticTexts["nav-feed-echo"].label, "Draft: hello")
         XCTAssertTrue(
             app.keyboards.firstMatch.waitForNonExistence(timeout: 5),
@@ -1655,6 +1785,71 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.staticTexts["tabs-me-settings-title"].waitToExist(timeout: 10),
             "the Me tab lost its pushed settings page"
         )
+    }
+
+    /// The label of a native text, read once, or "<absent>".
+    private func label(_ app: XCUIApplication, _ id: String) -> String {
+        let element = app.staticTexts[id].firstMatch
+        return element.exists ? element.label : "<absent>"
+    }
+
+    /// Wait until a native text reads `expected`; the last value is in the failure message.
+    private func waitForLabel(_ app: XCUIApplication, _ id: String, _ expected: String, _ what: String) {
+        let deadline = Date().addingTimeInterval(30)
+        var last = label(app, id)
+        while last != expected && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            last = label(app, id)
+        }
+        XCTAssertEqual(last, expected, what)
+    }
+
+    /// The web tab (#4827, #4829): a followed in-page link is an entry of the PAGE's history (what the
+    /// back / forward edge swipe walks), a page the app replaced is not in it, `onLoad` runs once per
+    /// document, and an unreachable page reports `onError` with kind 'load' that a new `reloadKey` retries.
+    ///
+    /// The swipe itself is not driven here: XCUITest cannot start WebKit's back swipe. Measured on an
+    /// iOS 26.3 simulator: an edge drag of every shape (from x 0-5, press 0.01-0.3 s, slow to 1500 pt/s,
+    /// and `swipeRight`) pops a NavigationStack but never moved a WKWebView back, even one whose
+    /// `goBack()` worked. `allowsBackForwardNavigationGestures` and the history entry are held by
+    /// `PyreonWebViewTests.backNavigation` on a real WKWebView; this test walks the same history from the
+    /// page (`history.back()`).
+    func test_webTabBackHistoryLoadErrorAndRetry() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-pyreonTabsDemo"]
+        app.launchFresh()
+        XCTAssertTrue(app.staticTexts["tabs-feed-title"].waitToExist(timeout: 30), "TabsApp did not open")
+        app.tabBars.firstMatch.buttons["Web"].tap()
+        waitForLabel(app, "tabs-web-state", "at:#one", "page one never loaded")
+
+        // onError 'load' for the unreachable page, and a retry through reloadKey.
+        waitForLabel(app, "tabs-web-errors", "errors:1 load", "no onError for an unreachable page")
+        app.buttons["tabs-web-retry"].tap()
+        waitForLabel(app, "tabs-web-errors", "errors:2 load", "a new reloadKey did not load the page again")
+
+        // Follow the page's link: one entry of history; not a new document for onLoad.
+        let link = app.webViews.links["Go to two"].firstMatch
+        XCTAssertTrue(link.waitToExist(timeout: 20), "the page's link is not in the web view")
+        link.tap()
+        waitForLabel(app, "tabs-web-state", "at:#two", "the link was not followed")
+        XCTAssertEqual(label(app, "tabs-web-loads"), "loads:1", "onLoad ran for an in-page navigation")
+
+        // The link left one entry of history: going back returns to #one, in the same document. Under
+        // loadHTMLString it replaced the only entry, so neither this nor the swipe had anywhere to go.
+        let back = app.webViews.buttons["Back in page"].firstMatch
+        XCTAssertTrue(back.waitToExist(timeout: 20), "the page's Back button is not in the web view")
+        back.tap()
+        waitForLabel(app, "tabs-web-state", "at:#one", "the followed link left no history to go back to")
+        XCTAssertEqual(label(app, "tabs-web-loads"), "loads:1", "going back in the page loaded a new document")
+
+        // After the app swaps the page, its history starts again: nothing to go back to.
+        app.buttons["tabs-web-swap"].tap()
+        waitForLabel(app, "tabs-web-state", "at:page-two", "the swapped page never loaded")
+        let backOnTwo = app.webViews.buttons["Back in page"].firstMatch
+        XCTAssertTrue(backOnTwo.waitToExist(timeout: 20), "the swapped page's Back button is not in the web view")
+        backOnTwo.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertEqual(label(app, "tabs-web-state"), "at:page-two", "going back returned to the page the app replaced")
     }
 
     /// A global `beforeEach` guard written INLINE (`(to) => to.path !== GUARDED_PATH`) blocks navigation in the real

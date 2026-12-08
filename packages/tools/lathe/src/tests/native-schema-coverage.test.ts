@@ -87,8 +87,12 @@ describe.skipIf(compiler() === null)('native schema recogniser coverage', () => 
     // by inlining on the native path, because an inlined ref is a nested
     // object; under `s.*` inlining buys nothing, since nested objects are
     // dropped there too.
-    expect(lowers(zodSrc(`z.object({ o: Other })`)), 'zod').toBe(false)
-    expect(lowers(pyreonSrc(`s.object({ o: Other })`)), 'pyreon').toBe(false)
+    // The struct is still declared (empty, never the call verbatim), and the drop is named.
+    for (const [label, src] of [['zod', zodSrc(`z.object({ o: Other })`)], ['pyreon', pyreonSrc(`s.object({ o: Other })`)]]) {
+      const { code, warnings } = run(src as string)
+      expect(code, label).not.toMatch(/var o: /)
+      expect(warnings.join('\n'), label).toMatch(/declaration `Book`: every field was dropped \(`o`\)/)
+    }
   })
 })
 

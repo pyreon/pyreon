@@ -14,6 +14,7 @@
  * ```
  */
 
+import { abortErrorFor } from './errors'
 import type { HttpMethod, HttpMiddleware, HttpRequest } from './types'
 import { stringifyJsonLossless } from './json-lossless'
 import { toHttpResponse } from './transport'
@@ -95,18 +96,17 @@ function matches(route: MockRoute, request: HttpRequest): boolean {
  *
  * A mock whose latency ignores the signal is a mock that cannot reproduce
  * a timeout or a cancellation — the two behaviours most worth testing. So
- * the wait rejects the way a real transport does (a `DOMException` named
- * `AbortError`), and releases both the timer and the listener on every
+ * the wait rejects the way the default transport does (`abortErrorFor`),
+ * and releases both the timer and the listener on every
  * path (leak classes I and D).
  */
-function delayOrAbort(ms: number, signal: AbortSignal | undefined): Promise<void> {
+function delayOrAbort(ms: number, request: HttpRequest): Promise<void> {
+  const signal = request.signal
   return new Promise<void>((resolve, reject) => {
-    const fail = (): void =>
-      reject(
-        typeof DOMException === 'function'
-          ? new DOMException('The operation was aborted.', 'AbortError')
-          : Object.assign(new Error('aborted'), { name: 'AbortError' }),
-      )
+    // What the default transport rejects with for the same abort: the
+    // request's own `TimeoutError` on a timeout, an `AbortError` on a
+    // cancellation (the caller's reason stays on `signal.reason`).
+    const fail = (): void => reject(abortErrorFor(signal, request))
     if (signal?.aborted) {
       fail()
       return
@@ -151,7 +151,7 @@ export function createMock(routes: readonly MockRoute[]): MockHandle {
     const call = record(request)
     calls.push(call)
 
-    if (route.delay) await delayOrAbort(route.delay, request.signal)
+    if (route.delay) await delayOrAbort(route.delay, request)
     if (route.error) throw route.error
 
     const headers = new Headers(route.headers)

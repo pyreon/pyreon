@@ -198,7 +198,13 @@ function findPackages(): PackageInfo[] {
         // exact code that ships to npm, after the package's build tool
         // has already resolved imports + applied any compile-time
         // transforms.
-        const entry = join(pkgDir, 'lib', 'index.js')
+        //
+        // A package whose `.` export has a `browser` condition (a server-only
+        // part kept out of browser bundles, e.g. `@pyreon/query`'s request
+        // scoping) is measured at THAT target: it is the main entry a browser
+        // bundle gets, which is what this budget guards. Its default entry
+        // keeps an import-budget scenario of its own.
+        const entry = browserMainEntry(pj, pkgDir) ?? join(pkgDir, 'lib', 'index.js')
         if (!fileExists(entry)) {
           // A published package with no built entry used to be SKIPPED, and a
           // skip is indistinguishable from a pass: the count silently dropped
@@ -238,6 +244,17 @@ function findPackages(): PackageInfo[] {
     }
   }
   return result
+}
+
+/**
+ * The built file the `.` export resolves to under the `browser` condition, or
+ * `undefined` when the package declares none (every package but a split one).
+ */
+export function browserMainEntry(pj: Record<string, unknown>, pkgDir: string): string | undefined {
+  const dot = (pj.exports as Record<string, unknown> | undefined)?.['.']
+  const target = dot !== null && typeof dot === 'object' ? (dot as Record<string, unknown>).browser : undefined
+
+  return typeof target === 'string' && target.endsWith('.js') ? join(pkgDir, target) : undefined
 }
 
 function fileExists(path: string): boolean {

@@ -7,7 +7,7 @@ Pyreon Zero's content layer. Compile-time `.md` / `.mdx` → Pyreon JSX, typed c
 Tightly coupled to `@pyreon/zero` — that integration IS the value:
 
 - Markdown pages route through zero's fs-router
-- View Transitions API enabled by default
+- View Transitions API one export away: `export const meta = { viewTransition: true }` in a layout route turns them on for its pages (the router's transitions are opt-in)
 - Theme + dark mode flow through zero's theme system
 - Per-route LCP optimization inherits from zero's image/font/script-defer stack
 
@@ -206,7 +206,7 @@ Every path/filename the plugin treats specially, in one place. **`<root>`** is t
 
 | Convention                                                  | Purpose                                                                                          |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `<root>/content.config.{ts,mts,js,mjs}`                     | The single source of truth for collections. Auto-discovered at `configResolved`.                 |
+| `<root>/content.config.{ts,mts,js,mjs}`                     | The single source of truth for collections. Auto-discovered at `configResolved` and loaded through Vite, so its imports resolve like the app's (extensionless, index files, aliases). A load failure fails the build. |
 | `<root>/src/content/<collection-name>/**/*.{md,mdx}`        | Default location for `type: 'pages'` collection entries (override per-collection via `path:`).   |
 | `<collection>/index.md`                                     | Maps to slug `''` so the route is `/docs/` (bare-prefix) instead of `/docs/index/`.              |
 | `<root>/src/mdx/**/*.{ts,tsx,js,jsx}`                       | Convention scan for MDX components. PascalCase named/default exports are auto-available by name. |

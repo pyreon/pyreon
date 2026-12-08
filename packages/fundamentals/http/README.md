@@ -100,6 +100,18 @@ useMutation(createUser.mutation({ invalidates: [listUsers] }))
 `:placeholders`**, and its keys come from the path literal — so
 `{ params: { userId } }` against `/users/:id` is a compile error.
 
+Placeholders are read in the **path** only — after `scheme://authority` and
+before the first `?` or `#`. A port, an IPv6 literal (`http://[::1]:8080`) or
+`user:password@` is never a placeholder either. A colon in a query string or fragment you write out yourself
+(`/search?tag=a:b`, `/search?at=10:30`, `/doc#x:y`) is sent as written and
+declares no parameter, on the web and in the native lowering alike; structured
+query values belong in the `query` option. Inside the path, `\\:` writes a
+literal colon (`/v1/:name\\:cancel`). In development, a `:name` after the `?`
+whose name you ALSO passed in `params` logs a warning, since that value goes nowhere.
+A `query` option is merged into the written query and placed before any
+`#fragment`: `api.get('/doc?v=2#x', { query: { a: 1 } })` requests
+`/doc?v=2&a=1#x`.
+
 ## Request bodies
 
 One option per encoding; they are mutually exclusive, and passing two throws.
@@ -229,6 +241,31 @@ RequestError                  base — catch this to cover everything
 `AbortError` is kept deliberately distinct: "the user navigated away" and
 "the API is down" demand opposite handling.
 
+### Timeout vs cancellation inside a middleware
+
+The request's signal says which one happened, the way `AbortSignal.timeout()` does.
+
+- **Timeout.** The client's `timeout` aborts `req.signal` with the request's own `TimeoutError`. The default transport rejects with that same object and the caller receives it, so a middleware can map a timeout to the app's own error before the caller sees it. A timeout on the caller's own signal (`AbortSignal.timeout(ms)`, or any abort reason named `TimeoutError`) is a timeout too: the request settles with a `TimeoutError` whose `timeout` is `undefined` and whose `cause` is that reason. A timeout never ends as a silent `AbortError`.
+- **Cancellation.** Any other `controller.abort(reason)` leaves `reason` on `req.signal.reason` unchanged, and the request settles with an `AbortError`.
+- **Which errors are re-labelled.** The default transport (`createFetchTransport`) never reports an abort as a `NetworkError`. The client re-labels only the failure the abort itself produced: the signal's reason, or an abort-shaped rejection. A custom transport that rejects with its own error while the signal is aborted (its own `NetworkError`, say) is passed through unchanged, and so is an error a middleware mapped the abort to.
+- **`retry()`** replays neither, because the timeout covers the whole call, backoff included. A mapper below `retry()` works too: retry rethrows the mapped error without a replay.
+- **`dedupe()`** settles each caller itself, on that caller's own signal, and aborts the shared request with an `AbortError` once every caller has left. A mapper **below** `dedupe()` never sees a caller's timeout or cancellation, so put error mappers first in `use`, above `dedupe()`.
+- **On iOS and Android** the native `retry` never replays a timeout either, but the native deadline applies per attempt (Swift: `URLRequest.timeoutInterval`, an idle timeout; Kotlin: OkHttp's `callTimeout`), so earlier attempts and backoff waits do not count against it.
+
+```ts
+const appErrors: HttpMiddleware = async (req, next) => {
+  try {
+    return await next(req)
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new AppError('no-answer') // e.cause is the caller's reason, if it was theirs
+    if (isAbortError(e)) throw e // a cancellation: never report it
+    throw new AppError('failed', { cause: e })
+  }
+}
+
+const api = createHttp({ use: [appErrors, dedupe(), retry()] })
+```
+
 An `HttpError` carries its decoded `body` (JSON when it parses, the text
 otherwise; read from a clone, so `response.raw` stays readable). Declare
 `errors` on an endpoint to validate and TYPE it by status:
@@ -299,6 +336,8 @@ expect(handle.calls).toHaveLength(1)
 ## Native (iOS / Android)
 
 The compile-time half of the endpoint DSL ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`: a same-file `createHttp({ baseUrl })` + `client.endpoint('GET /users/:id')` is scanned as metadata that emits nothing, and a call of an endpoint resolves to a concrete request (URL templated and percent-encoded, query serialised, literal headers and json body baked, a runtime `:param` rendered as native string interpolation). `useFetch` (`@pyreon/hooks`) and `useQuery` / `useStream` (`@pyreon/query`) read it through the compiler's request-source seam. `--no-plugins` builds treat the package like any unclaimed library.
+
+Every lowered request (`useFetch`, `useQuery`, `useMutation`, an awaited or fired endpoint call) runs through the client's `throwHttpErrors` check as its outermost middleware layer, so a non-2xx rejects with this package's `HttpError` message — `[Pyreon] <METHOD> <url> — HTTP <status>`, the URL redacted — named `ClientError` / `ServerError`. An answer without JSON (204 / 205 / 304 / empty) is `undefined`, as `.json()` makes it: `useFetch` settles with no data, a mutation succeeds with none, and a `useQuery` fails with TanStack's `<queryHash> data is undefined`.
 
 ## License
 

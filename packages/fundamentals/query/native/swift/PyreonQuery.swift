@@ -183,16 +183,47 @@ public final class PyreonQueryCache: @unchecked Sendable {
         return out
     }
 
+    /// Is `key` under `root`? The root itself, or the root followed by `:`
+    /// (a scoped key), `/` (a path below a URL root: `GET:https://h/books`
+    /// covers `…/books/1`) or `?` (its query strings). Segment-safe: `/books`
+    /// never covers `/bookshelf`.
+    static func under(_ root: String, _ key: String) -> Bool {
+        guard key.hasPrefix(root) else { return false }
+        if key.count == root.count { return true }
+        let next = key[key.index(key.startIndex, offsetBy: root.count)]
+        return next == ":" || next == "/" || next == "?"
+    }
+
     /// `queryClient.invalidateQueries({ queryKey: [root] })`: every cached
-    /// entry under `root` (the key `root`, or one starting with `root:`) is
+    /// entry under `root` (the key `root`, or one continuing it with `:`, `/`
+    /// or `?` — a scoped key, a path below a URL root, its query strings) is
     /// marked stale — still served, refetched on its next check — and every
     /// LIVE query under it refetches now. Callable from any thread; the
     /// refetches start on the main actor. The returned task settles when
     /// they all have (the emitted code ignores it).
     @discardableResult
     public func invalidateQueries(_ root: String) -> _Concurrency.Task<Void, Never> {
-        let prefix = root + ":"
-        let matches: (String) -> Bool = { $0 == root || $0.hasPrefix(prefix) }
+        invalidate { PyreonQueryCache.under(root, $0) }
+    }
+
+    /// `invalidateQueries({ queryKey, exact })` with a web query key, its
+    /// parts colon-joined: with `exact`, only the query keyed exactly `key`
+    /// (TanStack's exact match); without, TanStack's prefix of PARTS — `key`
+    /// itself or a key continuing it with `:`. Not `under`'s URL-root rule: a
+    /// web key `['a/b']` is not under `['a']`.
+    @discardableResult
+    public func invalidateQueries(_ key: String, exact: Bool) -> _Concurrency.Task<Void, Never> {
+        let prefix = key + ":"
+        return exact ? invalidate { $0 == key } : invalidate { $0 == key || $0.hasPrefix(prefix) }
+    }
+
+    /// `invalidateQueries()` with no filter: every query.
+    @discardableResult
+    public func invalidateAllQueries() -> _Concurrency.Task<Void, Never> {
+        invalidate { _ in true }
+    }
+
+    private func invalidate(_ matches: @escaping (String) -> Bool) -> _Concurrency.Task<Void, Never> {
         lock.lock()
         for key in store.keys where matches(key) { store[key]?.invalidated = true }
         let queries = liveLocked(matches)
@@ -273,6 +304,21 @@ public final class PyreonQueryCache: @unchecked Sendable {
 /// What the cache's live registry can do with a query of any type.
 protocol PyreonLiveQuery: AnyObject {
     @discardableResult func refetch() -> _Concurrency.Task<Void, Never>?
+}
+
+/// The error TanStack Query fails a query with when its fetcher resolves
+/// `undefined` — what the web's `@pyreon/http` endpoint `.query()` and
+/// `@pyreon/feature`'s `useList` / `useById` resolve for a 204: `<queryHash>
+/// data is undefined`, `queryHash` being the web key's hash
+/// (`JSON.stringify` with object keys sorted, `["todo",5]`). The lowered
+/// harness throws it for that answer instead of decoding an empty body.
+public struct PyreonQueryDataUndefined: LocalizedError, CustomStringConvertible, Equatable {
+    public let queryHash: String
+    public init(queryHash: String) { self.queryHash = queryHash }
+    public var message: String { "\(queryHash) data is undefined" }
+    public var errorDescription: String? { message }
+    /// `String(error)` on the web.
+    public var description: String { "Error: \(message)" }
 }
 
 /// Undo of one optimistic `setQueryData`: restores the cached value and every

@@ -191,10 +191,31 @@
 }
 
 .pcmd-empty,
-.pcmd-loading {
+.pcmd-loading,
+.pcmd-error {
   padding: 16px;
   color: var(--pcmd-muted);
   text-align: center;
+}
+
+.pcmd-retry {
+  display: block;
+  margin: 8px auto 0;
+  padding: 4px 12px;
+  border: 1px solid var(--pcmd-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pcmd-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pcmd-retry:hover {
+  background: var(--pcmd-active-bg);
+}
+
+.pcmd-retry:focus-visible {
+  outline: 2px solid Highlight;
 }
 
 .pcmd-window {
@@ -206,6 +227,10 @@
   .pcmd-btn {
     inline-size: 44px;
     block-size: 44px;
+  }
+
+  .pcmd-retry {
+    min-block-size: 44px;
   }
 
   .pcmd-item {

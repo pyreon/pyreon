@@ -18,6 +18,36 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
+// ── The app's ONE version source: ../version.xcconfig ──
+// The iOS build reads the same file (ios/project.yml `configFiles`), so a release
+// bump is one edit: MARKETING_VERSION is versionName and CFBundleShortVersionString,
+// CURRENT_PROJECT_VERSION is versionCode and CFBundleVersion.
+val pyreonVersionFile = rootProject.file("../version.xcconfig")
+
+fun pyreonVersion(key: String): String {
+    if (!pyreonVersionFile.exists()) {
+        throw GradleException("[Pyreon] ${pyreonVersionFile.path} is missing. It is the app's one version source (MARKETING_VERSION, CURRENT_PROJECT_VERSION), shared with the iOS build.")
+    }
+    val value = pyreonVersionFile.readLines()
+        .map { it.substringBefore("//").trim() }
+        .firstOrNull { it.contains("=") && it.substringBefore("=").trim() == key }
+        ?.substringAfter("=")
+        ?.trim()
+    if (value.isNullOrEmpty()) {
+        throw GradleException("[Pyreon] ${pyreonVersionFile.path} sets no $key. Add the line: $key = <value>")
+    }
+    return value
+}
+
+fun pyreonVersionCode(): Int {
+    val raw = pyreonVersion("CURRENT_PROJECT_VERSION")
+    val code = raw.toIntOrNull()
+    if (code == null || code < 1 || code > 2100000000) {
+        throw GradleException("[Pyreon] CURRENT_PROJECT_VERSION in ${pyreonVersionFile.path} is \"$raw\". It is the Android versionCode as well, so it must be a whole number from 1 to 2100000000.")
+    }
+    return code
+}
+
 android {
     namespace = "com.pyreon"
     compileSdk = 37
@@ -26,8 +56,8 @@ android {
         applicationId = "com.pyreon.PyreonTodoMVC"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = pyreonVersionCode()
+        versionName = pyreonVersion("MARKETING_VERSION")
         // Phase-2.2 instrumented-test runner. AndroidJUnit4 is the
         // standard runner for any test needing an Android context
         // (here: a real MainActivity launch + real Compose composition
@@ -134,17 +164,17 @@ android {
     sourceSets {
         getByName("main") {
             kotlin {
-                srcDir("../../../../packages/native/runtime-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/native/router-kotlin/src/main/kotlin")
-                srcDir("../../../../packages/fundamentals/form/native/kotlin")
-                srcDir("../../../../packages/fundamentals/store/native/kotlin")
-                srcDir("../../../../packages/fundamentals/state-tree/native/kotlin")
-                srcDir("../../../../packages/fundamentals/machine/native/kotlin")
-                srcDir("../../../../packages/fundamentals/i18n/native/kotlin")
-                srcDir("../../../../packages/fundamentals/permissions/native/kotlin")
-                srcDir("../../../../packages/fundamentals/query/native/kotlin")
-                srcDir("../../../../packages/fundamentals/storage/native/kotlin")
-                srcDir("../../../../packages/fundamentals/hooks/native/kotlin")
+                directories.add("../../../../packages/native/runtime-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/native/router-kotlin/src/main/kotlin")
+                directories.add("../../../../packages/fundamentals/form/native/kotlin")
+                directories.add("../../../../packages/fundamentals/store/native/kotlin")
+                directories.add("../../../../packages/fundamentals/state-tree/native/kotlin")
+                directories.add("../../../../packages/fundamentals/machine/native/kotlin")
+                directories.add("../../../../packages/fundamentals/i18n/native/kotlin")
+                directories.add("../../../../packages/fundamentals/permissions/native/kotlin")
+                directories.add("../../../../packages/fundamentals/query/native/kotlin")
+                directories.add("../../../../packages/fundamentals/storage/native/kotlin")
+                directories.add("../../../../packages/fundamentals/hooks/native/kotlin")
             }
         }
     }

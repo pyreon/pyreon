@@ -458,6 +458,21 @@ describe('a crafted marker cannot steer the fragment request', () => {
     expect(el.getAttribute('data-island-error')).toBe('fragment-refused')
   })
 
+  it('setServerIslandBase keeps the previous base when a later one is refused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    setServerIslandBase('/sub/')
+    setServerIslandBase('sub')
+    expect(warn).toHaveBeenCalledTimes(1)
+    const urls = stubFetch(() => ok('<b>x</b>'))
+    serverMarkup({ 'data-name': 'X' })
+    serverMarkup({ 'data-name': 'Y' })
+    activateServerIslands()
+    await settle()
+    expect(urls).toEqual(['/sub/_pyreon/fragment/X', '/sub/_pyreon/fragment/Y'])
+    // One warning for the refused call, none per marker.
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
   it('setServerIslandBase refuses a non-path base', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     setServerIslandBase('//evil.example/')

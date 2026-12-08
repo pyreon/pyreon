@@ -7,7 +7,7 @@
 // emit, and the Kotlin emit.
 
 import { describe, expect, it } from 'vitest'
-import { kotlinIdent, safeIdent, swiftIdent } from '../identifier-safety'
+import { kotlinIdent, kotlinMember, kotlinSerialName, localBase, safeIdent, swiftIdent } from '../identifier-safety'
 import { transform } from '../index'
 
 describe('safeIdent', () => {
@@ -146,5 +146,38 @@ describe('Kotlin emit — reserved-keyword component/prop/var names', () => {
     // \`guard\` is NOT a Kotlin keyword — bare identifier is fine.
     expect(out.code).toContain('fun guard()')
     expect(out.code).not.toContain('`guard`')
+  })
+})
+
+describe('a name that starts with a digit (a JSON / OpenAPI key such as `2fa`)', () => {
+  it('is prefixed with `_` wherever it is rewritten into an identifier', () => {
+    expect(swiftIdent('2fa')).toBe('_2fa')
+    expect(localBase('2fa')).toBe('_2fa')
+    expect(localBase('9-lives')).toBe('_9Lives')
+    // Kotlin can quote it, and the quoted name round-trips as the JSON key; only an unquotable one is rewritten.
+    expect(kotlinIdent('2fa')).toBe('`2fa`')
+    expect(kotlinMember('2:fa')).toBe('_2_fa')
+  })
+
+  it('a name with no identifier character at all still yields one, never `_` (no Swift or Kotlin name)', () => {
+    expect(swiftIdent('')).toBe('_empty')
+    expect(localBase('é')).toBe('__empty')
+    expect(kotlinMember('')).toBe('_empty')
+    // A plain `_` is left alone: it is the wildcard parameter on both targets.
+    expect(swiftIdent('_')).toBe('_')
+  })
+
+  it('`Type` and `Protocol` are backticked in Swift (a type member may not take either name)', () => {
+    expect(swiftIdent('Type')).toBe('`Type`')
+    expect(swiftIdent('Protocol')).toBe('`Protocol`')
+    expect(swiftIdent('type')).toBe('type')
+  })
+
+  it('only a REWRITTEN Kotlin name needs @SerialName to keep its JSON key', () => {
+    expect(kotlinSerialName('')).toBe('')
+    expect(kotlinSerialName('posts.edit')).toBe('posts.edit')
+    expect(kotlinSerialName('my-key')).toBeUndefined()
+    expect(kotlinSerialName('class')).toBeUndefined()
+    expect(kotlinSerialName('plain')).toBeUndefined()
   })
 })

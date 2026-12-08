@@ -68,6 +68,7 @@
  * module-level `let` (V8 pays a context load plus a hole check per access; see
  * `tests/no-hot-module-let.test.ts`).
  */
+import { _rdReRead, _rdSetTrackFrame } from './binding-targets'
 import type { ComputedNode } from './computed'
 
 // ─── Flags ────────────────────────────────────────────────────────────────────
@@ -179,6 +180,10 @@ interface TrackingFrame {
 
 export const _t: TrackingFrame = { e: null, n: null }
 
+// Dev only: the reactive devtools split a combined `_bind`'s first-run reads by
+// the DOM node each setter writes, reading the frame through this handle.
+if (process.env.NODE_ENV !== 'production') _rdSetTrackFrame(_t)
+
 /** Batch state. */
 interface BatchState {
   /** Open batch windows (explicit `batch()`, inline write windows, first runs, the flush). */
@@ -246,7 +251,13 @@ function unlinkSub(l: Link): void {
 export function link(dep: Source, sub: Subscriber): void {
   const prev = sub._depsTail
   // The same source read again right after itself (`a(); a()`): one edge.
-  if (prev !== null && prev.dep === dep) return
+  if (prev !== null && prev.dep === dep) {
+    // Dev: the binding-target registry splits a first run's reads per written
+    // node and needs reads that add no edge too. Only on the two repeat-read
+    // returns, so the steady state and the append path carry nothing.
+    if (process.env.NODE_ENV !== 'production') _rdReRead(dep, sub)
+    return
+  }
   const next = prev !== null ? prev.nextDep : sub._deps
   if (next !== null) {
     if (next.dep === dep) {
@@ -258,7 +269,10 @@ export function link(dep: Source, sub: Subscriber): void {
     // run: a source whose newest edge comes from `sub` was read earlier in it
     // (`a(); b(); a()`) and keeps its one edge.
     const last = dep._subsTail
-    if (last !== null && last.sub === sub) return
+    if (last !== null && last.sub === sub) {
+      if (process.env.NODE_ENV !== 'production') _rdReRead(dep, sub)
+      return
+    }
   }
   // A new source, a reorder or a branch flip: insert the edge at the cursor.
   // The unconfirmed tail after it stays linked until the run completes

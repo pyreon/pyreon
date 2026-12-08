@@ -99,7 +99,18 @@ fun testPayReactiveFieldShapes() {
     }
 }
 
+fun testPayConnectStoreIsANamedLimitationOnAndroid() {
+    val pay = PyreonPayments()
+    pay.connectStore(listOf("pro"))
+    check(pay.error.value is PyreonPaymentsStoreUnavailable) { "connectStore names the missing Billing edge: ${pay.error.value}" }
+    check(pay.error.value?.message?.contains("Google Play Billing") == true) { "the message says what is missing" }
+    check(pay.products.value.isEmpty()) { "no products are invented" }
+    pay.purchase("pro")
+    check(pay.purchasing.value == null) { "purchase stays a no-op: nothing is connected" }
+}
+
 fun main() {
+    testPayConnectStoreIsANamedLimitationOnAndroid()
     testPayInitialState()
     testPayProductsLoaded()
     testPayPurchaseFlow()

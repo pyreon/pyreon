@@ -1,6 +1,6 @@
-import { describeInput, plotFillAccessor, plotFillSpec, CHART_HOST_PALETTE, CHART_THEME_DEFAULT, CHART_THEME_FIELDS, chartDefaultLabel, chartEnterMs, chartHostAnimates, chartThemeFields, PLOT_MARK_OPTION_FIELDS, chartDouble, chartStaticFlag } from './hosts'
+import { CHART_MESSAGES_TYPE, describeInput, plotFillAccessor, plotFillSpec, CHART_HOST_PALETTE, CHART_THEME_DEFAULT, CHART_THEME_FIELDS, chartDefaultLabel, chartEnterMs, chartHostAnimates, chartThemeFields, PLOT_MARK_OPTION_FIELDS, chartDouble, chartStaticFlag } from './hosts'
 import type { ChartHostTarget, ChartThemeText } from './hosts'
-import { substituteIdentifier, swiftIdent, swiftStr, type ExprIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { accessorBody, substituteIdentifier, swiftIdent, swiftStr, type ExprIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 import { host } from './swift-facade'
 
 // ---------------------------------------------------------------------------
@@ -51,13 +51,12 @@ export function swiftChartEntrance(e: Extract<ExprIR, { kind: 'jsx-element' }>, 
   return `PyreonChartEntrance(durationMs: ${ms}) { pyreonEntrance in\n${pad}${inner(indent + 2)}\n${' '.repeat(indent)}}`
 }
 
-/** A JSX attr's value expression, unwrapping a zero-arg accessor arrow. */
+/** A JSX attr's value expression, unwrapping a zero-arg accessor arrow (a block one is named, `accessorBody`). */
 export function chartAttrExpr(e: Extract<ExprIR, { kind: 'jsx-element' }>, name: string): ExprIR | undefined {
   for (const a of e.attrs) {
     if (a.kind === 'attr' && a.name === name) {
       const v = a.value
-      if (v.kind === 'arrow' && v.params.length === 0) return v.body
-      return v
+      return accessorBody(v, host.warnOnce)
     }
   }
   return undefined
@@ -208,7 +207,10 @@ export function swiftChartA11y(e: Extract<ExprIR, { kind: 'jsx-element' }>, desc
   if (explicit !== undefined) return `.accessibilityLabel(${explicit})${descriptor}`
   if (describe !== undefined) return `.accessibilityLabel(${describe})${descriptor}`
   const title = host.stringAttr(e, 'title', indent)
-  return `.accessibilityLabel(${title ?? swiftStr(chartDefaultLabel(e.tag))})`
+  // An untitled family chart is named by its family word, in the chart's `messages` (`untitled`) when it has them.
+  const messages = chartAttrExpr(e, 'messages')
+  const family = messages === undefined ? swiftStr(chartDefaultLabel(e.tag)) : `((${host.exprAs(CHART_MESSAGES_TYPE, messages, indent)}).untitled ?? ${swiftStr(chartDefaultLabel(e.tag))})`
+  return `.accessibilityLabel(${title ?? family})`
 }
 
 /**

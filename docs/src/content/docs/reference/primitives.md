@@ -114,7 +114,7 @@ export function App() {
 (props: { direction?: 'column' | 'row'; align?: Align; justify?: Justify; gap?: Space; wrap?: boolean; padding?: Space; children }) => VNode
 ```
 
-Primary layout container. Web → `<div style="display:flex;flex-direction:column|row">`; iOS → `VStack`/`HStack`; Android → `Column`/`Row`. Default `direction="column"`. Without `align`, children start at the cross-axis start on every target (web flex `stretch`, iOS `VStack(alignment: .leading)` / `HStack(alignment: .top)`, Android Column/Row Start/Top), so rows and unequal columns line up the same way everywhere. `gap`/`padding` are theme-space tokens (number index OR "sm"|"md"|"lg").
+Primary layout container. Web → `<div style="display:flex;flex-direction:column|row">`; iOS → `VStack`/`HStack`; Android → `Column`/`Row`. Default `direction="column"`. Without `align`, children start at the cross-axis start on every target (web flex `stretch`, iOS `VStack(alignment: .leading)` / `HStack(alignment: .top)`, Android Column/Row Start/Top), so rows and unequal columns line up the same way everywhere. `gap`/`padding` are theme-space tokens (number index OR "sm"|"md"|"lg"). Every primitive's inline `style` accepts a two-element `[compact, regular]` responsive pair as a value (`style={{ padding: [8, 24] }}`), resolved per size class at the 600 px/pt/dp boundary `useSizeClass` uses: web through a `(min-width: 600px)` media query that follows the window, iOS `horizontalSizeClass`, Android `screenWidthDp`. A longer array is dropped with a warning on every target.
 
 **Example**
 
@@ -383,10 +383,10 @@ Styled CTA. Web `<button>` (filled blue by default); iOS `Button` with `.buttonS
 ### `Press` `component`
 
 ```ts
-(props: { onPress: () => void; onLongPress?: () => void; onSwipeLeft?: () => void; onSwipeRight?: () => void; disabled?: boolean; children }) => VNode
+(props: { onPress: () => void; onLongPress?: () => void; onSwipeLeft?: () => void; onSwipeRight?: () => void; onSwipeUp?: () => void; onSwipeDown?: () => void; disabled?: boolean; children }) => VNode
 ```
 
-Unstyled tap target (no chrome). Web `<div role="button">`; iOS `Button {}` (plain); Android `Box(clickable)`. Use to make arbitrary content tappable; supports `onLongPress` and `onSwipeLeft`/`onSwipeRight` (horizontally-dominant ≥40px swipe — iOS high-priority DragGesture, Android direction-locked drag detector, web pointer-delta polyfill; taps still fire `onPress`).
+Unstyled tap target (no chrome). Web `<div role="button">`; iOS `Button {}` (plain); Android `Box(clickable)`. Use to make arbitrary content tappable; supports `onLongPress`, `onSwipeLeft`/`onSwipeRight` and `onSwipeUp`/`onSwipeDown` (a ≥40px swipe along the dominant axis — iOS one high-priority DragGesture, Android a direction-locked drag detector per axis, web a pointer-delta polyfill that sets `touch-action` for a vertical swipe; taps still fire `onPress`).
 
 **Example**
 
@@ -654,10 +654,10 @@ const picked = signal<string | null>(null)
 ### `Transition` `component`
 
 ```ts
-(props: { show: boolean | (() => boolean); name?: 'fade' | 'scale-in' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right'; duration?: number; easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out'; enterDuration?: number; leaveDuration?: number; enterEasing?: TransitionEasing; leaveEasing?: TransitionEasing; children }) => VNode
+(props: { show: boolean | (() => boolean); name?: 'fade' | 'scale-in' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right'; duration?: number; easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'spring'; bounce?: number; enterDuration?: number; leaveDuration?: number; enterEasing?: TransitionEasing; leaveEasing?: TransitionEasing; children }) => VNode
 ```
 
-The MULTIPLATFORM animation vocabulary — animate a subtree in and out of view. Web renders a wrapper div driven by real CSS transitions; iOS emits `ZStack { if show { … .transition(…) } }.animation(…, value: show)`; Android emits `AnimatedVisibility(visible = show, enter =, exit =)`. `name` picks a preset every target translates natively (camelCase AND kebab-case both accepted — `slideUp` === `slide-up`), and direction is the direction of TRAVEL, so a slide-up rises INTO place from below. `duration`/`easing` are symmetric; `enterDuration`/`leaveDuration`/`enterEasing`/`leaveEasing` override one side and fall back to the symmetric value, which is how "quick in, slow out" is spelled. Import it from HERE, not from `@pyreon/runtime-dom` — that package is web-only and warns on native.
+The MULTIPLATFORM animation vocabulary — animate a subtree in and out of view. Web renders a wrapper div driven by real CSS transitions; iOS emits `ZStack { if show { … .transition(…) } }.animation(…, value: show)`; Android emits `AnimatedVisibility(visible = show, enter =, exit =)`. `name` picks a preset every target translates natively (camelCase AND kebab-case both accepted — `slideUp` === `slide-up`), and direction is the direction of TRAVEL, so a slide-up rises INTO place from below. `duration`/`easing` are symmetric; `enterDuration`/`leaveDuration`/`enterEasing`/`leaveEasing` override one side and fall back to the symmetric value, which is how "quick in, slow out" is spelled. `easing="spring"` is a physical spring on every target with the SwiftUI definition — `duration` is its response, `bounce` (0–1, default 0) its overshoot: iOS `.spring(duration:bounce:)`, Android `spring(dampingRatio = 1 - bounce, stiffness = (2π / response)²)`, web a CSS `linear()` curve sampled from the same spring. A spring runs until it settles, so it lasts longer than `duration`. Import it from HERE, not from `@pyreon/runtime-dom` — that package is web-only and warns on native.
 
 **Example**
 
@@ -703,10 +703,10 @@ A container that animates its own SIZE as rows enter and leave the keyed list in
 ### `WebView` `component`
 
 ```ts
-(props: { html?: string; src?: string; data?: unknown; onMessage?: (message: string) => void; domStorage?: boolean; grow?: boolean }) => VNode
+(props: { html?: string; src?: string; data?: unknown; onMessage?: (message: string) => void; domStorage?: boolean; grow?: boolean; onLoad?: () => void; onError?: (error: WebViewError) => void; reloadKey?: string | number; backNavigation?: boolean; onDownload?: (download: WebViewDownload) => void; onDownloadError?: (error: WebViewDownloadError) => void; saveDownloads?: boolean }) => VNode
 ```
 
-Host a web page/component natively (WKWebView on iOS, Android WebView; `<iframe srcdoc>` on web). THE escape hatch for web-only packages (flow/code/document) on native — they run inside the WebView. Bidirectional bridge: `data` is pushed in as `window.__pyreonData` (+ a `pyreondata` event, live, no reload); the page calls `window.pyreonPostMessage(payload)` → your `onMessage` closure. `domStorage` (default true, native-only literal) keeps `localStorage` available in the hosted page (Android disables it by default; `false` opts out). SIZING: unsized it is the `<iframe>` default on every target — full width, 150 high; `grow` (literal, native) takes the free main-axis space of its parent `<Stack>`/`<Inline>` (`Modifier.weight(1f)` / a greedy SwiftUI frame / `flex: 1 1 150px`), fills a non-stack parent, and keeps 150 inside a `<Scroll>` (warned + dropped on native). BROWSER CHROME works natively: `<input type=file>` (picker, or camera for `capture` via the app's FileProvider), `alert`/`confirm`/`prompt` as native dialogs, geolocation / camera / microphone after a per-site consent AND only for permissions the app declares (AndroidManifest / Info.plist usage string), `window.open` / `target=_blank` handed to the system browser for http(s)/mailto/tel/sms. ORIGIN SCOPE (native): the host pins the origin its own load lands on (`file://` for `html`/bundled `src`, else the remote origin after redirects); the main frame stays on it (a tapped off-origin link opens in the system browser, other off-origin navigations are cancelled) and `data`/`onMessage` reach only the MAIN frame of that origin — never an iframe — matching the web host. Bundled `src` names with `..` are refused; a non-bundled `src` must be http(s).
+Host a web page/component natively (WKWebView on iOS, Android WebView; `<iframe srcdoc>` on web). THE escape hatch for web-only packages (flow/code/document) on native — they run inside the WebView. Bidirectional bridge: `data` is pushed in as `window.__pyreonData` (+ a `pyreondata` event, live, no reload); the page calls `window.pyreonPostMessage(payload)` → your `onMessage` closure. `domStorage` (default true, native-only literal) keeps `localStorage` available in the hosted page (Android disables it by default; `false` opts out). SIZING: unsized it is the `<iframe>` default on every target — full width, 150 high; `grow` (literal, native) takes the free main-axis space of its parent `<Stack>`/`<Inline>` (`Modifier.weight(1f)` / a greedy SwiftUI frame / `flex: 1 1 150px`), fills a non-stack parent, and keeps 150 inside a `<Scroll>` (warned + dropped on native). LOAD OUTCOME: `onLoad` runs per main-frame document loaded; `onError(e: WebViewError)` reports a failed MAIN-frame load with `kind` 'load' (offline/DNS/refused/TLS), 'http' (status &gt;= 400, `code` = status) or 'crash' (the native host stopped reloading a dying renderer) — never a subresource, a cancelled navigation or a failed download, and never on web (a browser hides iframe failures); a CHANGED `reloadKey` loads `html`/`src` again (every target) — the retry. BACK: `backNavigation` (native; default true for a `grow` view) sends Android system Back into the page history while it has one and turns on the iOS back/forward swipe. BROWSER CHROME works natively: `<input type=file>` (picker, or camera for `capture` via the app's FileProvider), `alert`/`confirm`/`prompt` as native dialogs, geolocation / camera / microphone after a per-site consent AND only for permissions the app declares (AndroidManifest / Info.plist usage string), `window.open` / `target=_blank` handed to the system browser for http(s)/mailto/tel/sms. DOWNLOADS (native): an `<a download>` (including page-built `blob:`/`data:` URLs), a `Content-Disposition: attachment` response or an undisplayable type is saved for the user — iOS the share sheet (Save to Files), Android `DownloadManager` for http(s) and the system "save as" picker for `blob:`/`data:` (a `blob:` streamed from the page in chunks, up to 256 MB, read from the Blob the page passed to `URL.createObjectURL` so a page CSP `connect-src 'self'` does not block it; a `data:` URL decoded by the host) — and then reported to `onDownload({ url, filename, mimeType })`; a download that cannot be fetched, read or saved (on Android including an http(s) download that fails after `DownloadManager` queued it) reaches `onDownloadError({ url, filename, message, reason })` with `reason` 'csp' | 'unreadable' | 'too-large' | 'fetch' | 'storage' | 'save' | 'navigated', and is logged as a `[Pyreon] <WebView>` warning either way, never silence; `saveDownloads={false}` (literal) reports it as it starts and leaves it to the app. Only the MAIN frame on the host's origin may download, after a user gesture there (one download per gesture), one at a time; others are refused with a log and never reach `onDownload`. On web the browser handles downloads in the iframe itself and `onDownload` / `onDownloadError` / `saveDownloads` are ignored. ORIGIN SCOPE (native): the host pins the origin its own load lands on (`file://` for `html`/bundled `src`, else the remote origin after redirects); the main frame stays on it (a tapped off-origin link opens in the system browser, other off-origin navigations are cancelled) and `data`/`onMessage` reach only the MAIN frame of that origin — never an iframe — matching the web host. Bundled `src` names with `..` are refused; a non-bundled `src` must be http(s).
 
 **Example**
 
@@ -720,8 +720,15 @@ Host a web page/component natively (WKWebView on iOS, Android WebView; `<iframe 
 - Expecting native look-and-feel — content renders as a web view, not native widgets
 - Expecting an unsized WebView to fill the screen — it is 150 high on every target (the iframe default); pass `grow` as a direct child of the `<Stack>` whose remaining space it should take
 - Putting `grow` inside a `<Scroll>` — there is no free space to fill; native drops it with a warning and the view stays 150 high
+- Looking for `window.pyreonPostMessage` once while the page starts and giving up — every host defines it before the page's first script where it can (iOS; Android with androidx.webkit's document-start scripts; web `html`), but on a web `src` page, an Android WebView without that feature or the first page after a cross-origin redirect it appears later. Use it if it is a function, otherwise wait for the `pyreonready` window event (or use `connectWebHost`, whose `emit` queues until then); never poll
+- Starting a download from script with no user gesture, or from an iframe — both hosts refuse it (logged, no `onDownload`); a download must follow a tap or key press in the main frame, one per gesture
+- Expecting `onDownload` to fire on web — the browser downloads from the iframe itself; `onDownload` / `saveDownloads` are native-only
 - Expecting a hosted page to read the location or camera without declaring it — add the permission (AndroidManifest) / usage string (Info.plist); an undeclared one is denied and logged
 - Expecting `target="_blank"` to open inside the view — it hands the URL to the system browser (http(s)/mailto/tel/sms only), keeping the hosted page in place
+- Retrying a failed load by setting the same `src` again — that is not a change and nothing reloads; bump `reloadKey` (e.g. `reloadKey={attempt()}`)
+- Expecting `onError` for a failed image or XHR inside the page, or on web — it reports the MAIN frame only, and only on native (a browser does not expose an iframe load failure)
+- Expecting a failed download in `onError` — `onError` is the page's own load outcome; a download that could not be saved goes to `onDownloadError`
+- Minting a `blob:` download URL while the page is still running its first scripts, under a CSP whose `connect-src` lacks `blob:` — Android may not have seen it minted and has to `fetch` it, which the CSP refuses (`onDownloadError` with reason 'csp'); create the URL in the click handler
 
 **See also:** `Web` · `connectWebHost`
 
@@ -730,7 +737,7 @@ Host a web page/component natively (WKWebView on iOS, Android WebView; `<iframe 
 ### `connectWebHost` `function`
 
 ```ts
-connectWebHost<T>() => { data(): T | undefined; onData(cb: (data: T | undefined) => void): () => void; emit(message: string): void; joinGroup(group: string): void; leaveGroup(): void; relay(message: string): void; onRelay(cb: (message: string) => void): () => void }
+connectWebHost<T>() => { data(): T | undefined; onData(cb: (data: T | undefined) => void): () => void; emit(message: string): void; onReady(cb: () => void): () => void; joinGroup(group: string): void; leaveGroup(): void; relay(message: string): void; onRelay(cb: (message: string) => void): () => void }
 ```
 
 The guest-side glue for the `<WebView>` bridge — the reusable OTHER half of the WebView-host pattern. A web-only-rich component (flow diagram, editor) built as a self-contained bundle runs `connectWebHost()` INSIDE the hosted page (an `<iframe srcdoc>` on web, a WKWebView on iOS, an Android WebView) to read host-pushed props (`data()` / `onData(cb)` fires on every `pyreondata` push) and send events back (`emit(msg)` → the host `onMessage`). Same code on every platform, so a webview-hosted panel is truly 1:1. HOST GROUPS: `joinGroup(name)` puts the page in a group; `relay(msg)` reaches every OTHER hosted page of that group (a sibling iframe on web, a sibling WKWebView / Android WebView natively — the host does the fan-out, since separate pages can never see each other) and `onRelay(cb)` receives what siblings relay; this is how separate hosted pages mirror shared state (a viewport, a selection) with each other. Guest-only: every method is an inert no-op off-browser, so importing it can never crash a build.
@@ -747,6 +754,7 @@ bar.onclick = () => host.emit(String(bar.dataset.id))
 
 - Hand-rolling `window.__pyreonData` / `window.pyreonPostMessage` in the bundle instead of this helper — the two ends can silently drift and the panel stops updating.
 - Calling it in the HOST component (the one rendering `<WebView>`) — it runs in the GUEST bundle inside the WebView, not the host.
+- Polling for the host before the first `emit` — `emit` sends at once when the host's bridge exists and otherwise keeps the message (up to 256) and sends it on the host's `pyreonready` event; `onReady(cb)` runs `cb` at that moment, after the queued messages.
 
 **See also:** `WebView` · `webHostDocument` · `Web / NativeIOS / NativeAndroid`
 
@@ -770,7 +778,7 @@ const html = webHostDocument({ script: BUNDLED_EDITOR_IIFE, css: editorCss })
 **Common mistakes**
 
 - Passing a module (import/export) as `script` — the guest page runs it as a plain inline `<script>`; build to a self-contained IIFE first.
-- Referencing an external asset (CDN font, remote image) — a WKWebView `loadHTMLString` page has no base URL; inline everything (data: URIs, `css`).
+- Referencing an external asset (CDN font, remote image) — a native `html` page is a document at the `file://` URL of the app bundle, not a site; inline everything (data: URIs, `css`).
 
 **See also:** `connectWebHost` · `WebView`
 

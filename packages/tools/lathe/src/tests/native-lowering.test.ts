@@ -98,10 +98,13 @@ describe('generated native modules lower', () => {
   })
 
   it('BISECT LOCK: moving useQuery out of the component body breaks it', () => {
-    // This is the constraint the whole native layout exists to satisfy, and it
-    // fails SILENTLY — PMTC reads a standalone hook as a View and reproduces
-    // `useQuery` verbatim with zero warnings. Without this lock, a future
-    // refactor to "cleaner" generated hooks would look entirely fine.
+    // This is the constraint the whole native layout exists to satisfy. PMTC has
+    // no standalone hook: it inlines a `use*` function into each component that
+    // calls it as `const x = useX()`. A hook no component inlines lowers to
+    // NOTHING — it used to come out as a View around a verbatim `useQuery(`
+    // (which at least failed to build), and then, for a while, vanished with no
+    // warning at all. Without this lock, a future refactor to "cleaner"
+    // generated hooks would look entirely fine.
     //
     // Cut at the FIRST data component rather than a named one. The emit now
     // produces several (one per non-mutating operation), and a rule anchored
@@ -114,12 +117,19 @@ describe('generated native modules lower', () => {
     const broken =
       nativeModule!.contents.slice(0, firstComponent) +
       `export function useListBooks() {\n  return useQuery<Book[]>(() => listBooks.query())\n}\n`
-    const out = transform(broken, { target: 'swift' })
-    expect(out.code).not.toContain('PyreonQuery<')
-    expect(out.code).toContain('useQuery(')
-    // And the verifier must CATCH it rather than trusting the empty warnings.
+    for (const target of ['swift', 'kotlin'] as const) {
+      const out = transform(broken, { target })
+      expect(out.code, target).not.toContain('PyreonQuery<')
+      expect(out.code, target).not.toContain('useListBooks')
+      // Never silent: the compiler names the hook it did not lower.
+      expect(
+        out.warnings.filter((w) => w.startsWith('useListBooks() is a hook that is not inlined') && w.includes('not lowered')),
+        target,
+      ).toHaveLength(1)
+    }
+    // And the verifier must CATCH it: the module does not lower its query.
     const report = verifyNative([{ path: 'x.native.tsx', contents: broken }], transform)
-    expect(report.files.every((f) => f.verdict === 'broken')).toBe(true)
+    expect(report.files.map((f) => f.verdict)).toEqual(['web-only', 'web-only'])
   })
 
   it('BISECT LOCK: splitting the client into another file breaks lowering', () => {

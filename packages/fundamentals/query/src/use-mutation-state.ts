@@ -2,7 +2,7 @@ import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { effect, signal } from '@pyreon/reactivity'
 import type { Mutation, MutationFilters, MutationState } from '@tanstack/query-core'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 
 export interface UseMutationStateOptions<TResult = MutationState> {
   /** Narrow which mutations to read (status, mutationKey, predicate). */
@@ -30,7 +30,7 @@ export interface UseMutationStateOptions<TResult = MutationState> {
 export function useMutationState<TResult = MutationState>(
   options: () => UseMutationStateOptions<TResult> = () => ({}),
 ): Signal<TResult[]> {
-  const client = useQueryClient()
+  const client = _useHookClient()
   const cache = client.getMutationCache()
 
   const snapshot = (): TResult[] => {

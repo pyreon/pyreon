@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/form",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Signal-based form management for Pyreon",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/form#readme",
   "bugs": {
@@ -47,6 +47,9 @@
       "import": "./lib/internal.js",
       "types": "./lib/types/internal.d.ts"
     }
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

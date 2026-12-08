@@ -1,3 +1,4 @@
+import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -6,13 +7,16 @@ import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
+import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
-import { resolveConfig } from './config'
+import { adoptRouteBase } from './adopt-route-base'
+import { isRelativeBase, resolveConfig } from './config'
+import { isRoutePath } from './route-path'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
@@ -89,12 +93,12 @@ import { seoPlugin } from "./seo";
 import { ssgPlugin } from "./ssg-plugin";
 import { ssrPlugin } from "./ssr-plugin";
 import { themeScript } from "./theme";
-import { clientFlagsPlugin } from "./client-flags-plugin";
+import { clientFlagsPlugin, mayDeclareIslandsOnly, rulesDeclareHydrate } from "./client-flags-plugin";
 import { serializeServerConfig } from "./server-config";
 import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
-import { withSilent } from "@pyreon/reactivity";
+import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
 
 const VIRTUAL_ROUTES_ID = "virtual:zero/routes";
 
@@ -182,31 +186,21 @@ export function argvHasPortFlag(argv: readonly string[] = process.argv): boolean
 }
 
 /**
- * Detects `--base` / `--base=PATH` in `process.argv`. Same shape as
- * `argvHasPortFlag` — the plugin's `config()` hook returns `base:
- * config.base` (default `/`) which empirically beats Vite's `--base`
- * CLI flag in the merge order, silently swallowing it. When the CLI
- * was invoked with `--base=X`, the plugin must skip its default so
- * the CLI flag wins (see the comment at the base-handling block in
- * `zeroPlugin()` for the full precedence model).
+ * A relative Vite base (`./`) makes every asset URL relative to the HTML file.
+ * That only works when every HTML file sits in the output root — a SPA's one
+ * `index.html`. Prerendered or server-rendered pages live at any depth
+ * (`about/index.html`, `/blog/post`), where `./assets/…` resolves to
+ * `/about/assets/…` and 404s. Reject it there with the fix, rather than
+ * shipping pages that load nothing below the root.
  *
- * The same bug class was already fixed for `--port`; this is the
- * `base` counterpart. Bisect-verified: removing the
- * `argvHasBaseFlag() && !zeroBaseExplicit` guard at the call site
- * causes `vite build --base=/sub/` to emit assets at root paths
- * instead of `/sub/assets/…`.
- *
- * Exported for testing only (the plugin uses it internally).
- *
- * @internal
+ * @internal Exported for testing.
  */
-export function argvHasBaseFlag(argv: readonly string[] = process.argv): boolean {
-	for (let i = 0; i < argv.length; i++) {
-		const a = argv[i];
-		if (a === "--base") return true;
-		if (a !== undefined && a.startsWith("--base=")) return true;
-	}
-	return false;
+export function assertSupportedBase(assetBase: string | undefined, mode: string | undefined, isBuild: boolean): void {
+	if (!isBuild || assetBase === undefined || !isRelativeBase(assetBase) || mode === "spa") return;
+	throw new Error(
+		`[Pyreon] A relative base (\`${assetBase || "''"}\`) is not supported with zero mode "${mode}": its pages are written at every depth (about/index.html), where relative asset URLs resolve under the page and 404. ` +
+			"Use an absolute path for a sub-path deploy (`zero({ base: '/docs/' })` or `vite build --base /docs/`), a full URL for assets on a CDN (`base: 'https://cdn.example.com/app/'`), or mode: 'spa' for a single relative index.html.",
+	);
 }
 
 /**
@@ -424,19 +418,19 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			isBuild = resolvedConfig.command === "build";
 			routesDir = `${root}/src/routes`;
 			proxyContexts = Object.keys(resolvedConfig.server?.proxy ?? {});
-			// Sync `__ZERO_BASE__` to the FINAL resolved base. The config()
-			// hook above seeds it with `config.base` (the zero({base})
-			// value), but when `vite --base=/X/` wins precedence (because
-			// argvHasBaseFlag fires and userConfig.base was undefined), the
-			// resolved base differs. Without this sync, `startClient` and
-			// the SSG entry would set the router base to '/' while Vite
-			// serves assets at /X/ — RouterLink hrefs would resolve to the
-			// wrong paths and 404 on navigation. configResolved runs before
-			// any transform sees the define values, so mutating it here is
-			// the supported way to keep the build-time constant aligned.
-			if (resolvedConfig.define && resolvedConfig.base !== undefined) {
-				resolvedConfig.define.__ZERO_BASE__ = JSON.stringify(
-					resolvedConfig.base,
+			// Two bases (see `routeBaseOf` in config.ts): the ROUTE base the
+			// router, `__ZERO_BASE__` and the server use, and the ASSET base —
+			// Vite's resolved `base`, which may be `./` or a CDN URL. Using the
+			// asset base for routes made every link `/https://cdn…/about`.
+			assertSupportedBase(resolvedConfig.base, config.mode, isBuild);
+			adoptRouteBase(config, userConfig.base, resolvedConfig.base);
+			// `config()` seeded these defines with zero's own base; the final
+			// route base can differ (a CLI / vite.config base), so rewrite
+			// them here — configResolved runs before any transform reads them.
+			if (resolvedConfig.define) {
+				resolvedConfig.define.__ZERO_BASE__ = JSON.stringify(config.base);
+				resolvedConfig.define.__ZERO_SERVER_CONFIG__ = JSON.stringify(
+					serializeServerConfig(config).value,
 				);
 			}
 		},
@@ -567,6 +561,14 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		},
 
 		configureServer(server) {
+			// The dev render imports lazy route modules, and one can reach a
+			// package this process already loaded with the Vite config
+			// (pyreon.dev's blog plugin loads `@pyreon/zero-content`'s lib; the
+			// route loads its source through the SSR graph). That pair is
+			// expected, so each package loaded so far may register ONE more
+			// location; a real duplicate (a third copy, or two copies of a
+			// package the config never loaded) still throws with both paths.
+			allowSecondCopyOfRegistered();
 			// PZ-11 — visibility: when the user configures `server.proxy`,
 			// zero's dev middlewares yield matching URLs to Vite's proxy
 			// (registered downstream). Say so once — the original bug report
@@ -633,7 +635,20 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// matched route server-side instead of serving the SPA shell.
 			// Runs BEFORE the 404 handler so matched routes are SSR'd and
 			// unmatched ones fall through to the 404 handler.
-			if (config.mode === "ssr") {
+			//
+			// In the other server-rendered modes (ssg, isr, auto) it renders
+			// only the islands-only pages (#4371): production serves them as
+			// server HTML whose islands alone hydrate, and the SPA shell made
+			// dev mount the whole app there instead (a handler outside an
+			// island ran in dev and did nothing in production; pyreon.dev's
+			// page was empty under its old client). Registered only when a
+			// route file or a rule can declare `hydrate`.
+			const devSsrAll = config.mode === "ssr";
+			const devSsrIslandsOnly =
+				!devSsrAll &&
+				config.mode !== "spa" &&
+				(rulesDeclareHydrate(userConfig) || mayDeclareIslandsOnly(join(root, "src", "routes")));
+			if (devSsrAll || devSsrIslandsOnly) {
 				server.middlewares.use((req, res, next) => {
 					const accept = req.headers.accept ?? "";
 					if (!accept.includes("text/html") && !accept.includes("*/*"))
@@ -656,6 +671,15 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					)
 						return next();
 
+					// Every page in `ssr` mode; otherwise only an islands-only one
+					// (an unmatched URL falls through to the 404 handler).
+					const render = () => {
+						if (devSsrAll) return runSsr();
+						islandsOnlyPageRoute(server, pathname).then(
+							(islandsOnly) => (islandsOnly ? runSsr() : next()),
+							() => next(),
+						);
+					};
 					const runSsr = () => {
 						// Build a Web Request from the Node IncomingMessage so loaders
 						// can read cookies / auth headers via `ctx.request` and call
@@ -750,7 +774,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					if (pathname.startsWith("/api/")) {
 						pageRouteMatches(server, pathname).then(
 							(matches) => {
-								if (matches) runSsr();
+								if (matches) render();
 								else next();
 							},
 							() => next(),
@@ -758,7 +782,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						return;
 					}
 
-					runSsr();
+					render();
 				});
 			}
 
@@ -918,7 +942,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			});
 		},
 
-		config(viteUserConfig, configEnv: ConfigEnv) {
+		async config(viteUserConfig, configEnv: ConfigEnv) {
 			// Discover all @pyreon/* packages installed in node_modules.
 			// The "bun" export condition points to TS source — esbuild's
 			// dep optimizer would compile them with the wrong JSX runtime.
@@ -928,7 +952,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// Snapshot public (ZERO_PUBLIC_*) env for build-time inlining — read
 			// once here from `.env*` + shell env; both client and SSR bundles get
 			// the SAME values so `publicEnv()` is hydration-consistent.
-			const publicEnvVars = loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
+			const publicEnvVars = await loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
 
 			// Router loader flag (production builds only). `false` compiles the
 			// router's loader engine out of the bundle (~0.9–1 KB gz); `true` folds
@@ -1030,39 +1054,23 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				...(userConfig.port === undefined && argvHasPortFlag()
 					? {}
 					: { server: { port: config.port } }),
-				// Propagate `zero({ base })` to Vite's `base` config — that's
+				// Propagate an EXPLICIT `zero({ base })` to Vite's `base` — that's
 				// what controls asset URL rewriting in the built HTML/JS
 				// (`<script src="/blog/assets/…">`).
 				//
-				// Precedence (CLI > user vite.config > zero({base}) > '/'):
-				//   1. `vite --base=/X/` → argvHasBaseFlag() === true AND
-				//      userConfig.base undefined → plugin omits `base`
-				//      entirely → CLI value wins.
-				//   2. `vite.config.ts { base: '/X/' }` → user config beats
-				//      plugin in Vite's merge order automatically — no
-				//      special handling needed.
-				//   3. `zero({ base: '/X/' })` → resolved into `config.base`
-				//      → returned here.
-				//   4. Default `/` — when no other source set a base.
-				//
-				// Pre-fix this was unconditional `base: config.base`, which
-				// silently swallowed the CLI `--base` flag (plugin BASE
-				// returns of the default `/` won the merge against CLI in
-				// every empirically tested case — the same bug class already
-				// fixed for `--port` via argvHasPortFlag). Symptom: `vite
-				// build --base=/sub/` emitted `<script src="/assets/…">`
-				// instead of `/sub/assets/…`, so every asset 404'd on a
-				// subpath deploy. Discovered when the docs site preview
-				// deploy at /pyreon/ shipped a white screen.
-				//
-				// `__ZERO_BASE__` define ALWAYS reflects config.base here
-				// because that's what `startClient` / `createApp` read for
-				// router base prefix matching. When the CLI flag is what's
-				// actually applied (case 1), `configResolved` overrides
-				// this define with the FINAL resolved value.
-				...(userConfig.base === undefined && argvHasBaseFlag()
-					? {}
-					: { base: config.base }),
+				// Precedence: `zero({ base })` > Vite's own base (the CLI
+				// `--base`, an inline `build({ base })`, or `vite.config.base`,
+				// ordered by Vite) > '/'. A plugin's `config()` return is
+				// merged OVER the user config, so returning the DEFAULT `/`
+				// here silently swallowed every Vite-level base — the CLI flag
+				// (once patched with an argv sniff, PR #1395), a programmatic
+				// `build({ base })` (loom's static site, #4391) and
+				// `vite.config.base` alike. Return a base only when zero was
+				// given one; otherwise Vite's resolved base stands, and
+				// `configResolved` makes every zero consumer (`__ZERO_BASE__`,
+				// the server config, SSG preloads, CSS/OG URLs, fonts) follow
+				// that FINAL value.
+				...(userConfig.base !== undefined ? { base: config.base } : {}),
 				define: {
 					__ZERO_MODE__: JSON.stringify(config.mode),
 					__ZERO_BASE__: JSON.stringify(config.base),
@@ -1546,14 +1554,31 @@ async function dispatchDevPipeline(
 		locals: {},
 	};
 	if (req.socket?.remoteAddress) ctx.locals.remoteAddress = req.socket.remoteAddress;
+	// This pipeline is the outermost entry in dev: it runs the request's
+	// response hooks, as `createServer` does in production. A reported error
+	// (a failed server action) reaches them marked as reported.
+	claimResponseHooks(webReq);
+	ctx.reportError = (err) => recordResponseError(webReq, err, true);
 
 	// `/api/*` that no pipeline middleware, fs API route or page route claimed belongs to the user's own dev middleware
 	// (`configureServer`, registered after Zero's) — the same W24 carve-out the SSR and 404 handlers apply. Answering
 	// 405 here swallowed every non-GET to it (`POST /api/send` of a plugin-hosted backend).
 	const apiOwnedDownstream =
 		url.pathname.startsWith("/api/") && !(await pageRouteMatches(server, url.pathname).catch(() => false));
+	// Response hooks (a logger, compression) see every dev response, as
+	// production's `createServer` applies them: a pipeline answer here, a
+	// failure here, and whatever answers a request that falls through (the
+	// dev SSR render, Vite's SPA shell), observed when its response closes.
+	let answered: Response | void;
+	try {
+		answered = await runRequestPipeline(pipeline, ctx);
+	} catch (err) {
+		recordResponseError(webReq, err);
+		await applyResponseHooks(webReq, new Response(null, { status: 500 }));
+		throw err;
+	}
 	const response =
-		(await runRequestPipeline(pipeline, ctx)) ??
+		answered ??
 		// Nothing answered a non-GET/HEAD: production's handler replies
 		// 405/204 here. Page form actions (a route `action` export or
 		// `?_action=`) are pipeline middleware, so they answer first and
@@ -1561,9 +1586,12 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		sendWebResponse(res, response);
+		sendWebResponse(res, await applyResponseHooks(webReq, response));
 		return true;
 	}
+	res.once("close", () => {
+		void applyResponseHooks(webReq, new Response(null, { status: res.statusCode }));
+	});
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
 	// Headers a middleware set for the PAGE (CSP, security headers, cookies)
 	// apply to whatever answers next — the dev SSR render or Vite's SPA shell.
@@ -1603,6 +1631,28 @@ async function renderDevActionPage(
 	}
 	headers.set("Content-Type", "text/html; charset=utf-8");
 	return new Response(result.html, { status: result.status, headers });
+}
+
+/**
+ * Is `pathname` an islands-only page (`meta.hydrate: 'islands'` on its
+ * resolved chain, the value `renderPage` keys on)? Read through the dev SSR
+ * module graph, so it follows route edits like the render does.
+ */
+async function islandsOnlyPageRoute(
+	server: ViteDevServer,
+	pathname: string,
+): Promise<boolean> {
+	const mod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
+	const router = (await ssrLoadModuleQuiet(
+		server,
+		"@pyreon/router",
+	)) as unknown as typeof import("@pyreon/router");
+	const resolved = router.resolveRoute(
+		withoutRouteBase(pathname, devRouteBase(server)),
+		mod.routes as import("@pyreon/router").RouteRecord[],
+	);
+
+	return resolved.matched.length > 0 && (resolved.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
 }
 
 /**
@@ -1728,6 +1778,26 @@ const devSsrErrorContext = new WeakMap<
  *   6. Inject everything into the user's transformed index.html (so Vite
  *      still gets a chance to inject its HMR client + JSX runtime prelude)
  */
+/** `pathname` with the route base removed when it is under it (else unchanged). */
+function withoutRouteBase(pathname: string, routeBase: string): string {
+	const base = routeBase.replace(/\/+$/, "");
+	if (!base) return pathname;
+	if (pathname === base) return "/";
+	return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname;
+}
+
+/** The route base the dev server renders under (`__ZERO_BASE__`). */
+function devRouteBase(server: ViteDevServer): string {
+	const raw = server.config.define?.__ZERO_BASE__;
+	if (typeof raw !== "string") return "/";
+	try {
+		const value: unknown = JSON.parse(raw);
+		return typeof value === "string" && isRoutePath(value) ? value : "/";
+	} catch {
+		return "/";
+	}
+}
+
 async function renderSsr(
 	server: ViteDevServer,
 	root: string,
@@ -1791,10 +1861,19 @@ async function renderSsr(
 	// query-preserving action all read it. Pathname-only here made dev render
 	// every page as if its query were empty — an SSR/hydration mismatch.
 	const routerPath = pathname + (req ? new URL(req.url).search : "");
+	// The ROUTE base, from the same define the client and the SSG entry read
+	// (set in `configResolved`). zero's SSR middleware is registered BEFORE
+	// Vite's base middleware, so `pathname` normally still carries the base;
+	// `withoutRouteBase` below accepts it with or without. Without the base here
+	// every dev-rendered link dropped it (`<a href="/about">` under
+	// `--base /blog/`), every page rendered the loading fallback, and the
+	// hydrated client, which does have it, disagreed with the server HTML.
+	const routeBase = devRouteBase(server);
 	const { App, router: routerInst } = appMod.createApp({
 		routes: routes as import("@pyreon/router").RouteRecord[],
 		routerMode: "history",
 		url: routerPath,
+		...(routeBase !== "/" ? { base: routeBase } : {}),
 	});
 
 	// M1.2 — Unmatched URLs no longer bail to a static 404 page here; the
@@ -1816,7 +1895,11 @@ async function renderSsr(
 		result = await serverPkg.renderPage(
 			App as Parameters<typeof serverPkg.renderPage>[0],
 			routerInst as Parameters<typeof serverPkg.renderPage>[1],
-			routerPath,
+			// The router strips its base from `url`; renderPage preloads and
+			// matches the path it is given, so that must be base-less too
+			// (`/blog/about` matched nothing, and dev rendered the loading
+			// fallback for every page under a base).
+			withoutRouteBase(pathname, routeBase) + (req ? new URL(req.url).search : ""),
 			{
 				...(req ? { request: req } : {}),
 				...(locals ? { locals } : {}),
@@ -1870,9 +1953,17 @@ async function renderSsr(
  */
 export function fillDevTemplate(
 	template: string,
-	result: { head: string; appHtml: string; loaderScript: string },
+	result: {
+		head: string;
+		appHtml: string;
+		loaderScript: string;
+		htmlAttrs?: Record<string, string> | undefined;
+		bodyAttrs?: Record<string, string> | undefined;
+	},
 ): string {
-	return template
+	// `useHead({ htmlAttrs, bodyAttrs })` into the template's own tags first,
+	// as production does (`injectIntoTemplate`, `processCompiledTemplate`).
+	return applyDocumentAttrs(template, result.htmlAttrs, result.bodyAttrs)
 		.replace("<!--pyreon-head-->", () => result.head)
 		.replace("<!--pyreon-app-->", () => result.appHtml)
 		.replace("<!--pyreon-scripts-->", () => result.loaderScript);

@@ -15,6 +15,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { actionId } from '../../actions-transform'
 import { zeroPlugin } from '../../vite-plugin'
@@ -40,6 +41,7 @@ let server = ''
 beforeAll(async () => {
   await rm(DIST, { recursive: true, force: true })
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',

@@ -421,6 +421,23 @@ export function Counter() {
       de: { hello: 'Hallo!', welcome: 'Hallo {{name}}!', items_one: '{{count}} Stück', items_other: '{{count}} Stücke' },
     },
   })
+  // A locale with FOUR plural categories. German and English only ever pick
+  // `_one` or `_other`, so they cannot show that the native runtimes evaluate
+  // the CLDR rules. Polish picks `_many` for 0, `_one` for 1 and `_few` for
+  // 2 to 4. `_other` (fractions only in Polish) carries a different word, so a
+  // runtime that fell back to `_other` for 0 would render "0 pliku" and fail
+  // the device assertion.
+  const filesI18n = createI18n({
+    locale: 'pl',
+    messages: {
+      pl: {
+        files_one: '{{count}} plik',
+        files_few: '{{count}} pliki',
+        files_many: '{{count}} plików',
+        files_other: '{{count}} pliku',
+      },
+    },
+  })
   // Tier-2 state-machine proof — `createMachine({ initial, states })` (from
   // `@pyreon/machine`) lowers to the PyreonMachine reactive container (iOS
   // `@State private var power = PyreonMachine(initial: "off", transitions: […])`,
@@ -525,6 +542,9 @@ export function Counter() {
           (_other), 1 → "1 Stück" (_one), 2 → "2 Stücke" (_other). */}
       <Text data-testid="i18n-interp">{i18n.t('welcome', { name: 'Vit' })}</Text>
       <Text data-testid="i18n-plural">{i18n.t('items', { count: count })}</Text>
+      {/* Polish plural categories on the same count: 0 → "0 plików" (_many),
+          1 → "1 plik" (_one), 2 → "2 pliki" (_few). */}
+      <Text data-testid="i18n-plural-pl">{filesI18n.t('files', { count: count })}</Text>
       <Text>Power: {power()}</Text>
       <Text>Notes: {noteCount}</Text>
       <Text>Lock: {lockStatus}</Text>

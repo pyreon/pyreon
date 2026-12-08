@@ -22,8 +22,9 @@
 import { runRivalBench, type Arm } from '../../../../scripts/bench/rivals-harness'
 
 // `isServer` is a module-load constant: define a document global BEFORE any
-// Pyreon module loads so the client path (live setLocale, effects) is the one measured.
-Reflect.set(globalThis, 'document', {})
+// Pyreon module loads so the client path (live setLocale, effects) is the one measured. The clock's tickers listen
+// for `visibilitychange`, so the stub carries the listener API and a visible page.
+Reflect.set(globalThis, 'document', { hidden: false, addEventListener() {}, removeEventListener() {} })
 const { effect, effectScope, signal } = await import('@pyreon/reactivity')
 const reactive = await import('../lib/index.js')
 const ambient = await import('@pyreon/ambient')
@@ -246,6 +247,8 @@ await runRivalBench<Id>({
         }
       }
     }
+    // The last Pyreon fixture's tickers hold live timers, which would keep this orchestrator process from exiting.
+    ambientTesting.resetClockState()
     // Operation 1. Each arm, in its own fixture: after every switch ALL 1,000 bindings equal the raw Intl text for the active locale.
     for (const arm of ARMS) {
       const fx = build(arm.id)

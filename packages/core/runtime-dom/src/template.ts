@@ -1,5 +1,5 @@
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { _childText, _isStructuralChild } from '@pyreon/core/internal'
+import { _isStructuralChild } from '@pyreon/core/internal'
 import { getContextOwner } from '@pyreon/reactivity'
 import {
   _noopDispose,
@@ -7,10 +7,12 @@ import {
   _rdLabelBinding,
   _rdLabelDirect,
   _rdNodeId,
+  _rdNoteTarget,
   _rdOpenBindingFrame,
   _renderBind,
 } from '@pyreon/reactivity/internal'
 import { _tagTextBinding } from './binding-registry'
+import { textChanged, textValue, type TextValue } from './text-value'
 import { _takeParkedRange, hasParkedRange, isMidSlotText, peekParkedRange } from './slot-brands'
 import {
   _adoptParkedText,
@@ -116,8 +118,8 @@ function _isMountableTextValue(v: unknown): boolean {
 }
 
 /**
- * Replace `node`'s children with ONE text node holding `text` — the
- * `textContent =` write, except that a NUMBER reaches the DOM unconverted.
+ * Replace `node`'s children with ONE text node holding `text` — a
+ * `textContent =` write, with a NUMBER handed to the DOM unconverted.
  *
  * Why a number is never `String()`-ed here: JS-side Number→String of more than
  * ~200 distinct integers makes V8 grow its Number→String cache
@@ -126,12 +128,14 @@ function _isMountableTextValue(v: unknown): boolean {
  * `ToString`, so the characters are identical) does not touch that cache. A
  * `<For>` of rows rendering `{row.id}` paid the 64 KB once per page.
  *
- * Why not `textContent = n`: happy-dom writes `''` for a falsy number (`0`,
- * `NaN`). `replaceChildren(n)` converts per the spec in every environment.
+ * Why `textContent` and not `replaceChildren(n)` / `append(n)` /
+ * `createTextNode(n)`: it is the cheapest of them in Chromium, ~21 µs less per
+ * 1,000 row-id cells than `replaceChildren(n)` on the row board's create path.
+ * happy-dom writes `''` for `textContent = 0` / `NaN`; that is fixed in the
+ * test setup (`vitest.setup.ts`), never bent around here.
  */
 function _replaceText(node: Element, text: string | number): void {
-  if (typeof text === 'number') node.replaceChildren(text as unknown as string)
-  else node.textContent = text
+  node.textContent = text as string
 }
 
 /**
@@ -168,7 +172,7 @@ export function _setChild(node: Element, value: unknown): void {
   // or mounted fresh where user code filled it.
   if (typeof value === 'function' || _isMountableTextValue(value)) {
     if (!_freshBind && _slotHydrator !== null) {
-      ownByScope(_slotHydrator(value as never, node, null))
+      ownByScope(_slotHydrator(value as never, node, null, 1))
       return
     }
     // The element leaves as a unit with its template, so the mount needs only
@@ -186,11 +190,10 @@ export function _setChild(node: Element, value: unknown): void {
     // skipped (`textContent =` would replace any children regardless).
     const fc = _freshBind ? null : node.firstChild
     // The shared child-text rule (`_childText`), never the DOM's own coercion:
-    // `textContent = ['a', 'b']` renders `a,b` where SSR renders `ab`, and the
-    // DOM's handling of a number is not even uniform across implementations
-    // (happy-dom writes `''` for `0`). A string, the dominant value, skips the
-    // call. A NUMBER is handed to the DOM unconverted (see `_replaceText`).
-    const text = typeof value === 'string' || typeof value === 'number' ? value : _childText(value)
+    // `textContent = ['a', 'b']` renders `a,b` where SSR renders `ab`. A
+    // string, the dominant value, skips the call. A NUMBER is handed to the DOM
+    // unconverted (see `_replaceText`).
+    const text = textValue(value)
     // Dev, adopting: the same write, reported if it changed the server's text
     // (#4419). A separate block so production keeps exactly the write below:
     // neither consumes a #4599 region's mark, so `_settleRegions` treats the
@@ -251,7 +254,7 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // child list, so it is handed over as `_mountSlot` hands over its own.
   const open = isRangeOpen(placeholder)
   if (_slotHydrator !== null && (open || (!isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)))) {
-    ownByScope(_slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null))
+    ownByScope(_slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null, 1))
     return
   }
   // A function is an accessor (see `_setChild`) — mount it reactively.
@@ -264,7 +267,7 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
     // "null" (and "false", and `a,b` for an array) on the page where SSR
     // renders nothing / `ab`. A number reaches the DOM unconverted (see
     // `_replaceText`); `createTextNode` and `Text.data` convert it per the spec.
-    const text = (typeof value === 'string' || typeof value === 'number' ? value : _childText(value)) as string
+    const text = textValue(value) as string
     if (!isMidSlotText(placeholder)) {
       parent.replaceChild(document.createTextNode(text), placeholder)
     } else if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
@@ -406,16 +409,17 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
     // functions (a VNode, an accessor) keep the general path below.
     const v = d.value as unknown
     if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {
-      // A number on a FRESH clone goes to the DOM unconverted (see
-      // `_replaceText`); an adopted node keeps the string read-back below.
-      if (typeof v === 'number' && _freshBind) {
-        node.data = v as unknown as string
+      // A number goes to the DOM unconverted (see `text-value.ts`). A FRESH
+      // clone is written outright; an adopted node only when its server text
+      // differs.
+      const next = textValue(v)
+      if (_freshBind) {
+        node.data = next as string
         return _noopDispose
       }
-      const next = v == null || typeof v === 'boolean' ? '' : String(v as string | number)
       if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
         reportFirstText(node, v, next, 'reactive')
-      if (node.data !== next) node.data = next
+      if (textChanged(next, node.data)) node.data = next as string
 
       return _noopDispose
     }
@@ -435,27 +439,22 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
  */
 function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType<typeof getContextOwner>): () => void {
   let core: PolyTextCore | null = null
-  // Last string written — same read-back saving as the fast path above.
-  let written: string | null | undefined = null
+  // Last value written, raw — same read-back saving as the fast path above.
+  let written: TextValue | null | undefined = null
   const disposeEffect = _renderBind(() => {
     const v = fn()
     if (core !== null) {
       core.apply(v as VNodeChild)
       return
     }
-    const next =
-      v == null || typeof v === 'boolean'
-        ? ''
-        : typeof v === 'object'
-          ? _childText(v)
-          : String(v as string | number)
+    const next = textValue(v)
     if (written === null) {
       written = _freshBind ? undefined : node.data
       // Dev: the first write into ADOPTED server text (#4419).
       if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
         reportFirstText(node, v, next, 'reactive')
     }
-    if (next !== written) {
+    if (textChanged(next, written)) {
       if (typeof v === 'object' && v !== null && _isMountableTextValue(v)) {
         const parent = node.parentNode
         if (parent !== null) {
@@ -465,7 +464,8 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
         }
       }
       if (process.env.NODE_ENV !== 'production') _warnTextCoercion(v, node)
-      node.data = next
+      // A number goes to the DOM unconverted (see `text-value.ts`).
+      node.data = next as string
       written = next
     }
   })
@@ -503,29 +503,27 @@ export function _bindText(
     // an upgrade, the combined cleanup after one. The returned disposer reads it
     // late so ONE stable function survives the subscriber swap.
     let disposer: (() => void) | null = null
-    // The string this binding last wrote. Comparing against it instead of
-    // reading `node.data` back saves a DOM read (and the string it returns) on
-    // every update. `null` until the first call, which reads the node once so a
-    // hydration-adopted node whose server text already matches is not rewritten.
+    // The value this binding last wrote, RAW (a number stays a number, see
+    // `text-value.ts`). Comparing against it instead of reading `node.data`
+    // back saves a DOM read (and the string it returns) on every update.
+    // `null` until the first call, which reads the node once so a
+    // hydration-adopted node whose server text already matches is not
+    // rewritten (`textChanged` compares a number with that text by the DOM's
+    // own conversion).
     // `undefined` = the first call ran on a FRESH clone, where the current text
     // is the template placeholder and nothing needs preserving: write
     // unconditionally instead of reading the node back.
-    let written: string | null | undefined = null
+    let written: TextValue | null | undefined = null
     const textUpdate = () => {
       const v = source._v
-      const next =
-      v == null || typeof v === 'boolean'
-        ? ''
-        : typeof v === 'object'
-          ? _childText(v)
-          : String(v as string | number)
+      const next = textValue(v)
       if (written === null) {
         written = _freshBind ? undefined : node.data
         // Dev: the first write into ADOPTED server text (#4419).
         if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind)
           reportFirstText(node, v, next, 'reactive')
       }
-      if (next !== written) {
+      if (textChanged(next, written)) {
         // Value actually changed — the ONLY place the upgrade check runs, never
         // on the no-change hot path. Strings and numbers short-circuit on typeof.
         if (typeof v === 'object' && v !== null && _isMountableTextValue(v)) {
@@ -551,7 +549,7 @@ export function _bindText(
           // through to the historical String() coercion + dev warning.
         }
         if (process.env.NODE_ENV !== 'production') _warnTextCoercion(v, node)
-        node.data = next
+        node.data = next as string
         written = next
       }
     }
@@ -579,6 +577,22 @@ export function _bindText(
   // Fallback: bare callable. Use the compiler-provided receiver/caller when
   // present (it preserves `this` for member-expression sources).
   return bindTextTracked(resolveSlowCaller(source, caller, receiver), node, ownerAtSetup)
+}
+
+// ─── Compiled text sink ──────────────────────────────────────────────────────
+
+/**
+ * Compiled sink for a text node that a single-source updater writes with an
+ * already-formatted value: a signal method call (`{n().toFixed(2)}` →
+ * `_bindDirect(n, (v) => _setText(t, v.toFixed(2)))`) and a selector ternary
+ * (`{isSel(k) ? 'X' : 'Y'}` → `sel.subscribe(k, (m) => _setText(t, …))`).
+ * The write is the raw `.data` assignment those updaters always made; the
+ * helper exists so the write is reported to devtools (#4446), as every other
+ * compiled sink's is (`_setAttr`, `_setClass`, …).
+ */
+export function _setText(node: Text, value: unknown): void {
+  if (process.env.NODE_ENV !== 'production') _rdNoteTarget(node, 'text')
+  node.data = value as string
 }
 
 // ─── Direct signal binding (bypasses effect system) ──────────────────────────
@@ -618,11 +632,17 @@ export function _bindDirect(
     // binding, then the node `direct()` registered is labelled (`dom` when no
     // setter reported a write) and its disposer tagged. One body for both
     // builds: in production the dev calls fold away and `dispose` collapses
-    // into the return. No try/finally — Bun keeps an emptied `finally {}`; see
-    // `renderEffect` for why a frame left open by a throw is harmless.
-    if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
-    updater(source._v)
-    if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
+    // into the return. The frame closes in a `finally` (dev branch only — Bun
+    // keeps an emptied `finally {}`, see `renderEffect`), so a throwing
+    // updater cannot leave it open.
+    if (process.env.NODE_ENV !== 'production') {
+      _rdOpenBindingFrame()
+      try {
+        updater(source._v)
+      } finally {
+        _rdCloseBindingFrame()
+      }
+    } else updater(source._v)
     const dispose = source.direct(() => updater(source._v))
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(dispose, 1)
 
@@ -1109,30 +1129,21 @@ export function _tpl(
  * exactly what `<Show>` does — on hide then show, and on a `when` re-run — so a
  * `<Show>` toggled twice froze its content at the first value.
  *
- * This item remembers how it was made. Its cleanup marks it dead, and
- * `__revive()` (called by `mountChild` before re-inserting) builds a fresh clone
- * and re-runs `bind` against it — the same thing a first mount does, so a revived
- * item is indistinguishable from a new one. The item's identity is stable across
- * revivals, which is what lets a boundary recognize "the same value" and skip an
- * unnecessary teardown.
+ * This item remembers how it was made. Its cleanup marks it dead, and its next
+ * use (the `el` read of whichever boundary mounts it again — `mountChild`, the
+ * keyed reconciler, hydration) builds a fresh clone and re-runs `bind` against
+ * it — the same thing a first mount does, so a revived item is
+ * indistinguishable from a new one. No boundary checks anything: the revival
+ * is the item's own, so a consumer cannot forget it. The item's identity is
+ * stable across revivals, which is what lets a boundary recognize "the same
+ * value" and skip an unnecessary teardown. A teardown must read `el` BEFORE it
+ * calls `cleanup` (a read after it is a new use and builds again).
  *
  * Cost is paid only by templates emitted in a component-child position and by
  * keyed roots (one object per item, the disposer closure on first mount);
  * `<For>` rows and unkeyed component roots stay on the plain path. The class is
  * `RemountableItem`, below.
  */
-/**
- * A `_tpl` item built with the compiler's re-mountable flag. `__dead` is true once
- * its cleanup has run (its bindings are disposed and the DOM it holds is dead);
- * a mount boundary that mounts the SAME item again must call `__revive()` first,
- * or it would re-insert an element nothing updates. Kept here rather than on
- * core's `NativeItem`: only the template runtime creates and consumes it.
- */
-export interface RemountableNativeItem extends NativeItem {
-  readonly __dead: boolean
-  __revive(): void
-}
-
 /**
  * The re-mountable item, as ONE object per call. Built on FIRST USE, not at
  * creation: a compiled component child is created while its parent's JSX
@@ -1155,9 +1166,9 @@ class RemountableItem {
   readonly __isNative = true as const
   // One-letter fields: property names survive minification, and this class
   // ships in every bundle that compiles a component child.
-  /** The current build, null until first use and after `__revive()`. */
+  /** The current build, null until first use. */
   private c: NativeItem | null = null
-  /** Dead: the cleanup ran, so a re-mount must rebuild first. */
+  /** Dead: the cleanup ran, so the next use rebuilds (see `built`). */
   private d = false
   /** The stable disposer handed out by `cleanup`, made on first read. */
   private x: (() => void) | null = null
@@ -1171,7 +1182,19 @@ class RemountableItem {
     readonly key: string | number | null,
   ) {}
 
+  // A DEAD item rebuilds on its next use. The item revives itself rather than
+  // asking each mount boundary to check first: a boundary that skipped the
+  // check (the keyed reconciler's `renderInto` did) re-inserted the disposed
+  // build, and a memoised keyed row closed and reopened never updated again.
+  // Every first-use read (`el`, `__deferred`, `__adoptAt`) goes through here,
+  // so every consumer mounts a live build. The flip side is a contract on
+  // TEARDOWN: read `el` BEFORE calling `cleanup`, or the read builds again.
+  // One branch on a field for the never-dead case; nothing allocated.
   private built(): NativeItem {
+    if (this.d) {
+      this.d = false
+      this.c = null
+    }
     return (this.c ??= _tpl(this.h, this.b, this.f))
   }
 
@@ -1181,20 +1204,14 @@ class RemountableItem {
 
   // Always a function: even a bind with no disposers must mark the item dead.
   // The same function on every read — callers keep it as the row's cleanup.
+  // Idempotent: a second call before the item is rebuilt disposes nothing, so
+  // a build's bindings are disposed exactly once.
   get cleanup(): () => void {
     return (this.x ??= () => {
+      if (this.d) return
       this.d = true
       this.c?.cleanup?.()
     })
-  }
-
-  get __dead(): boolean {
-    return this.d
-  }
-
-  __revive(): void {
-    this.d = false
-    this.c = null
   }
 
   // Hydration hands a DEFERRED item its real cursor; forward to the item

@@ -384,6 +384,17 @@ export interface ZeroConfig {
   routeRules?: import('./route-modes').RouteRules
 
   /**
+   * Whether the islands-only client ships server-island support (the marker
+   * scan, the on-demand activator, the route base). Unset: zero decides from
+   * the build. It is kept when the app's source, or a dependency that depends
+   * on `@pyreon/server` / `@pyreon/zero`, imports `serverIsland`, and compiled
+   * out otherwise. If a server island is rendered anyway (declared in a way
+   * the scan cannot see), the server render fails with a `[Pyreon]` error
+   * naming this option. `true` always keeps it.
+   */
+  serverIslands?: boolean
+
+  /**
    * @internal Set by `zero()` after resolving `mode: 'auto'` — tells the
    * build plugins + mode table that per-route inference is active (the
    * table shows 'auto' as the app mode and per-route inferred values).
@@ -697,8 +708,12 @@ export interface ZeroConfig {
    */
   adapter?: 'node' | 'bun' | 'static' | 'vercel' | 'cloudflare' | 'netlify' | 'deno' | Adapter
 
-  /** Base URL path. Default: "/" */
-  base?: string
+  /**
+   * Route base: where the pages live — a root-relative path such as `/docs/`.
+   * `undefined` = unset (then Vite's base decides, see the Base Path docs).
+   * A CDN URL or `./` belongs in `vite.config.base`. Default: `/`.
+   */
+  base?: string | undefined
 
   /**
    * i18n routing — locale-prefixed route variants generated at build time

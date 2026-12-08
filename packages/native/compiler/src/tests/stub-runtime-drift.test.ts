@@ -24,7 +24,12 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { I18N_KOTLIN_STUBS, I18N_SWIFT_STUBS } from '../../../../fundamentals/i18n/src/native-plugin/stubs'
+import {
+  I18N_KOTLIN_STUBS,
+  I18N_SWIFT_STUBS,
+  LOCALES_KOTLIN_STUBS,
+  LOCALES_SWIFT_STUBS,
+} from '../../../../fundamentals/i18n/src/native-plugin/stubs'
 
 const HERE = resolve(import.meta.dirname ?? __dirname)
 const NATIVE = resolve(HERE, '..', '..', '..')
@@ -176,6 +181,33 @@ describe('stub ↔ real runtime fidelity (both drift directions)', () => {
 
     const missing = declared.filter((h) => !stub.includes(`func ${h}`))
     expect(missing, `stub is missing router hook(s): ${missing.join(', ')}`).toEqual([])
+  })
+
+  // #4966: `preferredLocales()` / `matchLocale()` lower to these two signatures; each is written into the stub the
+  // gate compiles against, so both sides are held to the same text.
+  it('PyreonLocales: the stubs declare exactly the signatures the real runtimes ship', () => {
+    const swift = read('../fundamentals/i18n/native/swift/PyreonLocales.swift')
+    const kotlin = read('../fundamentals/i18n/native/kotlin/com/pyreon/runtime/PyreonLocales.kt')
+    const swiftSigs = [
+      'public static func preferred() -> [String]',
+      'public static func match(_ requested: [String], _ supported: [String], _ defaultLocale: String) -> String',
+    ]
+    const kotlinSigs = [
+      'fun preferred(): List<String>',
+      'fun match(requested: List<String>, supported: List<String>, defaultLocale: String): String',
+    ]
+    for (const sig of swiftSigs) {
+      expect(swift, sig).toContain(sig)
+      expect(LOCALES_SWIFT_STUBS, sig).toContain(sig)
+    }
+    for (const sig of kotlinSigs) {
+      expect(kotlin, sig).toContain(sig)
+      expect(LOCALES_KOTLIN_STUBS, sig).toContain(sig)
+    }
+    expect(swift).toContain('public enum PyreonLocales')
+    expect(LOCALES_SWIFT_STUBS).toContain('public enum PyreonLocales')
+    expect(kotlin).toContain('object PyreonLocales')
+    expect(LOCALES_KOTLIN_STUBS).toContain('object PyreonLocales')
   })
 
   it('the Kotlin stub and runtime agree too (this target was already correct)', () => {

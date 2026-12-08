@@ -13,14 +13,15 @@ Pyreon adapter for TanStack Query. Fine-grained signals per observer field (data
 
 wraps TanStack Query (a JS runtime cache), so the full client — QueryClient config, devtools, infinite/suspense queries — stays web; `useQuery` itself lowers to the PyreonQuery runtime
 
-**What crosses natively:** PyreonQuery — `useQuery` (key + fetcher, loading/error/data/isFetching state; `refetch()` re-runs the same request, ignoring staleness, and a superseded response never overwrites a newer one); PyreonMutation — `useMutation<T>(ep.mutation())` or `useMutation({ mutationFn: (vars) => ep({ json: vars }) })` with `mutate` / `mutateAsync` / `reset` and data/error/status (the request is built at the call site from runtime values; the latest call owns the state; TanStack callback order; `invalidates` / `onMutate` / `retry` are named, not lowered); PyreonInfiniteQuery — `useInfiniteQuery<Page>` with a literal `queryKey`, a GET `fetch` of a URL that interpolates `pageParam`, a literal `initialPageParam` and `getNextPageParam: (last) => last.field` (read `data()` / `hasNextPage()` / `isFetchingNextPage()`, call `fetchNextPage()`; no fetch init, `getPreviousPageParam`, `maxPages` or shared cache); PyreonQueryCache — the process-wide cache is also the native query CLIENT: a query that registered its request is live until its view goes away, `invalidateQueries(root)` marks every key `root` / `root:…` stale and refetches the live ones, `setQueryData(key, …)` is an optimistic write returning its rollback, and `settleMutation` applies both on a mutation's outcome (used by `@pyreon/feature`'s CRUD mutations; a plain `useMutation`'s `onSuccess` calling `useQueryClient().invalidateQueries` does not lower); PyreonStream — `useStream` over `openEventStream` / `openNdjsonStream` (SSE + NDJSON, reconnect with Last-Event-ID)
+**What crosses natively:** PyreonQuery — `useQuery` (key + fetcher, loading/error/data/isFetching state; `refetch()` re-runs the same request, ignoring staleness, and a superseded response never overwrites a newer one); PyreonMutation — `useMutation<T>(ep.mutation())` or `useMutation({ mutationFn: (vars) => ep({ json: vars }) })` with `mutate` / `mutateAsync` / `reset` and data/error/status (the request is built at the call site from runtime values; the latest call owns the state; TanStack callback order; a 204 / empty answer from the endpoint is a success with no data, as `@pyreon/http`'s `.json()` resolves `undefined`; `ep.mutation({ invalidates: [listX, getX] })` lowers — each same-file GET target becomes a key root (`GET:` + its URL up to its first path param) that a successful mutation refetches — and `invalidates: [key, …]` on the `useMutation` options lowers too (each query key invalidated before the author's `onSuccess`, as on the web); `onMutate` / `retry` are named, not lowered); PyreonInfiniteQuery — `useInfiniteQuery<Page>` with a literal `queryKey`, a GET `fetch` of a URL that interpolates `pageParam`, a literal `initialPageParam` and `getNextPageParam: (last) => last.field` (read `data()` / `hasNextPage()` / `isFetchingNextPage()`, call `fetchNextPage()`; no fetch init, `getPreviousPageParam`, `maxPages` or shared cache); PyreonQueryCache — the process-wide cache is also the native query CLIENT: a query that registered its request is live until its view goes away, `invalidateQueries(root)` marks every key `root`, `root:…`, `root/…` or `root?…` stale (segment-safe) and refetches the live ones, `setQueryData(key, …)` is an optimistic write returning its rollback, and `settleMutation` applies both on a mutation's outcome (used by `@pyreon/feature`'s CRUD mutations). `useQueryClient()` / `new QueryClient()` bind it: `client.invalidateQueries({ queryKey, exact })` (and the filterless form) lowers with the web's key semantics — a key is its parts colon-joined, a prefix match is `key` or `key:…`, `exact` is equality — and a part the join cannot hold (one containing `:`, an object / array / boolean / `null` part, a key starting with an HTTP method, which names `@pyreon/http` endpoint queries keyed natively by `METHOD:url`) or another filter is refused by name, as is every other client method (`setQueryData`, …); the web's wait for the refetches (an awaited invalidation, or one a `useMutation` option callback returns) is named where it applies. Errors: `q.error()?.message` reads the web's message — an endpoint query rejects with `@pyreon/http`'s `HttpError` (`[Pyreon] <METHOD> <url> — HTTP <status>`), and a 204 / empty answer fails it with TanStack's `<queryHash> data is undefined`, the hash emitted from the web key; PyreonStream — `useStream` over `openEventStream` / `openNdjsonStream` (SSE + NDJSON, reconnect with Last-Event-ID)
 
 See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multiplatform libraries](/docs/multiplatform-libraries) for every package's tier.
 
 ## Features
 
 - Fine-grained signals per observer field (data, error, isFetching independent)
-- Re-exports the full TanStack core surface: QueryClient/QueryCache/MutationCache, all four observers, dehydrate/hydrate, skipToken, focus/online/notify managers, matchQuery/matchMutation, replaceEqualDeep, etc.
+- Server-safe by default: `QueryClient` is request-scoped on a server — during a server request every method (hooks, loaders, `dehydrate`, context, devtools) runs on that request's own cache, cleared when the request ends (opt out for public data with `new QueryClient({ shareAcrossRequests: true })`). The scoping ships only in the default entry (Node, Bun, Deno, Vite SSR and Vitest with @pyreon/vite-plugin via the `pyreon-server` condition, `workerd` / `worker` / `edge-light`); browser bundles resolve the `browser` export condition, the same exports without it, and a process that has the browser build and the server renderer throws on every client use instead of sharing data
+- Re-exports the full TanStack core surface: QueryCache/MutationCache, all four observers, dehydrate/hydrate, skipToken, focus/online/notify managers, matchQuery/matchMutation, replaceEqualDeep, etc.
 - useQuery / useMutation / useInfiniteQuery / useQueries with signal-driven options
 - useSuspenseQuery / useSuspenseInfiniteQuery / useSuspenseQueries + QuerySuspense boundary (non-undefined data)
 - usePrefetchQuery / usePrefetchInfiniteQuery — warm the cache in setup (no loading flash)
@@ -40,6 +41,7 @@ A full, end-to-end usage of the package:
 
 ```tsx
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useQuery,
@@ -51,11 +53,13 @@ import {
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Create a QueryClient and mount the provider at the app root.
-const client = new QueryClient()
+// 1. Declare the client once. It is request-scoped on a server: during a
+//    server request every call (hooks, loaders, dehydrate) runs on that
+//    request's own cache. defineQueryClient is the lazy form of a module const.
+const getQueryClient = defineQueryClient(() => new QueryClient())
 
 const App = () => (
-  <QueryClientProvider client={client}>
+  <QueryClientProvider client={getQueryClient()}>
     <Content />
   </QueryClientProvider>
 )
@@ -136,6 +140,7 @@ const feed = useInfiniteQuery(() => ({
 | Symbol | Kind | Summary |
 | --- | --- | --- |
 | [`QueryClientProvider`](#queryclientprovider-component) | component | Mounts a `QueryClient` at the root of the component tree via context so every descendant hook (`useQuery`,… |
+| [`QueryClient`](#queryclient-class) | class | TanStack's `QueryClient` (a subclass: `instanceof` the query-core class, same methods and options, plus… |
 | [`HydrationBoundary`](#hydrationboundary-component) | component | Hydrates a server-dehydrated query cache into the nearest `QueryClient`, then renders its children — the ergonomic SSR… |
 | [`useQuery`](#usequery-hook) | hook | Subscribe to a query with fine-grained reactive signals. |
 | [`useMutation`](#usemutation-hook) | hook | Run a mutation (create / update / delete). |
@@ -156,12 +161,13 @@ const feed = useInfiniteQuery(() => ({
 | [`useIsMutating`](#useismutating-hook) | hook | Global reactive count of currently-running mutations (optionally filtered by `MutationFilters`). |
 | [`QueryErrorResetBoundary`](#queryerrorresetboundary-component) | component | Resets errored queries inside its subtree when a sibling `ErrorBoundary` recovers. |
 | [`useQueryErrorResetBoundary`](#usequeryerrorresetboundary-hook) | hook | Imperative access to the nearest `QueryErrorResetBoundary`. |
+| [`defineQueryClient`](#definequeryclient-function) | function | A convenience: returns a getter for ONE `QueryClient`, created by `create` on the first call. |
 | [`useQueryClient`](#usequeryclient-hook) | hook | Access the nearest `QueryClient` from context. |
 | [`PersistQueryClientProvider`](#persistqueryclientprovider-component) | component | Drop-in replacement for `<QueryClientProvider>` that ALSO restores the query cache from a persister on mount and keeps… |
 | [`useIsRestoring`](#useisrestoring-hook) | hook | Reactive accessor — `true` while the persisted cache is being restored by `<PersistQueryClientProvider>`. |
 | [`QueryDevtools`](#querydevtools-component) | component | In-app TanStack Query devtools panel — the SAME panel React / Solid / Vue users see, as a thin shim over… |
 | [`Persistence subpath re-exports`](#persistence-subpath-re-exports-function) | function | The `@pyreon/query/persist` subpath exposes TanStack's framework-agnostic persist engine (`persistQueryClient` →… |
-| [`TanStack core re-exports`](#tanstack-core-re-exports-function) | function | `@pyreon/query` re-exports the full framework-agnostic TanStack surface (identity-equal to `@tanstack/query-core`) so… |
+| [`TanStack core re-exports`](#tanstack-core-re-exports-function) | function | `@pyreon/query` re-exports the full framework-agnostic TanStack surface so consumers import every primitive from one… |
 | [`QueryData`](#querydata-type) | type | The RESOLVED data type of a query result — `QueryData<typeof posts>` is `Post[]` for a `useQuery` result,… |
 | [`QueryError`](#queryerror-type) | type | The ERROR type of a query result (the `TError` generic — TanStack's `DefaultError`, i.e. |
 
@@ -178,19 +184,71 @@ Mounts a `QueryClient` at the root of the component tree via context so every de
 **Example**
 
 ```tsx
-const client = new QueryClient()
-<QueryClientProvider client={client}>
-  <App />
-</QueryClientProvider>
+export const getQueryClient = defineQueryClient(() => new QueryClient())
+
+export function layout() {
+  return (
+    <QueryClientProvider client={getQueryClient()}>
+      <RouterView />
+    </QueryClientProvider>
+  )
+}
 ```
 
 **Common mistakes**
 
 - Forgetting to wrap the app — every query/mutation hook throws "No QueryClient set" at runtime
-- Creating the `QueryClient` inside a component body — it re-creates on every render. Hoist to module scope or use `useMemo`-equivalent (`const client = useMemo(() => new QueryClient())`)
+- Providing a client constructed with `QueryClient` from `@tanstack/query-core` in an app the server renders — only `@pyreon/query`'s `QueryClient` is request-scoped. Hooks still get a per-request copy (dev warns), but loaders and `dehydrate(client)` read and write one cache shared by every request
+- Creating the client with `new QueryClient()` in a layout body and expecting it to live for the app — a layout re-runs when its loader key changes, when its `errorComponent` replaces it, and under compat runtimes, dropping the cache each time. `defineQueryClient` keeps one per app in the browser
+- Passing `shareAcrossRequests: true` to a client whose queries depend on the visitor (a cookie, a session, an auth header) — that re-opens the cross-user leak, and behind ISR a cached one
 - Nesting providers expecting scoped caches — only one provider is supported; the deepest one wins silently
 
 **See also:** `useQueryClient` · `QueryClient`
+
+---
+
+### `QueryClient` `class`
+
+```ts
+class QueryClient extends TanStackQueryClient { constructor(config?: QueryClientConfig & { shareAcrossRequests?: boolean }) }
+```
+
+TanStack's `QueryClient` (a subclass: `instanceof` the query-core class, same methods and options, plus `shareAcrossRequests`), request-scoped on a server. Outside a server request every call runs on the instance (its default caches are Pyreon's `QueryCache` / `MutationCache`, so `getQueryCache()` returns that class). While a server request is active (its render, its route loaders and everything they await, identified by the request's owner scope, not `typeof document`), every method runs on that request's own client, cleared when the request ends (rendered, thrown or aborted). That client is built from this one without re-running constructors and STARTS EMPTY: same default options, `setQueryDefaults` / `setMutationDefaults` read through, a subclass's overrides run on this instance (so `#private` fields work; inside them `super.x()` reaches the request's client), caches with the same `config` whose events reach this client's caches (listeners and `notify` overrides). `getQueryCache()` / `getMutationCache()` return the client's own Pyreon caches inside and outside a request (as in TanStack), and those route every call to the current request, so a cache kept at module scope or from a request is request-scoped; the `client` passed to a `queryFn` / `mutationFn` is this instance too; a plain query-core cache passed in is left untouched (each request gets a cache built from it; a reference to it used directly is not request-scoped, dev warns). What code outside a request (an API route, a server action, middleware, startup code) writes to this client is never rendered by a request, and `dehydrate` from `@pyreon/query` on a server outside a request returns an empty state. Writes inside a request stay in it. Public data every request may read: memoise the `queryFn` (a module-level cache of the public value), or use a second client created with `shareAcrossRequests: true` for that data only. Defaults (`defaultOptions`, `setQueryDefaults`) are shared configuration: set outside a request they apply in every request (dev warns when they carry `initialData` / `placeholderData`); set inside one they stay in it. So one client at module scope can serve hooks, loaders (`client.ensureQueryData`), `dehydrate(client)`, `useContext(QueryClientContext)` and devtools without one visitor's data reaching another, and a loader and the render of one request share its cache. `shareAcrossRequests: true` opts the whole client out: every request reads and writes its one cache (public data only). A Pyreon cache cannot be shared by a request-scoped and a `shareAcrossRequests` client (the constructor throws).
+
+**Example**
+
+```tsx
+// src/lib/query-client.ts — one client for the app (defineQueryClient = a lazy module const)
+export const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
+)
+
+// route loader: fills the cache THIS request's render reads
+export const loader = () => getQueryClient().ensureQueryData(postsQuery)
+
+// public data every request may read: a memoised queryFn (one network call per process)
+let siteConfig: Promise<SiteConfig> | undefined
+export const siteConfigQuery = { queryKey: ['site-config'], queryFn: () => (siteConfig ??= loadSiteConfig()) }
+
+// or a whole client shared by every visitor, on purpose, for public data only
+export const getCatalogClient = defineQueryClient(() => new QueryClient({ shareAcrossRequests: true }))
+```
+
+**Common mistakes**
+
+- Importing `QueryClient` from `@tanstack/query-core` in a server-rendered app — that class is not request-scoped
+- A server build or a server-rendering test suite that resolves the `browser` export condition (an esbuild `platform: 'browser'` Worker, Rollup `browser: true`, Jest jsdom) loads the browser build, which has no request scoping: once `@pyreon/runtime-server` is loaded every client, cache, hook and `dehydrate` throws `[Pyreon] @pyreon/query's browser build is running on a server`. Add the `pyreon-server` export condition there (esbuild `conditions`, Rollup `exportConditions`, Jest `customExportConditions`); `@pyreon/vite-plugin` sets it for SSR and test runs
+- Using the client in an API route, server action or middleware: those run outside a render request, so there it is ONE cache shared by every such caller (a request never renders it, but what that code reads and sends is shared; dev warns once per method). Create a client per call there, or wrap the code in `runWithRequestContext` from `@pyreon/runtime-server`
+- `prefetchQuery` outside any request, then `renderToString`, expecting the render to show it (TanStack's bare custom-server recipe): it renders loading, because a request never renders what was written outside it (dev warns). Run prefetch + render + `dehydrate` inside one `runWithRequestContext`; for public data, memoise the `queryFn` or use a `shareAcrossRequests` client
+- `dehydrate(client)` after `renderToString` returned (outside the request): on a server it returns an empty state (dev warns). Call it inside the same `runWithRequestContext` as the render
+- Keeping a `QueryObserver` (or a `Query`) at module scope on a server — observers and queries are request objects: one created outside a request carries that code's data into any request that reads it (dev warns when one is used inside a request), and one rebound inside a request carries that request's data into the next. Create them inside the request; the hooks do
+- Keeping an object a request handed out past that request (a `Query` from `cache.find`, a `Mutation`, an observer, the per-request copy of a plain query-core cache, `useQueryClient()` of a query-core client), including at the top level of a route module first loaded during a request — later requests reach what it wrote. Keep only the client and its Pyreon caches
+- Putting data in shared defaults (`setQueryDefaults(key, { initialData })`, a default `queryFn` closing over a token) outside a request — every request gets it
+- `shareAcrossRequests: true` on a client whose queries depend on the visitor — every later request renders and dehydrates them
+- Mutating the value a memoised `queryFn` returns — every request reads that one object; treat it as read-only or return a copy
+- Passing a cache from `@tanstack/query-core` and keeping a reference to it at module scope — the client builds a per-request cache from it, but the object itself is one cache for every request (dev warns at construction). Import `QueryCache` / `MutationCache` from `@pyreon/query`
+
+**See also:** `QueryClientProvider` · `defineQueryClient` · `useQueryClient`
 
 ---
 
@@ -749,13 +807,43 @@ const { reset } = useQueryErrorResetBoundary()
 
 ---
 
+### `defineQueryClient` `function`
+
+```ts
+(create: () => QueryClient) => () => QueryClient
+```
+
+A convenience: returns a getter for ONE `QueryClient`, created by `create` on the first call. It is the lazy form of `export const queryClient = create()` — the client is request-scoped on a server like any `QueryClient` from this package (each request's loaders and render share that request's cache), and one per app in the browser however often a layout remounts. Dev warns if `create` returns a `@tanstack/query-core` client, which is not request-scoped.
+
+**Example**
+
+```tsx
+// src/lib/query-client.ts
+export const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),
+)
+
+// layout:  <QueryClientProvider client={getQueryClient()}>…</QueryClientProvider>
+// loader:  export const loader = async () => { await getQueryClient().ensureQueryData(postsQuery); return null }
+// browser: hydrate(getQueryClient(), window.__PYREON_QUERY_STATE__) before mount
+```
+
+**Common mistakes**
+
+- Calling `create` (`new QueryClient()`) in a layout body instead — a layout re-runs when its loader key changes or its `errorComponent` replaces it, dropping the browser cache each time
+- Expecting `dehydrate(getQueryClient())` after a bare `await renderToString(...)` returned to carry what the render fetched — that was the request's cache, cleared when it ended, and outside a request it returns an empty state. Dehydrate inside the render, or run the sequence inside one `runWithRequestContext`
+
+**See also:** `QueryClientProvider` · `useQueryClient` · `HydrationBoundary`
+
+---
+
 ### `useQueryClient` `hook`
 
 ```ts
 () => QueryClient
 ```
 
-Access the nearest `QueryClient` from context. Used to invalidate queries (`client.invalidateQueries`), prefetch data (`client.prefetchQuery`), read/write cache (`getQueryData` / `setQueryData`), or cancel queries. Throws "[Pyreon] No QueryClient set" if no `QueryClientProvider` is mounted above the call site. Returns the same `QueryClient` instance that TanStack core exposes — all TanStack methods work.
+Access the nearest `QueryClient` from context. Used to invalidate queries (`client.invalidateQueries`), prefetch data (`client.prefetchQuery`), read/write cache (`getQueryData` / `setQueryData`), or cancel queries. Throws "[Pyreon] No QueryClient set" if no `QueryClientProvider` is mounted above the call site. Returns the provided client — all TanStack methods work. A `QueryClient` from `@pyreon/query` resolves to this request's cache by itself during a server render, so `dehydrate(useQueryClient())` serializes exactly this request's queries. A plain `@tanstack/query-core` client is replaced during a server request by a per-request copy (dev warns).
 
 **Example**
 
@@ -885,20 +973,20 @@ await restored // cache is now hydrated from storage
 import { QueryClient, QueryCache, MutationCache, QueryObserver, InfiniteQueryObserver, MutationObserver, QueriesObserver, dehydrate, hydrate, skipToken, keepPreviousData, hashKey, matchQuery, matchMutation, replaceEqualDeep, focusManager, onlineManager, notifyManager, isServer, isCancelledError, CancelledError, defaultShouldDehydrateQuery, defaultShouldDehydrateMutation } from '@pyreon/query'
 ```
 
-`@pyreon/query` re-exports the full framework-agnostic TanStack surface (identity-equal to `@tanstack/query-core`) so consumers import every primitive from one entry: `QueryClient` / `QueryCache` / `MutationCache` (instance classes); all four observers (`QueryObserver` / `InfiniteQueryObserver` / `MutationObserver` / `QueriesObserver`) for advanced consumers driving query-core directly; `dehydrate` / `hydrate` (SSR serialization); `skipToken` (the v5 sentinel — `queryFn: skipToken` type-safely disables a query); `keepPreviousData`; the cache-key + structural-sharing utilities `hashKey` / `matchQuery` / `matchMutation` / `replaceEqualDeep`; the singleton managers `focusManager` / `onlineManager` / `notifyManager` (toggle focus/online refetch behaviour, batch notifications); `isServer`; `hashKey` / `isCancelledError` / `CancelledError`; and the `defaultShouldDehydrate*` predicates. Types (`QueryKey`, `QueryFilters`, `MutationFilters`, `Mutation`, `MutationState`, `QueryState`, `DehydratedState`, `HydrateOptions`, `InfiniteData`, `DefaultError`, `FetchQueryOptions`, `FetchInfiniteQueryOptions`, `InvalidateQueryFilters`, `InvalidateOptions`, `RefetchQueryFilters`, `RefetchOptions`, `QueryClientConfig`) re-export alongside the runtime values.
+`@pyreon/query` re-exports the full framework-agnostic TanStack surface so consumers import every primitive from one entry (all identity-equal except `QueryClient`, `QueryCache` and `MutationCache`, request-scoped subclasses — see the `QueryClient` entry; extend these cache classes, not the query-core ones, so the overrides of a cache subclass run per request — and `dehydrate`, which on a server outside any request returns an empty state for a request-scoped client, and is the query-core function everywhere else); all four observers (`QueryObserver` / `InfiniteQueryObserver` / `MutationObserver` / `QueriesObserver`) for advanced consumers driving query-core directly; `dehydrate` / `hydrate` (SSR serialization); `skipToken` (the v5 sentinel — `queryFn: skipToken` type-safely disables a query); `keepPreviousData`; the cache-key + structural-sharing utilities `hashKey` / `matchQuery` / `matchMutation` / `replaceEqualDeep`; the singleton managers `focusManager` / `onlineManager` / `notifyManager` (toggle focus/online refetch behaviour, batch notifications); `isServer`; `hashKey` / `isCancelledError` / `CancelledError`; and the `defaultShouldDehydrate*` predicates. Types (`QueryKey`, `QueryFilters`, `MutationFilters`, `Mutation`, `MutationState`, `QueryState`, `DehydratedState`, `HydrateOptions`, `InfiniteData`, `DefaultError`, `FetchQueryOptions`, `FetchInfiniteQueryOptions`, `InvalidateQueryFilters`, `InvalidateOptions`, `RefetchQueryFilters`, `RefetchOptions`; `QueryClientConfig` adds `shareAcrossRequests`) re-export alongside the runtime values.
 
 **Example**
 
 ```tsx
-// SSR dehydration round-trip:
-import { QueryClient, dehydrate, hydrate, skipToken } from '@pyreon/query'
+// SSR dehydration round-trip (getQueryClient from defineQueryClient):
+import { dehydrate, hydrate, skipToken } from '@pyreon/query'
 
-const server = new QueryClient()
-await server.prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
-const snapshot = dehydrate(server)
+// server, inside the request (loader / render):
+await getQueryClient().prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
+const snapshot = dehydrate(getQueryClient())
 
-const client = new QueryClient()
-hydrate(client, snapshot)
+// browser, before mount:
+hydrate(getQueryClient(), snapshot)
 
 // skipToken: type-safe conditional disabling
 useQuery(() => ({ queryKey: ['user', id()], queryFn: id() ? fetchUser : skipToken }))

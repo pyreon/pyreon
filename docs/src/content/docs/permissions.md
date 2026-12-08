@@ -201,8 +201,8 @@ function Toolbar() {
 
 Both forms re-evaluate automatically when permissions change — switch roles and the toolbar updates without a manual refresh.
 
-:::tip[Pass `when` as an accessor]
-`<Show when={() => can('x')}>` — wrap the check in `() =>` so `<Show>` can re-run it reactively. A bare `<Show when={can('x')}>` captures the boolean once at mount and never updates.
+:::tip[`when={can('x')}` and `when={() => can('x')}` both update]
+In a component compiled by Pyreon, a call in a component prop becomes a live getter (`when={can('x')}` compiles to `_rp(() => can('x'))`), and `<Show>` reads `when` inside its own accessor, so both spellings re-run when permissions change. The accessor form is the one that does not depend on the compiler: use it in code that is not compiled by Pyreon (a hand-written `h()` call, a `*-compat` app). What does capture the value once is computing it first: `const allowed = can('x')` followed by `when={allowed}`.
 :::
 
 ## Updating Permissions
@@ -380,12 +380,13 @@ can.entries() // [['posts.read', true], ['posts.update', fn], ['billing.export',
 For SSR isolation (per-request permissions) or test isolation (override permissions per test), wrap your tree in `<PermissionsProvider>` and read the instance with `usePermissions()` instead of importing a module-level singleton.
 
 ```tsx
-import { PermissionsProvider, usePermissions } from '@pyreon/permissions'
+import { Show } from '@pyreon/core'
+import { PermissionsProvider, usePermissions, type Permissions } from '@pyreon/permissions'
 
 // Provide — the prop is `value`
-function App({ can }: { can: Permissions }) {
+function App(props: { can: Permissions }) {
   return (
-    <PermissionsProvider value={can}>
+    <PermissionsProvider value={props.can}>
       <Router />
     </PermissionsProvider>
   )
@@ -394,7 +395,11 @@ function App({ can }: { can: Permissions }) {
 // Consume in any descendant
 function AdminPanel() {
   const can = usePermissions()
-  return () => (can('admin.dashboard') ? <Dashboard /> : <AccessDenied />)
+  return (
+    <Show when={() => can('admin.dashboard')} fallback={<AccessDenied />}>
+      <Dashboard />
+    </Show>
+  )
 }
 ```
 
@@ -456,13 +461,13 @@ const can = createPermissions({
     post.authorId === currentUserId() && post.status === 'draft',
 })
 
-function PostRow({ post }: { post: Post }) {
+function PostRow(props: { post: Post }) {
   return (
     <tr>
-      <td>{post.title}</td>
+      <td>{props.post.title}</td>
       <td>
-        {() => can('posts.update', post) && <EditButton post={post} />}
-        {() => can('posts.delete', post) && <DeleteButton post={post} />}
+        {() => can('posts.update', props.post) && <EditButton post={props.post} />}
+        {() => can('posts.delete', props.post) && <DeleteButton post={props.post} />}
       </td>
     </tr>
   )

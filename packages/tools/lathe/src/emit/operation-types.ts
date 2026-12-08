@@ -18,6 +18,28 @@ import { childTypes } from '../core/walk'
 
 export type ModelTypes = ReadonlyMap<string, IrType>
 
+/**
+ * The `key` option every generated read hook adds to TanStack's: the
+ * endpoint's key in, the key to cache under out -- `(base) => [...base, tenant]`
+ * when headers or the caller change the result (#4841). The hook options omit
+ * `queryKey`, so this is the one way to extend it, and starting from `base`
+ * keeps invalidation by the endpoint's prefix matching.
+ */
+/**
+ * The key segment of a HELD query (args accessor returned `undefined`).
+ *
+ * It used to key on the endpoint's bare prefix — the SAME key a live call with
+ * no arguments produces. TanStack keeps one query per key and its last
+ * observer's options win, so a held hook mounted beside a live
+ * `useListBooks()` handed the live one the disabled `queryFn`: after an
+ * invalidation it "refetched" into the disabled error. No real request has this
+ * segment (a real key is the prefix, then at most `{ params, query }`), and it
+ * still starts with the prefix, so invalidating the endpoint matches it.
+ */
+export const HELD_KEY = '{ held: true }';
+
+export const QUERY_HOOK_KEY_OPTION = '{ key?: ((base: readonly unknown[]) => readonly unknown[]) | undefined }'
+
 /** Does the operation SEND anything (params, query or a body)? */
 export function hasInput(op: IrOperation): boolean {
   return (
@@ -322,7 +344,12 @@ function expandFileRefs(type: IrType, models: ReadonlyMap<string, IrType>, expan
  * The error type a hook built on `op` reports: `EndpointError<typeof op>` --
  * the endpoint's validated, status-discriminated rejection -- when the spec
  * declares typed error bodies, and plain `Error` when it declares none.
+ *
+ * `ref` is the identifier the emitting module uses for the endpoint. It is
+ * `op.id` unless that module imports the endpoint under an alias (a queries
+ * module that declares a local `process` imports `process as process$ep`), and
+ * the type must name the endpoint, never the local it would shadow.
  */
-export function errorTypeOf(op: IrOperation): string {
-  return (op.errors?.length ?? 0) > 0 ? `EndpointError<typeof ${op.id}>` : 'Error'
+export function errorTypeOf(op: IrOperation, ref: string = op.id): string {
+  return (op.errors?.length ?? 0) > 0 ? `EndpointError<typeof ${ref}>` : 'Error'
 }

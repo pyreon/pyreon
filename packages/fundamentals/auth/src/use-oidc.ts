@@ -1,9 +1,17 @@
 import { computed, getCurrentScope, onScopeDispose } from '@pyreon/reactivity'
 import { createAuth, memoryFlowStore } from './auth'
-import type { AuthStatus, FlowStore, SignOutOptions } from './auth'
+import type { AuthStatus, FlowStore, SignOutOptions, SignOutResult } from './auth'
 import { FLOW_TTL_MS } from './oidc'
 import type { FetchLike, PendingFlow } from './oidc'
 import { randomToken } from './pkce'
+
+/** The Keychain class of the native session store: the `accessibility` values of `useSecureStorage`. */
+export type OidcSessionAccessibility =
+  | 'afterFirstUnlock'
+  | 'afterFirstUnlockThisDeviceOnly'
+  | 'whenUnlocked'
+  | 'whenUnlockedThisDeviceOnly'
+  | 'whenPasscodeSetThisDeviceOnly'
 
 /**
  * Options for {@link useOidc}. Literal values in shared source also lower to the native
@@ -26,12 +34,29 @@ export interface UseOidcOptions {
   postLogoutRedirectUri?: string | undefined
   /** Extra authorization parameters (`prompt`, `login_hint`, Google's `access_type`). */
   authorizationParams?: Record<string, string> | undefined
+  /**
+   * Native only: the iOS Keychain accessibility class the session (refresh and access tokens) is stored with.
+   * Default `'afterFirstUnlockThisDeviceOnly'`: readable while locked after the first unlock (a background refresh
+   * works) and never restored onto another device, so a user who restores a backup onto a new iPhone signs in again
+   * there. `'afterFirstUnlock'` keeps the 0.55 behaviour (an encrypted backup moves the session). Must be a string
+   * literal. Android always keeps the session on the device (the Keystore key is never backed up) and records the
+   * class without enforcing an unlock requirement; the web ignores it (it holds tokens in memory). Same values as
+   * `useSecureStorage({ accessibility })` in `@pyreon/hooks`.
+   */
+  sessionAccessibility?: OidcSessionAccessibility | undefined
   /** Web only: where pending sign-ins live. Default `sessionStorageFlowStore()` in a browser. */
   flows?: FlowStore | undefined
   /** Web only: navigate to the provider. Default `location.assign`. */
   redirect?: ((url: string) => void) | undefined
   /** Web only: the fetch to use. */
   fetch?: FetchLike | undefined
+  /**
+   * Web only: how long each request to the provider may take before it fails with the error
+   * code `timeout`. Default 30 000 ms; `0`, `Infinity` or a value above 2 147 483 647 (the
+   * largest timer delay) disables it; a negative number or `NaN` throws. The native transports
+   * bound each request with their own 30 s timeout, reported as the same `timeout` code.
+   */
+  timeoutMs?: number | undefined
 }
 
 /**
@@ -64,7 +89,12 @@ export interface UseOidcResult {
   signIn(): Promise<void>
   /** Exchange the refresh token for fresh tokens. */
   refresh(): Promise<void>
-  signOut(opts?: SignOutOptions): void
+  /**
+   * Sign out: the session is cleared at once; the tokens are revoked at the provider when it
+   * advertises a `revocation_endpoint` (RFC 7009), and `endProviderSession` also ends the provider
+   * session. Resolves with what the provider did.
+   */
+  signOut(opts?: SignOutOptions): Promise<SignOutResult>
   /** Complete a sign-in from a callback URL. `useOidc` already does this on the redirect page. */
   handleCallback(url: string): Promise<void>
 }
@@ -219,6 +249,7 @@ export function useOidc(opts: UseOidcOptions): UseOidcResult {
         if (isBrowser()) location.assign(url)
       }),
     ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
+    ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
   })
   // Release the redirect-URI claim with the component (a remount, a realm switch, HMR).
   if (getCurrentScope()) onScopeDispose(() => auth.dispose())

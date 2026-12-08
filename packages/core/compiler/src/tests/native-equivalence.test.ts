@@ -357,6 +357,12 @@ describe('JS syntax and optional native parity — template emission', () => {
   test('ref after a slot', () => compare('<div>{items().map((i) => <b>{i}</b>)}<span ref={r} /></div>'))
   test('ref beside a reactive text', () => compare('<p ref={r}>{count()}</p>'))
   test('ref in a For row', () => compare('<ul><For each={rows} by={(x) => x}>{(x) => <li ref={r}>{x}</li>}</For></ul>'))
+  // #4764: a ref runs after its element's children lines (and after a deferred `<select value>`).
+  test('ref over slot placeholders', () => compare('<p ref={r}><s />{v}{() => vn}{x()}</p>'))
+  test('nested refs run children first', () => compare('<div ref={a}><span ref={b}>{v}</span><i ref={c} /></div>'))
+  test('ref beside a select value', () => compare('<select ref={r} value={sel()}>{opts()}</select>'))
+  test('ref after attribute effects', () => compare('<div ref={r} class={`a ${cls()}`} title={tip()}><i ref={q} />{v}</div>'))
+  test('spread refs deferred', () => compare('<p {...p}><s {...make()} />{v}<b ref={r} {...q} /></p>'))
 
   // Regression: a child element with a block-arrow ref AND adjacent
   // reactive props used to emit `const __e0 = __root.children[N]`
@@ -1214,7 +1220,24 @@ describe('JS syntax and optional native parity — DOM properties', () => {
     test(`DOM_PROP in template: <div><input ${prop}={true} /></div> (literal)`, () => {
       compare(`<div><input ${prop}={true} /></div>`)
     })
+
+    // The direct tier (`_bindDirect`) writes through `_setProp`, the tracked
+    // tier's sink, so the setter reports the element to devtools (#4446).
+    test(`DOM_PROP direct tier: <div><input ${prop}={on} /></div> (bare known signal)`, () => {
+      const src = `<div><input ${prop}={on} /></div>`
+      compareWithSignals(src, ['on'])
+      const sink = prop === 'value' ? '_setValue(__e0, v)' : `_setProp(__e0, "${prop}", v)`
+      expect(transformJSX_JS(src, 'test.tsx', { knownSignals: ['on'] }).code).toContain(
+        `_bindDirect(on, (v) => ${sink})`,
+      )
+    })
   }
+
+  test('DOM_PROP direct tier on a non-control element (<progress value>) uses _setProp', () => {
+    const src = '<div><progress value={pct()} /></div>'
+    compare(src)
+    expect(transformJSX_JS(src, 'test.tsx').code).toContain('_bindDirect(pct, (v) => _setProp(__e0, "value", v))')
+  })
 
   test('regression: all DOM_PROPS together in one template', () => {
     // Sentinel — if a future PR adds a new DOM property to either
@@ -3342,4 +3365,47 @@ describeNative('native equivalence — template cleanup helpers', () => {
     const out = transformJSX_JS(input, 'test.tsx').code
     expect(out.match(/_dispose2\b/g)?.length).toBe(3)
   })
+})
+
+// An awaited / yielded expression is a VALUE evaluated once, where the async or
+// generator function runs (#5006): it is never moved into an accessor (`_rp`,
+// `() => …`, a `_tpl` bind callback, `_fuse`, `_ssrDeferred`). Every shape in
+// every mode must parse, and the backends must agree byte for byte.
+describe('JS syntax and optional native parity — await and yield stay values (#5006)', () => {
+  const sig = `import { signal } from '@pyreon/reactivity'\nconst s = signal(0)\n`
+  const SHAPES: Record<string, string> = {
+    'component prop': `const A = async () => <List items={await load()} />`,
+    'Show when': `const A = async () => <Show when={await load()}><b>x</b></Show>`,
+    'For each': `const A = async () => <For each={await load()} by={(r) => r.id}>{(r) => <li>{r.id}</li>}</For>`,
+    'several props, source order': `const A = async (props) => <List a={await f(1)} b={props.x} c={await f(2)}>{await g()}</List>`,
+    'ternary beside a signal read': `${sig}const A = async () => <List items={s() ? await load() : 1} />`,
+    'template literal': `const A = async (props) => <div class={\`a \${await load(props.id)}\`}>x</div>`,
+    'DOM attribute': `const A = async () => <div title={await load()}>x</div>`,
+    'DOM text child': `const A = async () => <div>{await load()}</div>`,
+    'nested element under a templatable root': `${sig}const A = async () => <div><span>{await load()}</span><p class={s()}>{s()}</p></div>`,
+    'fused text': `${sig}const A = async () => <p>a {s()} b {await load()}</p>`,
+    'class and style objects': `${sig}const A = async () => <div class={{ a: s(), b: await f() }} style={{ color: await c() }}>x</div>`,
+    'spread on a component': `const A = async () => <List {...(await load())} />`,
+    'spread on an element': `const A = async () => <div {...(await load())}>x</div>`,
+    'component child': `const A = async () => <Comp>{await load()}</Comp>`,
+    'render prop holding await': `${sig}const A = async () => <Comp x={s() ? <B y={await f()} /> : null} />`,
+    'map over an awaited list': `const A = async () => <ul>{(await load()).map((r) => <li>{r}</li>)}</ul>`,
+    'template root key': `const A = async () => <li key={await k()}>x</li>`,
+    'nested element key': `const A = async () => <ul><li key={await k()}>x</li></ul>`,
+    'module top-level await': `const el = <div title={await load()}>{await load()}</div>`,
+    'yield in a generator': `function* G(props) { yield <List items={yield props.x} /> }`,
+    'yield in a DOM child': `function* G() { yield <div>{yield 1}</div> }`,
+    // Nested functions own their `await`: these keep their wrapping as before.
+    'await inside a handler': `const A = async (props) => <button onClick={async () => { await save(props.id) }}>{props.label}</button>`,
+    'await inside an async IIFE prop': `const A = async () => <List items={(async () => await load())()} />`,
+    'await inside an async render prop': `const A = () => <Comp render={async () => <b>{await f()}</b>} />`,
+    'prop-derived const with await is not inlined': `const A = async (props) => { const x = await f(props.id); return <List items={x} title={x} /> }`,
+  }
+  for (const [name, src] of Object.entries(SHAPES)) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+    test(`${name} — knownSignals`, () => compareWithSignals(src, ['s', 'load']))
+  }
 })

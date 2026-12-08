@@ -8,7 +8,7 @@ description: Vue 3 Composition API that runs on Pyreon's fine-grained reactive e
 <PackageBadge name="@pyreon/vue-compat" href="/docs/vue-compat" />
 
 :::note
-The compat layer is at **near-full public-API parity** with Vue, not complete parity, and Pyreon is pre-1.0. Check the differences and unsupported APIs on this page before migrating a large app.
+The compat layer is at **near-full public-API parity** with Vue, not complete parity, and it is [Experimental](/docs/stability-and-direction#two-tiers-stable-and-experimental), so it can change in a minor release. Check the differences and unsupported APIs on this page before migrating a large app.
 :::
 
 ## Installation
@@ -91,7 +91,7 @@ createApp(Counter).mount('#app')
 | `defineComponent`          | Supports Options API and Composition API | **Composition API only** (setup function)                     |
 | Templates                  | `<template>` with compilation            | Not supported -- use JSX or `h()` render functions            |
 | Components                 | Run setup once, re-render via template   | Run setup **once**, return a render function                  |
-| Plugins / directives       | `app.use()`, `v-model`, `v-if`, etc.     | Not supported                                                 |
+| Plugins / directives       | `app.use()`, `v-model`, `v-if`, etc.     | `app.use(plugin)` calls `plugin.install(app)`; the app has only `mount`, `use` and `provide`, so a plugin that needs `app.component`, `app.directive` or `app.config` fails. Directives are not supported |
 | Lifecycle timing           | `beforeMount` vs `mounted` distinction   | No distinction -- both map to `onMount`                       |
 
 ## API Reference
@@ -1096,12 +1096,21 @@ function defineComponent<P extends Props>(
 ): ComponentFn<P>
 
 interface ComponentOptions<P> {
-  setup: (props: P) => (() => VNodeChild) | VNodeChild
+  setup: (props: P, ctx?: SetupContext) => (() => VNodeChild) | VNodeChild
   name?: string
+  props?: Record<string, unknown>
+}
+
+type SetupContext = {
+  emit: (event: string, ...args: unknown[]) => void
+  slots: Record<string, (() => VNodeChild) | undefined>
+  attrs: Record<string, unknown>
 }
 ```
 
 Defines a component. Accepts either an options object with a `setup` function, or a plain function component.
+
+**`props` declares names only.** The keys of `props` decide which passed props are declared and which fall through to `ctx.attrs` (as Vue's `attrs` excludes declared props). Nothing else in a Vue props definition is applied: no `default` values, no `required` check, no `type` or `validator` checks. Give defaults in `setup` (`props.size ?? 'md'`) and type props with the generic (`defineComponent<UserCardProps>(…)`). Without `props`, `ctx.attrs` holds every passed prop.
 
 **Options object with named component:**
 
@@ -1145,16 +1154,17 @@ const UserCard = defineComponent<UserCardProps>({
     )
 
     return () => (
-      {props.avatar ? (
-        <img src={props.avatar} alt={props.name} />
-      ) : (
-        <div class="avatar-placeholder">{initials.value}</div>
-      )}
-      <h3>{props.name}</h3>
-      <p>{props.email}</p>
-    </div>
-  )
-},
+      <div class="user-card">
+        {props.avatar ? (
+          <img src={props.avatar} alt={props.name} />
+        ) : (
+          <div class="avatar-placeholder">{initials.value}</div>
+        )}
+        <h3>{props.name}</h3>
+        <p>{props.email}</p>
+      </div>
+    )
+  },
 })
 ```
 
@@ -1516,6 +1526,8 @@ function createApp(component: ComponentFn, props?: Props): App
 
 interface App {
   mount(el: string | Element): () => void
+  use(plugin: { install: (app: App) => void }): App
+  provide<T>(key: string | symbol, value: T): App
 }
 ```
 
@@ -1554,7 +1566,7 @@ try {
 }
 ```
 
-**Difference from Vue:** Does not support `app.use()` (plugins), `app.directive()`, `app.component()`, or global config. Use direct imports instead of plugins.
+**Difference from Vue:** `app.use(plugin)` calls `plugin.install(app)` and returns the app, and `app.provide(key, value)` provides to the whole tree (read it with `inject(key)`). There is no `app.directive()`, `app.component()` or `app.config`, so a Vue ecosystem plugin that registers components or directives, or sets global config, does not work. Use direct imports for those instead of plugins.
 
 ### Batching
 

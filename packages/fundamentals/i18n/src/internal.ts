@@ -7,7 +7,10 @@
  * import from this subpath.
  *
  * It holds `_resetDevtools`, the test-reset helper that clears the
- * `@pyreon/i18n/devtools` registry and its listeners.
+ * `@pyreon/i18n/devtools` registry and its listeners, and
+ * `_resetPreferredLocalesWarning`, which forgets that `preferredLocales()`
+ * already warned on the server.
  */
 
 export { _resetDevtools } from './devtools-registry'
+export { _resetPreferredLocalesWarning } from './locale-match'

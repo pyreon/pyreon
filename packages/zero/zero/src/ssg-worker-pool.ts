@@ -26,7 +26,15 @@
 import { Worker } from 'node:worker_threads'
 
 export type SsgRenderResult =
-  | { kind: 'html'; appHtml: string; head: string; loaderScript: string; routeModules?: string[] }
+  | {
+      kind: 'html'
+      appHtml: string
+      head: string
+      loaderScript: string
+      routeModules?: string[]
+      htmlAttrs?: Record<string, string>
+      bodyAttrs?: Record<string, string>
+    }
   | { kind: 'redirect'; from: string; to: string; status: number }
 
 export interface SsgWorkerPool {

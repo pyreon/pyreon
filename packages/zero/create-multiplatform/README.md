@@ -86,8 +86,8 @@ to compile the same source to SwiftUI / Compose.
 | `lint` | `oxlint && pyreon-lint .` | Lint (oxlint size limits + `@pyreon/lint`, incl. the `portable` rule group and the `readable` preset) |
 | `format` | `oxfmt` | Format (`oxfmt.config.ts` re-exports `@pyreon/lint/oxfmt`) |
 | `fix` | `oxfmt && oxlint --fix && pyreon-lint --fix .` | Format, then apply every autofix |
-| `build:ios` | `bash scripts/build-ios.sh` | Compile `src/App.tsx` → Swift, wire native sources, open/build in Xcode |
-| `build:android` | `bash scripts/build-android.sh` | Compile `src/App.tsx` → Kotlin, wire Gradle source sets, build with Gradle |
+| `build:ios` | `bash scripts/build-ios.sh` | Compile `src/App.tsx` → Swift and stage the native sources; `xcodegen generate` and every Xcode build run it |
+| `build:android` | `bash scripts/build-android.sh` | Compile `src/App.tsx` → Kotlin; every Gradle build runs it (the Kotlin source roots are wired while Gradle configures) |
 | `release:keystore` | `bash scripts/ensure-release-keystore.sh` | Generate a self-signed Android release keystore if one doesn't already exist (credential-free — Play App Signing re-signs uploads) |
 | `release:android` | `... && cd android && gradle assembleRelease` | Ensure the keystore, then produce a signed, R8-minified release APK |
 
@@ -101,9 +101,9 @@ The generated `.pyreonlintrc.json` enables the opt-in `portable` `@pyreon/lint` 
 
 | Target | Required |
 | --- | --- |
-| Web | Node 18+ or Bun |
-| iOS | macOS, Xcode 15+, xcodegen (`brew install xcodegen`) |
-| Android | JDK 17, Android SDK, Gradle (handled by the wrapper) |
+| Web | Node.js 22+ or Bun 1.3+ |
+| iOS | macOS, Xcode 15+, xcodegen (`brew install xcodegen`). The app runs on iOS 17 and later. |
+| Android | JDK 17, Android SDK, Gradle (handled by the wrapper). The app runs on Android 8.0 (`minSdk 26`) and later. |
 
 The web target needs no platform-specific toolchain — scaffold the project and build only `npm run dev` if you don't need native immediately.
 

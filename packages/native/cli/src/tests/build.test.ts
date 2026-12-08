@@ -27,6 +27,10 @@ const FIRST_PARTY = createCompiler({ discovered: FIRST_PARTY_PLUGINS })
 const { transform } = FIRST_PARTY
 
 const HERE = dirname(fileURLToPath(import.meta.url))
+// The compiler fixtures are independent snippets, not one app: several declare the same component (`Card`,
+// `Greeting`), which `build` names as a redeclaration of one app module (duplicate-bindings.ts, locked in
+// cross-file-bindings.test.ts). That warning is right for an app and beside the point for this corpus.
+const isFixtureNameClash = (warning: string): boolean => / is declared at the top level of \d+ files /.test(warning)
 // Compiler fixtures live in the native-compiler package — reach them via
 // the workspace's predictable layout.
 const COMPILER_FIXTURES = resolve(HERE, '..', '..', '..', 'compiler', 'src', 'fixtures')
@@ -71,7 +75,13 @@ describe('@pyreon/native-cli build', () => {
       // font="Brand"> and this generic build passes no fonts map, so
       // the Swift emit warns + falls back to the canonical name (the
       // real build.sh passes --fonts and gets the PostScript map).
-      (w) => !w.file.includes('/tier2-') && !w.warning.includes('no bundled font'),
+      // The fixture dir is a corpus of independent snippets, not one app, so two of them declaring the same model
+      // (`Book`) or component is expected here; in an app it is a redeclaration, which the build names.
+      (w) =>
+        !w.file.includes('/tier2-') &&
+        !w.warning.includes('no bundled font') &&
+        !isFixtureNameClash(w.warning) &&
+        !/ is declared by \d+ files /.test(w.warning),
     )
     expect(nonTier2Warnings).toEqual([])
 
@@ -109,7 +119,13 @@ describe('@pyreon/native-cli build', () => {
       // font="Brand"> and this generic build passes no fonts map, so
       // the Swift emit warns + falls back to the canonical name (the
       // real build.sh passes --fonts and gets the PostScript map).
-      (w) => !w.file.includes('/tier2-') && !w.warning.includes('no bundled font'),
+      // The fixture dir is a corpus of independent snippets, not one app, so two of them declaring the same model
+      // (`Book`) or component is expected here; in an app it is a redeclaration, which the build names.
+      (w) =>
+        !w.file.includes('/tier2-') &&
+        !w.warning.includes('no bundled font') &&
+        !isFixtureNameClash(w.warning) &&
+        !/ is declared by \d+ files /.test(w.warning),
     )
     expect(nonTier2Warnings).toEqual([])
 
@@ -235,6 +251,8 @@ describe('@pyreon/native-cli build', () => {
       expect(output.code).toContain('import androidx.compose.runtime.*')
       expect(output.code).toContain('import androidx.compose.material.*')
       expect(output.code).toContain('import kotlinx.serialization.Serializable')
+      // An enum entry whose name differs from its union value carries `@SerialName` (emitKotlinEnum).
+      expect(output.code).toContain('import kotlinx.serialization.SerialName')
       expect(output.code).toContain('import com.pyreon.runtime.*')
       expect(output.code).toContain('import com.pyreon.router.*')
       // Package declaration still comes FIRST, then source-map header,
@@ -746,6 +764,26 @@ export function Reset() {
     }
   })
 })
+
+  it('Kotlin <Transition name> presets pull every enter/exit transition they use, and spring', () => {
+    // The import arm covered fadeIn/fadeOut only, so name="scale" / name="slideUp" failed the real gradle build
+    // ("Unresolved reference 'scaleIn'") while the stub gate, which resolves every symbol, passed.
+    const scaled = conditionalKotlinImports(
+      'AnimatedVisibility(visible = on, enter = fadeIn(animationSpec = spring(dampingRatio = 0.2f, stiffness = 9.87f)) + scaleIn(animationSpec = spring(dampingRatio = 0.2f, stiffness = 9.87f)), exit = fadeOut(animationSpec = spring(dampingRatio = 0.2f, stiffness = 9.87f)) + scaleOut(animationSpec = spring(dampingRatio = 0.2f, stiffness = 9.87f))) {}',
+    )
+    for (const m of ['fadeIn', 'fadeOut', 'scaleIn', 'scaleOut']) {
+      expect(scaled).toContain(`import androidx.compose.animation.${m}`)
+    }
+    expect(scaled).toContain('import androidx.compose.animation.core.spring')
+    expect(scaled).not.toContain('slideIn')
+    const slid = conditionalKotlinImports(
+      'AnimatedVisibility(visible = on, enter = slideInVertically(animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)) { it } + fadeIn(animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)), exit = slideOutHorizontally(animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)) { -it }) {}',
+    )
+    expect(slid).toContain('import androidx.compose.animation.slideInVertically')
+    expect(slid).toContain('import androidx.compose.animation.slideOutHorizontally')
+    expect(slid).not.toContain('scaleIn')
+    expect(slid).not.toContain('animation.core.spring')
+  })
 
 it('Kotlin conditional imports: <Transition duration/easing> fade specs pull the animation sub-package symbols', () => {
   const emitted = `AnimatedVisibility(visible = on, enter = fadeIn(animationSpec = tween(durationMillis = 2500, easing = LinearEasing)), exit = fadeOut(animationSpec = tween(durationMillis = 2500, easing = LinearEasing))) {}`

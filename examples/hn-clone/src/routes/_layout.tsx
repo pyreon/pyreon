@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { defineQueryClient, QueryClient, QueryClientProvider } from '@pyreon/query'
 import { RouterView, useRouter } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 import { I18nProvider, useI18n } from '@pyreon/i18n'
@@ -23,16 +23,6 @@ const can = createPermissions({
   'posts.read': true,
   'posts.write': true,
   admin: false,
-})
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      // HN content updates slowly; 30s stale is plenty.
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-    },
-  },
 })
 
 /**
@@ -143,6 +133,12 @@ function SkipToContent() {
   )
 }
 
+// One client for the app, request-scoped on the server (every request and
+// prerendered page gets its own cache). HN updates slowly: 30s stale is plenty.
+const getQueryClient = defineQueryClient(
+  () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } } }),
+)
+
 export function layout() {
   // useToggle returns `{ value, toggle, setTrue, setFalse }`.
   const sidebar = useToggle(false)
@@ -150,7 +146,7 @@ export function layout() {
   return (
     <I18nProvider value={i18n}>
      <PermissionsProvider value={can}>
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={getQueryClient()}>
         <SkipToContent />
         <OfflineBanner />
         <HotkeysRegistry />

@@ -27,8 +27,8 @@ import { recordSsgOutcome } from './ssg-outcome'
 import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { withSilent } from '@pyreon/reactivity'
-import type { BuildOptions, Plugin } from 'vite'
+import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
+import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import {
@@ -36,6 +36,7 @@ import {
   SSR_BUILD_FLAG,
   innerBuildActiveInProcess,
 } from './build-flags'
+import { adoptRouteBase } from './adopt-route-base'
 import { resolveConfig } from './config'
 import { isApiRoute } from './api-routes'
 import { collectFileRouteModes, parseFileRoutes, scanRouteFiles, scanRouteFilesWithExports, type FileRouteModeEntry } from './fs-router'
@@ -54,6 +55,7 @@ import {
   buildSsrBundle,
   injectIntoTemplate,
   materializeEntry,
+  syntheticEntryPath,
   mkdirOnce,
   writeFileAtomic,
 } from './ssr-build-shared'
@@ -271,6 +273,8 @@ export default async function renderPath(path, options) {
     kind: "html",
     appHtml: result.appHtml,
     head: result.head,
+    htmlAttrs: result.htmlAttrs,
+    bodyAttrs: result.bodyAttrs,
     loaderScript: result.loaderScript,
     routeModules: result.routeModules,
     hydrate: result.hydrate,
@@ -396,6 +400,8 @@ export async function __renderNotFound(locale) {
     return {
       appHtml: result.appHtml,
       head: result.head,
+      htmlAttrs: result.htmlAttrs,
+      bodyAttrs: result.bodyAttrs,
       loaderScript: result.loaderScript,
     }
   }
@@ -410,13 +416,13 @@ export async function __renderNotFound(locale) {
 
   return runWithRequestContext(async () => {
     const vnode = h(component, null)
-    const { html: appHtml, head } = await renderWithHead(vnode)
+    const { html: appHtml, head, htmlAttrs, bodyAttrs } = await renderWithHead(vnode)
 
     const styleTag = __pyreonGetStylerTag()
     const isEmpty = !styleTag || styleTag.indexOf("></style>") !== -1
     const finalHead = isEmpty ? head : styleTag + "\\n" + head
 
-    return { appHtml, head: finalHead, loaderScript: "" }
+    return { appHtml, head: finalHead, htmlAttrs, bodyAttrs, loaderScript: "" }
   })
 }
 `.trimStart()
@@ -1377,6 +1383,8 @@ function renderErrorArtifact(entries: { path: string; error: unknown }[]): strin
 export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   const config = resolveConfig(userConfig)
   let root = ''
+  // Vite's resolved cacheDir — where the synthetic entry is written.
+  let cacheDir = ''
   let distDir = ''
   // Captured from the OUTER build's resolved config so the inner SSR
   // sub-build (which runs `configFile: false`) emits assets identically —
@@ -1384,19 +1392,29 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // client build emits hashed files. See `buildInnerBuildOptions`.
   let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
-  let resolvedBase: string = '/'
+  let cssTarget: BuildOptions['cssTarget']
+  let cssMinify: BuildOptions['cssMinify']
+  let userCss: UserConfig['css']
+  // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
+  // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
+  // so it emits assets exactly as the outer build did. Route URLs read
+  // `config.base`, the ROUTE base (see `routeBaseOf` in config.ts).
+  let assetBase = '/'
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
-  // USER plugins captured from the OUTER build's resolved plugin chain.
-  // Forwarded into the inner SSR sub-build so non-zero plugins (e.g.
+  // The OUTER build's resolved plugin chain, whose USER entries are
+  // forwarded into the inner SSR sub-build so non-zero plugins (e.g.
   // @pyreon/zero-content's content() plugin which transforms .md →
   // .tsx) work inside the SSG path-enumeration + per-page render
   // passes. Without this, route files that import from a user plugin's
   // virtual module OR import a file type a user plugin handles crash
   // the inner build with unresolved-import / parse errors. See
-  // `buildSsrBundle`'s userPlugins option for the filtering rules.
-  let userPlugins: readonly Plugin[] = []
+  // `buildSsrBundle`'s `outerPlugins` option for the filtering rules.
+  let resolvedPlugins: readonly Plugin[] = []
+  // The raw `plugins` option, read in `config()`: which of the resolved
+  // entries the USER supplied (see `pickUserPlugins`).
+  let declaredPlugins: PluginOption | undefined
   // Track whether this plugin instance is running inside the inner SSR
   // sub-build (where it must be a no-op) vs. the outer client build.
   const isInnerBuild = process.env[SSG_BUILD_FLAG] === '1'
@@ -1450,6 +1468,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
     enforce: 'post',
 
     config(userViteConfig, env) {
+      declaredPlugins = userViteConfig.plugins
+      userCss = userViteConfig.css
       // Enable Vite's build manifest on the OUTER client build so closeBundle
       // can map each route → its chunk graph for per-route modulepreload.
       // Skip the inner SSR sub-build (no-op there) and any SSR build. The
@@ -1468,19 +1488,24 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
     configResolved(resolved) {
       root = resolved.root
+      cacheDir = resolved.cacheDir
       distDir = resolve(root, resolved.build.outDir)
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
-      resolvedBase = resolved.base
+      cssTarget = resolved.build.cssTarget
+      cssMinify = resolved.build.cssMinify
+      // From here on `config.base` is the ROUTE base (see adoptRouteBase).
+      adoptRouteBase(config, userConfig.base, resolved.base)
+      assetBase = resolved.base
       // Informational build output goes through Vite's logger so it honours
       // `logLevel` — a caller running `vite build --logLevel warn`, or a tool
       // driving zero programmatically, must not get the progress narration.
       logInfo = (msg) => resolved.logger.info(msg)
-      // Capture the resolved plugin chain — `buildSsrBundle` filters
-      // out the zero + pyreon plugins (which the inner build adds back
-      // itself) and forwards everything else.
-      userPlugins = resolved.plugins as readonly Plugin[]
+      // Capture the resolved plugin chain — `buildSsrBundle` keeps the
+      // USER entries of it (`declaredPlugins`), drops the zero + pyreon
+      // plugins (which the inner build adds back itself) and forwards the rest.
+      resolvedPlugins = resolved.plugins as readonly Plugin[]
     },
 
     async closeBundle() {
@@ -1559,7 +1584,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // semantics; placing it next to the user's routes lets zero's main
       // plugin pick it up identically to user code. Cleaned up after the
       // build.
-      const entryPath = join(root, SSR_ENTRY_FILENAME)
+      // In Vite's cache dir, under a per-build name — never the app root,
+      // which may be read-only or another build's (see `syntheticEntryPath`).
+      const entryPath = syntheticEntryPath(cacheDir, SSR_ENTRY_FILENAME)
       // PR K: bake the configured locales into the SSG entry source so the
       // per-locale 404 walker can detect which RouteRecord serves which
       // locale at module-eval time inside the SSR sub-build.
@@ -1581,8 +1608,11 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           userConfig,
           assetsInlineLimit,
           assetsDir,
-          userPlugins,
-          base: resolvedBase,
+          cssTarget,
+          cssMinify,
+          css: userCss,
+          outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
+          base: assetBase,
         })
       } finally {
         // Remove the synthetic entry file so it never lands in user's
@@ -1630,6 +1660,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               kind: 'html'
               appHtml: string
               head: string
+              /** `useHead({ htmlAttrs / bodyAttrs })`, for the template's own tags (#5002). */
+              htmlAttrs?: Record<string, string>
+              bodyAttrs?: Record<string, string>
               loaderScript: string
               routeModules?: string[]
               /** `'islands'` for an islands-only page (#4371). Absent from older entries. */
@@ -1656,7 +1689,13 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         __notFoundComponentsByLocale?: Map<string | null, unknown>
         __renderNotFound?: (
           locale?: string | null,
-        ) => Promise<{ appHtml: string; head: string; loaderScript: string } | null>
+        ) => Promise<{
+          appHtml: string
+          head: string
+          htmlAttrs?: Record<string, string>
+          bodyAttrs?: Record<string, string>
+          loaderScript: string
+        } | null>
         // Phase 2 — route-level render modes. Both resolved from the REAL
         // route-record tree inside the entry (meta.renderMode, leaf-first
         // with layout cascade, app-mode default) so the build's decisions
@@ -1675,6 +1714,22 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         .update(await readFile(handlerPath))
         .digest('hex')
         .slice(0, 16)
+      // Everything this process registered BEFORE importing the bundle (what
+      // `vite.config.ts` and a `content.config.ts` loaded, zero itself) may
+      // register ONE more location: the bundle's own copy. The bundle's LAZY
+      // chunks (a route's `import()`, a markdown page's components) evaluate
+      // later, while `getStaticPaths` runs and pages render, outside the
+      // entry import's silent window: without the allowance, a package the
+      // build process had loaded tripped the sentinel the first time a page
+      // reached a chunk carrying its bundled copy (#5003, every page with a
+      // callout when `content.config.ts` imports `@pyreon/zero-content`).
+      // Detection stays ARMED for those renders: a third copy of an allowed
+      // package, or a second copy of anything else (a lazy chunk carrying its
+      // own `@pyreon/core`), still fails the page. `rebind`: a process that
+      // builds again (programmatic builds, `--watch`) imports a NEW bundle,
+      // and the previous build's copy is no longer the one in use. Worker
+      // renders (`ssg.workers`) start in a fresh realm and need no allowance.
+      allowSecondCopyOfRegistered({ rebind: true })
       const handlerMod = (await withSilent(
         () => import(/* @vite-ignore */ `${pathToFileURL(handlerPath).href}?v=${handlerHash}`),
       )) as HandlerMod
@@ -1701,7 +1756,6 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // malformed manifest just disables the feature for this build.
       // `modulepreload` is a non-load-bearing hint, never a correctness dep.
       const modulePreloadEnabled = config.ssg?.modulePreload !== false
-      const preloadBase = config.base ?? '/'
       let preloadManifest: ViteManifest | null = null
       let entryPreloadedHrefs: Set<string> = new Set()
       let clientStartKeys: { app: string[]; islands: string[] } = { app: [], islands: [] }
@@ -1712,7 +1766,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           // The entry's static graph + Vite's own modulepreloads are already
           // in the template — subtract them so each route emits only its delta.
           entryPreloadedHrefs = new Set([
-            ...computeEntryHrefs(preloadManifest, preloadBase),
+            ...computeEntryHrefs(preloadManifest, assetBase),
             ...parseExistingModulePreloads(template),
           ])
           clientStartKeys = computeClientStartKeys(preloadManifest)
@@ -1846,7 +1900,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
                     const assetFile = join(distDir, dir, name)
                     await mkdirOnce(dirname(assetFile))
                     await writeFileAtomic(assetFile, css)
-                    const baseUrl = (config.base ?? '/').replace(/\/$/, '')
+                    const baseUrl = assetBase.replace(/\/$/, '')
 
                     return `${baseUrl}/${dir}/${name}`
                     })()
@@ -1875,7 +1929,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         const file = join(distDir, rel)
         await mkdirOnce(dirname(file))
         await writeFileAtomic(file, png)
-        const baseUrl = (config.base ?? '/').replace(/\/$/, '')
+        const baseUrl = assetBase.replace(/\/$/, '')
 
         return ogMetaTags(absoluteOgUrl(`${baseUrl}/${rel}`, config.routeOg?.siteUrl), ogWidth, ogHeight)
       }
@@ -1939,7 +1993,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
                   manifest: preloadManifest,
                   routeModules: result.routeModules,
                   root,
-                  base: preloadBase,
+                  base: assetBase,
                   alreadyPreloaded: entryPreloadedHrefs,
                   relativeFn: relative,
                 })
@@ -1949,7 +2003,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             // islands-only page that has an island to hydrate. An islands-only
             // page has no `routeModules` (renderPage leaves them out).
             const startKeys = pageStartKeys(result.hydrate, result.appHtml, clientStartKeys)
-            const startHrefs = computeKeysPreloadHrefs(preloadManifest, startKeys, preloadBase, entryPreloadedHrefs)
+            const startHrefs = computeKeysPreloadHrefs(preloadManifest, startKeys, assetBase, entryPreloadedHrefs)
             const hrefs = startHrefs.length === 0
               ? routeHrefs
               : [...new Set([...routeHrefs, ...startHrefs])].sort()
@@ -1991,7 +2045,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           // Write the directory and/or file form per `ssg.format`. The
           // helper path-traversal-guards every target (same `isInsideDist`
           // check as before) and records + bails on any escape.
-          if (!(await writeRouteOutputs(distDir, p, html, ssgFormat, errors, config.base ?? '/'))) {
+          if (!(await writeRouteOutputs(distDir, p, html, ssgFormat, errors, config.base))) {
             return
           }
           pages++
@@ -2015,7 +2069,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             try {
               const fallbackHtml = await config.ssg.onPathError(p, error)
               if (typeof fallbackHtml === 'string') {
-                if (await writeRouteOutputs(distDir, p, fallbackHtml, ssgFormat, errors, config.base ?? '/')) {
+                if (await writeRouteOutputs(distDir, p, fallbackHtml, ssgFormat, errors, config.base)) {
                   pages++
                 }
               }
@@ -2422,7 +2476,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // BEFORE adapter.build so staging adapters copy the worker along.
       if (config.pwa && config.mode === 'ssg') {
         await writeServiceWorker(distDir, config.pwa, {
-          base: config.base ?? '/',
+          base: config.base,
           assetsDir: assetsDir ?? 'assets',
           includeHtml: true,
         })

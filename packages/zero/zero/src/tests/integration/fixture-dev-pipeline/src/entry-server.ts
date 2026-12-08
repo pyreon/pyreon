@@ -2,6 +2,11 @@ import { routes } from 'virtual:zero/routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { createServer } from '@pyreon/zero/server'
+import { loggerMiddleware } from '@pyreon/zero/logger'
+
+// What the logger saw, for dev-pipeline.test.ts (#4997): dev must log real
+// statuses too, for pipeline answers and for the pages the dev render answers.
+const devLog = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_LOG__ ??= []) as Array<{ path: string; status: number }>
 
 // The app's OWN middleware — security headers + an action gate. Dev must run
 // these too (they used to exist only in production).
@@ -10,6 +15,7 @@ export default createServer({
   routeMiddleware,
   apiRoutes,
   middleware: [
+    loggerMiddleware({ format: (e) => (devLog.push({ path: e.path, status: e.status }), null) }),
     (ctx) => {
       ctx.headers.set('x-entry-mw', '1')
       ctx.locals.user = 'alice'

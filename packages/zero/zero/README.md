@@ -21,7 +21,10 @@ Highlights:
 
 ```bash
 bun add @pyreon/zero
+bun add -D vite
 ```
+
+`vite` (`^8.3.8`) is a required peer dependency: Zero builds with your app's Vite, so the app declares it, and `devDependencies` is enough because nothing Zero loads at runtime imports Vite.
 
 `sharp` is an optional peer dep — install it (`bun add -D sharp`) only if you use `imagePlugin` / `faviconPlugin` / `ogImagePlugin`.
 
@@ -53,7 +56,7 @@ export const loader = async () => fetch('/api/hello').then((r) => r.json())
 
 export default function Home() {
   const data = useLoaderData<{ message: string }>()
-  return <h1>{data.message}</h1>
+  return <h1>{data().message}</h1>
 }
 ```
 
@@ -61,12 +64,12 @@ export default function Home() {
 // src/routes/_layout.tsx — wraps every route in this subtree
 import { Link, Meta } from '@pyreon/zero'
 
-export default function Layout({ children }) {
+export default function Layout(props) {
   return (
     <>
       <Meta title="My App" description="..." />
-      <nav><Link to="/">Home</Link> <Link to="/posts">Posts</Link></nav>
-      <main>{children}</main>
+      <nav><Link href="/">Home</Link> <Link href="/posts">Posts</Link></nav>
+      <main>{props.children}</main>
     </>
   )
 }
@@ -156,18 +159,22 @@ import hero from './hero.jpg?optimize'
 <Image src="/remote.jpg" alt="" width={1200} height={600} /> {/* …or a runtime URL (w+h required) */}
 <OptimizedImage source={hero} alt="Hero" />               {/* whole descriptor in one prop */}
 <NoOptimize><Image src={logo} alt="Logo" /></NoOptimize>  {/* subtree opt-out → bare <img> */}
-<Link to="/about" prefetch="intent">About</Link>
+<Link href="/about" prefetch="viewport">About</Link>
 <Script strategy="afterInteractive" src="https://analytics.example.com/script.js" />
 <Meta title="..." description="..." />
 <Icon as={MyIconSvgComponent} />          {/* loaded via `?component` */}
 <ThemeToggle />                            {/* light/dark/system mode */}
 ```
 
-`<Image>` is **bi-modal** — `src` takes a `?optimize` descriptor (dims/srcset/formats inferred) OR a runtime string URL (`width`+`height` then required, to prevent CLS); the `optimize` prop and `<NoOptimize>` boundary opt individual images / subtrees out. Built on `imagePlugin` (build-time WebP/AVIF + blur/color placeholders). `<Link>` is `@pyreon/router`'s `RouterLink` re-exported. `<Meta>` writes via `@pyreon/head`.
+`<Image>` is **bi-modal** — `src` takes a `?optimize` descriptor (dims/srcset/formats inferred) OR a runtime string URL (`width`+`height` then required, to prevent CLS); the `optimize` prop and `<NoOptimize>` boundary opt individual images / subtrees out. Built on `imagePlugin` (build-time WebP/AVIF + blur/color placeholders). `<Link>` (`@pyreon/zero/link`, also `useLink` / `createLink`) takes `href` (not `to`), intercepts only internal navigations, prefetches on `hover` / `viewport`, and renders an internal path with the router base (`/about` → `/blog/about` under `base: '/blog/'`). `<Meta>` writes via `@pyreon/head`.
+
+**Base path.** Set it once: `zero({ base: '/blog/' })`, or the Vite way (`vite build --base /blog/`, `base` in `vite.config.ts`, or `build({ base })`). An explicit `zero({ base })` wins; without it Vite's base applies; with neither it is `/`. zero keeps two bases: the **route base** (router links for `<RouterLink>` and `<Link>`, `__ZERO_BASE__`, the server's routing, the PWA scope — always a path, so a CDN or `./` Vite base leaves it `/`) and the **asset base** (Vite's resolved base, which may be a CDN URL: chunks, SSG modulepreloads, CSS assets, OG images, self-hosted fonts). A relative `./` base is only supported with `mode: 'spa'`; other modes stop the build with the fix. `zero({ base })` itself must be a root-relative path — a CDN URL or `./` belongs in `vite.config.base`. With a CDN Vite base, dev serves under the URL's path while the build routes at `/` (Vite's dev behaviour). `dist/` stays unprefixed — the host mounts it at the base.
 
 **Resource hints & fonts.** `usePreconnect` / `useDnsPrefetch` / `usePreload` emit typed `<link rel>` hints; `usePreloadFont(href)` preloads a critical font; the `?font` import (`import Inter from './Inter.woff2?font'`) auto-emits an `@font-face` + hashed-URL descriptor. See [docs/images-and-fonts](https://pyreon.dev/images-and-fonts).
 
-Google Fonts self-hosting has one 60-second download budget for the CSS and all font response bodies. Failure aborts active requests, warns, and uses the existing CDN fallback; completed downloads are cached for subsequent builds. Use local fonts when builds must work without provider access.
+Self-hosted font URLs (the inlined `@font-face` CSS and the preload hints) carry the build's base, so a subpath deploy loads them from `<base>assets/fonts/`.
+
+Google Fonts self-hosting retries the download (4 attempts, waiting 1 s, 3 s and 9 s) inside one 60-second budget for the CSS and all font response bodies; each failed attempt aborts its requests, and a 200 that is not a usable stylesheet (empty body, a proxy's HTML page) counts as a failure. When it still fails, the build fails with a `[Pyreon]` error (the default, `onFetchError: 'error'`): a build that cannot self-host never silently ships HTML that sends every visitor's IP address to Google. The error names the fixes: build again with network access, vendor the font files (`.woff2` in `public/fonts/`, declared as `font: { local: [...] }`), or opt in to the CDN with `onFetchError: 'fallback'` (warn and link the CDN, the default up to 0.55), `selfHost: false`, or `PYREON_FONT_FETCH_ERROR=fallback` in the build environment (an explicit option wins). Completed downloads are cached in `node_modules/.cache/zero-fonts`, which a fresh `bun install`, a new CI runner or a new Docker layer does not keep: set `PYREON_FONT_CACHE_DIR` to a directory your CI caches. `zero dev` never downloads: it links the Google CDN, so the dev browser does contact Google.
 
 ## Vite plugins (server-only)
 
@@ -212,14 +219,16 @@ import { corsMiddleware } from '@pyreon/zero/cors'
 import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
 import { compressionMiddleware } from '@pyreon/zero/compression'
 
-const handler = compose([
+const handler = compose(
   loggerMiddleware(),
   corsMiddleware({ origin: 'https://app.example.com' }),
   rateLimitMiddleware({ windowMs: 60_000, max: 100 }),
   cspMiddleware({ directives: { 'script-src': ["'self'", "'nonce-{nonce}'"] } }),
   compressionMiddleware(),
-])
+)
 ```
+
+`compressionMiddleware()` compresses every response `createServer` returns (SSR pages, streamed chunk by chunk, API routes, server-sent events, ISR hits) with the best of `br` / `zstd` / `gzip` the client accepts, adds `Vary: Accept-Encoding`, and skips `HEAD`, bodiless and already-encoded responses, `Cache-Control: no-transform`, 206s, non-text types and bodies under `threshold` (1 KiB). It stands down on Vercel, Netlify, Cloudflare and Deno, whose platforms compress. Use `filter` to skip responses that reflect a secret (CSRF token, session-bound value) next to attacker-controlled input (BREACH). The node and bun adapters can also precompress the client build (`nodeAdapter({ precompress: true })`, opt-in: `.br` / `.gz` siblings, larger output, longer build). Up to 0.55.0 the middleware compressed nothing.
 
 ## i18n routing
 

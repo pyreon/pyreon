@@ -278,8 +278,9 @@ export function cacheKey(
     // kinds only) invalidates Swift verdicts written before a successful
     // compile could still be rejected for a silent-miscompile warning
     // (`SILENT_MISCOMPILE_WARNINGS` in validate.ts) — an old `ok` would
-    // otherwise keep passing the output that warning now fails.
-    .update(kind.startsWith('swift') ? 'v3' : 'v2')
+    // otherwise keep passing the output that warning now fails. v4 (Swift
+    // kinds) does the same for the function-value interpolation warning.
+    .update(kind.startsWith('swift') ? 'v4' : 'v2')
     .update('\0')
     .update(kind)
     .update('\0')

@@ -732,6 +732,16 @@ useFocusTrap(() => modalRef(), {
 useFocusTrap(() => modalRef(), () => isOpen())
 ```
 
+Initial focus is placed one microtask after activation, so content the same write reveals (`hidden={!open()}`, a `<Show>`) is focusable by then. With focus already inside the container, `initialFocus: true` never moves it. A named target (selector, element, getter) moves it only on the first activation, or when the activation ran inside a user event (click, key) at the focused element — so a menu button that sits inside the trapped header, focused by its own click, still sends focus to the menu on every open, while a trap that re-arms after `saving()` clears leaves the field the user is typing in alone. It never moves focus that is already inside the target:
+
+```ts
+// The toggle lives inside `headerEl`; the sheet renders on the same click.
+useFocusTrap(() => headerEl, {
+  active: () => sheetOpen(),
+  initialFocus: () => headerEl?.querySelector<HTMLElement>('#sheet a') ?? null,
+})
+```
+
 ### Accessible Modal Example
 
 ```tsx
@@ -2178,8 +2188,24 @@ const view = (
 The imperative secret store for auth tokens / API keys / PII — use this instead of `useStorage` for secrets (`localStorage` is plaintext and same-origin-script-readable). **Key-first**: `write(key, value)`. Backed by the OS Keychain/Keystore on iOS/Android; on web, a module-scoped **in-memory** store (there is no OS secret store in a browser — persisting to `localStorage` would be the exact bug this hook prevents, so web secrets are process-lifetime only, by design). Imperative, not reactive — a secret is fetched at an auth boundary, not rendered as live UI. Inert on the server (reads return `null`, `write` returns `false`) so a value written during one SSR render can never leak into another request.
 
 ```ts
-function useSecureStorage(): { write(key: string, value: string): boolean; read(key: string): string | null; remove(key: string): boolean; contains(key: string): boolean }
+function useSecureStorage(options?: { accessibility?: SecureStorageAccessibility }): { write(key: string, value: string): boolean; read(key: string): string | null; remove(key: string): boolean; contains(key: string): boolean }
 ```
+
+**Secrets stay on the device.** On iOS every item is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` unless you pass another class: readable from the first unlock after a boot (background refresh, push handlers and background tasks can read a token while the screen is locked), never restored onto another device from an encrypted backup or a device-to-device transfer, never synced to iCloud Keychain. A user who moves to a new phone signs in again there. Items written by 0.55 and earlier (`AfterFirstUnlock`, which an encrypted backup moved) are re-protected in place the next time they are read or written; the item is never deleted to change its class, so a refused upgrade leaves the secret readable and is retried on the next access.
+
+| `accessibility` | iOS | Android | Web / server |
+| --- | --- | --- | --- |
+| `'afterFirstUnlockThisDeviceOnly'` (default) | readable after the first unlock; stays on the device | the same (what Android always does) | ignored |
+| `'afterFirstUnlock'` | readable after the first unlock; **moves** with an encrypted backup (the 0.55 behaviour) | stays on the device: the Keystore key is never backed up | ignored |
+| `'whenUnlocked'` | readable only while unlocked; moves with an encrypted backup | as the default: the unlock requirement is not enforced | ignored |
+| `'whenUnlockedThisDeviceOnly'` | readable only while unlocked; stays on the device | as the default: the unlock requirement is not enforced | ignored |
+| `'whenPasscodeSetThisDeviceOnly'` | readable only while unlocked on a device with a passcode; deleted when the passcode is removed | as the default | ignored |
+
+The value must be a string literal for the native compiler to read it (anything else warns and keeps the default; `undefined` is the default). When the Keychain refuses to apply the class to an existing item, `read` still returns the value, `write` returns `false` if the requested class is stricter than the one the item keeps (nothing is written, the previous value stays readable), and one `[Pyreon]` warning per key names the item and both classes. `'whenPasscodeSetThisDeviceOnly'` writes fail on a device without a passcode, which includes most simulators. A `whenUnlocked…` class makes the secret unreadable to work that runs while the device is locked, so keep refresh tokens on the default. Use one class per key: a store with another class re-protects the item when it reads it. On Android the values are encrypted with an AndroidKeyStore key that never leaves the device, and the `create-multiplatform` scaffold excludes the encrypted file (`pyreon_secure.xml`) from backups and device transfer; an existing app adds the same `res/xml/backup_rules.xml` and `res/xml/data_extraction_rules.xml` (see the [multiplatform guide](/docs/multiplatform)).
+
+Upgrading from 0.55, including what users notice after a restore and how to keep the old class: [Secure storage stays on the device](/docs/upgrading-to-v1#secure-storage-stays-on-the-device).
+
+**Encryption keys for backed-up data.** If you keep the key of data that IS backed up (an encrypted database, end-to-end encryption keys) in `useSecureStorage`, a restore or device transfer brings the data back without the key, and the data is permanently unreadable. Choose deliberately: `accessibility: 'afterFirstUnlock'` so the key travels with the backup (iOS; on Android the Keystore key never travels, so exclude the data there), or exclude the encrypted data from backup too.
 
 ```tsx
 // @check
@@ -2311,6 +2337,38 @@ const payments = usePayments()
 </Show>
 ```
 
+`connectStore(productIds)` connects the platform store with no app code. On iOS it is StoreKit 2: products load in the order you pass them, `purchase(id)` runs `Product.purchase()` and finishes the verified transaction, ownership comes from the store's current entitlements (at connect and on `restore()`), and transaction updates are listened to while the container lives. Android has no Google Play Billing edge yet, because testing Billing needs a Play Console account: there `connectStore` sets `error` and the compiler warns. The web has no platform store, so `connectStore` sets `error` and warns once in development; use `connect(actions)` with your payment provider on those targets.
+
+```tsx
+const pay = usePayments()
+<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
+<Button onPress={() => pay.purchase('pro')}>Buy Pro</Button>
+<Text>{pay.owns('pro') ? 'Pro unlocked' : 'Free plan'}</Text>
+```
+
+#### `useBackgroundTasks`
+
+Named deferred work, run by each platform's own mechanism. `schedule(name, run)` runs `run` once as soon as the platform allows; `schedulePeriodic(name, everyMinutes, run)` repeats it (at least every 15 minutes, WorkManager's floor, on every target); `cancel(name)` unschedules. `isScheduled(name)` is reactive, and `runs` / `lastRun` count completed runs in this session. Scheduling a name again replaces the earlier task.
+
+| Target | Runs a task with | Runs outside the foreground |
+| --- | --- | --- |
+| Android | WorkManager (unique work per name) | Yes; a run with no mounted screen to own it is retried |
+| iOS | The main queue and a run-loop timer, while the screen is shown | No: BGTaskScheduler is not used, and the compiler warns by name |
+| Web | `requestIdleCallback` (or a 0 ms timer) and `setInterval`, while the page is open | No: a one-time development warning says so |
+
+```ts
+function useBackgroundTasks(): UseBackgroundTasksResult
+```
+
+```tsx
+const bg = useBackgroundTasks()
+const synced = signal(0)
+<Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
+<Text>Runs: {bg.runs}</Text>
+```
+
+The handler is synchronous: the run counts as done when it returns. Start async work from it and keep the result in a signal.
+
 #### `useAppState`
 
 Reactive foreground/background phase (`'active' | 'inactive' | 'background'`) — use it to pause work (polling, animation, media) while the app isn't visible.
@@ -2420,14 +2478,15 @@ A native release stack is unreadable by design (R8 renames classes; an iOS relea
 | `useSafeArea` | `() => () => SafeAreaInsets` | Reactive safe-area insets (notch-aware) |
 | `useScreenOrientation` | `() => UseScreenOrientationResult` | Reactive orientation + angle (read-only) |
 | `useFetch` | `<T>(source: string \| PromiseLike<T>, init?) => UseFetchResult<T>` | Thin reactive JSON fetch — `{ data, error, isPending, refetch }` |
-| `useSecureStorage` | `() => SecureStorage` | Imperative Keychain/Keystore-backed secret store |
+| `useSecureStorage` | `(options?) => SecureStorage` | Imperative Keychain/Keystore-backed secret store; secrets stay on the device |
 | `useAuth` | `<User = unknown>() => UseAuthResult<User>` | Shared auth-state container (status/user/error + transitions) |
 | `useDatabase` | `() => UseDatabaseResult` | A tiny local record store (insert/get/all/delete/find/count) |
 | `useGeolocation` | `(options?) => UseGeolocationResult` | Reactive device position (latitude/longitude/accuracy) |
 | `useMap` | `(options?) => UseMapResult` | Shared map-view state (camera/markers/selection) |
 | `useWebSocket` | `(url, options?) => UseWebSocketResult` | Reactive WebSocket client (isConnected/messages/error) |
 | `usePush` | `() => UsePushResult` | Push-notification registration + inbox |
-| `usePayments` | `() => UsePaymentsResult` | In-app purchase state (products/owned/purchasing) |
+| `usePayments` | `() => UsePaymentsResult` | In-app purchase state (products/owned/purchasing); `connectStore` is StoreKit 2 on iOS |
+| `useBackgroundTasks` | `() => UseBackgroundTasksResult` | Named deferred work: WorkManager on Android, in-process on iOS and the web |
 | `useAppState` | `() => () => AppStatePhase` | Reactive foreground/background app phase |
 | `useCrashReporter` | `() => UseCrashReporterResult` | Crash record across restarts + breadcrumbs |
 

@@ -14,7 +14,7 @@ export default defineManifest({
   name: '@pyreon/hooks',
   title: 'Signal-Based Hooks',
   tagline:
-    '65 signal-based hooks: state (useToggle/useCounter/usePrevious/useLatest/useControllableState), DOM (useEventListener/useClickOutside/useFocus/useHover/useFocusTrap/useFocusReturn/useInertOthers/useElementSize/useWindowResize/useWindowScroll/useScrollLock/useIntersection/useInfiniteScroll), responsive (useBreakpoint/useMediaQuery/useColorScheme/useSizeClass/useReducedMotion), timing (useDebouncedValue/useDebouncedCallback/useThrottledCallback/useInterval/useTimeout/useTimeAgo), interaction (useBluetooth/useSafeArea/useScreenOrientation/useDeviceMotion/useSpeech/useDeviceInfo/useCamera/useAudioRecorder/useWakeLock/useClipboard/useHaptics/useShare/useLinking/useNotifications/useBiometrics/useImagePicker/useFilePicker/useDialog/useKeyboard/useOnline/useAppState/useCrashReporter/useDocumentVisibility/useIdle), data (useFetch/useAuth/useDatabase/useGeolocation/useMap/useWebSocket/useSecureStorage/usePush/usePayments), composition (useMergedRef/useUpdateEffect/useIsomorphicLayoutEffect)',
+    '65 signal-based hooks: state (useToggle/useCounter/usePrevious/useLatest/useControllableState), DOM (useEventListener/useClickOutside/useFocus/useHover/useFocusTrap/useFocusReturn/useInertOthers/useElementSize/useWindowResize/useWindowScroll/useScrollLock/useIntersection/useInfiniteScroll), responsive (useBreakpoint/useMediaQuery/useColorScheme/useSizeClass/useReducedMotion), timing (useDebouncedValue/useDebouncedCallback/useThrottledCallback/useInterval/useTimeout/useTimeAgo), interaction (useBluetooth/useSafeArea/useScreenOrientation/useDeviceMotion/useSpeech/useDeviceInfo/useCamera/useAudioRecorder/useWakeLock/useClipboard/useHaptics/useShare/useLinking/useNotifications/useBiometrics/useImagePicker/useFilePicker/useDialog/useKeyboard/useOnline/useAppState/useCrashReporter/useDocumentVisibility/useIdle), data (useFetch/useAuth/useDatabase/useGeolocation/useMap/useWebSocket/useSecureStorage/usePush/usePayments; `MapView` renders a `useMap` state), composition (useMergedRef/useUpdateEffect/useIsomorphicLayoutEffect)',
   description:
     'Signal-based hooks for Pyreon — 65 reactive primitives covering state, DOM, responsive, timing, interaction, data, and composition. Every hook is SSR-safe (browser API access guarded), self-cleaning (registers `onUnmount` for listeners/observers/timers), and signal-native: hooks return `Signal<T>` / `Computed<T>` accessors, never plain values, so consumers compose with `effect`/`computed` without re-bridging. `useControllableState` is the canonical controlled/uncontrolled pattern used by every `@pyreon/ui-primitives` component — never reimplement the `isControlled + signal + getter` shape by hand.',
   category: 'universal',
@@ -118,9 +118,9 @@ const idle = useIdle(30_000)               // Signal<boolean> — true after 30s
       name: 'useSecureStorage',
       kind: 'hook',
       signature:
-        '() => SecureStorage — { write(key, value): boolean; read(key): string | null; remove(key): boolean; contains(key): boolean }',
+        "(options?: { accessibility?: 'afterFirstUnlock' | 'afterFirstUnlockThisDeviceOnly' | 'whenUnlocked' | 'whenUnlockedThisDeviceOnly' | 'whenPasscodeSetThisDeviceOnly' }) => SecureStorage — { write(key, value): boolean; read(key): string | null; remove(key): boolean; contains(key): boolean }",
       summary:
-        'The imperative secret store for auth tokens / API keys / PII — the cross-platform boundary secrets must go through instead of `useStorage` (localStorage is plaintext + same-origin-script-readable). KEY-FIRST: `write(key, value)`. Per-platform backing: iOS Keychain, Android AndroidKeyStore AES-GCM over app-private storage (both encrypted at rest, survive relaunch), web a MODULE-SCOPED in-memory store (the web has no OS secret store; persisting secrets to localStorage would be the exact bug this hook prevents — web secrets are process-lifetime only, fail closed). Imperative by design, NOT a reactive signal: a secret is fetched at an auth boundary, not rendered as live UI. The store is app-wide — every `useSecureStorage()` call sees the same secrets. On the SERVER it is INERT: reads return null, `write` returns false, nothing is stored. A module-scoped map is the right scope for a browser (one process, one user) and the wrong one for SSR (one process, everyone) — a secret written during a server render would otherwise be readable by every later request.',
+        'The imperative secret store for auth tokens / API keys / PII — the cross-platform boundary secrets must go through instead of `useStorage` (localStorage is plaintext + same-origin-script-readable). KEY-FIRST: `write(key, value)`. Per-platform backing: iOS Keychain, Android AndroidKeyStore AES-GCM over app-private storage (both encrypted at rest, survive relaunch), web a MODULE-SCOPED in-memory store (the web has no OS secret store; persisting secrets to localStorage would be the exact bug this hook prevents — web secrets are process-lifetime only, fail closed). Imperative by design, NOT a reactive signal: a secret is fetched at an auth boundary, not rendered as live UI. The store is app-wide — every `useSecureStorage()` call sees the same secrets. On the SERVER it is INERT: reads return null, `write` returns false, nothing is stored. A module-scoped map is the right scope for a browser (one process, one user) and the wrong one for SSR (one process, everyone) — a secret written during a server render would otherwise be readable by every later request. SECRETS STAY ON THE DEVICE: on iOS items default to `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (readable after the first unlock, so background refresh and push handlers can read a token while locked; never restored onto another device from a backup or a device-to-device transfer; never synced to iCloud Keychain). Items an earlier version stored as `AfterFirstUnlock` are re-protected in place (`SecItemUpdate`) the next time they are read or written — never deleted, so a refused upgrade leaves the secret readable. `{ accessibility }` (a string literal) picks another class: `afterFirstUnlock` restores the pre-0.56 behaviour (an encrypted backup moves the secret), `whenUnlocked…` / `whenPasscodeSetThisDeviceOnly` make it unreadable while locked. Android always behaves as `afterFirstUnlockThisDeviceOnly` (the AndroidKeyStore key is never backed up or transferred; the unlock classes are not enforced there) and the scaffold excludes the encrypted file from backup and transfer; the web ignores the option. A refused class change never reports a class it did not apply: `read` still returns the value, `write` returns false when the requested class is stricter than the item keeps (nothing written), and one `[Pyreon]` warning per key names both classes; `whenPasscodeSetThisDeviceOnly` writes fail on a device without a passcode (most simulators).',
       example: `const secrets = useSecureStorage()
 const signIn = async () => {
   const token = await api.login()
@@ -134,6 +134,9 @@ const signOut = () => secrets.remove('auth-token')`,
         'Expecting web secrets to survive a reload — the web store is deliberately in-memory (no OS secret store exists); persist web sessions via httpOnly cookies / your auth provider',
         'Wrapping `read()` in a signal and rendering it as live UI — the store is imperative; fetch at the auth boundary, keep UI state in ordinary signals',
         'Expecting `remove()` to report a missing key — delete is idempotent (true even when absent), matching Keychain semantics',
+        "Passing `accessibility: 'whenUnlocked…'` for a token that background refresh or a push handler reads — those run while the device is locked, where such an item is unreadable (`read` returns null). The default `afterFirstUnlockThisDeviceOnly` is readable there",
+        "An app that keeps an ENCRYPTION KEY for backed-up data (an encrypted database, end-to-end keys) here gets that data back after a restore or device transfer WITHOUT the key, and the data is permanently unreadable: choose deliberately — `accessibility: 'afterFirstUnlock'` so the key travels with the backup, or exclude the encrypted data from backup too.",
+        'Passing `{ accessibility }` through a variable — the native compiler reads only a string literal; anything else warns and keeps the default class',
         "Writing a secret during SSR and expecting to read it back — the server arm is inert (`write` returns false) precisely so one request cannot read another's secret. Server-side secrets belong in the request context or the environment, not in a Keychain mirror",
       ],
       seeAlso: [
@@ -212,7 +215,7 @@ effect(() => console.log('Box is', size().width, 'x', size().height))`,
       signature:
         '(getEl: () => HTMLElement | null, options?: { active?: boolean | (() => boolean); initialFocus?: boolean | string | HTMLElement | (() => HTMLElement | null) } | boolean | (() => boolean)) => void',
       summary:
-        'Trap focus inside the element returned by `getEl()` — Tab/Shift+Tab edge wrapping PLUS focusin containment (a programmatic `.focus()` or mouse click that lands focus outside the container is recaptured back in; Tab-only trapping misses those escapes). Required for modals / drawers / fullscreen overlays to be keyboard-accessible. The getter is read live on every event, so the trap is INERT while `getEl()` returns null — render the trapped element conditionally and it turns on/off with it. Concurrent traps form a scope STACK: only the most recently ACTIVATED trap whose container exists handles events, and deactivating/unmounting it reactivates the one beneath (stacked modals no longer fight over the same Tab) — arm each trap with `active` tied to its open state so the stack tracks OPEN order, not mount order. The optional 2nd argument arms the trap reactively WITHOUT unmounting (`active: () => isOpen()`, or the positional shorthand `useFocusTrap(getEl, () => isOpen())`) and moves focus INTO the container on activation (`initialFocus: true` focuses the `[data-autofocus]` descendant when present, else the first tabbable; or a selector / element / getter; default is no focus move, backward-compatible). Initial focus is placed one microtask after activation, so content revealed by the same write (`hidden={!open()}`, a `<Show>`) is focusable by then. The focusable query is spec-grade — it includes `contenteditable`, `audio`/`video[controls]`, and `details > summary`; filters `display:none` / `visibility:hidden` / `[hidden]` / `inert` / disabled / zero-size nodes (via `checkVisibility` in real browsers); and orders positive-`tabindex` first. Restoring focus to the trigger on close is a SEPARATE concern — use `useFocusReturn`; making the background actually inert is `useInertOthers`.',
+        'Trap focus inside the element returned by `getEl()` — Tab/Shift+Tab edge wrapping PLUS focusin containment (a programmatic `.focus()` or mouse click that lands focus outside the container is recaptured back in; Tab-only trapping misses those escapes). Required for modals / drawers / fullscreen overlays to be keyboard-accessible. The getter is read live on every event, so the trap is INERT while `getEl()` returns null — render the trapped element conditionally and it turns on/off with it. Concurrent traps form a scope STACK: only the most recently ACTIVATED trap whose container exists handles events, and deactivating/unmounting it reactivates the one beneath (stacked modals no longer fight over the same Tab) — arm each trap with `active` tied to its open state so the stack tracks OPEN order, not mount order. The optional 2nd argument arms the trap reactively WITHOUT unmounting (`active: () => isOpen()`, or the positional shorthand `useFocusTrap(getEl, () => isOpen())`) and moves focus INTO the container on activation (`initialFocus: true` focuses the `[data-autofocus]` descendant when present, else the first tabbable; or a selector / element / getter; default is no focus move, backward-compatible). Initial focus is placed one microtask after activation, so content revealed by the same write (`hidden={!open()}`, a `<Show>`) is focusable by then. With focus already inside the container, `true` never moves it; a named target (selector / element / getter) moves it only on the first activation or when the activation ran inside a user event at the focused element (a toggle inside the trapped container), and never when focus is already inside that target — so re-arming while the user types in a field leaves the field alone. The focusable query is spec-grade — it includes `contenteditable`, `audio`/`video[controls]`, and `details > summary`; filters `display:none` / `visibility:hidden` / `[hidden]` / `inert` / disabled / zero-size nodes (via `checkVisibility` in real browsers); and orders positive-`tabindex` first. Restoring focus to the trigger on close is a SEPARATE concern — use `useFocusReturn`; making the background actually inert is `useInertOthers`.',
       example: `// Reactive arming + move focus to the first field on open.
 const modalRef = signal<HTMLElement | null>(null)
 useFocusTrap(() => modalRef(), { active: () => isOpen(), initialFocus: true })
@@ -304,7 +307,7 @@ effect(() => fetchResults(debouncedSearch()))`,
       signature:
         "<T>(url: string, init?: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; headers?: Record<string, string>; body?: string }) => { data: Signal<T | undefined>; error: Signal<unknown>; isPending: Signal<boolean>; refetch: () => void }",
       summary:
-        'Thin reactive JSON fetch matching the multiplatform `useFetch<T>(url)` contract — the SAME call in a shared `.tsx` compiles to native `PyreonFetch<T>` containers on iOS (URLSession `.task {}`) and Android (`LaunchedEffect` + kotlinx-serialization) via PMTC, while this runs on web. Fires once at component setup (client only — SSR renders the not-yet-loaded state); each `refetch()` aborts the previous in-flight request so a slow stale response can never clobber a fresh one; unmount aborts too. Deliberately thinner than `@pyreon/query`: no cache, no dedup, no retries.',
+        'Thin reactive JSON fetch matching the multiplatform `useFetch<T>(url)` contract — the SAME call in a shared `.tsx` compiles to native `PyreonFetch<T>` containers on iOS (`PyreonHttp` over URLSession in a `.task {}`) and Android (`PyreonHttp` over OkHttp in a `LaunchedEffect`, kotlinx-serialization) via PMTC, while this runs on web. A non-2xx rejects with this hook\'s own error on all three — `error()?.message` is `[Pyreon] useFetch <url>: HTTP <status>` (the URL as written); `useFetch(endpoint(…))` rejects with `@pyreon/http`\'s `HttpError` instead and settles an answer without JSON (204 / empty) with no data, as the endpoint\'s promise resolves `undefined`. Fires once at component setup (client only — SSR renders the not-yet-loaded state); each `refetch()` aborts the previous in-flight request so a slow stale response can never clobber a fresh one; unmount aborts too. Deliberately thinner than `@pyreon/query`: no cache, no dedup, no retries.',
       example: `type Quote = { id: number; text: string }
 const quotes = useFetch<Quote[]>('/api/quotes.json')
 <Show when={quotes.isPending}><Text>Loading…</Text></Show>
@@ -1073,7 +1076,26 @@ map.addMarker({ id: 'a', latitude: 51.5, longitude: -0.12, title: 'Here' })
         'Calling `moveTo(lat, lng, 0)` to reset zoom — `0` is a valid zoom value, not "unset"; omit the third argument entirely to keep the current zoom',
         'Expecting an `error` field — none exists on any target; the container never performs I/O',
       ],
-      seeAlso: ['useGeolocation'],
+      seeAlso: ['useGeolocation', 'MapView'],
+    },
+    {
+      name: 'MapView',
+      kind: 'component',
+      signature: '(props: { map: UseMapResult; height?: number }) => VNode',
+      summary:
+        'The renderer for a `useMap()` state: the camera and the markers, with the selection bound both ways. iOS lowers it to `PyreonMapView`, a SwiftUI `Map` (MapKit, iOS 17, no API key) whose pins are the markers — tapping one selects it in the state, and `map.selectMarker(id)` selects it on the map. The web renders an OpenStreetMap embed (no key, no mapping library) centred on the camera and pinned at the selected marker (or the first; the embed shows one pin), plus the markers as buttons that select. Android has no renderer yet: the compiler names it and lowers it to an empty box of the same height. `height` (default 240) must be a static number on native.',
+      example: `const map = useMap()
+onMount(() => {
+  map.setCamera({ latitude: 50.0875, longitude: 14.4213, zoom: 13 })
+  map.addMarker({ id: 'castle', latitude: 50.0911, longitude: 14.4016, title: 'Prague Castle' })
+})
+<MapView map={map} height={320} />
+<Text>Selected: {map.selectedMarkerId ?? 'none'}</Text>`,
+      mistakes: [
+        'Expecting a map on Android — there is no renderer there yet; the compiler warns and lowers it to an empty box',
+        'Passing a non-literal `height` — native reads it at compile time and falls back to 240',
+      ],
+      seeAlso: ['useMap'],
     },
     {
       name: 'useWebSocket',
@@ -1143,10 +1165,14 @@ onMount(() => push.start((handlers) => {
       name: 'usePayments',
       kind: 'hook',
       signature:
-        '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; purchase(id): void; restore(): void }',
+        '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
       summary:
-        'In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). `price` is a pre-formatted STRING (the store formats it per storefront) on every target.',
-      example: `const pay = usePayments()
+        'In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. `connectStore(productIds)` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (`Product.products(for:)` in the given order, `Product.purchase()` with verified transactions finished, ownership from `Transaction.currentEntitlements` at connect and on `restore()`, `Transaction.updates` for the container lifetime), proven on the iOS Simulator against a local `.storekit` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): `connectStore` sets `error` and the compiler warns. The web has no platform store: `connectStore` sets `error` and warns once in development.',
+      example: `// The platform store (StoreKit 2 on iOS):
+const pay = usePayments()
+<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
+
+// Your own provider (any target):
 onMount(() => pay.connect({
   purchase: (id) => store.buy(id).then(() => pay.purchaseSucceeded(id)).catch((e) => pay.purchaseFailed(e)),
   restore: () => store.restorePurchases().then((ids) => pay.restored(ids)),
@@ -1156,8 +1182,31 @@ onMount(() => pay.connect({
         'Calling `purchase(id)` before `connect(actions)` — it is a total no-op (does not even set `purchasing`) rather than an error, so a missing `connect()` call silently does nothing',
         'Assuming `purchaseSucceeded` clears `error` — it does not; only `productsLoaded`/`purchaseStarted`/`restored` clear it',
         'Carrying `price` as a number and formatting it yourself — it is already a localized, pre-formatted string on every target; reformatting risks disagreeing with the storefront',
+        'Expecting `connectStore` to work on Android or the web — it is StoreKit 2 on iOS only; Android reports the missing Play Billing edge in `error` (and the compiler warns), the web reports that it has no platform store. Wire those targets through `connect(actions)`',
+        'Calling `connectStore` after `connect(actions)` (or the reverse) — both are idempotent connects, so the second one is a no-op',
       ],
-      seeAlso: ['useAuth', 'useSecureStorage'],
+      seeAlso: ['useAuth', 'useSecureStorage', 'useBackgroundTasks'],
+    },
+    {
+      name: 'useBackgroundTasks',
+      kind: 'hook',
+      signature:
+        '() => { readonly runs: number; readonly lastRun: string; isScheduled(name: string): boolean; schedule(name: string, run: () => void): void; schedulePeriodic(name: string, everyMinutes: number, run: () => void): void; cancel(name: string): void }',
+      summary:
+        'Named deferred work from one shared source, run by each platform\'s own mechanism. Android: WorkManager (unique one-off / periodic work per name; the worker runs the handler on the main thread, so a task survives the app leaving the foreground, and a run with no mounted owner is retried). iOS: in-process (the main queue for `schedule`, a run-loop timer for `schedulePeriodic`) while the scheduling screen is shown, cancelled when it goes away; BGTaskScheduler is not used, and the compiler says so with a named warning. Web: idle time (`requestIdleCallback`, else a 0 ms timer) and `setInterval` while the page is open, with a one-time dev warning that the web has no background execution. On every target scheduling a name again replaces it, `schedulePeriodic` clamps to WorkManager\'s 15-minute floor, `isScheduled(name)` is reactive, and `runs` / `lastRun` count completed runs in this session.',
+      example: `const bg = useBackgroundTasks()
+const synced = signal(0)
+
+<Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
+<Button onPress={() => bg.schedulePeriodic('refresh', 15, () => refresh())}>Refresh every 15 min</Button>
+<Text>Runs: {bg.runs} (last: {bg.lastRun === '' ? 'none' : bg.lastRun})</Text>`,
+      mistakes: [
+        'Expecting a task to run with the app suspended on iOS or after the tab closes on the web — only Android (WorkManager) runs work outside the foreground; iOS and the web run it while the screen or page is shown, and both say so (a compiler warning on iOS, a dev warning on the web)',
+        'Passing an async handler and expecting the platform to wait for it — the handler is `() => void`; the run counts as done when it returns. Start async work from it and keep its result in a signal',
+        'Scheduling under one name from two screens and expecting both handlers to run — a name is unique on every target; the newest `schedule` replaces the earlier task',
+        'Asking for a period under 15 minutes — every target clamps it to 15 (WorkManager\'s minimum), so the three agree',
+      ],
+      seeAlso: ['useInterval', 'usePush', 'useAppState'],
     },
     {
       name: 'useDatabase',

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/native-cli",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "CLI for the Pyreon Multi-Target Compiler: builds a directory of Pyreon sources to SwiftUI and Jetpack Compose with @pyreon/native-compiler.",
   "license": "MIT",
   "repository": {
@@ -26,6 +26,11 @@
       "bun": "./src/index.ts",
       "import": "./lib/index.js",
       "types": "./lib/types/index.d.ts"
+    },
+    "./internal": {
+      "bun": "./src/internal.ts",
+      "import": "./lib/internal.js",
+      "types": "./lib/types/internal.d.ts"
     }
   },
   "scripts": {
@@ -35,7 +40,8 @@
     "build": "vl_rolldown_build"
   },
   "dependencies": {
-    "@pyreon/native-compiler": "workspace:*"
+    "@pyreon/native-compiler": "workspace:*",
+    "oxc-parser": "^0.159.0"
   },
   "devDependencies": {
     "@pyreon/ansi": "workspace:*",
@@ -46,6 +52,9 @@
   "main": "./lib/index.js",
   "module": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
+  "engines": {
+    "node": ">=22"
+  },
   "publishConfig": {
     "access": "public"
   },

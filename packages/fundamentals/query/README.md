@@ -17,9 +17,7 @@ bun add @pyreon/query @pyreon/core @pyreon/reactivity
 
 ```tsx
 // @check
-import { QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
-
-const queryClient = new QueryClient()
+import { defineQueryClient, QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
 
 function UserProfile(props: { id: string }) {
   const query = useQuery(() => ({
@@ -34,12 +32,25 @@ function UserProfile(props: { id: string }) {
   }
 }
 
-const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <UserProfile id="1" />
-  </QueryClientProvider>
-)
+// One client for the app. On the server it is request-scoped: during a request
+// every call runs on that request's own cache, which starts empty: what code
+// outside a request writes is never rendered by a request. For public data
+// every request may read, memoise the `queryFn` or use a second client created
+// with `shareAcrossRequests: true`. See "One client per request on the server" in the docs.
+const getQueryClient = defineQueryClient(() => new QueryClient())
+
+const App = () => {
+  return (
+    <QueryClientProvider client={getQueryClient()}>
+      <UserProfile id="1" />
+    </QueryClientProvider>
+  )
+}
 ```
+
+### How the server protection is delivered
+
+The request scoping is server-only code, so it ships only where requests are served. `@pyreon/query`'s default entry installs it at load, with no extra import. Node, Bun, Deno, Cloudflare Workers (`workerd` / `worker`), Vercel Edge (`edge-light`), and Vite SSR and Vitest with `@pyreon/vite-plugin` (which set the `pyreon-server` condition, listed first) all resolve that entry. Client bundles resolve the `browser` export condition and get the same classes and hooks without it. If a process ends up with the browser build AND the server renderer (a bundler or test runner that resolved `browser` for server code), every client, cache, hook and `dehydrate` throws `[Pyreon] @pyreon/query's browser build is running on a server`, so nothing is shared. Add the `pyreon-server` export condition to that build (esbuild `conditions`, Rollup `exportConditions`, Jest `customExportConditions`).
 
 ## Performance vs `@tanstack/react-query`
 
@@ -296,15 +307,18 @@ Access the nearest `QueryClient`. Throws if no provider is mounted above the cal
 ## SSR dehydration
 
 ```ts
-import { QueryClient, dehydrate, hydrate } from '@pyreon/query'
+import { defineQueryClient, QueryClient, dehydrate, hydrate } from '@pyreon/query'
 
-// Server:
-const queryClient = new QueryClient()
-await queryClient.prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
-const dehydratedState = dehydrate(queryClient)
+// Request-scoped on the server: the loader, the render and dehydrate of one
+// request share that request's cache. One client per app in the browser.
+export const getQueryClient = defineQueryClient(() => new QueryClient())
 
-// Client:
-hydrate(queryClient, dehydratedState)
+// Server, inside the request (a loader, then dehydrate during the render):
+await getQueryClient().prefetchQuery({ queryKey: ['users'], queryFn: fetchUsers })
+const dehydratedState = dehydrate(getQueryClient())
+
+// Browser, before mount:
+hydrate(getQueryClient(), dehydratedState)
 ```
 
 ## Re-exports from `@tanstack/query-core`
@@ -350,6 +364,8 @@ Full docs: [pyreon.dev/docs/query](https://pyreon.dev/docs/query) (or `docs/src/
 `useQuery` (a keyed cache with stale-while-revalidate over `PyreonQuery`), `useStream` (SSE / NDJSON over `PyreonStream`), `new QueryClient()` and the transparent `<QueryClientProvider>` lower to SwiftUI and Compose. The lowering ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`; a request that names an `@pyreon/http` endpoint is resolved by that package's plugin. `--no-plugins` builds treat the package like any unclaimed library (a "no native lowering" warning).
 
 Natively the process-wide `PyreonQueryCache` is the query client: a query that registered its request is live until its view goes away, `invalidateQueries(root)` marks every key `root` or `root:…` stale and refetches the live ones, and `setQueryData` writes optimistically and returns the rollback. `@pyreon/feature`'s CRUD mutations settle through it, so a successful save refreshes the feature's lists and records as on the web.
+
+`useQueryClient()` binds it in shared code: `qc.invalidateQueries({ queryKey: ['users'] })` (with `exact`, or with no filter) and `useMutation({ invalidates: [['users']] })` lower onto it. A native key is the web key's parts joined with `:`, so a key part the join cannot hold faithfully (a string containing `:`, an object / array / boolean / `null` part, an `@pyreon/http` endpoint key starting with an HTTP method), another filter, and every other client method are refused with a warning naming them. An endpoint query's error reads `@pyreon/http`'s `HttpError` message, and a `204` fails it with TanStack's `<queryHash> data is undefined`, as on the web.
 
 ## License
 

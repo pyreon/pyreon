@@ -13,9 +13,16 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     var kid = "k1"
     var subject = "user-1"
     var nonceOverride: String?
+    /// Answer the code exchange WITHOUT an ID token (a client not registered for OpenID Connect).
+    var omitIdToken = false
+    /// Answer refreshes WITHOUT an ID token (allowed: OIDC Core §12.2).
+    var omitRefreshIdToken = false
+    /// Publish jwks_uri in discovery (OIDC Discovery §3 requires it).
+    var advertiseJwks = true
     var advertiseIss = false
-    /// Issue a fresh refresh token per sign-in (a real provider does), and delay refresh responses.
-    var uniqueRefreshTokens = false
+    /// Issue fresh refresh AND access tokens per sign-in (`rt-cN` / `at-cN`; a real provider does),
+    /// and delay refresh responses.
+    var uniqueTokens = false
     var refreshDelayNanos: UInt64 = 0
     var jwksStatus = 200
     var refreshExpiresIn = 3600
@@ -26,6 +33,11 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     var jwksFetches = 0
     var requests: [String] = []
     var endSession = true
+    /// Advertise an RFC 7009 revocation_endpoint answering with this status.
+    var revocationStatus: Int?
+    var revoked: [[String: String]] = []
+    /// Runs on the main actor while a token request is in flight, with its grant type (a sign-out racing it).
+    var duringToken: (@MainActor (String) -> Void)?
     private var codes: [String: (challenge: String, nonce: String)] = [:]
     private var refreshCount = 0
 
@@ -36,9 +48,11 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
         }
         if r.url.hasSuffix("/.well-known/openid-configuration") {
             var m: [String: Any] = ["issuer": issuer, "authorization_endpoint": "\(issuer)/auth",
-                                    "token_endpoint": "\(issuer)/token", "jwks_uri": "\(issuer)/jwks"]
+                                    "token_endpoint": "\(issuer)/token"]
+            if advertiseJwks { m["jwks_uri"] = "\(issuer)/jwks" }
             if endSession { m["end_session_endpoint"] = "\(issuer)/logout" }
             if advertiseIss { m["authorization_response_iss_parameter_supported"] = true }
+            if revocationStatus != nil { m["revocation_endpoint"] = "\(issuer)/revoke" }
             return ok(m)
         }
         if r.url.hasSuffix("/jwks") {
@@ -50,22 +64,31 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
         }
         let form = Dictionary(uniqueKeysWithValues: (URLComponents(string: "?" + String(decoding: r.body ?? Data(), as: UTF8.self))?
             .queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        if let g = form["grant_type"], let hook = duringToken {
+            duringToken = nil
+            await MainActor.run { hook(g) }
+        }
+        if r.url.hasSuffix("/revoke") {
+            revoked.append(form)
+            return PyreonAuthResponse(status: revocationStatus ?? 404)
+        }
         if form["grant_type"] == "authorization_code" {
             guard let grant = codes.removeValue(forKey: form["code"] ?? ""),
                   PyreonPKCE.challengeS256(form["code_verifier"] ?? "") == grant.challenge
             else { return PyreonAuthResponse(status: 400, body: Data("{\"error\":\"invalid_grant\"}".utf8)) }
             codeCount += 1
-            return ok(["access_token": "at-0", "token_type": "Bearer", "expires_in": 3600,
-                       "refresh_token": uniqueRefreshTokens ? "rt-c\(codeCount)" : "rt-0",
-                       "id_token": idToken(nonce: nonceOverride ?? grant.nonce)])
+            let n = uniqueTokens ? "c\(codeCount)" : "0"
+            var t: [String: Any] = ["access_token": "at-\(n)", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "rt-\(n)"]
+            if !omitIdToken { t["id_token"] = idToken(nonce: nonceOverride ?? grant.nonce) }
+            return ok(t)
         }
         if form["grant_type"] == "refresh_token" {
             presentedRefreshTokens.append(form["refresh_token"] ?? "")
             if refreshStatus != 200 { return PyreonAuthResponse(status: refreshStatus) }
             if refreshDelayNanos > 0 { try? await _Concurrency.Task.sleep(nanoseconds: refreshDelayNanos) }
             refreshCount += 1
-            var t: [String: Any] = ["access_token": "at-\(refreshCount)", "token_type": "Bearer", "expires_in": refreshExpiresIn,
-                                    "id_token": idToken(nonce: nil)]
+            var t: [String: Any] = ["access_token": "at-\(refreshCount)", "token_type": "Bearer", "expires_in": refreshExpiresIn]
+            if !omitRefreshIdToken { t["id_token"] = idToken(nonce: nil) }
             if rotateRefresh { t["refresh_token"] = "rt-\(refreshCount)" }
             return ok(t)
         }
@@ -115,7 +138,7 @@ final class FakeBrowser: PyreonAuthBrowser {
 
 @MainActor
 enum PyreonOidcFlowTests {
-    static func make(_ p: PyreonAuthTransport, _ store: CountingStore, _ b: FakeBrowser) -> PyreonOidcAuth {
+    static func make(_ p: PyreonAuthTransport, _ store: PyreonSecureBackend, _ b: FakeBrowser) -> PyreonOidcAuth {
         PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth",
                        postLogoutRedirectUri: "com.example.app:/bye", store: store, transport: p, browser: b)
     }
@@ -182,6 +205,26 @@ enum PyreonOidcFlowTests {
         await down.signInNow()
         expect(down.status == PyreonOidcStatus.error && down.error == "network_error", "network_error (\(down.error ?? ""))")
 
+        // An openid sign-in whose token response carries no ID token never signs in (OIDC Core §3.1.3.3).
+        let bare = FakeProvider(), bs = CountingStore()
+        bare.omitIdToken = true
+        let noId = make(bare, bs, FakeBrowser(bare))
+        await noId.signInNow()
+        expect(noId.status == PyreonOidcStatus.error && noId.error == "missing_id_token", "missing_id_token (\(noId.error ?? ""))")
+        expect(bs.entries["pyreon.auth.session.app|https://idp.example"] == nil && noId.accessToken == nil, "nothing stored without an ID token")
+        // Without openid in the scope it is plain OAuth 2.0: signed in with no identity, and a refresh cannot add one.
+        let oauth = PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth", scope: "profile",
+                                   store: CountingStore(), transport: bare, browser: FakeBrowser(bare))
+        await oauth.signInNow()
+        expect(oauth.status == PyreonOidcStatus.signedIn && oauth.subject == nil, "plain OAuth 2.0 sign-in (\(oauth.error ?? ""))")
+        await oauth.refreshNow()
+        expect(oauth.error == "subject_changed" && oauth.accessToken == nil, "a refresh cannot introduce an identity (\(oauth.error ?? ""))")
+
+        // A request past the transport's timeout is `timeout` — the code the web and Android report too.
+        let slow = make(TimedOutTransport(), CountingStore(), FakeBrowser(FakeProvider()))
+        await slow.signInNow()
+        expect(slow.status == PyreonOidcStatus.error && slow.error == "timeout", "timeout (\(slow.error ?? ""))")
+
         // Metadata built directly (no discovery) with an http token endpoint is refused at
         // USE, before any request is sent — the same rule as the web `postToken`.
         let counting = CountingTransport()
@@ -241,6 +284,135 @@ enum PyreonOidcFlowTests {
         restored.signOut(endProviderSession: true)
         for _ in 0..<500 where lob.opened.count == openedBefore { await _Concurrency.Task.yield() }
         expect(lob.opened.count == openedBefore + 1 && lob.opened.last?.path == "/logout", "provider logout opened after a relaunch")
+
+        // Sign-out revokes the refresh and then the access token when the provider advertises
+        // revocation (RFC 7009); a refused revocation still signs out; none without the endpoint.
+        let rvp = FakeProvider(), rvb = FakeBrowser(rvp)
+        rvp.revocationStatus = 200
+        let rv = make(rvp, CountingStore(), rvb)
+        await rv.signInNow()
+        await rv.signOutNow()
+        expect(rv.status == PyreonOidcStatus.signedOut && rv.accessToken == nil, "signed out locally")
+        expect(rvp.revoked == [["token": "rt-0", "client_id": "app", "token_type_hint": "refresh_token"],
+                               ["token": "at-0", "client_id": "app", "token_type_hint": "access_token"]],
+               "refresh then access token revoked: \(rvp.revoked)")
+        let rfp = FakeProvider(), rfb = FakeBrowser(rfp)
+        rfp.revocationStatus = 400
+        let rf = make(rfp, CountingStore(), rfb)
+        await rf.signInNow()
+        await rf.signOutNow()
+        expect(rf.status == PyreonOidcStatus.signedOut && rfp.revoked.count == 2, "a refused revocation still signs out")
+        let nrp = FakeProvider(), nrb = FakeBrowser(nrp)
+        let nr = make(nrp, CountingStore(), nrb)
+        await nr.signInNow()
+        await nr.signOutNow()
+        expect(!nrp.requests.contains { $0.hasSuffix("/revoke") }, "no revocation without an advertised endpoint")
+
+        // Two containers over one stored session: a sign-out in one removes the record both read,
+        // so the other signs out too and cannot refresh back.
+        let shp = FakeProvider(), shb = FakeBrowser(shp), shs = CountingStore()
+        let first = make(shp, shs, shb)
+        await first.signInNow()
+        let second = make(shp, shs, shb)
+        expect(second.status == PyreonOidcStatus.signedIn, "the second instance restored the session")
+        first.signOut()
+        expect(second.status == PyreonOidcStatus.signedOut && second.accessToken == nil && second.subject == nil,
+               "the other instance signed out (\(second.status))")
+        let soTokenPosts = shp.requests.filter { $0.hasSuffix("/token") }.count
+        await second.refreshNow()
+        expect(second.status != PyreonOidcStatus.signedIn && shp.requests.filter { $0.hasSuffix("/token") }.count == soTokenPosts,
+               "and cannot refresh back")
+
+        // A session is defined by where it is persisted: the same client and issuer over two
+        // different stores are two sessions; a sign-out in one neither signs out nor revokes the other.
+        let dsp = FakeProvider(), dsb = FakeBrowser(dsp)
+        dsp.revocationStatus = 200
+        dsp.uniqueTokens = true
+        let mine = make(dsp, CountingStore(), dsb)
+        let theirs = make(dsp, CountingStore(), dsb)
+        await mine.signInNow() // rt-c1
+        await theirs.signInNow() // rt-c2
+        await mine.signOutNow()
+        expect(theirs.status == PyreonOidcStatus.signedIn && theirs.accessToken != nil,
+               "the other store's session stays signed in (\(theirs.status))")
+        let dsRevoked = dsp.revoked.compactMap { $0["token"] }
+        expect(dsRevoked.contains("rt-c1") && dsRevoked.contains("at-c1"), "this store's tokens are revoked: \(dsRevoked)")
+        expect(!dsRevoked.contains("rt-c2") && !dsRevoked.contains("at-c2"), "the other store's tokens are not revoked: \(dsRevoked)")
+        await theirs.signOutNow()
+        // Two backend OBJECTS over one location are one store: a sibling there still signs out.
+        let locShared = SharedEntries()
+        let lsp = FakeProvider(), lsb = FakeBrowser(lsp)
+        let one = make(lsp, LocatedStore(location: "test:shared", entries: locShared), lsb)
+        await one.signInNow()
+        let two = make(lsp, LocatedStore(location: "test:shared", entries: locShared), lsb)
+        expect(two.status == PyreonOidcStatus.signedIn, "restored through the second backend object")
+        await one.signOutNow()
+        expect(two.status == PyreonOidcStatus.signedOut && two.accessToken == nil, "the sibling over the same location signed out")
+        // An EMPTY location names no place: two such backends are two stores, not one.
+        let elp = FakeProvider(), elb = FakeBrowser(elp)
+        elp.revocationStatus = 200
+        elp.uniqueTokens = true
+        let left = make(elp, LocatedStore(location: "", entries: SharedEntries()), elb)
+        let right = make(elp, LocatedStore(location: "", entries: SharedEntries()), elb)
+        await left.signInNow() // c1
+        await right.signInNow() // c2
+        await left.signOutNow()
+        expect(right.status == PyreonOidcStatus.signedIn, "an empty-location sibling stays signed in (\(right.status))")
+        let elRevoked = elp.revoked.compactMap { $0["token"] }
+        expect(!elRevoked.contains("rt-c2") && !elRevoked.contains("at-c2"), "its tokens are not revoked: \(elRevoked)")
+        await right.signOutNow()
+
+        // A sibling refreshed (and rotated) the session: the instance signing out holds only the
+        // spent tokens; the live ones are in the sibling — and ONLY there: the store refused the
+        // sibling's write, so the stored record still holds the spent ones. They are revoked from it.
+        let svp = FakeProvider(), svb = FakeBrowser(svp), svs = CountingStore()
+        svp.revocationStatus = 200
+        svp.rotateRefresh = true
+        let stale = make(svp, svs, svb)
+        await stale.signInNow()
+        let sib = make(svp, svs, svb)
+        svs.failSessionWrites = true
+        await sib.refreshNow()
+        expect(sib.accessToken == "at-1", "the sibling refreshed (\(sib.error ?? ""))")
+        expect(!svs.entries.values.contains { $0.contains("rt-1") }, "the sibling's rotated tokens are not in the store")
+        await stale.signOutNow()
+        expect(Set(svp.revoked.compactMap { $0["token"] }) == ["rt-0", "at-0", "rt-1", "at-1"],
+               "every instance's and the store's tokens revoked: \(svp.revoked)")
+        expect(sib.status == PyreonOidcStatus.signedOut, "the sibling signed out")
+        // The instance signing out holds nothing, a sibling does — and the store nothing either:
+        // still revoked (no early return), from the sibling.
+        let hvp = FakeProvider(), hvs = CountingStore()
+        hvp.revocationStatus = 200
+        hvs.failSessionWrites = true
+        let emptyInst = make(hvp, hvs, FakeBrowser(hvp))
+        let holder = make(hvp, hvs, FakeBrowser(hvp))
+        await holder.signInNow()
+        expect(holder.accessToken == "at-0" && hvs.entries.keys.allSatisfy { !$0.hasPrefix("pyreon.auth.session.") },
+               "the holder alone holds the session")
+        await emptyInst.signOutNow()
+        expect(Set(hvp.revoked.compactMap { $0["token"] }) == ["rt-0", "at-0"], "revoked from the sibling: \(hvp.revoked)")
+        expect(holder.status == PyreonOidcStatus.signedOut, "the holder signed out")
+
+        // A code exchange in flight when the user signs out: its tokens are revoked, not dropped.
+        let lxp = FakeProvider(), lxb = FakeBrowser(lxp)
+        lxp.revocationStatus = 200
+        let lx = make(lxp, CountingStore(), lxb)
+        lxp.duringToken = { _ in lx.signOut() }
+        await lx.signInNow()
+        for _ in 0..<500 where lx.pendingRevocations > 0 { await _Concurrency.Task.yield() }
+        expect(lx.status == PyreonOidcStatus.signedOut && lx.accessToken == nil, "the late sign-in is discarded")
+        expect(Set(lxp.revoked.compactMap { $0["token"] }) == ["rt-0", "at-0"], "its tokens revoked: \(lxp.revoked)")
+        // A refresh in flight: sign-out revokes what the session held, the refresh's tokens when they land.
+        let lrp = FakeProvider(), lrb = FakeBrowser(lrp)
+        lrp.revocationStatus = 200
+        lrp.rotateRefresh = true
+        let lr = make(lrp, CountingStore(), lrb)
+        await lr.signInNow()
+        lrp.duringToken = { _ in lr.signOut() }
+        await lr.refreshNow()
+        for _ in 0..<500 where lr.pendingRevocations > 0 || lrp.revoked.count < 4 { await _Concurrency.Task.yield() }
+        expect(lr.status == PyreonOidcStatus.signedOut && lr.accessToken == nil, "the late refresh is discarded")
+        expect(Set(lrp.revoked.compactMap { $0["token"] }) == ["rt-0", "at-0", "rt-1", "at-1"], "held and late tokens revoked: \(lrp.revoked)")
 
         // Concurrent refreshes share one request (rotating refresh tokens + reuse detection).
         let concP = FakeProvider(), concB = FakeBrowser(concP)
@@ -330,7 +502,7 @@ enum PyreonOidcFlowTests {
 
         // A refresh in flight for an old session is not handed to a caller of the new one.
         let stP = FakeProvider(), stB = FakeBrowser(stP)
-        stP.uniqueRefreshTokens = true
+        stP.uniqueTokens = true
         stP.refreshDelayNanos = 50_000_000
         let stAuth = make(stP, CountingStore(), stB)
         await stAuth.signInNow()
@@ -421,11 +593,91 @@ enum PyreonOidcFlowTests {
         await rj.refreshNow()
         expect(rjP.presentedRefreshTokens == ["rt-0", "rt-1"], "the retry presents the rotated token (\(rjP.presentedRefreshTokens))")
 
+        // Discovered metadata is always OpenID Connect: a document without jwks_uri is refused
+        // (OIDC Discovery §3) before the browser opens, so a provider cannot waive the ID token by
+        // leaving its keys out. Plain OAuth 2.0 is explicit metadata only (mirrors the web).
+        let nkP = FakeProvider(), nkB = FakeBrowser(nkP)
+        nkP.advertiseJwks = false
+        nkP.omitIdToken = true
+        let nk = make(nkP, CountingStore(), nkB)
+        await nk.signInNow()
+        expect(nk.status == PyreonOidcStatus.error && nk.error == "no_jwks", "discovery without jwks_uri is refused (\(nk.error ?? "nil"))")
+        expect(nkB.opened.isEmpty && nk.accessToken == nil, "the browser never opens without jwks_uri")
+        do {
+            _ = try await PyreonOidcClient.discover("https://idp.example", transport: nkP)
+            expect(false, "discover() without jwks_uri must throw")
+        } catch let e as PyreonAuthError {
+            expect(e.code == "no_jwks", "discover() throws no_jwks (\(e.code))")
+        }
+
+        // A refresh that brings an ID token to a session signed in without one is refused BEFORE
+        // the token is verified: with the key set down it must not take the transient branch
+        // (session kept, new tokens stored) — the same refusal as with the keys reachable.
+        let ioP = FakeProvider(), ioStore = CountingStore()
+        ioP.omitIdToken = true
+        let io = PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth", scope: "profile",
+                                store: ioStore, transport: ioP, browser: FakeBrowser(ioP))
+        await io.signInNow()
+        expect(io.status == PyreonOidcStatus.signedIn && io.subject == nil, "plain OAuth 2.0 session (\(io.error ?? ""))")
+        ioP.jwksStatus = 503
+        await io.refreshNow()
+        expect(io.error == "subject_changed" && io.accessToken == nil, "identity refusal does not depend on the key set (\(io.error ?? "nil"))")
+        expect(ioStore.entries[io.storedSessionKey] == nil, "the refused session is not stored")
+
+        // A refresh without an ID token keeps the last one as the logout hint whatever the status —
+        // after a relaunch with an expired access token, and after a transient error.
+        let rlP = FakeProvider(), rlStore = CountingStore()
+        rlP.omitRefreshIdToken = true
+        rlStore.entries["pyreon.auth.session.app|https://idp.example"] =
+            #"{"issuer":"https://idp.example","accessToken":"expired","expiresAt":1,"refreshToken":"rt-0","idToken":"h.i.nt","claims":{"sub":"user-1"}}"#
+        let rl = make(rlP, rlStore, FakeBrowser(rlP))
+        await rl.refreshNow()
+        let afterRelaunch = PyreonJose.object(Data((rlStore.entries[rl.storedSessionKey] ?? "").utf8))?["idToken"] as? String
+        expect(rl.status == PyreonOidcStatus.signedIn && afterRelaunch == "h.i.nt", "logout hint kept across a refresh after a relaunch (\(afterRelaunch ?? "nil"))")
+        let lhP = FakeProvider(), lhStore = CountingStore()
+        let lh = make(lhP, lhStore, FakeBrowser(lhP))
+        await lh.signInNow()
+        let hint = PyreonJose.object(Data((lhStore.entries[lh.storedSessionKey] ?? "").utf8))?["idToken"] as? String
+        expect(hint != nil, "signed in with an ID token")
+        lhP.refreshStatus = 503
+        await lh.refreshNow()
+        expect(lh.status == PyreonOidcStatus.error, "a transient refresh failure (\(lh.error ?? "nil"))")
+        lhP.refreshStatus = 200
+        lhP.omitRefreshIdToken = true
+        await lh.refreshNow()
+        let afterError = PyreonJose.object(Data((lhStore.entries[lh.storedSessionKey] ?? "").utf8))?["idToken"] as? String
+        expect(lh.status == PyreonOidcStatus.signedIn && afterError == hint, "logout hint kept across a refresh after an error")
+
+        // A stored session WITHOUT a subject under an openid scope was written under #4930 (a token
+        // response without id_token signed in). Discovery requires jwks_uri, so openid always means
+        // an identity here and a refresh can never add one: the record is dropped on relaunch.
+        for (label, exp) in [("live", "99999999999999"), ("expired", "1")] {
+            let nidStore = CountingStore()
+            nidStore.entries["pyreon.auth.session.app|https://idp.example"] =
+                #"{"issuer":"https://idp.example","accessToken":"a0","expiresAt":"# + exp + #","refreshToken":"rt-0","claims":{}}"#
+            let nidP = FakeProvider()
+            let nid = make(nidP, nidStore, FakeBrowser(nidP))
+            expect(nid.status == PyreonOidcStatus.signedOut && nid.accessToken == nil && nid.subject == nil,
+                   "a \(label) openid session without a subject is not restored (\(nid.status))")
+            expect(nidStore.entries.isEmpty, "its stored record is removed (\(label))")
+            expect(nidP.requests.isEmpty, "dropping it makes no request (\(label))")
+        }
+        // Without openid in the scope it is a plain OAuth 2.0 session and is restored as before.
+        let oaStore = CountingStore()
+        oaStore.entries["pyreon.auth.session.app|https://idp.example"] =
+            #"{"issuer":"https://idp.example","accessToken":"a0","expiresAt":99999999999999,"refreshToken":"rt-0","claims":{}}"#
+        let oa = PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth", scope: "profile",
+                                store: oaStore, transport: FakeProvider(), browser: FakeBrowser(FakeProvider()))
+        expect(oa.status == PyreonOidcStatus.signedIn && oa.accessToken == "a0", "a plain OAuth 2.0 session is restored (\(oa.status))")
+
         // R4a: two sessions without a subject cannot be told apart, so they are never adopted.
+        // (Plain OAuth 2.0 sessions: under openid such a record is not restored at all, see above.)
         let nsP = FakeProvider(), nsB = FakeBrowser(nsP), nsStore = CountingStore()
+        nsP.omitRefreshIdToken = true
         nsStore.entries["pyreon.auth.session.app|https://idp.example"] =
             #"{"issuer":"https://idp.example","accessToken":"a0","expiresAt":99999999999999,"refreshToken":"rt-mine","claims":{}}"#
-        let ns = make(nsP, nsStore, nsB)
+        let ns = PyreonOidcAuth(issuer: "https://idp.example", clientId: "app", redirectUri: "com.example.app:/oauth", scope: "profile",
+                                store: nsStore, transport: nsP, browser: nsB)
         nsStore.entries["pyreon.auth.session.app|https://idp.example"] =
             #"{"issuer":"https://idp.example","accessToken":"a1","expiresAt":99999999999999,"refreshToken":"rt-theirs","claims":{}}"#
         await ns.refreshNow()
@@ -477,6 +729,20 @@ enum PyreonOidcFlowTests {
     }
 }
 
+/// The entries two `LocatedStore`s share.
+final class SharedEntries { var map: [String: String] = [:] }
+
+/// A store with a `location`: two of these over one `SharedEntries` are one persisted store, as two
+/// `KeychainSecureBackend`s with one service are.
+final class LocatedStore: PyreonSecureBackend {
+    let location: String?
+    let entries: SharedEntries
+    init(location: String, entries: SharedEntries) { self.location = location; self.entries = entries }
+    func write(key: String, value: String) -> Bool { entries.map[key] = value; return true }
+    func read(key: String) -> String? { entries.map[key] }
+    func remove(key: String) -> Bool { entries.map.removeValue(forKey: key) != nil }
+}
+
 final class Clock: @unchecked Sendable {
     var now: TimeInterval = 1000
 }
@@ -484,6 +750,10 @@ final class Clock: @unchecked Sendable {
 final class CountingTransport: PyreonAuthTransport, @unchecked Sendable {
     var count = 0
     func send(_ request: PyreonAuthRequest) async throws -> PyreonAuthResponse { count += 1; return PyreonAuthResponse(status: 500) }
+}
+
+struct TimedOutTransport: PyreonAuthTransport {
+    func send(_ request: PyreonAuthRequest) async throws -> PyreonAuthResponse { throw URLError(.timedOut) }
 }
 
 struct DownTransport: PyreonAuthTransport {

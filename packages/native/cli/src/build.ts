@@ -16,10 +16,12 @@
 //   - Per-component output splitting beyond 1-file-in-1-file-out
 //   - Cross-file symbol resolution
 
+import { duplicateTypeWarnings } from './duplicate-types'
 import { readdirSync, readFileSync, mkdirSync, writeFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { NativeCompiler, TargetLanguage } from '@pyreon/native-compiler'
-import { transform } from '@pyreon/native-compiler'
+import { createModuleIndex, transform } from '@pyreon/native-compiler'
+import { duplicateBindingWarnings } from './duplicate-bindings'
 
 export interface BuildOptions {
   /** Configured compiler shared with check/editor diagnostics. */
@@ -197,6 +199,10 @@ export function conditionalKotlinImports(emitted: string): string {
   // CoroutineScope, outside any star-import — same class as withContext.
   if (emitted.includes('.launch {')) imports.push('import kotlinx.coroutines.launch')
   if (emitted.includes('Json.')) imports.push('import kotlinx.serialization.json.Json')
+  // An enum entry 0.55 stored under a mangled name still reads it (`@JsonNames`, emitKotlinEnum): -json artifact, opt-in.
+  if (emitted.includes('@JsonNames(')) {
+    imports.push('import kotlinx.serialization.ExperimentalSerializationApi', 'import kotlinx.serialization.json.JsonNames')
+  }
   // `Json.encodeToString(x)` is a reified EXTENSION on StringFormat — it needs
   // its own import on the real device build (the kotlinc stub fakes it as a
   // Json member, so the validate gate passes WITHOUT this, the classic
@@ -282,6 +288,11 @@ export function conditionalKotlinImports(emitted: string): string {
   }
   if (/\btween\(/.test(emitted)) {
     imports.push('import androidx.compose.animation.core.tween')
+  }
+  // <Transition easing="spring">: `spring(dampingRatio =, stiffness =)` is the
+  // same sub-package as tween.
+  if (/\bspring\(dampingRatio = /.test(emitted)) {
+    imports.push('import androidx.compose.animation.core.spring')
   }
   for (const easing of ['LinearEasing', 'FastOutSlowInEasing', 'FastOutLinearInEasing', 'LinearOutSlowInEasing']) {
     if (emitted.includes(easing)) {
@@ -583,6 +594,7 @@ export function importHeader(target: TargetLanguage): string {
     'import androidx.compose.ui.unit.*',
     'import androidx.compose.ui.text.input.ImeAction',
     'import kotlinx.serialization.Serializable',
+    'import kotlinx.serialization.SerialName',
     'import com.pyreon.runtime.*',
     'import com.pyreon.router.*',
     '',
@@ -616,16 +628,36 @@ export function findTsxFiles(sourceDir: string): string[] {
  * single file abort the whole build (matches the canonical compiler-CLI
  * contract — partial-success builds are misleading).
  */
+/**
+ * The Kotlin packages the shipped runtime sources declare. Generated code must live OUTSIDE them: Kotlin resolves a
+ * name to a declaration of the file's own package before a default import, so a generated `data class Error` (or
+ * `Pair`, `Result`, `Color`…) in `com.pyreon.runtime` would shadow `kotlin.Error` in every runtime file that spells it
+ * bare — the Swift name-shadowing class, which a separate package rules out on Kotlin (#4765). Locked against the
+ * runtime sources by `tests/kotlin-runtime-packages.test.ts`.
+ */
+export const RUNTIME_KOTLIN_PACKAGES: readonly string[] = ['com.pyreon.router', 'com.pyreon.runtime']
+
 export function build(options: BuildOptions): BuildResult {
+  if (options.target === 'kotlin' && options.kotlinPackage && RUNTIME_KOTLIN_PACKAGES.includes(options.kotlinPackage)) {
+    throw new Error(
+      `[Pyreon] --kotlin-package=${options.kotlinPackage} is a package of the Pyreon runtime. Generated code in it would shadow the names the runtime sources resolve from kotlin.* (an app model named Error, Pair or Result breaks them). Use a package of your own, e.g. --kotlin-package=com.example.app.generated.`,
+    )
+  }
   const sourceAbs = resolve(options.source)
   const outAbs = resolve(options.out)
   const ext = outputExtension(options.target)
 
   const inputs = findTsxFiles(sourceAbs)
+  // What this build compiles decides who declares a type one file imports from another (#4949).
+  const compiledModules = inputs.filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
   const warnings: BuildResult['warnings'] = []
   const outputs: BuildResult['outputs'] = []
   const skippedWebEntries: string[] = []
 
+  // ONE module index for the whole build, with its real input set: what each file's imports bind in its siblings (each
+  // sibling read once), which files declare what, and which exports another compiled file imports.
+  const moduleIndex = createModuleIndex({ compiledModules })
+  const compiler = options.compiler ?? { transform }
   for (const input of inputs) {
     const code = readFileSync(input, 'utf8')
     // Web entry points (mount/hydrateRoot against the DOM) have no native
@@ -635,11 +667,13 @@ export function build(options: BuildOptions): BuildResult {
       skippedWebEntries.push(input)
       continue
     }
-    const result = (options.compiler ?? { transform }).transform(code, {
+    const result = compiler.transform(code, {
       target: options.target,
       // The real path, so a parse error names the file the user has open
       // rather than the compiler's in-memory default.
       filename: input,
+      moduleIndex,
+      compiledModules,
       ...(options.fonts ? { fonts: options.fonts } : {}),
     })
     for (const w of result.warnings) warnings.push({ file: input, warning: w })
@@ -672,6 +706,11 @@ export function build(options: BuildOptions): BuildResult {
     writeFileSync(outPath, finalCode, 'utf8')
     outputs.push({ source: input, output: outPath, code: finalCode })
   }
+
+  // Each file compiled alone; a module-visible name or a type two outputs declare is only visible across them.
+  const emitted = outputs.map((o) => ({ file: o.source, code: o.code }))
+  warnings.push(...duplicateBindingWarnings(options.target, emitted))
+  warnings.push(...duplicateTypeWarnings(options.target, emitted))
 
   return { filesCompiled: outputs.length, warnings, outputs, skippedWebEntries }
 }

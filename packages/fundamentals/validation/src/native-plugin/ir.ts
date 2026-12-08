@@ -22,7 +22,7 @@
  * For string fields:
  *   - min: minimum length
  *   - max: maximum length
- *   - email: rough RFC-5322 email regex check
+ *   - email: the authoring library's email rule (see `EmailRule`)
  *   - url: the authoring library's URL rule (see `UrlRule`)
  *   - uuid: UUID-format check
  *
@@ -47,10 +47,23 @@ export type UrlRule =
   | { kind: 'http' }
   | { kind: 'protocol'; source: string; ignoreCase: boolean }
 
+/**
+ * Which email rule a `.email()` lowers to — read off the library that authored
+ * the schema, like `UrlRule`:
+ *
+ * - `zod`: zod's `.email()` approximation (ASCII, case-insensitive), as before.
+ * - `pyreon`: `@pyreon/validate`'s grammar at the given `precision`, exactly
+ *   (`email-rule.ts`) — including internationalised domains (`jan@müller.de`),
+ *   which the web accepts at every precision.
+ */
+export type EmailRule =
+  | { kind: 'zod' }
+  | { kind: 'pyreon'; precision: 'html5' | 'standard' | 'rfc5322' }
+
 export interface ZodFieldConstraints {
   min?: number
   max?: number
-  email?: boolean
+  email?: EmailRule
   url?: UrlRule
   uuid?: boolean
   /**
@@ -105,6 +118,24 @@ export type ZodFieldType =
        * which accepts a fraction — see the field-level `integer`.
        */
       elementInteger?: boolean
+    }
+  /**
+   * A string-keyed map: `z.record(z.string(), V)` (and `@pyreon/validate`'s `s.record(V)` /
+   * `s.record(s.string(), V)`), what an OpenAPI `additionalProperties` schema becomes. A JSON object's keys are
+   * always strings, so only a bare `string()` key schema is recognised. The value is a primitive (with the same
+   * per-value constraints an array element carries) or a nested object (an aux schema), either one optionally
+   * `.nullable()`. Lowered to `[String: V]` (`V?` when nullable) in Swift and `Map<String, V>` in Kotlin, and `parse()`
+   * checks every value.
+   */
+  | {
+      kind: 'record'
+      value: 'string' | 'number' | 'boolean' | { kind: 'object'; schemaName: string }
+      /** Applies to a PRIMITIVE value only; an object value validates through its own schema. */
+      valueConstraints?: ZodFieldConstraints
+      /** The value is `number().int()`; absent means a plain `number()` (a `Double`, as for a scalar field). */
+      valueInteger?: boolean
+      /** The value is `.nullable()`: `[String: V?]` / `Map<String, V?>`, and `parse()` keeps a JSON `null` value. */
+      valueNullable?: boolean
     }
 
 export interface ZodSchemaDefnIR {

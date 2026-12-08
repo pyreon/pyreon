@@ -40,9 +40,9 @@ describe('stream operations reach native', () => {
     expect(out.reach.get('roomEvents')).toEqual({ reach: 'web+native' })
     expect(out.reach.get('exportRows')).toEqual({ reach: 'web+native' })
     expect(out.reach.get('tailLog')).toEqual({ reach: 'web+native' })
-    // A POST (here a dual JSON + stream response) stays web — its JSON form
-    // is a mutation, which PMTC does not lower.
-    expect(out.reach.get('createChat')?.reach).toBe('web-only')
+    // A POST with a dual JSON + stream response reaches native through its
+    // JSON form, as a mutation component (#4835).
+    expect(out.reach.get('createChat')?.reach).toBe('web+native')
   })
 
   it('a STREAM-ONLY POST reaches native as a TRIGGERED component (see native-triggered-streams)', () => {
@@ -76,7 +76,7 @@ describe('stream operations reach native', () => {
   it('emits a stream component per such operation', () => {
     const rooms = mod('rooms.native.tsx')
     expect(rooms).toContain("export const roomEvents = api.endpoint('GET /rooms/:room/events', { responseType: 'stream' })")
-    expect(rooms).toContain('export function RoomEventsStream(props: { room: string; children: (events: readonly SseEvent<RoomEvent>[]) => unknown })')
+    expect(rooms).toContain('export function RoomEventsStream(props: { room: string; children: (events: readonly SseEvent<RoomEvent>[]) => VNodeChild }): VNodeChild {')
     expect(rooms).toContain('roomEvents({ params: { room: props.room }, signal: c.signal, headers: c.headers })')
     const rows = mod('rows.native.tsx')
     // An inline event type is named ONCE (see the emitter note).

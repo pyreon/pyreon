@@ -18,6 +18,7 @@
 import { resolve } from "node:path";
 import pyreon from "@pyreon/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
+import { testCacheDir } from "../vite-test-cache";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { zeroPlugin } from "../../vite-plugin";
 import {
@@ -38,6 +39,7 @@ const state = () =>
 
 beforeAll(async () => {
 	server = await createServer({
+		cacheDir: testCacheDir(),
 		root: FIXTURE_DIR,
 		configFile: false,
 		plugins: [pyreon(), zeroPlugin({ mode: "ssg" })],

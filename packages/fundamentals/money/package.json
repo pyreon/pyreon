@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/money",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Exact amounts of money as plain data for Pyreon: decimal-string amounts, bigint math, rounding modes, allocation that never loses a cent",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/money#readme",
@@ -57,6 +57,9 @@
     "big.js": "7.0.1",
     "currency.js": "2.0.4",
     "dinero.js": "2.0.2"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

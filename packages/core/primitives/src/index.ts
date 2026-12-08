@@ -29,6 +29,8 @@ export type {
   Justify,
   Radius,
   Space,
+  StyleObject,
+  StyleValue,
   TransformProps,
   ValueOrSignal,
 } from './types/shared'
@@ -139,7 +141,7 @@ export { WebView } from './web/WebView'
 
 // ===== Canvas shapes — children of <Canvas>, each with its own emitter =====
 export { CanvasRect, CanvasCircle, CanvasLine, CanvasPath, CanvasText } from './web/Canvas'
-export type { WebViewProps } from './types/webview'
+export type { WebViewDownload, WebViewDownloadError, WebViewDownloadErrorReason, WebViewError, WebViewProps } from './types/webview'
 // Guest-side glue for the WebView bridge — the reusable other half of the
 // WebView-host pattern. A web-only-rich component built as a self-contained
 // bundle runs `connectWebHost()` INSIDE the hosted page to read host-pushed
@@ -150,6 +152,7 @@ export {
   parseWebHostGroupMessage,
   WEB_HOST_GROUP_MARKER,
   WEB_HOST_GROUP_RELAY_FN,
+  WEB_HOST_READY_EVENT,
 } from './web-host-bridge'
 export type { WebHostConnection, WebHostDocumentOptions, WebHostGroupMessage } from './web-host-bridge'
 // User-defined native modules (Layer 4) — the FFI escape hatch. The

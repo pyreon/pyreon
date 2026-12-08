@@ -299,6 +299,27 @@ export function* runSetup(plugins: readonly LathePlugin[], config: ResolvedConfi
 }
 
 /**
+ * `after` with `stem` removed from every model a plugin renamed or added: a
+ * stem it carried over (`{ ...m, name: 'Failure' }`) names the model it WAS,
+ * and the native plugins would name it from that. Without one they use the
+ * plugin's `name`.
+ */
+function staleStemsDropped(before: IrDocument, after: IrDocument): IrDocument {
+  const stems = new Map(before.models.map((m) => [m.name, m.stem]))
+  if (after.models.every((m) => m.stem === undefined || stems.get(m.name) === m.stem)) return after
+
+  return {
+    ...after,
+    models: after.models.map((m) => {
+      if (m.stem === undefined || stems.get(m.name) === m.stem) return m
+      const { stem: _stale, ...rest } = m
+
+      return rest
+    }),
+  }
+}
+
+/**
  * Run every plugin's `transformDocument`, in declaration order. The input is
  * frozen; the result is validated and frozen before the next plugin sees it.
  */
@@ -340,7 +361,7 @@ export function* runTransforms(
           'Generation must be deterministic — `lathe check` compares output byte-for-byte. Look for a timestamp, a random value, or an unordered iteration.',
       )
     }
-    let next = first.doc
+    let next = staleStemsDropped(input, first.doc)
     if (first.notes.length > 0) next = { ...next, notes: [...next.notes, ...first.notes] }
     validateDocument(next, `plugin \`${plugin.name}\``)
     current = deepFreeze(next)

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/server",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "SSR handler, SSG prerender, and island architecture for Pyreon",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/core/server#readme",
@@ -63,7 +63,7 @@
   "dependencies": {
     "@pyreon/head": "workspace:^",
     "@pyreon/router": "workspace:^",
-    "@pyreon/runtime-server": "workspace:^"
+    "@pyreon/runtime-server": "workspace:*"
   },
   "devDependencies": {
     "@pyreon/manifest": "workspace:*",
@@ -73,6 +73,9 @@
     "@vitest/browser": "^5.1.0",
     "@vitest/browser-playwright": "^5.1.0",
     "parse5": "^8.1.1"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

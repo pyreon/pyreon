@@ -272,7 +272,7 @@ hydrateRoot(document.getElementById('app')!, <App />)
 
 #### Compiled templates: an empty element filled by a value
 
-A compiled template leaves an element empty when its only child is a value the compiler cannot type, `<td>{row.cell}</td>` or `<span>a{vNode}b</span>`. When that value is structure (a VNode, an array, a fragment, a component, or an accessor returning one), the server renders it there with no markers, and hydration adopts those nodes: node identity is kept, handlers and live children inside stay connected. The element is claimed by identity, never by position. A `ref` or a spread on that element or one of its ancestors runs before the value is set, and sees the element empty, as it does on a fresh client render. If it puts nodes into the element, the value mounts fresh after them and the server's nodes for it are dropped. Hydration removes only server content it recorded, so nothing a ref inserted is ever removed.
+A compiled template leaves an element empty when its only child is a value the compiler cannot type, `<td>{row.cell}</td>` or `<span>a{vNode}b</span>`. When that value is structure (a VNode, an array, a fragment, a component, or an accessor returning one), the server renders it there with no markers, and hydration adopts those nodes: node identity is kept, handlers and live children inside stay connected. The element is claimed by identity, never by position. A `ref` runs once the value is adopted, so it sees the element's content exactly as a fresh client render's ref does. A spread on that element or one of its ancestors runs before the value is set, and sees the element empty, as it does on a fresh client render. If it puts nodes into the element (`dangerouslySetInnerHTML`), the value mounts fresh after them and the server's nodes for it are dropped. Hydration removes only server content it recorded, so nothing a ref inserted is ever removed.
 
 #### Hydration Mismatch Handling
 
@@ -298,7 +298,7 @@ disableHydrationWarnings() // silence warnings (production)
 
 Warnings are enabled automatically in development (`NODE_ENV !== "production"`). Each warning includes:
 
-- **Mismatch type**: `tag`, `text`, or `missing`
+- **Mismatch type**: `tag` (an element where the tree expected another element or text) or `text` (different text)
 - **Expected value**: What the VNode tree expected
 - **Actual value**: What the DOM contained
 - **Path**: Human-readable location in the tree, e.g. `root > div > span`
@@ -306,8 +306,10 @@ Warnings are enabled automatically in development (`NODE_ENV !== "production"`).
 Example warning output:
 
 ```
-[pyreon] Hydration mismatch (tag) at <root > div > span>: expected "h1", got "h2"
+[Pyreon] Hydration mismatch (tag): expected h1, got h2 at root > div > span
 ```
+
+The `HydrationMismatchType` union also contains `'missing'`, but nothing reports it today: every mismatch the hydrator corrects is reported as `tag` or `text`.
 
 #### Debugging Hydration Issues
 
@@ -331,7 +333,7 @@ For wiring hydration-mismatch reports into Sentry / Datadog / observability tool
 import { onHydrationMismatch } from '@pyreon/runtime-dom'
 
 onHydrationMismatch((mismatch) => {
-  // mismatch: { type: 'tag' | 'text' | 'missing', expected, actual, path }
+  // mismatch: { type, expected, actual, path, timestamp } (type is 'tag' or 'text' in practice)
   reportError({
     component: 'hydration',
     phase: 'mismatch',
@@ -750,7 +752,7 @@ Some important qualifications to "sets the property directly":
 
 - **`data-*` and `aria-*` are ALWAYS attribute semantics**, even when the tag happens to have a same-named JS property (custom elements in particular). Setting them as attributes keeps `getAttribute`/`dataset`/CSS attribute selectors/SSR-rendered HTML all in agreement.
 - **`value` on `<input>`/`<textarea>` also reflects `defaultValue` on the first write.** A property assignment alone (`el.value = x`) never updates the element's content attribute, but `form.reset()` restores from that attribute — so without this, a client-mounted page's `form.reset()` would clear a field that a *hydrated* page's `form.reset()` correctly restored, purely because SSR could only ever have emitted an attribute. Pyreon establishes `defaultValue` once (not on every keystroke of a controlled input, which would drag the reset target along with typing) so `form.reset()` behaves identically whether the page was hydrated or client-mounted.
-- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
+- **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `_selectWait()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`); an app that builds selects with `h()` and no compiler calls `_selectWait()` once itself. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
 - **A property that turns out to be read-only never crashes the mount.** A handful of DOM properties that look assignable are actually getter-only IDL accessors (`input.list`, `input.form`, `select.options`, `table.rows`, `video.buffered`, …). Pyreon tries the property assignment and falls back to `setAttribute` if it throws — so `<input list="my-datalist">` (an ordinary, documented prop) works correctly instead of crashing strict-mode code with "Cannot set property list which has only a getter".
 - **SVG and MathML elements always use `setAttribute`**, never property assignment — many of their properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, …) are read-only `SVGAnimated*` accessors, so property assignment would throw for those elements categorically. This matches React, Vue, and Solid.
 

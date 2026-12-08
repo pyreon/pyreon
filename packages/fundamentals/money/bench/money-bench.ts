@@ -8,15 +8,16 @@
  *
  * What each arm does (the same four operations, the same results, compared as strings):
  *  - Pyreon: `money`, `add`, `multiply`, `allocate` on `{ amount, currency }`.
- *  - dinero.js v2: `dinero({ amount, currency })` in minor units, `add`, `multiply` (scaled factor), `allocate`; the
- *    snapshot is read back to a decimal string. https://v2.dinerojs.com
+ *  - dinero.js v2: `dinero({ amount, currency })` in minor units with its own `EUR`, `add`, `multiply` (scaled factor,
+ *    then `transformScale(…, 2, halfUp)`), `allocate`; the snapshot is read back to a decimal string. https://v2.dinerojs.com
  *  - currency.js: `currency(x)`, `.add`, `.multiply`, `.distribute` (its own allocation). https://currency.js.org
  *  - big.js: arbitrary-precision decimals: `Big`, `.plus`, `.times`, rounded with `.round(2, Big.roundHalfUp)`; it has no
  *    allocation, so the arm writes the idiomatic floor-and-remainder loop.
  */
 import Big from 'big.js'
 import currency from 'currency.js'
-import { add as dAdd, allocate as dAllocate, dinero, multiply as dMultiply, toSnapshot } from 'dinero.js'
+import { add as dAdd, allocate as dAllocate, dinero, halfUp, multiply as dMultiply, toSnapshot, transformScale } from 'dinero.js'
+import { EUR } from 'dinero.js/currencies'
 import { runRivalBench, type Arm } from '../../../../scripts/bench/rivals-harness'
 import { add, allocate, money, multiply } from '../src/index'
 
@@ -29,7 +30,6 @@ const ARMS: readonly Arm<Id>[] = [
   { id: 'bigjs', label: 'big.js', pkg: 'big.js' },
 ]
 
-const EUR = { code: 'EUR', base: 10n as unknown as number, exponent: 2 }
 let sink = 0
 
 const dec = (minor: number): string => (minor / 100).toFixed(2)
@@ -56,14 +56,14 @@ function build(id: Id): Api {
       }
     }
     case 'dinero': {
-      const a = dinero({ amount: 1999, currency: EUR as never })
-      const b = dinero({ amount: 1, currency: EUR as never })
-      const hundred = dinero({ amount: 10000, currency: EUR as never })
+      const a = dinero({ amount: 1999, currency: EUR })
+      const b = dinero({ amount: 1, currency: EUR })
+      const hundred = dinero({ amount: 10000, currency: EUR })
 
       return {
         addTwo: () => dec(toSnapshot(dAdd(a, b)).amount),
         times3: () => dec(toSnapshot(dMultiply(a, 3)).amount),
-        vat: () => dec(toSnapshot(dMultiply(a, { amount: 121, scale: 2 })).amount),
+        vat: () => dec(toSnapshot(transformScale(dMultiply(a, { amount: 121, scale: 2 }), 2, halfUp)).amount),
         split3: () => dAllocate(hundred, [1, 1, 1]).map((p) => dec(toSnapshot(p).amount)),
       }
     }

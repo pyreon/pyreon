@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import type { FieldProps } from '../types/input'
+import { webViewSrcdoc } from '../web-host-bridge'
 import { signal } from '@pyreon/reactivity'
 import {
   Button,
@@ -705,6 +706,57 @@ describe('<Press> happy-dom unit', () => {
     root.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100 }))
     root.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 50, clientY: 180 }))
     expect(left).toBe(0)
+    unmount()
+  })
+
+  it('onSwipeUp/onSwipeDown fire on a ≥40px vertically-dominant delta and suppress the click', () => {
+    let up = 0
+    let down = 0
+    let left = 0
+    let press = 0
+    const { container, unmount } = mountTest(
+      h(
+        Press,
+        { onPress: () => press++, onSwipeLeft: () => left++, onSwipeUp: () => up++, onSwipeDown: () => down++ },
+        'x',
+      ),
+    )
+    const root = container.firstElementChild as HTMLDivElement
+    // Both axes handled: the element takes every touch drag from the browser.
+    expect(root.style.getPropertyValue('touch-action')).toBe('none')
+    // Up: dy −70, dx 10.
+    root.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 200 }))
+    root.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 110, clientY: 130 }))
+    root.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect([up, down, left, press]).toEqual([1, 0, 0, 0])
+    // Down: dy +60.
+    root.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100 }))
+    root.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 100, clientY: 160 }))
+    root.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect([up, down, left, press]).toEqual([1, 1, 0, 0])
+    // A horizontally-dominant drag is still the horizontal swipe, never a vertical one.
+    root.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 100 }))
+    root.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 120, clientY: 150 }))
+    expect([up, down, left, press]).toEqual([1, 1, 1, 0])
+    unmount()
+  })
+
+  it('a vertical-only swipe zone leaves horizontal pans to the browser and ignores horizontal drags', () => {
+    let down = 0
+    let press = 0
+    const { container, unmount } = mountTest(h(Press, { onPress: () => press++, onSwipeDown: () => down++ }, 'x'))
+    const root = container.firstElementChild as HTMLDivElement
+    expect(root.style.getPropertyValue('touch-action')).toBe('pan-x')
+    root.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 100 }))
+    root.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 100, clientY: 110 }))
+    root.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect([down, press]).toEqual([0, 1])
+    unmount()
+  })
+
+  it('a horizontal-only swipe zone keeps the default touch-action', () => {
+    const { container, unmount } = mountTest(h(Press, { onPress: () => {}, onSwipeLeft: () => {} }, 'x'))
+    expect((container.firstElementChild as HTMLDivElement).style.getPropertyValue('touch-action')).toBe('')
     unmount()
   })
 
@@ -1799,7 +1851,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
     )
     const frame = container.firstElementChild as HTMLIFrameElement
     expect(frame.tagName).toBe('IFRAME')
-    expect(frame.getAttribute('srcdoc')).toBe('<p>chart</p>')
+    expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<p>chart</p>'))
     unmount()
   })
 
@@ -1808,7 +1860,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
       h(WebView, { html: '<p>x</p>', src: 'y.html' }),
     )
     const frame = container.firstElementChild as HTMLIFrameElement
-    expect(frame.getAttribute('srcdoc')).toBe('<p>x</p>')
+    expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<p>x</p>'))
     expect(frame.hasAttribute('src')).toBe(false)
     unmount()
   })
@@ -1823,7 +1875,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
     )
     const frame = container.firstElementChild as HTMLIFrameElement
     expect(frame.tagName).toBe('IFRAME')
-    expect(frame.getAttribute('srcdoc')).toBe('<svg/>')
+    expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<svg/>'))
     unmount()
   })
 
@@ -1846,7 +1898,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
     } else {
       // happy-dom gave no usable contentWindow — the push path is then
       // exercised only in the real-Chromium browser test.
-      expect(frame.getAttribute('srcdoc')).toBe('<svg/>')
+      expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<svg/>'))
     }
     unmount()
   })
@@ -1873,7 +1925,7 @@ describe('<WebView> happy-dom unit (web = iframe host)', () => {
       // happy-dom gave no usable contentWindow — at least assert mount
       // didn't throw + the iframe rendered (the wiring is exercised in the
       // real-Chromium e2e path).
-      expect(frame.getAttribute('srcdoc')).toBe('<svg/>')
+      expect(frame.getAttribute('srcdoc')).toBe(webViewSrcdoc('<svg/>'))
     }
     unmount()
   })

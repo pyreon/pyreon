@@ -10,6 +10,7 @@ import { rm } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { afterAll, describe, expect, it } from 'vitest'
 import { zeroPlugin } from '../../vite-plugin'
 import type { ZeroConfig } from '../../types'
@@ -29,6 +30,7 @@ const pwa: ZeroConfig['pwa'] = {
 async function buildWith(cfg: ZeroConfig): Promise<void> {
   await rm(DIST, { recursive: true, force: true })
   await build({
+    cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',

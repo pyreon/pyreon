@@ -5,7 +5,7 @@ description: "Compile-time .md/.mdx → Pyreon JSX, typed content collections, c
 
 > **Generated** from `zero-content`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [zero-content](/docs/zero-content).
 
-Pyreon Zero's content layer. Tight coupling to zero (no standalone use) — that integration is the value: markdown pages route through zero's fs-router, view transitions enabled by default, theme + dark mode flow through zero's theme system. Markdown is parsed via the unified+remark ecosystem (battle-tested by Astro/Next/Nuxt) and walked into Pyreon JSX (not `dangerouslySetInnerHTML` — full reactivity + tree-shaking preserved). Content collections give Astro-style typed queries via Standard Schema inference (use zod / valibot / arktype — the package itself ships no validator runtime): `getCollection('docs')` returns fully-typed entries. MDX components resolve via three tiers: built-ins (`<Callout>`, `<CodeGroup>`, `<CodeBlock>`) → convention-scanned `src/mdx/**/*.tsx` (PascalCase exports, drop a file and use it) → per-`.md` `import` statements (one-offs) → escape-hatch `defineComponents` wrappers for per-collection overrides.
+Pyreon Zero's content layer. Tight coupling to zero (no standalone use) — that integration is the value: markdown pages route through zero's fs-router, theme + dark mode flow through zero's theme system. Markdown is parsed via the unified+remark ecosystem (battle-tested by Astro/Next/Nuxt) and walked into Pyreon JSX (not `dangerouslySetInnerHTML` — full reactivity + tree-shaking preserved). Content collections give Astro-style typed queries via Standard Schema inference (use zod / valibot / arktype — the package itself ships no validator runtime): `getCollection('docs')` returns fully-typed entries. MDX components resolve via three tiers: built-ins (`<Callout>`, `<CodeGroup>`, `<CodeBlock>`) → convention-scanned `src/mdx/**/*.tsx` (PascalCase exports, drop a file and use it) → per-`.md` `import` statements (one-offs) → escape-hatch `defineComponents` wrappers for per-collection overrides.
 
 ## Multiplatform
 
@@ -30,10 +30,10 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Custom markdown blocks: ::&#58;tip / ::&#58;warning / ::&#58;note / ::&#58;danger / ::&#58;info / ::&#58;code-group via remark-directive
 - Build-time validation: frontmatter (zod) + component props (TS) + unknown component name (with "did you mean...?")
 - HMR for src/mdx/ changes + content.config.ts edits — invalidates virtual modules, re-renders dependent .md pages without reload
-- Built-in search — minisearch-backed `<Search>` component with Cmd+K + debounced query + SPA navigation + lazy index loading
+- Built-in search — minisearch-backed `<Search>` component with Cmd+K + debounced query + SPA navigation + lazy index loading; a collection index over `searchChunkWarnBytes` (300 KiB) warns and over `searchChunkErrorBytes` (1 MiB) fails the build — both `content()` options
 - Built-in layout components — `<Sidebar>` with groups + active highlighting, `<Toc>` with scroll-spy via IntersectionObserver
 - Frontmatter JSON Schema + .vscode-settings emission — autocomplete + validation in any .md file via the YAML extension
-- Inherits zero's perf stack — image/font auto-wire, script defer default, resource hints, view transitions
+- Inherits zero's perf stack — image/font auto-wire, script defer default, resource hints
 - `@pyreon/zero-content/blog` — a production blog in five one-line routes: `blogCollection()` (frontmatter schema + publish dates), `defineBlog()` (paginated index, post, tag pages, `getStaticPaths`), queries (tags + counts, previous/next, related, reading time counted at build), SEO (Open Graph, `article:*`, Twitter, JSON-LD `BlogPosting`/`Blog`), restylable components; drafts and future-dated posts reach no surface
 - Every compiled content module exports `wordCount` (prose + code) and `excerpt` (first paragraph), surfaced on `CollectionEntry` — reading time and teasers without walking the page in the browser
 - `getCollection` reads one metadata chunk per collection (`virtual:zero-content/meta/<name>`: frontmatter, slug, headings, word count, excerpt — no bodies); an entry body loads only when `render()` is called
@@ -116,10 +116,10 @@ const docs = await getCollection('docs')
 ### `defineConfig` `function`
 
 ```ts
-defineConfig(config: ContentConfig): ContentConfig
+defineConfig(config: Omit<ContentConfig, 'collections'> & { collections?: ContentConfig['collections'] }): ContentConfig
 ```
 
-Top-level configuration helper. Pass-through factory that preserves the literal type of `collections` so downstream type inference works. Lives in `content.config.ts` at the project root; the plugin auto-discovers it.
+Top-level configuration helper. Pass-through factory that preserves the literal type of `collections` so downstream type inference works. Lives in `content.config.ts` at the project root; the plugin auto-discovers it. `collections` may be omitted (a config that only sets `components` / `mdxDir` for markdown rendering); it then defaults to `{}`. A config that fails to load stops a build with a `[Pyreon] zero-content: Failed to load content config …` error carrying the original error's message and stack.
 
 **Example**
 
@@ -142,8 +142,9 @@ export default defineConfig({
 
 - Importing `z` from `@pyreon/zero-content` — the package does NOT re-export zod. Bring your own validator (zod, valibot, arktype, typia all duck-type onto Standard Schema). See @pyreon/validation for curated adapters.
 - Adding components in `vite.config.ts` instead of `content.config.ts`. The vite config is build orchestration; content components live in user space.
-- Forgetting the `default export`. The plugin reads `content.config.ts` via dynamic import and reads the default export.
+- Forgetting the `default export`. The plugin loads `content.config.ts` through Vite (imports resolve like the app: extensionless, index files, aliases) and reads the default export. A config that fails to load fails the build with the file and the cause.
 - Putting collections under a path that doesn't exist. Default `path` is `src/content/<collection-name>`; either create that directory or override with `path:`.
+- Using `/`, `\` or a control character in a collection name — the name becomes a file name (`search-index-<name>.json`). Any other string works (`docs-en`, `2024`), and it is the key `getCollection()` takes.
 
 ---
 

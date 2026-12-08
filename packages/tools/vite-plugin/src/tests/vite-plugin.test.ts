@@ -8,6 +8,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join as pathJoin } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { defaultClientConditions } from 'vite'
 
 // ── Import internals ─────────────────────────────────────────────────────────
 // We import the default export and call it to get the plugin object,
@@ -327,10 +328,10 @@ export function App() { const [x] = useState(0); return null }
 // ─── Plugin config ───────────────────────────────────────────────────────────
 
 describe('plugin config', () => {
-  it('sets resolve.conditions: ["bun"] for workspace source resolution', async () => {
+  it('sets resolve.conditions: bun plus the Vite client defaults (keeps browser)', async () => {
     const plugin = pyreonPlugin()
     const config = getConfigHook(plugin)({}, { command: 'serve' }) as Record<string, any>
-    expect(config.resolve.conditions).toEqual(['bun'])
+    expect(config.resolve.conditions).toEqual(['bun', ...defaultClientConditions])
   })
 
   it('sets JSX import source to @pyreon/core by default', async () => {

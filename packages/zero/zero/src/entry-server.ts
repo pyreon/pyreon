@@ -15,6 +15,7 @@ import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
+import { withResponseHooks } from './response-hooks'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -372,12 +373,18 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // standalone shape as a final fallback. The canonical pattern is
   // `_404.tsx` inside a `_layout.tsx` directory — that goes through
   // PR L5's router-driven path and gets layout chrome for free.
-  if (!options.notFoundComponent) return withPipelineOptions(handler, options)
+  // `withResponseHooks` (from `@pyreon/server`) claims the request at this,
+  // the OUTERMOST layer, so the response hooks middleware registered (a
+  // logger, compression) run on the FINAL response: outside the ISR cache
+  // (which stores identity bodies) and after `og:image` injection (which
+  // rewrites the HTML). The `createHandler`s composed inside see the request
+  // claimed and leave the hooks alone.
+  if (!options.notFoundComponent) return withPipelineOptions(withResponseHooks(handler), options)
 
   const NotFound = options.notFoundComponent
   const hasRouteTreeNotFound = routeTreeHasNotFound(options.routes)
 
-  return withPipelineOptions(async (req: Request) => {
+  return withPipelineOptions(withResponseHooks(async (req: Request) => {
     // Route-tree notFoundComponent present → handler handles 404 via
     // resolveRoute's `isNotFound` fallback (PR L5). Skip the legacy
     // wrapper entirely — handler.ts sets status 404 + renders layout
@@ -398,7 +405,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     }
 
     return handler(req)
-  }, options)
+  }), options)
 }
 
 /**

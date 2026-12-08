@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'vite'
+import { testCacheDir } from '../vite-test-cache'
 import { fontPlugin } from '../../font'
 
 // Google serves dynamically subset files at `…/l/font?kit=…`. Their last path
@@ -11,10 +12,12 @@ import { fontPlugin } from '../../font'
 // charts page failed its no-console-error check in CI on exactly this).
 const KIT_A = 'https://fonts.gstatic.com/l/font?kit=AAA&skey=1'
 const KIT_B = 'https://fonts.gstatic.com/l/font?kit=BBB&skey=2'
+
 const CSS =
   `@font-face{font-family:"A";src:url(${KIT_A}) format('woff2');font-weight:400}` +
   `@font-face{font-family:"A";src:url(${KIT_A}) format('woff2');font-weight:700}` +
   `@font-face{font-family:"B";src:url(${KIT_B}) format('woff2');font-weight:400}`
+
 const BYTES: Record<string, Uint8Array> = {
   [KIT_A]: new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0xa]),
   [KIT_B]: new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0xb]),
@@ -27,12 +30,16 @@ describe('self-hosted Google font file names through a real Vite build', () => {
     const fontRequests: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
-      if (url.startsWith('https://fonts.googleapis.com/')) return new Response(CSS)
+      if (url.startsWith('https://fonts.googleapis.com/')) {
+        return new Response(CSS, { headers: { 'Content-Type': 'text/css; charset=utf-8' } })
+      }
       fontRequests.push(url)
+
       return new Response(BYTES[url] ?? new Uint8Array())
     })
     try {
       await build({
+        cacheDir: testCacheDir(),
         root,
         configFile: false,
         logLevel: 'silent',

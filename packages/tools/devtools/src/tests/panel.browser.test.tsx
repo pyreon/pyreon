@@ -38,13 +38,17 @@ function createStore() {
   ])
   // Holds a function once, to make runtime-dom print a real [Pyreon] warning.
   const status = signal<string | (() => string)>('idle')
+  // Shown only through attribute and property bindings, never as text (#4446).
+  const sending = signal(false)
   const validity = computed(() => (draft().length > 0 && to().includes('@') ? 'ready' : 'empty'))
   const unread = computed(() => messages().length)
   effect(() => {
     document.title = `Inbox (${unread()})`
   })
-  return { draft, to, messages, status, validity, unread }
+
+  return { draft, to, messages, status, sending, validity, unread }
 }
+
 let store: ReturnType<typeof createStore>
 
 function Header() {
@@ -55,9 +59,11 @@ function Header() {
     </header>
   )
 }
+
 function MessageRow(props: { text: string }) {
   return <li class="row">{props.text}</li>
 }
+
 function MessageList() {
   return (
     <ul class="list">
@@ -67,16 +73,25 @@ function MessageList() {
     </ul>
   )
 }
+
 function Composer() {
+  // Owned by Composer (created in its setup), never rendered as text: only the
+  // inspector's "owns" list shows it (#4446).
+  const touched = signal(false)
+
   return (
-    <form class="composer">
+    <form class="composer" onFocusIn={() => touched.set(true)}>
       <input class="draft" value={store.draft()} onInput={(e) => store.draft.set((e.currentTarget as HTMLInputElement).value)} />
       <p class="echo">{store.draft()}</p>
       <p class="validity">{store.validity()}</p>
       <p class="status">{store.status()}</p>
+      <button type="button" class="send" disabled={store.sending()} title={store.to()}>
+        Send
+      </button>
     </form>
   )
 }
+
 function App() {
   return (
     <main>
@@ -90,6 +105,7 @@ function App() {
 // ── Harness ─────────────────────────────────────────────────────────────
 const SHOTS_DIR = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_DEVTOOLS_SHOTS
 const tick = () => new Promise((r) => setTimeout(r, 0))
+
 async function waitFor<T>(fn: () => T | null | undefined | false, ms = 4000): Promise<T> {
   const end = performance.now() + ms
   for (;;) {
@@ -179,27 +195,34 @@ afterAll(() => {
 
 // ── Contrast + overflow audit ───────────────────────────────────────────
 type RGBA = [number, number, number, number]
+
 function parse(c: string): RGBA {
   const m = c.match(/rgba?\(([^)]+)\)/)
   if (!m) throw new Error(`unparsed colour ${c}`)
   const p = (m[1] as string).split(/[ ,/]+/).filter(Boolean).map(Number)
+
   return [p[0] as number, p[1] as number, p[2] as number, p.length > 3 ? (p[3] as number) : 1]
 }
+
 function over(top: RGBA, under: RGBA): RGBA {
   const a = top[3]
   return [top[0] * a + under[0] * (1 - a), top[1] * a + under[1] * (1 - a), top[2] * a + under[2] * (1 - a), 1]
 }
+
 function lum([r, g, b]: RGBA): number {
   const f = (v: number) => {
     const s = v / 255
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
   }
+
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
 }
+
 function ratio(a: RGBA, b: RGBA): number {
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number]
   return (x + 0.05) / (y + 0.05)
 }
+
 function background(el: Element | null): RGBA {
   const layers: RGBA[] = []
   for (let e = el; e; e = e.parentElement) {
@@ -209,8 +232,10 @@ function background(el: Element | null): RGBA {
   }
   let out: RGBA = [255, 255, 255, 1]
   for (let i = layers.length - 1; i >= 0; i--) out = over(layers[i] as RGBA, out)
+
   return out
 }
+
 function contrastFailures(): string[] {
   const out: string[] = []
   const walker = document.createTreeWalker(panelHost, NodeFilter.SHOW_TEXT)
@@ -225,8 +250,10 @@ function contrastFailures(): string[] {
     const c = ratio(fg, bg)
     if (c < 4.5) out.push(`${c.toFixed(2)} "${n.textContent.trim().slice(0, 30)}" <${el.tagName.toLowerCase()} class="${el.className}">`)
   }
+
   return out
 }
+
 function overflowing(): string[] {
   const out: string[] = []
   const host = panelHost.getBoundingClientRect()
@@ -239,6 +266,7 @@ function overflowing(): string[] {
     if (r.width === 0) continue
     if (r.right > host.right + 0.5) out.push(`${el.tagName.toLowerCase()}.${el.className} right=${r.right.toFixed(0)}`)
   }
+
   return out
 }
 
@@ -292,13 +320,53 @@ describe('panel against a real Pyreon app', () => {
     })
     expect($('#pd-view-components .pane-h .ins-name')?.textContent).toBe('Composer')
     const reads = $$('#pd-view-components .kv dt').map((d) => d.textContent)
-    // `validity` is a computed: it has no runtime name, so the panel names
-    // it by where it was created.
-    expect(reads).toEqual(expect.arrayContaining(['owner', 'draft', expect.stringMatching(/^panel\.browser\.test\.tsx:\d+$/)]))
+    // `validity` is a computed; `@pyreon/vite-plugin` names it after its
+    // binding, the same way it names signals (#4446).
+    expect(reads).toEqual(expect.arrayContaining(['owner', 'draft', 'validity']))
     expect($$('#pd-view-components .kv dd').map((d) => d.textContent)).toContain('App › Composer')
     expect(why.textContent).toMatch(
-      /draft signal changed \(panel\.browser\.test\.tsx:\d+\) → panel\.browser\.test\.tsx:\d+ computed recomputed/,
+      /draft signal changed \(panel\.browser\.test\.tsx:\d+\) → validity computed recomputed \(panel\.browser\.test\.tsx:\d+\)/,
     )
+  })
+
+  it('the inspector shows a component\'s props and the nodes it owns (#4446)', async () => {
+    // Composer is still selected: it owns `touched` (named by the vite plugin).
+    const ownsHeading = await waitFor(() => $$('#pd-view-components .sec-h').find((h) => h.textContent === 'owns'))
+    const ownsList = ownsHeading.nextElementSibling as HTMLElement
+    expect(ownsList.tagName).toBe('DL')
+    expect(ownsList.querySelector('dt')?.textContent).toBe('touched')
+    expect(ownsList.querySelector('dd')?.textContent).toBe('signal · 0 writes · false')
+
+    const tree = $('[role="tree"]') as HTMLElement
+    tree.focus()
+    const key = (k: string) => tree.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+    key('Home')
+    for (let i = 0; i < 4; i++) key('ArrowDown') // App > Header > MessageList > For > MessageRow
+    await tick()
+    expect($('#pd-view-components .pane-h .ins-name')?.textContent).toBe('MessageRow')
+    const propsList = await waitFor(() => {
+      const heading = $$('#pd-view-components .sec-h').find((x) => x.textContent === 'props')
+      const dl = heading?.nextElementSibling
+      return dl?.tagName === 'DL' ? dl : null
+    })
+    expect(Array.from(propsList.querySelectorAll('dt'), (d) => d.textContent)).toEqual(['text'])
+    expect(propsList.querySelector('dd')?.textContent).toBe('"Standup moved"')
+    const owns = $$('#pd-view-components .sec-h').find((x) => x.textContent === 'owns')
+    expect(owns?.nextElementSibling?.textContent).toBe('Created no signal, computed or effect in its setup.')
+
+    key('End') // back to Composer
+    await tick()
+    // Composer renders `validity` (a computed that fired when draft was
+    // typed); a later write to the signal it owns is the newer update.
+    const form = appHost.querySelector('form.composer') as HTMLFormElement
+    form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    const why = await waitFor(() => {
+      const w = $('.why')
+      return w?.textContent?.includes('touched signal changed') ? w : null
+    })
+    expect(why.textContent).not.toContain('validity computed recomputed')
+    const ownsAfter = $$('#pd-view-components .sec-h').find((x) => x.textContent === 'owns')
+    expect(ownsAfter?.nextElementSibling?.querySelector('dd')?.textContent).toBe('signal · 1 write · true')
   })
 
   it('tabs are a keyboard tablist', async () => {
@@ -312,6 +380,36 @@ describe('panel against a real Pyreon app', () => {
     expect(view('components').hidden).toBe(true)
     expect($$('[role="tab"][tabindex="0"]')).toHaveLength(1)
     await show('components')
+  })
+
+  it('the inspector links attribute and property bindings to their signals (#4446)', async () => {
+    // Composer is still selected. `sending` and `to` drive only the Send
+    // button's `disabled` property and `title` attribute, never any text.
+    const readRow = (name: string, text?: RegExp) =>
+      waitFor(() => {
+        const heading = $$('#pd-view-components .sec-h').find((x) => x.textContent === 'reactive reads')
+        let dl = heading?.nextElementSibling
+        while (dl && dl.tagName !== 'DL') dl = dl.nextElementSibling
+        const dt = dl ? Array.from(dl.querySelectorAll('dt')).find((d) => d.textContent === name) : undefined
+        const dd = dt?.nextElementSibling
+
+        return dd && (!text || text.test(dd.textContent ?? '')) ? dd : null
+      })
+    expect((await readRow('sending')).textContent).toBe('signal · 0 writes · false · prop disabled')
+    expect((await readRow('to')).textContent).toBe('signal · 0 writes · "team@acme.dev" · attr title')
+    // `draft` drives the input's value before the echo's text (document order).
+    expect((await readRow('draft')).textContent).toMatch(/· prop value$/)
+    expect((await readRow('validity')).textContent).toMatch(/· text$/)
+
+    // A write that only a property shows is still explained.
+    store.sending.set(true)
+    expect((appHost.querySelector('button.send') as HTMLButtonElement).disabled).toBe(true)
+    const why = await waitFor(() => {
+      const w = $('.why')
+      return w?.textContent?.includes('sending signal changed') ? w : null
+    })
+    expect(why.textContent).toMatch(/sending signal changed \(panel\.browser\.test\.tsx:\d+\)/)
+    expect((await readRow('sending', /1 write/)).textContent).toBe('signal · 1 write · true · prop disabled')
   })
 
   it('signals: real values, filter, and selecting one scopes the graph to it', async () => {
@@ -336,9 +434,9 @@ describe('panel against a real Pyreon app', () => {
     await show('graph')
     await waitFor(() => $$('.gn').length > 0)
     const labels = $$('.gn text').map((t) => t.textContent)
-    // draft and what it feeds (the `validity` computed, label truncated);
+    // draft and what it feeds (the `validity` computed, named by the plugin);
     // not `to`, which only shares a subscriber with draft.
-    expect(labels).toEqual(expect.arrayContaining(['draft', expect.stringMatching(/^panel\.browser\.te/)]))
+    expect(labels).toEqual(expect.arrayContaining(['draft', 'validity']))
     expect(labels).not.toContain('to')
     expect($('#pd-view-graph .cap')?.textContent).toContain('around draft')
     ;($$('.seg2 button')[1] as HTMLButtonElement).click()
@@ -350,8 +448,8 @@ describe('panel against a real Pyreon app', () => {
     store.messages.set([...store.messages(), { id: 44, text: 'New' }])
     await show('effects')
     const lane = await waitFor(() => $$('.lane').find((l) => l.textContent?.includes('reads')))
-    // `unread` is a computed, named by where it was created.
-    expect(lane.textContent).toMatch(/reads panel\.browser\.test\.tsx:\d+/)
+    // `unread` is a computed, named after its binding by the vite plugin.
+    expect(lane.textContent).toMatch(/reads unread/)
     expect(lane.querySelectorAll('.lt i').length).toBeGreaterThanOrEqual(1)
   })
 

@@ -22,7 +22,10 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - One redirect URI per provider (RFC 9700 §4.4), web and native: a shared one is allowed only between providers that send RFC 9207 `iss`, and a callback there must carry it
 - Discovery refuses a non-https issuer, a non-https endpoint, or an issuer that does not equal the fetched URL
 - Guard `returnTo` only round-trips same-origin relative paths
-- Refresh can never switch users; signOut can end the session at the provider
+- Refresh can never switch users; signOut revokes the tokens (RFC 7009) when the provider advertises it, and can end the session at the provider
+- An `openid` sign-in completes only with a verified ID token: a token response without one is refused (`missing_id_token`, OIDC Core §3.1.3.3)
+- Every request to the identity provider has a deadline (30 s by default, `timeoutMs`; `timeout` error code), so a stalled provider can never pin a sign-in or refresh
+- Discovery is OpenID Connect: a discovery document without `jwks_uri` is refused (`no_jwks`, OIDC Discovery §3), so only explicit metadata (`github`, `facebook`, `oauth2(…)`) can sign in without an ID token
 
 ## Exports
 
@@ -50,14 +53,16 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 | [`readFlowBinding`](#readflowbinding-function) | function | Server side: the browser binding a callback request carries (set by `createFlowBinding` when the sign-in started), or… |
 | [`memoryFlowStore`](#memoryflowstore-function) | function | In-process `FlowStore` (tests, single-process servers): flows read-and-deleted by key, expired flows dropped on save, at… |
 | [`AuthError`](#autherror-class) | class | Every failure of the sign-in flow and token checks is an `AuthError` with a stable `code` shared by web, iOS and Android… |
-| [`refreshTokens`](#refreshtokens-function) | function | One refresh-token grant (public client), validated like the code exchange; the provider may rotate the refresh token, so… |
+| [`refreshTokens`](#refreshtokens-function) | function | One refresh-token grant (public client), validated like the code exchange (same `opts.timeoutMs` deadline, default 30… |
 | [`endSessionUrl`](#endsessionurl-function) | function | The RP-initiated logout URL (OpenID Connect RP-Initiated Logout 1.0), or null when the provider advertises no… |
+| [`revokeToken`](#revoketoken-function) | function | Revoke a token at the provider (RFC 7009) as a public client (`client_id`, no secret), over https only. |
 | [`createJwksCache`](#createjwkscache-function) | function | A provider's JWKS, cached for `maxAgeMs` (default 1 hour). |
 | [`google`](#google-constant) | constant | Provider presets: `google` and `keycloak(baseUrl, realm)` are OIDC issuers (discovery) with a default scope;… |
 | [`keycloak`](#keycloak-function) | function | The OIDC preset for a Keycloak realm: issuer `<baseUrl>/realms/<realm>`, discovered at sign-in. |
 | [`withPreset`](#withpreset-function) | function | Merges a preset's default scope into your client configuration; a `scope` you set wins. |
 | [`facebook`](#facebook-function) | function | Facebook Login endpoints for a pinned Graph API version (plain OAuth2: no ID token). |
 | [`oauth2`](#oauth2-function) | function | Endpoints for any plain OAuth2 provider (no discovery, no ID token). |
+| [`verifyTotpWithMigration`](#verifytotpwithmigration-function) | function | The way off legacy 80-bit TOTP enrolments: `verifyTotp` with 80-bit secrets allowed, returning `reEnrol` — a fresh… |
 | [`totp`](#totp-function) | function | The current RFC 6238 code for a base32 secret, with the same `period` / `digits` / `allowShortSecret` options… |
 | [`generateTotpSecret`](#generatetotpsecret-function) | function | A fresh 160-bit TOTP secret, base32 — the setup key or QR payload an authenticator app scans. |
 | [`passkeyChallenge`](#passkeychallenge-function) | function | A fresh 32-byte random WebAuthn challenge (base64url). |
@@ -73,7 +78,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 (opts: UseOidcOptions) => UseOidcResult
 ```
 
-A reactive OIDC sign-in with the SAME surface on web, iOS and Android — the shared-source entry point. Every member is read as a call (`auth.status()`, `auth.subject()`, `auth.claim("email")`, `auth.accessToken()`, `auth.expiresAt()`, `auth.error()`, `auth.isAuthenticated()`), and the strings it returns (status spellings, error codes) are identical on all three targets. On the web it is `createAuth` with browser defaults: pending sign-ins in `sessionStorage` (they must survive the full-page round trip), navigation by `location.assign`, and on the redirect page the callback is completed automatically, with the code scrubbed from the address bar and history first. In shared source it lowers to the native `PyreonOidcAuth`, which runs the system browser, verifies the ID token against the provider keys, refreshes, and keeps the session in the Keychain / Keystore so the app is still signed in after a relaunch. Persistence is the one deliberate divergence: the web holds tokens in memory only, so a reload starts at `signedOut` — storing them in `localStorage` / `sessionStorage` would make any XSS bug a stolen long-lived session. Re-run `signIn()` on load (it completes without a prompt while the provider session lasts) or keep the session server-side behind an HttpOnly cookie (`signSession`). Options must be static (literals or module consts) because native bakes them in. Call it ONCE at the app root and pass `auth` down.
+A reactive OIDC sign-in with the SAME surface on web, iOS and Android — the shared-source entry point. Every member is read as a call (`auth.status()`, `auth.subject()`, `auth.claim("email")`, `auth.accessToken()`, `auth.expiresAt()`, `auth.error()`, `auth.isAuthenticated()`), and the strings it returns (status spellings, error codes) are identical on all three targets. On the web it is `createAuth` with browser defaults: pending sign-ins in `sessionStorage` (they must survive the full-page round trip), navigation by `location.assign`, and on the redirect page the callback is completed automatically, with the code scrubbed from the address bar and history first. In shared source it lowers to the native `PyreonOidcAuth`, which runs the system browser, verifies the ID token against the provider keys, refreshes, and keeps the session in the Keychain / Keystore so the app is still signed in after a relaunch. Persistence is the one deliberate divergence: the web holds tokens in memory only, so a reload starts at `signedOut` — storing them in `localStorage` / `sessionStorage` would make any XSS bug a stolen long-lived session. Re-run `signIn()` on load (it completes without a prompt while the provider session lasts) or keep the session server-side behind an HttpOnly cookie (`signSession`). Options must be static (literals or module consts) because native bakes them in. Call it ONCE at the app root and pass `auth` down. It is discovery-only, so it supports OpenID Connect providers only: a discovery document without `jwks_uri` fails with `no_jwks` (use `createAuth({ metadata })` for a plain OAuth 2.0 provider), and on iOS / Android a stored `openid` session without a verified subject is not restored. With `openid` in `scope` (the default) a sign-in completes only with a verified ID token (`missing_id_token` otherwise); every request to the provider fails with `timeout` past `timeoutMs` (web, default 30 s; the native transports apply their own 30 s timeout and report the same code).
 
 **Example**
 
@@ -96,8 +101,10 @@ const auth = useOidc({
 - Giving two providers the same `nativeRedirectUri` (one app scheme) — the compiler warns in one file and the native runtime refuses sign-in unless both send `iss`; use one path per provider (`com.example.app:/oauth/google`)
 - Building the options at runtime (a prop, a fetch result) — native bakes them at compile time; the call is reported and not emitted
 - Reading `auth.status` without calling it — every member is a call on the web
+- Expecting the native session to move to a new phone with a backup — since 0.56 it is stored `afterFirstUnlockThisDeviceOnly` (never restored elsewhere; the user signs in again there). `sessionAccessibility: 'afterFirstUnlock'` (a string literal) keeps the 0.55 behaviour on iOS; Android always keeps the session on the device; the web ignores it
 - Expecting a refresh token without `offline_access` in `scope` (and, for Google, `authorizationParams: { access_type: "offline", prompt: "consent" }`)
 - Forgetting the Android manifest entries for PyreonAuthActivity / PyreonAuthRedirectActivity — without them the redirect never returns to the app
+- Relying on a custom scheme on Android — another app can register it and receive the redirect; use a verified App Link (https nativeRedirectUri, `android:autoVerify="true"`, assetlinks.json)
 - Reading `auth.tokens()?.access_token` from the lower-level `createAuth` for a request — that is the raw response; `useOidc().accessToken()` (and native `accessToken`) return null once the token has expired
 - Expecting the web session to survive a reload like native does — web tokens live in memory only; re-run `signIn()` on load or keep the session server-side behind an HttpOnly cookie, never in `localStorage`
 
@@ -180,10 +187,10 @@ const { code } = parseCallback(req.url, flow, meta, readFlowBinding(req.headers.
 ### `exchangeCode` `function`
 
 ```ts
-(meta: OidcMetadata, client: ClientConfig, flow: PendingFlow, code: string, fetchImpl?: FetchLike) => Promise<TokenResponse>
+(meta: OidcMetadata, client: ClientConfig, flow: PendingFlow, code: string, fetchImpl?: FetchLike, opts?: RequestOptions) => Promise<TokenResponse>
 ```
 
-Exchanges the authorization code using the PKCE verifier (public client, no secret) and rejects anything that is not a bearer token response. A flow started for another client or issuer is refused before any request, and redirects from the token endpoint are refused.
+Exchanges the authorization code using the PKCE verifier (public client, no secret) and rejects anything that is not a bearer token response. A flow started for another client or issuer is refused before any request, and redirects from the token endpoint are refused. The request, body included, fails with `timeout` after `opts.timeoutMs` (default 30 000 ms; `0` or `Infinity` disables it); `opts.signal` aborts it early (`network_error`). It does not check for an ID token — verify `tokens.id_token` with `verifyIdToken` and this flow's nonce, and refuse the response when you asked for `openid` and got none.
 
 **Example**
 
@@ -202,10 +209,10 @@ const tokens = await exchangeCode(meta, client, flow, code)
 ### `discover` `function`
 
 ```ts
-(issuer: string, fetchImpl?: FetchLike) => Promise<OidcMetadata>
+(issuer: string, fetchImpl?: FetchLike, opts?: RequestOptions) => Promise<OidcMetadata>
 ```
 
-Fetches OIDC discovery and validates it: https-only (loopback http allowed for dev), the document issuer must equal the issuer you asked for (OIDC Discovery §4.3), and the authorization and token endpoints must be https. Never pass a user-supplied issuer without an allowlist — discovery is an SSRF vector.
+Fetches OIDC discovery and validates it: https-only (loopback http allowed for dev), the document issuer must equal the issuer you asked for (OIDC Discovery §4.3), the authorization and token endpoints must be https, and the document must publish a `jwks_uri` (OIDC Discovery §3) — one without it fails with `no_jwks`, because a discovered provider is OpenID Connect and its sign-ins end with a verified ID token (configure a plain OAuth 2.0 provider with explicit metadata, `oauth2(…)`, instead). Like every request to the provider it fails with `timeout` after `opts.timeoutMs` (default 30 000 ms). Never pass a user-supplied issuer without an allowlist — discovery is an SSRF vector.
 
 **Example**
 
@@ -227,7 +234,7 @@ const meta = await discover('https://accounts.example')
 (opts: AuthOptions) => Auth
 ```
 
-Reactive auth state machine over the OIDC primitives. Exposes `status` (signedOut | signingIn | signedIn | error), `tokens`, `claims`, `expiresAt` and `error` as signals plus `signIn`, `handleCallback`, `refresh` and `signOut`. Keys come from a cached JWKS that is re-fetched (throttled) when a token names an unknown `kid`, so provider key rotation needs no restart. `refresh()` keeps the old refresh token when the provider does not rotate it and refuses a refreshed ID token with a different `sub`. `signOut({ endProviderSession: true })` also redirects to the `end_session_endpoint` of the provider with an `id_token_hint`; plain `signOut()` clears local state only. When the provider returns an ID token, `handleCallback` verifies it (signature against the provider JWKS, iss/aud/exp/nbf and this flow's nonce) BEFORE reporting `signedIn`, and exposes the verified payload as `claims`; a provider that returns an ID token but publishes no `jwks_uri` is refused. An epoch counter guarantees a late token exchange can never resurrect a session after `signOut()`; pending flows are stored under a key derived from the state, issuer, client id, redirect URI and browser `binding`, and read-and-deleted, so a callback URL cannot be replayed, another provider's or client's instance never reads the flow, and a callback from another browser finds nothing (login CSRF). One redirect URI per provider (OAuth mix-up, RFC 9700 §4.4): instances are registered process-wide by redirect URI; two providers may share one only if both send RFC 9207 `iss` — a provider known not to is refused at construction (explicit metadata) or at sign-in (`redirect_shared`, after discovery), and every callback on a shared URI must carry `iss`. `dispose()` releases the claim (`useOidc` does it with its scope); a disposed instance that signs in again registers again. `handleCallback` takes an absolute URL or the request path and query (resolved against the configured redirect origin — what a server behind a TLS-terminating proxy must pass). A redirect URI the matcher refuses (non-ASCII host — use punycode —, `%2e`, backslash, whitespace) throws at construction. A refresh that fails because the provider is unreachable or unavailable (`network_error`, `provider_unavailable`, `discovery_failed`, `jwks_failed`) keeps the session for a retry with `status` `error`; any other failure ends it. Concurrent `refresh()` calls for one session share one request (a call after a sign-out and new sign-in starts its own), and a refresh never discards a sign-in in flight nor overwrites a newer session. `memoryFlowStore` drops abandoned flows after the 10-minute flow lifetime.
+Reactive auth state machine over the OIDC primitives. Exposes `status` (signedOut | signingIn | signedIn | error), `tokens`, `claims`, `expiresAt` and `error` as signals plus `signIn`, `handleCallback`, `refresh` and `signOut`. Keys come from a cached JWKS that is re-fetched (throttled) when a token names an unknown `kid`, so provider key rotation needs no restart. `refresh()` keeps the old refresh token when the provider does not rotate it and refuses a refreshed ID token with a different `sub`. `signOut()` clears the local session at once and, when the provider advertises a `revocation_endpoint`, revokes the refresh and access tokens there (RFC 7009; `revokeTokens: false` skips it); it resolves to `{ revoked, error }` (covering the tokens held at the call), and a failed revocation still signs out locally; a token response from a sign-in or refresh still in flight, or one discarded for any reason, is revoked when it lands. `signOut({ endProviderSession: true })` also redirects to the `end_session_endpoint` of the provider with an `id_token_hint`, after the revocation (bounded to 5 s). `handleCallback` verifies the ID token (signature against the provider JWKS, iss/aud/exp/nbf and this flow's nonce) BEFORE reporting `signedIn`, and exposes the verified payload as `claims`. When the scope includes `openid` (the default) and the provider publishes a `jwks_uri`, a token response WITHOUT an ID token is refused (`missing_id_token`, OIDC Core §3.1.3.3) and its tokens are revoked; a scope without `openid`, or EXPLICIT metadata without `jwks_uri` (`github`, `facebook`, `oauth2(…)`), is plain OAuth 2.0 and signs in with `claims` null. Discovery (`issuer`) never yields such metadata: a discovery document without `jwks_uri` fails the sign-in with `no_jwks` before any redirect. A provider that returns an ID token but publishes no `jwks_uri` is refused. A refresh response may omit the ID token (OIDC Core §12.2) — identity and the logout hint are kept; one it returns must verify and name the same `sub`, and a refresh can never attach an identity to a session signed in without one (`subject_changed`, decided before the token is verified, so a key-set outage cannot turn it into a kept session). Every request to the provider (discovery, the key set, the code exchange, a refresh, a revocation) fails with `timeout` after `timeoutMs` (default 30 000 ms, response body included; `0`, `Infinity` or a value above 2 147 483 647 — the largest timer delay, about 24.8 days — disables it; a negative number, `NaN` or a non-number throws `invalid_timeout` at construction). An epoch counter guarantees a late token exchange can never resurrect a session after `signOut()`; pending flows are stored under a key derived from the state, issuer, client id, redirect URI and browser `binding`, and read-and-deleted, so a callback URL cannot be replayed, another provider's or client's instance never reads the flow, and a callback from another browser finds nothing (login CSRF). One redirect URI per provider (OAuth mix-up, RFC 9700 §4.4): instances are registered process-wide by redirect URI; two providers may share one only if both send RFC 9207 `iss` — a provider known not to is refused at construction (explicit metadata) or at sign-in (`redirect_shared`, after discovery), and every callback on a shared URI must carry `iss`. `dispose()` releases the claim (`useOidc` does it with its scope); a disposed instance that signs in again registers again. `handleCallback` takes an absolute URL or the request path and query (resolved against the configured redirect origin — what a server behind a TLS-terminating proxy must pass). A redirect URI the matcher refuses (non-ASCII host — use punycode —, `%2e`, backslash, whitespace) throws at construction. A refresh that fails because the provider is unreachable, too slow or unavailable (`network_error`, `timeout`, `provider_unavailable`, `discovery_failed`, `jwks_failed`) keeps the session for a retry with `status` `error`, and the next `refresh()` sends a new request; any other failure ends it. Caveat for `timeout` (as for any dropped connection): the provider may already have processed the refresh and rotated the refresh token when the client gives up; with refresh-token rotation and reuse detection (Auth0, Okta, Keycloak revoke-on-use) the retry then presents the spent token and the provider ends the whole session. Raise `timeoutMs` for a slow provider that rotates refresh tokens. Concurrent `refresh()` calls for one session share one request (a call after a sign-out and new sign-in starts its own), and a refresh never discards a sign-in in flight nor overwrites a newer session. `memoryFlowStore` drops abandoned flows after the 10-minute flow lifetime.
 
 **Example**
 
@@ -251,7 +258,12 @@ await back.handleCallback(req.url)
 - Reading identity from `auth.tokens()?.id_token` — that is the raw token; use the verified `auth.claims()`
 - Expecting a refresh token without asking for one — request `offline_access`, and pass provider params via `client.authorizationParams` (Google: `access_type: offline`)
 - Calling `signOut()` and expecting the next sign-in to prompt — the provider session survives; use `signOut({ endProviderSession: true })`
+- Treating a resolved `signOut()` as proof the tokens are dead — check `revoked`: a provider without a `revocation_endpoint`, or a refused revocation, leaves them valid until they expire
 - Using `memoryFlowStore` behind a load balancer — a callback landing on another instance fails with `unknown_flow`; back `FlowStore` with a shared store
+- Keeping `openid` in `scope` for a client the provider registered for plain OAuth 2.0 — every sign-in fails with `missing_id_token`; register the client for OpenID Connect, or drop `openid` from `scope`
+- Wrapping `fetch` in your own timeout — `timeoutMs` already bounds every request (body included) and maps it to the `timeout` code that keeps a refreshing session
+- Passing `timeoutMs: -1` or a huge number to mean "never" — a negative number or `NaN` throws `invalid_timeout`; pass `0` or `Infinity` (any value above 2 147 483 647 ms also means no deadline, since a longer timer would fire at once)
+- Configuring a plain OAuth 2.0 provider (no ID token) by `issuer` — discovery is OpenID Connect and a document without `jwks_uri` fails with `no_jwks`; pass its endpoints to `createAuth` with `oauth2(issuer, authorize, token)` as `metadata` (`useOidc` and the native containers are discovery-only and support OpenID Connect providers only)
 
 **See also:** `beginAuthorization` · `google` · `keycloak`
 
@@ -341,7 +353,7 @@ if (r.ok) limiter.reset(userId)
 OidcMetadata
 ```
 
-Endpoints for GitHub (OAuth2, not OIDC — there is no ID token; read identity from the user API with the access token). `facebook(version)` and `oauth2(issuer, authorize, token)` cover other plain OAuth2 providers. Pass as `createAuth({ metadata })` to skip discovery. Explicit endpoints are checked where they are used: the authorization and token endpoints must be https (loopback http allowed for local development) or the call fails with `insecure_url`, on web, iOS and Android alike. Pin the Facebook Graph version you have tested.
+Endpoints for GitHub (OAuth2, not OIDC — there is no ID token; read identity from the user API with the access token). Explicit metadata without a `jwks_uri` is plain OAuth 2.0, so the sign-in completes without an ID token even with the default `openid` scope; set `scope` to the scopes the provider knows (`read:user user:email`). `facebook(version)` and `oauth2(issuer, authorize, token)` cover other plain OAuth2 providers. Pass as `createAuth({ metadata })` to skip discovery. Explicit endpoints are checked where they are used: the authorization and token endpoints must be https (loopback http allowed for local development) or the call fails with `insecure_url`, on web, iOS and Android alike. Pin the Facebook Graph version you have tested.
 
 **Example**
 
@@ -605,7 +617,7 @@ const auth = createAuth({ issuer, client, flows, binding: createFlowBinding(cook
 class AuthError extends Error { readonly code: string }
 ```
 
-Every failure of the sign-in flow and token checks is an `AuthError` with a stable `code` shared by web, iOS and Android (`unknown_flow`, `unbound_flow`, `redirect_mismatch`, `redirect_shared`, `invalid_redirect_uri`, `invalid_callback`, `provider_unavailable`, `issuer_mismatch`, `state_mismatch`, `provider_error`, `network_error`, `bad_nonce`, `bad_aud`, `bad_azp`, `expired`, `not_yet_valid`, `too_old`, `no_key`, `bad_signature`, …). Messages never contain tokens, codes or verifiers. Branch on `code`, not on the message.
+Every failure of the sign-in flow and token checks is an `AuthError` with a stable `code` shared by web, iOS and Android (`unknown_flow`, `unbound_flow`, `redirect_mismatch`, `redirect_shared`, `invalid_redirect_uri`, `invalid_callback`, `provider_unavailable`, `issuer_mismatch`, `state_mismatch`, `provider_error`, `network_error`, `timeout`, `missing_id_token`, `no_jwks`, `subject_changed`, `bad_nonce`, `bad_aud`, `bad_azp`, `expired`, `not_yet_valid`, `too_old`, `no_key`, `bad_signature`, …). Messages never contain tokens, codes or verifiers. Branch on `code`, not on the message.
 
 **Example**
 
@@ -629,10 +641,10 @@ try {
 ### `refreshTokens` `function`
 
 ```ts
-(meta: OidcMetadata, client: ClientConfig, refreshToken: string, fetchImpl?: FetchLike) => Promise<TokenResponse>
+(meta: OidcMetadata, client: ClientConfig, refreshToken: string, fetchImpl?: FetchLike, opts?: RequestOptions) => Promise<TokenResponse>
 ```
 
-One refresh-token grant (public client), validated like the code exchange; the provider may rotate the refresh token, so store the one it returns. With rotation and reuse detection, never run two at once for one session — `createAuth().refresh()` already shares one in-flight request.
+One refresh-token grant (public client), validated like the code exchange (same `opts.timeoutMs` deadline, default 30 000 ms); the provider may rotate the refresh token, so store the one it returns. A `timeout` does not tell you whether the provider processed the grant: with rotation and reuse detection, retrying with the old token may revoke the session — raise `timeoutMs` for a slow provider that rotates. With rotation and reuse detection, never run two at once for one session — `createAuth().refresh()` already shares one in-flight request.
 
 **Example**
 
@@ -666,9 +678,31 @@ if (url) location.assign(url)
 
 **Common mistakes**
 
-- Expecting it to revoke tokens — it ends the provider session; revoke refresh tokens at the provider if it supports RFC 7009
+- Expecting it to revoke tokens — it ends the provider session; `createAuth().signOut()` revokes them (RFC 7009) when the provider advertises a revocation_endpoint, or call `revokeToken`
 
-**See also:** `createAuth`
+**See also:** `createAuth` · `revokeToken`
+
+---
+
+### `revokeToken` `function`
+
+```ts
+(meta: OidcMetadata, client: { clientId: string }, token: string, opts?: RequestOptions & { tokenTypeHint?: 'refresh_token' | 'access_token'; fetch?: FetchLike }) => Promise<void>
+```
+
+Revoke a token at the provider (RFC 7009) as a public client (`client_id`, no secret), over https only. Revoking the refresh token also ends the access tokens of its grant at most providers. The provider answers 200 for a token it does not know, so success means "no longer usable". Throws `no_revocation_endpoint` when discovery advertised none, `provider_unavailable` on 429 / 5xx, `revocation_failed` on any other refusal, `network_error` when unreachable or aborted through `signal`, `timeout` after `timeoutMs` (default 30 000 ms). `createAuth().signOut()` calls it for you.
+
+**Example**
+
+```tsx
+if (meta.revocation_endpoint) await revokeToken(meta, { clientId: 'app' }, tokens.refresh_token, { tokenTypeHint: 'refresh_token' })
+```
+
+**Common mistakes**
+
+- Revoking only the access token — the refresh token keeps minting new ones; revoke the refresh token
+
+**See also:** `createAuth` · `endSessionUrl`
 
 ---
 
@@ -678,7 +712,7 @@ if (url) location.assign(url)
 (meta: OidcMetadata, fetchImpl?: FetchLike, opts?: JwksCacheOptions) => JwksCache
 ```
 
-A provider's JWKS, cached for `maxAgeMs` (default 1 hour). Concurrent callers share one in-flight fetch, a failed fetch is not cached, and an unknown `kid` (or, through `verifyIdToken`, a token that fails against the cached keys) triggers a re-fetch throttled to one per `minRefreshMs` (default 60 s), so key rotation needs no restart and forged tokens cannot flood the provider. Pass the cache straight to `verifyIdToken`.
+A provider's JWKS, cached for `maxAgeMs` (default 1 hour). Concurrent callers share one in-flight fetch, a failed fetch is not cached, and an unknown `kid` (or, through `verifyIdToken`, a token that fails against the cached keys) triggers a re-fetch throttled to one per `minRefreshMs` (default 60 s), so key rotation needs no restart and forged tokens cannot flood the provider. A fetch fails with `timeout` after `opts.timeoutMs` (default 30 000 ms), and the in-flight slot is cleared either way; a negative or `NaN` `opts.timeoutMs` throws `invalid_timeout` when the cache is created. Pass the cache straight to `verifyIdToken`.
 
 **Example**
 
@@ -792,6 +826,29 @@ const meta = oauth2('https://git.example', 'https://git.example/oauth/authorize'
 ```
 
 **See also:** `github` · `facebook`
+
+---
+
+### `verifyTotpWithMigration` `function`
+
+```ts
+(secret: string, code: string, opts?: { period?: number; digits?: number; now?: number; window?: number; lastUsedStep?: number }) => Promise<{ ok: true; step: number; reEnrol: string | null } | { ok: false }>
+```
+
+The way off legacy 80-bit TOTP enrolments: `verifyTotp` with 80-bit secrets allowed, returning `reEnrol` — a fresh 160-bit secret — when the stored secret is under 128 bits (null otherwise), so it can replace `verifyTotp` for every user while old enrolments drain. Show `reEnrol` as a new setup key, confirm a code with `verifyTotp(reEnrol, code)`, and only then replace the stored secret.
+
+**Example**
+
+```tsx
+const r = await verifyTotpWithMigration(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
+if (r.ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
+```
+
+**Common mistakes**
+
+- Replacing the stored secret as soon as `reEnrol` is returned — a user who never scans it is locked out; swap only after a code from the new secret verifies
+
+**See also:** `verifyTotp` · `generateTotpSecret`
 
 ---
 

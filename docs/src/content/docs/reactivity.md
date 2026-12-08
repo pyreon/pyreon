@@ -248,6 +248,8 @@ interface Computed<T> {
 }
 ```
 
+`computed(fn, { name: 'doubled' })` gives the node a dev-only debug name, shown in devtools instead of `derived#N`. `@pyreon/vite-plugin` injects it in dev for `const doubled = computed(…)`, as it does for signals; production builds never read it.
+
 ### Custom Equality
 
 By default a computed compares its new value with the previous one using `Object.is` (like `signal.set`): when they are equal it keeps the previous value and nothing that reads it re-runs. A derivation that builds a fresh array or object is never `Object.is`-equal to the previous one, so pass `equals` when identity is the wrong test:
@@ -400,6 +402,8 @@ interface Effect {
   dispose(): void
 }
 ```
+
+`effect(fn, { name: 'logCount' })` gives the effect a dev-only debug name in devtools (instead of `effect#N`); `@pyreon/vite-plugin` injects it in dev for `const x = effect(…)`.
 
 ### Dynamic Dependencies
 
@@ -821,6 +825,28 @@ state.items[0].text = 'world' // only text-tracking effects re-run
 isStore(state) // true
 isStore({}) // false
 ```
+
+### Reading a store in JSX
+
+A store property read is a plain property access, not a call, and the compiler treats a bare member read in JSX as a static value. `{state.count}` is therefore rendered once and never updates. Wrap it in an accessor, or read it through a `computed`:
+
+```tsx
+import { computed, createStore } from '@pyreon/reactivity'
+
+function Counter() {
+  const state = createStore({ count: 0 })
+  const label = computed(() => `${state.count} clicks`)
+  return (
+    <button onClick={() => state.count++}>
+      {() => state.count} {/* live: the accessor re-reads the property */}
+      {state.count} {/* rendered once: stays 0 */}
+      {label()}
+    </button>
+  )
+}
+```
+
+The same holds for a nested read (`{state.user.name}`) and for a component prop: `<Child value={state.count} />` passes the value once. A call in a component prop becomes a live getter, so pass `value={count()}` with `const count = computed(() => state.count)`. Effects and computeds track store reads as usual.
 
 ### Store Features
 

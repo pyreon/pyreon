@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/command",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "A command palette for Pyreon: a fuzzy matcher, a registry of commands with shortcuts, recents and async sources",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/command#readme",
@@ -71,6 +71,7 @@
     "@pyreon/core": "workspace:^"
   },
   "devDependencies": {
+    "@pyreon/compiler": "workspace:*",
     "@pyreon/core": "workspace:*",
     "@pyreon/i18n": "workspace:*",
     "@pyreon/manifest": "workspace:*",
@@ -82,6 +83,9 @@
     "@pyreon/vitest-config": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
     "axe-core": "^4.14.1"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

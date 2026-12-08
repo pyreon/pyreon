@@ -552,14 +552,15 @@ export default defineConfig({
   {
     // #4086 residual. The compiled DOM-property sinks `_setProp` /
     // `_setPropStatic` (a function value in `checked={isOn}` is an ACCESSOR,
-    // as on the h() path) are new runtime-dom exports, so a compiler newer than
-    // the resolved `@pyreon/runtime-dom` names a symbol the user never wrote.
+    // as on the h() path) and the text sink `_setText` (#4446) are runtime-dom
+    // exports a compiler newer than the resolved `@pyreon/runtime-dom` can name,
+    // so the error names a symbol the user never wrote.
     pattern:
-      /(?:does not provide an export named|no exported member|is not a function|is not defined)[^\n]*?['"`]?_setProp(?:Static)?\b['"`]?|\b_setProp(?:Static)?[^\n]*?(?:is not a function|is not defined)/,
+      /(?:does not provide an export named|no exported member|is not a function|is not defined)[^\n]*?['"`]?_set(?:Prop(?:Static)?|Text)\b['"`]?|\b_set(?:Prop(?:Static)?|Text)\b[^\n]*?(?:is not a function|is not defined)/,
     diagnose: () => ({
       cause:
-        '`_setProp` / `_setPropStatic` are emitted by the compiler for DOM-property bindings (`checked`, `disabled`, `selected`, `multiple`, `readOnly`, `indeterminate`, `value`) whose value is not a literal, so that a FUNCTION held in a named binding (`checked={isOn}`, a helper param, a function-valued prop) is treated as an accessor rather than assigned as-is (which left a checkbox permanently checked). They are exported by `@pyreon/runtime-dom`, so this error means the resolved `@pyreon/runtime-dom` predates the compiler — a version skew, not a bad emit.',
-      fix: 'Align the `@pyreon/*` versions — they ship as one fixed release group. `pyreon info` reports the skew and `pyreon upgrade` aligns it. If you evaluate compiled output by hand (a test harness passing runtime helpers as function arguments), add `_setProp` and `_setPropStatic` to the helpers you provide.',
+        '`_setProp` / `_setPropStatic` are emitted by the compiler for DOM-property bindings (`checked`, `disabled`, `selected`, `multiple`, `readOnly`, `indeterminate`, `value`) whose value is not a literal, so that a FUNCTION held in a named binding (`checked={isOn}`, a helper param, a function-valued prop) is treated as an accessor rather than assigned as-is (which left a checkbox permanently checked). `_setText` is emitted for formatted single-signal text (`{price().toFixed(2)}`) and a selector ternary in a text position, so devtools can link the text to its signal. All three are exported by `@pyreon/runtime-dom`, so this error means the resolved `@pyreon/runtime-dom` predates the compiler — a version skew, not a bad emit.',
+      fix: 'Align the `@pyreon/*` versions — they ship as one fixed release group. `pyreon info` reports the skew and `pyreon upgrade` aligns it. If you evaluate compiled output by hand (a test harness passing runtime helpers as function arguments), add `_setProp`, `_setPropStatic` and `_setText` to the helpers you provide.',
       fixCode: `// $ pyreon info      # prints the mismatched versions
 // $ pyreon upgrade   # aligns them`,
       related:
@@ -1295,6 +1296,26 @@ const data = useLoaderData<Dashboard>()`,
     }),
   },
   {
+    // #4814: `useLoaderData()` returns a reactive ACCESSOR, not the data. Two
+    // residual footguns: code written for the old value-returning API
+    // (`data.title`, destructuring, `posts.map`) reads properties of a
+    // function, and a body-scope `data()` read is a snapshot that misses
+    // in-place updates (the page is no longer remounted for new data under
+    // the same loader key).
+    pattern:
+      /useLoaderData\b[^\n]{0,80}(?:returns? (?:a |an )?(?:function|accessor)|is (?:now )?a function|\x5BFunction|is not (?:a function|iterable)|does not exist on type '\(\) =>|never updates?|does(?:n't| not) update|stale|snapshot)|loader data[^\n]{0,60}(?:does(?:n't| not) update|never updates?|stale)[^\n]{0,60}(?:revalidat|staleWhileRevalidate|same (?:loader )?key)/i,
+    diagnose: () => ({
+      cause:
+        '`useLoaderData<T>()` returns a reactive accessor `() => T`, not the data (a 0.x breaking change, consistent with `useRoute()` and `useMiddlewareData()`). Code written for the old API reads properties of the function (`data.title` is undefined, `const { post } = useLoaderData()` destructures nothing, `posts.map` is not a function). And because the page is no longer remounted when loader data changes under the same loader key (`router.revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader re-run on a query-only navigation), reading `data()` ONCE in the component body is a snapshot that never updates.',
+      fix: 'Keep the accessor and call it where the value is used: `{data().title}` in JSX, `<For each={() => data().items} by={…}>`, `<Show when={() => data().post}>`, `useHead(() => ({ title: data().title }))`, or inside an `effect` / `computed`. Do not destructure the result and do not read `data()` into a body-scope const. `useLoaderDataAccessor()` was removed; use `useLoaderData()`.',
+      fixCode: `// before — reads properties of a function, and a body read never updates
+const { post } = useLoaderData<{ post: Post }>()
+// after — read the accessor where the value is used
+const data = useLoaderData<{ post: Post }>()
+return <h1>{data().post.title}</h1>`,
+    }),
+  },
+  {
     // Phase 4 (server islands) surfaced this runtime-dom bug class: data-*/
     // aria-* props on CUSTOM ELEMENTS landed as JS properties, so
     // getAttribute/dataset/CSS attribute selectors silently read null while
@@ -1701,6 +1722,40 @@ import { TransitionGroup } from '@pyreon/runtime-dom'`,
             fixCode: `// every @pyreon/* package on one version newer than 0.53.0
 // npx @pyreon/cli upgrade`,
           },
+  },
+  {
+    // `<Defer>` inline form (compiler `defer-inline.ts`, #5006): the child uses
+    // `await` / `yield`, which cannot move into the generated render-prop arrow.
+    pattern: /<Defer> inline form cannot move a child that uses `?await`? or `?yield`?/,
+    diagnose: () => ({
+      cause:
+        "The inline `<Defer>` form rewrites its child into a render-prop arrow so the child's module can load later. This child contains an `await` or `yield` that belongs to the enclosing async or generator function, and an arrow function cannot hold it, so the compiler left this `<Defer>` unchanged: the child is not split into its own chunk.",
+      fix: 'Await the value into a `const` before the JSX and pass that `const` to the child, so the child no longer contains `await`. Or use the explicit form: give `<Defer>` a `chunk` prop and a render-prop child.',
+      fixCode: `// before: <Defer when={open}><Chart data={await load()} /></Defer>
+const data = await load()
+
+return (
+  <Defer when={open}>
+    <Chart data={data} />
+  </Defer>
+)`,
+    }),
+  },
+  {
+    // `<Defer>` (core `defer.ts`): its chunk load failed and no <ErrorBoundary>
+    // encloses it, so the slot renders nothing. Listed before the generic
+    // chunk-load entry: the logged line carries the browser's error too.
+    pattern: /<Defer> failed to load and no <ErrorBoundary> encloses it/,
+    diagnose: () => ({
+      cause:
+        "A `<Defer>`'s chunk failed to load (its `chunk` promise rejected: a network error, or a deploy that replaced the hashed chunk files while this page was open), and no `<ErrorBoundary>` encloses the `<Defer>`. The failure was reported to `registerErrorHandler` and the slot renders nothing, so the region stays empty.",
+      fix: "Wrap the `<Defer>` in an `<ErrorBoundary>`. The load error then goes to the boundary like any other render error, and the fallback's `reset()` remounts the `<Defer>`, which loads the chunk again.",
+      fixCode: `<ErrorBoundary fallback={(_err, reset) => <button onClick={reset}>Retry</button>}>
+  <Defer chunk={() => import('./Chart')} when={open}>
+    {(Chart) => <Chart />}
+  </Defer>
+</ErrorBoundary>`,
+    }),
   },
   {
     // Deferred lazy hydration: a server-rendered `lazy()` whose client chunk
@@ -2773,6 +2828,42 @@ export const collections = {
         fixCode: "onMount(() => {\n  const id = setInterval(tick, 1000)\n  return () => clearInterval(id)\n})\n\n// a ref is handed null on unmount\nconst measure = (el: Element | null) => {\n  if (el === null) return\n  observer.observe(el)\n}",
       }
     },
+  },
+  {
+    // @pyreon/runtime-server `callStreamHook`: a `renderToStream` hook
+    // (`shellPrefix` / `interleave`) threw. Logged and skipped; the stream
+    // went on without that hook's output.
+    pattern: /\[Pyreon\] renderToStream: options\.(\w+) threw/,
+    diagnose: (m) => ({
+      cause: `The \`${m[1]}\` hook passed to \`renderToStream\` threw. The stream did not fail: the throw was logged and the hook's output was left out of the response (for \`shellPrefix\`, whatever it should have written ahead of the first chunk, usually the document's head; for \`interleave\`, what it should have written after the shell or a Suspense swap).`,
+      fix: `Make \`${m[1]}\` return a string on every call (\`''\` when it has nothing to write) and catch its own failures. @pyreon/server's stream mode passes hooks that never throw; this comes from a custom streaming pipeline.`,
+      fixCode: `renderToStream(app, {\n  ${m[1]}: () => {\n    try {\n      return buildMarkup()\n    } catch (err) {\n      report(err)\n      return ''\n    }\n  },\n})`,
+    }),
+  },
+  {
+    // @pyreon/head `createStreamHead` (`shell()` / `update()`) and
+    // @pyreon/server's stream mode, which reports the same failure: the head
+    // registered with `useHead()` could not be serialized for a streamed page.
+    pattern: /\[Pyreon\] useHead(?:\(\))?:? (?:the streamed head )?could not be serialized/,
+    diagnose: () => ({
+      cause:
+        'A streamed page\'s head could not be serialized: an input to `useHead()` threw while it was turned into markup, usually a `titleTemplate` function. The response did not fail: it went out with the template\'s head only (no page title, meta or `<html>` / `<body>` attributes from `useHead()`), and later head updates for that request were skipped. @pyreon/server also reports it to `onError` with phase `stream`.',
+      fix: 'Read the logged error: it names what threw. Make `titleTemplate` (and any value computed for `useHead`) total: handle an empty or missing title instead of throwing.',
+      fixCode: "useHead({\n  titleTemplate: (title) => (title ? `${title} | Site` : 'Site'),\n})",
+    }),
+  },
+  {
+    // @pyreon/query `./client` backstop (#5019): the `browser` build (no
+    // request scoping) in a process that serves requests, because a server
+    // build or a test runner resolved the `browser` export condition.
+    pattern: /@pyreon\/query's browser build is running on a server/,
+    diagnose: () => ({
+      cause:
+        "This process loaded the `browser` build of @pyreon/query AND the server renderer (@pyreon/runtime-server). The browser build has no request scoping, so a module-level `QueryClient` would be one cache for every visitor; instead every client, cache, hook and `dehydrate` throws, inside and outside requests. A bundler, runtime or test runner resolved the `browser` export condition for code that renders on the server. The default entry (Node, Bun, Deno, Vite SSR with @pyreon/vite-plugin on node and webworker targets, Wrangler's `workerd` / `worker`, Vercel Edge's `edge-light`) is request-scoped.",
+      fix: "Resolve the default entry there by adding the `pyreon-server` export condition, which @pyreon/query lists before `browser`. @pyreon/vite-plugin sets it for every SSR environment and, when Vitest runs Vite (any `--mode`), for the client environment too; a production client build never gets it. Elsewhere: esbuild `conditions: ['pyreon-server', ...]` (or `platform: 'node'`); Rollup `@rollup/plugin-node-resolve` `exportConditions: ['pyreon-server']`; Jest `testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] }`; webpack `resolve.conditionNames`. The client build keeps `browser`.",
+      fixCode:
+        "// jest.config.js: a jsdom suite that also renders on the server\nexport default {\n  testEnvironment: 'jsdom',\n  testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] },\n}\n\n// esbuild server bundle for a Worker\nawait build({ platform: 'browser', conditions: ['pyreon-server', 'worker'] })",
+    }),
   },
 ]
 

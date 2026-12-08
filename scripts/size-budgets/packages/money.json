@@ -1,10 +1,10 @@
 {
   "package": "@pyreon/money",
-  "bundle": 6459,
+  "bundle": 6748,
   "imports": {
     "add-multiply": 3913,
-    "allocate": 4045,
+    "allocate": 4351,
     "decimal": 2247,
-    "everything": 6337
+    "everything": 6624
   }
 }

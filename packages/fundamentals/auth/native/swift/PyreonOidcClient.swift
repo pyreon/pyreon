@@ -86,15 +86,18 @@ public struct PyreonOidcMetadata: Equatable, Sendable {
     public let endSessionEndpoint: String?
     /// RFC 9207 — the provider sends `iss` on the redirect.
     public let issParameterSupported: Bool
+    /// RFC 7009 token revocation; `signOut()` revokes the session's tokens there when present.
+    public let revocationEndpoint: String?
 
     public init(issuer: String, authorizationEndpoint: String, tokenEndpoint: String, jwksUri: String? = nil,
-                endSessionEndpoint: String? = nil, issParameterSupported: Bool = false) {
+                endSessionEndpoint: String? = nil, issParameterSupported: Bool = false, revocationEndpoint: String? = nil) {
         self.issuer = issuer
         self.authorizationEndpoint = authorizationEndpoint
         self.tokenEndpoint = tokenEndpoint
         self.jwksUri = jwksUri
         self.endSessionEndpoint = endSessionEndpoint
         self.issParameterSupported = issParameterSupported
+        self.revocationEndpoint = revocationEndpoint
     }
 }
 
@@ -118,12 +121,15 @@ public enum PyreonOidcClient {
     static func json(_ r: PyreonAuthResponse) -> [String: Any]? { PyreonJose.object(r.body) }
 
     /// One request. A transport failure (no network, DNS, TLS) becomes `network_error` — the
-    /// same code the web and Android report — rather than an untyped Error.
+    /// same code the web and Android report — rather than an untyped Error; a request that
+    /// passed the transport's timeout becomes `timeout`, as on the web and Android.
     static func send(_ transport: PyreonAuthTransport, _ request: PyreonAuthRequest) async throws -> PyreonAuthResponse {
         do {
             return try await transport.send(request)
         } catch let e as PyreonAuthError {
             throw e
+        } catch let e as URLError where e.code == .timedOut {
+            throw PyreonAuthError("timeout", "request to \(request.url.split(separator: "?").first ?? "") did not complete in time — the provider is slow or unreachable; retry")
         } catch {
             throw PyreonAuthError("network_error", "request to \(request.url.split(separator: "?").first ?? "") failed")
         }
@@ -149,7 +155,14 @@ public enum PyreonOidcClient {
         }
         _ = try PyreonAuthURL.assertHttps(auth)
         _ = try PyreonAuthURL.assertHttps(token)
-        for k in ["jwks_uri", "userinfo_endpoint", "end_session_endpoint"] {
+        // A discovery document is OpenID Connect, and OIDC Discovery §3 makes jwks_uri REQUIRED:
+        // without it no ID token could be verified and a sign-in would complete with no identity.
+        // PyreonOidcAuth is discovery-only, so it supports OpenID Connect providers only (on the web,
+        // createAuth takes explicit metadata for a plain OAuth 2.0 provider).
+        guard let jwks = m["jwks_uri"] as? String, !jwks.isEmpty else {
+            throw PyreonAuthError("no_jwks", "discovery document for \"\(issuer)\" has no jwks_uri, which OpenID Connect Discovery §3 requires — PyreonOidcAuth supports OpenID Connect providers only; a plain OAuth 2.0 provider (no signing keys) is not supported on iOS")
+        }
+        for k in ["jwks_uri", "userinfo_endpoint", "end_session_endpoint", "revocation_endpoint"] {
             if let v = m[k], !(v is NSNull) {
                 guard let s = v as? String else { throw PyreonAuthError("insecure_url", "\(k) is not a URL") }
                 _ = try PyreonAuthURL.assertHttps(s)
@@ -157,24 +170,50 @@ public enum PyreonOidcClient {
         }
         return PyreonOidcMetadata(
             issuer: got, authorizationEndpoint: auth, tokenEndpoint: token,
-            jwksUri: m["jwks_uri"] as? String, endSessionEndpoint: m["end_session_endpoint"] as? String,
-            issParameterSupported: (m["authorization_response_iss_parameter_supported"] as? Bool) == true)
+            jwksUri: jwks, endSessionEndpoint: m["end_session_endpoint"] as? String,
+            issParameterSupported: (m["authorization_response_iss_parameter_supported"] as? Bool) == true,
+            revocationEndpoint: m["revocation_endpoint"] as? String)
+    }
+
+    /// An `application/x-www-form-urlencoded` body.
+    static func formBody(_ form: [(String, String)]) -> Data {
+        var comps = URLComponents()
+        comps.queryItems = form.map { URLQueryItem(name: $0.0, value: $0.1) }
+        // URLComponents leaves `+` literal; form encoding must escape it or it reads as a space.
+        return Data((comps.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
+    }
+
+    /// Revoke a token at the provider (RFC 7009; public client: `client_id`, no secret) — the web
+    /// `revokeToken`, with its error codes: `no_revocation_endpoint`, `provider_unavailable` (429 /
+    /// 5xx), `revocation_failed` (any other refusal), `network_error`.
+    public static func revoke(_ meta: PyreonOidcMetadata, clientId: String, token: String, tokenTypeHint: String?,
+                              transport: PyreonAuthTransport) async throws {
+        guard let endpoint = meta.revocationEndpoint else {
+            throw PyreonAuthError("no_revocation_endpoint", "the provider advertises no revocation_endpoint")
+        }
+        // The POST carries a live token: never over cleartext.
+        _ = try PyreonAuthURL.assertHttps(endpoint)
+        var form = [("token", token), ("client_id", clientId)]
+        if let tokenTypeHint { form.append(("token_type_hint", tokenTypeHint)) }
+        let res = try await send(transport, PyreonAuthRequest(
+            method: .post, url: endpoint,
+            headers: ["content-type": "application/x-www-form-urlencoded", "accept": "application/json"],
+            body: formBody(form)))
+        if res.status == 429 || res.status >= 500 { throw PyreonAuthError("provider_unavailable", "revocation endpoint returned \(res.status)") }
+        if !res.isOK { throw PyreonAuthError("revocation_failed", "revocation endpoint returned \(res.status)") }
     }
 
     /// POST to the token endpoint and validate the response (JSON object, a non-empty
     /// `access_token`, `token_type` Bearer) — the same rules as the web `postToken`.
     static func postToken(_ meta: PyreonOidcMetadata, _ form: [(String, String)], transport: PyreonAuthTransport) async throws -> PyreonTokenSet {
-        var comps = URLComponents()
-        comps.queryItems = form.map { URLQueryItem(name: $0.0, value: $0.1) }
-        // URLComponents leaves `+` literal; form encoding must escape it or it reads as a space.
-        let body = (comps.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        let body = formBody(form)
         // The POST carries the code + verifier (or a refresh token): https at USE, like
         // the web, because metadata built directly never went through discovery.
         _ = try PyreonAuthURL.assertHttps(meta.tokenEndpoint)
         let req = PyreonAuthRequest(
             method: .post, url: meta.tokenEndpoint,
             headers: ["content-type": "application/x-www-form-urlencoded", "accept": "application/json"],
-            body: Data(body.utf8))
+            body: body)
         let res = try await send(transport, req)
         // 429 and 5xx are the provider being unavailable (retry later); anything else is a refusal.
         if res.status == 429 || res.status >= 500 { throw PyreonAuthError("provider_unavailable", "token endpoint returned \(res.status)") }
@@ -186,6 +225,14 @@ public enum PyreonOidcClient {
         return PyreonTokenSet(
             accessToken: access, idToken: t["id_token"] as? String, refreshToken: t["refresh_token"] as? String,
             expiresIn: PyreonJose.number(t["expires_in"]))
+    }
+
+    /// True when the sign-in is OpenID Connect and so must end with a verified ID token (OIDC Core
+    /// §3.1.3.3): the scope includes `openid` AND the provider publishes signing keys (`jwks_uri`).
+    /// Discovered metadata always has `jwksUri` (`discover` refuses a document without one), so only
+    /// explicit metadata for plain OAuth 2.0 opts out. Mirrors the web `requiresIdToken`.
+    public static func requiresIdToken(_ meta: PyreonOidcMetadata, scope: String) -> Bool {
+        meta.jwksUri != nil && scope.split(whereSeparator: { $0.isWhitespace }).contains("openid")
     }
 
     /// Exchange the authorization code (PKCE verifier, public client — no secret).

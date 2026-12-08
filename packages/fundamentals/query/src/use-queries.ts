@@ -10,7 +10,7 @@ import type {
 import { QueriesObserver } from '@tanstack/query-core'
 import { subscribeWhenRestored, useIsRestoring } from './is-restoring'
 import { observeOptions } from './observe-options'
-import { useQueryClient } from './query-client'
+import { _useHookClient } from './query-client'
 
 export type UseQueriesOptions<TQueryKey extends QueryKey = QueryKey> = QueryObserverOptions<
   unknown,
@@ -66,7 +66,7 @@ export type QueriesResults<T extends readonly unknown[]> = {
 export function useQueries<const T extends readonly UseQueriesInput[]>(
   queries: () => T,
 ): Signal<QueriesResults<T>> {
-  const client = useQueryClient()
+  const client = _useHookClient()
   const isRestoring = useIsRestoring()
   // The per-entry types exist for the CALLER; the observer is untyped by
   // design (TanStack's QueriesObserver takes a homogeneous options array).

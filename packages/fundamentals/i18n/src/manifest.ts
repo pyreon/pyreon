@@ -6,12 +6,12 @@ export default defineManifest({
   tagline:
     'Reactive i18n with Intl number/date/relative-time formatting, plurals, interpolation, async namespaces',
   description:
-    'Signal-based internationalization for Pyreon. `createI18n` returns a reactive `t(key, values?)` plus locale-reactive `Intl` formatters `n()` (number/currency/percent), `d()` (date/time), `rt()` (relative time) and `l()` (lists) — formatters are memoized per (locale, options) — plus `dir()` for the text direction of a locale. Translations support `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`, `{{when, date}}`, `{{n, relativetime, day}}`, `{{items, list}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, and `$t(key)` nesting. Namespace lazy loading deduplicates concurrent requests. Two entry points: `@pyreon/i18n` (full — includes JSX `Trans` component, `I18nProvider`, `useI18n`) and `@pyreon/i18n/core` (framework-agnostic — only `createI18n`, `interpolate`, `resolvePluralCategory`, types). The `/core` entry transitively depends only on `@pyreon/reactivity` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.',
+    'Signal-based internationalization for Pyreon. `createI18n` returns a reactive `t(key, values?)` plus locale-reactive `Intl` formatters `n()` (number/currency/percent), `d()` (date/time), `rt()` (relative time) and `l()` (lists) — formatters are memoized per (locale, options) — plus `dir()` for the text direction of a locale. Translations support `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`, `{{when, date}}`, `{{n, relativetime, day}}`, `{{items, list}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, and `$t(key)` nesting. Namespace lazy loading deduplicates concurrent requests. `preferredLocales()` reads the user\'s ordered locale preferences (web `navigator.languages`, iOS `Locale.preferredLanguages`, Android `LocaleList.getDefault()`) and `matchLocale()` picks the best supported locale from them, so an app chooses its starting locale before the first render. Two entry points: `@pyreon/i18n` (full — includes JSX `Trans` component, `I18nProvider`, `useI18n`) and `@pyreon/i18n/core` (framework-agnostic — only `createI18n`, `interpolate`, `resolvePluralCategory`, `preferredLocales`, `matchLocale`, types). The `/core` entry transitively depends only on `@pyreon/reactivity` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.',
   category: 'universal',
   multiplatform: {
     tier: 'service-backend',
     rationale:
-      'createI18n core (t(), interpolation, CLDR plural categories, and switching language via i18n.locale() / i18n.locale.set()) lowers to PyreonI18n; translation and locale switching asserted on device on both platforms',
+      'createI18n core (t(), interpolation, CLDR plural categories, and switching language via i18n.locale() / i18n.locale.set()) lowers to PyreonI18n; translation and locale switching asserted on device on both platforms. preferredLocales() / matchLocale() lower to PyreonLocales (iOS Locale.preferredLanguages, Android LocaleList.getDefault()) and can seed createI18n({ locale }); compiled on both targets, not yet device-asserted',
   },
   longExample: `import { createI18n, I18nProvider, useI18n, Trans } from '@pyreon/i18n'
 
@@ -95,6 +95,7 @@ interpolate('Hello, {{name}}!', { name: 'Server' })  // 'Hello, Server!'`,
     'Async namespace loading with request deduplication',
     'I18nProvider / useI18n context pattern (Trans auto-reads t from context)',
     'Trans component for rich JSX interpolation',
+    'preferredLocales() + matchLocale() — pick the starting locale from the user\'s ordered preferences (script- and region-aware), on web, iOS and Android',
     'Two entry points: full (JSX) and /core (framework-agnostic)',
     'Devtools subpath export with WeakRef-based registry',
   ],
@@ -280,6 +281,46 @@ resolvePluralCategory('ar', 0)   // "zero" (Arabic)`,
         'Assuming the same categories across locales — `resolvePluralCategory("en", 0)` is `"other"` while `resolvePluralCategory("ar", 0)` is `"zero"`. Design your message keys around the categories the TARGET locale actually produces.',
       ],
       seeAlso: ['createI18n'],
+    },
+    {
+      name: 'preferredLocales',
+      kind: 'function',
+      signature: '() => string[]',
+      since: 'next',
+      summary:
+        "The user's preferred locales, most preferred first, as BCP 47 tags with conventional casing (`['cs-CZ', 'en-US']`): web `navigator.languages`, iOS `Locale.preferredLanguages` (a per-app language set in Settings comes first), Android `LocaleList.getDefault()` (a per-app locale comes first). `_` reads as `-`, Unicode extensions (`-u-mu-celsius`) are dropped, unparseable entries and repeats removed. Synchronous, so the starting locale is chosen before the first render. A SNAPSHOT, not a signal: read it once at start and let the app own `i18n.locale`. In a browser Web Worker it reads the worker's `navigator.languages`. For client-only (SPA, Web Worker) and native starts: on the server it returns `[]` and warns once in development (even though Node, Bun and Deno define a `navigator`: its list is the server's own locale), so a server-rendered app picks its locale from the REQUEST (`@pyreon/zero` `i18nRouting`, the same `matchLocale` over `Accept-Language`, carried in the URL) and starts the client from the server's choice (`useLocale()`). Lowers natively (PMTC) to `PyreonLocales.preferred()`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`.",
+      example: `const i18n = createI18n({
+  locale: matchLocale(preferredLocales(), ['en', 'cs'], 'en'),
+  messages,
+})`,
+      mistakes: [
+        'Passing `preferredLocales()[0]` straight to `createI18n({ locale })` — the first preference is often a locale the app does not ship (`de-AT`), and `t()` then falls back key by key. Pass the list through `matchLocale(preferredLocales(), supported, defaultLocale)`.',
+        'Using it to choose the locale of a server render — the server has no device and returns `[]`, so the server renders the default while the hydrating client may pick another (a hydration mismatch). For SSR / SSG, let the server pick from the request with `@pyreon/zero` `i18nRouting` (the same `matchLocale` over `Accept-Language`, carried in the URL) and start the client from that choice: `createI18n({ locale: useLocale(), … })`.',
+        'Expecting it to update when the system language changes — it is a snapshot. iOS relaunches the app and Android recreates the activity on a language change, so the next start reads the new list; an in-app choice made through `i18n.locale.set()` is the app\'s to keep.',
+        'Reaching for `navigator.language` or `Intl.DateTimeFormat().resolvedOptions().locale` in shared code — neither lowers to iOS / Android; `preferredLocales()` does.',
+      ],
+      seeAlso: ['matchLocale', 'createI18n'],
+    },
+    {
+      name: 'matchLocale',
+      kind: 'function',
+      signature: '<T extends string>(requested: readonly string[], supported: readonly T[], defaultLocale: T) => T',
+      since: 'next',
+      summary:
+        'Pick the best of the app\'s `supported` locales for the user\'s `requested` list (most preferred first), or `defaultLocale`, following the Unicode CLDR data behind ICU\'s LocaleMatcher. The user\'s order comes first: each preference takes its closest supported locale, ranked: the exact tag (first the raw strings, ASCII case-insensitive, so a configured identifier that is no BCP 47 tag such as `x-pirate` still matches itself and takes no part in the rest); the same language, script and region (a bare `en` is `en-US`, `pt` is `pt-BR`, `zh-TW` is `zh-Hant-TW`); a CLDR parent locale (`es-MX` → `es-419`, `pt-AO` → `pt-PT`, `en-AU` → `en-001`, `zh-MO` → `zh-HK`); the region-less language (`es` for `es-MX`); a sibling under the same parent (`en-GB` for `en-AU`); the likely region (`en-US` for `en-CA`), then any other region; ties keep `supported` order. Scripts are compared after adding the likely script (`zh-TW` Traditional, `sr` Cyrillic, `sr-ME` Latin), and another script of the same language is accepted only when no preference matches in its own. CLDR language aliases apply on both sides (`iw`=`he`, `in`=`id`, `tl`=`fil`, `mo`=`ro`, `sh`=`sr-Latn`, `cmn`=`zh`), and `nb`/`no` match each other after every match in the language itself. Case-insensitive, `_` reads as `-`, extensions ignored, a tag with a non-ASCII character matched exactly only, an empty subtag in a requested tag (`en-`, `en--US`) skipped, never throws. Returns the `supported` entry exactly as written, typed as their union. Natively the result is a String, as on the web: a string-union list (`const LANGS: Lang[]`) or default, an enum there, is passed as its member strings; writing the result into a `signal<Lang>` converts it into the enum by its raw value (a non-member string gives the union\'s first member natively). Same argument order as `Intl.LocaleMatcher` / `@formatjs/intl-localematcher` `match()`. Lowers natively (PMTC) to `PyreonLocales.match(…)`: the data tables are generated from one TS source and all three implementations run one 105-case table. Imported alone, `matchLocale` is about 1.7 KB gzip with its CLDR tables; it tree-shakes away from an app that does not call it.',
+      example: `matchLocale(['zh-Hant-TW', 'en'], ['en', 'zh-Hans', 'zh-Hant'], 'en') // => 'zh-Hant'
+matchLocale(['es-MX'], ['en', 'es-ES', 'es-419'], 'en')              // => 'es-419'
+matchLocale(['en-AU'], ['en-US', 'en-GB'], 'en-US')                  // => 'en-GB'
+matchLocale(['pt'], ['pt-PT', 'pt-BR'], 'pt-PT')                     // => 'pt-BR'
+matchLocale(['nb-NO'], ['en', 'no'], 'en')                           // => 'no'
+matchLocale(['de-AT'], ['en', 'cs'], 'en')                           // => 'en'`,
+      mistakes: [
+        'Listing a bare language and expecting every script of it — `zh` is Simplified (its likely script), so a `zh-TW` user is matched to `zh-Hant` first when you ship it; ship `zh-Hant` for Traditional readers.',
+        'Relying on `supported` order to pick a regional variant — order only breaks ties between equally close candidates; CLDR parents and likely regions decide first (`pt` gets `pt-BR` even when `pt-PT` is listed first, `es-MX` gets `es-419` over `es-ES`).',
+        'Building the `supported` list from a prop, a signal or a function call inside a natively-compiled component — iOS seeds `createI18n` in a stored-property initializer that cannot see the component, so PMTC reads every `matchLocale` argument at compile time: a literal, or a `const` (module-level or in the component) holding one; `requested` may be `preferredLocales()`. Anything else is named in a warning and not lowered on either target.',
+        "Casting a default that is no member of the union into it in natively-compiled code (`lang.set(matchLocale(tags, LANGS, 'xx') as Lang)`) — the web keeps `'xx'`, but natively the union is an enum with no case for it, so the raw-value lookup gives the union's first member. Keep the default a member of `supported`.",
+      ],
+      seeAlso: ['preferredLocales', 'createI18n'],
     },
     {
       name: 'parseRichText',

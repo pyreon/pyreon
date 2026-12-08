@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/hooks",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Signal-based reactive utilities for Pyreon",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/hooks#readme",
@@ -35,7 +35,9 @@
     "LICENSE",
     "src",
     "native/swift",
-    "native/kotlin"
+    "native/kotlin",
+    "native/kotlin-background",
+    "native/kotlin-webview"
   ],
   "scripts": {
     "prepublish": "bun run build",
@@ -72,7 +74,7 @@
     "@vitus-labs/tools-rolldown": "^2.8.0"
   },
   "engines": {
-    "node": ">= 22"
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"
@@ -83,6 +85,32 @@
     "native": {
       "swift": "native/swift",
       "kotlin": "native/kotlin",
+      "kotlinOptIn": [
+        {
+          "dir": "native/kotlin-background",
+          "whenUses": [
+            "useBackgroundTasks"
+          ],
+          "gradle": [
+            "androidx.work:work-runtime:2.10.1"
+          ],
+          "proguard": "native/kotlin-background/proguard.pro"
+        },
+        {
+          "dir": "native/kotlin-webview",
+          "whenUses": [
+            "WebView",
+            "FlowWebView",
+            "CodeWebView",
+            "RichTextWebView"
+          ],
+          "gradle": [
+            "androidx.webkit:webkit:1.18.0"
+          ],
+          "proguard": "native/kotlin-webview/proguard.pro",
+          "degradable": true
+        }
+      ],
       "plugin": "./lib/native-plugin.js",
       "modules": [
         "@pyreon/hooks"
@@ -157,6 +185,9 @@
         "PyreonPayments": [
           "PyreonPayments.kt"
         ],
+        "PyreonBackgroundTasks": [
+          "PyreonBackgroundTasks.kt"
+        ],
         "PyreonPushNotificationsAndroid": [
           "PyreonPushNotifications.kt",
           "PyreonPushNotificationsAndroid.kt"
@@ -208,6 +239,13 @@
         ],
         "PyreonWebChromePolicy": [
           "PyreonWebChromePolicy.kt"
+        ],
+        "PyreonWebViewDocumentStart": [
+          "PyreonWebViewDocumentStart.kt"
+        ],
+        "PyreonWebViewDocumentStartWebkit": [
+          "native/kotlin-webview/com/pyreon/runtime/PyreonWebViewDocumentStartWebkit.kt",
+          "PyreonWebViewDocumentStart.kt"
         ]
       },
       "kotlinSdkOnly": [
@@ -215,7 +253,8 @@
         "PyreonWebChromeAndroid.kt",
         "PyreonSafeAreaAndroid.kt",
         "PyreonDeviceProbesAndroid.kt",
-        "PyreonBiometricsAndroid.kt"
+        "PyreonBiometricsAndroid.kt",
+        "native/kotlin-background/com/pyreon/runtime/PyreonBackgroundTasksAndroid.kt"
       ]
     }
   },

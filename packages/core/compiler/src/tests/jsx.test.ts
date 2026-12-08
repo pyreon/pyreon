@@ -700,7 +700,7 @@ describe('JSX transform — template emission', () => {
   test('emits _tpl for root spread with _applyProps in bind', () => {
     const result = t('<div {...props}><span /></div>')
     expect(result).toContain('_tpl(')
-    expect(result).toContain('_applyProps(__root, props)')
+    expect(result).toContain('_applyProps(__root, props, 1)')
   })
 
   test('does NOT emit _tpl for spread on inner elements', () => {
@@ -1131,6 +1131,57 @@ describe('JSX transform — template emission', () => {
     const result = t('<div ref={(el) => { myEl = el }}><span /></div>')
     // Arrow function refs are called with the element
     expect(result).toContain('_ref(__root, (el) => { myEl = el })')
+  })
+
+  test('a ref runs after its element\'s children lines, children refs first (#4764)', () => {
+    // The h() path calls a ref once the element's children are mounted
+    // (`mountElement`). Emitted first, a ref that cleared its element removed
+    // the `<!>` placeholder `_setChildAt` then wrote against (a client mount
+    // threw), and a static `_setChild` overwrote what the ref added.
+    const result = t('<p ref={a}><s ref={b} />{v}{() => vn}<i ref={c} /></p>')
+    const at = (s: string) => {
+      const i = result.indexOf(s)
+      expect(i, s).toBeGreaterThan(-1)
+      return i
+    }
+    const slotAt = at('_setChildAt(')
+    const textAt = at('bindPolymorphicText(')
+    const refB = at('_ref(__e0, b)')
+    const refC = at('_ref(__e2, c)')
+    const refA = at('_ref(__root, a)')
+    // One post-order tail after every other line: children's refs, then the
+    // parent's.
+    expect(refB).toBeGreaterThan(Math.max(slotAt, textAt))
+    expect(refC).toBeGreaterThan(refB)
+    expect(refA).toBeGreaterThan(refC)
+  })
+
+  test('refs run after the template\'s attribute effects (#4764)', () => {
+    // h() applies props before the ref, so a ref sees its computed class.
+    const result = t('<div ref={r} class={`a ${cls()}`} title={tip()}>{v}</div>')
+    const ref = result.indexOf('_ref(__root, r)')
+    expect(ref).toBeGreaterThan(-1)
+    for (const s of ['_bind(', 'renderEffect(', '_bindDirect(']) {
+      const i = result.indexOf(s)
+      if (i > -1) expect(ref, s).toBeGreaterThan(i)
+    }
+    expect(ref).toBeGreaterThan(result.indexOf('_setChild('))
+  })
+
+  test('a spread\'s ref is deferred to the ref tail, static and dynamic (#4764)', () => {
+    const stat = t('<p {...p}><s />{v}</p>')
+    expect(stat).toMatch(/const (__d\d+) = _applyProps\(__root, p, 1\)/)
+    const sd = /const (__d\d+) = _applyProps/.exec(stat)![1]
+    expect(stat.indexOf(`${sd}.r()`)).toBeGreaterThan(stat.indexOf('_setChildAt('))
+    const dyn = t('<p {...make()}><s />{v}</p>')
+    expect(dyn).toMatch(/const (__d\d+) = _bindSpread\(__root, \(\) => \(make\(\)\), 1\)/)
+    const dd = /const (__d\d+) = _bindSpread/.exec(dyn)![1]
+    expect(dyn.indexOf(`${dd}.r()`)).toBeGreaterThan(dyn.indexOf('_setChildAt('))
+  })
+
+  test('a ref runs after a deferred <select value> (#4764)', () => {
+    const result = t('<select ref={r} value={sel()}>{opts()}</select>')
+    expect(result.indexOf('_ref(__root, r)')).toBeGreaterThan(result.indexOf('__root.value = v'))
   })
 
   test('block-arrow ref on a child element with adjacent reactive props compiles cleanly', () => {
@@ -2763,9 +2814,12 @@ describe('JSX transform — DOM properties use property assignment', () => {
     expect(result).not.toContain('setAttribute("value"')
   })
 
-  test('reactive checked on input emits property assignment', () => {
+  test('reactive checked on input writes the property through _setProp', () => {
+    // The direct tier (`_bindDirect`) uses the same `_setProp` sink as the
+    // tracked tier, so the setter reports the element to devtools (#4446).
     const result = t('<div><input checked={done()} /></div>')
-    expect(result).toContain('.checked = v')
+    expect(result).toContain('_bindDirect(done, (v) => _setProp(__e0, "checked", v))')
+    expect(result).not.toContain('.checked = v')
     expect(result).not.toContain('setAttribute("checked"')
   })
 
@@ -2779,16 +2833,16 @@ describe('JSX transform — DOM properties use property assignment', () => {
     expect(result).not.toContain('setAttribute("value"')
   })
 
-  test('value on a NON-input element keeps the plain property assignment', () => {
+  test('value on a NON-input element writes the plain property (_setProp), not _setValue', () => {
     // `_setValue` is scoped by TAG: only input/textarea own a `defaultValue`.
     // Everything else that has a `value` property must be untouched by the
-    // reflection — and must not pay for a runtime helper import either.
+    // reflection: `_setProp` assigns the property as is.
     for (const [tag, code] of [
       ['progress', '<div><progress value={pct()} /></div>'],
       ['option', '<div><option value={v()}>x</option></div>'],
     ] as const) {
       const result = t(code)
-      expect(result, tag).toContain('.value = v')
+      expect(result, tag).toContain('_setProp(__e0, "value", v)')
       expect(result, tag).not.toContain('_setValue')
     }
   })
@@ -2810,13 +2864,13 @@ describe('JSX transform — DOM properties use property assignment', () => {
 
   test('selected on option emits property assignment', () => {
     const result = t('<div><option selected={isSelected()}>x</option></div>')
-    expect(result).toContain('.selected = v')
+    expect(result).toContain('_setProp(__e0, "selected", v)')
     expect(result).not.toContain('setAttribute("selected"')
   })
 
   test('disabled on button emits property assignment', () => {
     const result = t('<div><button disabled={isDisabled()}>x</button></div>')
-    expect(result).toContain('.disabled = v')
+    expect(result).toContain('_setProp(__e0, "disabled", v)')
     expect(result).not.toContain('setAttribute("disabled"')
   })
 
@@ -2856,7 +2910,8 @@ describe('JSX transform — template combined _bind for complex expressions', ()
     expect(result).toContain('_tpl(')
     // Applied ONCE at mount; disposer captured (was a bare `_applyProps(...)`
     // statement with `return null` — the cleanup discarded).
-    expect(result).toMatch(/const __d\d = _applyProps\(__root, props\)/)
+    // `1`: the spread's ref is deferred to the template's ref tail (#4764).
+    expect(result).toMatch(/const (__d\d) = _applyProps\(__root, props, 1\)[\s\S]*= \1\.r\(\)/)
     expect(result).not.toContain('return null')
   })
 })

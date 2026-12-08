@@ -66,6 +66,12 @@ targets:
       - package: PyreonRuntime
       - package: PyreonRouter
 
+    # The app's ONE version source (../version.xcconfig, shared with the Android
+    # build): MARKETING_VERSION / CURRENT_PROJECT_VERSION become the two
+    # Info.plist version keys below.
+    configFiles:
+      Debug: ../version.xcconfig
+      Release: ../version.xcconfig
     info:
       path: Info.plist
       properties:
@@ -75,8 +81,8 @@ targets:
         CFBundleInfoDictionaryVersion: '6.0'
         CFBundleName: $(PRODUCT_NAME)
         CFBundlePackageType: APPL
-        CFBundleShortVersionString: 0.0.1
-        CFBundleVersion: '1'
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # The custom scheme the deep-link device test opens. Without a
         # registered URL type the OS has nothing to hand the app and
         # `simctl openurl` fails before any Pyreon code runs.
@@ -150,6 +156,60 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         SWIFT_VERSION: '5.0'
 
+  # PAY-1: the StoreKit 2 edge of PyreonPayments against a LOCAL StoreKit
+  # configuration (StoreKitTests/PyreonPayments.storekit) — no App Store
+  # Connect account. A HOSTED unit test (it runs inside the app process, where
+  # StoreKit is called), so XcodeGen sets TEST_HOST / BUNDLE_LOADER from the
+  # app dependency. The .storekit file is a RESOURCE of this bundle: the test
+  # opens it with SKTestSession(contentsOf:).
+  PyreonRouterDemoStoreKitTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: '17.0'
+
+    sources:
+      - path: StoreKitTests
+        type: group
+        excludes:
+          - '*.storekit'
+      - path: StoreKitTests/PyreonPayments.storekit
+        buildPhase: resources
+
+    dependencies:
+      - target: PyreonRouterDemo
+
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pyreon.PyreonRouterDemoStoreKitTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: '5.0'
+
+  # The 0.55 -> 0.56 Keychain upgrade of useSecureStorage against the
+  # simulator's REAL Keychain (KeychainTests/SecureStorageMigrationTests.swift):
+  # seeds an item the way 0.55 wrote it, reads/writes it through the runtime,
+  # and checks the stored class with a raw query. HOSTED in the app (TEST_HOST /
+  # BUNDLE_LOADER from the dependency), because only the signed app process
+  # has the Keychain the runtime uses; a UI test runs in its own process.
+  PyreonRouterDemoKeychainTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: '17.0'
+
+    sources:
+      - path: KeychainTests
+        type: group
+
+    dependencies:
+      - target: PyreonRouterDemo
+
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pyreon.PyreonRouterDemoKeychainTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: '5.0'
+
 # Explicit scheme so `xcodebuild -scheme PyreonRouterDemo test`
 # reliably picks up the UITest target. Same shape as TodoMVC/counter.
 schemes:
@@ -158,10 +218,14 @@ schemes:
       targets:
         PyreonRouterDemo: all
         PyreonRouterDemoUITests: [test]
+        PyreonRouterDemoStoreKitTests: [test]
+        PyreonRouterDemoKeychainTests: [test]
     test:
       gatherCoverageData: false
       targets:
         - PyreonRouterDemoUITests
+        - PyreonRouterDemoStoreKitTests
+        - PyreonRouterDemoKeychainTests
     run:
       config: Debug
 

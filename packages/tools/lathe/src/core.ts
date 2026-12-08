@@ -97,6 +97,8 @@ export {
   resolveProjects,
   type LatheProject,
   type LatheSection,
+  type NativeAuthConfig,
+  type NativeModelsConfig,
   type PaginationConfig,
   type PluginName,
   type ResolvedConfig,
@@ -146,7 +148,9 @@ export {
   type DeclarationVerdict,
   type FileVerdict,
   type NativeCompilers,
+  type NativeProject,
   type WarningClass,
   type Verdict,
+  type VerifyContext,
   type VerifyReport,
 } from "./verify/lower";

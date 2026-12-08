@@ -1,7 +1,8 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { transform as esbuildTransform } from 'esbuild'
-import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite'
 import { withSilent } from '@pyreon/reactivity'
+import type { EnvironmentModuleGraph, Plugin, ResolvedConfig, ViteDevServer } from 'vite'
 import { compileMarkdown } from './pipeline/parse'
 import { slugFromPath } from './_shared/derive-slug'
 import { type HighlighterOptions, unknownLangWarning } from './pipeline/highlighter'
@@ -17,10 +18,15 @@ import {
   validateComponentRefs,
 } from './mdx-scan/validate'
 import {
-  defaultLoader,
+  commonJsModule,
+  ConfigLoadSession,
+  type ConfigLoadTracker,
+  emptyConfigWarning,
+  unknownConfigKeysWarning,
   findConfigFile,
   loadConfig,
   type LoadedConfig,
+  viteRunnerLoader,
 } from './config-loader'
 import {
   buildIndexJson,
@@ -31,7 +37,13 @@ import {
 } from './search/index-builder'
 import { promises as fsp } from 'node:fs'
 import type { SitemapPage } from './seo/sitemap'
-import { renderMetaModule, renderVirtualCollections, VIRTUAL_META_PREFIX } from './virtual-collections'
+import {
+  collectionFromMetaId,
+  metaModuleId,
+  renderMetaModule,
+  renderVirtualCollections,
+  VIRTUAL_META_PREFIX,
+} from './virtual-collections'
 import type { MetaModuleEntry } from './virtual-collections'
 import { writeContentTypes } from './type-emit/content-types'
 import {
@@ -62,19 +74,77 @@ import {
 } from './plugin-helpers'
 
 /**
- * `ssrLoadModule` for `content.config.ts`, inside the `@pyreon/reactivity`
+ * `ssrLoadModule` for `content.config.*`, inside the `@pyreon/reactivity`
  * singleton sentinel's silent window — the same opt-out `@pyreon/zero`'s
- * `ssrLoadModuleQuiet` uses.
- *
- * This plugin process already holds one set of `@pyreon/*` modules (its own
- * import chain), and Vite's SSR module graph evaluates a SECOND set for the
- * config — which imports `@pyreon/zero-content` for `defineCollection`. Two
- * module records of the same package are expected here, not an app bug, but
- * outside the window the sentinel throws, the config fails to load, and every
- * page of a content site answers 500 in dev.
+ * `ssrLoadModuleQuiet` uses. This plugin process holds one set of
+ * `@pyreon/*` modules (the ones `vite.config.ts` loaded), and the dev SSR
+ * graph evaluates the APP's set, which the config shares. That pair is
+ * expected (`@pyreon/zero` allows it once), not an app bug.
  */
 function ssrLoadQuiet(server: ViteDevServer, file: string): Promise<{ default?: unknown }> {
   return withSilent(() => server.ssrLoadModule(file) as Promise<{ default?: unknown }>)
+}
+
+/** A `ConfigLoadTracker` that records nothing (a `.cjs` reached outside a config load). */
+const untrackedRequire: ConfigLoadTracker = {
+  requireCjs: (file) => createRequire(file)(file),
+  addDependency: () => {},
+}
+
+/** Whether `id`'s importer chain in `graph` reaches the config file. */
+function reachesConfig(graph: EnvironmentModuleGraph, id: string, configFile: string): boolean {
+  const start = graph.getModuleById(id)
+  if (!start) return false
+  const seen = new Set([start])
+  const queue = [start]
+  while (queue.length > 0) {
+    const mod = queue.pop()!
+    if (mod.file === configFile) return true
+    for (const importer of mod.importers) {
+      if (!seen.has(importer)) {
+        seen.add(importer)
+        queue.push(importer)
+      }
+    }
+  }
+
+  return false
+}
+
+/**
+ * The files of the config's graph in the dev SSR environment: every module
+ * reachable from the config file that lives under the app root, outside
+ * `node_modules`. An edit to any of them reloads the config. That includes a
+ * linked workspace package's source under the root (it resolves to its real
+ * path): editing a schema there should update the config. A package
+ * installed in `node_modules`, or anything outside the root, is not a
+ * dependency. Also after a FAILED load: the failing module is already in
+ * the graph.
+ */
+function configGraphFiles(graph: EnvironmentModuleGraph, configFile: string, root: string): string[] {
+  const files = new Set<string>([configFile])
+  const rootPrefix = root.endsWith(path.sep) ? root : root + path.sep
+  const queue = [...(graph.getModulesByFile(configFile) ?? [])]
+  const seen = new Set(queue)
+  while (queue.length > 0) {
+    const mod = queue.pop()!
+    for (const dep of mod.importedModules) {
+      if (seen.has(dep)) continue
+      seen.add(dep)
+      const file = dep.file
+      if (file === null || !file.startsWith(rootPrefix) || file.split(path.sep).includes('node_modules')) continue
+      files.add(file)
+      queue.push(dep)
+    }
+  }
+
+  return [...files]
+}
+
+/** Log at error level; a hand-built logger (programmatic callers, tests) may only have `warn`. */
+function logError(logger: { warn: (msg: string) => void; error?: (msg: string) => void }, msg: string): void {
+  if (typeof logger.error === 'function') logger.error(msg)
+  else logger.warn(msg)
 }
 
 // ─── @pyreon/zero-content Vite plugin ──────────────────────────────────────
@@ -143,6 +213,17 @@ export interface ContentPluginOptions {
    * still apply at the per-collection JSON level).
    */
   searchBodyMax?: number
+  /**
+   * Bytes over which one collection's search index (`search-index-<collection>.json`) logs a build warning. Default
+   * `300 * 1024` (300 KiB). An index this size is downloaded on the first query, so the warning is the cue to split the
+   * collection, mark it `searchable: false`, or lower `searchBodyMax`.
+   */
+  searchChunkWarnBytes?: number
+  /**
+   * Bytes over which one collection's search index fails the build. Default `1024 * 1024` (1 MiB). Raise it for a large
+   * site that accepts the download; `Infinity` turns the failure off.
+   */
+  searchChunkErrorBytes?: number
   /**
    * PR-L audit M19 — SEO + build output emission. When configured,
    * `closeBundle` writes a sitemap.xml / RSS feed / llms.txt into
@@ -296,9 +377,21 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   // don't trigger N concurrent scans.
   let resolvedConfig: ResolvedConfig | null = null
   let viteServer: ViteDevServer | null = null
+  /** Files the last config load read (see `loadContentConfig`). */
+  let configDependencies = new Set<string>()
+  /** This instance's config loads: serialised, superseding, own require-cache bookkeeping. */
+  const configSession = new ConfigLoadSession()
+  /** The tracker of the dev config load in flight (the `.cjs` load hook records on it). */
+  let activeTracker: ConfigLoadTracker | null = null
+  /** The config file, or a file the last config load read: an edit reloads the config. */
+  const isConfigFile = (file: string): boolean =>
+    contentConfigFile !== null && (file === contentConfigFile || configDependencies.has(path.resolve(file)))
   let cachedScan: ScanResult | null = null
   let scanInFlight: Promise<ScanResult> | null = null
   let loadedConfig: LoadedConfig | null = null
+  // The `content.config.*` found at configResolved, loaded or not: an HMR
+  // edit to it retries the load even after a failed first load.
+  let contentConfigFile: string | null = null
   // Whether the dev-mode `/search-index.json` middleware has walked
   // the collection paths + force-transformed every `.md` file at least
   // once. Set on first request, cleared in `handleHotUpdate` when a
@@ -366,6 +459,103 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
     const mdxDir = getMdxDir()
     const rel = path.relative(mdxDir, file)
     return !rel.startsWith('..') && !path.isAbsolute(rel)
+  }
+
+  /**
+   * THE config load. Every load (build, dev start, dev reload) goes through
+   * here, one at a time per plugin instance (`ConfigLoadSession`): a reload
+   * requested while another is in flight supersedes it.
+   *
+   *   - Dev loads through the dev server's SSR environment, so the config
+   *     shares module instances with the app's renderer (the same
+   *     `@pyreon/*` copies, the app's plugins, aliases and virtual
+   *     modules). A standalone runner resolved `@pyreon/zero-content` to
+   *     `lib/` while the app's SSR graph used `src/`, and the app's first
+   *     page reaching the package failed with "Multiple instances". The
+   *     config graph's `.cjs` files are served by this plugin's `load` hook.
+   *   - A build has no dev server: a standalone Vite runner
+   *     (`viteRunnerLoader`), with the same `.cjs` support.
+   *
+   * The files the load read (also when it fails) become the dependency set:
+   * an edit to any of them reloads the config, and the dev watcher is told.
+   * Resolves `undefined` for a load a newer one superseded. `changedFile`:
+   * the edit that triggered a dev reload.
+   */
+  const loadContentConfig = async (
+    config: ResolvedConfig,
+    changedFile?: string,
+  ): Promise<LoadedConfig | null | undefined> => {
+    const server = viteServer
+    const result = await configSession.run(
+      async (tracker) => {
+        if (server === null) return loadConfig(config.root, runnerLoaderFor(config, tracker))
+        const ssrGraph = server.environments?.ssr?.moduleGraph
+        if (ssrGraph) invalidateConfigGraph(ssrGraph, changedFile)
+        activeTracker = tracker
+        try {
+          return await loadConfig(config.root, (file) => ssrLoadQuiet(server, file))
+        } finally {
+          activeTracker = null
+          if (ssrGraph && contentConfigFile !== null) {
+            for (const file of configGraphFiles(ssrGraph, contentConfigFile, config.root)) tracker.addDependency(file)
+          }
+        }
+      },
+      (files) => {
+        configDependencies = new Set(files.map((f) => path.resolve(f)))
+        viteServer?.watcher?.add([...configDependencies])
+      },
+    )
+
+    return result === null ? undefined : result.value
+  }
+
+  /** The build's loader: a standalone Vite module runner, resolving like the app. */
+  const runnerLoaderFor = (config: ResolvedConfig, tracker: ConfigLoadTracker) => {
+    // A hand-built config (programmatic callers, tests) may carry no `resolve`.
+    const resolve = (config as Partial<ResolvedConfig>).resolve
+    return viteRunnerLoader(
+      config.root,
+      resolve
+        ? { alias: resolve.alias, preserveSymlinks: resolve.preserveSymlinks, tsconfigPaths: resolve.tsconfigPaths }
+        : {},
+      tracker,
+    )
+  }
+
+  /**
+   * Mark stale, before a dev reload, only what the reload must re-evaluate:
+   * the config file, the edited file, and the config graph's `.cjs` modules
+   * (an edit to a file reached only through `require()` is not in the SSR
+   * graph; the `.cjs` module that requires it must load again). Never the
+   * rest of the dependency set: a module the reload did not change (a linked
+   * workspace package the config imports) keeps its instance, which the app
+   * may share.
+   */
+  const invalidateConfigGraph = (graph: EnvironmentModuleGraph, changedFile: string | undefined): void => {
+    const cjs = [...configDependencies].filter((f) => f.endsWith('.cjs'))
+    for (const file of [contentConfigFile, changedFile, ...cjs]) {
+      if (file == null) continue
+      for (const mod of graph.getModulesByFile(file) ?? []) graph.invalidateModule(mod)
+    }
+  }
+
+  /** Adopt a freshly loaded config: warn when it declares nothing, emit types. */
+  const adoptConfig = async (
+    loaded: LoadedConfig | null | undefined,
+    logger: { warn: (msg: string) => void },
+  ): Promise<void> => {
+    // `undefined`: a newer load superseded this one and adopts instead.
+    if (loaded === null || loaded === undefined) return
+    loadedConfig = loaded
+    const where = resolvedConfig?.root ?? process.cwd()
+    const empty = emptyConfigWarning(loaded, where)
+    if (empty !== null) logger.warn(empty)
+    if (process.env.NODE_ENV !== 'production') {
+      const unknownKeys = unknownConfigKeysWarning(loaded, where)
+      if (unknownKeys !== null) logger.warn(unknownKeys)
+    }
+    await maybeEmitTypes(loaded)
   }
 
   const maybeEmitTypes = async (cfg: LoadedConfig): Promise<void> => {
@@ -471,9 +661,9 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
       setResolvedRootForPaths(config.root)
       // Try to load content.config.{ts,...} at configResolved time so
       // the rest of the plugin has the collection map ready before any
-      // transform fires. The default loader (dynamic import) works for
-      // `.js` / `.mjs`; `.ts` is loaded via Vite's ssrLoadModule once
-      // the dev server is available (handled in configureServer).
+      // transform fires: `.js` / `.mjs` here; `.ts` / `.mts` at buildStart
+      // or configureServer. Every load uses the same loader
+      // (`runnerLoaderFor`).
       const configFile = await findConfigFile(config.root)
       if (configFile === null) {
         // No config file found. Detect whether the user has any `.md`
@@ -503,16 +693,22 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
         }
         return
       }
-      // For `.js` / `.mjs` we can load right away.
-      if (/\.(m?js)$/.test(configFile)) {
-        try {
-          loadedConfig = await loadConfig(config.root, defaultLoader)
-          if (loadedConfig) await maybeEmitTypes(loadedConfig)
-        } catch (err) {
-          config.logger.warn(
-            `[@pyreon/zero-content] Failed to load content config: ${(err as Error).message}`,
-          )
-        }
+      contentConfigFile = configFile
+      // Where the config loads (all through `loadContentConfig`):
+      //   - a build: `.js` / `.mjs` here, `.ts` / `.mts` in buildStart,
+      //     through a standalone Vite module runner;
+      //   - dev: in configureServer, through the dev server's SSR graph (the
+      //     app's module instances). Never here in dev: a standalone load
+      //     would register `@pyreon/*` copies the app's SSR graph cannot
+      //     share.
+      // A failure STOPS a build, which would otherwise ship every collection
+      // empty (#5005). In dev it is logged as an error and the server stays
+      // up while the author fixes the file (an edit reloads it).
+      // `@pyreon/zero`'s SSG / SSR sub-build resolves this same plugin
+      // instance again: the config the outer build loaded stands.
+      if (loadedConfig?.configFile === configFile && config.command === 'build') return
+      if (/\.(m?js)$/.test(configFile) && config.command === 'build') {
+        await adoptConfig(await loadContentConfig(config), config.logger)
       }
     },
 
@@ -523,24 +719,17 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
         if (!isMarkdownId(file)) return
         const collectionName = findCollectionForFile(file)
         if (collectionName === null) return
-        const mod = server.moduleGraph.getModuleById('\0' + VIRTUAL_META_PREFIX + collectionName)
+        const mod = server.moduleGraph.getModuleById('\0' + metaModuleId(collectionName))
         if (mod) server.moduleGraph.invalidateModule(mod)
       }
       server.watcher?.on('add', staleMeta)
       server.watcher?.on('unlink', staleMeta)
-      // For `.ts` / `.mts` configs we need Vite's ssrLoadModule so
-      // TypeScript transforms apply. Now's the time.
-      if (loadedConfig === null && resolvedConfig) {
+      // Dev start: load the config through this server's SSR graph.
+      if (loadedConfig === null && resolvedConfig && contentConfigFile !== null) {
         try {
-          loadedConfig = await loadConfig(
-            resolvedConfig.root,
-            async (file) => ssrLoadQuiet(server, file),
-          )
-          if (loadedConfig) await maybeEmitTypes(loadedConfig)
+          await adoptConfig(await loadContentConfig(resolvedConfig), server.config.logger)
         } catch (err) {
-          server.config.logger.warn(
-            `[@pyreon/zero-content] Failed to load content config: ${(err as Error).message}`,
-          )
+          logError(server.config.logger, (err as Error).message)
         }
       }
 
@@ -559,7 +748,9 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
       // disk in production. Cached once per dev-server lifetime (the
       // `_devIndexWarmed` flag) so repeat Cmd+K opens don't re-walk.
       const SEARCH_CATALOG_URL = '/search-index.json'
-      const SEARCH_COLLECTION_URL_RE = /^\/search-index-([a-z0-9_-]+)\.json$/i
+      // Any collection name: production writes `search-index-<name>.json` for
+      // every name, and the catalog URL-encodes it (decoded below).
+      const SEARCH_COLLECTION_URL_RE = /^\/search-index-(.+)\.json$/
       const warmDevSearchIndex = async (): Promise<void> => {
         if (_devIndexWarmed) return
         if (!loadedConfig) return
@@ -616,7 +807,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
             if (!isSearchable(def)) continue
             const m = searchEntries.get(name)
             if (!m || m.size === 0) continue
-            collections.push({ name, url: `/search-index-${name}.json` })
+            collections.push({ name, url: `/search-index-${encodeURIComponent(name)}.json` })
           }
         }
         return JSON.stringify({ collections })
@@ -648,13 +839,25 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
         if (cleanUrl !== SEARCH_CATALOG_URL) {
           const m = SEARCH_COLLECTION_URL_RE.exec(cleanUrl)
           if (!m) return next()
+          let collectionName: string
+          try {
+            collectionName = decodeURIComponent(m[1]!)
+          } catch {
+            return next()
+          }
+          // A configured collection is ours whatever its name; any other URL
+          // keeps the pre-existing contract (a `[a-z0-9_-]` name is answered,
+          // with a 404 when unknown; anything else is left to Vite, so a
+          // `public/search-index-v2.1.json` is still served).
+          const configured =
+            loadedConfig !== null && Object.hasOwn(loadedConfig.config.collections, collectionName)
+          if (!configured && !/^[a-z0-9_-]+$/i.test(collectionName)) return next()
           await warmDevSearchIndex()
-          const collectionName = m[1]!
           const json = buildDevCollectionJson(collectionName)
           if (json === null) {
             res.statusCode = 404
             res.setHeader('Content-Type', 'application/json')
-            res.end(`{"error":"unknown collection: ${collectionName}"}`)
+            res.end(JSON.stringify({ error: `unknown collection: ${collectionName}` }))
             return
           }
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -678,23 +881,15 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
       entryMeta.clear()
       publishNow = resolvePublishNow()
       if (process.env.PYREON_ZERO_SSG_INNER_BUILD !== '1') clientBuildEmitted = false
-      // Build mode (not dev) needs an ssrLoadModule fallback too. We
-      // use Rollup's resolution by importing the file directly via
-      // `import()`. This works when the consumer's bundler can resolve
-      // their content.config.ts (Vite always can, since it sets up the
-      // esbuild loader at process boot).
-      if (loadedConfig === null && resolvedConfig) {
-        try {
-          loadedConfig = await loadConfig(
-            resolvedConfig.root,
-            defaultLoader,
-          )
-          if (loadedConfig) await maybeEmitTypes(loadedConfig)
-        } catch {
-          // Silently skip — `.ts` configs in non-Vite contexts are out
-          // of scope for the default loader. The user gets a clearer
-          // error from `getCollection` at query time.
-        }
+      // A build has no dev server: load the config through a Vite module
+      // runner, so it resolves like the app, and let a failure stop the
+      // build. This used Node's own `import()` and swallowed every error, so
+      // a config Node could not resolve (an extensionless relative import)
+      // built a site with empty collections and no diagnostic (#5005).
+      // `@pyreon/zero`'s SSG / SSR sub-build reuses this plugin instance;
+      // the config the outer build loaded stands.
+      if (loadedConfig === null && contentConfigFile !== null && resolvedConfig?.command === 'build') {
+        await adoptConfig(await loadContentConfig(resolvedConfig), resolvedConfig.logger)
       }
     },
 
@@ -713,17 +908,30 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
     },
 
     async load(id) {
+      // Dev: a `.cjs` file of the CONFIG's graph (reached from the config
+      // file through the importer chain), served as an ES module that
+      // `require()`s it, as the build's runner does. App code's `.cjs`
+      // imports are left to Vite.
+      if (id.split('?')[0]!.endsWith('.cjs') && contentConfigFile !== null) {
+        const graph = (this as { environment?: { moduleGraph?: EnvironmentModuleGraph } }).environment?.moduleGraph
+        if (graph && reachesConfig(graph, id, contentConfigFile)) {
+          return commonJsModule(id.split('?')[0]!, activeTracker ?? untrackedRequire)
+        }
+      }
       if (id === RESOLVED_VIRTUAL_COMPONENTS_ID) {
         const scan = await ensureScan()
         // Surface duplicates as a build-time error so users notice them.
         // `this.warn` is enough at the plugin level — it shows in Vite's
         // dev console and CI build log.
-        if (scan.duplicates.length > 0) {
-          for (const dup of scan.duplicates) {
-            this.warn(
-              `[@pyreon/zero-content] Duplicate component name "${dup.name}" found in: ${dup.files.join(', ')}. Only the first is exposed via virtual:zero-content/components; rename one to disambiguate.`,
-            )
-          }
+        for (const dup of scan.duplicates) {
+          this.warn(
+            `[@pyreon/zero-content] Duplicate component name "${dup.name}" found in: ${dup.files.join(', ')}. Only the first is exposed via virtual:zero-content/components; rename one to disambiguate.`,
+          )
+        }
+        for (const { name, filePath } of scan.rejected ?? []) {
+          this.warn(
+            `[Pyreon] zero-content: ${reportPath(filePath)} has an anonymous default export and its file name "${name}" is not a component identifier, so markdown cannot use it. Rename the file (letters, digits, _ and $, starting with a capital) or name the function (\`export default function ${name.replace(/[^A-Za-z0-9_$]/g, '')}() {…}\`).`,
+          )
         }
         return renderVirtualModule(scan)
       }
@@ -765,9 +973,12 @@ export {}
         }
         return renderVirtualCollections({ config: loadedConfig.config, root })
       }
-      if (id.startsWith('\0' + VIRTUAL_META_PREFIX)) {
-        const collectionName = id.slice(('\0' + VIRTUAL_META_PREFIX).length)
-        const def = loadedConfig?.config.collections[collectionName]
+      const collectionName = collectionFromMetaId(id)
+      if (collectionName !== null) {
+        const collections = loadedConfig?.config.collections
+        // Own keys only: a name like `constructor` must not resolve to a
+        // prototype member.
+        const def = collections && Object.hasOwn(collections, collectionName) ? collections[collectionName] : undefined
         if (!def) return renderMetaModule([])
         const root = resolvedConfig?.root ?? process.cwd()
         const collectionDir = path.resolve(root, def.path ?? `src/content/${collectionName}`)
@@ -1113,6 +1324,8 @@ export {}
           // the runtime's `fetch('/search-index-docs.json')` escapes
           // the subpath and 404s on GitHub Pages preview deploys.
           base: resolvedConfig.base,
+          ...(options.searchChunkWarnBytes === undefined ? {} : { chunkWarnBytes: options.searchChunkWarnBytes }),
+          ...(options.searchChunkErrorBytes === undefined ? {} : { chunkErrorBytes: options.searchChunkErrorBytes }),
         })
         for (const w of result.warnings) {
           this.warn(w)
@@ -1162,7 +1375,7 @@ export {}
         const metaMod =
           collectionName === null
             ? undefined
-            : ctx.server.moduleGraph.getModuleById('\0' + VIRTUAL_META_PREFIX + collectionName)
+            : ctx.server.moduleGraph.getModuleById('\0' + metaModuleId(collectionName))
         if (metaMod) ctx.server.moduleGraph.invalidateModule(metaMod)
       }
       // 1. src/mdx/ — invalidate the components virtual module.
@@ -1189,20 +1402,19 @@ export {}
       // skip the re-validate pass and silently violate the new rules.
       // Clearing the cache forces every dependent `.md` to recompile
       // AND re-validate the next time it transforms.
-      if (loadedConfig && ctx.file === loadedConfig.configFile) {
+      // Also after a FAILED first load: fixing the config must not need a
+      // dev-server restart.
+      if (isConfigFile(ctx.file)) {
         COMPILE_CACHE.clear()
         try {
-          loadedConfig = await loadConfig(
-            resolvedConfig?.root ?? process.cwd(),
-            async (file) => {
-              if (viteServer) return ssrLoadQuiet(viteServer, file)
-              return defaultLoader(file)
-            },
+          await adoptConfig(
+            await loadContentConfig(resolvedConfig ?? ctx.server.config, path.resolve(ctx.file)),
+            ctx.server.config.logger,
           )
-          if (loadedConfig) await maybeEmitTypes(loadedConfig)
         } catch (err) {
-          ctx.server.config.logger.warn(
-            `[@pyreon/zero-content] Failed to reload content config on HMR: ${(err as Error).message}`,
+          logError(
+            ctx.server.config.logger,
+            `${(err as Error).message}\n(reloading ${path.basename(ctx.file)} after an edit; the last config that loaded stays in use)`,
           )
         }
         const mod = ctx.server.moduleGraph.getModuleById(

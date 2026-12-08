@@ -101,7 +101,8 @@ describe('compiler-runtime — PR #352 bug shapes (real Chromium)', () => {
   // Before #352 the compiler used `setAttribute("checked", ...)` for
   // checkbox state. Presence of the attribute means "checked" in HTML
   // regardless of value, so toggling a signal didn't uncheck the box.
-  // With the fix in place the compiler emits `el.checked = v`.
+  // With the fix in place the compiler writes the `.checked` property
+  // (through `_setProp`, the DOM-property sink).
   it('checkbox checked uses the .checked property (not setAttribute)', async () => {
     const done = signal(true)
     const { container, unmount } = compileAndMount(

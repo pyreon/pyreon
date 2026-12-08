@@ -15,14 +15,14 @@ pyreon-native check     --lsp
 pyreon-native assets    --target=<ios|android|web> --source=<dir> --out=<dir>
 pyreon-native stage-web --target=<ios|android> --source=<dir> --out=<dir>
 pyreon-native dev       --target=<ios|android> [--app=<dir>] [--device=<name|id>] [--once]
-pyreon-native wire      [--app=<dir>] [--android-out=<file>] [--ios-out=<dir>] [--json]
+pyreon-native wire      [--app=<dir>] [--app-source=<dir>] [--android-out=<file>] [--ios-out=<dir>] [--json]
 pyreon-native symbolicate <report.json> [--symbols=<dir>] [--mapping=<file>] [--dsym=<path>] [--retrace=<path>]
 ```
 
 | Command | Does |
 |---|---|
 | `build` | Compiles a source tree to Swift and/or Kotlin, writing files. `--target=all` builds both, into `ios/` + `android/` subdirectories of `--out`. Each emitted file starts with a `// pyreon-source: <path>` comment naming the Pyreon source it came from. It is a comment, not a Swift `#sourceLocation`: the emit has no per-line map, so that directive would relabel every generated line as the same line number of the `.tsx`. |
-| `check` | The **authoring-loop** command — runs the compiler for both targets **in memory**: no build, no xcodegen, no gradle, no file writes. Reports transform errors and unsupported-TypeScript-subset warnings per file. `--typecheck` additionally runs `swiftc -typecheck`, catching what a syntactically-clean emit can still get wrong. `--lsp` runs the same checks as a stdio LSP server, so warnings arrive as editor diagnostics. |
+| `check` | The **authoring-loop** command — runs the compiler for both targets **in memory**: no build, no xcodegen, no gradle, no file writes. Reports transform errors and unsupported-TypeScript-subset warnings per file. `--typecheck` additionally runs `swiftc -typecheck`, catching what a syntactically-clean emit can still get wrong. With `@pyreon/native-runtime-swift` installed it compiles the app's whole Swift module in one pass, as the iOS build does: every file's emit, the runtime and router, and the co-located Swift of every installed package (resolved like `wire`), against the iOS simulator SDK; each error is reported on its file. Without the runtime installed it checks file by file. `build` and `check` also name a type that two files' output declares (one module, so a redeclaration). `--lsp` runs the same checks as a stdio LSP server, so warnings arrive as editor diagnostics. |
 | `assets` | Materializes bundled images and fonts into each platform's expected layout (`res/drawable*` on Android, an asset catalog entry on iOS). |
 | `stage-web` | Stages a web bundle into the app so `<WebView src="…">` can load it from the app bundle — see [Multi-Platform (PMTC)](https://pyreon.dev/docs/multiplatform) for the WebView host. |
 | `dev` | The on-device edit loop: watches the source, compiles it in memory, then rebuilds, reinstalls and relaunches on the booted simulator or emulator, skipping the native build when the emit is unchanged. A rebuild loop, not hot reload. `--once` runs one cycle and exits. See [Native Dev Loop](https://pyreon.dev/docs/native-dev-loop). |
@@ -117,6 +117,10 @@ console.log(`compiled ${result.filesCompiled} files`)
 ```
 
 `resolveNativeSources` / `findPackageDir` / `swiftModules` (also exported) are the resolver family `wire` is built on, for consumers that want the resolved source list without going through the CLI.
+
+## Use-gated Android capabilities
+
+A package can ship Kotlin that only some apps need under `pyreon.native.kotlinOptIn: [{ dir, whenUses, gradle, proguard }]`. `wire --android-out=<file>` adds such a dir to the srcDirs only when the app source (`--app-source`, default `<app>/src`) names one of `whenUses`, and writes its Maven artifacts to `pyreon-native.dependencies` and its R8 rules to `pyreon-native-rules.pro` beside the srcDirs file; a scaffolded `build.gradle.kts` reads both. When the app uses such a capability and its module reads neither file, `wire` exits 2 and names what to add. `@pyreon/hooks` uses it for `useBackgroundTasks` (WorkManager).
 
 ## Build / test locally
 

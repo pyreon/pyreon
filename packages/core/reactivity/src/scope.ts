@@ -290,9 +290,63 @@ export function setCurrentScope(scope: EffectScope | null): void {
 // `getCurrentScope()`, which save/restore pairs read — returning the request
 // scope there would let a restore park it in `_sc.s` past its synchronous
 // section.
+/** Waiting for a request-owner reader (see `_onRequestOwnerReader`). One-shot: emptied when a reader is installed. */
+const _readerWaiters: Array<() => void> = []
+
 /** @internal Installed once by `@pyreon/runtime-server`. */
 export function _setRequestOwnerReader(fn: (() => EffectScope | undefined) | null): void {
   _sc.r = fn
+  if (fn !== null && _readerWaiters.length > 0) {
+    // Every waiter runs even if one throws (a waiter is a safety hook: one
+    // package's failure must not skip another's); the first error is then
+    // rethrown, so the renderer's load fails loudly rather than silently.
+    let failed: { error: unknown } | undefined
+    for (const waiter of _readerWaiters.splice(0)) {
+      try {
+        waiter()
+      } catch (error) {
+        failed ??= { error }
+      }
+    }
+    if (failed !== undefined) throw failed.error
+  }
+}
+
+/**
+ * @internal Run `fn` once a request-owner reader is installed: now if one is,
+ * otherwise when `@pyreon/runtime-server` installs it. One-shot: a waiter runs
+ * at most once and is dropped when it runs, so the list never grows past the
+ * registrations made before the first reader (a package registers once at
+ * load; on a client, where no reader is ever installed, that one entry stays).
+ * Lets a package that must not run unprotected on a server (`@pyreon/query`'s
+ * browser build) notice the server renderer loading after it.
+ */
+export function _onRequestOwnerReader(fn: () => void): void {
+  if (_sc.r !== null) fn()
+  else _readerWaiters.push(fn)
+}
+
+/**
+ * @internal The active server request's owner scope — one per request, the
+ * same object for every render inside it — or `null` outside a request (always
+ * on a client, where no reader is installed). An identity token for "which
+ * request is this?": a package that must notice one object reaching two
+ * requests (`@pyreon/query`'s shared-`QueryClient` warning) compares these.
+ */
+export function _requestOwner(): EffectScope | null {
+  const r = _sc.r
+
+  return r === null ? null : (r() ?? null)
+}
+
+/**
+ * @internal Whether a request-owner reader is installed: `true` in a process
+ * that renders server requests (`@pyreon/runtime-server` is loaded), whether or
+ * not a request is active right now; `false` on a client. Lets a package tell
+ * "on a server, but outside any request" from "in a browser".
+ */
+export function _hasRequestOwnerReader(): boolean {
+  return _sc.r !== null
 }
 
 /**

@@ -88,7 +88,20 @@ export interface UsePaymentsResult {
   purchase(productId: string): void
   /** Trigger a restore via the injected actions. No-op when not connected. */
   restore(): void
+  /**
+   * Connect the platform's own store for `productIds`: StoreKit 2 on iOS (products, purchase, restore, and
+   * transaction updates). The web has no platform store, so here it sets `error` to a message saying so and
+   * warns once in development; use `connect(register)` with your payment provider. On Android it reports
+   * that the Play Billing edge is not wired yet (the compiler warns too).
+   */
+  connectStore(productIds: readonly string[]): void
 }
+
+/** What `connectStore` reports on the web, where no platform store exists. */
+export const WEB_STORE_UNAVAILABLE =
+  'connectStore: the web has no platform store. Wire your payment provider (Stripe, Paddle, the Payment Request API) through connect(register).'
+
+let warnedNoWebStore = false
 
 /**
  * Reactive purchase-state container — the web half of the cross-platform
@@ -161,6 +174,14 @@ export function usePayments(): UsePaymentsResult {
     },
     restore() {
       actions?.restore()
+    },
+    connectStore(_productIds) {
+      if (actions !== null) return
+      if (process.env.NODE_ENV !== 'production' && !warnedNoWebStore) {
+        warnedNoWebStore = true
+        console.warn(`[Pyreon] usePayments.${WEB_STORE_UNAVAILABLE}`)
+      }
+      error.set(WEB_STORE_UNAVAILABLE)
     },
   }
 }

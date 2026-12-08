@@ -74,7 +74,7 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 | `useClickOutside(ref, handler)` | Click-outside dismissal |
 | `useFocus()` | `{ focused, props: { onFocus, onBlur } }` |
 | `useHover()` | `{ hovered, props: { onMouseEnter, onMouseLeave } }` |
-| `useFocusTrap(ref, options?)` | Focus trap inside `ref()`: Tab/Shift-Tab edge wrap + focusin containment (a programmatic `.focus()` / mouse escape is recaptured). Inert while `ref()` is null. Concurrent traps form a scope STACK — only the most recently activated trap handles events; arm with `{ active: () => isOpen() }` so stacking follows open order. `initialFocus: true` focuses `[data-autofocus]`, else the first tabbable. Spec-grade focusable query (contenteditable / media / hidden-filtering / tabindex order). Pair with `useFocusReturn` for return-on-close. |
+| `useFocusTrap(ref, options?)` | Focus trap inside `ref()`: Tab/Shift-Tab edge wrap + focusin containment (a programmatic `.focus()` / mouse escape is recaptured). Inert while `ref()` is null. Concurrent traps form a scope STACK — only the most recently activated trap handles events; arm with `{ active: () => isOpen() }` so stacking follows open order. `initialFocus: true` focuses `[data-autofocus]`, else the first tabbable ; With focus already inside the container, `true` never moves it; a named target (selector / element / getter) moves it only on the first activation or when the activation ran inside a user event at the focused element (a toggle inside the trapped container), and never when focus is already inside that target — so re-arming while the user types in a field leaves the field alone. Spec-grade focusable query (contenteditable / media / hidden-filtering / tabindex order). Pair with `useFocusReturn` for return-on-close. |
 | `useFocusReturn(isOpen, opts?)` | Restore focus to the trigger when `isOpen()` flips false |
 | `useInertOthers(ref, options?)` | Native `inert` on everything OUTSIDE `ref()` (each ancestor level's sibling subtrees up to `<body>`). Makes `aria-modal` TRUE, not just declared. Refcounted for stacked overlays, exact-restore on release (already-inert elements stay inert), skips live regions. Follows a signal-backed `ref()` through mount/unmount. |
 | `useElementSize(ref)` | `Signal<{ width, height }>` via `ResizeObserver` |
@@ -104,6 +104,7 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 | `useInterval(fn, delayMs)` | SSR-safe interval with auto-cleanup |
 | `useTimeout(fn, delayMs)` | SSR-safe timeout with auto-cleanup |
 | `useTimeAgo(date, opts?)` | Auto-updating "5 minutes ago" |
+| `useBackgroundTasks()` | `{ runs, lastRun, isScheduled, schedule, schedulePeriodic, cancel }` — named deferred work. Android: WorkManager (survives the app leaving the foreground). iOS: in-process while the screen is shown (no BGTaskScheduler; the compiler warns). Web: idle time / an interval while the page is open (a dev warning says so). Periodic tasks clamp to 15 minutes everywhere |
 
 ### Interaction
 
@@ -144,9 +145,9 @@ function Modal(props: { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v
 | `useGeolocation(options?)` | `{ latitude, longitude, accuracy, error, isTracking, start, stop }` — reactive GPS position container, `null` fields before the first fix. PLATFORM ASYMMETRY: web + iOS only today (see the hook's own doc comment for the Android gap) |
 | `useMap(options?)` | `{ camera, markers, selectedMarkerId, selectedMarker, setCamera, moveTo, setMarkers, addMarker, removeMarker, selectMarker }` — reactive map-view state (camera + markers + selection); mirrors the native `PyreonMapState` |
 | `useWebSocket(url, options?)` | `{ lastMessage, messages, isConnected, error, connect, send, close }` — reactive socket state; `autoConnect` defaults `true` to match what both native emitters synthesize |
-| `useSecureStorage()` | `{ write, read, remove, contains }` — app-wide secret store (write is KEY-first); web keeps an in-memory `Map` (never persisted), iOS Keychain / Android Keystore via PMTC. `serverSecureStorage` is the SSR-safe per-request alternative |
+| `useSecureStorage(options?)` | `{ write, read, remove, contains }` — app-wide secret store (write is KEY-first); web keeps an in-memory `Map` (never persisted), iOS Keychain / Android Keystore via PMTC. `serverSecureStorage` is the SSR-safe per-request alternative. Secrets stay on the device: iOS stores them `AfterFirstUnlockThisDeviceOnly` by default (0.55 and earlier used `AfterFirstUnlock`, which an encrypted backup moved; such items are re-protected on their next read or write). `{ accessibility: 'afterFirstUnlock' \| 'afterFirstUnlockThisDeviceOnly' \| 'whenUnlocked' \| 'whenUnlockedThisDeviceOnly' \| 'whenPasscodeSetThisDeviceOnly' }` picks the class (a string literal); Android always keeps secrets on the device, the web ignores the option |
 | `usePush()` | `{ token, lastNotification, notifications, isAuthorized, error, isRegistered, tokenReceived, notificationReceived, authorize, fail, start, stop }` — push-notification state; mirrors the native `PyreonPushNotifications`. `start(register)` is idempotent |
-| `usePayments()` | `{ products, ownedProductIds, purchasing, error, owns, productsLoaded, purchaseStarted, purchaseSucceeded, purchaseFailed, restored, connect, purchase, restore }` — in-app-purchase state; mirrors the native `PyreonPayments`. `purchase`/`restore` are no-ops until `connect(register)` wires the app's store actions |
+| `usePayments()` | `{ products, ownedProductIds, purchasing, error, owns, productsLoaded, purchaseStarted, purchaseSucceeded, purchaseFailed, restored, connect, purchase, restore }` — in-app-purchase state; mirrors the native `PyreonPayments`. `purchase`/`restore` are no-ops until `connect(register)` wires the app's store actions. `connectStore(productIds)` wires the platform store instead: StoreKit 2 on iOS (products, purchase, restore, transaction updates); on Android (no Play Billing edge yet) and the web it sets `error` saying so |
 
 ### Composition
 
@@ -197,7 +198,7 @@ Full docs: [pyreon.dev/docs/hooks](https://pyreon.dev/docs/hooks) (or `docs/src/
 
 ## Native (iOS / Android)
 
-The platform-service hooks (`useShare`, `useOnline`, `useGeolocation`, … — 23 of them) and `useFetch` lower to SwiftUI and Compose through this package's plugin (`src/native-plugin.ts` and `src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`). It is the only copy: `@pyreon/native-compiler` carries no hooks table and no built-in plugin, so a bare `transform()` lowers none of them. The Swift/Kotlin runtime containers they hold ship under `native/`.
+The platform-service hooks (`useShare`, `useOnline`, `useGeolocation`, `useBackgroundTasks`, …) and `useFetch` lower to SwiftUI and Compose through this package's plugin (`src/native-plugin.ts` and `src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`). It is the only copy: `@pyreon/native-compiler` carries no hooks table and no built-in plugin, so a bare `transform()` lowers none of them. The Swift/Kotlin runtime containers they hold ship under `native/`.
 
 ## License
 

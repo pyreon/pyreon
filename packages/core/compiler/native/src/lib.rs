@@ -165,6 +165,12 @@ fn is_svg_root_tag(tag: &str) -> bool {
     )
 }
 
+/// `<input>`, `<textarea>`, `<select>`: their `value` goes through the runtime
+/// `_setValue`. Mirrors jsx.ts `isValueControlTag`.
+fn is_value_control_tag(tag: &str) -> bool {
+    tag == "input" || tag == "textarea" || tag == "select"
+}
+
 fn is_void_element(tag: &str) -> bool {
     matches!(
         tag,
@@ -654,6 +660,8 @@ struct Ctx<'a> {
     hoist_idx: u32,
 
     needs_tpl_import: bool,
+    /// A `<select value>` anywhere in the module (see `has_select_value`).
+    has_select_value: bool,
     needs_rp_import: bool,
     needs_rpd_import: bool,
     needs_pk_import: bool,
@@ -670,6 +678,7 @@ struct Ctx<'a> {
     needs_set_prop_import: bool,
     needs_set_prop_static_import: bool,
     needs_set_html_import: bool,
+    needs_set_text_import: bool,
     needs_ref_import: bool,
     /// Template cleanup helpers used in the file: `_dispose2`, `_dispose3`,
     /// `_dispose4`, `_disposeN` (in that index order).
@@ -740,6 +749,9 @@ struct Ctx<'a> {
     warned_cycles: FxHashSet<String>,
 
     is_dynamic_cache: FxHashMap<u32, bool>,
+    /// `contains_suspension` verdicts, keyed by the full span (an operand can
+    /// share its parent's start).
+    suspension_cache: FxHashMap<(u32, u32), bool>,
     callback_depth: u32,
 
     /// Whether the current JSX element's parent is another JSX element/fragment.
@@ -951,6 +963,7 @@ impl<'a> Ctx<'a> {
             hoists: Vec::new(),
             hoist_idx: 0,
             needs_tpl_import: false,
+            has_select_value: false,
             needs_rp_import: false,
             needs_rpd_import: false,
             needs_pk_import: false,
@@ -967,6 +980,7 @@ impl<'a> Ctx<'a> {
             needs_set_prop_import: false,
             needs_set_prop_static_import: false,
             needs_set_html_import: false,
+            needs_set_text_import: false,
             needs_ref_import: false,
             needs_dispose_import: [false; 4],
             needs_bind_text_import: false,
@@ -994,6 +1008,7 @@ impl<'a> Ctx<'a> {
             resolving: FxHashSet::default(),
             warned_cycles: FxHashSet::default(),
             is_dynamic_cache: FxHashMap::default(),
+            suspension_cache: FxHashMap::default(),
             callback_depth: 0,
             parent_is_jsx: false,
             parent_is_component_jsx_element: false,
@@ -1070,7 +1085,8 @@ impl<'a> Ctx<'a> {
     }
 
     fn build_result(mut self) -> TransformResult {
-        if self.replacements.is_empty() && self.hoists.is_empty() {
+        let needs_select_wait = self.has_select_value && !self.ssr;
+        if self.replacements.is_empty() && self.hoists.is_empty() && !needs_select_wait {
             return TransformResult {
                 code: self.source.to_string(),
                 uses_templates: None,
@@ -1107,6 +1123,12 @@ impl<'a> Ctx<'a> {
                 .map(|h| format!("const {} = /*@__PURE__*/ {};\n", h.name, h.text))
                 .collect();
             result = preamble + &result;
+        }
+
+        // `<select value>` in the module: turn on the runtime's late-option
+        // handling (#4820). Mirrors the JS preamble (below the runtime-dom import).
+        if needs_select_wait {
+            result = format!("import {{ _selectWait }} from \"@pyreon/runtime-dom\";\n_selectWait();\n{}", result);
         }
 
         if self.needs_tpl_import {
@@ -1167,6 +1189,9 @@ impl<'a> Ctx<'a> {
             }
             if self.needs_set_html_import {
                 imports.push("_setHtml");
+            }
+            if self.needs_set_text_import {
+                imports.push("_setText");
             }
             if self.needs_ref_import {
                 imports.push("_ref");
@@ -2131,9 +2156,82 @@ fn shadowing_jsx_fn_names(bindings: Vec<FunctionBinding>, ctx: &Ctx) -> Vec<Stri
     shadows
 }
 
+/// Finds an `await` / `yield` at the visited node's own function level: nested
+/// function bodies are skipped, JSX is walked. See `contains_suspension`.
+struct SuspensionFinder {
+    found: bool,
+}
+
+impl<'a> Visit<'a> for SuspensionFinder {
+    fn visit_await_expression(&mut self, _: &AwaitExpression<'a>) {
+        self.found = true;
+    }
+    fn visit_yield_expression(&mut self, _: &YieldExpression<'a>) {
+        self.found = true;
+    }
+    fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+}
+
+/// Does evaluating this expression SUSPEND the function it sits in (an `await`
+/// or `yield` outside any nested function)? Such an expression is a VALUE,
+/// evaluated once: it never moves into an accessor the compiler builds (`_rp`,
+/// `() => …` children and attributes, `_tpl` bind callbacks, `_fuse`,
+/// `_ssrDeferred`), which are plain arrows that cannot hold an `await` (#5006).
+/// Mirrors `containsSuspension` in jsx.ts.
+fn contains_suspension(expr: &Expression, ctx: &mut Ctx) -> bool {
+    match expr {
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return false,
+        Expression::AwaitExpression(_) | Expression::YieldExpression(_) => return true,
+        _ => {}
+    }
+    let span = expr.span();
+    let key = (span.start, span.end);
+    if let Some(&cached) = ctx.suspension_cache.get(&key) {
+        return cached;
+    }
+    let mut finder = SuspensionFinder { found: false };
+    finder.visit_expression(expr);
+    ctx.suspension_cache.insert(key, finder.found);
+    finder.found
+}
+
+/// `contains_suspension` over a JSX element's attributes and children. A
+/// template ROOT's `key` is skipped: it is emitted verbatim as `_tpl`'s fourth
+/// argument, evaluated at the call site. Mirrors `elementContainsSuspension`.
+fn element_contains_suspension(el: &JSXElement, is_root: bool) -> bool {
+    let mut finder = SuspensionFinder { found: false };
+    for attr in &el.opening_element.attributes {
+        if is_root {
+            if let JSXAttributeItem::Attribute(a) = attr {
+                if jsx_attr_name(&a.name) == "key" {
+                    continue;
+                }
+            }
+        }
+        finder.visit_jsx_attribute_item(attr);
+        if finder.found {
+            return true;
+        }
+    }
+    for child in &el.children {
+        finder.visit_jsx_child(child);
+        if finder.found {
+            return true;
+        }
+    }
+    false
+}
+
 /// Fused isDynamic: contains non-pure call OR accesses props/prop-derived vars.
 /// Cached by span.start.
 fn is_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
+    // An `await`/`yield` expression is a value evaluated once, never wrapped.
+    // Checked before the start-keyed cache, so an operand sharing the
+    // expression's start keeps its own verdict. Mirrors JS `isDynamic`.
+    if contains_suspension(expr, ctx) {
+        return false;
+    }
     let key = expr.span().start;
     if let Some(&cached) = ctx.is_dynamic_cache.get(&key) {
         return cached;
@@ -2826,6 +2924,38 @@ fn jsx_tag_name<'a>(el: &'a JSXElement<'a>) -> &'a str {
 
 fn is_self_closing(el: &JSXElement) -> bool {
     el.closing_element.is_none()
+}
+
+/// A `<select … value=…>` or `<select {...spread}>` anywhere in the program (a
+/// plain `select` tag with a `value` attribute or a spread that may carry one).
+/// Mirrors the JS `isSelectWithValue` check in `buildMaps`.
+fn has_select_value(program: &Program) -> bool {
+    struct SelectFinder {
+        found: bool,
+    }
+    impl<'a> Visit<'a> for SelectFinder {
+        fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
+            if let JSXElementName::Identifier(name) = &it.name {
+                if name.name.as_str() == "select"
+                    && it.attributes.iter().any(|a| match a {
+                        // A spread may carry `value`; the compiler cannot see inside it.
+                        JSXAttributeItem::SpreadAttribute(_) => true,
+                        JSXAttributeItem::Attribute(attr) => {
+                            matches!(&attr.name, JSXAttributeName::Identifier(n) if n.name.as_str() == "value")
+                        }
+                    })
+                {
+                    self.found = true;
+                }
+            }
+            if !self.found {
+                oxc_ast_visit::walk::walk_jsx_opening_element(self, it);
+            }
+        }
+    }
+    let mut finder = SelectFinder { found: false };
+    finder.visit_program(program);
+    finder.found
 }
 
 /// Does expr contain JSX (element or fragment)?
@@ -4929,6 +5059,7 @@ pub fn transform_jsx(
     );
     ctx.client_tpl_components = client_tpl_components;
     ctx.foreign_holes = collect_foreign_holes(&ret.program);
+    ctx.has_select_value = has_select_value(&ret.program);
 
     // Seed signal_vars from known_signals (cross-module imports resolved by Vite plugin)
     if let Some(signals) = known_signals {
@@ -5217,7 +5348,9 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
                 s
             } else { vec![] };
             if let Some(body) = &func.body {
+                let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
                 walk_fn_body(&func.params, &body.statements, ctx);
+                ctx.callback_depth = outer_depth;
             }
             for name in &shadows { ctx.shadowed_signals.remove(name); }
             for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
@@ -5358,7 +5491,9 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
                         s
                     } else { vec![] };
                     if let Some(body) = &func.body {
+                        let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
                         walk_fn_body(&func.params, &body.statements, ctx);
+                        ctx.callback_depth = outer_depth;
                     }
                     for name in &shadows { ctx.shadowed_signals.remove(name); }
                     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
@@ -5397,7 +5532,9 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
                             s
                         } else { vec![] };
                         if let Some(body) = &func.body {
+                            let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
                             walk_fn_body(&func.params, &body.statements, ctx);
+                            ctx.callback_depth = outer_depth;
                         }
                         for name in &shadows { ctx.shadowed_signals.remove(name); }
                         for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
@@ -5497,6 +5634,8 @@ fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
             let is_callback_arg = ctx.in_callback_argument;
             ctx.in_jsx_child_callback = false;
             ctx.in_callback_argument = false;
+            // A capitalized `const X = () => …` (read before the props arm takes it).
+            let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
             if !is_jsx_child_cb && !is_callback_arg {
                 maybe_register_component_props_arrow(arrow, ctx);
             }
@@ -5519,7 +5658,9 @@ fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
                 for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
                 s
             } else { vec![] };
+            let outer_depth = enter_component_body(is_component, ctx);
             walk_arrow_body(arrow, ctx);
+            ctx.callback_depth = outer_depth;
             for name in &shadows { ctx.shadowed_signals.remove(name); }
             for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
             ctx.parent_is_jsx = old;
@@ -5537,6 +5678,8 @@ fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
             let is_callback_arg = ctx.in_callback_argument;
             ctx.in_jsx_child_callback = false;
             ctx.in_callback_argument = false;
+            // A capitalized `const X = function (…) {…}` (read before the props arm takes it).
+            let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
             if !is_jsx_child_cb && !is_callback_arg {
                 maybe_register_component_props_fn(func, ctx);
             }
@@ -5556,7 +5699,9 @@ fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
                 s
             } else { vec![] };
             if let Some(body) = &func.body {
+                let outer_depth = enter_component_body(is_component, ctx);
                 walk_fn_body(&func.params, &body.statements, ctx);
+                ctx.callback_depth = outer_depth;
             }
             for name in &shadows { ctx.shadowed_signals.remove(name); }
             for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
@@ -7996,6 +8141,11 @@ fn fuse_text_children_impl(
                     push_lit(&mut parts, &lit);
                     continue;
                 }
+                // `_fuse` runs inside an accessor: an awaited part keeps its
+                // own child. Mirrors JS `fuseTextChildren`.
+                if contains_suspension(u, ctx) {
+                    return None;
+                }
                 let (text, reactive) = match u {
                     Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
                         Some(body) => (slice_expr(body, ctx), true),
@@ -8851,6 +9001,11 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     if !ssr_component_child_eligible(el) {
         return false;
     }
+    // `_ssrDeferred(() => …)` is a plain arrow: an `await`/`yield` anywhere in
+    // the tree keeps the h() path. Mirrors JS `trySsrTemplateEmit`.
+    if element_contains_suspension(el, false) {
+        return false;
+    }
     // Self-closing roots are eligible — `ssr_serialize_element` already emits
     // both forms (void → `<img … />`, non-void → `<div …></div>`). Mirrors the
     // JS backend; byte-identity is locked by `ssr-template-differential`.
@@ -9402,6 +9557,11 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
     if has_bail_attr(el, is_root) {
         return -1;
     }
+    // The bind callback is a plain arrow: an `await`/`yield` anywhere in the
+    // tree keeps the h() path. Root only: its walk covers every descendant.
+    if is_root && element_contains_suspension(el, true) {
+        return -1;
+    }
     if is_self_closing(el) {
         return 1;
     }
@@ -9506,6 +9666,11 @@ struct TemplateBuilder {
     disposer_names: Vec<String>,
     reactive_bind_exprs: Vec<String>,
     reactive_effect_exprs: Vec<String>,
+    /// The template's REF TAIL (#4764), post-order, emitted after the attribute
+    /// effects. Mirrors `jsx.ts:refTail`.
+    ref_tail: Vec<String>,
+    /// The disposer the last spread attribute captured. Mirrors `jsx.ts:spreadDisp`.
+    spread_disp: Option<String>,
     var_idx: u32,
     disp_idx: u32,
     placeholder_idx: u32,
@@ -9536,6 +9701,7 @@ struct TemplateBuilder {
     needs_set_prop: bool,
     needs_set_prop_static: bool,
     needs_set_html: bool,
+    needs_set_text: bool,
     needs_ref: bool,
     /// Preserved holes — absorbed COMPONENT children whose source range must
     /// survive into the output so the walk can transform them in place. Each is
@@ -9553,6 +9719,8 @@ impl TemplateBuilder {
             disposer_names: Vec::new(),
             reactive_bind_exprs: Vec::new(),
             reactive_effect_exprs: Vec::new(),
+            ref_tail: Vec::new(),
+            spread_disp: None,
             var_idx: 0,
             disp_idx: 0,
             placeholder_idx: 0,
@@ -9578,6 +9746,7 @@ impl TemplateBuilder {
             needs_set_prop: false,
             needs_set_prop_static: false,
             needs_set_html: false,
+            needs_set_text: false,
             needs_ref: false,
             hole_spans: Vec::new(),
         }
@@ -9749,6 +9918,9 @@ fn build_template_call(
     if tb.needs_set_html {
         ctx.needs_set_html_import = true;
     }
+    if tb.needs_set_text {
+        ctx.needs_set_text_import = true;
+    }
     if tb.needs_ref {
         ctx.needs_ref_import = true;
     }
@@ -9793,6 +9965,8 @@ fn build_template_call(
         tb.bind_lines
             .push(format!("const {} = renderEffect(() => {{ {} }})", name, body));
     }
+    let mut ref_tail = std::mem::take(&mut tb.ref_tail);
+    tb.bind_lines.append(&mut ref_tail);
 
     if tb.needs_bind {
         ctx.needs_bind_import = true;
@@ -10049,7 +10223,8 @@ fn process_element(
     // so a `_mountSlot`-mounted option list exists before `el.value` runs.
     // Mirrors jsx.ts:processElement.
     let mut deferred_lines: Vec<String> = Vec::new();
-    let html_attrs = process_attrs(el, &var_name, tag, &mut deferred_lines, tb, ctx);
+    let mut element_refs: Vec<String> = Vec::new();
+    let html_attrs = process_attrs(el, &var_name, tag, &mut deferred_lines, &mut element_refs, tb, ctx);
     // Children are processed BEFORE the opening tag is assembled, because
     // whether this element is a mount hole is only known once its children are
     // classified. Bind-line ORDER is unaffected — `process_attrs` has already
@@ -10075,6 +10250,7 @@ fn process_element(
         child_html
     );
     tb.bind_lines.append(&mut deferred_lines);
+    tb.ref_tail.append(&mut element_refs);
     if !is_void_element(tag) {
         html.push_str(&format!("</{}>", tag));
     }
@@ -10086,6 +10262,7 @@ fn process_attrs(
     var_name: &str,
     tag: &str,
     deferred_lines: &mut Vec<String>,
+    ref_out: &mut Vec<String>,
     tb: &mut TemplateBuilder,
     ctx: &mut Ctx,
 ) -> String {
@@ -10104,6 +10281,8 @@ fn process_attrs(
         }
     }
     let mut html_attrs = String::new();
+    // `ref` lines (a literal `ref` and a spread's `.r()`) go to `ref_out`, the
+    // template's ref tail (#4764). Mirrors jsx.ts:processAttrs.
     for (i, attr) in attrs.iter().enumerate() {
         if let JSXAttributeItem::Attribute(a) = attr {
             {
@@ -10141,9 +10320,21 @@ fn process_attrs(
                     }
                     continue;
                 }
+                if attr_name.as_ref() == "ref" {
+                    let before = tb.bind_lines.len();
+                    html_attrs.push_str(&process_one_attr(attr, var_name, tag, tb, ctx));
+                    if tb.bind_lines.len() > before {
+                        ref_out.extend(tb.bind_lines.drain(before..));
+                    }
+                    continue;
+                }
             }
         }
         html_attrs.push_str(&process_one_attr(attr, var_name, tag, tb, ctx));
+        if let Some(sd) = tb.spread_disp.take() {
+            let d = tb.next_disp();
+            ref_out.push(format!("const {} = {}.r()", d, sd));
+        }
     }
     html_attrs
 }
@@ -10170,13 +10361,15 @@ fn process_one_attr(
                 // next AND on unmount.
                 tb.needs_bind_spread = true;
                 tb.bind_lines
-                    .push(format!("const {} = _bindSpread({}, () => ({}))", d, var_name, expr_text));
+                    .push(format!("const {} = _bindSpread({}, () => ({}), 1)", d, var_name, expr_text));
             } else {
                 // Static spread runs once at mount — capture its disposer.
                 tb.needs_apply_props = true;
                 tb.bind_lines
-                    .push(format!("const {} = _applyProps({}, {})", d, var_name, expr_text));
+                    .push(format!("const {} = _applyProps({}, {}, 1)", d, var_name, expr_text));
             }
+            // The spread's `ref` is applied from the ref tail (`.r()`), #4764.
+            tb.spread_disp = Some(d);
             String::new()
         }
         JSXAttributeItem::Attribute(a) => {
@@ -10578,15 +10771,15 @@ fn attr_setter(
         // Mirrors the JS backend's attrSetter (jsx.ts).
         tb.needs_set_html = true;
         format!("_setHtml({}, {})", var_name, expr)
-    } else if html_attr_name == "value" && (tag == "input" || tag == "textarea") {
-        // `<input>`/`<textarea>` `value`: delegate to the runtime `_setValue`
-        // (= applyValueProp), which assigns the property AND establishes
-        // `defaultValue` on the first application. A bare `el.value = v` sets
-        // only the property, and a property assignment never creates the
-        // `value` ATTRIBUTE that `form.reset()` restores from. Scoped by TAG so
-        // every other element owning a `value` property (`<progress>`,
-        // `<option>`, `<select>`, custom elements) keeps the plain property
-        // assignment. Mirrors the JS backend's attrSetter (jsx.ts).
+    } else if html_attr_name == "value" && is_value_control_tag(tag) {
+        // `<input>`/`<textarea>`/`<select>` `value`: delegate to the runtime
+        // `_setValue` (= applyValueProp). On input/textarea it assigns the
+        // property AND establishes `defaultValue` on the first application; on
+        // a select it records the controlled value the reconcilers re-apply
+        // when the options change (#4820). Scoped by TAG so every other element
+        // owning a `value` property (`<progress>`, `<option>`, custom elements)
+        // keeps the plain property assignment. Mirrors the JS backend's
+        // attrSetter (jsx.ts).
         tb.needs_set_value = true;
         format!("_setValue({}, {})", var_name, expr)
     } else if is_dom_prop(html_attr_name) && !resolve {
@@ -10676,11 +10869,15 @@ fn emit_dynamic_attr(
         } else if html_attr_name == "dangerouslySetInnerHTML" {
             tb.needs_set_html = true;
             format!("(v) => _setHtml({}, v)", var_name)
-        } else if html_attr_name == "value" && (tag == "input" || tag == "textarea") {
+        } else if html_attr_name == "value" && is_value_control_tag(tag) {
             tb.needs_set_value = true;
             format!("(v) => _setValue({}, v)", var_name)
         } else if is_dom_prop(html_attr_name) {
-            format!("(v) => {{ {}.{} = v }}", var_name, html_attr_name)
+            // The same sink the tracked path uses (`attr_setter`), so both
+            // tiers write a DOM property identically and the setter reports
+            // the element to devtools (#4446). Mirrors jsx.ts.
+            tb.needs_set_prop = true;
+            format!("(v) => _setProp({}, \"{}\", v)", var_name, html_attr_name)
         } else {
             tb.needs_set_attr = true;
             format!("(v) => _setAttr({}, \"{}\", v)", var_name, html_attr_name)
@@ -11041,17 +11238,20 @@ fn emit_reactive_text_child(
     } else if let Some(sel) = try_direct_selector_ternary(expr_node, ctx) {
         // Selector-ternary auto-promotion for text children — companion
         // to className path (PR #898). See `try_direct_selector_ternary`.
+        // `_setText` is the raw `.data` write, reported to devtools (#4446).
         let d = tb.next_disp();
+        tb.needs_set_text = true;
         tb.bind_lines.push(format!(
-            "const {} = {}.subscribe({}, (m) => {{ {}.data = (m ? {} : {}) }})",
+            "const {} = {}.subscribe({}, (m) => _setText({}, (m ? {} : {})))",
             d, sel.selector_ref, sel.key_expr, t_var, sel.consequent, sel.alternate
         ));
     } else if let Some(sig_method) = try_direct_signal_method_call(expr_node, ctx) {
         // Signal-method-call auto-promotion. See `try_direct_signal_method_call`.
         tb.needs_bind_direct = true;
+        tb.needs_set_text = true;
         let d = tb.next_disp();
         tb.bind_lines.push(format!(
-            "const {} = _bindDirect({}, (v) => {{ {}.data = v{} }})",
+            "const {} = _bindDirect({}, (v) => _setText({}, v{}))",
             d, sig_method.signal_ref, t_var, sig_method.method_call
         ));
     } else {
@@ -11532,6 +11732,25 @@ fn set_fold_decl_name(declarator: &VariableDeclarator, init: &Expression, ctx: &
             ctx.fold_decl_name = Some(id.name.to_string());
         }
     }
+}
+
+/// Enter a function body: a COMPONENT nested in a callback (`test('…', () => {
+/// function Page() {…} })`) starts at callback depth 0, so its `signal()` /
+/// prop-derived consts are tracked exactly as at module level. Returns the depth
+/// the caller restores on leaving. Mirrors the JS `outerCallbackDepth` reset in
+/// `walkNode`.
+fn enter_component_body(is_component: bool, ctx: &mut Ctx) -> u32 {
+    let outer = ctx.callback_depth;
+    if is_component {
+        ctx.callback_depth = 0;
+    }
+    outer
+}
+
+/// `function Card(…) {…}` — a capitalized function declaration (jsx.ts
+/// `isCapitalizedComponent`'s declaration arm).
+fn is_capitalized_fn_decl(func: &oxc_ast::ast::Function) -> bool {
+    func.id.as_ref().is_some_and(|i| is_capitalized(i.name.as_str()))
 }
 
 fn is_capitalized(name: &str) -> bool {

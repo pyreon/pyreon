@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/http",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Pyreon HTTP client — onion middleware, typed errors, optional schema-validated responses. The transport layer under @pyreon/query.",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/http#readme",
@@ -119,7 +119,7 @@
     "@pyreon/validation": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@pyreon/zero": "workspace:^",
-    "@tanstack/query-core": "^5.107.1",
+    "@tanstack/query-core": "^5.108.6",
     "@vitest/browser-playwright": "^5.1.0",
     "arktype": "^2.2.9",
     "axios": "^1.21.1",
@@ -129,6 +129,9 @@
     "wretch": "^3.0.9",
     "valibot": "^1.5.0",
     "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

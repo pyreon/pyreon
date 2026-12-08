@@ -11,13 +11,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { computeWiring, renderAndroidSrcDirsFile, wireApp } from '../wire'
+import { computeWiring, gradleModuleProblem, renderAndroidDependenciesFile, renderAndroidProguardFile, renderAndroidSrcDirsFile, usedIdentifiers, wireApp } from '../wire'
 import { resolveNativeSources } from '../native-sources'
 
 let root: string
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'pyreon-native-wire-'))
 })
+
 afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
@@ -165,5 +167,125 @@ describe('renderAndroidSrcDirsFile', () => {
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && !l.startsWith('#'))
     expect(parsed).toEqual(wiring.androidSrcDirs)
+  })
+})
+
+// A capability that needs Android artifacts most apps never use (useBackgroundTasks → WorkManager) ships its Kotlin
+// in a USE-gated dir (`pyreon.native.kotlinOptIn`). Wired into every app, it forced the artifact, WorkManager's
+// startup initializer and a Room keep rule on all of them — and a minified release without that rule died at launch
+// (NoSuchMethodException: WorkDatabase_Impl.<init>). The dir, its artifacts and its R8 rules travel together, and
+// only into an app whose source names the capability.
+describe('wire — use-gated (opt-in) Kotlin capabilities', () => {
+  const setup = (source: string): string => {
+    const app = join(root, 'app')
+    writePackage(app, { name: 'my-app', dependencies: { ...APP_DEPS, '@pyreon/hooks': 'latest' } })
+    mkdirSync(join(app, 'src'), { recursive: true })
+    writeFileSync(join(app, 'src', 'App.tsx'), source)
+    const nm = join(app, 'node_modules')
+    installBase(nm)
+    writePackage(
+      join(nm, '@pyreon/hooks'),
+      {
+        name: '@pyreon/hooks',
+        pyreon: {
+          native: {
+            kotlin: 'native/kotlin',
+            kotlinOptIn: [
+              {
+                dir: 'native/kotlin-background',
+                whenUses: ['useBackgroundTasks'],
+                gradle: ['androidx.work:work-runtime:2.10.1'],
+                proguard: 'native/kotlin-background/proguard.pro',
+              },
+            ],
+          },
+        },
+      },
+      ['native/kotlin/com/pyreon/runtime/PyreonHooks.kt', 'native/kotlin-background/com/pyreon/runtime/PyreonWork.kt'],
+    )
+    writeFileSync(join(nm, '@pyreon/hooks/native/kotlin-background/proguard.pro'), '-keep class * extends androidx.room.RoomDatabase { <init>(); }\n')
+
+    return app
+  }
+
+  it('an app that does not use the capability gets neither its sources, its artifacts nor its rules', () => {
+    const app = setup("import { useOnline } from '@pyreon/hooks'\nexport function App() { const net = useOnline() }\n")
+    const wiring = wireApp(app)
+    expect(wiring.brokenDeclarations).toEqual([])
+    expect(wiring.androidSrcDirs.some((d) => d.includes('kotlin-background'))).toBe(false)
+    expect(wiring.androidSrcDirs.some((d) => d.includes(join('hooks', 'native', 'kotlin')))).toBe(true)
+    expect(wiring.androidDependencies).toEqual([])
+    expect(wiring.androidProguardFiles).toEqual([])
+    expect(renderAndroidDependenciesFile(wiring).split('\n').filter((l) => l && !l.startsWith('#'))).toEqual([])
+    expect(renderAndroidProguardFile(wiring)).not.toContain('-keep')
+  })
+
+  it('an app that uses it gets the sources, the artifact and the keep rule together', () => {
+    const app = setup("import { useBackgroundTasks } from '@pyreon/hooks'\nexport function App() { const bg = useBackgroundTasks() }\n")
+    const wiring = wireApp(app)
+    expect(wiring.androidSrcDirs.some((d) => d.endsWith(join('hooks', 'native', 'kotlin-background')))).toBe(true)
+    expect(wiring.androidDependencies).toEqual(['androidx.work:work-runtime:2.10.1'])
+    expect(renderAndroidDependenciesFile(wiring)).toContain('\nandroidx.work:work-runtime:2.10.1\n')
+    expect(renderAndroidProguardFile(wiring)).toContain('-keep class * extends androidx.room.RoomDatabase { <init>(); }')
+  })
+
+  it('matches the name as a whole word, not a prefix of another', () => {
+    const app = setup('export const useBackgroundTasksLater = 1\n')
+    expect(wireApp(app).androidDependencies).toEqual([])
+  })
+
+  it('a declared opt-in dir or rules file that is missing is a broken declaration', () => {
+    const app = setup("useBackgroundTasks()\n")
+    rmSync(join(app, 'node_modules/@pyreon/hooks/native/kotlin-background/proguard.pro'))
+    const res = resolveNativeSources(app)
+    expect(res.brokenDeclarations.map((b) => b.dir.endsWith('proguard.pro'))).toEqual([true])
+    expect(computeWiring(res, new Set(['useBackgroundTasks'])).androidDependencies).toEqual([])
+  })
+})
+
+describe('wire — an app module that cannot take an opt-in capability fails by name', () => {
+  const wiring = { androidDependencies: ['androidx.work:work-runtime:2.10.1'], androidProguardFiles: ['/x/proguard.pro'] }
+  const moduleWith = (gradle: string): string => {
+    const dir = join(root, 'android', 'app')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'build.gradle.kts'), gradle)
+
+    return dir
+  }
+
+  it('a module from before the dependencies/rules files is named, with the fix', () => {
+    const problem = gradleModuleProblem(wiring, moduleWith('dependencies { implementation("x") }\n'))
+    expect(problem).toContain('pyreon-native.dependencies')
+    expect(problem).toContain('pyreon-native-rules.pro')
+    expect(problem).toContain('[Pyreon]')
+  })
+
+  it('a module that reads both files, or an app that uses no opt-in capability, passes', () => {
+    expect(gradleModuleProblem(wiring, moduleWith('file("pyreon-native.dependencies")\nproguardFile("pyreon-native-rules.pro")\n'))).toBeUndefined()
+    expect(gradleModuleProblem({ androidDependencies: [], androidProguardFiles: [] }, moduleWith('plain\n'))).toBeUndefined()
+  })
+})
+
+describe('wire — an opt-in is wired for USE, not for a mention (#4958)', () => {
+  const names = new Set(['WebView', 'useBackgroundTasks'])
+  const used = (source: string, file = 'App.tsx'): string[] => [...usedIdentifiers(file, source, names)].sort()
+
+  it('an import, a JSX element, a call and a reference count', () => {
+    expect(used("import { WebView } from '@pyreon/primitives'\n")).toEqual(['WebView'])
+    expect(used('export const A = () => <WebView html="x" />\n')).toEqual(['WebView'])
+    expect(used('useBackgroundTasks()\n', 'a.ts')).toEqual(['useBackgroundTasks'])
+    expect(used('const Host = WebView\n')).toEqual(['WebView'])
+  })
+
+  it('a comment, a string, a template string or JSX text does not', () => {
+    expect(used('// a WebView later\n/* useBackgroundTasks */\nexport const s = "WebView"\nexport const t = `WebView`\nexport const A = () => <p>WebView</p>\n')).toEqual([])
+  })
+
+  it('a longer name containing it does not', () => {
+    expect(used('export const FlowWebViewish = 1\nuseBackgroundTasksLater()\n')).toEqual([])
+  })
+
+  it('a file that does not parse falls back to a whole-word match (errs toward wiring)', () => {
+    expect(used('this is <<< not code WebView', 'broken.tsx')).toEqual(['WebView'])
   })
 })

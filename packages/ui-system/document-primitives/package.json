@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/document-primitives",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Rocketstyle document components — render in browser, export to 18 formats",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/ui-system/document-primitives#readme",
@@ -66,7 +66,7 @@
     "esbuild": "^0.28.2"
   },
   "engines": {
-    "node": ">= 22"
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

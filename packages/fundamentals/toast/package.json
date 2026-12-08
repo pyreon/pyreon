@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/toast",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Imperative toast notifications for Pyreon — no provider needed",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/toast#readme",
@@ -13,7 +13,9 @@
     "directory": "packages/fundamentals/toast"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "main": "./lib/index.js",
   "module": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
@@ -32,12 +34,14 @@
       "bun": "./src/internal.ts",
       "import": "./lib/internal.js",
       "types": "./lib/types/internal.d.ts"
-    }
+    },
+    "./styles.css": "./styles.css"
   },
   "files": [
     "lib",
     "!lib/analysis",
     "src",
+    "styles.css",
     "README.md",
     "LICENSE",
     "native/swift",
@@ -75,6 +79,9 @@
     "react-dom": "^19.3.1",
     "react-hot-toast": "^2.6.1",
     "sonner": "^2.0.8"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

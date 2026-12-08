@@ -51,6 +51,7 @@ import {
   swiftIdent,
 } from '@pyreon/native-compiler/plugin-api'
 import { MUTATION_TYPE } from './names'
+import { invalidatesStatements } from './client'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -84,6 +85,15 @@ interface MutationBinding {
   readonly type: TypeIR
   readonly source: MutationSource
   readonly options: Callbacks
+  /** Native query-key roots a success invalidates — read from `ep.mutation({ invalidates: [getX, listX] })`. */
+  readonly invalidates: readonly string[]
+  /**
+   * The declared type admits `undefined` (`useMutation<Reply | undefined>`): an answer the source resolves as `undefined`
+   * (`@pyreon/http`'s `.json()` for a 204) settles as success with no data. Without it the declared type promises a
+   * value, so such an answer stays a decode error — the web would hand the author `undefined` where the type said it
+   * cannot be, and the `r.name` after it throws there.
+   */
+  readonly admitsUndefined: boolean
 }
 
 interface MutationFacts {
@@ -129,10 +139,6 @@ export function scanMutations(scan: ModuleScan): void {
 
 /** Options with no native counterpart, and why — named rather than dropped. */
 const UNLOWERED_OPTIONS: ReadonlyMap<string, string> = new Map([
-  [
-    'invalidates',
-    'native queries are self-contained containers with no shared client to invalidate — a mounted query does not re-fetch. Call its `refetch()` from `onSuccess` instead',
-  ],
   ['onMutate', 'an optimistic-update context has no native carrier'],
   ['retry', 'native mutations run once (the web default is no retry, too)'],
   ['retryDelay', 'native mutations run once'],
@@ -254,9 +260,18 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
   const arg = unwrapTypeLayers(ctx.args[0] as AnyNode) as AnyNode
   let source: MutationSource | undefined
   let options: Callbacks = {}
+  let invalidates: string[] = []
+  // `useMutation({ invalidates: [key, …] })`: web query keys, invalidated on success before the author's `onSuccess`.
+  let optionInvalidates: readonly StatementIR[] = []
   const endpointOptions = (opts: AnyNode | undefined): void => {
     for (const prop of (opts?.type === 'ObjectExpression' ? (opts.properties as AnyNode[]) : []) ?? []) {
       const key = prop.type === 'SpreadElement' ? undefined : propName(prop)
+      if (key === 'invalidates') {
+        const roots = invalidationRoots(prop.value as AnyNode, ctx)
+        if (typeof roots === 'string') report(`\`.mutation({ invalidates })\` is IGNORED on iOS and Android: ${roots}`)
+        else invalidates = roots
+        continue
+      }
       if (key !== undefined) report(`\`.mutation({ ${key} })\` is IGNORED on iOS and Android (${UNLOWERED_OPTIONS.get(key) ?? 'it has no native counterpart'}).`)
     }
   }
@@ -308,9 +323,20 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
         }
         continue
       }
+      if (key === 'invalidates') {
+        // `@pyreon/query`'s shorthand: on success, invalidate each key BEFORE the author's `onSuccess` runs.
+        const verdict = invalidatesStatements(prop.value as AnyNode, ctx)
+        if ('refused' in verdict) report(`option \`invalidates\` is IGNORED on iOS and Android: ${verdict.refused}.`)
+        else optionInvalidates = verdict.statements
+        continue
+      }
       report(`option \`${key}\` is IGNORED on iOS and Android (${UNLOWERED_OPTIONS.get(key) ?? 'it has no native counterpart'}).`)
     }
     options = readCallbacks(arg, 'useMutation', report, parse)
+    if (optionInvalidates.length > 0) {
+      const own = options.onSuccess
+      options = { ...options, onSuccess: { params: own?.params ?? [], body: [...optionInvalidates, ...(own?.body ?? [])] } }
+    }
   }
   if (source === undefined) {
     report(
@@ -319,8 +345,13 @@ export function recognizeMutation(_call: CallSite, ctx: ParseContext): ExtDeclSp
 
     return null
   }
-  const type = ctx.typeArg()
-  mutationFacts(ctx).bindings.set(name, { type, source, options })
+  const declared = ctx.typeArg()
+  // `Reply | undefined` is a `Reply` container whose call sites may settle with no data (see `admitsUndefined`).
+  const nullish = (b: TypeIR): boolean => b.kind === 'undefined' || b.kind === 'null'
+  const admitsUndefined = declared.kind === 'union' && declared.branches.some(nullish) && declared.branches.some((b) => !nullish(b))
+  const kept = admitsUndefined && declared.kind === 'union' ? declared.branches.filter((b) => !nullish(b)) : []
+  const type: TypeIR = !admitsUndefined ? declared : kept.length === 1 ? (kept[0] as TypeIR) : { kind: 'union', branches: kept }
+  mutationFacts(ctx).bindings.set(name, { type, source, options, invalidates, admitsUndefined })
 
   return { type: MUTATION_TYPE, payload: { type } as never }
 }
@@ -369,12 +400,14 @@ interface MutateCallPayload {
   readonly hasUpload?: boolean
   /** Middleware wrapped around the send (see {@link MutateRequest.middleware}); its expression is the LAST arg. */
   readonly hasMiddleware?: boolean
-  /** A 204 resolves with no data (see {@link MutateRequest.noContent}). */
-  readonly noContent?: boolean
+  /** A 204 (`true`) or any answer without JSON (`'empty'`) resolves with no data (see {@link MutateRequest.noContent}). */
+  readonly noContent?: true | 'empty'
+  /** The request deadline in milliseconds. */
+  readonly timeoutMs?: number
   readonly options: Callbacks
   readonly call: Callbacks
-  /** The query-key root a success invalidates (see {@link MutateQueryEffects}). */
-  readonly invalidates?: string
+  /** The query-key roots a success invalidates (see {@link MutateQueryEffects}). */
+  readonly invalidates?: readonly string[]
   /** The optimistic patch's fields; its key and their values are the LAST args, in that order. */
   readonly optimistic?: readonly { readonly name: string; readonly type: TypeIR }[]
 }
@@ -408,6 +441,9 @@ export const recognizeMutateCall: MethodCallRecognizer = (site, ctx) => {
     allowRuntimeParams: true,
     streaming: false,
     runtimeValues: true,
+    // The send runs through the client's `use: [...]` and its status check, so a non-2xx rejects with the source's
+    // error (`@pyreon/http`'s `HttpError`) rather than a bare status.
+    middleware: true,
   })
   if (resolved === null) return null
   // The response decodes into `useMutation<T>`'s T: record it, so the endpoint's `response` schema refines T's number
@@ -415,7 +451,50 @@ export const recognizeMutateCall: MethodCallRecognizer = (site, ctx) => {
   // schema an integer-default field is named (#3956).
   if (!isVoid(binding.type)) ctx.recordDecode(binding.type, resolved.response)
 
-  return mutateCallSpec(site, ctx, { name, type: binding.type, options: binding.options }, resolved)
+  const effects = binding.invalidates.length > 0 ? { invalidates: binding.invalidates } : undefined
+
+  // A source that resolves an answer without JSON as `undefined` (`@pyreon/http`'s `.json()`): the web mutation SUCCEEDS
+  // with no data, so the native one does too — when the declared type admits it (see `admitsUndefined`).
+  const request: MutateRequest = resolved.emptyAsUndefined === true && binding.admitsUndefined ? { ...resolved, noContent: 'empty' } : resolved
+
+  return mutateCallSpec(site, ctx, { name, type: binding.type, options: binding.options }, request, effects)
+}
+
+/**
+ * `ep.mutation({ invalidates: [getX, listX] })` → the native query-key ROOT of each target: `GET:` + its URL up to
+ * the first path parameter. A native query is keyed on `GET:<url>`, and `PyreonQueryCache` invalidates a root, every
+ * key under it as a path segment (`/…`), its query strings (`?…`) and the `:`-scoped keys — so `GET:https://h/books`
+ * refreshes the list AND every `/books/:id`, the same set the web's key prefixes match. A message when a target
+ * cannot be read (not a same-file GET endpoint).
+ */
+const ROOT_SENTINEL = 'pyreon-invalidation-root'
+
+function invalidationRoots(node: AnyNode, ctx: ParseContext): string[] | string {
+  const list = unwrapTypeLayers(node) as AnyNode
+  if (list?.type !== 'ArrayExpression') return 'pass an array literal of same-file endpoints, `[listX, getX]`.'
+  const roots: string[] = []
+  for (const el of (list.elements as AnyNode[] | undefined) ?? []) {
+    const target = unwrapTypeLayers(el) as AnyNode
+    const name = target?.type === 'Identifier' ? (target.name as string) : undefined
+    if (name === undefined || !ctx.requests.has(name)) return 'each entry must name a same-file `@pyreon/http` endpoint.'
+    const decl = ctx.unwrap(ctx.resolveStatic(target)) as AnyNode
+    const spec = decl?.type === 'CallExpression' ? ctx.staticString((decl.arguments as AnyNode[] | undefined)?.[0]) : null
+    const [method, path] = spec === null ? [] : [spec.slice(0, spec.indexOf(' ')), spec.slice(spec.indexOf(' ') + 1)]
+    if (method !== 'GET' || path === undefined) return `\`${name}\` is not a \`GET\` endpoint — only queries are cached natively.`
+    // A sentinel for each path parameter: the root is the URL up to the first one.
+    const names = [...path.matchAll(/(?<!\\):([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1] as string)
+    const prop = (key: string, value: AnyNode): AnyNode => ({ type: 'Property', key: { type: 'Identifier', name: key }, value, kind: 'init', computed: false, shorthand: false, method: false })
+    const arg: AnyNode | undefined =
+      names.length === 0
+        ? undefined
+        : { type: 'ObjectExpression', properties: [prop('params', { type: 'ObjectExpression', properties: names.map((n) => prop(n, { type: 'Literal', value: ROOT_SENTINEL })) })] }
+    const resolved = ctx.requests.resolve(name, arg, { allowRuntimeParams: true, streaming: false })
+    if (resolved === null) return `\`${name}\` does not resolve to a native request.`
+    const cut = resolved.url.indexOf(`/${ROOT_SENTINEL}`)
+    roots.push(`GET:${cut === -1 ? resolved.url : resolved.url.slice(0, cut)}`)
+  }
+
+  return [...new Set(roots)]
 }
 
 /** The request one `mutate` call site sends — a resolved endpoint call, or a request another plugin built itself. */
@@ -439,8 +518,13 @@ export interface MutateRequest {
    * `undefined` for a 204 does (`@pyreon/feature`'s create / update). The container then settles through its `orEmpty`
    * entry points: `data` stays nil, the status is `success`, `onSuccess` receives the absent value, and an awaited
    * `mutateAsync` is `T | undefined`. Ignored for a mutation that decodes nothing.
+   *
+   * `true` is that rule for a 204 only (a helper that tests `res.status === 204`); `'empty'` is `@pyreon/http`'s
+   * `.json()` rule — a bodyless status (204 / 205 / 304) or an empty body (`PyreonHttpResponse.isNoContent`).
    */
-  readonly noContent?: boolean | undefined
+  readonly noContent?: boolean | 'empty' | undefined
+  /** The request deadline in milliseconds (`ResolvedRequest.timeoutMs`). */
+  readonly timeoutMs?: number | undefined
 }
 
 /** The container a call site settles: its binding, the decoded type, and the callbacks its declaration carried. */
@@ -462,7 +546,8 @@ export interface MutateBinding {
  *   type differs drops the optimistic write for that call, NAMED, and the request and invalidation still lower.
  */
 export interface MutateQueryEffects {
-  readonly invalidates: string
+  /** One key root, or several (each invalidated on success). */
+  readonly invalidates: string | readonly string[]
   readonly optimistic?: {
     readonly key: ExprIR
     readonly fields: readonly { readonly name: string; readonly type: TypeIR; readonly value: ExprIR }[]
@@ -513,7 +598,7 @@ export function mutateCallSpec(
   const headerExprNames = Object.keys(resolved.headerExprs ?? {})
   const optimistic = effects?.optimistic
   const args = requestArgs(resolved, headerExprNames, optimistic)
-  const noContent = resolved.noContent === true && !isVoid(binding.type)
+  const noContent = resolved.noContent !== undefined && resolved.noContent !== false && !isVoid(binding.type) ? resolved.noContent : undefined
   const payload: MutateCallPayload = {
     binding: name,
     type: binding.type,
@@ -526,10 +611,11 @@ export function mutateCallSpec(
     hasBodyExpr: resolved.bodyExpr !== undefined,
     ...(resolved.upload !== undefined ? { hasUpload: true } : {}),
     ...(resolved.middleware !== undefined ? { hasMiddleware: true } : {}),
-    ...(noContent ? { noContent: true } : {}),
+    ...(noContent !== undefined ? { noContent } : {}),
+    ...(resolved.timeoutMs !== undefined ? { timeoutMs: resolved.timeoutMs } : {}),
     options: binding.options,
     call,
-    ...(effects !== undefined ? { invalidates: effects.invalidates } : {}),
+    ...(effects !== undefined ? { invalidates: typeof effects.invalidates === 'string' ? [effects.invalidates] : effects.invalidates } : {}),
     ...(optimistic !== undefined ? { optimistic: optimistic.fields.map((f) => ({ name: f.name, type: f.type })) } : {}),
   }
   // Only an AWAITED `mutateAsync` is the throwing, value-returning form; an un-awaited one is a fire-and-forget
@@ -540,6 +626,10 @@ export function mutateCallSpec(
 }
 
 const payloadOf = (e: ExtExprIR): MutateCallPayload => e.payload as unknown as MutateCallPayload
+
+/** The runtime test for an answer that resolves with no data (see {@link MutateRequest.noContent}). */
+const swiftNoContent = (rule: true | 'empty'): string => (rule === 'empty' ? '__response.isNoContent' : '__response.status == 204')
+const kotlinNoContent = (rule: true | 'empty'): string => (rule === 'empty' ? '__response.isNoContent' : '__response.status == 204')
 
 /** Whether the mutation decodes nothing (no `useMutation<T>`): the response is checked, not read. */
 const isVoid = (t: TypeIR): boolean => t.kind === 'unknown' || t.kind === 'undefined'
@@ -564,6 +654,7 @@ function partsOf(e: ExtExprIR, url: (literal: string | undefined, expr: ExprIR |
     body: p.body,
     bodyExpr,
     upload,
+    timeoutMs: p.timeoutMs,
   }
 }
 
@@ -664,7 +755,7 @@ function swiftSend(e: ExtExprIR, ctx: EmitContext, request: string): string {
   const p = payloadOf(e)
   const type = p.type
   const mw = middlewareOf(e)
-  if (mw === undefined && p.noContent !== true) {
+  if (mw === undefined && p.noContent === undefined) {
     if (isVoid(type)) return `_ = try await PyreonHttp.call(${request})`
 
     return `try await PyreonHttp.call(${request}).decode(${ctx.typeText(type)}.self)`
@@ -674,7 +765,7 @@ function swiftSend(e: ExtExprIR, ctx: EmitContext, request: string): string {
   // `try` leads the whole expression: Swift rejects it to the right of the ternary's operator.
   const decode = `__response.decode(${ctx.typeText(type)}.self)`
 
-  return `${send}; return try ${p.noContent === true ? `__response.status == 204 ? nil : ${decode}` : decode}`
+  return `${send}; return try ${p.noContent !== undefined ? `${swiftNoContent(p.noContent)} ? nil : ${decode}` : decode}`
 }
 
 /**
@@ -683,13 +774,17 @@ function swiftSend(e: ExtExprIR, ctx: EmitContext, request: string): string {
  */
 function swiftOperation(e: ExtExprIR, ctx: EmitContext, optimistic: boolean): string {
   const p = payloadOf(e)
-  if (p.invalidates === undefined) return `{ __request in ${swiftSend(e, ctx, '__request')} }`
-  const root = ctx.stringLiteral(p.invalidates)
-  if (!optimistic) {
-    return `{ __request in try await PyreonQueryCache.shared.settleMutation(invalidating: ${root}) { ${swiftSend(e, ctx, '__request')} } }`
-  }
+  if (p.invalidates === undefined || p.invalidates.length === 0) return `{ __request in ${swiftSend(e, ctx, '__request')} }`
+  // Several roots nest: the innermost settle runs the send, and each one invalidates its root on success.
+  const settle = (inner: string, rollback: string | undefined): string =>
+    (p.invalidates as readonly string[]).reduceRight(
+      (body, root, i) =>
+        `try await PyreonQueryCache.shared.settleMutation(invalidating: ${ctx.stringLiteral(root)}${i === 0 && rollback !== undefined ? `, rollback: ${rollback}` : ''}) { ${body} }`,
+      inner,
+    )
+  if (!optimistic) return `{ __request in ${settle(swiftSend(e, ctx, '__request'), undefined)} }`
 
-  return `{ __input in try await PyreonQueryCache.shared.settleMutation(invalidating: ${root}, rollback: __input.1) { ${swiftSend(e, ctx, '__input.0')} } }`
+  return `{ __input in ${settle(swiftSend(e, ctx, '__input.0'), '__input.1')} }`
 }
 
 /** The Kotlin statements: the blocking send off the main thread (through the middleware), then the decode (`null` on a 204 for `noContent`). */
@@ -697,7 +792,7 @@ function kotlinSend(e: ExtExprIR, ctx: EmitContext, request: string): string {
   const p = payloadOf(e)
   const type = p.type
   const mw = middlewareOf(e)
-  if (mw === undefined && p.noContent !== true) {
+  if (mw === undefined && p.noContent === undefined) {
     const send = `withContext(Dispatchers.IO) { PyreonHttp.call(${request}, fallback = PyreonHttpOkHttp) }`
     if (isVoid(type)) return `${send}; Unit`
 
@@ -707,17 +802,21 @@ function kotlinSend(e: ExtExprIR, ctx: EmitContext, request: string): string {
   if (isVoid(type)) return `${send}; Unit`
   const decode = `PyreonJson.decode<${ctx.typeText(type)}>(__response.body)`
 
-  return `${send}; ${p.noContent === true ? `if (__response.status == 204) null else ${decode}` : decode}`
+  return `${send}; ${p.noContent !== undefined ? `if (${kotlinNoContent(p.noContent)}) null else ${decode}` : decode}`
 }
 
 /** The Kotlin operation lambda — through `PyreonQueryCache.settleMutation` when the call invalidates queries. */
 function kotlinOperation(e: ExtExprIR, ctx: EmitContext, optimistic: boolean): string {
   const p = payloadOf(e)
-  if (p.invalidates === undefined) return `{ __r -> ${kotlinSend(e, ctx, '__r')} }`
-  const root = ctx.stringLiteral(p.invalidates)
-  if (!optimistic) return `{ __r -> PyreonQueryCache.settleMutation(${root}) { ${kotlinSend(e, ctx, '__r')} } }`
+  if (p.invalidates === undefined || p.invalidates.length === 0) return `{ __r -> ${kotlinSend(e, ctx, '__r')} }`
+  const settle = (inner: string, rollback: string | undefined): string =>
+    (p.invalidates as readonly string[]).reduceRight(
+      (body, root, i) => `PyreonQueryCache.settleMutation(${ctx.stringLiteral(root)}${i === 0 && rollback !== undefined ? `, ${rollback}` : ''}) { ${body} }`,
+      inner,
+    )
+  if (!optimistic) return `{ __r -> ${settle(kotlinSend(e, ctx, '__r'), undefined)} }`
 
-  return `{ __r -> PyreonQueryCache.settleMutation(${root}, __r.second) { ${kotlinSend(e, ctx, '__r.first')} } }`
+  return `{ __r -> ${settle(kotlinSend(e, ctx, '__r.first'), '__r.second')} }`
 }
 
 /** `PyreonQueryCache.shared.setQueryData(key, as: T.self, { … })` — evaluated at the call site, with the request. */
@@ -740,7 +839,7 @@ function swiftEmit(e: ExtExprIR, ctx: EmitContext, method: 'mutate' | 'mutateAsy
     WHERE(e),
   )})`
   const extra: string[] = []
-  const noContent = p.noContent === true
+  const noContent = p.noContent !== undefined
   const options = swiftCallbacks(p.options, p.type, ctx, noContent)
   const call = swiftCallbacks(p.call, p.type, ctx, noContent)
   if (options !== undefined) extra.push(`options: ${options}`)
@@ -762,7 +861,7 @@ function kotlinEmit(e: ExtExprIR, ctx: KotlinEmitContext, awaited: boolean): str
     WHERE(e),
   )})`
   const extra: string[] = []
-  const noContent = p.noContent === true
+  const noContent = p.noContent !== undefined
   const options = kotlinCallbacks(p.options, p.type, ctx, noContent)
   const call = kotlinCallbacks(p.call, p.type, ctx, noContent)
   if (options !== undefined) extra.push(`options = ${options}`)
@@ -797,7 +896,7 @@ export const mutateAsyncExpr: ExprEmitter = {
     type: (e) => {
       const p = payloadOf(e)
       if (isVoid(p.type)) return { kind: 'undefined' }
-      return p.noContent === true ? { kind: 'union', branches: [p.type, { kind: 'undefined' }] } : p.type
+      return p.noContent !== undefined ? { kind: 'union', branches: [p.type, { kind: 'undefined' }] } : p.type
     },
   },
 }

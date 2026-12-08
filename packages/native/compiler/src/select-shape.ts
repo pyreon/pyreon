@@ -16,6 +16,7 @@
  * not known the field is not read, and that is said by name.
  */
 
+import { accessorBody } from './block-accessor-lift'
 import type { ExprIR, StructIR, TypeIR } from './types'
 
 export type SelectOptionField = 'value' | 'label' | 'disabled'
@@ -51,7 +52,7 @@ export function resolveSelectOptions(
     warnings.push('<Select> needs `options` — a native picker with no choices renders empty.')
     return { options: { kind: 'literal', items: [] }, warnings }
   }
-  const src = options.kind === 'arrow' && options.params.length === 0 ? options.body : options
+  const src = accessorBody(options, warnings)
   if (src.kind === 'array') {
     const items: Array<{ value: ExprIR; label: ExprIR; disabled?: ExprIR }> = []
     for (const el of src.elements) {

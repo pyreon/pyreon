@@ -4,8 +4,9 @@
  *
  *  1. no options            → `slot.def`, the locale's default formatter
  *  2. a string preset       → `slot.named`, a per-slot `Map<string, F>`
- *  3. an options object     → `slot.weak` (identity: hoisted / `const` option
- *                             objects), then `slot.keyed` (a structural key
+ *  3. an options object     → `slot.seen` (identity, a ring of the last few
+ *                             objects: hoisted / `const` option objects),
+ *                             then `slot.keyed` (a structural key
  *                             built without `JSON.stringify`, for inline
  *                             literals), then construct.
  *
@@ -14,8 +15,8 @@
  * and 2 and for an identity hit; an inline literal allocates its key string.
  *
  * Every table is bounded (leak class C): locales FIFO, variants FIFO, presets
- * FIFO, structural keys FIFO. The WeakMap holds option objects weakly, so it
- * cannot outlive the caller's objects.
+ * FIFO, structural keys FIFO, and the identity ring holds at most
+ * `IDENTITY_RING` option objects per slot, overwritten oldest first.
  *
  * `variant` is the second axis a formatter depends on besides the locale: the
  * time zone for dates, the currency for currency, the unit for units, `''`
@@ -32,9 +33,20 @@ export const OPTIONS_CAP = 64
 export interface Slot<F> {
   def: F | undefined
   named: Map<string, F> | undefined
-  weak: WeakMap<object, F> | undefined
+  /** The last {@link IDENTITY_RING} option objects seen, and what each resolved to: hoisted objects hit here by `===`. */
+  seen: (object | undefined)[] | undefined
+  made: (F | undefined)[] | undefined
+  /** Next ring position to overwrite. */
+  next: number
   keyed: Map<string, F> | undefined
 }
+
+/**
+ * How many option objects a slot recognises by identity. A ring of strong references, overwritten oldest first, so
+ * it is bounded by construction; a WeakMap would cost an insert (and garbage-collector work) for every inline literal,
+ * an object that is never seen again.
+ */
+export const IDENTITY_RING = 4
 
 /** Builds one formatter. A static function (not a per-call closure). */
 export type Builder<F> = (locale: string, variant: string, options: object | string | undefined) => F
@@ -62,7 +74,7 @@ function slotFor<F>(table: Table<F>, locale: string, variant: string): Slot<F> {
   let slot = variants.get(variant)
   if (slot === undefined) {
     if (variants.size >= VARIANT_CAP) evictOldest(variants)
-    slot = { def: undefined, named: undefined, weak: undefined, keyed: undefined }
+    slot = { def: undefined, named: undefined, seen: undefined, made: undefined, next: 0, keyed: undefined }
     variants.set(variant, slot)
   }
 
@@ -116,6 +128,18 @@ export function guarded<F>(build: Builder<F>): Builder<F> {
   }
 }
 
+/** The formatter of a preset name, kept per slot (bounded by `OPTIONS_CAP`, oldest out first). */
+function resolveNamed<F>(table: Table<F>, slot: Slot<F>, locale: string, variant: string, name: string): F {
+  const named = slot.named ?? (slot.named = new Map())
+  const hit = named.get(name)
+  if (hit !== undefined) return hit
+  const made = table.build(locale, variant, name)
+  if (named.size >= OPTIONS_CAP) evictOldest(named)
+  named.set(name, made)
+
+  return made
+}
+
 /** Resolve the cached formatter for `(locale, variant, options)`, constructing it on a miss. */
 export function resolve<F>(
   table: Table<F>,
@@ -131,33 +155,25 @@ export function resolve<F>(
   if (options === undefined || options === null) {
     return slot.def ?? (slot.def = table.build(locale, variant, undefined))
   }
-  if (typeof options === 'string') {
-    const named = slot.named ?? (slot.named = new Map())
-    const hit = named.get(options)
-    if (hit !== undefined) return hit
-    const made = table.build(locale, variant, options)
-    if (named.size >= OPTIONS_CAP) evictOldest(named)
-    named.set(options, made)
-
-    return made
-  }
-  const weak = slot.weak ?? (slot.weak = new WeakMap())
-  const byIdentity = weak.get(options)
-  if (byIdentity !== undefined) return byIdentity
+  if (typeof options === 'string') return resolveNamed(table, slot, locale, variant, options)
+  const seen = slot.seen ?? (slot.seen = [undefined, undefined, undefined, undefined])
+  const ring = slot.made ?? (slot.made = [undefined, undefined, undefined, undefined])
+  for (let i = 0; i < IDENTITY_RING; i++) if (seen[i] === options) return ring[i] as F
   const key = structuralKey(options)
-  if (key === '') {
-    const def = slot.def ?? (slot.def = table.build(locale, variant, undefined))
-    weak.set(options, def)
-    return def
+  let made: F | undefined
+  if (key === '') made = slot.def ?? (slot.def = table.build(locale, variant, undefined))
+  else {
+    const keyed = slot.keyed ?? (slot.keyed = new Map())
+    made = keyed.get(key)
+    if (made === undefined) {
+      made = table.build(locale, variant, options)
+      if (keyed.size >= OPTIONS_CAP) evictOldest(keyed)
+      keyed.set(key, made)
+    }
   }
-  const keyed = slot.keyed ?? (slot.keyed = new Map())
-  let made = keyed.get(key)
-  if (made === undefined) {
-    made = table.build(locale, variant, options)
-    if (keyed.size >= OPTIONS_CAP) evictOldest(keyed)
-    keyed.set(key, made)
-  }
-  weak.set(options, made)
+  seen[slot.next] = options
+  ring[slot.next] = made
+  slot.next = (slot.next + 1) % IDENTITY_RING
 
   return made
 }

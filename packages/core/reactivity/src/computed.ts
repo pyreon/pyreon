@@ -341,6 +341,12 @@ export interface ComputedOptions<T> {
    */
   equals?: (prev: T, next: T) => boolean
   /**
+   * Debug name — shows up in devtools (the reactive graph and inspector).
+   * `@pyreon/vite-plugin` injects it for `const x = computed(…)`, as it does for
+   * signals; dev-only, it is never read in a production build.
+   */
+  name?: string
+  /**
    * @internal Source location injected by `@pyreon/vite-plugin` at build time.
    * When present the runtime skips the `new Error().stack` capture in
    * `_rdRegister` — saves ~2.2us per computed creation when devtools is active.
@@ -480,7 +486,7 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
       'derived',
       node,
       node,
-      undefined,
+      options?.name,
       options?.__sourceLocation ?? _captureCallerLocation(1),
     )
     Object.defineProperty(node, '__pxRdId', { value: id, enumerable: false, configurable: true })

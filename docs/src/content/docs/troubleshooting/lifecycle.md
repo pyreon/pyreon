@@ -240,6 +240,12 @@ Sibling boundaries unmount in renderer order (keyed `<For>` removals, `<Show>` f
 
 ---
 
+### [FIXED, 2026-11] "Nearest" read off a module-level stack at DISPATCH time (#4831)
+
+A frame pushed at setup and popped at UNMOUNT stays on the stack for the component's whole life, so the top at any later moment is the last frame MOUNTED, not the one enclosing the code that failed. `<ErrorBoundary>` used exactly that: a component throwing next to a mounted boundary rendered the sibling's fallback, an async component's rejection went to whichever boundary mounted last, and a rejected `<Defer>` chunk (rethrown from a reactive re-run) reached none. **Rule: resolve "nearest" through the owner chain (`provide` + `useContext`), which mirrors the tree; code that fails LATER captures the resolution at setup (`nearestErrorBoundary()` in `Defer`) or re-enters the owner (`runWithContextOwner(asyncOwner, …)` for async components).** A setup-time stack read is safe only while the frame is pushed for the duration of the subtree's synchronous mount. Locks: `runtime-dom/src/tests/error-boundary-nearest.test.ts` (bisect-verified: restoring the stack fails the sibling/async/fallback specs; dropping Defer's capture fails the Defer specs).
+
+---
+
 ### Position-based pop on SSR and compat context stacks
 
 Client context is owner-based (`provide()` writes onto the component's `EffectScope`), so this does not apply to client `provide()`/`useContext()`. It does apply to the SSR request-scoped stack (`pushContext`/`popContext`) and the `*-compat` layers' own stacks: capture the pushed frame and remove it by identity with `removeContextFrame`. Reference: `packages/core/core/src/context.ts:removeContextFrame`; `packages/core/runtime-dom/src/tests/ctx-stack-growth-repro.test.tsx`.
@@ -403,6 +409,12 @@ A module-level `Map` is correctly app-wide in a browser, where one process serve
 ### PMTC: unmapped member calls falling through to a verbatim emit
 
 Both emitters dispatch member calls through a `switch (prop)` with no `default:`, so an unmapped method (`xs.toSorted()`) was re-emitted verbatim and failed swiftc/kotlinc with no warning, in statement and expression position alike (one emitter serves both). A blanket fallthrough warning is wrong because many methods (`map`, `filter`, `reduce`, `split`, `padStart`, …) compile unchanged. The gate is an explicit set of JS array/string methods with no lowering (`UNMAPPED_ARRAY_METHODS`, `UNMAPPED_STRING_METHODS`), checked only against a provably array or string receiver. A mapped method whose shape does not match can still break out of its case, so `xs.sort()` warns inside its own case (`unloweredSortWarning`). `codePointAt` is in the set even though Kotlin compiles it: Java's version throws out of bounds where JS returns `undefined`. Reference: `packages/native/compiler/src/unlowered-props.ts`; `native-emit-correctness.test.ts`, `closed-set-totality.test.ts` (no set member has a `case`), `native-idiom-sweep.test.ts`.
+
+---
+
+### PMTC: an IR sentinel read as a value.
+
+A multi-statement arrow keeps its statements in `stmts` and an empty-literal `body` sentinel; every accessor position unwrapped a zero-parameter arrow to `body`, so a block-bodied accessor (`each={() => { const kept = …; return kept }}`, `when`, a text child) lowered to `""` on both targets with no warning (#4950). A sentinel field must never reach an emitter as data: read the real field, or name the shape. Fix: `block-accessor-lift.ts` lifts a component-scope block accessor (every path returning a non-JSX value) into a synthetic `computed`; every reader of a zero-parameter arrow's value — in the compiler AND in every package plugin — goes through ONE helper, `accessorBody` (exported from `plugin-api`; a plugin passes its context's `warnOnce`), which names whatever is left. Five compiler readers had each taken `.body` themselves, and fixing one left four silent; the review then found five more in the charts and flow plugins (`"".enumerated()`, `svgPath: ""`). `native-block-accessor-readers.test.ts` parses the compiler's and every `native-plugin` source and fails on any `.body` (or `{ body }`) read of a value narrowed to `kind === 'arrow'` with zero params, outside the helper. A block arrow on a user component's prop the component declares as a VALUE is named on both targets (`blockOnValuePropWarning`). Related: a Kotlin `derivedStateOf` that reads a prop or a plain `value` binding must be `remember`ed keyed on them, or it keeps the first composition's values. Lock: `native-block-accessor.test.ts`, `native-block-accessor-readers.test.ts`.
 
 ---
 

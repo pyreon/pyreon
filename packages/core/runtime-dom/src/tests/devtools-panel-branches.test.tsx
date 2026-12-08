@@ -222,11 +222,10 @@ describe('the panel writes true prose about the graph', () => {
     dt().reactive.showOverlay()
     tab('Inspect')
     const t = bodyText()
-    expect(t).toMatch(/No element selected|displays/i)
+    expect(t).toMatch(/No element selected|shows/i)
   })
 
-  it('names an element that displays NO tracked reactive text', () => {
-    // Static text, attributes and multi-signal expressions are not correlated.
+  it('names an element that shows NO reactive value', () => {
     // Saying "none" and why beats saying nothing, which reads as a failure.
     dt().reactive.activate()
     const dispose = mount(h('p', { class: 'static' }, 'plain text'), container)
@@ -235,7 +234,7 @@ describe('the panel writes true prose about the graph', () => {
     const el = query<HTMLElement>(container, '.static')
     el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     const t = bodyText()
-    expect(t).toMatch(/displays no tracked reactive text|No element selected/i)
+    expect(t).toMatch(/shows no reactive value|No element selected/i)
     dispose()
   })
 

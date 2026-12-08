@@ -38,6 +38,29 @@ public protocol PyreonAuthBrowser: AnyObject {
     func authorize(url: URL, redirectUri: String) async throws -> URL
 }
 
+/// The live containers, by stored-session key (client and issuer), so a sign-out reaches every
+/// instance over the session it removes. Weak: an instance the app drops is not kept alive, and a
+/// released one is pruned on every access (a key with none left is removed), so the table is
+/// bounded by the live instances.
+@available(iOS 17.0, macOS 14.0, *)
+@MainActor
+enum PyreonOidcInstances {
+    final class Ref { weak var auth: PyreonOidcAuth?; init(_ a: PyreonOidcAuth) { auth = a } }
+    private static var live: [String: [Ref]] = [:]
+
+    static func add(_ a: PyreonOidcAuth) {
+        live[a.storedSessionKey, default: []].removeAll { $0.auth == nil }
+        live[a.storedSessionKey, default: []].append(Ref(a))
+    }
+
+    static func others(of a: PyreonOidcAuth) -> [PyreonOidcAuth] {
+        let key = a.storedSessionKey
+        let refs = (live[key] ?? []).filter { $0.auth != nil }
+        live[key] = refs.isEmpty ? nil : refs
+        return refs.compactMap(\.auth).filter { $0 !== a }
+    }
+}
+
 @available(iOS 17.0, macOS 14.0, *)
 @MainActor
 @Observable
@@ -101,6 +124,7 @@ public final class PyreonOidcAuth {
     /// Per client AND issuer: another instance with the same client id at another provider must
     /// not read, overwrite or delete this one's stored session.
     private var sessionKey: String { "pyreon.auth.session.\(clientId)|\(issuer)" }
+    var storedSessionKey: String { sessionKey }
     /// This instance's claim on its redirect target (see `PyreonRedirectClaims`); released on
     /// `dispose()` or deinit.
     @ObservationIgnored private let redirectClaim: PyreonRedirectToken
@@ -143,6 +167,7 @@ public final class PyreonOidcAuth {
         self.clock = clock
         self.redirectClaim = PyreonRedirectClaims.shared.claim(redirectUri: redirectUri, issuer: issuer)
         self.redirectUriValid = PyreonRedirect.target(redirectUri) != nil
+        PyreonOidcInstances.add(self)
         if !redirectUriValid {
             // A misconfiguration fails at construction, visibly, not at every sign-in.
             status = PyreonOidcStatus.error
@@ -201,10 +226,49 @@ public final class PyreonOidcAuth {
         let (code, flow) = try core.complete(callback: callback, issuer: m.issuer,
                                              issuerParamSupported: m.issParameterSupported || redirectClaim.isShared)
         let t = try await PyreonOidcClient.exchangeCode(m, clientId: clientId, flow: flow, code: code, transport: transport)
-        let verified = try await verify(m, t.idToken, nonce: flow.nonce)
-        guard my == epoch else { return }
+        let verified: [String: String]?
+        do {
+            // An OpenID Connect sign-in ends with an ID token: without one there is no verified
+            // identity and the nonce was never checked, so the response is refused.
+            if t.idToken == nil && PyreonOidcClient.requiresIdToken(m, scope: scope) {
+                throw PyreonAuthError("missing_id_token", "the token response has no id_token although the sign-in requested the openid scope (OIDC Core §3.1.3.3) — register the client for OpenID Connect at the provider, or drop openid from scope to use plain OAuth 2.0")
+            }
+            verified = try await verify(m, t.idToken, nonce: flow.nonce)
+        } catch {
+            discardIssued(m, t)
+            throw error
+        }
+        guard my == epoch else {
+            // A sign-out (or a newer attempt) overtook this exchange: the tokens are never used.
+            discardIssued(m, t)
+            return
+        }
         commit(t, refreshToken: t.refreshToken, claims: verified)
     }
+
+    /// A token response that arrived but will never be used — a sign-out or a newer attempt
+    /// overtook the request, or its ID token failed — is revoked at the provider (best effort, in
+    /// the background) instead of being dropped while still valid. Only the tokens THIS response
+    /// issued, never one the live session holds (a refresh that did not rotate returns none).
+    private func discardIssued(_ m: PyreonOidcMetadata, _ t: PyreonTokenSet) {
+        guard m.revocationEndpoint != nil else { return }
+        let live: Set<String?> = [currentAccessToken, refreshToken]
+        var issued: [(String, String)] = []
+        if let r = t.refreshToken, !live.contains(r) { issued.append((r, "refresh_token")) }
+        if !t.accessToken.isEmpty, !live.contains(t.accessToken) { issued.append((t.accessToken, "access_token")) }
+        guard !issued.isEmpty else { return }
+        let (clientId, transport) = (self.clientId, self.transport)
+        pendingRevocations += 1
+        _Concurrency.Task {
+            for (token, hint) in issued {
+                try? await PyreonOidcClient.revoke(m, clientId: clientId, token: token, tokenTypeHint: hint, transport: transport)
+            }
+            self.pendingRevocations -= 1
+        }
+    }
+
+    /// Background revocations of discarded token responses still running (tests wait for zero).
+    @ObservationIgnored private(set) var pendingRevocations = 0
 
     /// One refresh in flight per instance: with rotating refresh tokens and reuse detection, a
     /// second concurrent refresh would present the already-rotated token and the provider would
@@ -267,10 +331,20 @@ public final class PyreonOidcAuth {
         let my = epoch
         let gen = sessionGen
         func stillCurrent() -> Bool { my == epoch && gen == sessionGen }
+        // The response this refresh received, until it is committed or kept (see discardIssued).
+        var issued: (PyreonOidcMetadata, PyreonTokenSet)?
         do {
             guard let current = refreshToken else { throw PyreonAuthError("no_refresh_token", "no refresh token — sign in again") }
             let m = try await metadata()
             let t = try await PyreonOidcClient.refresh(m, clientId: clientId, refreshToken: current, transport: transport)
+            issued = (m, t)
+            // Identity is established at sign-in (the nonce binds it to this device's flow); a
+            // refresh can confirm it but never introduce one into a session signed in without it.
+            // Checked BEFORE verification: it needs no keys, so a key-set outage cannot turn this
+            // refusal into a kept session (mirrors the web).
+            if t.idToken != nil && subject == nil {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a session signed in without one — sign in again")
+            }
             // A refreshed ID token carries no nonce (OIDC Core §12.2) but must name the same user.
             let verified: [String: String]?
             do {
@@ -279,17 +353,18 @@ public final class PyreonOidcAuth {
                 // The token endpoint already ROTATED the refresh token: keep (and store) the new one
                 // even though the new ID token cannot be checked right now, or the retry would
                 // present the spent token and a provider with reuse detection would revoke the family.
-                guard stillCurrent() else { return }
+                guard stillCurrent() else { discardIssued(m, t); return }
                 keepRotated(t, refreshToken: t.refreshToken ?? current, code: e.code)
                 return
             }
-            if let verified, let subject, verified["sub"] != subject {
-                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user")
+            if let verified, verified["sub"] != subject {
+                throw PyreonAuthError("subject_changed", "refreshed id_token is for a different user — sign in again")
             }
-            guard stillCurrent() else { return }
+            guard stillCurrent() else { discardIssued(m, t); return }
             // Providers may rotate the refresh token; keep the old one when they do not.
-            commit(t, refreshToken: t.refreshToken ?? current, claims: verified ?? claims)
+            commit(t, refreshToken: t.refreshToken ?? current, claims: verified ?? claims, refreshed: true)
         } catch {
+            if let (m, t) = issued { discardIssued(m, t) }
             guard stillCurrent() else { return }
             // Offline or the provider unavailable: keep the session (and the stored record) for a
             // retry — status `error` with the code, `refresh()` tries again. Only a refusal (the
@@ -309,26 +384,87 @@ public final class PyreonOidcAuth {
 
     deinit { redirectClaim.release() }
 
-    /// Clear the session. With `endProviderSession`, also end it AT THE PROVIDER (RP-initiated
-    /// logout) — otherwise the next sign-in completes without a prompt.
+    /// Clear the session — here and in every other live instance over the same stored session
+    /// (same client and issuer), which shares the record this removes. Then revoke its tokens at the
+    /// provider when it advertises a `revocation_endpoint` (RFC 7009), and with `endProviderSession`
+    /// also end the session AT THE PROVIDER (RP-initiated logout) — otherwise the next sign-in
+    /// completes without a prompt.
     public func signOut(endProviderSession: Bool = false) {
+        let held = beginSignOut()
+        guard !held.access.isEmpty || !held.refresh.isEmpty || endProviderSession else { return }
+        _Concurrency.Task { await finishSignOut(held, endProviderSession: endProviderSession) }
+    }
+
+    /// `signOut`, awaiting the provider work (tests).
+    public func signOutNow(endProviderSession: Bool = false) async {
+        await finishSignOut(beginSignOut(), endProviderSession: endProviderSession)
+    }
+
+    /// Sign out here and in every other live instance over this stored session, collecting EVERY
+    /// token any of them — or the stored record — holds first: an instance whose sibling refreshed
+    /// (and rotated) the session may hold only the spent tokens, while the live ones are in the
+    /// sibling and the store.
+    private func beginSignOut() -> (access: [String], refresh: [String], idToken: String?) {
+        var access: [String] = [], refresh: [String] = []
+        var hint = idToken
+        func take(_ a: String?, _ r: String?) {
+            if let a, !a.isEmpty, !access.contains(a) { access.append(a) }
+            if let r, !r.isEmpty, !refresh.contains(r) { refresh.append(r) }
+        }
+        take(currentAccessToken, refreshToken)
+        if let raw = store.read(key: sessionKey), let r = PyreonJose.object(Data(raw.utf8)), r["issuer"] as? String == issuer {
+            take(r["accessToken"] as? String, r["refreshToken"] as? String)
+            if hint == nil { hint = r["idToken"] as? String }
+        }
+        let others = PyreonOidcInstances.others(of: self).filter {
+            ($0.currentAccessToken != nil || $0.refreshToken != nil) && $0.sharesStore(with: self)
+        }
+        for o in others {
+            take(o.currentAccessToken, o.refreshToken)
+            if hint == nil { hint = o.idToken }
+        }
+        signOutLocally()
+        for o in others { o.signOutLocally() }
+        return (access, refresh, hint)
+    }
+
+    /// Whether `other` keeps its session where this one does — a session is defined by where it is
+    /// persisted: the same backend object, or two backends with the same non-empty `location` (two
+    /// `KeychainSecureBackend`s with one service). Instances over different stores are different
+    /// sessions and never sign each other out.
+    private func sharesStore(with other: PyreonOidcAuth) -> Bool {
+        if store === other.store { return true }
+        // An empty location names no place: it must not match every other empty one.
+        guard let here = store.location, !here.isEmpty else { return false }
+        return here == other.store.location
+    }
+
+    private func signOutLocally() {
         signedOutExplicitly = true
         epoch += 1
-        let hint = idToken
         clear()
         status = PyreonOidcStatus.signedOut
         error = nil
-        guard endProviderSession, let browser else { return }
-        let back = postLogoutRedirectUri ?? redirectUri
-        _Concurrency.Task {
-            // A session restored on relaunch was never discovered, so look the provider up now:
-            // skipping the logout there would leave the provider session alive.
-            guard let m = try? await self.metadata(),
-                  let url = try? PyreonOidcClient.endSessionURL(m, idTokenHint: hint, clientId: self.clientId,
-                                                               postLogoutRedirectUri: self.postLogoutRedirectUri)
-            else { return }
-            _ = try? await browser.authorize(url: url, redirectUri: back)
+    }
+
+    private func finishSignOut(_ held: (access: [String], refresh: [String], idToken: String?), endProviderSession: Bool) async {
+        // A session restored on relaunch was never discovered, so look the provider up now:
+        // skipping the revocation or the logout there would leave them undone.
+        guard let m = try? await metadata() else { return }
+        if m.revocationEndpoint != nil {
+            // The refresh token first: at most providers that also ends its grant's access tokens.
+            for t in held.refresh {
+                try? await PyreonOidcClient.revoke(m, clientId: clientId, token: t, tokenTypeHint: "refresh_token", transport: transport)
+            }
+            for t in held.access {
+                try? await PyreonOidcClient.revoke(m, clientId: clientId, token: t, tokenTypeHint: "access_token", transport: transport)
+            }
         }
+        guard endProviderSession, let browser,
+              let url = try? PyreonOidcClient.endSessionURL(m, idTokenHint: held.idToken, clientId: clientId,
+                                                           postLogoutRedirectUri: postLogoutRedirectUri)
+        else { return }
+        _ = try? await browser.authorize(url: url, redirectUri: postLogoutRedirectUri ?? redirectUri)
     }
 
     // MARK: - internals
@@ -365,13 +501,15 @@ public final class PyreonOidcAuth {
         persist()
     }
 
-    private func commit(_ t: PyreonTokenSet, refreshToken: String?, claims: [String: String]?) {
+    /// `refreshed`: the response came from a refresh, which may omit the ID token (OIDC Core §12.2)
+    /// — the session's last one then stays the logout hint, whatever the status was (an earlier
+    /// transient error, or a relaunch with an expired access token). A sign-in replaces it.
+    private func commit(_ t: PyreonTokenSet, refreshToken: String?, claims: [String: String]?, refreshed: Bool = false) {
         signedOutExplicitly = false
         sessionGen += 1
         currentAccessToken = t.accessToken
         self.refreshToken = refreshToken
-        // A refresh response may omit the ID token; the last one stays the logout hint.
-        if let id = t.idToken { idToken = id } else if status != PyreonOidcStatus.signedIn { idToken = nil }
+        if let id = t.idToken { idToken = id } else if !refreshed { idToken = nil }
         self.claims = claims ?? [:]
         subject = claims?["sub"]
         expiresAt = t.expiresIn.map { (clock() + $0) * 1000 }
@@ -409,6 +547,10 @@ public final class PyreonOidcAuth {
         }
     }
 
+    static func scopeRequestsOpenid(_ scope: String) -> Bool {
+        scope.split(whereSeparator: { $0.isWhitespace }).contains("openid")
+    }
+
     private func rehydrate() {
         guard let raw = store.read(key: sessionKey),
               let r = PyreonJose.object(Data(raw.utf8)), (r["issuer"] as? String) == issuer,
@@ -424,11 +566,20 @@ public final class PyreonOidcAuth {
             _ = store.remove(key: sessionKey)
             return
         }
+        let storedClaims = (r["claims"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        // This container is discovery-only and discovery requires jwks_uri, so an `openid` scope
+        // always means a verified identity. A record without a subject under such a scope was
+        // written before that was enforced (#4930: a token response without id_token signed in);
+        // a refresh can never add the identity, so the record is dropped and the user signs in again.
+        if storedClaims["sub"] == nil && Self.scopeRequestsOpenid(scope) {
+            _ = store.remove(key: sessionKey)
+            return
+        }
         // An expired access token is never exposed; the session waits for its refresh (`start()`).
         currentAccessToken = expired ? nil : access
         refreshToken = storedRefresh
         idToken = r["idToken"] as? String
-        claims = (r["claims"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        claims = storedClaims
         subject = claims["sub"]
         expiresAt = exp
         status = expired ? PyreonOidcStatus.signingIn : PyreonOidcStatus.signedIn

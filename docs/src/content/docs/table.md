@@ -933,15 +933,26 @@ const table = useTable(() => ({
 ### Sortable Header Component
 
 ```tsx
-function SortableHeader({ column, label }) {
-  const sorted = column.getIsSorted()
+interface SortableColumn {
+  getIsSorted(): false | 'asc' | 'desc'
+  toggleSorting(): void
+}
+
+function SortableHeader(props: { column: SortableColumn; label: string }) {
+  // Read the sort state inside the accessor: the table's state lives in signals,
+  // so the arrow updates on every sort change. A `const sorted = …` in the body
+  // would be read once.
+  const arrow = () => {
+    const sorted = props.column.getIsSorted()
+    return sorted === 'asc' ? ' ↑' : sorted === 'desc' ? ' ↓' : ''
+  }
   return (
     <button
-      onClick={() => column.toggleSorting()}
+      onClick={() => props.column.toggleSorting()}
       style={{ cursor: 'pointer', fontWeight: 'bold' }}
     >
-      {label}
-      {sorted === 'asc' ? ' ↑' : sorted === 'desc' ? ' ↓' : ''}
+      {props.label}
+      {arrow}
     </button>
   )
 }
@@ -1113,13 +1124,13 @@ table.getColumn('age')!.setFilterValue([20, 35])
 ### Filter Input Component
 
 ```tsx
-function ColumnFilter({ column }) {
+function ColumnFilter(props: { column: Column<typeof features, Person> }) {
   return (
     <input
       type="text"
-      value={(column.getFilterValue() ?? '') as string}
-      onInput={(e) => column.setFilterValue(e.target.value)}
-      placeholder={`Filter ${column.id}...`}
+      value={(props.column.getFilterValue() ?? '') as string}
+      onInput={(e) => props.column.setFilterValue(e.currentTarget.value)}
+      placeholder={`Filter ${props.column.id}...`}
       style={{ width: '100%', padding: '4px' }}
     />
   )
@@ -1235,27 +1246,27 @@ table.getCanNextPage() // false
 ### Pagination Controls
 
 ```tsx
-function PaginationControls({ table }) {
+function PaginationControls(props: { table: Table<typeof features, Person> }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 0' }}>
-      <button onClick={() => table.firstPage()} disabled={() => !table.getCanPreviousPage()}>
+      <button onClick={() => props.table.firstPage()} disabled={() => !props.table.getCanPreviousPage()}>
         {'<<'}
       </button>
-      <button onClick={() => table.previousPage()} disabled={() => !table.getCanPreviousPage()}>
+      <button onClick={() => props.table.previousPage()} disabled={() => !props.table.getCanPreviousPage()}>
         {'<'}
       </button>
       <span>
-        Page {() => table.store.state.pagination.pageIndex + 1} of {() => table.getPageCount()}
+        Page {() => props.table.store.state.pagination.pageIndex + 1} of {() => props.table.getPageCount()}
       </span>
-      <button onClick={() => table.nextPage()} disabled={() => !table.getCanNextPage()}>
+      <button onClick={() => props.table.nextPage()} disabled={() => !props.table.getCanNextPage()}>
         {'>'}
       </button>
-      <button onClick={() => table.lastPage()} disabled={() => !table.getCanNextPage()}>
+      <button onClick={() => props.table.lastPage()} disabled={() => !props.table.getCanNextPage()}>
         {'>>'}
       </button>
       <select
-        value={() => table.store.state.pagination.pageSize}
-        onChange={(e) => table.setPageSize(Number(e.target.value))}
+        value={() => String(props.table.store.state.pagination.pageSize)}
+        onChange={(e) => props.table.setPageSize(Number(e.currentTarget.value))}
       >
         <For each={() => [10, 20, 50, 100]} by={(size) => size}>
           {(size) => <option value={size}>Show {size}</option>}
@@ -1468,18 +1479,18 @@ table.getVisibleFlatColumns().length // 2
 ### Column Visibility Toggle UI
 
 ```tsx
-function ColumnToggle({ table }) {
+function ColumnToggle(props: { table: Table<typeof features, Person> }) {
   return (
     <div style={{ padding: '8px' }}>
       <label>
         <input
           type="checkbox"
-          checked={() => table.getIsAllColumnsVisible()}
-          onChange={table.getToggleAllColumnsVisibilityHandler()}
+          checked={() => props.table.getIsAllColumnsVisible()}
+          onChange={props.table.getToggleAllColumnsVisibilityHandler()}
         />
         Toggle All
       </label>
-      <For each={() => table.getAllLeafColumns()} by={(c) => c.id}>
+      <For each={() => props.table.getAllLeafColumns()} by={(c) => c.id}>
         {(column) => (
           <label style={{ display: 'block' }}>
             <input

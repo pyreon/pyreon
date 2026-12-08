@@ -40,6 +40,12 @@ export interface Effect {
 
 export interface EffectOptions {
   /**
+   * Debug name — shows up in devtools (the reactive graph and inspector).
+   * `@pyreon/vite-plugin` injects it for `const x = effect(…)`; dev-only, it is
+   * never read in a production build.
+   */
+  name?: string
+  /**
    * @internal Source location injected by `@pyreon/vite-plugin` at build time.
    * When present the runtime skips the `new Error().stack` capture in
    * `_rdRegister` — saves ~2.2us per effect creation when devtools is active.
@@ -372,6 +378,7 @@ export function effect(
   const node = startEffect(
     fn,
     process.env.NODE_ENV !== 'production' ? (options?.__sourceLocation ?? _captureCallerLocation(1)) : undefined,
+    process.env.NODE_ENV !== 'production' ? options?.name : undefined,
   )
   // If we're inside another effect's run, register with it so the outer disposes
   // this inner automatically. The collector is `null` inside `runUntracked`, so
@@ -382,8 +389,12 @@ export function effect(
   return node
 }
 
-/** Create an effect node and run it the first time (`loc`: dev-only call site). */
-function startEffect(fn: () => (() => void) | void, loc: Parameters<typeof _rdRegister>[5]): EffectNode {
+/** Create an effect node and run it the first time (`loc`, `name`: dev-only call site and debug name). */
+function startEffect(
+  fn: () => (() => void) | void,
+  loc: Parameters<typeof _rdRegister>[5],
+  name?: string,
+): EffectNode {
   // Async effect callbacks: the tracking context is the synchronous frame around
   // fn's top half, so reads after the first `await` are never tracked. The
   // constructor-name check catches it at registration without invoking anything.
@@ -403,7 +414,7 @@ function startEffect(fn: () => (() => void) | void, loc: Parameters<typeof _rdRe
   const cap = _c.s
   const node = new EffectNode(fn, _currentScope(), cap ? cap.capture() : null)
 
-  if (process.env.NODE_ENV !== 'production') _rdRegister(node, 'effect', null, node, undefined, loc)
+  if (process.env.NODE_ENV !== 'production') _rdRegister(node, 'effect', null, node, name, loc)
 
   // The first run happens inside a batch window, so a write it makes to a
   // signal it already read RE-QUEUES this effect instead of re-running it
@@ -688,7 +699,7 @@ export function _bind(fn: () => void): () => void {
   // synchronous mount stack is intact here, so `fn` runs without the snapshot.
   // Dev: the first run is bracketed by the binding-label frame, so the DOM
   // setter it calls (`_setAttr(el, 'aria-busy', …)`) names the binding.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
+  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame(node)
   try {
     firstRun(node)
   } finally {
@@ -763,14 +774,19 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
   // Dev: bracket the first run with the binding-label frame (the DOM setter it
   // calls names the binding), and register only a LIVE binding — after the
-  // run, once its deps are known. No try/finally: Bun's minifier keeps an
-  // emptied `finally {}`, so the production output would change. If the first
-  // run throws (the error propagates out of the mount anyway) the dev frame
-  // stays open; that is harmless — every later frame saves and restores
-  // around it.
-  if (process.env.NODE_ENV !== 'production') _rdOpenBindingFrame()
-  firstRun(node)
-  if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
+  // run, once its deps are known. The frame closes in a `finally`, so a first
+  // run that throws does not leave it open to collect later, unrelated writes.
+  // The try/finally sits in the dev branch only: Bun's minifier keeps an
+  // emptied `finally {}`, so a shared body would change the production output,
+  // which stays the bare `firstRun(node)`.
+  if (process.env.NODE_ENV !== 'production') {
+    _rdOpenBindingFrame(node)
+    try {
+      firstRun(node)
+    } finally {
+      _rdCloseBindingFrame()
+    }
+  } else firstRun(node)
 
   // Dead binding (see `_noopDispose`): no dependency was tracked on the first
   // run, so no signal can ever schedule a re-run.

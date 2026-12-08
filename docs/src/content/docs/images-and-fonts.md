@@ -153,7 +153,15 @@ At build time the plugin:
 - Adds `font-display: swap` to prevent Flash of Invisible Text (FOIT)
 - Auto-computes size-adjusted fallback `@font-face`s (default on) to **eliminate** font-swap CLS — see [`fallbackAdjust`](#eliminating-font-swap-cls-fallbackadjust)
 
-Google Fonts downloads share one 60-second budget across the CSS and every font response body. A stalled or failed download is aborted, logs a warning, and uses the CDN fallback. Only complete downloads are cached; use local fonts for builds without provider access.
+Google Fonts downloads are retried (4 attempts, waiting 1 s, 3 s and 9 s) inside one 60-second budget across the CSS and every font response body; a stalled or failed attempt is aborted. A 200 that is not a usable stylesheet (an empty body, a proxy's HTML block page, CSS with no `@font-face`) counts as a failure and is never cached. When the download still fails, the build **fails** with a `[Pyreon]` error by default (`onFetchError: 'error'`). Self-hosting is the point of the plugin, and a silent fallback would ship HTML that makes every visitor's browser fetch the fonts from Google: their IP address goes to a third party (a German court ruled in 2022 that loading Google Fonts this way without consent breaches the GDPR), a CSP that does not list `fonts.googleapis.com` / `fonts.gstatic.com` blocks it, and the font swap shifts layout. The error names the fixes:
+
+- build again with network access to Google Fonts. Completed downloads are cached in `node_modules/.cache/zero-fonts`, so later builds in the same checkout reuse them offline; a fresh `bun install`, a new CI runner or a new Docker layer starts without that cache. Set `PYREON_FONT_CACHE_DIR` to a directory your CI caches (this repository's CI does, with `actions/cache`) or that you bake into the build image;
+- vendor the font files: put the `.woff2` files in `public/fonts/` and declare each as a local font instead of `google`, e.g. `local: [{ family: 'Inter', src: '/fonts/inter-400.woff2', weight: 400 }]` (below), or import them with `?font`; no network at build time;
+- accept the Google CDN explicitly: `onFetchError: 'fallback'` warns and links the CDN only when the download fails (the default up to 0.55), and `selfHost: false` always links it. `PYREON_FONT_FETCH_ERROR=fallback` (or `error`) sets the same choice from the build environment, for a CI or air-gapped builder you do not want to encode in the config; an explicit `onFetchError` wins over it. For offline local builds only: `onFetchError: process.env.CI ? undefined : 'fallback'`.
+
+The options go in `zero({ font: { ... } })`, or directly in `fontPlugin({ ... })` when you use the plugin on its own.
+
+When self-hosting succeeds, the HTML has no `<link>`, preconnect or dns-prefetch to a Google host; the `@font-face` CSS is inlined and the files are same-origin. `zero dev` never downloads: it links the Google CDN for a fast start, so the dev browser does contact Google.
 
 Local fonts:
 
@@ -302,6 +310,7 @@ Use `image: false` when you handle image optimization via a third-party CDN prov
 | `display` | `'swap' \| 'block' \| 'fallback' \| 'optional' \| 'auto'` | `'swap'` | `font-display` value for all declarations. |
 | `preload` | `boolean` | `true` | Emit `<link rel="preload">` tags for critical fonts. |
 | `selfHost` | `boolean` | `true` | Self-host Google Fonts at build time. `false` keeps the Google CDN link. |
+| `onFetchError` | `'fallback' \| 'error'` | `'error'` | When self-hosting fails after its retries: fail the build, or (opt-in) warn and link the Google CDN. |
 | `subsets` | `string[]` | — (keep all) | Restrict self-hosted subsets, e.g. `['latin', 'latin-ext']`. Drops unused subsets (Cyrillic/Greek/…) from the build output. Opt-in; self-host only; **runtime is unchanged** (the browser already skips unused subsets via `unicode-range`). See [Trimming subsets](#trimming-subsets-latin-only-sites). |
 | `fallbacks` | `Record<string, FallbackMetrics>` | — | **Manual** size-adjusted fallback metrics per family (takes precedence over `fallbackAdjust`). |
 | `fallbackAdjust` | `boolean \| { applyTo?: string \| boolean }` | `true` | **Auto-compute** size-adjusted fallback `@font-face`s (the `next/font` technique) to eliminate font-swap CLS, plus a `--pyreon-font-<slug>` cascade variable. `{ applyTo: 'body' }` also writes the `font-family` binding for you. See [Eliminating font-swap CLS](#eliminating-font-swap-cls-fallbackadjust). |

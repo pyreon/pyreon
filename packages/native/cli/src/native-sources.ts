@@ -69,11 +69,34 @@ export interface KotlinNativeSource {
   dir: string
 }
 
+/**
+ * A Kotlin source dir a package ships for ONE capability, wired only into an app whose source uses it
+ * (`pyreon.native.kotlinOptIn`). It carries what the capability needs from the app's Gradle build — its Maven
+ * artifacts and its R8 rules — so they arrive together with the code that needs them, and an app that never uses
+ * the capability gets none of the three.
+ */
+export interface KotlinOptInSource extends KotlinNativeSource {
+  /** Hook / export names; the dir is wired when the app source names any of them. */
+  whenUses: string[]
+  /** Maven coordinates the sources compile against (`implementation(...)`). */
+  gradle: string[]
+  /** Absolute path to the R8 rules file the release build must apply, when the capability needs one. */
+  proguard?: string | undefined
+  /**
+   * The capability works, in a lesser form, without these sources (the base code finds them at runtime and falls
+   * back). An app module that cannot take the Gradle artifacts automatically then gets the fallback and a warning
+   * naming the lines to add, instead of a failed build. Default false: the capability needs its sources.
+   */
+  degradable?: boolean | undefined
+}
+
 export interface NativeSourceResolution {
   /** Swift source dirs, in dependency-declaration order, module-tagged. */
   swift: SwiftNativeSource[]
   /** Kotlin source dirs, in dependency-declaration order. */
   kotlin: KotlinNativeSource[]
+  /** Use-gated Kotlin source dirs (`pyreon.native.kotlinOptIn`); `wire` keeps the ones the app uses. */
+  kotlinOptIn?: KotlinOptInSource[]
   /**
    * Packages that DECLARED native sources (via the `pyreon.native` field) but
    * whose declared directory does not exist on disk — a real misconfiguration
@@ -92,6 +115,7 @@ interface PyreonNativeSwiftDecl {
   module?: string
   dir: string
 }
+
 export interface PyreonNativeField {
   /** Package-relative ESM module whose default export is a compiler plugin. */
   plugin?: string
@@ -99,7 +123,10 @@ export interface PyreonNativeField {
   modules?: string[]
   swift?: PyreonNativeSwiftDecl | PyreonNativeSwiftDecl[] | string
   kotlin?: { dir: string } | { dir: string }[] | string
+  /** Use-gated Kotlin dirs; see {@link KotlinOptInSource}. Paths are package-relative. */
+  kotlinOptIn?: { dir: string; whenUses: string[]; gradle?: string[]; proguard?: string; degradable?: boolean }[]
 }
+
 export interface PackageManifest {
   name?: string
   version?: string
@@ -107,6 +134,7 @@ export interface PackageManifest {
   devDependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   pyreon?: { native?: PyreonNativeField }
 }
 
@@ -130,6 +158,7 @@ export function findPackageDir(name: string, fromDir: string): string | null {
     if (parent === dir) break
     dir = parent
   }
+
   return null
 }
 
@@ -154,6 +183,7 @@ export function nearestPackageDir(path: string): string | null {
     if (parent === dir) break
     dir = parent
   }
+
   return null
 }
 
@@ -170,6 +200,7 @@ function swiftDecls(field: PyreonNativeField | undefined): PyreonNativeSwiftDecl
   if (!field || field.swift === undefined) return null
   const raw = field.swift
   if (typeof raw === 'string') return [{ dir: raw }]
+
   return Array.isArray(raw) ? raw : [raw]
 }
 
@@ -178,6 +209,7 @@ function kotlinDecls(field: PyreonNativeField | undefined): { dir: string }[] | 
   if (!field || field.kotlin === undefined) return null
   const raw = field.kotlin
   if (typeof raw === 'string') return [{ dir: raw }]
+
   return Array.isArray(raw) ? raw : [raw]
 }
 
@@ -236,6 +268,29 @@ function collectPackage(
       out.kotlin.push({ package: name, dir: full })
     }
   }
+
+  collectKotlinOptIn(name, pkgDir, native, out)
+}
+
+/** A package's use-gated Kotlin dirs (pyreon.native.kotlinOptIn); a missing dir or rules file is a broken declaration. */
+function collectKotlinOptIn(name: string, pkgDir: string, native: PyreonNativeField | undefined, out: NativeSourceResolution): void {
+  for (const d of native?.kotlinOptIn ?? []) {
+    const full = abs(pkgDir, d.dir)
+    const proguard = d.proguard === undefined ? undefined : abs(pkgDir, d.proguard)
+    const missing = !existsSync(full) ? full : proguard !== undefined && !existsSync(proguard) ? proguard : undefined
+    if (missing !== undefined) {
+      out.brokenDeclarations.push({ package: name, target: 'kotlin', dir: missing })
+      continue
+    }
+    ;(out.kotlinOptIn ??= []).push({
+      package: name,
+      dir: full,
+      whenUses: [...d.whenUses],
+      gradle: [...(d.gradle ?? [])],
+      proguard,
+      degradable: d.degradable === true,
+    })
+  }
 }
 
 export interface ResolveOptions {
@@ -244,6 +299,7 @@ export interface ResolveOptions {
    * default (v1 scans the app's DIRECT deps — the shape `npm install
    * @pyreon/query` produces). A workspace app that re-exports a native-bearing
    * package through an intermediate first-party package can turn this on.
+   * Only a dependency's installed edges are followed (`installedDepNames`).
    */
   transitiveScope?: 'direct' | 'first-party'
   /**
@@ -255,9 +311,41 @@ export interface ResolveOptions {
 }
 
 /**
+ * The edges the walk starts from: everything the APP declares. The app is the
+ * root of its own install, so its devDependencies are installed too (a native
+ * app's libraries commonly sit there, as in the repo's examples).
+ */
+export function appDepNames(m: PackageManifest): string[] {
+  return [
+    ...Object.keys(m.dependencies ?? {}),
+    ...Object.keys(m.devDependencies ?? {}),
+    ...Object.keys(m.optionalDependencies ?? {}),
+  ]
+}
+
+/**
+ * The edges followed out of a DEPENDENCY: only what installing that package
+ * installs: `dependencies`, `optionalDependencies` and the non-optional
+ * `peerDependencies` (npm 7+, pnpm and bun install those). Never its
+ * `devDependencies`: a consumer install does not install them, so a native
+ * source dir reached through one is a dir the published app cannot resolve
+ * (#4849). An optional peer is present only when the app installs it itself,
+ * and then the app's own edge reaches it.
+ */
+export function installedDepNames(m: PackageManifest): string[] {
+  const optionalPeers = m.peerDependenciesMeta ?? {}
+  return [
+    ...Object.keys(m.dependencies ?? {}),
+    ...Object.keys(m.optionalDependencies ?? {}),
+    ...Object.keys(m.peerDependencies ?? {}).filter((name) => optionalPeers[name]?.optional !== true),
+  ]
+}
+
+/**
  * Resolve every native source directory reachable from an app directory.
  *
- * Reads the app's `package.json` dependencies + devDependencies, resolves each
+ * Reads the app's `package.json` dependencies, devDependencies and
+ * optionalDependencies (`appDepNames`), resolves each
  * one's install location (hoisting/pnpm-safe), and scans it for native
  * sources. Deterministic order: dependency-declaration order, deduped by
  * resolved directory so a package resolved through two dep edges contributes
@@ -272,12 +360,7 @@ export function resolveNativeSources(appDir: string, options: ResolveOptions = {
   const seenDirs = new Set<string>()
   const visited = new Set<string>()
 
-  const depNames = (m: PackageManifest): string[] => [
-    ...Object.keys(m.dependencies ?? {}),
-    ...Object.keys(m.devDependencies ?? {}),
-  ]
-
-  const queue: { name: string; fromDir: string }[] = depNames(appManifest).map((name) => ({
+  const queue: { name: string; fromDir: string }[] = appDepNames(appManifest).map((name) => ({
     name,
     fromDir: appDir,
   }))
@@ -302,9 +385,10 @@ export function resolveNativeSources(appDir: string, options: ResolveOptions = {
     }
 
     // Transitive first-party scan (opt-in): follow @pyreon/* deps of a
-    // resolved @pyreon/* package so a re-export chain still aggregates.
+    // resolved @pyreon/* package so a re-export chain still aggregates. Only
+    // what a consumer install of that package installs (see `installedDepNames`).
     if (options.transitiveScope === 'first-party' && name.startsWith('@pyreon/')) {
-      for (const dep of depNames(manifest)) {
+      for (const dep of installedDepNames(manifest)) {
         if (dep.startsWith('@pyreon/') && !visited.has(dep)) {
           queue.push({ name: dep, fromDir: pkgDir })
         }
@@ -325,6 +409,7 @@ export function swiftModules(res: NativeSourceResolution): string[] {
       order.push(s.module)
     }
   }
+
   return order
 }
 

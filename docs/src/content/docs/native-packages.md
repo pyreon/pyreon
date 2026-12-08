@@ -65,24 +65,14 @@ The equivalent Android step:
 npx @pyreon/native-cli wire --app="${PROJECT_DIR}" --android-out="${PROJECT_DIR}/android/app/pyreon-native.srcdirs"
 ```
 
-`--android-out` writes a plain newline-separated list of absolute, already-resolved Kotlin source directories — the base runtime, the router, and every co-located feature `native/kotlin/` directory, in dependency order, deduplicated. `android/app/build.gradle.kts` reads it at Gradle **configure** time and falls back to the fixed `node_modules` paths only when the file doesn't exist yet (a flat install, or before `wire` has run once):
+`--android-out` writes a plain newline-separated list of absolute, already-resolved Kotlin source directories — the base runtime, the router, and every co-located feature `native/kotlin/` directory, in dependency order, deduplicated. Gradle fixes a source set while it **configures** the build, so the scaffold's `android/app/build.gradle.kts` runs `wire` itself at configuration time (`providers.exec`, with `--json` so the configuration cache sees a changed wiring) and then reads the list. There is no fallback list: a fallback is what let the first build of a fresh clone compile only the base runtimes ([#4963](https://github.com/pyreon/pyreon/issues/4963)).
 
 ```kotlin
 sourceSets {
     getByName("main") {
         kotlin {
-            val resolved = file("pyreon-native.srcdirs")
-                .takeIf { it.exists() }
-                ?.readLines()
-                ?.filter { it.isNotEmpty() && !it.startsWith("#") }
-                ?: emptyList()
-            if (resolved.isNotEmpty()) {
-                resolved.forEach { srcDir(it) }
-            } else {
-                // Fallback — flat layout, or `wire` hasn't run yet.
-                srcDir("../../node_modules/@pyreon/native-runtime-kotlin/src/main/kotlin")
-                srcDir("../../node_modules/@pyreon/native-router-kotlin/src/main/kotlin")
-            }
+            // pyreonKotlinSrcDirs: the lines of pyreon-native.srcdirs, read after wire ran above android {}.
+            directories.addAll(pyreonKotlinSrcDirs)
         }
     }
 }
@@ -91,7 +81,7 @@ sourceSets {
 Kotlin aggregates any number of `srcDir`s into one compilation, so — unlike iOS, where a co-located feature directory needs its OWN staging step because it can't be an SPM package — every Kotlin source root, base or co-located, is just another `srcDir` on the same list.
 
 :::note{title="`pyreon-native wire` computes this list for you"}
-The set of source roots grows as you use more libraries — each fundamentals package that crosses to native contributes its own `native/kotlin/` directory. `pyreon-native wire` resolves them in dependency order, deduplicated, and can write the Android list to a file for Gradle to read. Hand-maintaining that list is how a co-located runtime goes missing and the app fails to compile with an unresolved reference.
+The set of source roots grows as you use more libraries — each fundamentals package that crosses to native contributes its own `native/kotlin/` directory. `pyreon-native wire` resolves them in dependency order, deduplicated, and can write the Android list to a file for Gradle to read. It walks what an install of your app installs: your app's own `dependencies`, `devDependencies` and `optionalDependencies`, and then, for each `@pyreon/*` package, its `dependencies`, `optionalDependencies` and required `peerDependencies`. A library's `devDependencies` are never followed, since installing the library does not install them. Hand-maintaining that list is how a co-located runtime goes missing and the app fails to compile with an unresolved reference.
 :::
 
 ## The router packages, hand-written

@@ -14,6 +14,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
+import { liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -68,8 +69,10 @@ import {
   type InferenceCtx,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
+import { importedItems } from './module-index'
 import { desugarTsEnums } from './ts-enum-desugar'
-import { inlineCustomHooks } from './inline-hooks'
+import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
+import type { ImportResolution } from './module-index'
 import { normalizeComponentForms } from './component-forms'
 import { rewritePropsDestructuring } from './props-destructure'
 import type {
@@ -90,7 +93,7 @@ import type {
 } from './types'
 import { collectDeclaredTypeNames, liftInlineObjectStructs } from './inline-object-structs'
 import { liftModuleInlineObjectTypes } from './module-inline-object-types'
-import { liftSlotParamStructs, planViewBlock } from './render-slots'
+import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
 import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
 import { typeShapeKey, lowerRouteParams } from './expr-utils'
@@ -106,6 +109,8 @@ type AnyNode = any
 interface ParseCtx {
   warnings: string[]
   source: string
+  /** `dateIsShadowed`, read once per parse: it scans the whole source, and every call / `new` expression asks. */
+  dateShadowed?: boolean | undefined
   /** The file being parsed, for diagnostics that name a location. */
   filename?: string
   /** Component-local immutable literal bindings available to structural recognizers. */
@@ -182,6 +187,11 @@ interface ParseCtx {
    */
   componentDeclRequests: Map<string, { head: DeclIR[]; tail: DeclIR[] }>
   /**
+   * The names another compiled file of this build imports from this one (`ModuleIndex.importedNames`): a hook among
+   * them is inlined there, so its own declaration having no output here is expected. Empty for a lone `transform`.
+   */
+  importedElsewhere?: ReadonlySet<string> | undefined
+  /**
    * Per-component HOOK-FIELD aliases: a destructured local name →
    * `{ object, field }` where `object` is a synthetic single-binding
    * container name. Populated from `const { data, isPending } =
@@ -253,6 +263,17 @@ export interface ParseOptions {
    * transform in progress — else the built-in defaults.
    */
   readonly registries?: CompilerRegistries | undefined
+  /**
+   * How this file reads its siblings: the build's module index (import resolution with path aliases, the input set,
+   * per-declaration ownership) and this target's view of it (`module-index.ts`). The compiler passes it; without it
+   * the file is parsed alone, as before.
+   */
+  readonly resolution?: ImportResolution | undefined
+  /**
+   * The names another compiled file of this build imports from this one (`ModuleIndex.importedNames`, read through
+   * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
+   */
+  readonly importedElsewhere?: ReadonlySet<string> | undefined
 }
 
 export function parsePyreon(
@@ -262,34 +283,50 @@ export function parsePyreon(
 ): ParseResult {
   const { registries } = options
   return registries === undefined
-    ? parsePyreonWithPlain(source, filename)
-    : withRegistries(registries, () => parsePyreonWithPlain(source, filename))
+    ? parsePyreonWithPlain(source, filename, options)
+    : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-function parsePyreonWithPlain(source: string, filename: string): ParseResult {
-  return parsePyreonPlainStage(source, filename)
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere'>
+
+function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
+  return parsePyreonPlainStage(source, filename, readModule)
 }
 
 /**
- * Inline same-file custom hooks (`inline-hooks.ts`) into the components that call them, then parse. Runs AFTER the
- * Plain-Mode pre-pass so a Plain-Mode hook is inlined in its classic form. Warnings from the inlining are prepended.
+ * The source-to-source passes that run before hook inlining, as one function: the Plain-Mode pre-pass, component
+ * declarations (every spelling → a `function` declaration), then props destructuring (→ `props.x`). Each is a property
+ * of how a component is WRITTEN. `inline-hooks.ts` runs it over a sibling to see that sibling as its compile does.
  */
-function parseWithInlinedHooks(source: string, filename: string): ParseResult {
+export function prepareForInlining(source: string, filename: string): string {
+  const plained = detectPlain(source) ? (transformPlain(source, filename)?.code ?? source) : source
+  const forms = normalizeComponentForms(plained, filename)
+  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename)
+
+  return destructured?.code ?? forms?.code ?? plained
+}
+
+/** The parse options `inline-hooks.ts` reads, without an `undefined` key (`exactOptionalPropertyTypes`). */
+function inlineOptionsOf(o: ModuleReader): InlineHooksOptions {
+  return o.resolution === undefined ? {} : { resolution: o.resolution, prepare: prepareForInlining }
+}
+
+function parseWithInlinedHooks(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   // Component declarations first (every spelling → a `function` declaration), then props destructuring (→ `props.x`),
   // then hook inlining. Each is a property of how a component is WRITTEN, so each normalises the source into the one
   // form the parser lowers.
   const forms = normalizeComponentForms(source, filename)
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
-  const inlined = inlineCustomHooks(code, filename)
-  const result = parsePyreonClassic(inlined?.code ?? code, filename)
+  const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
+  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule.importedElsewhere)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
 
   return result
 }
 
-function parsePyreonPlainStage(source: string, filename: string): ParseResult {
+function parsePyreonPlainStage(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   // Plain-Mode shared source: run the SAME source-to-source pre-pass the web
   // compiler runs (`@pyreon/compiler/plain` — a light subpath: magic-string +
   // oxc-parser only), so PMTC parses the classic shapes it already
@@ -302,14 +339,14 @@ function parsePyreonPlainStage(source: string, filename: string): ParseResult {
       const plainWarnings = plained.warnings.map(
         (w) => `${w.message} (${filename}:${w.line}:${w.column})`,
       )
-      const result = parseWithInlinedHooks(plained.code, filename)
+      const result = parseWithInlinedHooks(plained.code, filename, readModule)
       if (plainWarnings.length > 0) result.warnings.unshift(...plainWarnings)
 
       return result
     }
   }
 
-  return parseWithInlinedHooks(source, filename)
+  return parseWithInlinedHooks(source, filename, readModule)
 }
 
 /**
@@ -334,8 +371,22 @@ function formatParseError(
   return `${filename}:${line}:${column}: ${err.message}`
 }
 
-function parsePyreonClassic(source: string, filename = 'input.tsx'): ParseResult {
+/** The name a top-level `type X = …` / `interface X { … }` declares (exported or not). */
+function topLevelTypeName(node: AnyNode): string | undefined {
+  const decl = node.type === 'ExportNamedDeclaration' && node.declaration ? node.declaration : node
+  if (decl.type !== 'TSTypeAliasDeclaration' && decl.type !== 'TSInterfaceDeclaration') return undefined
+
+  return decl.id?.name as string | undefined
+}
+
+function parsePyreonClassic(
+  source: string,
+  filename = 'input.tsx',
+  externalTypes: ReadonlySet<string> = new Set(),
+  importedElsewhere: ReadonlySet<string> = new Set(),
+): ParseResult {
   const ctx: ParseCtx = {
+    importedElsewhere,
     warnings: [],
     source,
     filename,
@@ -510,22 +561,28 @@ function parsePyreonClassic(source: string, filename = 'input.tsx'): ParseResult
     warnUnsupportedTopLevelDecl(node, ctx)
     const comp = tryComponentFromTopLevel(node, ctx)
     if (comp) components.push(comp)
-    const en = tryEnumFromTypeAlias(node, ctx)
-    if (en) enums.push(en)
+    // A type copied in from a compiled sibling module (`inline-hooks.ts`) types this file but is declared by the
+    // sibling's own output — every enum / struct it produces (the lifted nested ones too) is external (#4949).
+    const typeName = topLevelTypeName(node)
+    const declaredElsewhere = typeName !== undefined && externalTypes.has(typeName)
+    const markExternal = <T extends EnumIR | StructIR>(xs: T[]): T[] =>
+      declaredElsewhere ? xs.map((x) => ({ ...x, external: true })) : xs
+    const en = tryEnumFromTypeAlias(node)
+    if (en) enums.push(...markExternal([en]))
     // G5 follow-up: try struct extraction for object-shape type aliases.
     // Falls through silently when the alias is a union (already caught by
     // tryEnumFromTypeAlias above) OR a non-object alias (`type Foo = string`).
     const st = tryStructFromTypeAlias(node, ctx)
-    if (st) structs.push(...liftInlineObjects(st, declaredTypeNames, ctx))
+    if (st) structs.push(...markExternal(liftInlineObjects(st, declaredTypeNames, ctx)))
     // A discriminated union of object shapes synthesizes a FAT struct —
     // the representation that lets a heterogeneous command list share one
     // array on Swift/Kotlin. See tryStructFromObjectUnion.
     const stUnion = tryStructFromObjectUnion(node, ctx)
-    if (stUnion) structs.push(stUnion)
+    if (stUnion) structs.push(...markExternal([stUnion]))
     // Same struct synthesis for a top-level `interface X { … }` (bails + warns
     // itself on generics/extends/empty — see tryStructFromInterface).
     const stIface = tryStructFromInterface(node, ctx)
-    if (stIface) structs.push(...liftInlineObjects(stIface, declaredTypeNames, ctx))
+    if (stIface) structs.push(...markExternal(liftInlineObjects(stIface, declaredTypeNames, ctx)))
     const claimedItem = tryPluginTopLevel(node, ctx)
     if (claimedItem) {
       moduleItems.push(claimedItem)
@@ -2286,7 +2343,7 @@ function refineFunctionDefaults(
   }
 }
 
-function tryEnumFromTypeAlias(node: AnyNode, ctx: ParseCtx): EnumIR | null {
+function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
   // Walk through `ExportNamedDeclaration` to the type alias.
   let alias: AnyNode | null = null
   if (
@@ -2314,12 +2371,9 @@ function tryEnumFromTypeAlias(node: AnyNode, ctx: ParseCtx): EnumIR | null {
     if (!lit || lit.type !== 'Literal') return null
     const v = lit.value
     if (typeof v !== 'string') return null
-    // Empty-string enum cases would be valid TS but invalid Swift /
-    // Kotlin identifiers — defensive bail.
-    if (v.length === 0) {
-      ctx.warnings.push(`Enum ${name}: skipped empty-string union branch.`)
-      return null
-    }
+    // Any string is a case, the empty one included: the native case name is derived (`enumCaseNames`, `''` →
+    // `empty`) and the declaration keeps the string as the raw value. The empty string used to drop the whole union
+    // with a warning, leaving every annotation that named it unresolved on both targets.
     cases.push(v)
   }
 
@@ -2668,7 +2722,7 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     // alias still resolves a parameter typed with it. `tryEnumFromTypeAlias` is
     // the one predicate for "is this an enum", shared with the lifting pass, so
     // the two cannot disagree about which aliases are enums.
-    const preEnum = tryEnumFromTypeAlias(node, scratch)
+    const preEnum = tryEnumFromTypeAlias(node)
     if (preEnum) ctx.enumTypeNames.add(preEnum.name)
 
     let iface: AnyNode | null = null
@@ -3024,7 +3078,6 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   const name = fn.id.name as string
   const body = fn.body?.body as AnyNode[] | undefined
   if (!body) return null
-
   // Parse props from the first parameter when it carries an object type
   // annotation. Other parameter shapes (no params, no type annotation,
   // destructured params) are tolerated but produce no props — the body's
@@ -3475,6 +3528,28 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
 
   // Confirmed a genuine component (past the helper carve-out) — NOW emit the
   // deferred props + dropped-control-flow warnings.
+  // A `use*` function that is not a pure helper (routed above) is a HOOK: called, never rendered — JSX cannot render
+  // a lowercase tag as a component — so reading a zero-parameter `useCart()` holding a signal as one emitted
+  // `struct useCart: View` around it (uncompilable). A hook is inlined where it is called (`inline-hooks.ts`).
+  // Decided by the BODY, not the name: a `use*` function that returns JSX is a view helper and keeps the component
+  // path (and its "calls a JSX-returning helper as a FUNCTION" warning at a call site); reading it as a hook dropped
+  // its declaration while the call site still referenced it, which failed to build with nothing said.
+  // A hook reaching here was NOT inlined into any component of this file (an inlined one is removed first), so it
+  // lowers nowhere unless another compiled file of the build imports it and inlines it there. Said, not dropped
+  // silently: it used to emit as a View around its raw body (`useQuery(` verbatim), which at least failed to build.
+  if (/^use[A-Z0-9]/.test(name) && !returnContainsJsx(returnExpr)) {
+    ctx.componentDeclRequests.clear()
+    if (ctx.importedElsewhere?.has(name) !== true) {
+      ctx.warnings.push(
+        `${name}() is a hook that is not inlined into any component of ${ctx.filename ?? 'input.tsx'}, so it is not ` +
+          `lowered: native code has no standalone hook — it inlines one only where a component calls it as a whole ` +
+          `statement \`const x = ${name}(…)\` (in this file or another file of the same build), and any other call ` +
+          `names a declaration that does not exist natively. Call it that way, or remove it.`,
+      )
+    }
+
+    return null
+  }
   for (const w of deferredPropsWarnings) ctx.warnings.push(w)
   for (const w of droppedStmtWarnings) ctx.warnings.push(w)
 
@@ -3486,6 +3561,8 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     decls.push(...tail)
   }
   ctx.componentDeclRequests.clear()
+  // A block-bodied accessor at the component's JSX scope becomes a synthetic `computed` (#4950).
+  returnExpr = liftBlockAccessors(decls, returnExpr)
   warnLocalShadowsProp(name, props, decls, ctx)
 
   return { name, props, propsParamName, decls, returnExpr }
@@ -4416,6 +4493,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
     report: (message) => {
       ctx.warnings.push(message)
     },
+    importedItems: importedItems(),
   }
   for (const { owner, scan: run } of scanners) {
     try {
@@ -5030,9 +5108,15 @@ function tryExtractRoutes(arg: AnyNode | undefined, ctx: ParseCtx): RouteIR[] | 
 /** `Number.<name>` spellings that are the same function as the global `<name>` for a numeric argument. */
 const NUMBER_NAMESPACE_ALIASES: ReadonlySet<string> = new Set(['isNaN', 'isFinite', 'parseInt', 'parseFloat'])
 
-/** Whether the file binds its own `Date` (a class, a const, an import), which the Date lowering must leave alone. */
+/**
+ * Whether the file binds its own `Date` (a class, a const, an import), which the Date lowering must leave alone. On
+ * Swift that binding arrives renamed `Date_` (`swift-reserved-rename.ts` runs before the parse), and it is still the
+ * user's own `Date`: without the second spelling, `.getTime()` on the user's class lowered as a JS Date read.
+ */
 function dateIsShadowed(ctx: ParseCtx): boolean {
-  return /\b(?:class|const|let|var|function|interface|type)\s+Date\b|\bimport\b[^;\n]*\bDate\b/.test(ctx.source)
+  ctx.dateShadowed ??= /\b(?:class|const|let|var|function|interface|type)\s+Date_?\b|\bimport\b[^;\n]*\bDate_?\b/.test(ctx.source)
+
+  return ctx.dateShadowed
 }
 
 /** Globals an inline guard may read without capturing anything from the component. */
@@ -6032,6 +6116,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
       const decls = scopes[i]!.get(name)
       if (decls === undefined) continue
       for (const d of decls) d.mutable = true
+
       return
     }
   }
@@ -6067,6 +6152,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
         if (arrow.stmts !== undefined && arrow.stmts.length > 0) block(arrow.stmts)
         expressions(arrow.body)
       })
+
       return
     }
     for (const v of Object.values(node)) expressions(v)
@@ -6085,11 +6171,13 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
           expressions(c.tests)
           block(c.body)
         }
+
         return
       case 'try':
         block(s.body)
         if (s.catchBody) block(s.catchBody, s.catchParam !== undefined ? [s.catchParam] : [])
         if (s.finallyBody) block(s.finallyBody)
+
         return
       default:
         for (const l of childStatementLists(s)) block(l)
@@ -7192,10 +7280,13 @@ function tryParseMapFromPairs(
   // auto-call suppression) is exactly what any other callback gets.
   const fn = parseExpr(fnNode, ctx)
   if (fn.kind !== 'arrow' || fn.params.length !== 1) return null
-  const body =
+  const returned =
     fn.stmts !== undefined && fn.stmts.length === 1 && fn.stmts[0]!.kind === 'return'
       ? (fn.stmts[0] as Extract<StatementIR, { kind: 'return' }>).expr
       : fn.body
+  // The AST check above saw through parens (`(x) => ([k, v])`); the IR keeps them, so this must too, or a
+  // parenthesised pair was refused as "not `xs.map((x) => [k, v])`".
+  const body = returned === undefined ? undefined : unparenExpr(returned)
   if (body === undefined || body.kind !== 'array' || body.elements.length !== 2) return null
 
   return {
@@ -8327,11 +8418,13 @@ function warnIfMissingRequiredProp(tag: string, attrs: AttrIR[], ctx: ParseCtx):
         (a.name === 'press' ||
           a.name === 'longpress' ||
           a.name === 'swipeleft' ||
-          a.name === 'swiperight'),
+          a.name === 'swiperight' ||
+          a.name === 'swipeup' ||
+          a.name === 'swipedown'),
     )
   ) {
     ctx.warnings.push(
-      '<Press> without an `onPress`, `onLongPress`, or `onSwipeLeft`/`onSwipeRight` handler emits a no-op clickable element on both targets (button with empty action / Box with no-op clickable modifier). Add `onPress={fn}` or use the plain primitive directly.',
+      '<Press> without an `onPress`, `onLongPress`, or `onSwipe*` handler emits a no-op clickable element on both targets (button with empty action / Box with no-op clickable modifier). Add `onPress={fn}` or use the plain primitive directly.',
     )
   }
 

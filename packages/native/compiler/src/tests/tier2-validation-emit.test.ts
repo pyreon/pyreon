@@ -60,15 +60,16 @@ export const userSchema = zodSchema(z.object({
   it('Unsupported z.method() fields are dropped with warning', () => {
     // v2.2: z.array(z.X()) is now SUPPORTED for primitive element types
     // (string/number/boolean) — see tier2-schema-arrays-optional.test.ts.
-    // z.record() and other compound shapes remain unsupported and dropped
-    // with a warning, asserted here.
+    // z.record() of a primitive or an object is supported too (#4924, see
+    // native-validate-record.test.ts); a record of arrays and other compound
+    // shapes remain unsupported and dropped with a warning, asserted here.
     const src = `
 import { zodSchema } from '@pyreon/validation'
 import { z } from 'zod'
 
 export const userSchema = zodSchema(z.object({
   name: z.string(),
-  meta: z.record(z.string()),
+  meta: z.record(z.string(), z.array(z.string())),
 }))
 `
     const r = transform(src, { target: 'swift' })

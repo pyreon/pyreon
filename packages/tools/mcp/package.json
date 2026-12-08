@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/mcp",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "MCP server for Pyreon — AI-powered framework assistance",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/tools/mcp#readme",
@@ -63,6 +63,9 @@
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "publishConfig": {
     "access": "public"

@@ -39,7 +39,7 @@ function checkFlagBin(
   name: string,
   binRel: string,
   args: string[],
-  opts: { okExits?: number[]; stderrOk?: boolean } = {},
+  opts: { okExits?: number[] | undefined; stderrOk?: boolean | undefined } = {},
 ): Result {
   const okExits = opts.okExits ?? [0]
   const bin = join(repoRoot, binRel)
@@ -52,7 +52,7 @@ function checkFlagBin(
   if (out.length === 0) {
     return { name, ok: false, detail: `exit ${r.status} but EMPTY output — the no-op bug shape (bin ran nothing)` }
   }
-  return { name, ok: true, detail: `${args.join(' ')} → ${out.split('\n')[0].slice(0, 60)}` }
+  return { name, ok: true, detail: `${args.join(' ')} → ${(out.split('\n')[0] ?? '').slice(0, 60)}` }
 }
 
 /** Spawn an MCP stdio server, send a JSON-RPC `initialize`, require a response. */
@@ -106,7 +106,7 @@ function checkMcpBin(name: string, binRel: string): Promise<Result> {
 // listed?", not "is every bin it declares checked?".
 type Policy = { kind: 'flag'; args: string[]; okExits?: number[]; stderrOk?: boolean } | { kind: 'mcp' }
 const BIN_POLICY: Record<string, Policy> = {
-  'packages/tools/cli/lib/index.js': { kind: 'flag', args: ['--version'] },
+  'packages/tools/cli/bin/pyreon.js': { kind: 'flag', args: ['--version'] },
   'packages/tools/lint/bin/pyreon-lint.js': { kind: 'flag', args: ['--help'] },
   'packages/tools/atlas/bin/atlas.js': { kind: 'flag', args: ['--help'] },
   'packages/tools/loom/bin/loom.js': { kind: 'flag', args: ['--help'] },

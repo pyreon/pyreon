@@ -14,13 +14,28 @@
  *  - `globalThis.__PYREON_SSR_TEMPLATE__` — edge runtimes have no
  *    filesystem, so the built template (hashed client entry + CSS) is
  *    inlined, exactly as the Cloudflare adapter does.
+ *  - the platform-compression marker (see {@link platformCompressionLine}).
  */
-export function renderEdgeInit(templateHtml: string): string {
+export function renderEdgeInit(templateHtml: string, platform: string): string {
   return `import { AsyncLocalStorage } from "node:async_hooks"
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage
 globalThis.__PYREON_SSR_TEMPLATE__ = ${JSON.stringify(templateHtml)}
+${platformCompressionLine(platform)}
 `
+}
+
+/**
+ * The statement a deploy entry runs when its PLATFORM compresses responses
+ * (Vercel, Netlify, Cloudflare, `Deno.serve`). `compressionMiddleware`
+ * reads the marker at request time and stands down: compressing in the
+ * function as well would double-encode on Cloudflare (it re-encodes a body
+ * that already carries `Content-Encoding` unless told otherwise) and spend
+ * function CPU on work the platform's edge does anyway. The node and bun
+ * runners do not set it: nothing in front of them compresses.
+ */
+export function platformCompressionLine(platform: string): string {
+  return `globalThis[Symbol.for("pyreon.zero.platformCompression")] = ${JSON.stringify(platform)}`
 }
 
 /** Name of the init module the wrapper imports first. */

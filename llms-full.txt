@@ -1,7 +1,7 @@
 # Pyreon Framework — Complete AI Reference
 
 > Signal-based UI framework for TypeScript. SSR, SSG, islands, SPA.
-> Standard JSX + TypeScript. Fast on the synthetic row-list benchmark, honestly reported (BENCHMARKS.md, refreshed 2026-11-24): wins clear rows outright, statistically tied with the fastest frameworks (Vue 3.6 Vapor RC, Octane, Vue 3) on create, replace, remove, create 10,000 and append; ties Solid 1.9 on deep component-tree mount; loses on memory (Preact's heap is lighter; a mounted component tree retains more than Solid 1.9 and 2.0) and bundle size (larger than Solid, Preact and Svelte). The record withdraws its own claims when a harness bug is found. See /docs/benchmarks.
+> Standard JSX + TypeScript. Fast on the synthetic row-list benchmark, honestly reported (BENCHMARKS.md, re-measured 2026-11-26 on equal-DOM fixtures): statistically tied with the fastest frameworks (Vue 3.6 Vapor RC, Octane, Vue 3) on create, replace, partial update, remove and append, with one outright win (a batch-timed select); clear rows, swap and create 10,000 split between runs; a batch-timed clear cycle lost 1.02× to Octane in one of three sessions; deep component-tree mount ties Solid 1.9; loses on memory per component (a mounted component tree retains more than Solid 1.9; the row-suite heap is level with Preact's) and bundle size (larger than Solid, Preact and Svelte). The record publishes results that got worse, withdraws its own claims when a harness bug is found, and holds back wins from a session whose baseline moved. See /docs/benchmarks.
 > All packages under @pyreon/* scope.
 
 ## Signals (reactivity)
@@ -846,7 +846,7 @@ const User = () => {
 
   return (
     <div>
-      <h1>{data.name} (ID: {route().params.id})</h1>
+      <h1>{data().name} (ID: {route().params.id})</h1>
       <Show when={isTransitioning()}>
         <ProgressBar />
       </Show>
@@ -856,7 +856,7 @@ const User = () => {
 }
 ```
 
-> **View Transitions — what push() awaits**: `await router.push()` resolves after `updateCallbackDone` (DOM commit), NOT after animation finishes. It does NOT wait for `.finished` (~200-300ms). `.ready` and `.finished` get empty `.catch()` handlers so `AbortError: Transition was skipped` rejections (from interrupted transitions) do not leak as unhandled promise rejections.
+> **View Transitions — opt-in, and what push() awaits**: Off by default: a transition defers the DOM swap to the next frame and leaves the page un-hit-testable while it animates. Turn on with `createRouter({ viewTransition: true })` or per route with `meta.viewTransition: true` (`false` opts a route out). With it on, `await router.push()` resolves after `updateCallbackDone` (DOM commit), NOT after animation finishes. It does NOT wait for `.finished` (~200-300ms). `.ready` and `.finished` get empty `.catch()` handlers so `AbortError: Transition was skipped` rejections (from interrupted transitions) do not leak as unhandled promise rejections.
 >
 > **Hash mode uses pushState**: Hash mode uses `history.pushState` — NOT `window.location.hash` assignment — to avoid double-update from the hashchange event. Reading `location.hash` directly will not reflect router state; use `useRoute()` instead.
 >
@@ -903,11 +903,11 @@ mount(
 )
 
 // Server setup — collects every useHead() call and serializes the head.
-// htmlAttrs / bodyAttrs are Record<string, string> — serialize to attribute strings:
+// htmlAttrs / bodyAttrs go into YOUR template's <html> / <body> tags:
 const { html, head, htmlAttrs, bodyAttrs } = await renderWithHead(<App />)
-const attrs = (r: Record<string, string>) =>
-  Object.entries(r).map(([k, v]) => ` ${k}="${v}"`).join('')
-const page = `<!doctype html><html${attrs(htmlAttrs)}><head>${head}</head><body${attrs(bodyAttrs)}>${html}</body></html>`
+const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
+  .replace('<!--head-->', () => head)
+  .replace('<!--app-->', () => html)
 ```
 
 > **Key deduplication**: Tags with the same key replace each other (innermost wins). Meta keys: `name` → `property` → index. Link keys: `href + rel` → `rel` → index. Script keys: `src` → index. Style and noscript are unkeyed and always accumulated.
@@ -1021,7 +1021,7 @@ function useUser() {
 }
 ```
 
-> **Stream mode**: `mode: "stream"` uses `renderToStream` with shell + app + tail emission; Suspense boundaries resolve out-of-order. The `<head>` collected via `@pyreon/head` is flushed in the shell before any Suspense boundaries resolve, so async-loaded data does not contribute to it.
+> **Stream mode**: `mode: "stream"` uses `renderToStream`. The document head goes out at the render's FIRST flush point: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first (#5011). Every `useHead()` registered by then (title, meta, link, JSON-LD) is in `<head>` of the first chunk, so a synchronous shell has its whole head there, as in string mode; the first byte waits only for the synchronous render up to that point. Anything registered later (after an await in the shell, or in a Suspense boundary that resolves later) cannot change the sent `<head>`: an inline script (CSP nonce honoured) carries only what changed, after the shell, after each swap and at the end, keyed so hydration adopts it. A key two components share goes to the later one in the tree (render position, as in string mode), however late boundaries resolve; a fallback's entries are retracted at its swap and never override a key set outside the fallback, and a timed-out or failed boundary's content entries are retracted. Crawlers that do not run scripts see only the first chunk's head, so register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by then are written into the shell's `<html>` / `<body>` tags (the string-mode rule, with the ownership markers); a later change goes through the same script.
 >
 > **Loader-data escaping**: Inline script JSON is rewritten — `</script>` becomes `<\/script>` to prevent breaking out of the wrapping `<script>` tag. User data in a custom template is your responsibility; only the loader-data injection point is escaped.
 
@@ -1847,6 +1847,7 @@ Pyreon adapter for TanStack Query. Fine-grained signals per observer field (data
 
 ```typescript
 import {
+  defineQueryClient,
   QueryClient,
   QueryClientProvider,
   useQuery,
@@ -1858,11 +1859,13 @@ import {
   QuerySuspense,
 } from '@pyreon/query'
 
-// 1. Create a QueryClient and mount the provider at the app root.
-const client = new QueryClient()
+// 1. Declare the client once. It is request-scoped on a server: during a
+//    server request every call (hooks, loaders, dehydrate) runs on that
+//    request's own cache. defineQueryClient is the lazy form of a module const.
+const getQueryClient = defineQueryClient(() => new QueryClient())
 
 const App = () => (
-  <QueryClientProvider client={client}>
+  <QueryClientProvider client={getQueryClient()}>
     <Content />
   </QueryClientProvider>
 )
@@ -2348,6 +2351,8 @@ session.refreshToken = t.refresh_token ?? session.refreshToken
 const url = endSessionUrl(meta, { idTokenHint: tokens.id_token, postLogoutRedirectUri: 'https://app.example/' })
 if (url) location.assign(url)
 
+if (meta.revocation_endpoint) await revokeToken(meta, { clientId: 'app' }, tokens.refresh_token, { tokenTypeHint: 'refresh_token' })
+
 const jwks = createJwksCache(meta)
 const claims = await verifyIdToken(idToken, jwks, meta, { clientId: 'bff', nonce })
 
@@ -2366,6 +2371,9 @@ const client = withPreset(google, { clientId: 'app', redirectUri: 'https://app.e
 const auth = createAuth({ metadata: facebook('v20.0'), client, flows, binding, redirect })
 
 const meta = oauth2('https://git.example', 'https://git.example/oauth/authorize', 'https://git.example/oauth/token')
+
+const r = await verifyTotpWithMigration(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
+if (r.ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
 
 const code = await totp(secret)
 
@@ -2566,7 +2574,7 @@ console.log(user.name)
 
 ## @pyreon/i18n — Internationalization
 
-Signal-based internationalization for Pyreon. `createI18n` returns a reactive `t(key, values?)` plus locale-reactive `Intl` formatters `n()` (number/currency/percent), `d()` (date/time), `rt()` (relative time) and `l()` (lists) — formatters are memoized per (locale, options) — plus `dir()` for the text direction of a locale. Translations support `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`, `{{when, date}}`, `{{n, relativetime, day}}`, `{{items, list}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, and `$t(key)` nesting. Namespace lazy loading deduplicates concurrent requests. Two entry points: `@pyreon/i18n` (full — includes JSX `Trans` component, `I18nProvider`, `useI18n`) and `@pyreon/i18n/core` (framework-agnostic — only `createI18n`, `interpolate`, `resolvePluralCategory`, types). The `/core` entry transitively depends only on `@pyreon/reactivity` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.
+Signal-based internationalization for Pyreon. `createI18n` returns a reactive `t(key, values?)` plus locale-reactive `Intl` formatters `n()` (number/currency/percent), `d()` (date/time), `rt()` (relative time) and `l()` (lists) — formatters are memoized per (locale, options) — plus `dir()` for the text direction of a locale. Translations support `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`, `{{when, date}}`, `{{n, relativetime, day}}`, `{{items, list}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, and `$t(key)` nesting. Namespace lazy loading deduplicates concurrent requests. `preferredLocales()` reads the user's ordered locale preferences (web `navigator.languages`, iOS `Locale.preferredLanguages`, Android `LocaleList.getDefault()`) and `matchLocale()` picks the best supported locale from them, so an app chooses its starting locale before the first render. Two entry points: `@pyreon/i18n` (full — includes JSX `Trans` component, `I18nProvider`, `useI18n`) and `@pyreon/i18n/core` (framework-agnostic — only `createI18n`, `interpolate`, `resolvePluralCategory`, `preferredLocales`, `matchLocale`, types). The `/core` entry transitively depends only on `@pyreon/reactivity` with zero JSX, making it suitable for backend translation pipelines, edge workers, and non-Pyreon frontends.
 
 ```typescript
 import { createI18n, I18nProvider, useI18n, Trans } from '@pyreon/i18n'
@@ -2920,7 +2928,7 @@ tabbed.openTab({ id: 'readme', name: 'README.md', language: 'markdown', value: '
 
 ## @pyreon/command — Command
 
-Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
+Every action of an app, found by typing and run from the keyboard. `@pyreon/command/core` is the pure matcher: `fuzzyMatch` and `rank` are case- and diacritic-insensitive (Résumé is found by "resume", Straße by "strasse", ユーザー by ゆーざー), score word starts, camelCase humps, consecutive characters and prefixes (so "np" finds New Project), match the words of a query in any order, and return ranges in UTF-16 offsets that are right for emoji and combining marks, for highlighting. `createRanker` keeps the prepared texts and narrows: a query that extends the previous one only looks at what the previous one matched. The registry (`createCommands`, `useCommands`, `useCommand`, `provideCommands`) holds the commands: `useCommand` registers one for the lifetime of a component, so the list always matches what is on screen; a title can be a function (switching the locale re-ranks); a command can have nested pages (`children`); recents are kept and can be persisted; a command with a `shortcut` is registered through `@pyreon/hotkeys` exactly once while it is registered and enabled, with a development warning that names both commands when two share a shortcut. Typo tolerance is not part of v0. `createPalette` is the state of the palette with no markup: open and close, the query, nested pages three deep, the rows grouped and ranked, async sources (debounced, cancellable, latest answer wins, the previous rows kept while the next load and dropped when it fails, a failed one asked again with `retry()`; inside a page, or from the root with `inline: true`), the active row and the whole ARIA combobox wiring. `<CommandPalette>` (`@pyreon/command/components`) is a complete renderer in a native modal `<dialog>`: the page behind is inert, focus is kept inside and comes back, scroll is locked without a shift, a polite live region announces counts and reasons, and long lists are windowed. On the server the registry and the palette are inert.
 
 ```typescript
 import { createCommands } from '@pyreon/command'
@@ -2947,6 +2955,8 @@ commands.search('np')[0]!.ranges   // => [[0, 1], [4, 5]]
 > **Narrowing needs the same list**: `createRanker` reuses candidates only for the same array and the same options; the registry resets its rankers when a function title changes. If you keep a ranker over texts that change, call `reset()`.
 >
 > **Long input is cut**: A query is cut at 128 characters and 8 words, a text is matched on its first 512 units. Both are far beyond a command title.
+>
+> **A failed source stays failed until asked again**: Typing the same query does not ask again (the query did not change). Call `palette.retry()`, or render `<CommandError retry />` (the default dialog does), to ask the failed sources again for the current query.
 
 ## @pyreon/hotkeys — Keyboard Shortcuts
 
@@ -3051,6 +3061,8 @@ const binding = bindRichTextToSignal({ editor, signal: draft })
 > **Lazy engine**: TipTap (`@tiptap/core` + `@tiptap/starter-kit`) is dynamically imported on mount, so it stays out of the initial bundle (same shape as `@pyreon/charts` ECharts). `html`/`chain()` are inert until mount.
 >
 > **Accessibility**: The content area is a `role="textbox"` `aria-multiline` region; supply `ariaLabel` (defaults to "Rich text editor") so screen readers announce a name.
+>
+> **Content Security Policy**: On mount the editor injects two `<style>` elements — TipTap's base CSS (`data-tiptap-style`) and the placeholder rule (`data-pyreon-rich-text-placeholder`). A policy without `'unsafe-inline'` in `style-src` refuses both. Pass `nonce` (set on both elements), or `injectStyles: false` and `import '@pyreon/rich-text/styles.css'`, which carries the same rules as a file.
 >
 > **Toolbars**: Build a toolbar with `editor.chain()?.toggleBold().run()` for commands + `editor.isActive("bold")` for active state. `isActive` is reactive — call it inside a reactive scope (`class={() => editor.isActive("bold") ? "active" : ""}`), not at component-body top level, or the highlight won't update. Gate undo/redo buttons on `editor.canUndo()` / `editor.canRedo()`.
 >
@@ -3391,6 +3403,8 @@ toast.remove()          // hard-remove all
 > **No provider needed**: Unlike most Pyreon packages, toast uses a module-level signal store — `toast()` works from event handlers, effects, or any non-component code. The `<Toaster />` component reads from this shared store.
 >
 > **Peer dep**: `@pyreon/runtime-dom` is required because `<Toaster />` JSX emits `_tpl()` calls — declare it in consumer app dependencies.
+>
+> **Content Security Policy**: `<Toaster />` injects its stylesheet once as `<style data-pyreon-toast>`, which a policy without `'unsafe-inline'` in `style-src` refuses (a console error on every page, and no base layout). Pass `nonce` to have the element carry the request's nonce, or set `injectStyles={false}` and `import '@pyreon/toast/styles.css'` — the same rules as a file, which `style-src 'self'` allows. Inline `style` props are applied through CSSOM and are not affected.
 >
 > **When the countdown is suspended**: The auto-dismiss timer suspends while the pointer is over the stack, while keyboard focus is inside it, and while the tab is hidden — a four-second toast is four seconds of ATTENTION, not of wall clock, so one raised just before the user switches tabs is still there when they come back. The three are INDEPENDENT holds: releasing one (a `mouseleave`) does not restart the clock while another (focus still inside) is outstanding. Built into `<Toaster />` with no configuration needed.
 
@@ -3812,10 +3826,7 @@ lathe generate · 1 project
     contract       1 breaking · 1 additive
       − breaking  field-removed  Book.pages  was integer (optional)
       + additive  field-added    Book.dueAt  date-time (optional)
-    native reach   3 of 4 operations · 1 web-only
-      ! web-only  1 operation: createBook
-        `POST` lowers through mutations, which PMTC does not yet recognise; GET operations on this
-        client DO reach native.
+    native reach   4 of 4 operations
     native verify  4 of 4 files lower
       ✓ lowers    authors.native.tsx    swift   compiled
       ✓ lowers    authors.native.tsx    kotlin  compiled
@@ -3823,7 +3834,7 @@ lathe generate · 1 project
       ✓ lowers    books.native.tsx      kotlin  compiled
       ✓ compiled  all modules together  swift
       ✓ compiled  all modules together  kotlin
-      markers  PyreonQuery< PyreonZodSchema_ PyreonSchemaError
+      markers  PyreonQuery< PyreonMutation< PyreonHttpRequest( PyreonZodSchema_ PyreonSchemaError
 
 ! wrote 6 of 29 files · 1 breaking change · 69 ms
 ```
@@ -3864,7 +3875,7 @@ $ loom dev . --port=5230   # the observatory UI over the same report
 
 ## @pyreon/atlas — Component Workbench
 
-Atlas inverts Storybook’s authoring-first model: your components and their TypeScript types are the source of truth, and Atlas DERIVES the catalog — controls inferred from props, scenarios generated from variant axes (rocketstyle dimensions included), and a six-check verify verdict per scenario (a11y, interaction, leak, SSR parity, reactivity coverage, snapshot). `atlas scan` writes `atlas-catalog.json` + `atlas-agent-guide.md` (the machine-readable surface an AI assistant consumes), `atlas dev` serves a zero-config workbench over the real Vite compiler, and `atlas verify-browser` runs the browser half of verification in real Chromium. Authoring is opt-in, not required: an `atlas.config.ts` can add a theme, a wrapper, presets (viewports / locales / roles), and authored scenarios with `play` interaction scripts.
+Atlas inverts Storybook’s authoring-first model: your components and their TypeScript types are the source of truth, and Atlas DERIVES the catalog — controls inferred from props, scenarios generated from variant axes (rocketstyle dimensions included), and a six-check verify verdict per scenario (a11y, interaction, leak, SSR parity, reactivity coverage, snapshot). `atlas scan` writes `atlas-catalog.json` + `atlas-agent-guide.md` (the machine-readable surface an AI assistant consumes), `atlas dev` serves a zero-config workbench — a `@pyreon/zero` app shipped in the package, run with zero's dev mode over the real Pyreon compiler — and `atlas verify-browser` runs the browser half of verification in real Chromium. Authoring is opt-in, not required: an `atlas.config.ts` can add a theme, a wrapper, presets (viewports / locales / roles), and authored scenarios with `play` interaction scripts.
 
 ```typescript
 // atlas.config.ts — ALL of this is optional; scan/dev work with none of it.
@@ -4134,7 +4145,7 @@ export default function PostPage() { /* component body */ }
 
 ## @pyreon/zero-content — Zero Content — markdown-driven Pyreon sites
 
-Pyreon Zero's content layer. Tight coupling to zero (no standalone use) — that integration is the value: markdown pages route through zero's fs-router, view transitions enabled by default, theme + dark mode flow through zero's theme system. Markdown is parsed via the unified+remark ecosystem (battle-tested by Astro/Next/Nuxt) and walked into Pyreon JSX (not `dangerouslySetInnerHTML` — full reactivity + tree-shaking preserved). Content collections give Astro-style typed queries via Standard Schema inference (use zod / valibot / arktype — the package itself ships no validator runtime): `getCollection('docs')` returns fully-typed entries. MDX components resolve via three tiers: built-ins (`<Callout>`, `<CodeGroup>`, `<CodeBlock>`) → convention-scanned `src/mdx/**/*.tsx` (PascalCase exports, drop a file and use it) → per-`.md` `import` statements (one-offs) → escape-hatch `defineComponents` wrappers for per-collection overrides.
+Pyreon Zero's content layer. Tight coupling to zero (no standalone use) — that integration is the value: markdown pages route through zero's fs-router, theme + dark mode flow through zero's theme system. Markdown is parsed via the unified+remark ecosystem (battle-tested by Astro/Next/Nuxt) and walked into Pyreon JSX (not `dangerouslySetInnerHTML` — full reactivity + tree-shaking preserved). Content collections give Astro-style typed queries via Standard Schema inference (use zod / valibot / arktype — the package itself ships no validator runtime): `getCollection('docs')` returns fully-typed entries. MDX components resolve via three tiers: built-ins (`<Callout>`, `<CodeGroup>`, `<CodeBlock>`) → convention-scanned `src/mdx/**/*.tsx` (PascalCase exports, drop a file and use it) → per-`.md` `import` statements (one-offs) → escape-hatch `defineComponents` wrappers for per-collection overrides.
 
 ```typescript
 // vite.config.ts
@@ -4586,7 +4597,7 @@ const vnode = (
 const docTree = extractDocumentTree(vnode)
 const pdf = await render(docTree, 'pdf')      // Buffer
 const docx = await render(docTree, 'docx')    // Buffer
-const md = await render(docTree, 'markdown')  // string
+const md = await render(docTree, 'md')        // string
 
 // Extraction is a SNAPSHOT — reactive accessors are resolved at extraction
 // time, not subscribed. Re-extract after a signal change for a fresh tree:

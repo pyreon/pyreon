@@ -7,11 +7,11 @@
  * targets, and the result is checked.
  *
  * The check is deliberately POSITIVE. `warnings.length === 0` is not evidence —
- * a standalone hook function wrapping `useQuery` produces zero warnings and
- * emits Swift that references `useQuery`, a symbol that does not exist on the
- * target, so the native build fails later with `cannot find 'useQuery' in
- * scope`. Absence of a complaint is not presence of a lowering. So the verifier
- * asserts the MARKER — `PyreonQuery<` / `PyreonFetch<` / a generated schema
+ * PMTC has shipped shapes that lowered nothing with zero warnings (a standalone
+ * hook wrapping `useQuery` once emitted Swift that referenced `useQuery`, a
+ * symbol that does not exist on the target, and later emitted nothing at all
+ * for it). Absence of a complaint is not presence of a lowering. So the verifier
+ * asserts the MARKER — `PyreonQuery<` / `PyreonMutation<` / `PyreonFetch<` / a generated schema
  * struct — and separately asserts that no un-lowered framework symbol survived
  * into the output.
  *
@@ -20,7 +20,9 @@
  * cannot run must not look like one that ran and succeeded.
  */
 
+import type { ResolvedNativeAuth } from '../core/config'
 import type { GeneratedFile } from '../emit/writer'
+import { nativeAuthCheck } from './native-auth'
 
 /**
  * `partial` — the module lowers, but PMTC DROPPED part of it (a field it
@@ -80,6 +82,7 @@ export interface VerifyReport {
 const MARKERS: readonly string[] = [
   'PyreonQuery<',
   'PyreonStream<',
+  'PyreonMutation<',
   'PyreonFetch<',
   'PyreonHttpRequest(',
   'PyreonZodSchema_',
@@ -117,7 +120,7 @@ const LEAKS: readonly string[] = [
  * module that could not compile reported `lowers` (audit G1).
  */
 const WARNING_CLASSES: readonly [WarningClass, RegExp][] = [
-  ['fatal', /does NOT compile|reproduced VERBATIM|fails on a symbol|cannot find|unresolved reference|will not (?:build|link)/i],
+  ['fatal', /does NOT compile|reproduced VERBATIM|fails on a symbol|cannot find|unresolved reference|will not (?:build|link)|so the build fails/i],
   ['unlowered', /no recognized fields|silent-drop|stays web|call stays web|cannot be lowered|not lowered|is OMITTED/i],
   ['dropped', /\bdropping\b|dropping field|\bdropped\b/i],
 ]
@@ -161,6 +164,44 @@ type TransformFn = (source: string, options: { target: 'swift' | 'kotlin' }) => 
   warnings: string[]
 }
 
+/**
+ * The app the native modules are compiled into, for modules that import the
+ * app's own code (`nativeAuth` imports its store). Without it each module is
+ * transformed and compiled alone, and the store it names exists nowhere.
+ */
+export interface NativeProject<Index> {
+  /** The absolute directory the generated files are written to. */
+  outputDir: string
+  /** App files the generated modules import, by ABSOLUTE path, compiled with them. */
+  companions: readonly GeneratedFile[]
+  /**
+   * `@pyreon/native-compiler`'s `createModuleIndex`: one index per target over
+   * the modules and companions, which is how the compiler resolves an import
+   * of another file of the app.
+   */
+  createModuleIndex: (options: {
+    compiledModules: readonly string[]
+    readModule: (absolutePath: string) => string | undefined
+  }) => Index
+  /** The compiler's `transform`, given a file's absolute path and the build's index. */
+  transform: (source: string, options: { target: 'swift' | 'kotlin'; filename: string; moduleIndex: Index }) => {
+    code: string
+    warnings: string[]
+  }
+  /** Reads any other file the compiler asks for (a `tsconfig.json`); `undefined` when it does not exist. */
+  readFile?: ((absolutePath: string) => string | undefined) | undefined
+}
+
+/** What `verifyNative` knows besides the files themselves. */
+export interface VerifyContext<Index = unknown> {
+  /**
+   * Per module path, the caller's own warnings, classified like the
+   * compiler's (the CLI's: the `nativeAuth` store file does not exist).
+   */
+  warnings?: ReadonlyMap<string, readonly string[]> | undefined
+  project?: NativeProject<Index> | undefined
+}
+
 /** A platform compile of emitted native source — `@pyreon/native-compiler`'s validators. */
 export type CompileFn = (code: string) => { ok: boolean; skipped?: boolean; skipReason?: string; error?: string }
 
@@ -182,12 +223,18 @@ export interface NativeCompilers {
  * one bundled here — the version that will actually build the app is the only
  * one whose verdict means anything. `compile`, when given, runs the emitted
  * source through `swiftc` / `kotlinc`: a compile error is the strongest
- * evidence there is, and it outranks every heuristic below.
+ * evidence there is, and it outranks every heuristic below; a SUCCESSFUL compile
+ * outranks them too (`settle`). The emitted source is read for a field typed
+ * `Any` in a `Codable` / `@Serializable` declaration (`undecodableFields`): the
+ * compiler's own decision, which it makes without a warning. `context.warnings`
+ * adds the caller's warnings per module, and `context.project` compiles the
+ * modules as files of the app, with the app files they import.
  */
-export function verifyNative(
+export function verifyNative<Index = unknown>(
   files: GeneratedFile[],
   transform: TransformFn | undefined,
   compile?: NativeCompilers,
+  context: VerifyContext<Index> = {},
 ): VerifyReport {
   const native = files.filter((f) => f.path.endsWith('.native.tsx'))
   if (native.length === 0) {
@@ -202,51 +249,145 @@ export function verifyNative(
     }
   }
 
+  const { warnings: extra, project } = context
   const out: FileVerdict[] = []
   const emitted: Record<'swift' | 'kotlin', string[]> = { swift: [], kotlin: [] }
+  const app = project ? appBuild(native, project) : undefined
   for (const file of native) {
     for (const target of ['swift', 'kotlin'] as const) {
-      let code = ''
-      let warnings: string[] = []
-      try {
-        const r = transform(file.contents, { target })
-        code = r.code
-        warnings = r.warnings
-      } catch (err) {
-        out.push({
-          path: file.path,
-          target,
-          verdict: 'broken',
-          warnings: [`transform threw: ${(err as Error).message}`],
-          markers: [],
-          leaked: [],
-          declarations: [],
-        })
-        continue
-      }
-      emitted[target].push(code)
-      const markers = MARKERS.filter((m) => code.includes(m))
-      const leaked = LEAKS.filter((l) => code.includes(l))
-      const declarations = declarationVerdicts(warnings)
-      const compiled = runCompile(compile?.[target], code)
-      let verdict = decide(markers, leaked, warnings, file.contents)
-      for (const d of declarations) verdict = worse(verdict, d.verdict)
-      if (compiled && 'ok' in compiled && !compiled.ok) verdict = 'broken'
-      out.push({ path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled })
+      const run = () => (app ? app.transform(file, target) : transform(file.contents, { target }))
+      const verdict = verifyFile(file, target, run, {
+        warnings: extra?.get(file.path) ?? [],
+        compileOne: compile?.[target],
+        compileWith: target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles,
+        companions: () => app?.companionCode(target) ?? [],
+      })
+      if (verdict.code !== undefined) emitted[target].push(verdict.code)
+      out.push(verdict.file)
     }
   }
-  const modules: NonNullable<VerifyReport['modules']> = []
-  if (native.length > 1) {
-    for (const target of ['swift', 'kotlin'] as const) {
-      const fn = target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles
-      // Only when every module transformed: a transform that threw is already
-      // `broken`, and compiling the rest would report a partial set as a module.
-      if (emitted[target].length !== native.length) continue
-      const compiled = runCompile(fn, emitted[target])
-      if (compiled) modules.push({ target, compiled })
-    }
-  }
+  const modules = native.length > 1 ? compileTogether(native.length, emitted, compile, app) : []
+
   return modules.length > 0 ? { ran: true, files: out, modules } : { ran: true, files: out }
+}
+
+/** Every module of a target compiled as ONE, as the app builds them (with the companions, when there are any). */
+function compileTogether(
+  count: number,
+  emitted: Record<'swift' | 'kotlin', string[]>,
+  compile: NativeCompilers | undefined,
+  app: { companionCode: (target: 'swift' | 'kotlin') => string[] } | undefined,
+): NonNullable<VerifyReport['modules']> {
+  const modules: NonNullable<VerifyReport['modules']> = []
+  for (const target of ['swift', 'kotlin'] as const) {
+    const fn = target === 'swift' ? compile?.swiftFiles : compile?.kotlinFiles
+    // Only when every module transformed: a transform that threw is already
+    // `broken`, and compiling the rest would report a partial set as a module.
+    if (emitted[target].length !== count) continue
+    const compiled = runCompile(fn, [...emitted[target], ...(app?.companionCode(target) ?? [])])
+    if (compiled) modules.push({ target, compiled })
+  }
+
+  return modules
+}
+
+/** How one module is compiled, and what Lathe adds to its warnings. */
+interface FileChecks {
+  /** The caller's warnings for this module (`VerifyContext.warnings`). */
+  warnings: readonly string[]
+  compileOne: CompileFn | undefined
+  compileWith: CompileFilesFn | undefined
+  /** The companions' emitted code for this target (empty without a project). */
+  companions: () => readonly string[]
+}
+
+/** One module on one target: its verdict, and its emitted code when the transform ran. */
+function verifyFile(
+  file: GeneratedFile,
+  target: 'swift' | 'kotlin',
+  run: () => { code: string; warnings: string[] },
+  checks: FileChecks,
+): { file: FileVerdict; code?: string } {
+  let code: string
+  let warnings: string[]
+  try {
+    const r = run()
+    code = r.code
+    // A field the compiler typed `Any` is its own decision, made without a warning: read off what it emitted.
+    warnings = [...r.warnings, ...undecodableFields(r.code, target), ...checks.warnings]
+  } catch (err) {
+    return {
+      file: {
+        path: file.path,
+        target,
+        verdict: 'broken',
+        warnings: [`transform threw: ${(err as Error).message}`],
+        markers: [],
+        leaked: [],
+        declarations: [],
+      },
+    }
+  }
+  const markers = MARKERS.filter((m) => code.includes(m))
+  const leaked = LEAKS.filter((l) => code.includes(l))
+  // With companions, a module is compiled WITH them (it names what they declare), never alone.
+  const companions = checks.companions()
+  const compiled =
+    companions.length > 0 ? runCompile(checks.compileWith, [code, ...companions]) : runCompile(checks.compileOne, code)
+  const declarations = declarationVerdicts(counted(warnings, compiled))
+  const verdict = settle(decide(markers, leaked, warnings, file.contents), declarations, compiled)
+
+  return { file: { path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled }, code }
+}
+
+/** `dir` without its trailing `/`s: a scan, not `/\/+$/`, which backtracks on a long run of `/` (CodeQL js/polynomial-redos). */
+export function trimTrailingSlashes(dir: string): string {
+  let end = dir.length
+  while (end > 0 && dir.charCodeAt(end - 1) === 47) end--
+
+  return dir.slice(0, end)
+}
+
+/**
+ * The modules transformed as files of the app: each under its real path, with
+ * one module index per target over the modules and the companions, reading
+ * the generated files from memory (they may not be written yet) and anything
+ * else through `readFile`. The companions are transformed once per target; their
+ * own warnings are the app's, not the module's, and are not reported here.
+ */
+function appBuild<Index>(native: readonly GeneratedFile[], project: NativeProject<Index>) {
+  const abs = (path: string): string => `${trimTrailingSlashes(project.outputDir)}/${path}`
+  const memory = new Map<string, string>()
+  for (const f of native) memory.set(abs(f.path), f.contents)
+  for (const c of project.companions) memory.set(c.path, c.contents)
+  const compiledModules = [...memory.keys()]
+  const readModule = (path: string): string | undefined => memory.get(path) ?? project.readFile?.(path)
+  const indexes = new Map<'swift' | 'kotlin', Index>()
+  const indexFor = (target: 'swift' | 'kotlin'): Index => {
+    const cached = indexes.get(target)
+    if (cached !== undefined) return cached
+    const index = project.createModuleIndex({ compiledModules, readModule })
+    indexes.set(target, index)
+
+    return index
+  }
+  const companions = new Map<'swift' | 'kotlin', string[]>()
+
+  return {
+    transform: (file: GeneratedFile, target: 'swift' | 'kotlin') =>
+      project.transform(file.contents, { target, filename: abs(file.path), moduleIndex: indexFor(target) }),
+    companionCode: (target: 'swift' | 'kotlin'): string[] => {
+      let codes = companions.get(target)
+      if (codes === undefined) {
+        codes = project.companions.map(
+          (c) => project.transform(c.contents, { target, filename: c.path, moduleIndex: indexFor(target) }).code,
+        )
+        companions.set(target, codes)
+      }
+
+      return codes
+    },
+  }
 }
 
 function runCompile<T extends string | readonly string[]>(
@@ -262,10 +403,217 @@ function runCompile<T extends string | readonly string[]>(
       .filter((l) => /\berror:/.test(l))
       .map((l) => l.replace(/^.*?\berror:\s*/, '').trim())
       .filter((l, i, all) => l.length > 0 && all.indexOf(l) === i)
+
     return { ok: r.ok, errors: r.ok ? [] : errors.slice(0, 5) }
   } catch (err) {
     return { skipped: `compile threw: ${(err as Error).message}` }
   }
+}
+
+/**
+ * A fatal warning about what the compile that ran does not check. Kotlin is
+ * compiled against stubs WITHOUT the kotlinx.serialization plugin, so what that
+ * plugin generates (a serializer, the companion) is invisible to it, and PMTC
+ * and Lathe say "does NOT compile on the real build" for exactly that.
+ */
+const BEYOND_STUB_COMPILE = /on the real build/i
+
+/**
+ * The warnings that count towards a verdict. A compile that RAN and SUCCEEDED
+ * outranks every fatal warning it could have caught: such a warning predicts a
+ * failure the compile just disproved. One it could not have caught
+ * (`BEYOND_STUB_COMPILE`) still counts. Every warning is still REPORTED.
+ */
+function counted(warnings: readonly string[], compiled: FileVerdict['compiled']): readonly string[] {
+  if (!compiled || !('ok' in compiled) || !compiled.ok) return warnings
+
+  return warnings.filter((w) => classifyWarning(w) !== 'fatal' || BEYOND_STUB_COMPILE.test(w))
+}
+
+/**
+ * The ONE place a module's verdict is settled: the lowering checks (`decide`),
+ * then each declaration's counted warnings (`counted`), then the compile, whose
+ * failure is final.
+ */
+function settle(
+  lowering: Verdict,
+  declarations: readonly DeclarationVerdict[],
+  compiled: FileVerdict['compiled'],
+): Verdict {
+  if (compiled && 'ok' in compiled && !compiled.ok) return 'broken'
+  let verdict = lowering
+  for (const d of declarations) verdict = worse(verdict, d.verdict)
+
+  return verdict
+}
+
+const UNDECODABLE_WHY =
+  'The native compiler types a value that has no single native type as `Any`: a `oneOf` / `anyOf` of different shapes, or free-form JSON. ' +
+  'Give it one shape (a `patches` entry), or keep the operations that carry it web-only.'
+
+/**
+ * Every stored field the compiler typed `Any` (alone or inside a generic) in a
+ * declaration that must decode: a Swift `Codable` struct or class, a Kotlin
+ * `@Serializable` class. Swift's `Any` is not `Codable`, and kotlinx.serialization
+ * has no serializer for it, so the module does not build, and the compiler says
+ * nothing (#4974).
+ *
+ * Read off the EMITTED source, so it is exactly the compiler's decision: a union
+ * the compiler collapses to one type (`string | uuid`, the same `$ref` twice, two
+ * integer enums) is not reported, and needs no prediction here.
+ */
+export function undecodableFields(code: string, target: 'swift' | 'kotlin'): string[] {
+  const found = target === 'swift' ? swiftAnyFields(code) : kotlinAnyFields(code)
+
+  return found.map(({ owner, field, type }) =>
+    target === 'swift'
+      ? `lathe: declaration \`${owner}\`: field \`${field}\` is \`${type}\` in the emitted Swift, and \`Any\` is not \`Codable\`, so this module does NOT compile. ${UNDECODABLE_WHY}`
+      : `lathe: declaration \`${owner}\`: field \`${field}\` is \`${type}\` in the emitted Kotlin, and kotlinx.serialization has no serializer for \`Any\`, so this module does NOT compile on the real build (the stub compile does not run the serialization plugin). ${UNDECODABLE_WHY}`,
+  )
+}
+
+interface AnyField {
+  owner: string
+  field: string
+  type: string
+}
+
+const MENTIONS_ANY = /\bAny\b/
+
+/*
+ * The emitted source is read WITHOUT backtracking regular expressions: it can
+ * be megabytes and carries spec-controlled identifiers and comments, so every
+ * step below is a linear scan (`indexOf`, `split` on one character class,
+ * anchored single-token tests).
+ */
+
+/** Words of `text`, split on whitespace runs. */
+const words = (text: string): string[] => text.split(/\s+/).filter((w) => w.length > 0)
+
+const IDENT = /^\w+$/
+const SWIFT_MODIFIERS = new Set(['public', 'internal', 'private', 'fileprivate', 'final'])
+const KOTLIN_MODIFIERS = new Set(['public', 'internal', 'private', 'override', 'data'])
+
+/** `text` after its leading `modifiers` and then `keyword`s (one of them), or `undefined` when it does not start so. */
+function afterKeyword(text: string, modifiers: ReadonlySet<string>, keywords: readonly string[]): string | undefined {
+  let rest = text.trimStart()
+  for (;;) {
+    const space = rest.search(/\s/)
+    if (space < 0) return undefined
+    const word = rest.slice(0, space)
+    rest = rest.slice(space).trimStart()
+    if (keywords.includes(word)) return rest
+    if (!modifiers.has(word)) return undefined
+  }
+}
+
+/** `name: Type = default` -> its name and type (default dropped), or `undefined` when it is not that shape. */
+function nameAndType(text: string, name: RegExp): { name: string; type: string } | undefined {
+  const colon = text.indexOf(':')
+  if (colon < 0) return undefined
+  const id = text.slice(0, colon).trim()
+  if (!name.test(id)) return undefined
+  let type = text.slice(colon + 1)
+  const eq = type.indexOf('=')
+  if (eq >= 0) type = type.slice(0, eq)
+  type = words(type).join(' ')
+
+  return type.length > 0 ? { name: id, type } : undefined
+}
+
+/** `Any`-typed stored properties at the top level of a `Codable` / `Decodable` struct or class. */
+function swiftAnyFields(code: string): AnyField[] {
+  const out: AnyField[] = []
+  const lines = code.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] as string).trim()
+    if (!line.endsWith('{')) continue
+    const declared = afterKeyword(line.slice(0, -1), SWIFT_MODIFIERS, ['struct', 'class'])
+    const colon = declared?.indexOf(':') ?? -1
+    if (declared === undefined || colon < 0) continue
+    const owner = declared.slice(0, colon).trim()
+    const conformances = words(declared.slice(colon + 1).replace(/,/g, ' '))
+    if (!IDENT.test(owner) || !conformances.some((c) => c === 'Codable' || c === 'Decodable')) continue
+    let depth = 1
+    for (let j = i + 1; j < lines.length && depth > 0; j++) {
+      const body = lines[j] as string
+      if (depth === 1) {
+        const stored = afterKeyword(body, SWIFT_MODIFIERS, ['var', 'let'])
+        const field = stored === undefined ? undefined : nameAndType(stored, /^`?\w+`?$/)
+        if (field && MENTIONS_ANY.test(field.type)) out.push({ owner, field: field.name, type: field.type })
+      }
+      depth += (body.match(/\{/g)?.length ?? 0) - (body.match(/\}/g)?.length ?? 0)
+    }
+  }
+
+  return out
+}
+
+/** `Any`-typed constructor properties of a plain `@Serializable` class (one with no custom serializer). */
+function kotlinAnyFields(code: string): AnyField[] {
+  const out: AnyField[] = []
+  const marker = '@Serializable'
+  for (let at = code.indexOf(marker); at >= 0; at = code.indexOf(marker, at + marker.length)) {
+    // A plain `@Serializable` only: `@Serializable(with = …)` names its own serializer.
+    const after = code.slice(at + marker.length, at + marker.length + 512)
+    if (!/^\s/.test(after)) continue
+    const open = after.indexOf('(')
+    const declared = open < 0 ? undefined : afterKeyword(after.slice(0, open), KOTLIN_MODIFIERS, ['class'])
+    const owner = declared?.trim()
+    if (owner === undefined || !IDENT.test(owner)) continue
+    for (const param of splitTopLevel(code, at + marker.length + open + 1)) {
+      // `@Contextual` hands the field to a serializer registered at run time: not this compile's concern.
+      let rest = param.trim()
+      let contextual = false
+      while (rest.startsWith('@')) {
+        const end = annotationEnd(rest)
+        if (rest.slice(1, end).split('(')[0] === 'Contextual') contextual = true
+        rest = rest.slice(end).trimStart()
+      }
+      const stored = afterKeyword(rest, KOTLIN_MODIFIERS, ['val', 'var'])
+      const field = stored === undefined ? undefined : nameAndType(stored, /^(?:`[^`]+`|\w+)$/)
+      if (!contextual && field && MENTIONS_ANY.test(field.type)) out.push({ owner, field: field.name, type: field.type })
+    }
+  }
+
+  return out
+}
+
+/** Where the annotation at the start of `text` (`@Name` or `@Name(…)`) ends. */
+function annotationEnd(text: string): number {
+  let depth = 0
+  for (let i = 1; i < text.length; i++) {
+    const c = text[i] as string
+    if (c === '(') depth++
+    else if (c === ')') depth--
+    else if (depth === 0 && /\s/.test(c)) return i
+  }
+
+  return text.length
+}
+
+/** The comma-separated items from `start` to the `)` that closes the list, split at depth 0. */
+function splitTopLevel(code: string, start: number): string[] {
+  const items: string[] = []
+  let depth = 0
+  let from = start
+  for (let i = start; i < code.length; i++) {
+    const c = code[i]
+    if (c === '(' || c === '<' || c === '[' || c === '{') depth++
+    else if (c === '>' && code[i - 1] === '-') continue
+    else if (c === ')' || c === '>' || c === ']' || c === '}') {
+      if (depth === 0) {
+        items.push(code.slice(from, i))
+        break
+      }
+      depth--
+    } else if (c === ',' && depth === 0) {
+      items.push(code.slice(from, i))
+      from = i + 1
+    }
+  }
+
+  return items.filter((item) => item.trim().length > 0)
 }
 
 /** Group warnings by the declaration they name; each takes its worst class. */
@@ -280,6 +628,7 @@ function declarationVerdicts(warnings: readonly string[]): DeclarationVerdict[] 
     entry.reasons.push(w)
     byName.set(name, entry)
   }
+
   return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
@@ -313,7 +662,9 @@ function decide(markers: string[], leaked: string[], warnings: string[], source:
   if (wantsSchema && !markers.some((m) => m.startsWith('PyreonZodSchema_'))) return 'web-only'
   if (wantsQuery && !markers.some((m) => m === 'PyreonQuery<')) return 'web-only'
   if (wantsStream && !markers.some((m) => m === 'PyreonStream<')) return 'web-only'
+  if (source.includes('useMutation') && !markers.some((m) => m === 'PyreonMutation<')) return 'web-only'
   if (markers.length === 0) return warnings.length > 0 ? 'web-only' : 'broken'
+
   return 'lowers'
 }
 
@@ -323,6 +674,7 @@ export function worstVerdict(report: VerifyReport): Verdict {
   if (report.files.length === 0) return 'skipped'
   const perFile = report.files.reduce<Verdict>((acc, f) => worse(acc, f.verdict), 'lowers')
   const moduleBroken = (report.modules ?? []).some((m) => 'ok' in m.compiled && !m.compiled.ok)
+
   return moduleBroken ? 'broken' : perFile
 }
 
@@ -349,13 +701,22 @@ export async function resolveTransform(): Promise<TransformFn | undefined> {
  * const report = verifyNative(files, transform, compile)
  * ```
  */
-export async function resolveNativeCompiler(): Promise<{
+export async function resolveNativeCompiler(checks: { nativeAuth?: ResolvedNativeAuth | undefined } = {}): Promise<{
   transform: TransformFn | undefined
   compile: NativeCompilers
+  /**
+   * The compiler as a cross-file build uses it, for `NativeProject`. Absent on
+   * a compiler that predates cross-file builds; the modules are then verified
+   * one at a time.
+   */
+  app?: Pick<NativeProject<unknown>, 'createModuleIndex' | 'transform'> | undefined
 }> {
   try {
     const mod = (await import('@pyreon/native-compiler')) as {
-      createCompiler?: (config: { discovered: readonly unknown[] }) => { transform: TransformFn }
+      createModuleIndex?: NativeProject<unknown>['createModuleIndex']
+      createCompiler?: (config: { discovered: readonly unknown[]; plugins?: readonly unknown[] }) => {
+        transform: TransformFn & NativeProject<unknown>['transform']
+      }
       transform?: TransformFn
       validateSwiftWithStubs?: (code: string, options?: unknown) => ReturnType<CompileFn>
       validateKotlin?: (code: string, options?: unknown) => ReturnType<CompileFn>
@@ -367,10 +728,17 @@ export async function resolveNativeCompiler(): Promise<{
     // fetched — exactly as `pyreon-native` discovers them. A library the project does not have simply
     // contributes nothing, and a lowering that depends on it then reports as unlowered.
     const { plugins, stubs } = await loadLibraryPlugins()
+    // `nativeAuth` is checked against the store as the store plugin declared it (`nativeAuthCheck`).
+    const own = checks.nativeAuth ? [nativeAuthCheck(checks.nativeAuth)] : []
     const compiler =
-      plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins }) : undefined
+      plugins.length > 0 && typeof mod.createCompiler === 'function' ? mod.createCompiler({ discovered: plugins, plugins: own }) : undefined
     const options = stubs.length > 0 ? { augment: stubs } : undefined
+
     return {
+      app:
+        compiler !== undefined && typeof mod.createModuleIndex === 'function'
+          ? { createModuleIndex: mod.createModuleIndex, transform: compiler.transform }
+          : undefined,
       transform: compiler?.transform ?? (typeof mod.transform === 'function' ? mod.transform : undefined),
       compile: {
         swift: typeof mod.validateSwiftWithStubs === 'function' ? (code) => mod.validateSwiftWithStubs!(code, options) : undefined,
@@ -399,16 +767,25 @@ async function loadLibraryPlugins(): Promise<{ plugins: unknown[]; stubs: unknow
     () => import('@pyreon/query/native-plugin' as string),
     () => import('@pyreon/validate/native-plugin' as string),
     () => import('@pyreon/validation/native-plugin' as string),
+    // The app's own state, which a generated module reads when it sends a token (`nativeAuth`).
+    () => import('@pyreon/store/native-plugin' as string),
+    () => import('@pyreon/reactivity/native-plugin' as string),
   ]
   for (const load of loaders) {
     try {
       const m = await load()
       if (m.default !== undefined) plugins.push(m.default)
       if (m.queryStubs !== undefined) stubs.push(m.queryStubs)
+      // The store's singleton conforms to a runtime protocol the compile stubs declare.
+      if (m.storePlugin !== undefined) {
+        const own = (m.storePlugin as { stubs?: unknown }).stubs
+        if (own !== undefined) stubs.push(own)
+      }
     } catch {
       // not installed: that library's lowering is simply absent
     }
   }
+
   return { plugins, stubs }
 }
 
@@ -455,5 +832,6 @@ export function reconcileReach<R extends { reach: string; reason?: string }>(
       out.set(id, { reach: 'web-only', reason })
     }
   }
+
   return out
 }

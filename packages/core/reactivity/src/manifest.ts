@@ -146,7 +146,7 @@ const initial = isClient ? navigator.onLine : true`,
     {
       name: 'computed',
       kind: 'function',
-      signature: '<T>(fn: () => T, options?: { equals?: (a: T, b: T) => boolean }) => Computed<T>',
+      signature: '<T>(fn: () => T, options?: { equals?: (a: T, b: T) => boolean; name?: string }) => Computed<T>',
       params: [
         {
           name: 'fn',
@@ -155,9 +155,9 @@ const initial = isClient ? navigator.onLine : true`,
         },
         {
           name: 'options',
-          type: '{ equals?: (a: T, b: T) => boolean }',
+          type: '{ equals?: (a: T, b: T) => boolean; name?: string }',
           optional: true,
-          description: 'Custom equality comparator, replacing the default `Object.is`. When it says the re-evaluated value equals the previous one, the computed keeps the PREVIOUS value (a stable reference) and nothing that reads it re-runs or re-evaluates. Use it when identity is the wrong test — typically a derivation that rebuilds a fresh array/object with unchanged contents. It does not change WHEN the computed evaluates: like every computed it is lazy and evaluates only when something reads it (directly or through an effect, binding or computed that depends on it). (Before 1.0 an explicit `equals` made the computed eager — one evaluation per dependency change even with no reader; that is gone.)',
+          description: '`name` is a dev-only debug name shown in devtools (`@pyreon/vite-plugin` injects it for `const x = computed(…)`). `equals`: custom equality comparator, replacing the default `Object.is`. When it says the re-evaluated value equals the previous one, the computed keeps the PREVIOUS value (a stable reference) and nothing that reads it re-runs or re-evaluates. Use it when identity is the wrong test — typically a derivation that rebuilds a fresh array/object with unchanged contents. It does not change WHEN the computed evaluates: like every computed it is lazy and evaluates only when something reads it (directly or through an effect, binding or computed that depends on it). (Before 1.0 an explicit `equals` made the computed eager — one evaluation per dependency change even with no reader; that is gone.)',
         },
       ],
       returns: {
@@ -211,22 +211,28 @@ const kept = linked(options, (opts, prev): string =>
     {
       name: 'effect',
       kind: 'function',
-      signature: '(fn: () => (() => void) | void) => () => void',
+      signature: '(fn: () => (() => void) | void, options?: { name?: string }) => Effect',
       params: [
         {
           name: 'fn',
           type: '() => (() => void) | void',
           description: 'Effect body — auto-tracks the signals it reads; may return a cleanup callback run before each re-run and on dispose.',
         },
+        {
+          name: 'options',
+          type: '{ name?: string }',
+          optional: true,
+          description: '`name` is a dev-only debug name shown in devtools (`@pyreon/vite-plugin` injects it for `const x = effect(…)`).',
+        },
       ],
       returns: {
-        type: '() => void',
-        description: 'A dispose function — call it to stop the effect and run its final cleanup.',
+        type: 'Effect',
+        description: '`{ dispose() }` — call `dispose()` to stop the effect and run its final cleanup.',
       },
       summary:
-        'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns a dispose function that unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. Effects run synchronously: once at creation, and again before the write (or the outermost `batch()`) that changed a dependency returns. An effect behind a computed re-runs only if the computed\'s value really changed. If the first run writes a signal it already read, the effect re-runs right after that first run, still before `effect()` returns (never nested inside itself). For DOM-specific effects with lighter overhead, use `renderEffect()` instead.',
+        'Run a side effect that auto-tracks signal dependencies and re-runs when they change. Returns an `Effect` whose `dispose()` unsubscribes. The effect function can return a cleanup callback (equivalent to calling `onCleanup()` inside the body) — the cleanup runs before each re-execution and on final dispose. Effects run synchronously: once at creation, and again before the write (or the outermost `batch()`) that changed a dependency returns. An effect behind a computed re-runs only if the computed\'s value really changed. If the first run writes a signal it already read, the effect re-runs right after that first run, still before `effect()` returns (never nested inside itself). For DOM-specific effects with lighter overhead, use `renderEffect()` instead.',
       example: `const count = signal(0)
-const dispose = effect(() => {
+const e = effect(() => {
   console.log("Count:", count())
   onCleanup(() => console.log("cleaning up"))
 })

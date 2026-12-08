@@ -286,6 +286,36 @@ describe('dynamic granularity and an explicit zone', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('a reader that moves to a coarser ticker keeps the instant it already saw, and settles there', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const seen: number[] = []
+    const Cadenced = (props: { target: number; log?: boolean }) => {
+      let read: (() => number) | undefined
+      const n = useNow({ every: () => (Math.abs((read === undefined ? now() : read()) - props.target) < 60_000 ? 'second' : 'minute') })
+
+      read = n
+      if (props.log) effect(() => void seen.push(n()))
+
+      return h('span', null, () => String(n()))
+    }
+    const early = render(h(Cadenced, { target: T0 - 120_000 }))
+    const late = render(h(Cadenced, { target: T0 - 50_000, log: true }))
+
+    expect(_tickerStats().shared).toBe(2)
+    vi.advanceTimersByTime(12_000)
+
+    expect(_tickerStats()).toEqual({ active: 1, timers: 1, shared: 1 })
+    expect(seen.at(-1)).toBeGreaterThanOrEqual(T0 + 10_000)
+    for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1] as number)
+    expect(errors).not.toHaveBeenCalled()
+    expect(warnings).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(60_000)
+    expect(seen.at(-1)).toBe(Date.UTC(2026, 10, 18, 12, 1, 0))
+    late.done()
+    early.done()
+  })
+
   it('an explicit zone beats the active zone for day alignment', () => {
     vi.setSystemTime(Date.UTC(2026, 10, 18, 12, 0))
     setTimeZone('UTC')

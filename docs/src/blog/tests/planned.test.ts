@@ -4,7 +4,7 @@ import { parseFrontmatter } from '@pyreon/zero-content/plugin'
 import { resolve } from 'node:path'
 import { readPosts } from '../../../vite-plugins/blog'
 import blogCopy from '../../site/content/pages/channels/blog.json'
-import { estimateWords, plannedPosts, upNext } from '../planned'
+import { estimateWords, plannedPosts, upNext, UP_NEXT_CARDS, splitUpNext, type PlannedPost } from '../planned'
 
 const POSTS = resolve(__dirname, '../../content/blog')
 const posts = readPosts(POSTS, blogCopy.bench.more)
@@ -54,6 +54,30 @@ describe('upNext', () => {
     const first = planned[0]?.title as string
     expect(upNext(planned, [first]).map((p) => p.title)).not.toContain(first)
     expect(upNext(planned, [])).toHaveLength(planned.length)
+  })
+})
+
+describe('splitUpNext', () => {
+  const post = (n: number): PlannedPost => ({ title: `Post ${n}`, description: 'd', date: `2030-01-${String(n).padStart(2, '0')}`, tags: ['a'], readingMinutes: 1 })
+  const many = Array.from({ length: 30 }, (_, i) => post(i + 1))
+
+  it('shows the soonest posts as cards and counts the rest, with the day the last one is due', () => {
+    const split = splitUpNext(many)
+    expect(split.shown).toEqual(many.slice(0, UP_NEXT_CARDS))
+    expect(split.more).toBe(30 - UP_NEXT_CARDS)
+    expect(split.last).toBe('2030-01-30')
+  })
+
+  it('shows every post and no count when they fit', () => {
+    for (const n of [0, 1, UP_NEXT_CARDS]) {
+      const split = splitUpNext(many.slice(0, n))
+      expect(split.shown).toHaveLength(n)
+      expect(split).toMatchObject({ more: 0, last: null })
+    }
+  })
+
+  it('one post beyond the cards is counted, not shown', () => {
+    expect(splitUpNext(many.slice(0, UP_NEXT_CARDS + 1))).toMatchObject({ more: 1, last: post(UP_NEXT_CARDS + 1).date })
   })
 })
 

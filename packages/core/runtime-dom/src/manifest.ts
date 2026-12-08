@@ -103,9 +103,9 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
     {
       name: 'Transition',
       kind: 'component',
-      signature: '<Transition name={name} show={() => boolean} appear={boolean} onAfterEnter={fn} onAfterLeave={fn}>{children}</Transition>',
+      signature: '<Transition name={name} show={boolean | (() => boolean)} appear={boolean} onAfterEnter={fn} onAfterLeave={fn}>{children}</Transition>',
       summary:
-        'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show: () => boolean` accessor — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount. Has a 5-second safety timeout — if `transitionend`/`animationend` never fires, the transition completes automatically. `onAfterEnter`/`onAfterLeave` fire when each phase settles.',
+        'CSS-based enter/leave animation wrapper. Visibility is driven by the REQUIRED `show` prop — a value or an accessor, like `<Show when>` (`show={open}` with a component-local signal, `show={open()}` and `show={() => open()}` are all reactive) — the child animates in when it flips true and out when it flips false (do NOT wrap the child in a `<Show>`; `show` is the toggle). Applies `{name}-enter-from`/`-enter-active`/`-enter-to` classes on enter and the corresponding `-leave-*` classes on leave. `appear` runs the enter transition on initial mount. Has a 5-second safety timeout — if `transitionend`/`animationend` never fires, the transition completes automatically. `onAfterEnter`/`onAfterLeave` fire when each phase settles.',
       example: `const visible = signal(true)
 
 <Transition name="fade" show={() => visible()}>
@@ -117,7 +117,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
 .fade-enter-from, .fade-leave-to { opacity: 0 }
 */`,
       mistakes: [
-        'Omitting `show` — it is REQUIRED (`() => boolean`); Transition drives visibility itself, so a plain child with no `show` will not animate',
+        'Omitting `show` — it is REQUIRED; Transition drives visibility itself, so a plain child with no `show` will not animate',
         'Wrapping the child in a `<Show>` — `show` already toggles visibility; a nested `<Show>` double-gates it',
         'Missing CSS classes — `<Transition name="fade">` does nothing without `.fade-enter-active` / `.fade-leave-active` CSS',
         'Passing a `mode` prop — Transition has no `mode`; for sequenced list moves use TransitionGroup',
@@ -127,9 +127,9 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
     {
       name: 'TransitionGroup',
       kind: 'component',
-      signature: '<TransitionGroup items={() => T[]} keyFn={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />',
+      signature: '<TransitionGroup items={T[] | (() => T[])} keyFn={(item, i) => key} render={(item, i) => VNode} name={name} tag={tag} />',
       summary:
-        'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (a reactive accessor), `keyFn` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`).',
+        'Animate list item additions and removals with CSS transitions. Unlike `<Transition>`, it does NOT take `<For>` children — it drives the list itself via three required props: `items` (an accessor or an array — `items={list}` with a component-local signal stays reactive), `keyFn` (a stable key extractor), and `render` (returns ONE DOM-element VNode per item, whose `type` must be a string tag like `"li"` so a ref can be injected). Each item gets enter/leave classes on mount/unmount; `-move` classes FLIP-animate reordering. `tag` sets the wrapper element (default `"div"`).',
       example: `const items = signal([{ id: 1, name: "a" }, { id: 2, name: "b" }])
 
 <TransitionGroup
@@ -154,14 +154,13 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
     {
       name: 'KeepAlive',
       kind: 'component',
-      signature: '<KeepAlive active={() => boolean}>{children}</KeepAlive>',
+      signature: '<KeepAlive active={boolean | (() => boolean)}>{children}</KeepAlive>',
       summary:
-        "Mount children ONCE and keep them alive when hidden — when `active()` returns false the children are CSS-hidden (`display: none`) but stay mounted, so their signals, effects, scroll position, and form inputs are PRESERVED. This is the opposite of conditional rendering (`<Show>`/ternary), which destroys and recreates component state on every toggle. `active` defaults to `true` (always visible). Use one KeepAlive per slot you want cached (e.g. one per route or tab).",
+        "Mount children ONCE and keep them alive when hidden — when `active` is false the children are CSS-hidden (`display: none`) but stay mounted, so their signals, effects, scroll position, and form inputs are PRESERVED. This is the opposite of conditional rendering (`<Show>`/ternary), which destroys and recreates component state on every toggle. `active` defaults to `true` (always visible). Use one KeepAlive per slot you want cached (e.g. one per route or tab).",
       example: `// One KeepAlive per route — each keeps its own subtree mounted + hidden.
 <KeepAlive active={() => route() === "/a"}><RouteA /></KeepAlive>
 <KeepAlive active={() => route() === "/b"}><RouteB /></KeepAlive>`,
       mistakes: [
-        '`active` MUST be a thunk — write `active={() => cond()}`, not `active={cond}`; the runtime calls `props.active?.()`, so any non-function value (a boolean, or a bare signal the compiler auto-calls to a value) THROWS `TypeError: props.active is not a function` at mount — there is no `<Show when>`-style value-form normalization; only omitting `active` entirely defaults to visible',
         'KeepAlive CSS-HIDES when inactive, it does NOT unmount — the hidden component\'s effects, timers, subscriptions, and signals keep RUNNING (memory + side-effect cost); use it ONLY for expensive-to-recreate state, not as a default wrapper',
         'It is the OPPOSITE of `<Show>`/ternary — those DESTROY + recreate state on toggle; reach for KeepAlive precisely when you need state PRESERVED across hide/show (form drafts, scroll, heavy trees)',
         'Each KeepAlive slot keeps its OWN children mounted — wrapping N routes in N KeepAlives keeps ALL N subtrees mounted + their effects live simultaneously, not just the active one',
@@ -174,7 +173,7 @@ hydrateRoot(document.getElementById("app")!, <App />)`,
       kind: 'function',
       signature: '_tpl(html: string, bind: (root: Element) => (() => void) | undefined, flags?: number, key?: string | number | null): NativeItem',
       summary:
-        'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (`{ __isNative, el, cleanup }`) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when a template is emitted as a component child (that item is built once but may be torn down and mounted again — `<Show>` re-showing — so its cleanup marks it dead and `mountChild` rebuilds it before re-inserting), and `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace; the compiler decides this from the root tag, so the runtime carries no SVG tag list). The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged, and the item builds only when it is mounted (a keyed `.map()` re-runs for every row and mounts only the new keys). Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.',
+        'Compiler-internal: instantiate a cached template and run its bindings. The html string is parsed into a `<template>` ONCE per distinct string (module-level cache); every call `cloneNode(true)`s the content and invokes `bind(root)` — which wires reactive bindings and returns the cleanup. Returns a `NativeItem` (`{ __isNative, el, cleanup }`) that `mountChild`/`hydrateRoot` consume directly. Sole-dynamic-text children arrive with a BAKED `" "` placeholder text node in the html (grabbed via `.firstChild` — no createTextNode/appendChild per instantiation). The optional third argument is a bit set the compiler computes: `1` when a template is emitted as a component child (that item is built once but may be torn down and mounted again — `<Show>` re-showing — so its cleanup marks it dead and its next use rebuilds it, whichever boundary mounts it again: `mountChild`, the keyed reconciler, hydration), and `2` when the template is rooted at a bare SVG element such as `<g>` or `<path>` (the string is parsed inside an `<svg>` wrapper so it lands in the SVG namespace; the compiler decides this from the root tag, so the runtime carries no SVG tag list). The optional fourth argument is the JSX `key` of a keyed root (`<tr key={row.id}>`, flag `1` always set): the item carries it as `key`, the same field a VNode carries its key in, so the keyed `.map()` reconciler and components reading the keys of their children see it unchanged, and the item builds only when it is mounted (a keyed `.map()` re-runs for every row and mounts only the new keys). Not intended for direct use — the JSX compiler emits `_tpl()` calls automatically.',
       example: `// Compiler output for <div class="box">{text()}</div>:
 _tpl("<div class=\\"box\\"> </div>", (__root) => {
   const __t0 = __root.firstChild as Text
@@ -226,6 +225,35 @@ const clean = sanitizeHtml(userInput)`,
         '`setSanitizer(null)` RESTORES the built-in allowlist fallback — it does NOT disable sanitization',
       ],
       seeAlso: ['setSanitizer'],
+    },
+    {
+      name: 'onHydrationMismatch',
+      kind: 'function',
+      signature:
+        'onHydrationMismatch(handler: (ctx: HydrationMismatchContext) => void): () => void — ctx: { type: "tag" | "text" | "missing"; expected: unknown; actual: unknown; path: string; timestamp: number }',
+      summary:
+        'Register a handler for every hydration mismatch, for telemetry (Sentry, Datadog) without parsing `console.warn`. It is called in development AND production, independent of `enableHydrationWarnings()` / `disableHydrationWarnings()`, which only control the development console line (`[Pyreon] Hydration mismatch (tag): expected h1, got h2 at root > div > span`). Several handlers may be registered; each runs in registration order, a throwing handler is swallowed so it cannot break hydration, and the returned function unregisters it. In practice `type` is `tag` or `text`: the union also has `missing`, which nothing reports today. Compiled-template mismatches are reported in development only, so production handlers see the mismatches of `h()` content.',
+      example: `import { onHydrationMismatch } from "@pyreon/runtime-dom"
+
+const stop = onHydrationMismatch((mismatch) => {
+  // mismatch: { type, expected, actual, path, timestamp }
+  reportToTelemetry("hydration-mismatch", mismatch)
+})
+
+// later, e.g. in a test or on teardown:
+stop()
+
+declare function reportToTelemetry(name: string, data: unknown): void`,
+      mistakes: [
+        'Registering it after `hydrateRoot()` ran — mismatches are reported while hydration walks the DOM, so register before hydrating or the first page load reports nothing',
+        'Expecting `disableHydrationWarnings()` to silence the handler — it only gates the development console line; handlers always run',
+        'Expecting compiled-template (`_tpl`) mismatches in production — those reports are development-only; production handlers receive `h()`-path mismatches',
+        'Branching on `type === "missing"` — no code path reports it; every corrected mismatch is `tag` or `text`',
+        'Never calling the returned function in tests — handlers are module-level and accumulate across test cases',
+        'Treating a report as a failure — hydration has already corrected the DOM; the report says the server and client rendered different output (time, locale, random ids, client-only state), which is the bug to fix',
+      ],
+      seeAlso: ['hydrateRoot'],
+      since: '0.52.0',
     },
     {
       name: '__PYREON_DEVTOOLS__',

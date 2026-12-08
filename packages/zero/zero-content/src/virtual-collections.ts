@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { identifierPart, jsIdentifier, jsStringLiteral } from './_shared/codegen-identifier'
 import { emitRuntimeSlugHelper } from './_shared/derive-slug'
 import { toJsExpression } from './pipeline/serialize'
 import type { ContentConfig } from './types'
@@ -22,6 +23,49 @@ import type { ContentConfig } from './types'
  * excerpt of every entry, and no bodies. Listings load this one chunk.
  */
 export const VIRTUAL_META_PREFIX = 'virtual:zero-content/meta/'
+
+/**
+ * The metadata module id of a collection. Every character outside
+ * `[A-Za-z0-9_.~-]` is written as `!HH` (its UTF-8 bytes in hex), so a name
+ * with a space, `?`, `#`, `%` or non-ASCII characters is still one plain id
+ * (Vite reads a `?` as a query) and every name made of `[A-Za-z0-9_.~-]`
+ * encodes to itself.
+ *
+ * NOT percent-encoding: in dev the browser requests the id as a URL and
+ * Vite's transform middleware `decodeURI`s the request before resolving it,
+ * while SSR and the build resolve the id as written. A `%XX` id would reach
+ * `load` decoded on one path and encoded on the other (`100%` broke, `a%41`
+ * loaded collection `aA`). An id with no `%` is the same string on every
+ * path, and so is the module-graph id HMR invalidates.
+ */
+export function metaModuleId(collectionName: string): string {
+  return VIRTUAL_META_PREFIX + encodeURIComponent(collectionName).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%/g, '!')
+}
+
+/**
+ * The property key of a collection in the generated registry literal. A
+ * plain `"__proto__": …` in an object literal sets the prototype instead of
+ * defining a key, so that one name is emitted as a computed key (which
+ * defines an own property); every other name keeps the plain literal key.
+ */
+function registryKey(name: string): string {
+  return name === '__proto__' ? `[${jsStringLiteral(name)}]` : jsStringLiteral(name)
+}
+
+/** Inverse of `metaModuleId` for a resolved (`\0`-prefixed) id; `null` for any other id. */
+export function collectionFromMetaId(resolvedId: string): string | null {
+  const prefix = '\0' + VIRTUAL_META_PREFIX
+  if (!resolvedId.startsWith(prefix)) return null
+  const encoded = resolvedId.slice(prefix.length)
+  // Only ids `metaModuleId` can produce: anything else (a `%`, a stray `!`)
+  // is not a collection's id.
+  if (!/^(?:[A-Za-z0-9_.~-]|![0-9A-F]{2})*$/.test(encoded)) return null
+  try {
+    return decodeURIComponent(encoded.replace(/!/g, '%'))
+  } catch {
+    return null
+  }
+}
 
 export interface RenderVirtualCollectionsArgs {
   config: ContentConfig
@@ -59,6 +103,15 @@ import { _setRegistry } from '@pyreon/zero-content/internal'
 _setRegistry({})
 `
   }
+  // Collection names are user-controlled strings (`docs-en`, `2024`, `class`,
+  // `über`): each gets its own binding through the shared mangler, and the
+  // ORIGINAL name stays the registry key `getCollection(name)` looks up. The
+  // module's own bindings are claimed first so no name can shadow them.
+  const taken = new Set(['_setRegistry', '__zcSlug'])
+  const bindings = new Map<string, string>()
+  for (const [name] of collectionEntries) {
+    bindings.set(name, jsIdentifier(`__${identifierPart(name)}_modules`, taken))
+  }
   const lines: string[] = []
   for (const [name, def] of collectionEntries) {
     const collectionDir = def.path ?? `src/content/${name}`
@@ -74,7 +127,7 @@ _setRegistry({})
       .sort()
     const globArg = excluded.length > 0 ? [globPath, ...excluded] : globPath
     lines.push(
-      `const __${name}_modules = import.meta.glob(${JSON.stringify(globArg)})`,
+      `const ${bindings.get(name)!} = import.meta.glob(${JSON.stringify(globArg)})`,
     )
   }
 
@@ -94,12 +147,12 @@ _setRegistry({})
         : '')
     // Slug derivation matches `deriveSlug` in parse.ts: strip ext + `/index`
     registryLines.push(
-      `  ${JSON.stringify(name)}: {
-    name: ${JSON.stringify(name)},
+      `  ${registryKey(name)}: {
+    name: ${jsStringLiteral(name)},
     type: ${JSON.stringify(def.type)},${publishLines}
-    meta: () => import(${JSON.stringify(VIRTUAL_META_PREFIX + name)}),
+    meta: () => import(${jsStringLiteral(metaModuleId(name))}),
     loaders: Object.fromEntries(
-      Object.entries(__${name}_modules).map(([file, loader]) => [
+      Object.entries(${bindings.get(name)!}).map(([file, loader]) => [
         __zcSlug(file, ${JSON.stringify(relAbsDir)}),
         loader,
       ]),

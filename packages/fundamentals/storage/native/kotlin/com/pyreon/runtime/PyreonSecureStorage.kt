@@ -52,7 +52,7 @@
 // backend-injection constructor remains for apps that want their own store;
 // tests still pass `InMemorySecureBackend`.
 //
-// ## Key-first API (BREAKING, pre-1.0)
+// ## Key-first API (a breaking change made in 0.x)
 //
 // `write(key, value)` — key FIRST on every platform (web, Swift, Kotlin).
 // The original `write(value, key)` order was a live hazard: PMTC emits
@@ -61,6 +61,28 @@
 // crossed and silently stored the token under the wrong key.
 
 package com.pyreon.runtime
+
+/**
+ * When a secret can be read and whether it may leave the device — the `accessibility` option of
+ * `useSecureStorage`, entry for entry (the names are the TS values, and the Swift
+ * `PyreonSecureAccessibility` cases). The classes are iOS Keychain classes; see the Swift runtime
+ * for each one's meaning there.
+ *
+ * On Android every entry behaves as [afterFirstUnlockThisDeviceOnly], whatever is passed: the
+ * values are encrypted with an AndroidKeyStore key, which never leaves the device (it is not in a
+ * backup and not in a device-to-device transfer, so a restored copy of the encrypted file cannot be
+ * decrypted and reads as absent), and app-private storage is credential-encrypted, so it is
+ * readable from the first unlock after a boot. The `whenUnlocked…` / `whenPasscodeSet…` locks are
+ * not enforced on Android, and the backup-migratable classes cannot move a secret to a new device.
+ */
+@Suppress("EnumEntryName")
+public enum class PyreonSecureAccessibility {
+    afterFirstUnlock,
+    afterFirstUnlockThisDeviceOnly,
+    whenUnlocked,
+    whenUnlockedThisDeviceOnly,
+    whenPasscodeSetThisDeviceOnly,
+}
 
 /**
  * Pluggable secret backend. The `PyreonSecureStorage(context)` factory
@@ -80,6 +102,15 @@ public interface PyreonSecureBackend {
     /** Delete the secret at [key]. Returns true on success OR if the key
      * was already absent (idempotent delete). */
     public fun remove(key: String): Boolean
+
+    /**
+     * Where this backend persists, when two backend OBJECTS can share it: backends with the same
+     * non-empty location read and write the same entries (a session stored through one is the
+     * session stored through the other), so it must name everything they share and nothing they
+     * do not. Null — the default — means only this object holds its entries (an in-memory
+     * store); an empty string names no place and is treated like null.
+     */
+    public val location: String? get() = null
 }
 
 /**

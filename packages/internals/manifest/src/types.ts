@@ -8,6 +8,21 @@
 export type SemVer = `${number}.${number}.${number}`
 
 /**
+ * A `since` value: a released `MAJOR.MINOR.PATCH`, or `'next'` for an API
+ * that has not shipped yet.
+ *
+ * Write `'next'` when you add or deprecate an API. The release you are
+ * working towards is not known until the changesets Version PR computes it
+ * (other open changes may carry a `minor`), so a hand-written number is a
+ * guess. The generated docs render `'next'` as "the next release", and
+ * `version-packages` (`scripts/manifest-since.ts --rewrite`) replaces it in
+ * the manifests with the version being cut, so the Version PR and the
+ * published docs carry the real number. `scripts/check-manifest-since.ts`
+ * rejects any other value that is not a release of the package.
+ */
+export type SinceVersion = SemVer | 'next'
+
+/**
  * Classification of an exported symbol. Controls formatting in
  * generated surfaces (e.g. hooks group into a "Hooks" section in
  * llms-full; types list separately; components get JSX-call examples).
@@ -142,19 +157,20 @@ export interface ApiEntry {
    */
   stability?: 'stable' | 'experimental' | 'deprecated'
   /**
-   * Version the API first shipped in. Feeds the MCP `get_changelog`
-   * tool (T2.5.8). Omit for pre-1.0 APIs where history is not tracked.
-   * Must be `MAJOR.MINOR.PATCH` form.
+   * Version the API first shipped in, rendered as "Added in vX.Y.Z" in
+   * the generated docs. Omit for APIs that predate version tracking.
+   * Write `'next'` for an API that has not shipped yet (see
+   * {@link SinceVersion}); never guess the upcoming number.
    */
-  since?: SemVer
+  since?: SinceVersion
   /**
    * Deprecation metadata — only meaningful when `stability` is
    * `'deprecated'`. Generator emits a deprecation banner in docs and a
    * `@deprecated` JSDoc hint in MCP output.
    */
   deprecated?: {
-    /** Version the API was marked deprecated. */
-    since: SemVer
+    /** Version the API was marked deprecated; `'next'` when that is not released yet. */
+    since: SinceVersion
     /** Replacement symbol or pattern — string that goes into user-facing prose. */
     replacement?: string
     /** Planned removal version. Omit if not yet decided. */
@@ -335,9 +351,8 @@ export interface PackageManifest {
    */
   title?: string
   /**
-   * Package version the manifest was last audited against. Generator
-   * may cross-check against the real `package.json` `version` field in
-   * a future PR. Must be `MAJOR.MINOR.PATCH`.
+   * Package version the manifest was last audited against: a release
+   * of this package (`scripts/check-manifest-since.ts`), or `'next'`.
    */
-  since?: SemVer
+  since?: SinceVersion
 }
