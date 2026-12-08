@@ -27,6 +27,7 @@ function bodyOf(src: string, start: string): string {
   const at = src.indexOf(start)
   if (at === -1) throw new Error(`[test] ${start} not found`)
   const end = src.indexOf('\n}\n', at)
+
   return src.slice(at, end)
 }
 
