@@ -629,15 +629,18 @@ function baseJs(k: Kind, input: BaseInput): Record<string, unknown> {
 
 /** A base constructed natively (`f` left out for an absent key, nil for `null`). */
 function baseNative(k: Kind, shape: Shape, input: BaseInput, target: 'swift' | 'kotlin'): string {
-  const lit = input === 'null' ? (target === 'swift' ? 'nil' : 'null') : target === 'swift' ? k.typed.swift : k.typed.kotlin
+  const lit = varNative(k, input === 'null' ? 'null' : 'value', target)
   const parts = [...(input === 'absent' ? [] : [target === 'swift' ? `f: ${lit}` : `f = ${lit}`]), ...(k.nested ? [] : [target === 'swift' ? 'id: "i"' : 'id = "i"'])]
 
   return `${spreadBase(k, shape)}(${parts.join(', ')})`
 }
 
 /** The value a variable of `shape` holds: the kind's value, or its nil. */
-const varNative = (k: Kind, input: Input, target: 'swift' | 'kotlin'): string =>
-  input === 'value' ? (target === 'swift' ? k.typed.swift : k.typed.kotlin) : target === 'swift' ? 'nil' : 'null'
+function varNative(k: Kind, input: Input, target: 'swift' | 'kotlin'): string {
+  if (input === 'value') return target === 'swift' ? k.typed.swift : k.typed.kotlin
+
+  return target === 'swift' ? 'nil' : 'null'
+}
 
 /** What `f` is in the object the web parses: a value, a missing key, a key holding `undefined`, or `null`. */
 function fInputOf(k: Kind, object: Record<string, unknown>): Input {
@@ -678,27 +681,33 @@ function spreadCell(
 
 const NIL_INPUT: Record<Shape, readonly BaseInput[]> = { required: ['value'], absent: ['value', 'absent'], null: ['value', 'null'], either: ['value', 'absent', 'null'] }
 
-function spreadCellsOf(k: Kind, chain: Chain, m: number): SpreadCell[] {
+/** The parameter declaring a base `b` of `shape`. */
+const baseParam = (k: Kind, shape: Shape): string => `b: ${spreadBase(k, shape)}`
+
+/** A base constructed natively on both targets. */
+const baseBoth = (k: Kind, shape: Shape, input: BaseInput): { swift: string; kotlin: string } => ({
+  swift: baseNative(k, shape, input, 'swift'),
+  kotlin: baseNative(k, shape, input, 'kotlin'),
+})
+
+/** `{ ...b, f: undefined | null }` over every base shape (holding a value), and `{ ...b, f: v }` over every variable shape. */
+function overCells(k: Kind, chain: Chain, m: number): SpreadCell[] {
   const cells: SpreadCell[] = []
-  const base = (shape: Shape): string => `b: ${spreadBase(k, shape)}`
-  const nat = (shape: Shape, input: BaseInput) => ({ swift: baseNative(k, shape, input, 'swift'), kotlin: baseNative(k, shape, input, 'kotlin') })
-  // `{ ...b, f: undefined | null }` over every base shape (holding a value).
   for (const nil of ['undefined', 'null'] as const) {
     for (const shape of BASE_SHAPES) {
-      cells.push(spreadCell(k, chain, m, `over-${nil} {${shape}}`, { params: base(shape), inner: `{ ...b, f: ${nil} }`, innerJs: { ...baseJs(k, 'value'), f: nil === 'null' ? null : undefined }, ...nat(shape, 'value') }))
+      cells.push(spreadCell(k, chain, m, `over-${nil} {${shape}}`, { params: baseParam(k, shape), inner: `{ ...b, f: ${nil} }`, innerJs: { ...baseJs(k, 'value'), f: nil === 'null' ? null : undefined }, ...baseBoth(k, shape, 'value') }))
     }
   }
-  // `{ ...b, f: v }`: the variable's shape decides, never the base's.
+  // The variable's shape decides, never the base's.
   for (const shape of ['absent', 'null'] as const) {
     for (const vShape of VAR_SHAPES) {
       for (const input of TYPED_INPUTS[vShape]) {
-        const v = input === 'value' ? k.typed.value : input === 'null' ? null : undefined
-        const n = nat(shape, 'value')
+        const n = baseBoth(k, shape, 'value')
         cells.push(
           spreadCell(k, chain, m, `over-var {${shape}} v{${vShape}}`, {
-            params: `${base(shape)}, v: ${varType(k, vShape)}`,
+            params: `${baseParam(k, shape)}, v: ${varType(k, vShape)}`,
             inner: '{ ...b, f: v }',
-            innerJs: { ...baseJs(k, 'value'), f: v },
+            innerJs: { ...baseJs(k, 'value'), f: input === 'value' ? k.typed.value : nilOf(input, undefined) },
             swift: `${n.swift}, ${varNative(k, input, 'swift')}`,
             kotlin: `${n.kotlin}, ${varNative(k, input, 'kotlin')}`,
             shape: vShape,
@@ -707,66 +716,80 @@ function spreadCellsOf(k: Kind, chain: Chain, m: number): SpreadCell[] {
       }
     }
   }
-  if (k.name === 'object') return cells
-  // `{ f: undefined | null, ...b }`: the base wins where it has the key.
-  for (const nil of ['undefined', 'null'] as const) {
-    for (const shape of ['absent', 'null'] as const) {
-      for (const input of NIL_INPUT[shape]) {
-        cells.push(spreadCell(k, chain, m, `under-${nil} {${shape}}`, { params: base(shape), inner: `{ f: ${nil}, ...b }`, innerJs: { f: nil === 'null' ? null : undefined, ...baseJs(k, input) }, ...nat(shape, input) }))
-      }
-    }
-  }
-  // `{ ...b, ...b2 }`: the later spread's keys win.
-  for (const [first, second] of [['absent', 'null'], ['null', 'absent']] as const) {
-    for (const input of NIL_INPUT[second]) {
-      const a = nat(first, 'value')
-      const b2 = nat(second, input)
-      cells.push(
-        spreadCell(k, chain, m, `multi {${first}} {${second}}`, {
-          params: `${base(first)}, b2: ${spreadBase(k, second)}`,
-          inner: '{ ...b, ...b2 }',
-          innerJs: { ...baseJs(k, 'value'), ...baseJs(k, input) },
-          swift: `${a.swift}, ${b2.swift}`,
-          kotlin: `${a.kotlin}, ${b2.kotlin}`,
-        }),
-      )
-    }
-  }
-  // `c ? { ...b, f: undefined } : b`, the whole input or the `box`.
-  for (const shape of ['absent', 'null'] as const) {
-    for (const [c, input] of [[true, 'value'], ...NIL_INPUT[shape].map((x) => [false, x] as const)] as const) {
-      const n = nat(shape, input)
-      cells.push(
-        spreadCell(k, chain, m, `cond {${shape}} ${c}`, {
-          params: `${base(shape)}, c: boolean`,
-          inner: 'c ? { ...b, f: undefined } : b',
-          innerJs: c ? { ...baseJs(k, input), f: undefined } : baseJs(k, input),
-          swift: `${n.swift}, ${c}`,
-          kotlin: `${n.kotlin}, ${c}`,
-        }),
-      )
-    }
-  }
-  // `{ ...r, id: 'i' }`: a `Record`'s nil value (the top-level string kind).
-  if (k.name === 'string') {
-    for (const shape of ['absent', 'null'] as const) {
-      for (const input of TYPED_INPUTS[shape]) {
-        const v = input === 'value' ? 'v' : input === 'null' ? null : undefined
-        const nil = (t: 'swift' | 'kotlin'): string => (input === 'value' ? '"v"' : t === 'swift' ? 'nil' : 'null')
-        cells.push(
-          spreadCell(k, chain, m, `record {${shape}}`, {
-            params: `r: Record<string, string | ${shape === 'null' ? 'null' : 'undefined'}>`,
-            inner: `{ ...r, id: 'i' }`,
-            innerJs: { ...{ f: v }, id: 'i' },
-            swift: `["f": ${nil('swift')}]`,
-            kotlin: `mutableMapOf<String, String?>("f" to ${nil('kotlin')})`,
-          }),
-        )
-      }
-    }
-  }
 
   return cells
+}
+
+/** `{ f: undefined | null, ...b }`: the base wins where it has the key. */
+function underCells(k: Kind, chain: Chain, m: number): SpreadCell[] {
+  return (['undefined', 'null'] as const).flatMap((nil) =>
+    (['absent', 'null'] as const).flatMap((shape) =>
+      NIL_INPUT[shape].map((input) =>
+        spreadCell(k, chain, m, `under-${nil} {${shape}}`, { params: baseParam(k, shape), inner: `{ f: ${nil}, ...b }`, innerJs: { f: nil === 'null' ? null : undefined, ...baseJs(k, input) }, ...baseBoth(k, shape, input) }),
+      ),
+    ),
+  )
+}
+
+/** `{ ...b, ...b2 }`: the later spread's keys win. */
+function multiCells(k: Kind, chain: Chain, m: number): SpreadCell[] {
+  return ([['absent', 'null'], ['null', 'absent']] as const).flatMap(([first, second]) =>
+    NIL_INPUT[second].map((input) => {
+      const a = baseBoth(k, first, 'value')
+      const b2 = baseBoth(k, second, input)
+      return spreadCell(k, chain, m, `multi {${first}} {${second}}`, {
+        params: `${baseParam(k, first)}, b2: ${spreadBase(k, second)}`,
+        inner: '{ ...b, ...b2 }',
+        innerJs: { ...baseJs(k, 'value'), ...baseJs(k, input) },
+        swift: `${a.swift}, ${b2.swift}`,
+        kotlin: `${a.kotlin}, ${b2.kotlin}`,
+      })
+    }),
+  )
+}
+
+/** `c ? { ...b, f: undefined } : b`, the whole input or the `box`. */
+function condCells(k: Kind, chain: Chain, m: number): SpreadCell[] {
+  return (['absent', 'null'] as const).flatMap((shape) =>
+    ([[true, 'value'], ...NIL_INPUT[shape].map((x) => [false, x] as const)] as const).map(([c, input]) => {
+      const n = baseBoth(k, shape, input)
+      return spreadCell(k, chain, m, `cond {${shape}} ${c}`, {
+        params: `${baseParam(k, shape)}, c: boolean`,
+        inner: 'c ? { ...b, f: undefined } : b',
+        innerJs: c ? { ...baseJs(k, input), f: undefined } : baseJs(k, input),
+        swift: `${n.swift}, ${c}`,
+        kotlin: `${n.kotlin}, ${c}`,
+      })
+    }),
+  )
+}
+
+/** `{ ...r, id: 'i' }`: a `Record`'s nil value (the top-level string kind). */
+function recordCells(k: Kind, chain: Chain, m: number): SpreadCell[] {
+  return (['absent', 'null'] as const).flatMap((shape) =>
+    TYPED_INPUTS[shape].map((input) => {
+      const nil = (t: 'swift' | 'kotlin'): string => (input === 'value' ? '"v"' : t === 'swift' ? 'nil' : 'null')
+      return spreadCell(k, chain, m, `record {${shape}}`, {
+        params: `r: Record<string, string | ${shape === 'null' ? 'null' : 'undefined'}>`,
+        inner: `{ ...r, id: 'i' }`,
+        innerJs: { ...{ f: input === 'value' ? 'v' : nilOf(input, undefined) }, id: 'i' },
+        swift: `["f": ${nil('swift')}]`,
+        kotlin: `mutableMapOf<String, String?>("f" to ${nil('kotlin')})`,
+      })
+    }),
+  )
+}
+
+function spreadCellsOf(k: Kind, chain: Chain, m: number): SpreadCell[] {
+  if (k.name === 'object') return overCells(k, chain, m)
+
+  return [
+    ...overCells(k, chain, m),
+    ...underCells(k, chain, m),
+    ...multiCells(k, chain, m),
+    ...condCells(k, chain, m),
+    ...(k.name === 'string' ? recordCells(k, chain, m) : []),
+  ]
 }
 
 const SPREAD_CELLS: SpreadCell[] = SPREAD_KINDS.flatMap((k) => CHAINS.flatMap((chain, m) => spreadCellsOf(k, chain, m)))

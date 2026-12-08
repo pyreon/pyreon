@@ -188,6 +188,13 @@ function nilKind(t: TypeIR): NilKind | undefined {
   return undef ? 'undefined' : nul ? 'null' : undefined
 }
 
+/** The nil an override value writes: a `null` / `undefined` literal's own, else its type's. */
+function writtenNil(v: ExprIR, typeOf: (e: ExprIR) => TypeIR): NilKind | undefined {
+  if (v.kind !== 'literal' || v.value !== null) return nilKind(typeOf(v))
+
+  return v.undefined === true ? 'undefined' : 'null'
+}
+
 /**
  * An override that writes a nil the source's struct cannot say (`{ ...q, tag: undefined }` where `q: Q` has
  * `tag: string | null`). The copy is a `Q`, and a struct property's nil is ONE native nil whose meaning is the
@@ -206,7 +213,7 @@ export function spreadNilWarning(
   const unparen = (e: ExprIR): ExprIR => (e.kind === 'paren' ? unparen(e.inner) : e)
   const mismatched = plan.fields.flatMap((f) => {
     const v = unparen(f.value)
-    const written: NilKind | undefined = v.kind === 'literal' && v.value === null ? (v.undefined === true ? 'undefined' : 'null') : nilKind(typeOf(v))
+    const written = writtenNil(v, typeOf)
     const declaredType = fieldType(plan.source, f.name)
     const declared = declaredType === undefined ? undefined : nilKind(declaredType)
     if (written === undefined || declared === undefined || declared === 'either' || written === declared) return []
