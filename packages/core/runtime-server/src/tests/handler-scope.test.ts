@@ -363,3 +363,87 @@ describe('holding a streamed body', () => {
     expect(_holdResponseBody(res, new Request('http://x/', { method: 'HEAD' }))).toBe(res)
   })
 })
+
+describe('request-scope helpers', () => {
+  it('_withHandlerScope: finishes a marked response private; a rejection releases the scope and rethrows', async () => {
+    const { _withHandlerScope } = await import('../internal')
+    const s = signal(0)
+    let runs = 0
+    const ok = _withHandlerScope(async () => {
+      effect(() => {
+        s()
+        runs++
+      })
+      await runWithRequestContext(async () => _markPerVisitor())
+      return new Response('x', { headers: { 'cache-control': 'public' } })
+    })
+    const res = await ok(new Request('http://x/'))
+    expect(res.headers.get('cache-control')).toBe('private')
+    s.set(1)
+    expect(runs).toBe(1) // released
+    const failing = _withHandlerScope(async () => {
+      effect(() => {
+        s()
+        runs++
+      })
+      throw new Error('boom')
+    })
+    await expect(failing(new Request('http://x/'))).rejects.toThrow('boom')
+    s.set(2)
+    expect(runs).toBe(2) // released too
+  })
+
+  it('outside a handler scope: no mark, nothing to hold', () => {
+    expect(_requestPerVisitor()).toBe(false)
+    expect(() => _markPerVisitor()).not.toThrow()
+    expect(_requestPerVisitor()).toBe(false)
+  })
+
+  it('_detachedRunner runs in the context it was taken in, not the caller’s', async () => {
+    const { _detachedRunner } = await import('../internal')
+    const { AsyncLocalStorage } = await import('node:async_hooks')
+    const als = new AsyncLocalStorage<string>()
+    const run = _detachedRunner()
+    expect(als.run('caller', () => run(() => als.getStore()))).toBeUndefined()
+  })
+
+  it('a held body: an aborted request releases at once; abort later releases; cancel releases; a failing body errors and releases', async () => {
+    const make = (body: ReadableStream<Uint8Array>, signal?: AbortSignal) => {
+      const req = new Request('http://x/', signal ? { signal } : {})
+      const scope = _openHandlerScope(req)
+      const held = scope.run(() => _holdResponseBody(new Response(body), req))
+      scope.release()
+      return { held, scope }
+    }
+    const pre = new AbortController()
+    pre.abort()
+    const a = make(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array([1])) }), pre.signal)
+    expect(a.held.body).not.toBeNull()
+
+    const later = new AbortController()
+    const b = make(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array([1])) }), later.signal)
+    later.abort()
+    expect(b.held.body).not.toBeNull()
+
+    let cancelled = false
+    const c = make(new ReadableStream({ pull: (ctl) => ctl.enqueue(new Uint8Array([1])), cancel: () => { cancelled = true } }))
+    await c.held.body!.cancel('bye')
+    expect(cancelled).toBe(true)
+
+    const d = make(new ReadableStream({ pull: () => { throw new Error('body failed') } }))
+    await expect(d.held.text()).rejects.toThrow('body failed')
+  })
+
+  it('_releaseResponseBody leaves a response it did not hold, or one already being read, alone', async () => {
+    const plain = new Response('x')
+    _releaseResponseBody(plain)
+    expect(await plain.text()).toBe('x')
+    const req = new Request('http://x/')
+    const scope = _openHandlerScope(req)
+    const held = scope.run(() => _holdResponseBody(new Response(new ReadableStream({ pull: (c) => { c.enqueue(new Uint8Array([7])); c.close() } })), req))
+    scope.release()
+    const reader = held.body!.getReader()
+    _releaseResponseBody(held) // locked: left to its reader
+    expect((await reader.read()).value).toEqual(new Uint8Array([7]))
+  })
+})
