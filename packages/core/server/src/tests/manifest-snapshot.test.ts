@@ -27,6 +27,7 @@ describe('gen-docs — server snapshot', () => {
       'server/hydrateIslandsAuto',
       'server/island',
       'server/islandsOnlyPages',
+      'server/keepCacheFront',
       'server/prerender',
       'server/remoteAddress',
       'server/renderPage',

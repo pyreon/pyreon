@@ -254,6 +254,27 @@ export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
       seeAlso: ['serverIsland', 'useRequestLocals'],
     },
     {
+      name: 'keepCacheFront',
+      kind: 'function',
+      signature: 'keepCacheFront<H extends (req: Request) => Promise<Response>>(wrapper: H, wrapped: (req: Request) => Promise<Response>): H',
+      summary:
+        'Forward the cache front of `wrapped` (a `createHandler`, zero `createServer` or `createISRHandler` result) to `wrapper`, a function of yours that calls it. `@pyreon/zero`\'s `createISRHandler` runs the middleware of a handler with a front IN FRONT of its cache (once per request, a HIT too; a signed-in visitor never gets the shared page; a HIT carries its own request\'s middleware headers). A plain wrapper hides the front: the cache then looks up before any middleware ran, and dev warns once with a `[Pyreon]` message naming this function. Returns `wrapper`.',
+      mistakes: [
+        'Wrapping a server handler in your own function before `createISRHandler` without it — middleware then runs only on a MISS',
+        'Handing `wrapped` a NEW `Request` (a clone, a rewritten URL) — the front recognises the request by identity, so the middleware runs again',
+      ],
+      example: `import { keepCacheFront } from '@pyreon/server'
+import { createISRHandler, createServer } from '@pyreon/zero/server'
+
+const server = createServer({ routes })
+const logged = keepCacheFront((req: Request) => {
+  console.log(req.url)
+  return server(req)
+}, server)
+export default createISRHandler(logged, { revalidate: 60 })`,
+      seeAlso: ['createHandler'],
+    },
+    {
       name: 'holdUntilBodyEnds',
       kind: 'function',
       signature: 'holdUntilBodyEnds(response: Response, request?: Request): Response',

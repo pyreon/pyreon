@@ -33,11 +33,9 @@
  * `createISRHandler(createServer(...))` runs it in front of its cache the
  * same way (#5072).
  */
-import type { Middleware, MiddlewareContext, ServerErrorHandler } from '@pyreon/server'
+import type { Middleware, ServerErrorHandler } from '@pyreon/server'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _applyMiddlewareHeaders, _callOnError, _headerNames, _localsCarryVisitorData, _newLocals } from '@pyreon/server/internal'
-import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
-import { recordResponseError } from './response-hooks'
+import { _createMiddlewareFront } from '@pyreon/server/internal'
 
 /**
  * `res`'s headers as ISR stores them (and shares them with coalesced
@@ -62,93 +60,28 @@ export function storedHeaders(res: Response, req: Request, front: CacheFront | u
   return out
 }
 
-type RequestHandler = (req: Request) => Promise<Response>
-
-interface CarriedState {
-  locals: Record<string, unknown>
-  headers: Headers
-  /** Set when the page handler rendered with this state (a MISS). */
-  rendered: boolean
-}
-
 /** zero's middleware phase as a {@link CacheFront}, shared by every page handler of one `createServer`. */
 export interface PipelineGate extends CacheFront {
   /** The page handler's only middleware — restore the carried state, or run the chain. */
   pageMiddleware: Middleware
 }
 
-/** Log line + body match `@pyreon/server`'s `createHandler` for a throwing middleware. */
-function middlewareFailed(path: string, err: unknown): Response {
-  // oxlint-disable-next-line no-console
-  console.error(`[Pyreon] Middleware failed for ${path}:`, err)
-  return new Response('Internal Server Error', {
-    status: 500,
-    headers: { 'Content-Type': 'text/plain' },
-  })
-}
-
+/**
+ * The gate: `@pyreon/server`'s one middleware front over zero's chain, plus
+ * the page handlers' only middleware, which hands them what the front
+ * produced for the request (carried, or one run of the chain).
+ */
 export function createPipelineGate(middleware: readonly Middleware[], onError?: ServerErrorHandler): PipelineGate {
-  const carried = new WeakMap<Request, CarriedState>()
-  const middlewareHeaders = new WeakMap<Request, ReadonlySet<string>>()
-
+  const front = _createMiddlewareFront(middleware, onError)
   const pageMiddleware: Middleware = async (ctx) => {
-    const state = carried.get(ctx.req)
-    if (state) {
-      state.rendered = true
-      // The SAME objects the chain populated: the render reads exactly what
-      // one middleware pass produced.
-      ctx.locals = state.locals
-      ctx.headers = state.headers
-      return
-    }
-    for (const mw of middleware) {
-      const result = await mw(ctx)
-      if (result instanceof Response) return result
-    }
-    middlewareHeaders.set(ctx.req, _headerNames(ctx.headers))
+    const ran = await front.enter(ctx.req)
+    if (ran instanceof Response) return ran
+    // The SAME objects the chain populated: the render reads exactly what one
+    // middleware pass produced.
+    ctx.locals = ran.locals
+    ctx.islandLocals = ran.islandLocals
+    ctx.headers = ran.headers
   }
 
-  const wrap = (cached: RequestHandler): RequestHandler => async (req) => {
-    // An outer front of this gate (`createISRHandler(createServer(...))`)
-    // already ran the chain for this request and applies its headers.
-    if (carried.has(req)) return cached(req)
-    const url = new URL(req.url)
-    const ctx: MiddlewareContext = {
-      req,
-      url,
-      path: url.pathname + url.search,
-      headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
-      locals: _newLocals(),
-      islandLocals: {},
-      // As `createHandler` sets it: a reported error reaches the hooks and `onError`.
-      reportError: (err, phase) => {
-        recordResponseError(req, err, true)
-        _callOnError(onError, err, req, phase)
-      },
-    }
-    try {
-      for (const mw of middleware) {
-        const result = await mw(ctx)
-        if (result instanceof Response) return _holdEventStream(result, req)
-      }
-      // The page will receive visitor data through `ctx.locals`: mark the
-      // request now, so the cache neither serves it a shared entry nor stores
-      // or shares its render (the same rule `provideRequestLocals` applies).
-      // Inside the try: a throwing getter answers 500 with its `[Pyreon]` error.
-      if (_localsCarryVisitorData(ctx.locals)) _markPerVisitor()
-    } catch (err) {
-      recordResponseError(req, err)
-      const res = middlewareFailed(ctx.path, err)
-      _callOnError(onError, err, req, 'middleware')
-
-      return res
-    }
-    middlewareHeaders.set(req, _headerNames(ctx.headers))
-    const state: CarriedState = { locals: ctx.locals, headers: ctx.headers, rendered: false }
-    carried.set(req, state)
-    const res = await cached(req)
-    return state.rendered ? res : _applyMiddlewareHeaders(res, ctx.headers)
-  }
-
-  return { pageMiddleware, wrap, middlewareHeaders: (req) => middlewareHeaders.get(req) }
+  return { wrap: front.wrap, middlewareHeaders: front.middlewareHeaders, pageMiddleware }
 }

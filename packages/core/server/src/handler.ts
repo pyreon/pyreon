@@ -39,9 +39,7 @@ import {
 import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
-  _holdEventStream,
   _holdResponseBody,
-  _markPerVisitor,
   _renderPosition,
   _withHandlerScope,
 } from '@pyreon/runtime-server/internal'
@@ -62,10 +60,9 @@ import {
   processCompiledTemplate,
   shellDocumentAttrs,
 } from './html'
-import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
-import type { CacheFront } from './cache-front'
-import { _applyMiddlewareHeaders, _headerNames, _setCacheFront } from './cache-front'
-import { _localsCarryVisitorData, _newLocals, provideRequestLocals } from './locals'
+import type { Middleware, ServerErrorHandler } from './middleware'
+import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
+import { provideRequestLocals } from './locals'
 import { recordResponseError, withResponseHooks } from './response-hooks'
 
 
@@ -273,34 +270,6 @@ function logServerError(what: string, path: string, err: unknown): void {
   console.error(`[Pyreon] ${what}${path ? ` for ${path}` : ''}:`, err)
 }
 
-/**
- * Hand an error to the user's `onError` hook. The hook must never turn one
- * failed request into a second failure (or an unhandled rejection that exits
- * a Node server), so a throw or a rejection is caught and logged. Not awaited
- * on the response path: a slow error shipper must not delay the 500.
- */
-/** @internal Call `onError` without letting it change the response: a throwing or rejecting hook is logged. */
-export function _callOnError(
-  onError: ServerErrorHandler | undefined,
-  err: unknown,
-  request: Request,
-  phase: ServerErrorPhase,
-): void {
-  if (!onError) return
-  const report = (hookErr: unknown): void => {
-    // oxlint-disable-next-line no-console
-    console.error('[Pyreon] The onError hook itself failed:', hookErr)
-  }
-  try {
-    const result = onError(err, { request, phase })
-    if (result && typeof (result as Promise<void>).then === 'function') {
-      ;(result as Promise<void>).then(undefined, report)
-    }
-  } catch (hookErr) {
-    report(hookErr)
-  }
-}
-
 export function createHandler(options: HandlerOptions): (req: Request) => Promise<Response> {
   const {
     App,
@@ -330,83 +299,16 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 
   // Middleware runs once per request: here, or in front of a cache wrapped
-  // around this handler (`front` below), which carries what it produced.
-  const carried = new WeakMap<Request, { ctx: MiddlewareContext; rendered: boolean }>()
-  const middlewareHeaders = new WeakMap<Request, ReadonlySet<string>>()
-
-  /**
-   * Run the middleware chain for `req`: the context it populated, or the
-   * answer (a middleware's, or a 500). In front of a cache (`front`), the
-   * request is also marked per-visitor when its page will receive visitor
-   * data, inside the same try (a throwing getter answers 500).
-   */
-  async function runMiddleware(req: Request, inFront: boolean): Promise<MiddlewareContext | Response> {
-    const url = new URL(req.url)
-    const ctx: MiddlewareContext = {
-      req,
-      url,
-      path: url.pathname + url.search,
-      headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
-      locals: _newLocals(),
-      islandLocals: {},
-    }
-    // Also without an `onError`: a response hook (a request logger) sees a
-    // reported error, marked as reported, on a request that still succeeded.
-    ctx.reportError = (err, phase) => {
-      recordResponseError(req, err, true)
-      _callOnError(onError, err, req, phase)
-    }
-    // A throwing middleware (an API route calling `req.json()` on a bad body,
-    // a failing auth lookup) must cost ONE request a 500, not take the
-    // process down: on Node an unhandled rejection from here exits the server.
-    try {
-      for (const mw of middleware) {
-        const result = await mw(ctx)
-        if (result instanceof Response) return _holdEventStream(result, req)
-      }
-      if (inFront && _localsCarryVisitorData(ctx.locals)) _markPerVisitor()
-    } catch (err) {
-      logServerError('Middleware failed', ctx.path, err)
-      recordResponseError(req, err)
-      _callOnError(onError, err, req, 'middleware')
-      return new Response('Internal Server Error', {
-        status: 500,
-        headers: { 'Content-Type': 'text/plain' },
-      })
-    }
-    middlewareHeaders.set(req, _headerNames(ctx.headers))
-
-    return ctx
-  }
-
-  const front: CacheFront = {
-    wrap: (cached) => async (req) => {
-      const ctx = await runMiddleware(req, true)
-      if (ctx instanceof Response) return ctx
-      const state = { ctx, rendered: false }
-      carried.set(req, state)
-      const res = await cached(req)
-
-      return state.rendered ? res : _applyMiddlewareHeaders(res, ctx.headers)
-    },
-    middlewareHeaders: (req) => middlewareHeaders.get(req),
-  }
+  // around this handler (`front`), which carries what it produced.
+  const front = _createMiddlewareFront(middleware, onError)
 
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,
   // unless an outer entry (zero's `createServer`) claimed the request first.
   const handle = withResponseHooks(async function handler(req: Request): Promise<Response> {
     // ── Middleware pipeline ────────────────────────────────────────────────────
-    const state = carried.get(req)
-    let ctx: MiddlewareContext
-    if (state === undefined) {
-      const ran = await runMiddleware(req, false)
-      if (ran instanceof Response) return ran
-      ctx = ran
-    } else {
-      state.rendered = true
-      ctx = state.ctx
-    }
+    const ctx = await front.enter(req)
+    if (ctx instanceof Response) return ctx
     const path = ctx.path
 
     // ── PR-S6: HTTP method gating ───────────────────────────────────────────
@@ -487,7 +389,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             streamStatus,
             method === 'HEAD',
             typeof ctx.locals.cspNonce === 'string' ? ctx.locals.cspNonce : undefined,
-            onError ? (err: unknown) => _callOnError(onError, err, req, 'stream') : undefined,
+            onError ? (err: unknown) => callOnError(onError, err, req, 'stream') : undefined,
             isIslandsOnlyMeta(streamResolved?.meta),
             preload,
           )
@@ -501,7 +403,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           }
           logServerError('SSR render failed', path, err)
           recordResponseError(req, err)
-          _callOnError(onError, err, req, 'render')
+          callOnError(onError, err, req, 'render')
 
           return new Response('Internal Server Error', {
             status: 500,
@@ -566,7 +468,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     } catch (err) {
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
-      _callOnError(onError, err, req, 'render')
+      callOnError(onError, err, req, 'render')
       return new Response('Internal Server Error', {
         status: 500,
         headers: { 'Content-Type': 'text/plain' },

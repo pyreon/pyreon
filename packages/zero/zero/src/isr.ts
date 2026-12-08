@@ -6,7 +6,7 @@ import { islandSignaturesExpiring } from './server-island-token'
 import { claimResponseHooks } from './response-hooks'
 import { _detachedRunner, _openHandlerScope, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _cacheFront, withResponseHooks } from '@pyreon/server/internal'
+import { _cacheFront, _noteFrontlessRender, _setCacheFront, withResponseHooks } from '@pyreon/server/internal'
 import { storedHeaders } from './isr-gate'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -288,7 +288,10 @@ export function createISRHandler(
   const front = _cacheFront(handler)
   const isr = _createISRHandler(handler, config, front)
   if (front === undefined) return isr
-  const fronted = Object.assign(_withHandlerScope(withResponseHooks(front.wrap(isr))), isr)
+  // The result keeps the front, so an ISR handler wrapped in another one
+  // (nesting) still runs the middleware in front of the outer cache; the
+  // front's re-entry guard lets the inner one through without running it again.
+  const fronted = _setCacheFront(Object.assign(_withHandlerScope(withResponseHooks(front.wrap(isr))), isr), front)
   _epochProbes.set(fronted, () => _isrEpochEntryCount(isr))
 
   return fronted
@@ -887,6 +890,9 @@ export function _createISRHandler(
    * mark is read from the mark itself, never from a header (#5012).
    */
   async function renderInScope(req: Request): Promise<{ response: Response; perVisitor: boolean }> {
+    // Dev: a handler that turns out to run middleware here had its front
+    // hidden by a wrapper; its front warns (`keepCacheFront`).
+    if (process.env.NODE_ENV !== 'production' && front === undefined) _noteFrontlessRender(req)
     const scope = _openHandlerScope(req)
     try {
       const response = await scope.run(() => handler(req))

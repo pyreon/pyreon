@@ -246,7 +246,8 @@ let _warnedUntyped = false
  */
 export function _holdResponseBody(response: Response, request: object): Response {
   const impl = getImpl()
-  if (impl === undefined || (request as { method?: string }).method === 'HEAD') return response
+  // Already held (a gate's answer passing through a second entry): once is enough.
+  if (impl === undefined || (request as { method?: string }).method === 'HEAD' || _heldResponses.has(response)) return response
   const headers = new Headers(response.headers)
   const body = response.body
   if (body === null) return response

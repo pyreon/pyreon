@@ -2045,7 +2045,18 @@ function Dashboard() {
 
 A request whose locals hold a key set to a value is **per-visitor**: its responses get `Cache-Control: private` with every shared-cache header removed, and ISR neither serves it a cached page nor stores its render. Leave keys unset for anonymous visitors so their pages stay cached. zero's own keys (`cspNonce`, routing flags, an empty session) do not count; `getContext(ctx)` is middleware-only and never reaches the page. In `mode: 'isr'` (and per-route ISR), zero's middleware runs IN FRONT of the cache, so ISR stores a page without the headers this request's middleware set and applies each request's own on top of a cached page, and a request whose locals carry visitor data is never served the shared entry. Background revalidation runs outside the triggering visitor's async context.
 
-**An outer `createISRHandler(createServer(...))` or `createISRHandler(createHandler(...))`** (the composition that gives you `revalidateTag`) gets the same guarantees: both entries expose their middleware phase, and `createISRHandler` runs it in front of its cache in the request's handler scope, exactly as `mode: 'isr'` does. Middleware runs once per request (a HIT too), a middleware answer is never cached, a request whose locals carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and the response hooks middleware registers run on every response. A handler that runs middleware some other way (your own function) cannot be fronted: ISR then decides from the render's mark only, after the lookup, so it never stores a per-visitor render but cannot keep a signed-in visitor from a HIT.
+**An outer `createISRHandler(createServer(...))` or `createISRHandler(createHandler(...))`** (the composition that gives you `revalidateTag`) gets the same guarantees: both entries expose their middleware phase, and `createISRHandler` runs it in front of its cache in the request's handler scope, exactly as `mode: 'isr'` does. Middleware runs once per request (a HIT too), a middleware answer is never cached, a request whose locals carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and the response hooks middleware registers run on every response. Nesting works too (`createISRHandler(createISRHandler(createHandler(...)))`): the result keeps the front, and the middleware still runs once per request. A function of yours that wraps the handler hides its front: ISR then looks up before any middleware ran, so a HIT skips middleware and a signed-in visitor can be served the shared page (dev warns once with a `[Pyreon]` message). Forward the front with `keepCacheFront` from `@pyreon/server`, and hand the handler the same `Request` you received:
+
+```ts
+import { keepCacheFront } from '@pyreon/server'
+
+const server = createServer({ routes, apiRoutes })
+const logged = keepCacheFront((req: Request) => {
+  console.log(req.url)
+  return server(req)
+}, server)
+export default createISRHandler(logged, { revalidate: 60 })
+```
 
 ## Testing Utilities
 
