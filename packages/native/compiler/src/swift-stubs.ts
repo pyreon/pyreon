@@ -1278,6 +1278,14 @@ public func pyreonSchemaWithUndefined(_ object: [String: Any?], _ keys: Set<Stri
     }
     return out
 }
+public func pyreonSchemaSpread(_ parts: [Any]) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for part in parts {
+        guard let object = part as? [String: Any] else { continue }
+        for (key, value) in object { out[key] = value }
+    }
+    return out
+}
 public func pyreonSchemaUntyped(_ value: Any) -> Any {
     let mirror = Mirror(reflecting: value)
     guard mirror.displayStyle == .optional else { return value }

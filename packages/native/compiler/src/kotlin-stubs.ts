@@ -1294,6 +1294,11 @@ fun pyreonSchemaNilValue(rule: String): Any? = when (rule) {
 fun pyreonSchemaWithUndefined(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
     return value.mapValues { (k, v) -> if (v == null && k in keys) PyreonUndefined else v }
 }
+fun pyreonSchemaSpread(vararg parts: Any?): Map<String, Any?> {
+    val out = LinkedHashMap<String, Any?>()
+    for (part in parts) if (part is Map<*, *>) for ((k, v) in part) if (k is String) out[k] = v
+    return out
+}
 fun pyreonSchemaUntyped(value: Any?): Any? = value
 object PyreonTypedNil
 object PyreonUndefined

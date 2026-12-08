@@ -210,7 +210,7 @@ import {
   isWholeValued,
   typeWantsInteger,
 } from './integer-field-coercion'
-import { buildObjectConstFields, planObjectSpread, resolveSpreadFields } from './spread-lowering'
+import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -6281,6 +6281,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         if (plan !== null) {
           // An expression can be emitted more than once (type probing, then the value); name it once.
           if (plan.warn !== undefined && !_emitWarnings.includes(plan.warn)) _emitWarnings.push(plan.warn)
+          const nilWarn = spreadNilWarning(
+            plan,
+            (x) => inferType(x, _kotlinExprInferCtx),
+            (source, name) => {
+              const t = inferType(source, _kotlinExprInferCtx)
+              return t.kind === 'typeRef' ? _kotlinStructDefs.find((st) => st.name === t.name)?.fields.find((f) => f.name === name)?.type : undefined
+            },
+            (x) => emitKotlinExpr(x, indent),
+          )
+          if (nilWarn !== undefined && !_emitWarnings.includes(nilWarn)) _emitWarnings.push(nilWarn)
           // Swift twin: optionality is warned on every arm.
           if (isNullableType(inferType(plan.source, _kotlinExprInferCtx))) {
             _emitWarnings.push(

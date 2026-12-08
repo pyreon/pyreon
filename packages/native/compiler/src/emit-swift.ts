@@ -219,7 +219,7 @@ import {
   isWholeValued,
   typeWantsInteger,
 } from './integer-field-coercion'
-import { buildObjectConstFields, planObjectSpread, resolveSpreadFields } from './spread-lowering'
+import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -7507,6 +7507,16 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         if (plan !== null) {
           // An expression can be emitted more than once (type probing, then the value); name it once.
           if (plan.warn !== undefined && !_emitWarnings.includes(plan.warn)) _emitWarnings.push(plan.warn)
+          const nilWarn = spreadNilWarning(
+            plan,
+            (x) => inferType(x, _activeInferCtx),
+            (source, name) => {
+              const t = inferType(source, _activeInferCtx)
+              return t.kind === 'typeRef' ? _structDefs.find((st) => st.name === t.name)?.fields.find((f) => f.name === name)?.type : undefined
+            },
+            (x) => emitSwiftExpr(x, indent),
+          )
+          if (nilWarn !== undefined && !_emitWarnings.includes(nilWarn)) _emitWarnings.push(nilWarn)
           // An OPTIONAL source is a warning on EVERY arm, not just the
           // override one: `let r = o` where `o` is `T?` mistypes exactly as
           // `var c = o` did, and the copy arm is reachable for the shape the

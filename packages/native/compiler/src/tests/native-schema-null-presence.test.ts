@@ -229,7 +229,7 @@ const CHAINS: readonly Chain[] = [
 /** The chains `@pyreon/validate`'s `s` lowers the same way as zod (its `.catch()` is a different, terminal rule). */
 const SHARED_CHAINS = CHAINS.filter((c) => !c.name.startsWith('.catch')).map((c) => c.name)
 
-type Path = 'json' | 'literal' | 'typed' | 'litvar' | 'litexpr' | 'typedmap' | 'untyped' | 'lithoist'
+type Path = 'json' | 'literal' | 'typed' | 'litvar' | 'litexpr' | 'typedmap' | 'untyped' | 'lithoist' | 'spread'
 /** `undefined`: the key is present and holds `undefined` (only a source literal can write it; JSON cannot). */
 type Input = 'absent' | 'undefined' | 'null' | 'value' | 'wrong type'
 /**
@@ -591,6 +591,194 @@ ${HOIST_KINDS.flatMap((k) =>
 ).join('\n')}
 `
 
+/**
+ * An object literal with SPREADS (review 7): every part keeps its own nil rule, merged in source order as JS spreads
+ * merge. `b` / `b2` are typed values (the whole input for a top-level kind, the `box` for the nested one) of a shape
+ * (`absent` `f?: T`, `null` `f: T | null`, `either` `f?: T | null`); `v` a variable of a shape; `r` a `Record`.
+ *   - `over-undefined` / `over-null`: `{ ...b, f: undefined | null }` — the override's nil, whatever `b`'s type says.
+ *   - `over-var`: `{ ...b, f: v }` — `v`'s type says what its nil is (both: written as `null`, warned).
+ *   - `under-undefined` / `under-null`: `{ f: undefined | null, ...b }` — `b` wins when it has the key; a nil its type
+ *     says is absent is a missing key, so the earlier field stays (the web value has no such key).
+ *   - `multi`: `{ ...b, ...b2 }` — the later spread's keys win, the same rule.
+ *   - `record`: `{ ...r, id: 'i' }` — a `Record`'s nil value is what its value type says.
+ *   - `cond`: `c ? { ...b, f: undefined } : b` — a conditional with an object-literal branch, branch by branch.
+ */
+type SpreadForm = 'over-undefined' | 'over-null' | 'over-var' | 'under-undefined' | 'under-null' | 'multi' | 'record' | 'cond'
+type BaseInput = 'value' | 'absent' | 'null'
+
+interface SpreadCell extends Cell {
+  /** The function's parameters, in TypeScript, and its argument text. */
+  readonly params: string
+  readonly arg: string
+  /** The native arguments of the call. */
+  readonly swift: string
+  readonly kotlin: string
+}
+
+const SPREAD_KINDS = KINDS.filter((k) => ['string', 'object', 'inNested'].includes(k.name))
+const BASE_SHAPES: readonly Shape[] = ['absent', 'null', 'either']
+
+/** A base's type name: the whole input (a top-level kind) or the `box` (the nested kind). */
+const spreadBase = (k: Kind, shape: Shape): string => `SP_${k.name}_${shape}`
+
+/** A base as a JS value: `f` set, left out (`absent`), or `null`. */
+function baseJs(k: Kind, input: BaseInput): Record<string, unknown> {
+  const f = input === 'absent' ? {} : { f: input === 'null' ? null : k.typed.value }
+  return k.nested ? f : { ...f, id: 'i' }
+}
+
+/** A base constructed natively (`f` left out for an absent key, nil for `null`). */
+function baseNative(k: Kind, shape: Shape, input: BaseInput, target: 'swift' | 'kotlin'): string {
+  const lit = input === 'null' ? (target === 'swift' ? 'nil' : 'null') : target === 'swift' ? k.typed.swift : k.typed.kotlin
+  const parts = [...(input === 'absent' ? [] : [target === 'swift' ? `f: ${lit}` : `f = ${lit}`]), ...(k.nested ? [] : [target === 'swift' ? 'id: "i"' : 'id = "i"'])]
+
+  return `${spreadBase(k, shape)}(${parts.join(', ')})`
+}
+
+/** The value a variable of `shape` holds: the kind's value, or its nil. */
+const varNative = (k: Kind, input: Input, target: 'swift' | 'kotlin'): string =>
+  input === 'value' ? (target === 'swift' ? k.typed.swift : k.typed.kotlin) : target === 'swift' ? 'nil' : 'null'
+
+/** What `f` is in the object the web parses: a value, a missing key, a key holding `undefined`, or `null`. */
+function fInputOf(k: Kind, object: Record<string, unknown>): Input {
+  const holder = (k.nested ? object.box : object) as Record<string, unknown>
+  if (!('f' in holder)) return 'absent'
+  return holder.f === undefined ? 'undefined' : holder.f === null ? 'null' : 'value'
+}
+
+let spreadIndex = 0
+
+/** One spread cell: `inner` is the spread object (for the nested kind, the `box`), `innerJs` its JS value. */
+function spreadCell(
+  k: Kind,
+  chain: Chain,
+  m: number,
+  detail: string,
+  spec: { params: string; inner: string; innerJs: Record<string, unknown>; swift: string; kotlin: string; shape?: Shape },
+): SpreadCell {
+  const object = k.nested ? { id: 'i', box: spec.innerJs } : spec.innerJs
+  const input = fInputOf(k, object)
+  const i = spreadIndex++
+
+  return {
+    path: 'spread',
+    kind: k,
+    chain,
+    binding: binding(k, m),
+    input,
+    ...(spec.shape ? { shape: spec.shape } : {}),
+    object,
+    label: `[spread] ${k.name}${chain.name} <${detail}> ← ${input} #${i}`,
+    params: spec.params,
+    arg: k.nested ? `{ id: 'i', box: ${spec.inner} }` : spec.inner,
+    swift: spec.swift,
+    kotlin: spec.kotlin,
+  }
+}
+
+const NIL_INPUT: Record<Shape, readonly BaseInput[]> = { required: ['value'], absent: ['value', 'absent'], null: ['value', 'null'], either: ['value', 'absent', 'null'] }
+
+function spreadCellsOf(k: Kind, chain: Chain, m: number): SpreadCell[] {
+  const cells: SpreadCell[] = []
+  const base = (shape: Shape): string => `b: ${spreadBase(k, shape)}`
+  const nat = (shape: Shape, input: BaseInput) => ({ swift: baseNative(k, shape, input, 'swift'), kotlin: baseNative(k, shape, input, 'kotlin') })
+  // `{ ...b, f: undefined | null }` over every base shape (holding a value).
+  for (const nil of ['undefined', 'null'] as const) {
+    for (const shape of BASE_SHAPES) {
+      cells.push(spreadCell(k, chain, m, `over-${nil} {${shape}}`, { params: base(shape), inner: `{ ...b, f: ${nil} }`, innerJs: { ...baseJs(k, 'value'), f: nil === 'null' ? null : undefined }, ...nat(shape, 'value') }))
+    }
+  }
+  // `{ ...b, f: v }`: the variable's shape decides, never the base's.
+  for (const shape of ['absent', 'null'] as const) {
+    for (const vShape of VAR_SHAPES) {
+      for (const input of TYPED_INPUTS[vShape]) {
+        const v = input === 'value' ? k.typed.value : input === 'null' ? null : undefined
+        const n = nat(shape, 'value')
+        cells.push(
+          spreadCell(k, chain, m, `over-var {${shape}} v{${vShape}}`, {
+            params: `${base(shape)}, v: ${varType(k, vShape)}`,
+            inner: '{ ...b, f: v }',
+            innerJs: { ...baseJs(k, 'value'), f: v },
+            swift: `${n.swift}, ${varNative(k, input, 'swift')}`,
+            kotlin: `${n.kotlin}, ${varNative(k, input, 'kotlin')}`,
+            shape: vShape,
+          }),
+        )
+      }
+    }
+  }
+  if (k.name === 'object') return cells
+  // `{ f: undefined | null, ...b }`: the base wins where it has the key.
+  for (const nil of ['undefined', 'null'] as const) {
+    for (const shape of ['absent', 'null'] as const) {
+      for (const input of NIL_INPUT[shape]) {
+        cells.push(spreadCell(k, chain, m, `under-${nil} {${shape}}`, { params: base(shape), inner: `{ f: ${nil}, ...b }`, innerJs: { f: nil === 'null' ? null : undefined, ...baseJs(k, input) }, ...nat(shape, input) }))
+      }
+    }
+  }
+  // `{ ...b, ...b2 }`: the later spread's keys win.
+  for (const [first, second] of [['absent', 'null'], ['null', 'absent']] as const) {
+    for (const input of NIL_INPUT[second]) {
+      const a = nat(first, 'value')
+      const b2 = nat(second, input)
+      cells.push(
+        spreadCell(k, chain, m, `multi {${first}} {${second}}`, {
+          params: `${base(first)}, b2: ${spreadBase(k, second)}`,
+          inner: '{ ...b, ...b2 }',
+          innerJs: { ...baseJs(k, 'value'), ...baseJs(k, input) },
+          swift: `${a.swift}, ${b2.swift}`,
+          kotlin: `${a.kotlin}, ${b2.kotlin}`,
+        }),
+      )
+    }
+  }
+  // `c ? { ...b, f: undefined } : b`, the whole input or the `box`.
+  for (const shape of ['absent', 'null'] as const) {
+    for (const [c, input] of [[true, 'value'], ...NIL_INPUT[shape].map((x) => [false, x] as const)] as const) {
+      const n = nat(shape, input)
+      cells.push(
+        spreadCell(k, chain, m, `cond {${shape}} ${c}`, {
+          params: `${base(shape)}, c: boolean`,
+          inner: 'c ? { ...b, f: undefined } : b',
+          innerJs: c ? { ...baseJs(k, input), f: undefined } : baseJs(k, input),
+          swift: `${n.swift}, ${c}`,
+          kotlin: `${n.kotlin}, ${c}`,
+        }),
+      )
+    }
+  }
+  // `{ ...r, id: 'i' }`: a `Record`'s nil value (the top-level string kind).
+  if (k.name === 'string') {
+    for (const shape of ['absent', 'null'] as const) {
+      for (const input of TYPED_INPUTS[shape]) {
+        const v = input === 'value' ? 'v' : input === 'null' ? null : undefined
+        const nil = (t: 'swift' | 'kotlin'): string => (input === 'value' ? '"v"' : t === 'swift' ? 'nil' : 'null')
+        cells.push(
+          spreadCell(k, chain, m, `record {${shape}}`, {
+            params: `r: Record<string, string | ${shape === 'null' ? 'null' : 'undefined'}>`,
+            inner: `{ ...r, id: 'i' }`,
+            innerJs: { ...{ f: v }, id: 'i' },
+            swift: `["f": ${nil('swift')}]`,
+            kotlin: `mutableMapOf<String, String?>("f" to ${nil('kotlin')})`,
+          }),
+        )
+      }
+    }
+  }
+
+  return cells
+}
+
+const SPREAD_CELLS: SpreadCell[] = SPREAD_KINDS.flatMap((k) => CHAINS.flatMap((chain, m) => spreadCellsOf(k, chain, m)))
+
+const spreadFn = (c: SpreadCell): string => `spread_${SPREAD_CELLS.indexOf(c)}`
+
+const SPREAD_SRC = `${ZOD_SRC}
+export interface Y { y: string }
+${SPREAD_KINDS.flatMap((k) => BASE_SHAPES.map((shape) => `export interface ${spreadBase(k, shape)} { ${tsProp(k, shape)}${k.nested ? '' : '; id: string'} }`)).join('\n')}
+${SPREAD_CELLS.map((c) => `export function ${spreadFn(c)}(${c.params}) { return ${c.binding}.parse(${c.arg}) }`).join('\n')}
+`
+
 /** Where the failing field sits in the web's issue path: `f`, `box.f`, `byId.a.f`. */
 const depthOf = (k: Kind): number => (k.nested ? 1 : k.inRecord ? 2 : 0)
 
@@ -632,7 +820,7 @@ function effective(c: Cell): Cell {
   // An `any` variable's nil is a `null` on both targets, whichever the web held.
   if (c.path === 'untyped' && c.input === 'undefined') return { ...c, input: 'null', object: objectFor(c.kind, null) }
   if (c.shape !== 'either' || c.input === 'value') return c
-  const literalNil = c.path === 'litexpr' || c.path === 'lithoist' || (c.path === 'litvar' && c.kind.inRecord !== true)
+  const literalNil = c.path === 'litexpr' || c.path === 'lithoist' || c.path === 'spread' || (c.path === 'litvar' && c.kind.inRecord !== true)
   const asNull = literalNil || c.chain.null
 
   return { ...c, input: asNull ? 'null' : 'absent', object: objectFor(c.kind, asNull ? null : ABSENT) }
@@ -791,6 +979,9 @@ const swiftLithoistMain = (): string =>
 const swiftLitexprMain = (): string =>
   LITEXPR_CELLS.map((c) => `print(verdict(${litexprCall(c, 'swift')}) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
 
+const swiftSpreadMain = (): string =>
+  SPREAD_CELLS.map((c) => `print(verdict(${spreadFn(c)}(${c.swift})) { v in show(${readOf(c)}) { x in ${c.kind.swift} } })`).join('\n')
+
 const kotlinHelpers = `/** The field as JSON text, "nil" for no value (a required field is passed as the nullable type). */
 fun <T : Any> show(x: T?, render: (T) -> String): String = if (x == null) "nil" else render(x)
 
@@ -859,6 +1050,9 @@ const kotlinLithoistCases = (): string[] =>
 const kotlinLitexprCases = (): string[] =>
   LITEXPR_CELLS.map((c) => kotlinGuard(`verdict(${litexprCall(c, 'kotlin')}) { v -> show(${readOf(c, 'kotlin')}) { x -> ${c.kind.kotlin} } }`))
 
+const kotlinSpreadCases = (): string[] =>
+  SPREAD_CELLS.map((c) => kotlinGuard(`verdict(${spreadFn(c)}(${c.kotlin})) { v -> show(${readOf(c, 'kotlin')}) { x -> ${c.kind.kotlin} } }`))
+
 describe('null / absent / value × presence modifier — the web oracle', () => {
   it('zod and @pyreon/validate agree on every cell of the chains both lower (one rule, two libraries)', () => {
     const shared = JSON_CELLS.filter((c) => SHARED_CHAINS.includes(c.chain.name))
@@ -887,6 +1081,29 @@ describe('null / absent / value × presence modifier — the web oracle', () => 
     expect(at('string.optional().default(d) ← null')).toBe('fail:f')
     expect(at('number.default(d) ← absent')).toBe('ok:2.5')
     expect(at('string.catch(d) ← wrong type')).toBe('ok:"d"')
+  })
+
+  it('counts the cells of the spread path, and pins the review cases by hand', () => {
+    const per = (k: string): number => SPREAD_CELLS.filter((c) => c.kind.name === k).length
+    expect([per('string'), per('object'), per('inNested'), SPREAD_CELLS.length]).toEqual([420, 200, 380, 1000])
+    const find = (label: string): Cell => {
+      const c = SPREAD_CELLS.find((x) => x.label.replace(/ #\d+$/, '') === label)
+      if (!c) throw new Error(`no cell ${label}`)
+      return c
+    }
+    const both = (label: string): string[] => {
+      const c = find(label)
+      return [expectedOf([c])[0]!, webVerdict('z', c)]
+    }
+    // `Opt.parse({ ...q, tag: undefined })` passes and `Opt.parse({ ...p, tag: null })` fails, whatever `q` / `p` declare.
+    expect(both('[spread] string.optional() <over-undefined {null}> ← undefined')).toEqual(['ok:nil', 'ok:nil'])
+    expect(both('[spread] string.optional() <over-null {absent}> ← null')).toEqual(['fail:f', 'fail:f'])
+    expect(both('[spread] string.nullable() <over-null {absent}> ← null')).toEqual(['ok:nil', 'ok:nil'])
+    expect(both('[spread] string.optional() <over-var {null} v{absent}> ← undefined')).toEqual(['ok:nil', 'ok:nil'])
+    // The base wins where it has the key, and only there.
+    expect(both('[spread] string.optional() <under-undefined {null}> ← null')).toEqual(['fail:f', 'fail:f'])
+    expect(both('[spread] string.nullable() <under-null {absent}> ← null')).toEqual(['ok:nil', 'ok:nil'])
+    expect(both('[spread] inNested.optional() <over-undefined {null}> ← undefined')).toEqual(['ok:nil', 'ok:nil'])
   })
 
   it('counts the cells of each path', () => {
@@ -1193,6 +1410,45 @@ describe('null / absent / value × presence modifier — the native emit', () =>
       expect(out).toHaveLength(LITHOIST_CELLS.length)
       expect(mismatches(LITHOIST_CELLS, out)).toEqual([])
       expect(warnings.filter((w) => !/Parameter '[bc]' is never used/.test(w))).toEqual([])
+    },
+    300_000,
+  )
+  it('warns for a spread literal only where an override value is typed both ways and the schema parses its nils differently', () => {
+    const verdict = (k: Kind, chain: Chain, input: Input): string =>
+      expectedOf([JSON_CELLS.find((c) => c.kind === k && c.chain === chain && c.input === input)!])[0]!
+    const sensitive = (k: Kind, m: number): boolean => verdict(k, CHAINS[m]!, 'absent') !== verdict(k, CHAINS[m]!, 'null')
+    const expected = SPREAD_KINDS.flatMap((k) => CHAINS.flatMap((_, m) => (sensitive(k, m) ? [`${binding(k, m)} ${k.nested ? 'box.f' : 'f'}`] : []))).sort()
+    for (const target of ['swift', 'kotlin'] as const) {
+      const base = new Set(schemaCode(ZOD_SRC, target).warnings)
+      const extra = schemaCode(SPREAD_SRC, target).warnings.filter((w) => !base.has(w))
+      // Only the `either` variable written over a base: an `either` BASE property the literal replaces is never read.
+      expect(extra.every((w) => w.includes('may be `null` or `undefined`'))).toBe(true)
+      const named = [...new Set(extra.map((w) => `${/`(S_\w+)\.parse/.exec(w)?.[1]} ${/value of `([\w.*]+)`/.exec(w)?.[1]}`))].sort()
+      expect(named).toEqual(expected)
+    }
+  })
+
+  it.skipIf(!canRunSwiftSchema())(
+    'Swift: every cell of the spread path gives the web verdict and value',
+    () => {
+      const { code } = schemaCode(SPREAD_SRC, 'swift')
+      const { out, warnings } = runSwiftSchema(code, `${swiftHelpers}\n${swiftSpreadMain()}`, { collections: true })
+      expect(out).toHaveLength(SPREAD_CELLS.length)
+      expect(mismatches(SPREAD_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
+    },
+    300_000,
+  )
+
+  it.skipIf(!canRunKotlinTypedSchema())(
+    'Kotlin: every cell of the spread path gives the web verdict and value (the real kotlinx serializer)',
+    () => {
+      const { code } = schemaCode(SPREAD_SRC, 'kotlin', { keepSerialization: true })
+      const { decls, calls } = kotlinChunks('spreadCells', kotlinSpreadCases())
+      const { out, warnings } = runKotlinTypedSchema(`${code}\n\n${kotlinHelpers}\n\n${decls}`, calls)
+      expect(out).toHaveLength(SPREAD_CELLS.length)
+      expect(mismatches(SPREAD_CELLS, out)).toEqual([])
+      expect(warnings).toEqual([])
     },
     300_000,
   )

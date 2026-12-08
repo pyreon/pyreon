@@ -213,6 +213,17 @@ fun pyreonSchemaWithUndefined(value: Map<String, Any?>, keys: Set<String>): Map<
 }
 
 /**
+ * An object literal with spreads (`{ ...a, f: v, ...b }`) as schema input: its [parts] (each spread's value and each
+ * run of literal fields, already converted) merged in source order, a later key replacing an earlier one, as a JS
+ * spread does. A part that is not a map (a null spread) adds nothing, as spreading `undefined` adds nothing.
+ */
+fun pyreonSchemaSpread(vararg parts: Any?): Map<String, Any?> {
+    val out = LinkedHashMap<String, Any?>()
+    for (part in parts) if (part is Map<*, *>) for ((k, v) in part) if (k is String) out[k] = v
+    return out
+}
+
+/**
  * A literal's value whose type the compiler does not know (an `any` / untyped variable): a nil is a JSON `null`, as
  * Swift's twin makes it (there a nil arrives as a boxed optional). Any other value is unchanged.
  */

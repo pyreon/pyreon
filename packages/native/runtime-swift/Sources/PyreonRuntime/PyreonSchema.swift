@@ -293,6 +293,18 @@ public func pyreonSchemaWithUndefined(_ object: [String: Any?], _ keys: Set<Stri
     return out
 }
 
+/// An object literal with spreads (`{ ...a, f: v, ...b }`) as schema input: its parts (each spread's value and each
+/// run of literal fields, already converted) merged in source order, a later key replacing an earlier one, as a JS
+/// spread does. A part that is not an object (a nil spread) adds nothing, as spreading `undefined` adds nothing.
+public func pyreonSchemaSpread(_ parts: [Any]) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for part in parts {
+        guard let object = part as? [String: Any] else { continue }
+        for (key, value) in object { out[key] = value }
+    }
+    return out
+}
+
 /// A literal's value whose type the compiler does not know (an `any` / untyped variable). A nil reaches here as an
 /// `Optional<T>.none` in an `Any` box, which no schema field reads as `null` or as absent: it is unwrapped, a nil to a
 /// JSON `null` (`NSNull`), the same `null` Kotlin's `pyreonSchemaUntyped` passes on. Any other value is unchanged.

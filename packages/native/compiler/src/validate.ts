@@ -458,6 +458,7 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'PyreonSchemaNils', file: 'PyreonSchema.swift' },
   { name: 'pyreonSchemaWithUndefined', file: 'PyreonSchema.swift' },
   { name: 'pyreonSchemaUntyped', file: 'PyreonSchema.swift' },
+  { name: 'pyreonSchemaSpread', file: 'PyreonSchema.swift' },
   { name: 'PyreonSchemaError.constraintViolation', file: 'PyreonSchema.swift' },
   { name: 'pyreonSchemaInput', file: 'PyreonSchema.swift' },
   { name: 'PyreonParseResult', file: 'PyreonSchema.swift' },

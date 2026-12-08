@@ -173,3 +173,48 @@ export function resolveSpreadFields(
   }
   return null
 }
+
+type NilKind = 'undefined' | 'null' | 'either'
+
+/** What a nil of type `t` is on the web: `undefined`, `null`, either, or undefined when `t` has no nil. */
+function nilKind(t: TypeIR): NilKind | undefined {
+  if (t.kind === 'undefined') return 'undefined'
+  if (t.kind === 'null') return 'null'
+  if (t.kind !== 'union') return undefined
+  const undef = t.branches.some((b) => b.kind === 'undefined')
+  const nul = t.branches.some((b) => b.kind === 'null')
+  if (undef && nul) return 'either'
+
+  return undef ? 'undefined' : nul ? 'null' : undefined
+}
+
+/**
+ * An override that writes a nil the source's struct cannot say (`{ ...q, tag: undefined }` where `q: Q` has
+ * `tag: string | null`). The copy is a `Q`, and a struct property's nil is ONE native nil whose meaning is the
+ * declared type's: `Q.tag`'s nil is read as `null` (a schema parse of the value, its JSON), where the web value holds
+ * `undefined` — or the reverse for a `null` written into `tag?: T`. A property typed both is warned where it is read.
+ * Named, never silent; a schema parse of the literal itself (`S.parse({ ...q, tag: undefined })`) keeps each key's
+ * nil and is not lowered through this copy.
+ */
+export function spreadNilWarning(
+  plan: SpreadPlan,
+  typeOf: (e: ExprIR) => TypeIR,
+  fieldType: (source: ExprIR, name: string) => TypeIR | undefined,
+  label: (e: ExprIR) => string,
+): string | undefined {
+  if (plan === null || plan.kind !== 'override') return undefined
+  const unparen = (e: ExprIR): ExprIR => (e.kind === 'paren' ? unparen(e.inner) : e)
+  const mismatched = plan.fields.flatMap((f) => {
+    const v = unparen(f.value)
+    const written: NilKind | undefined = v.kind === 'literal' && v.value === null ? (v.undefined === true ? 'undefined' : 'null') : nilKind(typeOf(v))
+    const declaredType = fieldType(plan.source, f.name)
+    const declared = declaredType === undefined ? undefined : nilKind(declaredType)
+    if (written === undefined || declared === undefined || declared === 'either' || written === declared) return []
+
+    return [`\`${f.name}\` (written ${written === 'either' ? '`null` or `undefined`' : `\`${written}\``}, declared to hold \`${declared}\`)`]
+  })
+  if (mismatched.length === 0) return undefined
+  const source = label(plan.source)
+
+  return `An object spread over \`${source}\` writes a nil its type cannot hold: ${mismatched.join(', ')}. Natively the result is a copy of \`${source}\`, and a property's nil is read as its DECLARED type says, so a schema parse or the JSON of the value sees the declared nil where the web value holds the written one. Write the nil the type declares, or pass the literal straight to the schema parse (\`S.parse({ ...${source}, … })\`), which keeps each key's own nil.`
+}

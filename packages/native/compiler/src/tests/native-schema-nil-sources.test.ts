@@ -227,3 +227,68 @@ export function C() {
     expect(ws[0]).toContain('property `tag`')
   })
 })
+
+// Review round 7: an object literal with spreads keeps each part's own nil rule (the matrix's `spread` path executes
+// it). These are its warnings, and the class it belongs to: a nil whose rule was read from a declared type that is not
+// the type of the value reaching parse.
+describe('spread and conditional object literals: what is warned', () => {
+  const src = (body: string): string => `import { zodSchema } from '@pyreon/validation'
+import { z } from 'zod'
+export const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))
+export interface P { id: string; tag?: string }
+export interface Q { id: string; tag: string | null }
+export interface R { id: string; tag?: string | null }
+${body}
+`
+  const warningsOf = (body: string): string[] => {
+    const swift = schemaCode(src(body), 'swift').warnings
+    expect(schemaCode(src(body), 'kotlin').warnings).toEqual(swift)
+
+    return swift
+  }
+
+  it('is silent for a spread the literal lowers part by part, and for a both-ways base property it replaces', () => {
+    expect(warningsOf('export function f(q: Q, n: number) { return Opt.parse({ ...q, tag: undefined }) }')).toEqual([])
+    expect(warningsOf('export function f(r: R, n: number) { return Opt.parse({ ...r, tag: undefined }) }')).toEqual([])
+    // Not replaced, the both-ways property reaches the schema and is warned as a typed value's is.
+    const ws = warningsOf('export function f(r: R, n: number) { return Opt.parse({ id: "j", ...r }) }')
+    expect(ws).toHaveLength(1)
+    expect(ws[0]).toContain('property `tag` of the typed argument is both optional and nullable')
+  })
+
+  it('lowers the spread as its parts merged in source order, on both targets', () => {
+    const swift = schemaCode(src('export function f(q: Q, n: number) { return Opt.parse({ tag: undefined, ...q }) }'), 'swift').code
+    expect(swift).toContain('pyreonSchemaSpread([["tag": PyreonUndefined()] as [String: Any], pyreonSchemaValue(q, nils: PyreonSchemaNils(nulls: ["tag"]))])')
+    const kotlin = schemaCode(src('export function f(q: Q, n: number) { return Opt.parse({ tag: undefined, ...q }) }'), 'kotlin').code
+    expect(kotlin).toContain('pyreonSchemaSpread(mapOf<String, Any?>("tag" to PyreonUndefined), pyreonSchemaValue(q, PyreonSchemaNils(nulls = setOf("tag"))))')
+  })
+
+  it('warns for a spread value whose type is not known: its nils cannot be settled', () => {
+    const ws = warningsOf('export function f(x: any, n: number) { return Opt.parse({ ...x, id: "i" }) }')
+    expect(ws.filter((w) => w.includes('a spread has a type the native compiler does not know'))).toHaveLength(1)
+  })
+
+  it('warns for a conditional with an object-literal branch whose condition is not a boolean (lowered whole)', () => {
+    const ws = warningsOf('export function f(q: Q | undefined, p: P) { return Opt.parse({ id: "i", tag: q ? { ...p }.tag : undefined }) }')
+    expect(ws.filter((w) => w.includes('condition that is not a boolean'))).toEqual([])
+    const top = warningsOf('export function f(s: string | undefined, q: Q) { return Opt.parse(s ? { ...q, tag: undefined } : q) }')
+    expect(top.filter((w) => w.includes('the conditional has an object literal in a branch and a condition that is not a boolean'))).toHaveLength(1)
+    expect(warningsOf('export function f(c: boolean, q: Q) { return Opt.parse(c ? { ...q, tag: undefined } : q) }')).toEqual([])
+  })
+
+  // A spread lowered OUTSIDE a parse (stored, returned) is a copy of its source: a struct, whose property's nil is
+  // read as its declared type says. Writing the other nil into it is named where the copy is made.
+  it('warns where a spread copy is given a nil its source type cannot hold, and only then', () => {
+    const named = (body: string): string[] => warningsOf(body).filter((w) => w.includes('writes a nil its type cannot hold'))
+    const one = named('export function f(q: Q, n: number) { const o = { ...q, tag: undefined }; return Opt.parse(o) }')
+    expect(one).toHaveLength(1)
+    expect(one[0]).toContain('`tag` (written `undefined`, declared to hold `null`)')
+    expect(named('export function f(p: P, n: number) { const o = { ...p, tag: null }; return Opt.parse(o) }')[0]).toContain('`tag` (written `null`, declared to hold `undefined`)')
+    expect(named('export function f(p: P, v: string | null) { const o = { ...p, tag: v }; return Opt.parse(o) }')).toHaveLength(1)
+    // The nil the type declares, a value, or a property typed both: nothing to name.
+    expect(named('export function f(q: Q, n: number) { const o = { ...q, tag: null }; return Opt.parse(o) }')).toEqual([])
+    expect(named('export function f(p: P, v: string | undefined) { const o = { ...p, tag: v }; return Opt.parse(o) }')).toEqual([])
+    expect(named('export function f(r: R, n: number) { const o = { ...r, tag: undefined }; return Opt.parse(o) }')).toEqual([])
+    expect(named('export function f(q: Q, n: number) { const o = { ...q, tag: "x" }; return Opt.parse(o) }')).toEqual([])
+  })
+})
