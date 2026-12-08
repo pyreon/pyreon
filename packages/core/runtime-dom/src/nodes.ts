@@ -172,6 +172,14 @@ function sameItems(value: unknown[], snapshot: unknown[]): boolean {
 const _structuralDead = /* @__PURE__ */ new WeakMap<Node, boolean>()
 
 /**
+ * `mountReactive`'s "nothing mounted yet" value for `lastValue`. Module-private,
+ * so no accessor can return it: `value === lastValue` is false on the first run
+ * whatever the accessor returns (`undefined` included). One shared symbol, not
+ * one per boundary — every boundary only compares against it.
+ */
+const NEVER_RAN: unique symbol = Symbol()
+
+/**
  * Mount a reactive node whose content changes over time.
  *
  * A comment node is used as a stable anchor point in the DOM.
@@ -194,18 +202,15 @@ export function mountReactive(
   // resolve ancestor providers, with no stack snapshot to dedup or leak.
   const ownerAtSetup = getContextOwner()
 
-  let currentCleanup: Cleanup = () => {
-    /* noop */
-  }
-  // hasCleanup gates `runtime.cleanup` so we don't count the placeholder
-  // noop on the first effect run as a "cleanup invocation".
-  let hasCleanup = false
+  // The mounted content's cleanup; `null` while nothing is mounted (no
+  // placeholder no-op to allocate). Also gates `runtime.cleanup`, so a run with
+  // nothing mounted does not count a "cleanup invocation".
+  let currentCleanup: Cleanup | null = null
   let generation = 0
 
   // The value mounted by the previous run, for the identity check below.
   // A dedicated sentinel rather than `undefined`, which is a legitimate
   // accessor result that must not read as "same as last time" on the first run.
-  const NEVER_RAN: unique symbol = Symbol('pyreon.never-ran') as never
   let lastValue: unknown = NEVER_RAN
   // A copy of the array mounted last time, kept ONLY when it holds a compiled
   // template (`__isNative`). `value === lastValue` cannot tell "the same array,
@@ -279,12 +284,12 @@ export function mountReactive(
     // Run cleanup outside tracking context — cleanup may write to signals
     // (e.g. onUnmount hooks), and those writes must not accidentally register
     // as dependencies of this effect, which would cause infinite recursion.
-    if (hasCleanup) _emitCleanup()
-    runUntracked(() => currentCleanup())
-    currentCleanup = () => {
-      /* noop */
+    // Passed directly, not through a thunk: no closure per run.
+    if (currentCleanup !== null) {
+      _emitCleanup()
+      runUntracked(currentCleanup)
+      currentCleanup = null
     }
-    hasCleanup = false
     // Recorded only once the teardown has actually happened, so a throw from
     // `accessor()` above leaves the previous mount and its record intact.
     lastValue = value
@@ -315,7 +320,6 @@ export function mountReactive(
       // discard our stale cleanup rather than overwriting the newer one.
       if (myGen === generation) {
         currentCleanup = cleanup
-        hasCleanup = true
       } else {
         _emitCleanup()
         cleanup()
@@ -335,8 +339,10 @@ export function mountReactive(
 
   return () => {
     e.dispose()
-    if (hasCleanup) _emitCleanup()
-    currentCleanup()
+    if (currentCleanup !== null) {
+      _emitCleanup()
+      currentCleanup()
+    }
     // The marker goes like the content it bounds: skipped inside a bulk-detach
     // window (the whole parent is emptied right after), removed otherwise —
     // from a DocumentFragment too, unlike `detachNode`.
