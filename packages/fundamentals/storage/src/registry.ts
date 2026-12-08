@@ -80,8 +80,6 @@ export function setRegistryProvider(
   _registryProvider = fn
 }
 
-
-
 function getRegistry(): Map<string, unknown> {
   return _registryProvider() ?? _defaultRegistry
 }

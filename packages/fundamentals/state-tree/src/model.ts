@@ -57,8 +57,6 @@ export function setHookRegistryProvider(fn: () => Map<string, unknown> | undefin
   _registryProvider = fn
 }
 
-
-
 function getHookRegistry(): Map<string, unknown> {
   return _registryProvider() ?? _defaultHookRegistry
 }

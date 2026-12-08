@@ -263,7 +263,11 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // The page handlers' only middleware: it runs `allMiddleware`, except for a
   // request whose middleware already ran in front of the ISR cache (see
   // `isr-gate.ts`) — a cache must never sit in front of the gates.
-  const gate = createPipelineGate(allMiddleware, options.onError)
+  // The legacy `notFoundComponent` (no `_404` route) answers LAST in the chain:
+  // after middleware, API routes and endpoints, only for a page request that
+  // matches no route (#5067 review).
+  const notFound = legacyNotFoundMiddleware(options)
+  const gate = createPipelineGate(notFound ? [...allMiddleware, notFound] : allMiddleware, options.onError)
 
   const { App } = createApp({
     routes: options.routes,
@@ -373,9 +377,10 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // `options.notFoundComponent` is a legacy fallback for apps that
   // don't carry `_404.tsx` in their routes tree. When set AND the
   // routes tree has no reachable `notFoundComponent`, we render the
-  // standalone shape as a final fallback. The canonical pattern is
-  // `_404.tsx` inside a `_layout.tsx` directory — that goes through
-  // PR L5's router-driven path and gets layout chrome for free.
+  // standalone shape as the LAST middleware (`legacyNotFoundMiddleware`,
+  // wired into the gate above). The canonical pattern is `_404.tsx` inside a
+  // `_layout.tsx` directory — that goes through PR L5's router-driven path
+  // and gets layout chrome for free.
   // `withResponseHooks` (from `@pyreon/server`) claims the request at this,
   // the OUTERMOST layer, so the response hooks middleware registered (a
   // logger, compression) run on the FINAL response: outside the ISR cache
@@ -390,35 +395,29 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // This entry's cache front: an outer `createISRHandler(createServer(...))`
   // runs the middleware in front of its cache through it (#5072).
   const front = serverCacheFront(gate, isEndpoint, handler)
-  if (!options.notFoundComponent) {
-    return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
-  }
 
+  return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
+}
+
+/**
+ * The legacy `notFoundComponent` fallback (no `_404` route in the tree) as the
+ * LAST middleware of the chain: a GET/HEAD page request that matches no route
+ * gets the standalone 404 page, with the headers middleware set for it. Every
+ * earlier middleware, API route and framework endpoint has answered first.
+ * `undefined` when there is no legacy component or the tree has its own 404.
+ */
+function legacyNotFoundMiddleware(options: CreateServerOptions): Middleware | undefined {
   const NotFound = options.notFoundComponent
-  const hasRouteTreeNotFound = routeTreeHasNotFound(options.routes)
+  if (!NotFound || routeTreeHasNotFound(options.routes)) return undefined
 
-  return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(async (req: Request) => {
-    // Route-tree notFoundComponent present → handler handles 404 via
-    // resolveRoute's `isNotFound` fallback (PR L5). Skip the legacy
-    // wrapper entirely — handler.ts sets status 404 + renders layout
-    // chrome correctly.
-    if (hasRouteTreeNotFound) return handler(req)
+  return async (ctx) => {
+    if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') return undefined
+    if (routePatternsCache(options.routes).some((p) => matchPattern(p, ctx.url.pathname))) return undefined
+    const headers = new Headers(ctx.headers)
+    headers.set('Content-Type', 'text/html; charset=utf-8')
 
-    // Legacy fallback: routes tree has no notFoundComponent but the
-    // caller passed `options.notFoundComponent`. Run the URL-pattern
-    // check + standalone render for backward compat.
-    const url = new URL(req.url)
-    const pathname = url.pathname
-    if (!routePatternsCache(options.routes).some((p) => matchPattern(p, pathname))) {
-      const fullHtml = await render404Page(NotFound, options.template)
-      return new Response(fullHtml, {
-        status: 404,
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-      })
-    }
-
-    return handler(req)
-  })), options), front)
+    return new Response(await render404Page(NotFound, options.template), { status: 404, headers })
+  }
 }
 
 /**
