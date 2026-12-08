@@ -1412,15 +1412,7 @@ A server renders many requests at once in one process, so a single module-level 
 
 ### A custom provider: `setStoreRegistryProvider`
 
-To use your own per-request context instead (a framework that already keeps one), install a provider. It must return `undefined` outside a request, which means "use the process-wide registry":
-
-```ts
-import { configureStoreIsolation } from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
-
-// The explicit form of the automatic wiring: the runtime's own per-request provider.
-configureStoreIsolation(setStoreRegistryProvider)
-```
+Under `@pyreon/runtime-server` you cannot replace the per-request registry with your own: on its first render the runtime installs its provider through the same setter, and that replaces any provider set before it. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` is the explicit form of that same wiring, not a way to supply your own. A custom provider applies only with a renderer other than `@pyreon/runtime-server`, or in tests. It must return `undefined` outside a request, which means "use the process-wide registry":
 
 ```ts
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -1433,7 +1425,7 @@ setStoreRegistryProvider(() => als.getStore())
 // Wrong: `() => als.getStore() ?? new Map()` makes a throwaway Map for every call outside a
 // request, so a store written there is silently lost on the next read.
 
-// Wrap each request: als.run(new Map(), () => renderToString(<App />))
+// Wrap each request of your own renderer: als.run(new Map(), () => render(app))
 ```
 
 ### How It Works Internally

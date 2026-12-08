@@ -168,16 +168,18 @@ The argument every loader receives is `LoaderContext` (re-exported from `@pyreon
 
 ### Per-request auth
 
-```tsx
+```ts
+// src/routes/dashboard.server.ts
 import { redirect } from '@pyreon/router'
-import type { LoaderContext } from '@pyreon/zero'
 
-export const loader = async ({ request }: LoaderContext) => {
+export async function serverLoader({ request }: { request?: Request }) {
   const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
   if (!session) redirect('/login') // throws — nothing after this runs
   return { user: await fetchUser(session) }
 }
 ```
+
+Read the session in a [server loader](/docs/zero#server-loaders) (`dashboard.server.ts`, beside `dashboard.tsx`), not in a plain `loader`. A plain loader also runs in the browser on client-side navigations, where `request` is `undefined`, so this check would send a signed-in user to `/login` on their first client navigation. A server loader runs on the server for client navigations too (through Zero's data endpoint, with the browser's cookies), and a `redirect()` thrown there becomes a client-side navigation.
 
 `redirect(url, status?)` throws a redirect error (it returns `never`); writing `redirect(...)` IS the throw, you do not need `throw` in front of it. Default status is `307` (Temporary Redirect, method-preserving); pass `301`/`308` for permanent moves or `302`/`303` to force GET on the target.
 
@@ -232,7 +234,7 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 | `effect()` / `computed()` created during the render | owned by the request and stopped when it ends |
 | `useHead()` | collected per render |
 | `createUniqueId()` | counts from 1 in every request |
-| styler CSS | one style collection per request |
+| styler CSS | one style collection per request inside `runWithRequestContext` or `renderToStream`, so under `createHandler`, `createServer` and Zero; a bare `renderToString` with no surrounding request context writes to the shared style buffer, which you read right after it returns |
 | router hooks (`useRoute()`, `useParams()`, …) | read the request's router, never a module-level fallback |
 | `useSecureStorage()` | inert: reads return `null`, writes return `false` |
 
@@ -246,20 +248,22 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 
 ### The safe pattern
 
-**1. Read per-visitor data in the route loader, from the request, and render it from the loader's data.** Loader data belongs to one navigation of one visitor: it is serialised into that visitor's page only.
+**1. Read per-visitor data in a server loader, from the request, and render it from the loader's data.** Loader data belongs to one navigation of one visitor: it is serialised into that visitor's page only. Use a [server loader](/docs/zero#server-loaders) (a `.server.ts` sibling of the route), not a plain `loader`: a plain loader also runs in the browser on client-side navigations, where `request` is `undefined`, so a signed-in user would render as a guest after the first navigation, and whatever it imports (`fetchUser`, a database client) would be bundled for the browser. A server loader runs in-process during SSR and, on a client navigation, behind Zero's data endpoint with the browser's cookies, so `request` is the visitor's request in both cases:
+
+```ts
+// src/routes/account.server.ts: runs only on the server, never ships to the browser
+export async function serverLoader({ request }: { request?: Request }) {
+  const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
+  return { user: session ? await fetchUser(session) : null }
+}
+```
 
 ```tsx
 // src/routes/account.tsx
 import { useLoaderData } from '@pyreon/router'
-import type { LoaderContext } from '@pyreon/zero'
 
 interface AccountData {
   user: { name: string } | null
-}
-
-export const loader = async ({ request }: LoaderContext): Promise<AccountData> => {
-  const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
-  return { user: session ? await fetchUser(session) : null }
 }
 
 export default function Account() {
@@ -556,7 +560,7 @@ export default function ProductPage(props: { product: { name: string; summary: s
   useHead({
     title: props.product.name,
     meta: [{ name: 'description', content: props.product.summary }],
-    script: [{ key: 'consent-defaults', children: 'window.consentDefaults = { ads: false }' }],
+    script: [{ children: 'window.consentDefaults = { ads: false }' }],
   })
   return (
     <Layout>
@@ -570,7 +574,7 @@ export default function ProductPage(props: { product: { name: string; summary: s
 }
 ```
 
-Give inline head scripts an explicit `key`: without one they are keyed by position (`script-0`, `script-1`, …), so a shell script and a late boundary's first script share a key and both run. Do not set the title in a Suspense fallback. The full rules (which key wins, what a timed-out boundary retracts, CSP nonces) are in [Head → Streaming SSR](/docs/head#streaming-ssr).
+Inline head scripts (no `src`) are keyed by their position in the component that registers them (`script-0`, `script-1`, …), so a shell script and a late boundary's first inline script share `script-0`, and both run. Register inline head scripts in the shell only, not inside a Suspense boundary, or give the script a `src` (a script with a `src` is keyed by it). Do not set the title in a Suspense fallback. The full rules (which key wins, what a timed-out boundary retracts, CSP nonces) are in [Head → Streaming SSR](/docs/head#streaming-ssr).
 
 The cost is a later first byte for a page whose shell renders synchronously: the template's head (stylesheets, preloads) used to leave before rendering started, and now leaves with the synchronous part of the shell. A shell that awaits early sends its first chunk at the same moment as before.
 

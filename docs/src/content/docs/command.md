@@ -519,7 +519,7 @@ export const Localized = () => (
 
 `palette.messages` gives the current words: each read of a field resolves it again. In a layout of your own, read it inside an accessor (`aria-label={() => palette.messages.back}`), because a component body runs once.
 
-`palette.messages` is a read-only view (`Readonly<PaletteMessages>`): assigning to one of its fields throws, so pass the words to `createPalette` or `<CommandPalette>` instead. `messages` itself is typed `PaletteMessagesInput`, and the functions in it (`results`, `failed`, `unavailable`) are called without `this`: close over a value instead of reading another field through `this`. Upgrading from 0.55: see [Command palette words, errors and retry](/docs/upgrading-to-v1#command-palette-words-errors-and-retry).
+`palette.messages` is typed `Readonly<PaletteMessages>`, and its text fields are read-only at run time too: assigning to one throws (`results`, `failed` and `unavailable` are plain properties). Pass the words to `createPalette` or `<CommandPalette>` instead. The `messages` option is typed `Partial<PaletteMessagesInput>` (any subset of the words), and the functions in it (`results`, `failed`, `unavailable`) are called without `this`: close over a value instead of reading another field through `this`. Upgrading from 0.55: see [Command palette words, errors and retry](/docs/upgrading-to-v1#command-palette-words-errors-and-retry).
 
 ### Styling
 

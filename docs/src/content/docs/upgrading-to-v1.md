@@ -3,7 +3,7 @@ title: Upgrading to 1.0
 description: Every breaking change between Pyreon 0.54 and the 1.0 release candidate, with before-and-after code and the pyreon upgrade codemod that migrates it, or the step you take by hand.
 ---
 
-This page takes an app from **0.54** to the **1.0 release candidate** (`1.0.0-rc.N`). The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) landed in 0.55 or in the release candidate, as part of the 1.0 API freeze. 0.56 shipped between 0.55 and the release candidate, mostly fixes, with a few changes in behaviour: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each one with its reason, a before-and-after example and the step to take. An app crossing 0.56 on the way to 1.0 needs those steps too. From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)), so this is the last migration of this size.
+This page takes an app from **0.54** to the **1.0 release candidate** (`1.0.0-rc.N`). The sections up to [Smaller behaviour changes](#smaller-behaviour-changes) landed in 0.55 or in the release candidate, as part of the 1.0 API freeze. 0.56 is the release between 0.55 and the release candidate, mostly fixes, with a few changes in behaviour: [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056) lists each one with its reason, a before-and-after example and the step to take. An app crossing 0.56 on the way to 1.0 needs those steps too. From 1.0 on, a breaking change to a Stable package ships only in a major release (see [Stability, Versioning & Direction](/docs/stability-and-direction)), so this is the last migration of this size.
 
 **On 0.55 and moving to 0.56?** Go straight to [Upgrading from 0.55 to 0.56](#upgrading-from-055-to-056).
 
@@ -438,6 +438,8 @@ By hand, check three more things:
 
 ```ts
 // esbuild, a Worker or server bundle built with platform: 'browser'
+import { build } from 'esbuild'
+
 // before
 await build({ entryPoints: ['src/worker.ts'], bundle: true, platform: 'browser' })
 // after
@@ -532,7 +534,7 @@ createAuth({
 
 `useOidc` and the iOS / Android containers are discovery-only, so they now support OpenID Connect providers only. On iOS and Android, a stored session from such a sign-in (no verified subject under an `openid` scope) is no longer restored on launch: the user signs in again.
 
-**New: a deadline on every request to the provider.** Discovery, the key set, the code exchange, refresh and revocation fail with `timeout` after `timeoutMs` (default 30 000 ms; `createAuth({ timeoutMs })`, `useOidc({ timeoutMs })`). A stalled refresh used to leave every later `refresh()` pending forever; now it fails, keeps the session (status `error`) and the next `refresh()` sends a new request. A provider that rotates refresh tokens with reuse detection may have processed a refresh the client gave up on, so for a slow provider that rotates, raise `timeoutMs` well above its worst response time. On iOS and Android a transport timeout is now reported as `timeout`, not `network_error`. Details: [Auth](/docs/auth).
+**New: a deadline on every request to the provider.** Discovery, the key set, the code exchange, refresh and revocation fail with `timeout` after `timeoutMs` (default 30 000 ms; `createAuth({ timeoutMs })`, and `useOidc({ timeoutMs })` on the web). A stalled refresh used to leave every later `refresh()` pending forever; now it fails, keeps the session (status `error`) and the next `refresh()` sends a new request. A provider that rotates refresh tokens with reuse detection may have processed a refresh the client gave up on, so for a slow provider that rotates, raise `timeoutMs` well above its worst response time. On iOS and Android a transport timeout is now reported as `timeout`, not `network_error`. Details: [Auth](/docs/auth).
 
 ### Server and rendering in 0.56
 
@@ -590,7 +592,7 @@ useHead({ htmlAttrs: { class: 'dark' } })
 
 **Why.** `mode: 'stream'` sent the template's `<head>` before rendering and rendered with no head context, so every `useHead()` was dropped: the wrong `<title>`, and no `description`, `robots` or OpenGraph tags for crawlers and link previews.
 
-**What changed.** The first chunk now waits for the render's first flush point (the shell's first real wait, its first 4 KB, or the end of the shell) and carries every `useHead()` registered by then. Later registrations arrive as a small inline script that only browsers run. **By hand:** register a page's title and SEO tags before its first `await` and outside `<Suspense>`, give inline head scripts an explicit `key`, and do not set the title in a Suspense fallback. Example and the timing trade-off: [The head in a streamed page](/docs/ssr#the-head-in-a-streamed-page).
+**What changed.** The first chunk now waits for the render's first flush point (the shell's first real wait, its first 4 KB, or the end of the shell) and carries every `useHead()` registered by then. Later registrations arrive as a small inline script that only browsers run. **By hand:** register a page's title and SEO tags before its first `await` and outside `<Suspense>`, register inline head scripts in the shell only (an inline script is keyed by its position, so a shell script and a late boundary's first inline script share a key and both run; a script with a `src` is keyed by it), and do not set the title in a Suspense fallback. Example and the timing trade-off: [The head in a streamed page](/docs/ssr#the-head-in-a-streamed-page).
 
 Two smaller changes for code that uses `renderToStream` directly: it takes two new options, `shellPrefix` and `interleave`, and a wait inside a Suspense boundary no longer flushes the shell early (the concatenated output is the same; only the chunk boundaries move). A request aborted after a Suspense boundary started but before the shell's first flush point now gets the template document with an empty app container (before, the boundary's wait had already flushed the shell with its fallback; the client has left in both cases).
 
@@ -606,9 +608,12 @@ after:    GET     /about 200 12ms
 `LogEntry` (what a custom `format` receives) gains `status`, `error` and `reportedError`, and `ip` is filled with the socket address on the node and bun adapters. Behind a proxy that address is the proxy's: pass `trustProxy` (the number of proxies in front of the server) to log the forwarded address. Forwarded headers are never read by default, because a client can write them.
 
 ```ts
+// src/entry-server.ts
+import { routes } from 'virtual:zero/routes'
 import { loggerMiddleware } from '@pyreon/zero/logger'
+import { createServer } from '@pyreon/zero/server'
 
-createServer({ routes, middleware: [loggerMiddleware({ trustProxy: 1 })] })
+export default createServer({ routes, middleware: [loggerMiddleware({ trustProxy: 1 })] })
 ```
 
 **By hand:** a custom `format` or a log pipeline that parsed the old default line needs the status column; a `loggerMiddleware` called by hand outside `createServer`, `zero dev` or `createHandler` logs nothing (there is no response to report), so run it through one of them; code that tested `ctx.reportError` for presence to detect an `onError` hook needs another check, because `createHandler` now always sets it.
@@ -675,7 +680,7 @@ const appErrors: HttpMiddleware = async (req, next) => {
 
 Three changes to `@pyreon/command`, each with its own step:
 
-- **The words follow a locale switch.** Every text field of `messages` (`label`, `placeholder`, `noResults`, `loading`, `recent`, `back`, `close`, and the new `retry`) takes a string or an accessor, typed by the new `PaletteMessagesInput`, so `() => i18n.t('…')` updates an open palette in place. `palette.messages` is now a read-only view that resolves each field when it is read: assigning to it throws. `results`, `failed` and `unavailable` are called without `this`.
+- **The words follow a locale switch.** Every text field of `messages` (`label`, `placeholder`, `noResults`, `loading`, `recent`, `back`, `close`, and the new `retry`) takes a string or an accessor, typed by the new `PaletteMessagesInput` (the option takes `Partial<PaletteMessagesInput>`), so `() => i18n.t('…')` updates an open palette in place. `palette.messages` is now typed `Readonly<PaletteMessages>` and resolves each text field when it is read; assigning to a text field throws. `results`, `failed` and `unavailable` are called without `this`.
 
   ```ts
   // before
