@@ -264,7 +264,17 @@ const TYPED_INPUTS: Record<Shape, readonly Input[]> = {
 const SHAPES: readonly Shape[] = ['required', 'absent', 'null', 'either']
 const VAR_SHAPES: readonly Shape[] = ['absent', 'null', 'either']
 
-const cellOf = (path: Path, kind: Kind, chain: Chain, m: number, input: Input, v: unknown, shape?: Shape): Cell => ({
+interface CellSpec {
+  readonly path: Path
+  readonly kind: Kind
+  readonly chain: Chain
+  readonly m: number
+  readonly input: Input
+  readonly v: unknown
+  readonly shape?: Shape
+}
+
+const cellOf = ({ path, kind, chain, m, input, v, shape }: CellSpec): Cell => ({
   path,
   kind,
   chain,
@@ -276,8 +286,9 @@ const cellOf = (path: Path, kind: Kind, chain: Chain, m: number, input: Input, v
 })
 
 const JSON_CELLS: Cell[] = KINDS.flatMap((kind) =>
-  CHAINS.flatMap((chain, m) => fourInputs(kind, kind.value).map(([input, v]) => cellOf('json', kind, chain, m, input, v))),
+  CHAINS.flatMap((chain, m) => fourInputs(kind, kind.value).map(([input, v]) => cellOf({ path: 'json', kind, chain, m, input, v }))),
 )
+
 const LITERAL_CELLS: Cell[] = JSON_CELLS.map((c) => ({ ...c, path: 'literal', label: c.label.replace('[json]', '[literal]') }))
 
 /** A typed property of every shape, crossed against every chain, holding a value and each nil its type allows. */
@@ -285,7 +296,7 @@ const TYPED_CELLS: Cell[] = KINDS.flatMap((kind) =>
   CHAINS.flatMap((chain, m) =>
     SHAPES.flatMap((shape) =>
       TYPED_INPUTS[shape].map((input) =>
-        cellOf('typed', kind, chain, m, input, input === 'value' ? kind.typed.value : input === 'null' ? null : ABSENT, shape),
+        cellOf({ path: 'typed', kind, chain, m, input, v: input === 'value' ? kind.typed.value : input === 'null' ? null : ABSENT, shape }),
       ),
     ),
   ),
@@ -299,7 +310,7 @@ const LITVAR_CELLS: Cell[] = KINDS.flatMap((kind) =>
   CHAINS.flatMap((chain, m) =>
     VAR_SHAPES.flatMap((shape) =>
       TYPED_INPUTS[shape].map((input) =>
-        cellOf('litvar', kind, chain, m, input, input === 'value' ? kind.typed.value : input === 'null' ? null : UNDEFINED, shape),
+        cellOf({ path: 'litvar', kind, chain, m, input, v: input === 'value' ? kind.typed.value : input === 'null' ? null : UNDEFINED, shape }),
       ),
     ),
   ),

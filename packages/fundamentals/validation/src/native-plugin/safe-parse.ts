@@ -157,9 +157,11 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext, schema: string): string 
         const rule = nilRuleOfValue(f.value, ctx)
         if (rule === 'absent') absent = true
         if (rule === 'either') warnEitherValue(f.name, schema, ctx)
+
         return `${swiftStr(f.name)}: ${rule === 'absent' ? swiftOptionalValue(f.value, ctx) : swiftDynamicValue(f.value, ctx, schema)}`
       })
       .join(', ')
+
     return absent ? `pyreonSchemaWithoutAbsent([${entries}])` : `[${entries}] as [String: Any]`
   }
   if (e.kind === 'array') {
@@ -245,10 +247,12 @@ function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, schema: string): string
         const rule = nilRuleOfValue(f.value, ctx)
         if (rule === 'absent') absent.push(f.name)
         if (rule === 'either') warnEitherValue(f.name, schema, ctx)
+
         return `${kotlinStr(f.name)} to ${kotlinDynamicValue(f.value, ctx, schema)}`
       })
       .join(', ')
     const map = `mapOf<String, Any?>(${entries})`
+
     return absent.length > 0 ? `pyreonSchemaWithoutAbsent(${map}, setOf(${absent.map(kotlinStr).join(', ')}))` : map
   }
   if (e.kind === 'array') {
