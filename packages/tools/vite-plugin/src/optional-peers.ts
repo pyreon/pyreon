@@ -1,27 +1,28 @@
 import { readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, extname, isAbsolute, join } from 'node:path'
 
 /**
- * Optional peers of `@pyreon/*` packages stay EXTERNAL in a node SSR build.
+ * An optional peer of a `@pyreon/*` package is never BUNDLED into a node SSR
+ * build just because it resolves from inside the linked package.
  *
  * `ssr.noExternal: [/@pyreon\//]` puts every `@pyreon/*` package through
  * Vite's pipeline, so a lazy `import('exceljs')` inside `@pyreon/document` is
- * resolved by Vite, not by Node. Vite externalizes such a dependency only when
- * it resolves from the APP root. In a consumer install that is always the case
- * (the consumer installed the peer) or the peer is absent (Vite stubs it). In
- * a workspace, or any layout where the linked package's own `node_modules`
- * holds the peer (its devDependency), Vite BUNDLES the peer's whole module
- * graph into the server: a Node-only zip library inlined into `entry-server`,
- * and the build fails outright when that graph names a module nobody
- * installed (unzipper 0.12's `require('@aws-sdk/client-s3')` behind its S3
- * helper).
+ * resolved by Vite. Vite's own outcomes, which this rule keeps:
+ *   - the peer resolves from the APP root (a consumer installed it) → external,
+ *     with Vite's specifier rewrite (`pdfmake/build/vfs_fonts` → `….js` for a
+ *     package without an `exports` map);
+ *   - the peer is not installed → Vite's optional-peer stub, which throws on use;
+ *   - the app's `noExternal` names the peer → bundled.
+ * The one outcome it changes: the peer resolves only from the linked
+ * package's own `node_modules` (its devDependency in a workspace, or a layout
+ * that nests it there), where Vite BUNDLED its whole graph into the server: a
+ * Node-only zip library inlined into `entry-server`, and a failed build when
+ * that graph names a module nobody installed (unzipper 0.12's
+ * `require('@aws-sdk/client-s3')` under exceljs). That case stays a runtime
+ * import, specified the way Vite would specify an external.
  *
- * An optional peer is by contract a lazy, may-be-absent import, so it stays a
- * runtime import: present → Node loads it on first use, absent → only that
- * feature fails, exactly what an npm consumer of the package gets.
- * `@pyreon/*` peers are never externalized (one module instance per package
- * is what `noExternal` exists for). Edge targets (`noExternal: true`,
- * webworker) bundle everything by design and are left alone.
+ * `@pyreon/*` peers are never touched: one module instance per package is
+ * what `noExternal` exists for.
  */
 
 /** Package name of a bare specifier (`exceljs`, `@scope/pkg/sub` → `@scope/pkg`); undefined otherwise. */
@@ -76,8 +77,44 @@ export function pyreonOptionalPeersOf(
   return result
 }
 
+/** Whether a Vite `noExternal` value (`true`, a string, a RegExp, or a list of them) names `pkg`. */
+export function noExternalMatches(noExternal: unknown, pkg: string): boolean {
+  if (noExternal === true) return true
+  const entries = Array.isArray(noExternal) ? noExternal : [noExternal]
+
+  return entries.some((e) => (typeof e === 'string' ? e === pkg : e instanceof RegExp && e.test(pkg)))
+}
+
+/**
+ * The specifier an external import of `id` must carry so NODE can load it —
+ * Vite's own rule for an externalized deep import: into a package without an
+ * `exports` map, Node's ESM loader adds no extension or `/index.js`, so
+ * `pdfmake/build/vfs_fonts` (resolved to `…/pdfmake/build/vfs_fonts.js`) is
+ * written as `pdfmake/build/vfs_fonts.js`. A package root import, a package
+ * with `exports`, or a specifier that already names the file is left as is.
+ */
+export function externalSpecifier(id: string, pkgName: string, resolvedFile: string): string {
+  if (id === pkgName || extname(id) === extname(resolvedFile)) return id
+  if (packageHasExports(resolvedFile, pkgName)) return id
+  const index = resolvedFile.indexOf(id)
+
+  return index > -1 ? resolvedFile.slice(index) : id
+}
+
+function packageHasExports(file: string, pkgName: string): boolean {
+  let dir = dirname(file)
+  for (;;) {
+    const pkg = readPackageJson(join(dir, 'package.json'))
+    if (pkg?.name === pkgName) return pkg.exports !== undefined
+    const parent = dirname(dir)
+    if (parent === dir) return false
+    dir = parent
+  }
+}
+
 interface PackageJsonShape {
   name?: unknown
+  exports?: unknown
   peerDependenciesMeta?: unknown
 }
 
