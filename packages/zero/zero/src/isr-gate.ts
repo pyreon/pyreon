@@ -51,13 +51,15 @@ function headerNames(headers: Headers): ReadonlySet<string> {
 
 /**
  * `res`'s headers as ISR stores them (and shares them with coalesced
- * requests): WITHOUT the ones the middleware of `req` set (#5012 review H4).
+ * requests). Behind the gate (`gated`): WITHOUT the ones the middleware of
+ * `req` set (#5012 review H4). Without a gate in front, every header (nothing
+ * would put the middleware's back on a cached response).
  * Those belong to that visitor (`x-user: alice`, a rate-limit counter); the
  * gate applies each later request's own middleware headers on top of a
  * cached response. The content type stays (the page's).
  */
-export function storedHeaders(res: Response, req: Request): Record<string, string> {
-  const own = _middlewareHeaders.get(req)
+export function storedHeaders(res: Response, req: Request, gated: boolean): Record<string, string> {
+  const own = gated ? _middlewareHeaders.get(req) : undefined
   const out: Record<string, string> = {}
   res.headers.forEach((v, k) => {
     if (own !== undefined && k !== 'content-type' && own.has(k)) return

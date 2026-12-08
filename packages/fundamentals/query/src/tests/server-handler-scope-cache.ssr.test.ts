@@ -293,6 +293,32 @@ describe('ISR stores the render’s headers, not the middleware’s (H4)', () =>
   })
 })
 
+describe('ISR keeps the security headers middleware sets on every HIT (#5067 review M1, probeC)', () => {
+  const appHeaders: Middleware = (ctx) => {
+    ctx.headers.set('x-frame-options', 'DENY')
+    ctx.headers.set('content-security-policy', "frame-ancestors 'none'")
+    ctx.headers.set('strict-transport-security', 'max-age=63072000')
+    ctx.headers.set('cache-control', 'public, max-age=60')
+  }
+  const NAMES = ['x-frame-options', 'content-security-policy', 'strict-transport-security', 'cache-control']
+  const show = (r: Response) => NAMES.map((n) => r.headers.get(n) ?? '-').join(' | ')
+  const EXPECTED = "DENY | frame-ancestors 'none' | max-age=63072000 | public, max-age=60"
+
+  it.each([
+    ['createISRHandler(createServer(...)) (the documented revalidateTag setup)', () => createISRHandler(createServer({ routes, middleware: [appHeaders] }), { revalidate: 60 })],
+    ['createISRHandler(createHandler(...))', () => createISRHandler(createHandler({ App, routes, middleware: [appHeaders] }), { revalidate: 60 })],
+    ["createServer mode: 'isr' (gate in front)", () => isrServer([appHeaders])],
+  ])('%s: MISS and HIT', async (_label, make) => {
+    const isr = make()
+    const miss = await isr(new Request('http://x/q'))
+    await miss.text()
+    const hit = await isr(new Request('http://x/q'))
+    await hit.text()
+    expect([miss.headers.get('x-isr-cache'), show(miss)]).toEqual(['MISS', EXPECTED])
+    expect([hit.headers.get('x-isr-cache'), show(hit)]).toEqual(['HIT', EXPECTED])
+  })
+})
+
 describe('ISR background revalidation is detached from the triggering visitor', () => {
   it('runs in the context the ISR handler was created in, not the request’s (a foreign AsyncLocalStorage)', async () => {
     const foreign = new AsyncLocalStorage<string>()

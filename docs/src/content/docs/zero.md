@@ -2028,7 +2028,9 @@ function Dashboard() {
 }
 ```
 
-A request whose locals hold a key set to a value is **per-visitor**: its responses get `Cache-Control: private` with every shared-cache header removed, and ISR neither serves it a cached page nor stores its render. Leave keys unset for anonymous visitors so their pages stay cached. zero's own keys (`cspNonce`, routing flags, an empty session) do not count; `getContext(ctx)` is middleware-only and never reaches the page. ISR also stores a page without the headers this request's middleware set (each request's own are applied on top of a cached page), and runs background revalidation outside the triggering visitor's async context.
+A request whose locals hold a key set to a value is **per-visitor**: its responses get `Cache-Control: private` with every shared-cache header removed, and ISR neither serves it a cached page nor stores its render. Leave keys unset for anonymous visitors so their pages stay cached. zero's own keys (`cspNonce`, routing flags, an empty session) do not count; `getContext(ctx)` is middleware-only and never reaches the page. In `mode: 'isr'` (and per-route ISR), zero's middleware runs IN FRONT of the cache, so ISR stores a page without the headers this request's middleware set and applies each request's own on top of a cached page, and a request whose locals carry visitor data is never served the shared entry. Background revalidation runs outside the triggering visitor's async context.
+
+**An outer `createISRHandler(createServer(...))` or `createISRHandler(createHandler(...))`** (the composition that gives you `revalidateTag`) has nothing in front of the cache: middleware runs only on a MISS. It still never stores a per-visitor render, but a HIT replays the headers stored with the page (including any per-visitor header your middleware set, such as `x-user`), and a signed-in visitor can be served the shared anonymous page. Keep per-visitor headers out of cacheable pages there, or use `mode: 'isr'`.
 
 ## Testing Utilities
 

@@ -7,7 +7,7 @@ import type { CreateActionMiddlewareOptions } from './actions-core'
 import { createActionRerenderMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApp } from './app'
-import { createISRHandler } from './isr'
+import { _createISRHandler } from './isr'
 import type { PipelineGate } from './isr-gate'
 import { createPipelineGate } from './isr-gate'
 import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipeline'
@@ -510,7 +510,7 @@ export function wirePerRouteModes(
   // gates as a render); without a gate (tests, custom embeddings) the cache
   // wraps a handler that runs its own middleware, as before.
   const isrHandler = needsIsr
-    ? gateCache(createISRHandler(isrBase, config.isr ?? { revalidate: 60 }), gate)
+    ? gateCache((gated) => _createISRHandler(isrBase, config.isr ?? { revalidate: 60 }, gated), gate)
     : null
   // CSR shell for 'spa' routes: the built template with the injection
   // placeholders blanked. `startClient` sees no SSR content and takes the
@@ -571,7 +571,7 @@ export function wireRenderMode(
       // didn't provide config.isr — beats silently falling back to
       // SSR (which is what the pre-PR-S5 code did).
       const isrConfig = config.isr ?? { revalidate: 60 }
-      const isr = gateCache(createISRHandler(baseHandler, isrConfig), gate)
+      const isr = gateCache((gated) => _createISRHandler(baseHandler, isrConfig, gated), gate)
       if (!isEndpoint) return isr
       return (req) => (isEndpoint(new URL(req.url).pathname) ? baseHandler(req) : isr(req))
     }
@@ -590,9 +590,12 @@ export function wireRenderMode(
   }
 }
 
-/** The cache behind the middleware chain when a gate is supplied (`isr-gate.ts`). */
-function gateCache(cached: RequestHandler, gate: PipelineGate | undefined): RequestHandler {
-  return gate ? gate.wrapCache(cached) : cached
+/**
+ * The cache behind the middleware chain when a gate is supplied
+ * (`isr-gate.ts`). `makeCache(gated)` is told whether the gate is in front.
+ */
+function gateCache(makeCache: (gated: boolean) => RequestHandler, gate: PipelineGate | undefined): RequestHandler {
+  return gate ? gate.wrapCache(makeCache(true)) : makeCache(false)
 }
 
 /** Walk the route tree looking for any record with a `notFoundComponent`. */

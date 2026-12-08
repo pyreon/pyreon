@@ -278,6 +278,23 @@ export function createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
 ): ISRHandler {
+  return _createISRHandler(handler, config, false)
+}
+
+/**
+ * @internal `createISRHandler`, told whether zero's pipeline gate sits in
+ * FRONT of it (`createServer`'s ISR modes). Only then is a page stored without
+ * the headers its request's middleware set: the gate applies each later
+ * request's own on top of a cached response (#5012). Any other composition (an
+ * outer `createISRHandler` around `createServer` / `createHandler`) has
+ * nothing in front to restore them, so the page is stored with every header,
+ * as before (a cached page would otherwise lose its security headers).
+ */
+export function _createISRHandler(
+  handler: (req: Request) => Promise<Response>,
+  config: ISRConfig,
+  gated: boolean,
+): ISRHandler {
   // Pluggable backing store. Default keeps the prior in-memory LRU
   // behaviour byte-identical (same `maxEntries` default, same Map +
   // delete+re-insert LRU bump) so existing callers see no behavioural
@@ -663,7 +680,7 @@ export function createISRHandler(
       const finalRes = perVisitor ? null : filtered(res)
       if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
-        const headers = storedHeaders(finalRes, req)
+        const headers = storedHeaders(finalRes, req, gated)
         await store.set(key, { html, headers, timestamp: Date.now() })
         await recordTags(key, originalReq)
       }
@@ -918,7 +935,7 @@ export function createISRHandler(
     // Stored (and shared with coalesced requests) WITHOUT the headers this
     // request's middleware set: those belong to this visitor, and the gate
     // applies each later request's own on top of a cached response (#5012).
-    const stored = storedHeaders(res, req)
+    const stored = storedHeaders(res, req, gated)
     if (_ticketCurrent(ticket)) {
       await store.set(key, { html, headers: stored, timestamp: Date.now() })
       await recordTags(key, req)
