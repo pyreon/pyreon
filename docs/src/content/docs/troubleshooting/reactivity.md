@@ -78,6 +78,12 @@ The walks (`propagate`, `checkDirty`, `updateComputed`) load `_f` / `_subs` / `_
 
 ---
 
+### A dev-only branch inside a small hot core function
+
+`if (process.env.NODE_ENV !== 'production') hook()` is free only where a minifier deletes it. `@pyreon/vite-plugin` folds the expression to a same-length literal in Node SSR builds, and the core micro-benchmark's folded arm does the same, so V8 keeps the dead branch. One dev-only call in `graph.ts:link` measured +18% on a 1 signal → 1 effect re-run (node 26, 2026-12-08, process medians 1,162 → 1,391 ns per 100 writes; lost inlining is the likely cause, not verified). Put dev reporting in a function the dev gate SELECTS at creation (the development signal read closure in `signal.ts`, `readComputedDev` in `computed.ts`), never inside `link`, `trackSubscriber`, `unlinkSub` or `readComputed`. Test: `no-dev-branch-in-hot-read.test.ts` (bisect-verified).
+
+---
+
 ### A first run that pays for re-run bookkeeping
 
 A binding's first run has no previous dependencies, so `purgeDeps` and `settleUnread` can never find anything and the context snapshot need not be restored. In the board page's context V8 did not inline the five-call `_track` → `_call` → `purgeDeps` → `settleFirstRun` → `endBatch` chain, which cost the deep-tree mount +3–4%. `firstRun` in `effect.ts` is one frame and calls `settleFirstRun` only when the run re-queued itself. Keep hot one-per-binding paths to the work they can actually need. Test: `first-run-and-node.test.ts` (unbatched vs `batch()`, bisect-verified).
@@ -94,7 +100,7 @@ Resolving a node evaluates its dependencies, and an evaluated computed may WRITE
 
 ### Registrations made after an effect disposed itself
 
-A run that disposes its own effect and then registers `onCleanup` callbacks, a returned cleanup or inner effects stores them on a node whose `dispose` already ran, so they leaked (inner effects kept re-running). `EffectNode._exec` runs `_runCleanup()` at the end of a run that ended disposed. Test: `contract/bug-regressions.test.ts` (B5; present on main before the graph core).
+A run that disposes its own effect and then registers `onCleanup` callbacks, a returned cleanup or inner effects stores them on a node whose `dispose` already ran, so they leaked (inner effects kept re-running). `EffectNode._exec` runs its teardown (`_td()`) at the end of a run that ended disposed. Test: `contract/bug-regressions.test.ts` (B5; present on main before the graph core).
 
 ---
 
@@ -107,7 +113,7 @@ A read that re-evaluates a changed computed propagates the change to the compute
 
 ### Assigning per-run effect state that a re-entered run already set
 
-An effect that wrote a signal it read during its first run used to re-run NESTED inside that run, and the enclosing run overwrote what the inner run stored (inner effects, `onCleanup` callbacks, the returned cleanup), leaking inner effects that not even `scope.stop()` reached. Since design D9 a first run is serialised (it runs in its own batch window; `settleFirstRun` re-runs it right after), so runs never nest, and `EffectNode._exec` assigns the run's registrations (`_runCleanup` emptied them before the run). Reintroducing any path that re-enters a node's run must bring merging back.
+An effect that wrote a signal it read during its first run used to re-run NESTED inside that run, and the enclosing run overwrote what the inner run stored (inner effects, `onCleanup` callbacks, the returned cleanup), leaking inner effects that not even `scope.stop()` reached. Since design D9 a first run is serialised (it runs in its own batch window; `settleFirstRun` re-runs it right after), so runs never nest, and `EffectNode._exec` assigns the run's registrations (its teardown `_td` emptied them before the run). Reintroducing any path that re-enters a node's run must bring merging back.
   - `onCleanup` callbacks registered before a throw are kept the same way (they used to be dropped).
   - Test: `contract/bug-regressions.test.ts` (B3).
 

@@ -203,7 +203,7 @@ describe('cell — listen() promotion from _l to _s when first listener present 
   })
 })
 
-// ─── scope.ts: addUpdateHook with existing _updateHooks array (line 38 false) ─
+// ─── scope.ts: addUpdateHook with existing _uh array (line 38 false) ─
 
 describe('scope — addUpdateHook with hooks array already allocated', () => {
   test('second addUpdateHook reuses the existing array (line 38 false arm)', async () => {
@@ -235,7 +235,7 @@ describe('scope — addUpdateHook with hooks array already allocated', () => {
     scope.addUpdateHook(() => fired++)
 
     scope.notifyEffectRan()
-    scope.notifyEffectRan() // second call — _updatePending true, returns early
+    scope.notifyEffectRan() // second call — _up true, returns early
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
 
     expect(fired).toBe(1)

@@ -184,20 +184,25 @@ const LAZY_INNER: unknown[] = []
  * dependency.
  */
 class EffectNode implements WatcherNode, Effect {
+  // Property names do not minify, and this class is on every page that runs an
+  // effect, so the fields and methods only this class touches have short
+  // names (each documented here). The fields without an initializer are
+  // `declare`d: the constructor assigns them, so a class field would only add
+  // a redundant `undefined` define (and its bytes) first.
   _f = 0
   _deps: Link | null = null
   _depsTail: Link | null = null
-  _fn: () => (() => void) | void
-  /** The cleanup the last run returned. */
-  _cleanup: (() => void) | undefined = undefined
-  /** `onCleanup` callbacks registered by the last run. */
-  _cleanups: (() => void)[] | null = null
-  /** Effects created by the last run (disposed before the next one). */
-  _inner: Effect[] | null = null
+  declare _fn: () => (() => void) | void
+  /** `ret`: the cleanup the last run returned. */
+  _ret: (() => void) | undefined = undefined
+  /** `onc`: the `onCleanup` callbacks registered by the last run. */
+  _onc: (() => void)[] | null = null
+  /** `in`: inner effects, created by the last run (disposed before the next one). */
+  _in: Effect[] | null = null
   /** The scope current at creation: `onUpdate` hooks after each re-run. */
-  _scope: EffectScope | null
+  declare _scope: EffectScope | null
   /** Context snapshot captured at creation, restored around re-runs. */
-  _snap: unknown
+  declare _snap: unknown
 
   constructor(fn: () => (() => void) | void, scope: EffectScope | null, snap: unknown) {
     this._fn = fn
@@ -219,7 +224,7 @@ class EffectNode implements WatcherNode, Effect {
       _rdRecordFire(this)
     }
     // Most effects hold nothing to tear down between runs; skip the call.
-    if (this._inner !== null || this._cleanups !== null || this._cleanup !== undefined) this._runCleanup()
+    if (this._in !== null || this._onc !== null || this._ret !== undefined) this._td()
     // Open LAZY inner-effect + onCleanup windows (nothing allocated until
     // actually used), saved/restored so nested runs can't clobber this one.
     const outerCollector = _t.n
@@ -242,10 +247,10 @@ class EffectNode implements WatcherNode, Effect {
       const fn = this._fn
       const ret = !first && snap !== null && cap !== null ? cap.restore(snap, fn) : fn()
       ok = true
-      // `_runCleanup` above emptied `_cleanup`, `_cleanups` and `_inner`, and a
-      // node's run never re-enters (a re-queue waits for the flush or
-      // `settleFirstRun`), so this run's registrations are assigned, not merged.
-      if (typeof ret === 'function') this._cleanup = ret
+      // `_td` above emptied `_ret`, `_onc` and `_in`, and a node's run never
+      // re-enters (a re-queue waits for the flush or `settleFirstRun`), so this
+      // run's registrations are assigned, not merged.
+      if (typeof ret === 'function') this._ret = ret
     } catch (err) {
       _errorHandler(err)
     } finally {
@@ -258,12 +263,12 @@ class EffectNode implements WatcherNode, Effect {
       if ((f & F_DISPOSED) !== 0) unlinkAllDeps(this)
       else if (ok) purgeDeps(this)
       else settleUnread(unconfirmed(this))
-      this._closeWindows(prevCleanupWindow, prevCleanupCollector, outerCollector)
+      this._cw(prevCleanupWindow, prevCleanupCollector, outerCollector)
       // Disposed by its own run: `_dispose` already ran the PREVIOUS run's
       // teardown, and nothing will ever run this one's — so the inner effects,
       // `onCleanup` callbacks and returned cleanup registered after the dispose
       // are torn down now instead of leaking (the inner effects stay live).
-      if ((f & F_DISPOSED) !== 0) this._runCleanup()
+      if ((f & F_DISPOSED) !== 0) this._td()
     }
     // Notify scope after each reactive re-run (not the initial synchronous run)
     // so onUpdate hooks fire after the DOM has settled.
@@ -271,31 +276,33 @@ class EffectNode implements WatcherNode, Effect {
   }
 
   /**
-   * Close the run's `onCleanup` and inner-effect windows and restore the
-   * caller's, keeping what the run registered (cleanups registered before a
-   * throw are kept too). Both fields are empty here (see `_exec`).
+   * `cw` (close windows): close the run's `onCleanup` and inner-effect
+   * windows and restore the caller's, keeping what the run registered
+   * (cleanups registered before a throw are kept too). Both fields are empty
+   * here (see `_exec`).
    */
-  _closeWindows(prevOpen: boolean, prevCollector: (() => void)[] | null, outerCollector: unknown[] | null): void {
+  _cw(prevOpen: boolean, prevCollector: (() => void)[] | null, outerCollector: unknown[] | null): void {
     const own = _c.c
     _c.o = prevOpen
     _c.c = prevCollector
-    if (own !== null) this._cleanups = own
+    if (own !== null) this._onc = own
     const mine = _t.n
-    if (mine !== LAZY_INNER && mine !== null) this._inner = mine as Effect[]
+    if (mine !== LAZY_INNER && mine !== null) this._in = mine as Effect[]
     _t.n = outerCollector
   }
 
-  _runCleanup(): void {
-    const inner = this._inner
+  /** `td` (tear down): dispose the inner effects, then run the cleanups, in registration order. */
+  _td(): void {
+    const inner = this._in
     if (inner !== null) {
-      this._inner = null
+      this._in = null
       // Inner entries are EffectNodes (only `effect()` registers into a run's
       // window), and `_dispose` reports its cleanups' errors itself.
       for (const ie of inner) (ie as EffectNode)._dispose()
     }
-    const cleanups = this._cleanups
+    const cleanups = this._onc
     if (cleanups !== null) {
-      this._cleanups = null
+      this._onc = null
       for (const c of cleanups) {
         try {
           c()
@@ -304,9 +311,9 @@ class EffectNode implements WatcherNode, Effect {
         }
       }
     }
-    const cleanup = this._cleanup
+    const cleanup = this._ret
     if (cleanup !== undefined) {
-      this._cleanup = undefined
+      this._ret = undefined
       try {
         cleanup()
       } catch (err) {
@@ -317,7 +324,7 @@ class EffectNode implements WatcherNode, Effect {
 
   _dispose(): void {
     if ((this._f & F_DISPOSED) !== 0) return
-    this._runCleanup()
+    this._td()
     this._f |= F_DISPOSED
     // Running right now (it disposed itself): the run's `finally` unlinks
     // whatever it linked after this point.
@@ -355,7 +362,7 @@ class EffectNode implements WatcherNode, Effect {
 export function _effectOwned(fn: () => (() => void) | void): () => void {
   const node = startEffect(
     fn,
-    process.env.NODE_ENV !== 'production' ? _captureCallerLocation(1) : undefined,
+    process.env.NODE_ENV !== 'production' ? { loc: _captureCallerLocation(1) } : undefined,
   )
   // One disposer, made once: the owner frame records it and the owning
   // cleanup calls it. Reading `dispose` on the node instead allocates a fresh
@@ -377,8 +384,9 @@ export function effect(
   // `effect(() => …)` to `effect(() => …, { __sourceLocation: {…} })`.
   const node = startEffect(
     fn,
-    process.env.NODE_ENV !== 'production' ? (options?.__sourceLocation ?? _captureCallerLocation(1)) : undefined,
-    process.env.NODE_ENV !== 'production' ? options?.name : undefined,
+    process.env.NODE_ENV !== 'production'
+      ? { loc: options?.__sourceLocation ?? _captureCallerLocation(1), name: options?.name }
+      : undefined,
   )
   // If we're inside another effect's run, register with it so the outer disposes
   // this inner automatically. The collector is `null` inside `runUntracked`, so
@@ -389,11 +397,14 @@ export function effect(
   return node
 }
 
-/** Create an effect node and run it the first time (`loc`, `name`: dev-only call site and debug name). */
+/**
+ * Create an effect node and run it the first time. `dev` (development builds
+ * only, `undefined` in production): the call site and debug name to register.
+ * One argument for both, so a production call passes no extra `undefined`.
+ */
 function startEffect(
   fn: () => (() => void) | void,
-  loc: Parameters<typeof _rdRegister>[5],
-  name?: string,
+  dev: { loc: Parameters<typeof _rdRegister>[5]; name?: string | undefined } | undefined,
 ): EffectNode {
   // Async effect callbacks: the tracking context is the synchronous frame around
   // fn's top half, so reads after the first `await` are never tracked. The
@@ -414,7 +425,7 @@ function startEffect(
   const cap = _c.s
   const node = new EffectNode(fn, _currentScope(), cap ? cap.capture() : null)
 
-  if (process.env.NODE_ENV !== 'production') _rdRegister(node, 'effect', null, node, name, loc)
+  if (process.env.NODE_ENV !== 'production') _rdRegister(node, 'effect', null, node, dev?.name, dev?.loc)
 
   // The first run happens inside a batch window, so a write it makes to a
   // signal it already read RE-QUEUES this effect instead of re-running it
@@ -576,12 +587,12 @@ export function _abortOwnerFrame(mark: number): void {
  * dependencies never change).
  */
 class BindingNode implements WatcherNode {
-  _f: number
+  declare _f: number
   _deps: Link | null = null
   _depsTail: Link | null = null
-  _fn: () => void
+  declare _fn: () => void
   /** Context snapshot captured at creation, restored around re-runs. */
-  _snap: unknown
+  declare _snap: unknown
 
   constructor(fn: () => void, snap: unknown, flags: number) {
     this._fn = fn

@@ -140,7 +140,7 @@ describe('effectScope', () => {
 
   test('notifyEffectRan does nothing when no update hooks', async () => {
     const scope = effectScope()
-    // Should not throw — early return when _updateHooks is empty
+    // Should not throw — early return when _uh is empty
     expect(() => scope.notifyEffectRan()).not.toThrow()
     await new Promise((r) => setTimeout(r, 10))
   })
@@ -208,7 +208,7 @@ describe('effectScope', () => {
     console.error = origError
   })
 
-  // Regression: pre-fix, addUpdateHook always allocated `_updateHooks` and
+  // Regression: pre-fix, addUpdateHook always allocated `_uh` and
   // pushed the fn even after `stop()`. The fn never fired (because
   // notifyEffectRan checks `_active` first), but the registration leaked
   // an array allocation and gave the caller no signal that the hook was
@@ -226,7 +226,7 @@ describe('effectScope', () => {
     scope.notifyEffectRan()
     expect(hookFired).toBe(false)
 
-    // The internal `_updateHooks` should not have been allocated either.
+    // The internal `_uh` should not have been allocated either.
     // We can't introspect the private field, but the observable contract
     // is "stopped scopes don't fire hooks under any circumstance" — which
     // would have held pre-fix too because `notifyEffectRan` already
