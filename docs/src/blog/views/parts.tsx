@@ -240,6 +240,19 @@ export function PlannedCard(props: { post: PlannedPost; planned: string }) {
   )
 }
 
+/** One line under the cards: how many more posts are scheduled, and the day the last one is due. */
+export function PlannedMore(props: { count: number; last: string; more: string }) {
+  const [before, after] = splitAt(fill(props.more, { count: props.count, date: '{date}' }), '{date}')
+
+  return (
+    <Lede size="small" data-up-next-more="">
+      {before}
+      <time datetime={props.last}>{formatPostDate(new Date(`${props.last}T00:00:00Z`), BLOG_LOCALE)}</time>
+      {after}
+    </Lede>
+  )
+}
+
 /** The scheduled posts, soonest first. */
 export function PlannedGrid(props: { posts: readonly PlannedPost[]; planned: string }) {
   return (
