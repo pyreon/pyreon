@@ -418,9 +418,12 @@ A compat component re-renders by re-running its body and rebuilding its
 output — it does **not** do per-binding fine-grained patching the way a
 Pyreon-native component does. This is correct and matches Svelte's
 component-level reactivity model, but for the leanest possible updates in
-new Pyreon code, prefer a `signal()` read directly in JSX
-(`{count()}`) over a store + component-local. The store path exists so
-*existing* Svelte store code ports without a rewrite.
+new Pyreon code, prefer a `signal()` passed directly as a JSX child
+(`{count}`, not `{count()}`) over a store + component-local. In a compat
+app the JSX goes to the compat runtime, not the Pyreon compiler, so a
+signal (or any function) passed as a child stays live, while a called
+signal (`{count()}`) is read once when the component renders. The store
+path exists so *existing* Svelte store code ports without a rewrite.
 :::
 
 ## Lifecycle
@@ -885,7 +888,8 @@ import { writable, derived, get } from '@pyreon/svelte-compat/store'
    bubbling across levels.
 5. **`$store` auto-subscription** — replace with a `.subscribe()` into a
    component-local (re-renders the component) or, for new code, a Pyreon
-   `signal()` read directly in JSX.
+   `signal()` passed uncalled as a JSX child (`{count}`; a called
+   `{count()}` is read once under the compat runtime).
 6. **Runes (`$state` / `$derived` / `$effect`) and `$:`** — these are
    compiler syntax, not imports. Rewrite to `signal` / `computed` /
    `effect` from `@pyreon/reactivity`.
