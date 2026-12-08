@@ -158,5 +158,10 @@ export default defineConfig({
     // <head> to clear the last critical-path request before first paint.
     inlineCriticalCss(),
   ],
+  // No modulepreload polyfill: 226 B gzip of the entry on every page, for the
+  // two browsers in Vite's default target that lack <link rel="modulepreload">
+  // (Safari 16.4-16.6, Firefox 114). They still load every chunk, only without
+  // the early hint for the ones in the page head.
+  build: { modulePreload: { polyfill: false } },
   server: { port: 5191 },
 })
