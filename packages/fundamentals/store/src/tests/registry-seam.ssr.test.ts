@@ -46,6 +46,18 @@ describe('store registry: per request, whatever the load order', () => {
     expect(useS!().store.who()).toBe('nobody')
   })
 
+  it('a non-function in the slot (a browser element with that id) is ignored, never called (#5067 M2)', async () => {
+    const g = globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }
+    const prev = g.__PYREON_REQUEST_REGISTRY__
+    g.__PYREON_REQUEST_REGISTRY__ = { tagName: 'DIV' }
+    try {
+      const { getRegistry } = await import('../registry')
+      expect(getRegistry()).toBeInstanceOf(Map)
+    } finally {
+      g.__PYREON_REQUEST_REGISTRY__ = prev
+    }
+  })
+
   it('an explicit provider still wins', async () => {
     const { getRegistry, setRegistryProvider } = await import('../registry')
     const mine = new Map<string, unknown>()

@@ -30,7 +30,17 @@ import { MODEL_BRAND } from './types'
 // matter), and uses the process default outside a request. Neither package
 // imports the other.
 const _defaultHookRegistry = new Map<string, unknown>()
-let _registryProvider: (() => Map<string, unknown> | undefined) | undefined
+// Default: the active server request's map, from the resolver
+// `@pyreon/runtime-server` publishes on `globalThis`, else (undefined) the
+// process default. Called only when the slot holds a FUNCTION: in a browser,
+// markup with `id="__PYREON_REQUEST_REGISTRY__"` makes that global resolve to
+// the element (named access on Window), and calling it threw on every access
+// (#5067 review M2; the #4765 class).
+let _registryProvider: () => Map<string, unknown> | undefined = () => {
+  const resolve: unknown = (globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }).__PYREON_REQUEST_REGISTRY__
+
+  return typeof resolve === 'function' ? (resolve as (n: string) => Map<string, unknown> | undefined)('state-tree') : undefined
+}
 
 /**
  * Override the `asHook` registry provider (an explicit, custom per-request
@@ -46,13 +56,10 @@ export function setHookRegistryProvider(fn: () => Map<string, unknown> | undefin
   _registryProvider = fn
 }
 
+
+
 function getHookRegistry(): Map<string, unknown> {
-  return (
-    (_registryProvider === undefined
-      ? (globalThis as { __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined })
-          .__PYREON_REQUEST_REGISTRY__?.('state-tree')
-      : _registryProvider()) ?? _defaultHookRegistry
-  )
+  return _registryProvider() ?? _defaultHookRegistry
 }
 
 /** Destroy a hook singleton by id so next call re-creates the instance. */

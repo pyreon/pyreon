@@ -8,7 +8,17 @@ import { isServer } from '@pyreon/reactivity'
 // asked on EVERY access, so a request opened before this module first loaded
 // is isolated too. `setRegistryProvider` remains the explicit override.
 const _defaultRegistry = new Map<string, unknown>()
-let _registryProvider: (() => Map<string, unknown> | undefined) | undefined
+// Default: the active server request's map, from the resolver
+// `@pyreon/runtime-server` publishes on `globalThis`, else (undefined) the
+// process default. Called only when the slot holds a FUNCTION: in a browser,
+// markup with `id="__PYREON_REQUEST_REGISTRY__"` makes that global resolve to
+// the element (named access on Window), and calling it threw on every access
+// (#5067 review M2; the #4765 class).
+let _registryProvider: () => Map<string, unknown> | undefined = () => {
+  const resolve: unknown = (globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }).__PYREON_REQUEST_REGISTRY__
+
+  return typeof resolve === 'function' ? (resolve as (n: string) => Map<string, unknown> | undefined)('store') : undefined
+}
 
 /**
  * Override the store registry provider (an explicit, custom per-request
@@ -30,16 +40,13 @@ export function setRegistryProvider(fn: () => Map<string, unknown> | undefined):
   _registryProvider = fn
 }
 
+
+
 export function getRegistry(): Map<string, unknown> {
-  return (
-    (_registryProvider === undefined
-      ? (globalThis as RequestRegistryHost).__PYREON_REQUEST_REGISTRY__?.('store')
-      : _registryProvider()) ?? _defaultRegistry
-  )
+  return _registryProvider() ?? _defaultRegistry
 }
 
 interface RequestRegistryHost {
-  __PYREON_REQUEST_REGISTRY__?: (name: string) => Map<string, unknown> | undefined
   __PYREON_STORE_DISPOSE_REGISTRY__?: (registry: Map<string, unknown>) => void
 }
 
