@@ -14,8 +14,9 @@
 // one and as an absent key otherwise, warned at the parse site where the reader parses the two differently (pinned).
 //
 // Paths: a typed value (`S.parse(p)`, `p: { m: Record<…> }`), the map held in a variable in a literal (`S.parse({ m })`),
-// an expression over it (`{ m: b ? m : undefined }`), an inline literal map (`{ m: { tag: v } }`, and the constants
-// `{ tag: undefined }` / `{ tag: null }`), and the map as the whole input (`D.parse(m)`, object readers).
+// an expression over it (`{ m: b ? m : undefined }`), an inline literal map (`{ m: { tag: v } }`, an expression in it
+// `{ m: { tag: b ? v : undefined } }`, and the constants `{ tag: undefined }` / `{ tag: null }`), an untyped value in an
+// inline map, and the map as the whole input (`D.parse(m)`, object readers).
 
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -72,7 +73,7 @@ const INPUTS: Record<Shape, readonly Input[]> = {
   either: ['value', 'undefined', 'null'],
 }
 
-type Path = 'typed' | 'litvar' | 'litexpr' | 'literal' | 'const' | 'direct' | 'untyped'
+type Path = 'typed' | 'litvar' | 'litexpr' | 'literal' | 'inlexpr' | 'const' | 'direct' | 'untyped'
 
 interface Cell {
   readonly path: Path
@@ -100,6 +101,8 @@ const CELLS: readonly Cell[] = [
   ...shaped('litvar', READERS),
   ...shaped('litexpr', READERS),
   ...shaped('literal', READERS),
+  // An inline literal map whose value is an EXPRESSION making its own nil: `b ? v : undefined`, `b ? v : null`, or both.
+  ...shaped('inlexpr', READERS),
   // The constants `{ tag: undefined }` / `{ tag: null }`: no variable, so no shape (`either` keeps the label unique).
   ...READERS.flatMap((r) => (['undefined', 'null'] as const).map((input) => cell('const', r, 'either', input))),
   ...shaped('direct', OBJECT_READERS),
@@ -136,6 +139,15 @@ function declsOf(c: Cell): string {
       return `export function ${n}(m: ${t}, b: boolean) { return ${s}.parse({ m: b ? m : undefined }) }`
     case 'literal':
       return `export function ${n}(v: ${tsValueType(c.reader, c.shape)}) { return ${s}.parse({ m: ${inlineMap(c.reader, 'v')} }) }`
+    case 'inlexpr': {
+      const e =
+        c.shape === 'undefined'
+          ? 'b ? v : undefined'
+          : c.shape === 'null'
+            ? 'b ? v : null'
+            : `(b ? v : (k ? null : undefined)) as ${tsValueType(c.reader, 'either')}`
+      return `export function ${n}(v: ${tsValue(c.reader)}, b: boolean, k: boolean) { return ${s}.parse({ m: ${inlineMap(c.reader, e)} }) }`
+    }
     case 'const':
       // A parameter: an exported zero-parameter function is lowered as a component.
       return `export function ${n}(n: number) { return ${s}.parse({ m: ${inlineMap(c.reader, c.input)} }) }`
@@ -196,7 +208,7 @@ function expected(c: Cell): string {
   if (c.path === 'untyped') return c.input === 'value' && c.reader.value === 'Y' ? 'fail' : settled(c, c.input === 'value' ? 'value' : 'null')
   if (c.shape !== 'either' || c.path === 'const' || c.input === 'value') return settled(c, c.input)
 
-  return settled(c, c.path === 'literal' || settled(c, 'null') !== 'fail' ? 'null' : 'undefined')
+  return settled(c, c.path === 'literal' || c.path === 'inlexpr' || settled(c, 'null') !== 'fail' ? 'null' : 'undefined')
 }
 
 /** Where a nil whose type is both changes the verdict: the reader parses its `undefined` and its `null` differently. */
@@ -232,6 +244,8 @@ function nativeCall(c: Cell, target: 'swift' | 'kotlin'): string {
       return `${n}(${map}, true)`
     case 'literal':
       return `${n}(${nativeTag(c.reader, c.input, target)})`
+    case 'inlexpr':
+      return `${n}(${nativeTag(c.reader, 'value', target)}, ${c.input === 'value'}, ${c.input === 'null'})`
     case 'const':
       return `${n}(0)`
     case 'untyped': {
@@ -294,8 +308,10 @@ describe('a Record nil value × every reader × every input path', () => {
 
   it('counts the cells', () => {
     const per = (p: Path): number => CELLS.filter((c) => c.path === p).length
-    expect([per('typed'), per('litvar'), per('litexpr'), per('literal'), per('const'), per('direct'), per('untyped')]).toEqual([112, 112, 112, 112, 32, 70, 48])
-    expect([CELLS.length, KOTLIN_CELLS.length]).toEqual([598, 566])
+    expect([per('typed'), per('litvar'), per('litexpr'), per('literal'), per('inlexpr'), per('const'), per('direct'), per('untyped')]).toEqual([
+      112, 112, 112, 112, 112, 32, 70, 48,
+    ])
+    expect([CELLS.length, KOTLIN_CELLS.length]).toEqual([710, 678])
   })
 
   it('warns at the parse site for a value typed both null and undefined, exactly where the reader parses the two differently', () => {
@@ -312,10 +328,10 @@ describe('a Record nil value × every reader × every input path', () => {
       const expectedWarned = unique(
         CELLS.filter((c) => c.shape === 'either' && c.path !== 'const' && sensitive(c)).map(
           (c) =>
-            `${c.path === 'direct' ? 'D' : 'S'}_${c.reader.name} ${c.path === 'direct' ? '*' : c.path === 'literal' ? 'm.tag' : 'm.*'}`,
+            `${c.path === 'direct' ? 'D' : 'S'}_${c.reader.name} ${c.path === 'direct' ? '*' : c.path === 'literal' || c.path === 'inlexpr' ? 'm.tag' : 'm.*'}`,
         ),
       )
-      // One warning per parse site: the typed, litvar and litexpr paths name the values `m.*`, the literal `m.tag`.
+      // One warning per parse site: the typed, litvar and litexpr paths name the values `m.*`, an inline map `m.tag`.
       const sites = CELLS.filter((c) => c.shape === 'either' && c.path !== 'const' && c.input === 'value' && sensitive(c))
       expect(extra).toHaveLength(sites.length)
       expect(unique(warned)).toEqual(expectedWarned.sort())
@@ -342,7 +358,7 @@ describe('a Record nil value × every reader × every input path', () => {
       const { out, warnings } = runKotlinTypedSchema(`${code}\n\n${decls}`, calls)
       expect(out).toHaveLength(KOTLIN_CELLS.length)
       expect(mismatches(KOTLIN_CELLS, out)).toEqual([])
-      expect(warnings.filter((w) => !/Parameter 'n' is never used/.test(w))).toEqual([])
+      expect(warnings.filter((w) => !/Parameter '[nk]' is never used/.test(w))).toEqual([])
     },
     600_000,
   )
