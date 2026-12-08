@@ -36,7 +36,7 @@ import {
   RouterProvider,
   stringifyQuery,
 } from '@pyreon/router'
-import { decodeIslandProps } from './island-codec'
+import { decodeIslandProps } from './island-decode'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { isServer, runWithContextOwner, type EffectScope } from '@pyreon/reactivity'
 import type { HydrationStrategy, PrefetchStrategy } from './island'

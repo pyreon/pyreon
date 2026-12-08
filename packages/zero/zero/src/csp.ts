@@ -7,7 +7,7 @@
  *
  * @example
  * ```ts
- * import { cspMiddleware } from "@pyreon/zero"
+ * import { cspMiddleware } from "@pyreon/zero/csp"
  *
  * const csp = cspMiddleware({
  *   directives: {

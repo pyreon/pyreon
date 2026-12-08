@@ -8,8 +8,8 @@ Security fixes ship as patch releases of the **latest minor** of the current maj
 | --- | --- |
 | Latest minor of the current major (from 1.0.0: the newest `1.y`) | Yes |
 | 1.0 release candidates (`1.0.0-rc.N`, npm dist-tag `rc`) | The newest release candidate, until 1.0.0 is published |
-| 0.55.x, the last `0.x` line (npm dist-tag `latest` until 1.0.0) | Yes, until 1.0.0 is published |
-| Older minors and every earlier `0.x` line | No: upgrade with `pyreon upgrade` |
+| The newest `0.x` minor (npm dist-tag `latest` until 1.0.0) | Yes, until 1.0.0 is published |
+| Older minors, including every earlier `0.x` minor | No: upgrade with `pyreon upgrade` |
 
 A fix is released on the supported lines above. It is not backported to older minors.
 

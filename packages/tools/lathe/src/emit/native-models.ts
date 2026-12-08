@@ -41,6 +41,8 @@
 import type { IrDocument, IrField, IrLiteral, IrModel, IrType } from '../core/ir'
 import { camel, pascal } from '../core/naming'
 import { kotlinEntry, nativeIdent, swiftCaseIdent } from './native-identifiers'
+import { Namer, nativeModelNames, PLATFORM_TYPES } from './native-names'
+import { COMPANION_CLASS, fitClassFile, PLAIN_CLASS, SERIALIZABLE_CLASS, type ClassFileShape } from './native-types'
 import { SWIFT_JSON_VALUE, SWIFT_LATHE_JSON } from './native-swift-support'
 import type { GeneratedFile } from './writer'
 import { CONTROL_CHARS, safeBlockComment, safeLineComment } from './writer'
@@ -112,20 +114,6 @@ export interface NativeModels {
   usesDate: boolean
 }
 
-/**
- * Types an iOS / Android app module routinely names. The generated file lives
- * IN that module, so a model called `Data`, `URL`, `View` or `Result` would
- * shadow Foundation's / SwiftUI's / Kotlin's own across the whole app, not
- * just in this file. Renamed like a printer name (`<Name>Model`).
- */
-const PLATFORM_TYPES = [
-  'Any', 'AnyObject', 'Array', 'Bool', 'Boolean', 'Button', 'Byte', 'Calendar', 'Char', 'Character',
-  'Collection', 'Color', 'Comparable', 'Data', 'Date', 'Decimal', 'Dictionary', 'Double', 'Error', 'Float',
-  'Image', 'Int', 'Int64', 'Iterable', 'List', 'Locale', 'Long', 'Map', 'Never', 'Nothing', 'Notification',
-  'Number', 'Object', 'Optional', 'Pair', 'Protocol', 'Result', 'Self', 'Sequence', 'Set', 'Short', 'String',
-  'Task', 'Text', 'Throwable', 'TimeZone', 'Triple', 'Type', 'URL', 'UUID', 'Unit', 'View', 'Void',
-]
-
 let reservedCache: ReadonlySet<string> | undefined
 
 /**
@@ -136,28 +124,6 @@ let reservedCache: ReadonlySet<string> | undefined
 export function nativeReserved(): ReadonlySet<string> {
   reservedCache ??= new Set([...printerTypeNames(), ...PLATFORM_TYPES])
   return reservedCache
-}
-
-/** One namespace for every top-level declaration, so nothing shadows anything. */
-class Namer {
-  private readonly taken = new Set<string>()
-
-  constructor(reserved: Iterable<string>) {
-    for (const r of reserved) this.taken.add(r.toLowerCase())
-  }
-
-  /**
-   * Claim `want`, or the first free `want2`, `want3`…. Compared
-   * case-insensitively: two Swift types differing only in case are legal, but
-   * a reader confuses them and a case-insensitive file system does not care.
-   */
-  claim(want: string): string {
-    let name = want
-    for (let i = 2; this.taken.has(name.toLowerCase()); i++) name = `${want}${i}`
-    this.taken.add(name.toLowerCase())
-
-    return name
-  }
 }
 
 /** Lower the document's models to declarations both printers share. */
@@ -184,9 +150,7 @@ class Lowerer {
 
   constructor(ir: IrDocument, reserved: ReadonlySet<string>) {
     this.namer = new Namer(reserved)
-    for (const m of ir.models) {
-      this.modelName.set(m.name, this.namer.claim(reserved.has(m.name) ? `${m.name}Model` : m.name))
-    }
+    for (const [model, name] of nativeModelNames(ir.models, reserved, this.namer)) this.modelName.set(model, name)
     this.models = new Map(ir.models.map((m) => [m.name, m]))
   }
 
@@ -278,7 +242,7 @@ class Lowerer {
     if (strings && present.length === 1) return wrap({ k: 'string' })
     const ints = some && present.every((v) => typeof v === 'number' && Number.isSafeInteger(v))
     if (strings || ints) {
-      const name = this.namer.claim(hint)
+      const name = this.namer.claim(hint, COMPANION_CLASS)
       this.decls.push({ kind: 'enum', name, doc, raw: strings ? 'string' : 'int', values: dedupe(present as (string | number)[]) })
       return wrap({ k: 'named', name })
     }
@@ -330,8 +294,8 @@ class Lowerer {
   }
 
   private union(t: IrUnion, hint: string, doc: string | undefined, claimed?: string): NativeType {
-    const name = claimed ?? this.namer.claim(hint)
-    const serializer = this.namer.claim(`${name}Serializer`)
+    const name = claimed ?? this.namer.claim(hint, COMPANION_CLASS)
+    const serializer = this.namer.claim(`${name}Serializer`, PLAIN_CLASS)
     // Pushed before the members are lowered, so a hoisted member sorts after it.
     const decl: Extract<NativeDecl, { kind: 'union' }> = { kind: 'union', name, doc, variants: [], serializer }
     this.decls.push(decl)
@@ -339,10 +303,12 @@ class Lowerer {
     if (typeof tags === 'string') decl.untaggedReason = `discriminator \`${key}\`: ${tags}`
     else if (tags) decl.discriminator = key
     const labels = new Set<string>()
+    // Kotlin nests a case as `<Union>$<Label>.class`: a label is fitted in what the union's name leaves.
+    const caseFile: ClassFileShape = { before: new TextEncoder().encode(`${name}$`).length, after: PLAIN_CLASS.after }
     const variants: NativeVariant[] = t.options.map((o, i) => {
       const type = this.type(o, `${name}Option${i + 1}`)
-      let label = variantLabel(type)
-      for (let n = 2; labels.has(label.toLowerCase()); n++) label = `${variantLabel(type)}${n}`
+      let label = fitClassFile(variantLabel(type), caseFile)
+      for (let n = 2; labels.has(label.toLowerCase()); n++) label = fitClassFile(`${variantLabel(type)}${n}`, caseFile)
       labels.add(label.toLowerCase())
 
       return Array.isArray(tags) ? { type, label, tags: tags[i] } : { type, label }
@@ -362,7 +328,7 @@ class Lowerer {
 
       return { k: 'named', name: claimed }
     }
-    const name = claimed ?? this.namer.claim(hint)
+    const name = claimed ?? this.namer.claim(hint, SERIALIZABLE_CLASS)
     const decl: Extract<NativeDecl, { kind: 'struct' }> = {
       kind: 'struct',
       name,

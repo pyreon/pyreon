@@ -99,3 +99,30 @@ describe('allocate: parts sum EXACTLY, each within one minor unit of its ideal s
     expect(() => split(m, 2.5)).toThrow(/\[Pyreon\] split/)
   })
 })
+
+describe('allocate: whole-number ratios take the number path and give the parts of the exact path', () => {
+  const amounts = ['0.00', '0.01', '0.05', '1.00', '99.99', '100.00', '-100.00', '-0.07', '123456789.01', '999999999999.99', '9007199254740.99', '123456789012345678.90']
+  const ratioSets = [[1], [1, 1, 1], [3, 7], [0, 1], [1, 2, 3, 4, 5], [2147483647], [1_000_000, 1], Array.from({ length: 64 }, (_, i) => i + 1), Array.from({ length: 65 }, () => 1)]
+
+  it.each(amounts)('%s shares the same by numbers and by the same ratios as strings', (amount) => {
+    const m = money(amount, 'EUR')
+
+    for (const ratios of ratioSets) {
+      const byNumbers = allocate(m, ratios)
+      const byStrings = allocate(m, ratios.map(String))
+
+      expect(byNumbers).toEqual(byStrings)
+      expect(byNumbers.reduce((s, p) => s + toMinor(p), 0n)).toBe(toMinor(m))
+    }
+  })
+
+  it('a share whose quotient sits one below a whole number is not rounded up', () => {
+    // 9007199254740991 * 1 / 3 and neighbours: Math.floor(product / sum) would be wrong where the quotient rounds up.
+    for (const minor of [9007199254740991n, 9007199254740989n, 3002399751580330n, 6004799503160661n]) {
+      const m = fromMinor(minor, 'JPY')
+
+      expect(allocate(m, [1, 2])).toEqual(allocate(m, ['1', '2']))
+      expect(allocate(m, [1, 1, 1])).toEqual(allocate(m, ['1', '1', '1']))
+    }
+  })
+})

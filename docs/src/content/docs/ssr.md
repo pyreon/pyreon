@@ -168,16 +168,18 @@ The argument every loader receives is `LoaderContext` (re-exported from `@pyreon
 
 ### Per-request auth
 
-```tsx
+```ts
+// src/routes/dashboard.server.ts
 import { redirect } from '@pyreon/router'
-import type { LoaderContext } from '@pyreon/zero'
 
-export const loader = async ({ request }: LoaderContext) => {
+export async function serverLoader({ request }: { request?: Request }) {
   const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
   if (!session) redirect('/login') // throws — nothing after this runs
   return { user: await fetchUser(session) }
 }
 ```
+
+Read the session in a [server loader](/docs/zero#server-loaders) (`dashboard.server.ts`, beside `dashboard.tsx`), not in a plain `loader`. A plain loader also runs in the browser on client-side navigations, where `request` is `undefined`, so this check would send a signed-in user to `/login` on their first client navigation. A server loader runs on the server for client navigations too (through Zero's data endpoint, with the browser's cookies), and a `redirect()` thrown there becomes a client-side navigation.
 
 `redirect(url, status?)` throws a redirect error (it returns `never`); writing `redirect(...)` IS the throw, you do not need `throw` in front of it. Default status is `307` (Temporary Redirect, method-preserving); pass `301`/`308` for permanent moves or `302`/`303` to force GET on the target.
 
@@ -186,6 +188,123 @@ export const loader = async ({ request }: LoaderContext) => {
 ### Loader-thrown redirects
 
 The SSR pipeline catches `redirect()` BEFORE rendering — no layout HTML is sent to the client. The handler returns a real HTTP `302` / `307` response with a `Location:` header. Server-side, this is the only way to redirect without leaking authenticated UI structure to anonymous users (an `onMount` + client navigate briefly paints the auth-gated layout first).
+
+## Server rendering and per-visitor data
+
+In a browser, one JavaScript process serves one person. On a server, **one process serves every visitor**, and it serves them at the same time: while request A waits for its database, request B renders. A module is evaluated once per process, so anything a module creates (a `signal`, a `Map`, a cache, a client object) or a module-level `let` that code assigns is **one value for every visitor**. Code that is correct in a browser can therefore show one user's data to another on a server:
+
+```ts
+// src/lib/current-user.ts: correct in a browser, a data leak on a server
+import { signal } from '@pyreon/reactivity'
+
+export const currentUser = signal<{ name: string; email: string } | null>(null)
+```
+
+```tsx
+// src/routes/_layout.tsx
+import type { LoaderContext } from '@pyreon/zero'
+import { currentUser } from '../lib/current-user'
+
+export const loader = async ({ request }: LoaderContext) => {
+  currentUser.set(await fetchUser(request)) // request A writes alice...
+  return null
+}
+// ...and request B, rendering while A's loader awaited, reads alice. So does
+// every request that renders before B's own loader overwrites it.
+```
+
+The leak has four ways out, and each is worse than the last:
+
+1. **The HTML.** Request B renders alice's name and email.
+2. **The page state.** Whatever is serialised for hydration (store state, dehydrated queries) carries alice's data into B's page source, even where the page does not display it.
+3. **A cache.** Behind ISR or a CDN, the page B received is stored and served to every later visitor until it expires.
+4. **Memory.** A module-level cache keyed by user grows for the life of the process.
+
+### What Pyreon scopes per request for you
+
+During a server render (`createServer`, `createHandler`, `renderPage`, `renderToString` / `renderToStream`, and any code inside `runWithRequestContext` from `@pyreon/runtime-server`), these are per request without any setup:
+
+| What | On the server |
+| --- | --- |
+| Route loaders and the render | run inside the request; a loader's `request` is that visitor's `Request` |
+| `provide()` / `useContext()` | a per-request context stack |
+| `@pyreon/store` stores (`defineStore`, `defineSchemaStore`) | each request gets its own instance of every store (`@pyreon/runtime-server` installs the per-request registry when `@pyreon/store` is loaded); the state is serialised into that request's page unless the store is defined with `{ ssr: false }` |
+| `QueryClient` from `@pyreon/query` (0.56) | every method runs on that request's own client, which starts empty and is dropped when the request ends, so a module-level client is safe in renders and loaders (see [one client per request on the server](/docs/query#one-client-per-request-on-the-server)) |
+| `@pyreon/storage` hooks (`useStorage`, `useCookie`, …) and `@pyreon/state-tree` `asHook()` instances | per-request registries, installed the same way as the store's (the cookie source is not: see below) |
+| `effect()` / `computed()` created during the render | owned by the request and stopped when it ends |
+| `useHead()` | collected per render |
+| `createUniqueId()` | counts from 1 in every request |
+| styler CSS | one style collection per request inside `runWithRequestContext` or `renderToStream`, so under `createHandler`, `createServer` and Zero; a bare `renderToString` with no surrounding request context writes to the shared style buffer, which you read right after it returns |
+| router hooks (`useRoute()`, `useParams()`, …) | read the request's router, never a module-level fallback |
+| `useSecureStorage()` | inert: reads return `null`, writes return `false` |
+
+### What is not scoped
+
+- **Your own module state.** A `signal`, `Map`, array, class instance or `let` at module scope, and anything a module-level object holds, is shared. That includes a client from another library (a TanStack `QueryClient` imported from `@tanstack/query-core`, an Apollo or urql client) created at module scope.
+- **Middleware, API routes and server actions.** They run before the render, outside the request scope. A store, a `@pyreon/query` client or a module variable used there is the one process-wide instance, shared by every request that reaches that code. Create what you need per call, or wrap the work in `runWithRequestContext` (example below).
+- **`setCookieSource(string)`** from `@pyreon/storage` sets one module-level slot. With concurrent requests, pass an accessor bound to your own per-request context instead (see [`useCookie` SSR support](/docs/storage#ssr-support-setcookiesource)).
+- **Work that outlives the request**: a timer, an un-awaited promise, a listener registered on a module-level emitter. It runs after the request ended, or in another request's context.
+- **Cached responses.** ISR (and any CDN in front of the server) stores the HTML of one render and serves it to everyone. What is per request during the render is shared once it is cached. See [Cache key](#cache-key-two-trade-offs) and the `htmlAttrs` note below.
+
+### The safe pattern
+
+**1. Read per-visitor data in a server loader, from the request, and render it from the loader's data.** Loader data belongs to one navigation of one visitor: it is serialised into that visitor's page only. Use a [server loader](/docs/zero#server-loaders) (a `.server.ts` sibling of the route), not a plain `loader`: a plain loader also runs in the browser on client-side navigations, where `request` is `undefined`, so a signed-in user would render as a guest after the first navigation, and whatever it imports (`fetchUser`, a database client) would be bundled for the browser. A server loader runs in-process during SSR and, on a client navigation, behind Zero's data endpoint with the browser's cookies, so `request` is the visitor's request in both cases:
+
+```ts
+// src/routes/account.server.ts: runs only on the server, never ships to the browser
+export async function serverLoader({ request }: { request?: Request }) {
+  const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
+  return { user: session ? await fetchUser(session) : null }
+}
+```
+
+```tsx
+// src/routes/account.tsx
+import { useLoaderData } from '@pyreon/router'
+
+interface AccountData {
+  user: { name: string } | null
+}
+
+export default function Account() {
+  const data = useLoaderData<AccountData>()
+  return <p>Signed in as {() => data().user?.name ?? 'a guest'}</p>
+}
+```
+
+**2. Keep shared client state in request-scoped primitives, not in module variables.** A `defineStore` store or a `@pyreon/query` client is per request on the server and one instance in the browser, so the same module works in both places. A store that holds a secret (a session token, an access token) is defined with `{ ssr: false }`, so it is never written into the page:
+
+```ts
+import { signal } from '@pyreon/reactivity'
+import { defineStore } from '@pyreon/store'
+
+export const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
+```
+
+**3. Share public data on purpose, and only public data.** Data that is the same for every visitor (site configuration, navigation, feature flags) may be shared across requests: memoise the value at module scope, or give it a `@pyreon/query` client created with `shareAcrossRequests: true` (see [public data for every request](/docs/query#public-data-for-every-request)). Never put anything that depends on the visitor in either.
+
+**4. In middleware, API routes and server actions, scope the work yourself.** Create a client per call, or run the code in its own request context:
+
+```ts
+// src/routes/api/me.ts
+import { runWithRequestContext } from '@pyreon/runtime-server'
+import type { ApiContext } from '@pyreon/zero/api-routes'
+import { getQueryClient } from '../../lib/query-client'
+
+export function GET(ctx: ApiContext) {
+  return runWithRequestContext(async () => {
+    // Inside the context the module-level client is this request's own.
+    const me = await getQueryClient().fetchQuery({ queryKey: ['me'], queryFn: () => fetchMe(ctx.request) })
+    return Response.json(me)
+  })
+}
+```
+
+**5. Do not cache personalised pages.** With the default ISR key, a request that carries a `Cookie` or `Authorization` header is not cached (`x-isr-cache: BYPASS`). Keep that: do not set `Cache-Control: public` on a page that renders per-visitor data, and if you write a custom `cacheKey`, include the session in it or serve those routes with `mode: 'ssr'`. Do not derive `useHead({ htmlAttrs })` (for example `lang` from `Accept-Language`, or a theme class from a cookie) on an ISR route either: the attributes are part of the cached HTML, so every visitor gets those of the render that filled the cache. Put the locale in the URL instead (zero's `i18nRouting`).
+
+**6. Capture what late work needs.** If something must run after the response (an analytics call, a cache warm-up), copy the values it needs into its closure before the request ends; do not read a store, a query client or `useContext()` from it.
+
+A quick check for a server-rendered app: search for `signal(`, `new Map(`, `new QueryClient(`, `createClient(` and `let ` at the top level of modules that the server imports, and for each one ask whether it can ever hold something that depends on the visitor.
 
 ## ISR (Incremental Static Regeneration)
 
@@ -405,7 +524,7 @@ export default createServer({
 })
 ```
 
-In streaming mode, chunked transfer encoding sends the HTML shell + `<head>` immediately, then streams each Suspense boundary as its data resolves:
+In streaming mode, chunked transfer encoding sends the document's `<head>` and the shell at the render's first flush point (see [the head in a streamed page](#the-head-in-a-streamed-page)), then streams each Suspense boundary as its data resolves:
 
 ```tsx
 import { Suspense } from '@pyreon/core'
@@ -424,7 +543,40 @@ export default function ProductPage() {
 }
 ```
 
-Streaming improves Time-To-First-Byte for pages with slow data — Suspense boundaries are independent, so a slow one doesn't block earlier chunks. The default per-boundary timeout is `30000` ms; an unresolved boundary keeps its fallback. The node/bun server entries pipe the response body straight to the socket, so out-of-order boundaries reach the client as they resolve rather than being buffered to the end.
+Streaming improves Time-To-First-Byte for pages with slow data — Suspense boundaries are independent, so a slow one doesn't block earlier chunks. The default per-boundary timeout is `30000` ms; an unresolved boundary keeps its fallback. The node/bun server entries pipe the response body straight to the socket, so out-of-order boundaries reach the client as they resolve rather than being buffered to the end. The node runner also follows the client: a disconnect aborts the request's `signal` and stops the streamed render, and a slow client holds the body back instead of it buffering in memory.
+
+### The head in a streamed page
+
+Since 0.56, `useHead()` works in stream mode as it does in string mode (before, stream mode sent the template's `<head>` before rendering and every `useHead()` was dropped: wrong `<title>`, no description or OpenGraph meta). The `<head>` cannot be changed once it is sent, so the server holds the first chunk until the render's **first flush point**: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first. Everything registered by then is in the first chunk's `<head>`, including `htmlAttrs` / `bodyAttrs` on the shell's `<html>` / `<body>` tags.
+
+What registers later (after that wait, or inside a Suspense boundary) reaches the browser as a small inline script that applies only what changed. Crawlers and link-preview bots that do not run scripts never see it. So register a page's title and SEO tags **before its first await and outside Suspense**:
+
+```tsx
+import { Suspense } from '@pyreon/core'
+import { useHead } from '@pyreon/head'
+
+export default function ProductPage(props: { product: { name: string; summary: string } }) {
+  // In the first chunk: crawlers see it.
+  useHead({
+    title: props.product.name,
+    meta: [{ name: 'description', content: props.product.summary }],
+    script: [{ children: 'window.consentDefaults = { ads: false }' }],
+  })
+  return (
+    <Layout>
+      <Hero />
+      <Suspense fallback={<RelatedSkeleton />}>
+        {/* A useHead() in here arrives later, by script: fine for extras, not for SEO. */}
+        <RelatedProducts />
+      </Suspense>
+    </Layout>
+  )
+}
+```
+
+Inline head scripts (no `src`) are keyed by their position in the component that registers them (`script-0`, `script-1`, …), so a shell script and a late boundary's first inline script share `script-0`, and both run. Register inline head scripts in the shell only, not inside a Suspense boundary, or give the script a `src` (a script with a `src` is keyed by it). Do not set the title in a Suspense fallback. The full rules (which key wins, what a timed-out boundary retracts, CSP nonces) are in [Head → Streaming SSR](/docs/head#streaming-ssr).
+
+The cost is a later first byte for a page whose shell renders synchronously: the template's head (stylesheets, preloads) used to leave before rendering started, and now leaves with the synchronous part of the shell. A shell that awaits early sends its first chunk at the same moment as before.
 
 :::note{title="ISR stays buffered regardless"}
 The SWR cache stores complete response bodies, so caching a stream would either drain it (defeating streaming) or store nothing (defeating caching). `mode: 'isr'` therefore always renders in buffered mode — including per-route `renderMode: 'isr'` routes inside an otherwise-streaming app, which transparently use a separate buffered handler.

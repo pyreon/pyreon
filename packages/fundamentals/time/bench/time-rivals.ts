@@ -90,7 +90,9 @@ function gate(): void {
       check('isBefore', [a, b], api.isBefore(a, b), truth.isBefore(a, b))
     }
     for (const m of MONTHS) check('grid', m, api.grid(m), truth.grid(m))
-    for (const t of INSTANTS) check('toWall', t, api.toWall(t), truth.toWall(t))
+    // A wall time is compared as a value: @pyreon/time prints the shortest exact ISO form (`T01:00`), the others always print seconds.
+    const wall = (iso: string): string => (iso.length === 16 ? `${iso}:00` : iso)
+    for (const t of INSTANTS) check('toWall', t, wall(api.toWall(t)), wall(truth.toWall(t)))
     for (const w of WALLS) check('toInstant', w, api.toInstant(w), truth.toInstant(w))
   }
 }

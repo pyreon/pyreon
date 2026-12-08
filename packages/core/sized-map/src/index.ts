@@ -38,7 +38,11 @@ export class SizedMap<K, V> {
   get(key: K): V | undefined {
     const value = this._map.get(key)
     if (value === undefined) return undefined
-    if (this._lru) {
+    // A map holding ONE entry has nothing to reorder: its only key is already
+    // the tail, so the touch (a `delete` + `set` pair) would change nothing.
+    // Per-definition caches are mostly this shape (one key, read on every
+    // mount), which is why the single-entry case is worth one size check.
+    if (this._lru && this._map.size > 1) {
       // Touch — move to tail by re-inserting (Map preserves insertion order).
       this._map.delete(key)
       this._map.set(key, value)

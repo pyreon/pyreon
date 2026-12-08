@@ -329,7 +329,7 @@ An island hydrated this way is its own root: nothing above it provides context. 
 hydrateIslandsAuto(registry, { root: () => import('./IslandRoot') })
 ```
 
-`hydrateIslandsAuto()` throws a descriptive error if it's handed the stub registry the plugin emits when `pyreon({ islands: false })` is set — pointing you to either re-enable islands or switch to the manual form.
+`hydrateIslandsAuto()` does not throw when it gets nothing to hydrate: handed the stub registry the plugin emits when `pyreon({ islands: false })` is set, or no registry at all (a call without an argument, or a default import of the virtual module, which has no default export), it does nothing and returns a no-op cleanup. In development it warns with the fix: in a `@pyreon/zero` app remove the call (zero islands hydrate themselves), in a bare `@pyreon/vite-plugin` app set `pyreon({ islands: true })` and pass the registry as a namespace import (`import * as registry from 'virtual:pyreon/islands-registry'`). In production the call is silent, so check the development console when islands stay inert.
 
 ### Manual registry
 
