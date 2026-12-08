@@ -12,6 +12,13 @@
  *   ctx.locals.user = await verifyToken(token)
  * }
  *
+ * Middleware runs in the request's HANDLER scope, the page render in its own
+ * (#5012): stores, query caches, `provide()` and effects middleware uses are
+ * per request, and never reach the page. `ctx.locals` is the one channel from
+ * middleware to the page; a page that receives any of it is per-visitor (no
+ * shared caching). Leave a key unset for anonymous visitors to keep their
+ * pages cacheable.
+ *
  * const handler = createHandler({
  *   App,
  *   routes,
@@ -20,7 +27,20 @@
  */
 
 import type { Context } from '@pyreon/core'
-import { useContext, provide } from '@pyreon/core'
+import { useContext } from '@pyreon/core'
+
+/**
+ * Per-request data middleware hands to later middleware and to the page.
+ * Augment it to type your keys:
+ *
+ * @example
+ * declare module '@pyreon/server' {
+ *   interface RequestLocals { user?: { email: string } }
+ * }
+ */
+export interface RequestLocals {
+  [key: string]: unknown
+}
 
 export interface MiddlewareContext {
   /** The incoming request */
@@ -36,8 +56,14 @@ export interface MiddlewareContext {
   path: string
   /** Response headers — middleware can set custom headers */
   headers: Headers
-  /** Arbitrary per-request data shared between middleware and components */
-  locals: Record<string, unknown>
+  /**
+   * Per-request data shared between middleware and the page. The page reads a
+   * frozen snapshot taken when its render starts (`useRequestLocals()`), and
+   * receiving any key set to a value (not `undefined` / `null`) makes the
+   * response per-visitor: no shared-cache permission in its headers, never
+   * stored or served by ISR. Leave a key unset for anonymous visitors.
+   */
+  locals: RequestLocals
   /**
    * Report an error your middleware CAUGHT and handled (so the handler never
    * sees it) to the server's `onError` hook — e.g. an API route that turns a
@@ -77,10 +103,6 @@ export type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<R
  * Context for per-request locals — populated by the SSR handler from
  * middleware `ctx.locals`. Components access it via `useRequestLocals()`.
  *
- * This bridges the middleware → component gap: middleware sets `ctx.locals`,
- * the handler provides it into the Pyreon context system, and components
- * read it without coupling to the middleware layer.
- *
  * Its id is REGISTRY-keyed (`Symbol.for`), not a fresh `Symbol()`: a server
  * bundle can hold two copies of this module (one reached through
  * `@pyreon/server`, one through `@pyreon/server/client` — e.g. a route chunk
@@ -88,38 +110,27 @@ export type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<R
  * with must be the copy a component reads from. With per-copy ids the reader
  * silently got `{}` — a server island rendered without its signature.
  */
-export const RequestLocalsCtx: Context<Record<string, unknown>> = {
+export const RequestLocalsCtx: Context<Readonly<RequestLocals>> = {
   id: Symbol.for('pyreon.server.requestLocals'),
   defaultValue: {},
 }
 
 /**
- * Read per-request locals inside a component (SSR only).
- *
- * Returns the `ctx.locals` object populated by middleware.
- * On the client, returns an empty object.
+ * Read per-request locals inside a component or loader (SSR only): the frozen
+ * snapshot of `ctx.locals` taken when the render started. Read-only: a write
+ * throws. On the client, returns an empty object.
  *
  * @example
  * ```tsx
  * import { useRequestLocals } from "@pyreon/server"
  *
- * function MyComponent() {
- *   const locals = useRequestLocals()
- *   const nonce = locals.cspNonce as string ?? ''
- *   return <script nonce={nonce}>...</script>
+ * function Nav() {
+ *   const user = useRequestLocals().user as { email: string } | undefined
+ *   return <nav>{user ? user.email : 'Sign in'}</nav>
  * }
  * ```
  */
-export function useRequestLocals(): Record<string, unknown> {
+export function useRequestLocals(): Readonly<RequestLocals> {
   return useContext(RequestLocalsCtx)
 }
 
-/**
- * Provide request locals into the component tree for the current render, so
- * `useRequestLocals()` reads them. `createHandler` and `renderPage` call it
- * for you; a custom adapter or fragment endpoint that renders outside them
- * calls it with its own `ctx.locals`.
- */
-export function provideRequestLocals(locals: Record<string, unknown>): void {
-  provide(RequestLocalsCtx, locals)
-}

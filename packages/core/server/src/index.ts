@@ -63,7 +63,7 @@ registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
 export type { HandlerOptions } from './handler'
 // SSR handler
-export { createHandler, REMOTE_ADDRESS } from './handler'
+export { createHandler, holdUntilBodyEnds, REMOTE_ADDRESS, remoteAddress } from './handler'
 export type { CompiledTemplate, TemplateData } from './html'
 // HTML template
 export {
@@ -81,11 +81,13 @@ export { island } from './island'
 export type {
   Middleware,
   MiddlewareContext,
+  RequestLocals,
   ServerErrorHandler,
   ServerErrorInfo,
   ServerErrorPhase,
 } from './middleware'
-export { provideRequestLocals, useRequestLocals } from './middleware'
+export { useRequestLocals } from './middleware'
+export { provideRequestLocals } from './locals'
 // Shared string-mode page renderer (handler + zero SSG + zero dev SSR)
 export type {
   ClientStartPreload,

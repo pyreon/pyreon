@@ -1,6 +1,6 @@
 import { h } from '@pyreon/core'
 import { RouterView } from '@pyreon/router'
-import { createHandler, REMOTE_ADDRESS } from '../handler'
+import { createHandler, REMOTE_ADDRESS, remoteAddress } from '../handler'
 import { buildScriptsFast } from '../html'
 import type { Middleware } from '../middleware'
 
@@ -8,29 +8,28 @@ const App = () => h(RouterView, null)
 const routes = [{ path: '/', component: () => h('p', null, 'page') }]
 
 describe('createHandler — REMOTE_ADDRESS', () => {
-  it('copies the adapter-supplied socket address onto ctx.locals.remoteAddress', async () => {
+  it('remoteAddress(req) reads the adapter-supplied socket address; it is NOT put in ctx.locals (#5012)', async () => {
     let seen: unknown = 'unset'
+    let inLocals: unknown = 'unset'
     const probe: Middleware = (ctx) => {
-      seen = ctx.locals.remoteAddress
+      seen = remoteAddress(ctx.req)
+      inLocals = 'remoteAddress' in ctx.locals
     }
     const handler = createHandler({ App, routes, middleware: [probe] })
     const req = new Request('http://localhost/')
     ;(req as unknown as Record<symbol, unknown>)[REMOTE_ADDRESS] = '203.0.113.7'
-    await handler(req)
+    const res = await handler(req)
     expect(seen).toBe('203.0.113.7')
+    // Every locals key reaches the page and makes it per-visitor.
+    expect(inLocals).toBe(false)
+    expect(res.headers.get('x-pyreon-per-visitor')).toBeNull()
   })
 
-  it('leaves remoteAddress unset when no adapter supplied one (or it is empty)', async () => {
-    const seen: unknown[] = []
-    const probe: Middleware = (ctx) => {
-      seen.push('remoteAddress' in ctx.locals)
-    }
-    const handler = createHandler({ App, routes, middleware: [probe] })
-    await handler(new Request('http://localhost/'))
+  it('remoteAddress(req) is undefined when no adapter supplied one (or it is empty)', () => {
+    expect(remoteAddress(new Request('http://localhost/'))).toBeUndefined()
     const empty = new Request('http://localhost/')
     ;(empty as unknown as Record<symbol, unknown>)[REMOTE_ADDRESS] = ''
-    await handler(empty)
-    expect(seen).toEqual([false, false])
+    expect(remoteAddress(empty)).toBeUndefined()
   })
 })
 

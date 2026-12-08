@@ -20,7 +20,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { decodeIslandProps } from './island-codec'
-import { provideRequestLocals } from './middleware'
+import { provideRequestLocals } from './locals'
 import { getRegisteredServerIslands } from './server-island'
 
 export type FragmentResult =

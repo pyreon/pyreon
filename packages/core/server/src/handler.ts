@@ -38,7 +38,7 @@ import {
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
-import { _renderPosition } from '@pyreon/runtime-server/internal'
+import { _holdEventStream, _holdResponseBody, _renderPosition, _withHandlerScope } from '@pyreon/runtime-server/internal'
 import {
   type ClientStartPreload,
   hasIslandToHydrate,
@@ -57,7 +57,7 @@ import {
   shellDocumentAttrs,
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
-import { provideRequestLocals } from './middleware'
+import { provideRequestLocals } from './locals'
 import { recordResponseError, withResponseHooks } from './response-hooks'
 
 
@@ -215,12 +215,44 @@ function stripHandlerBase(path: string, base: string): string {
 
 /**
  * Global-registry symbol a runtime adapter sets on the `Request` it hands the
- * handler, carrying the client's socket address. `createHandler` copies it to
- * `ctx.locals.remoteAddress`, which rate limiting and logging key on. A
- * `Symbol.for` key rather than an import so an adapter's generated runner can
- * set it without bundling this package.
+ * handler, carrying the client's socket address. Read it with
+ * {@link remoteAddress}. A `Symbol.for` key rather than an import so an
+ * adapter's generated runner can set it without bundling this package.
  */
 export const REMOTE_ADDRESS: unique symbol = Symbol.for('pyreon.remoteAddress') as never
+
+/**
+ * The client's socket address a runtime adapter published on `request` (the
+ * node and bun adapters, `zero dev`), or `undefined`. Nothing in the request
+ * can forge it. Rate limiting and logging key on it.
+ *
+ * It is NOT in `ctx.locals` (it was before #5012): every key there reaches the
+ * page and makes it per-visitor, and an address on every request would have
+ * made every page uncacheable.
+ */
+export function remoteAddress(request: Request): string | undefined {
+  const value = (request as unknown as Record<symbol, unknown>)[REMOTE_ADDRESS]
+
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/**
+ * Keep the request's handler scope (its stores, query cache, effects) alive
+ * until `response`'s body has been sent, failed or been cancelled, and return
+ * the response to send. For a streamed body an API route or middleware returns
+ * (NDJSON, chunked text, a download built from request state): without it the
+ * scope ends when the handler returns, and an effect the body creates later is
+ * disposed at once (dev warns). A `text/event-stream` answer is held
+ * automatically. Outside a server request, or for a HEAD request or a
+ * bodiless response, `response` is returned as is.
+ *
+ * @example
+ * export const GET: ApiHandler = () =>
+ *   holdUntilBodyEnds(new Response(ndjsonStream(), { headers: { 'content-type': 'application/x-ndjson' } }))
+ */
+export function holdUntilBodyEnds(response: Response, request?: Request): Response {
+  return _holdResponseBody(response, request ?? {})
+}
 
 /**
  * Server errors are logged in EVERY environment. This is an operator signal,
@@ -291,7 +323,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,
   // unless an outer entry (zero's `createServer`) claimed the request first.
-  return withResponseHooks(async function handler(req: Request): Promise<Response> {
+  const handle = withResponseHooks(async function handler(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const path = url.pathname + url.search
 
@@ -309,19 +341,13 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       recordResponseError(req, err, true)
       callOnError(onError, err, req, phase)
     }
-    // The client's socket address, when the runtime adapter supplied one
-    // (see `REMOTE_ADDRESS`). A header would be spoofable; this can only be
-    // set by code holding the Request before the handler sees it.
-    const remote = (req as unknown as Record<symbol, unknown>)[REMOTE_ADDRESS]
-    if (typeof remote === 'string' && remote) ctx.locals.remoteAddress = remote
-
     // A throwing middleware (an API route calling `req.json()` on a bad body,
     // a failing auth lookup) must cost ONE request a 500, not take the
     // process down: on Node an unhandled rejection from here exits the server.
     try {
       for (const mw of middleware) {
         const result = await mw(ctx)
-        if (result instanceof Response) return result
+        if (result instanceof Response) return _holdEventStream(result, req)
       }
     } catch (err) {
       logServerError('Middleware failed', path, err)
@@ -366,7 +392,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // ── Per-request router ────────────────────────────────────────────────────
     // Route on the base-stripped path; the router keeps `base` for hrefs.
     const appPath = stripHandlerBase(path, base)
-    const router = createRouter({ routes, mode: 'history', url: appPath, ...(base ? { base } : {}) })
+    // Created inside the render's own frame (never the handler's), so its
+    // computeds are owned by the render: a streamed page outlives the handler.
+    const newRouter = () => createRouter({ routes, mode: 'history', url: appPath, ...(base ? { base } : {}) })
 
     if (mode === 'stream') {
       // Streaming keeps its own pipeline — renderToStream's shell flush +
@@ -374,6 +402,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       // renderer that `renderPage` centralizes. Preload + redirect handling
       // here mirror renderPage's semantics.
       return runWithRequestContext(async () => {
+        const router = newRouter()
         try {
           provideRequestLocals(ctx.locals)
           // Resolve lazy COMPONENTS into the cache AND run loaders before the
@@ -438,7 +467,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // with zero's SSG prerender entry and dev SSR middleware. This handler
     // only composes the parts into its pre-compiled template.
     try {
-      const result = await renderPage(App, router as never, appPath, {
+      const result = await renderPage(App, newRouter as never, appPath, {
         request: req,
         ...(collectStyles ? { collectStyles } : {}),
         locals: ctx.locals,
@@ -494,6 +523,15 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       })
     }
   })
+
+  // The request's HANDLER scope (#5012), outermost: middleware, API routes and
+  // response hooks run in it, so request-scoped state they use (stores, a
+  // module-level QueryClient, provide(), effects) is per request. The page
+  // render opens its own scope and never sees this one. Every response leaves
+  // through `finish`: a per-visitor request's response grants no shared-cache
+  // permission in any header. A nested `createHandler` for the same Request
+  // (zero's, behind its ISR gate) joins the outer scope.
+  return _withHandlerScope(handle)
 }
 
 /**
