@@ -450,6 +450,7 @@ let _exportedNames: ReadonlySet<string> = new Set()
 function isAppComponentKotlin(tag: string): boolean {
   return _componentNames.has(tag) || _importedComponentNames.has(tag)
 }
+
 /**
  * Each component's data classes from its PROP types, rendered before any component is emitted — emit-swift's
  * `_componentSynth` twin. The component's own emit starts from this list, so the classes are still declared with it.
@@ -530,6 +531,7 @@ function kotlinStructCtorArgs(
   // Kotlin evaluates named arguments in the order WRITTEN, so a reorder that would move two effectful values
   // (`{ a: f(), b: g() }` into a class declared `b, a`) keeps the literal's source order — JavaScript's order.
   const declared = orderFieldsByStructK(fields, structName)
+
   return (reorderChangesEffects(fields, declared) ? fields : declared)
     .map((f) => {
       const ft = fieldT.get(f.name)
@@ -1715,6 +1717,7 @@ function emitKotlinStruct(s: StructIR): string {
       // A rewritten name (the empty key, an unquotable one) keeps its JSON key.
       const key = serializable ? kotlinSerialName(f.name) : undefined
       const serialName = key === undefined ? '' : `@SerialName(${kotlinStr(key)}) `
+
       return `${serialName}${kotlinDateField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
     })
     .join(', ')
@@ -3155,6 +3158,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
         p.defaultValue === undefined
           ? ''
           : ` = ${namedEnum(p.type, _enumTypingKotlin) !== undefined ? emitKotlinAgainst(p.type, p.defaultValue, 0) : emitKotlinExpr(p.defaultValue, 0)}`
+
       return `${kotlinIdent(p.name)}: ${kotlinParamType(p.type, ctx, p.name)}${dflt}`
     })
     .join(', ')
@@ -3387,13 +3391,18 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         ((s.expr.kind === 'logical' && s.expr.op === '??' && s.expr.right.kind === 'literal' && s.expr.right.value === null) ||
           !typeIsOptional(inferType(s.expr, _kotlinExprInferCtx)))
       // An optional ENUM annotation over a String value keeps the binding a String (#4972): `String?`.
-      const annType =
+      const optionalEnumString =
         s.declaredType !== undefined && namedEnum(s.declaredType, _enumTypingKotlin) !== undefined && !enumTypeOfExpr(s.expr)
+      const annType = optionalEnumString
           ? 'String?'
           : s.declaredType !== undefined
             ? kotlinType(s.declaredType)
             : ''
-      const ann = (emptyLiteral || keepsOptional) && s.declaredType !== undefined ? `: ${annType}` : ''
+      // (Its value is an optional string now that `flag ? undefined : 'off'` is typed, so it is kept for the enum too.)
+      const ann =
+        (emptyLiteral || keepsOptional || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
+          ? `: ${annType}`
+          : ''
       const prevTyped = _typedLambdaLet
       if (s.expr.kind === 'arrow') _typedLambdaLet = true
       // The annotation steers an object/array literal to its named struct —
@@ -9326,6 +9335,7 @@ type FrameKind = 'scroll' | 'for' | 'bounded' | 'unknown'
 function isScrollerFrame(kind: FrameKind | undefined): kind is 'scroll' | 'for' {
   return kind === 'scroll' || kind === 'for'
 }
+
 /**
  * Per axis, the nearest frame a component puts around one of its slots. The slot's content is emitted at the CALL
  * site (`Clamp(children = { … })`), outside the component's own frames, so the call site opens these around it. An

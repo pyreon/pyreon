@@ -450,6 +450,7 @@ let _exportedNames: ReadonlySet<string> = new Set()
 function isAppComponentSwift(tag: string): boolean {
   return _componentNames.has(tag) || _importedComponentNames.has(tag)
 }
+
 /** The slots of the component being emitted, by prop name. */
 let _activeSlots: Map<string, SlotProp> = new Map()
 /** Optional slots of the active component emitted as REQUIRED (the fallback) — invoked without `?`. */
@@ -3609,6 +3610,10 @@ function isClosureInit(e: ExprIR): boolean {
  * (`exprIsFunctionValued`): `const cb = c() ? f : g` and `let g: (() => string) | undefined` were emitted as `cb`, a
  * closure where a value was expected.
  */
+/** An untyped value, or an optional string (`flag ? undefined : 'off'`, typed by its branches). */
+const stringOrUntyped = (t: TypeIR): boolean =>
+  t.kind === 'unknown' || (t.kind === 'union' && t.branches.every((b) => b.kind === 'string' || b.kind === 'null' || b.kind === 'undefined'))
+
 function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
   return typeIsFunctionOrOptionalFunction(s.declaredType) || isFunctionValuedHere(s.expr)
 }
@@ -3977,6 +3982,7 @@ function emitSwiftFunction(
         p.defaultValue === undefined
           ? ''
           : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
+
       return `_ ${swiftIdent(p.name)}: ${swiftParamType(p.type)}${dflt}`
     })
     .join(', ')
@@ -4162,6 +4168,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       _exprInferCtx.locals.set(s.name, s.declaredType)
       // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
       if (typeIsFunctionOrOptionalFunction(s.declaredType)) _functionNames.add(s.name)
+
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
       if (bindsFunction(s)) _functionNames.add(s.name)
@@ -4209,7 +4216,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         s.declaredType !== undefined &&
         typeIsOptional(s.declaredType) &&
         namedEnum(s.declaredType, _enumTyping) !== undefined &&
-        inferType(s.expr, _activeInferCtx).kind === 'unknown'
+        stringOrUntyped(inferType(s.expr, _activeInferCtx))
       // `let tag: string | undefined = undefined` — a bare `nil` has no type of its own, so the annotation must stay.
       const nilInit = s.expr.kind === 'literal' && s.expr.value === null
       const ann =
