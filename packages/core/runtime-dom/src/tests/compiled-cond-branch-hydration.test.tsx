@@ -161,7 +161,9 @@ for (const [name, compile] of backends) {
       expect(strip(host.innerHTML)).toBe('<main>37<img></main>')
     })
 
-    it('<Show> adopts its child and keeps a plain-VNode child on the same truthiness', async () => {
+    // <Show> is main's: it adopts the server nodes, and an h() child is rebuilt
+    // on a same-truthiness re-run (only a compiled-template child is kept).
+    it('<Show> adopts its child; a plain-VNode child is rebuilt on the same truthiness, as on main', async () => {
       const n = signal(6)
       const { host, kept, total } = await roundTrip(
         compile,
@@ -171,7 +173,8 @@ for (const [name, compile] of backends) {
       expect(kept).toBe(total)
       const input = host.querySelector('input')
       n.set(7)
-      expect(host.querySelector('input')).toBe(input)
+      expect(host.querySelector('input')).not.toBe(input)
+      expect(strip(host.innerHTML)).toBe('<div><input class="big"></div>')
       n.set(1)
       expect(strip(host.innerHTML)).toBe('<div><span>small</span></div>')
     })
@@ -256,9 +259,13 @@ for (const [name, compile] of backends) {
   })
 
   describe(`a _cond inside a <Show> fallback, re-shown after hydration (${name})`, () => {
-    // Compiled-hydration fuzz seed 966: the hydrated arm's teardown removed its
-    // adopted nodes, a client mount's left them, so the re-shown fallback
-    // (a single-use template: Show re-inserts the same element) differed.
+    // Compiled-hydration fuzz seed 966, found while <Show> re-inserted the SAME
+    // fallback element (a `computed` verdict that was dropped from this PR):
+    // the hydrated arm's teardown removed its adopted nodes, a client mount's
+    // left them. With main's <Show> the fallback item rebuilds itself on
+    // re-show, so this parity check passes with or without `_cond`'s
+    // teardown rule (both leave the nodes, `_detachAsUnit`); it stays as a
+    // parity check, not as that rule's lock.
     for (const [s0, s1] of [[false, false], [false, true], [true, false], [true, true]] as const) {
       it(`when=${s0} arm=${s1}: hydrated and client trees stay equal across show / re-show`, async () => {
         const src = `const App = () => <main><Show when={() => Boolean(S.a())} fallback={<p>{() => (S.b() ? <span>a{S.t()}</span> : <i>b</i>)}</p>}><input /></Show></main>`

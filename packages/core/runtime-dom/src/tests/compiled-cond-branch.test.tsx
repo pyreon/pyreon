@@ -1,10 +1,10 @@
 /**
  * Compiled conditional children (`{T ? A : B}`, `{T && A}`) lower to `_cond`,
  * a branch primitive that KEEPS the mounted branch while the test's truthiness
- * is unchanged, and `<Show>` keeps any kind of child on the same rule. Before,
- * every re-run of the condition rebuilt the branch (`_mountSlot` →
- * `mountReactive`), so `{n() > 5 ? <input/> : <span/>}` recreated the input on
- * 6 → 7, and `<Show>` rebuilt every child that was not a compiled template.
+ * is unchanged. Before, every re-run of the condition rebuilt the branch
+ * (`_mountSlot` → `mountReactive`), so `{n() > 5 ? <input/> : <span/>}`
+ * recreated the input on 6 → 7. `<Show>` / `<Switch>` are unchanged (main's
+ * accessors); what they keep and rebuild is locked below.
  *
  * Real source through each compiler backend, lowered to `h()`, mounted.
  */
@@ -235,11 +235,28 @@ for (const [name, compile] of backends) {
     })
   })
 
-  describe(`<Show> keeps any child while \`when\` stays truthy (${name})`, () => {
+  // <Show>/<Switch> are unchanged by this PR (main's accessor implementation).
+  // These lock what they keep and what they rebuild on a same-truthiness
+  // re-run, so the docs that state it stay true: only a <Show> with one
+  // or several compiled-template children (NativeItems, the runtime's identity
+  // skip) are kept; a component, an h() child, several children holding one
+  // and a <Switch>'s picked branch (templated or a component) are rebuilt.
+  describe(`<Show> / <Switch> on a same-truthiness re-run, as on main (${name})`, () => {
     const showSrc = (child: string) =>
       `const App = () => <div><Show when={() => S.n() > 5} fallback={<span>small</span>}>${child}</Show></div>`
+    const counter = () => {
+      const c = {
+        setups: 0,
+        Panel: () => {
+          c.setups++
+          return core.h('p', null, 'panel')
+        },
+      }
 
-    it('templated child', () => {
+      return c
+    }
+
+    it('a templated child is kept', () => {
       const n = signal(6)
       const { App } = load(compile, showSrc('<label><input class="big"/></label>'), { n })
       const { root } = mountApp(App)
@@ -250,89 +267,94 @@ for (const [name, compile] of backends) {
       expect(input.value).toBe('typed')
     })
 
-    it('self-closing (h()) child', () => {
+    it('several templated children are kept', () => {
+      const n = signal(6)
+      const { App } = load(compile, showSrc('<label><input class="a"/></label><label><input class="b"/></label>'), { n })
+      const { root } = mountApp(App)
+      const [a, b] = Array.from(root.querySelectorAll('input'))
+      n.set(7)
+      expect(root.querySelector('input.a')).toBe(a)
+      expect(root.querySelector('input.b')).toBe(b)
+    })
+
+    it('<Switch> rebuilds even a templated <Match> child while the same branch stays picked', () => {
+      const n = signal(6)
+      const { App } = load(
+        compile,
+        `const App = () => <div><Switch fallback={<i>none</i>}><Match when={() => S.n() > 5}><label><input/></label></Match><Match when={() => S.n() > 0}><b>small</b></Match></Switch></div>`,
+        { n },
+      )
+      const { root } = mountApp(App)
+      const input = root.querySelector('input')
+      n.set(7)
+      expect(root.querySelector('input')).not.toBe(input)
+      expect(strip(root.innerHTML)).toBe('<div><label><input></label></div>')
+    })
+
+    it('a self-closing (h()) child is rebuilt', () => {
       const n = signal(6)
       const { App } = load(compile, showSrc('<input class="big"/>'), { n })
       const { root } = mountApp(App)
       const input = root.querySelector('input')!
       n.set(7)
-      expect(root.querySelector('input')).toBe(input)
+      expect(root.querySelector('input')).not.toBe(input)
       n.set(1)
       expect(strip(root.innerHTML)).toBe('<div><span>small</span></div>')
-      n.set(9)
-      expect(root.querySelector('input')).not.toBe(input)
     })
 
-    it('a child shown after a TEXT fallback (the text-first poly binding) is kept too', () => {
-      let setups = 0
-      function Panel() {
-        setups++
-        return core.h('p', null, 'panel')
-      }
+    it('a component child is set up again on every re-run', () => {
+      const c = counter()
+      const n = signal(6)
+      const { App } = load(compile, showSrc('<S.Panel/>'), { n, Panel: c.Panel })
+      mountApp(App)
+      n.set(7)
+      n.set(8)
+      expect(c.setups).toBe(3)
+    })
+
+    it('a component child behind a TEXT fallback is set up again on every re-run', () => {
+      const c = counter()
       const n = signal(1)
-      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/></Show></div>`, { n, Panel })
+      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/></Show></div>`, { n, Panel: c.Panel })
       const { root } = mountApp(App)
       expect(strip(root.innerHTML)).toBe('<div>loading</div>')
       n.set(6)
-      const p = root.querySelector('p')
       n.set(7)
-      expect(root.querySelector('p')).toBe(p)
-      expect(setups).toBe(1)
+      expect(c.setups).toBe(2)
       n.set(0)
       expect(strip(root.innerHTML)).toBe('<div>loading</div>')
     })
 
-    it('a multi-child <Show> behind a text fallback keeps its children (verdict gated in <Show>)', () => {
-      let setups = 0
-      function Panel() {
-        setups++
-        return core.h('p', null, 'panel')
-      }
+    it('several children behind a text fallback are rebuilt on every re-run', () => {
+      const c = counter()
       const n = signal(1)
-      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/><S.Panel/></Show></div>`, { n, Panel })
+      const { App } = load(compile, `const App = () => <div><Show when={() => S.n() > 5} fallback="loading"><S.Panel/><S.Panel/></Show></div>`, { n, Panel: c.Panel })
       const { root } = mountApp(App)
       n.set(6)
-      const ps = Array.from(root.querySelectorAll('p'))
+      const first = root.querySelector('p')
       n.set(7)
       n.set(8)
-      expect(Array.from(root.querySelectorAll('p'))).toEqual(ps)
-      expect(setups).toBe(2)
+      expect(root.querySelector('p')).not.toBe(first)
+      expect(root.querySelectorAll('p').length).toBe(2)
+      expect(c.setups).toBe(6)
     })
 
-    it('<Switch> keeps the picked <Match> branch while the same branch stays picked', () => {
-      let setups = 0
-      function Panel() {
-        setups++
-        return core.h('p', null, 'panel')
-      }
+    it('<Switch> re-runs the picked <Match> branch on every re-run', () => {
+      const c = counter()
       const n = signal(6)
       const { App } = load(
         compile,
         `const App = () => <div><Switch fallback={<i>none</i>}><Match when={() => S.n() > 5}><S.Panel/></Match><Match when={() => S.n() > 0}><b>small</b></Match></Switch></div>`,
-        { n, Panel },
+        { n, Panel: c.Panel },
       )
       const { root } = mountApp(App)
       n.set(7)
       n.set(8)
-      expect(setups).toBe(1)
+      expect(c.setups).toBe(3)
       n.set(1)
       expect(strip(root.innerHTML)).toBe('<div><b>small</b></div>')
       n.set(0)
       expect(strip(root.innerHTML)).toBe('<div><i>none</i></div>')
-    })
-
-    it('component child', () => {
-      let setups = 0
-      function Panel() {
-        setups++
-        return core.h('p', null, 'panel')
-      }
-      const n = signal(6)
-      const { App } = load(compile, showSrc('<S.Panel/>'), { n, Panel })
-      mountApp(App)
-      n.set(7)
-      n.set(8)
-      expect(setups).toBe(1)
     })
   })
 
@@ -405,7 +427,7 @@ for (const [name, compile] of backends) {
       return st
     }
 
-    it('`{() => (T ? A : B)}` lowers to _cond and keeps the branch like <Show>', () => {
+    it('`{() => (T ? A : B)}` lowers to _cond and keeps the branch', () => {
       const st = counter()
       const n = signal(6)
       const { App, out } = load(compile, `const App = () => <div>{() => (S.n() > 5 ? <S.Panel/> : null)}</div>`, { n, Panel: st.Panel })

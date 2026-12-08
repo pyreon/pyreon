@@ -54,6 +54,12 @@ function falsyText(v: unknown): VNodeChild {
   return v === 0 || v !== v || v === 0n ? (v as VNodeChild) : null
 }
 
+/** Run `f` untracked, under `owner` (as `mountReactive` mounts). Module-level,
+ *  so a `_cond` instance retains no closure for it. */
+function under<T>(owner: ReturnType<typeof getContextOwner>, f: () => T): T {
+  return runUntracked(() => runWithContextOwner(owner, f))
+}
+
 /**
  * Compiler-emitted conditional child: `{T ? A : B}` and `{T && A}` inside a
  * template, when the compiler proved that evaluating either branch makes no
@@ -107,14 +113,10 @@ export function _cond(
   sole?: 0 | 1,
   receiver?: object,
 ): () => void {
-  // `call` with an undefined receiver is a plain call (module code is strict).
-  const read = (): unknown => test.call(receiver)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
   const owner = getContextOwner()
   let key: unknown = COND_UNSET
   let cl: (() => void) | null | undefined = null
-  // Untracked, under the owner captured here (as `mountReactive` mounts).
-  const under = <T,>(f: () => T): T => runUntracked(() => runWithContextOwner(owner, f))
   if (_slotHydrator !== null) {
     const open = serverSlot(placeholder, sole)
     // A MID slot whose server text the verifier collapsed to its text node
@@ -133,9 +135,10 @@ export function _cond(
         // binding it builds never re-runs: this boundary owns the test and
         // continues below from this key and these nodes. The anchor goes
         // BEFORE the range (a sole slot's after it), so the walk never sees it.
-        const v = runUntracked(read)
+        // `call` with an undefined receiver is a plain call (module code is strict).
+        const v = runUntracked(() => test.call(receiver))
         const arm = v ? a : b
-        const value = under(() =>
+        const value = under(owner, () =>
           typeof arm === 'string' ? (_tpl(arm, NULL_BIND) as unknown as VNodeChild) : arm === 0 ? falsyText(v) : arm && arm(),
         )
         key = condKey(v, b)
@@ -147,7 +150,18 @@ export function _cond(
     }
   }
   let gen = 0
-  const update = (v: unknown): void => {
+  // A signal test whose arms run no user code subscribes directly (no effect).
+  const direct = test.direct !== undefined && typeof a !== 'function' && typeof b !== 'function'
+  // ONE closure is both the subscriber (direct tier) and the effect body: the
+  // per-instance closures are what a `_cond` retains for the row's lifetime.
+  const update = (): void => {
+    const v = direct ? test._v : test.call(receiver)
+    // Dev: a test that tracked nothing on its first run can never re-run, so
+    // its graph node is dropped instead of labelled (the dead-binding rule).
+    // Keyed by the anchor, which exists before the effect: no production local.
+    if (process.env.NODE_ENV !== 'production' && !direct && !_condDead.has(placeholder)) {
+      _condDead.set(placeholder, _frameReads()?.length === 0)
+    }
     const k = condKey(v, b)
     // `===`, not `Object.is`: a NaN key (the `&&` false side) re-renders its
     // own "NaN" text, which is invisible; nothing else can differ.
@@ -161,7 +175,7 @@ export function _cond(
     if (typeof br === 'string') value = _tpl(br, NULL_BIND) as unknown as VNodeChild
     else if (br === 0) value = falsyText(v)
     else if (br !== null) {
-      value = under(br)
+      value = under(owner, br)
       // The build re-entered this boundary (it wrote `test`): the nested run
       // owns the slot now; dispose what this run built (a template's
       // bindings) without mounting it.
@@ -177,7 +191,7 @@ export function _cond(
     // through `mountOwned`, whose cleanup disposes and removes what it mounted
     // (`mountChild` reads a template's `el` before its `cleanup`).
     if (value != null) {
-      const c = under(() => mountOwned(value, placeholder.parentNode as Node, placeholder))
+      const c = under(owner, () => mountOwned(value, placeholder.parentNode as Node, placeholder))
       if (my !== gen) {
         runUntracked(c)
         return
@@ -185,22 +199,14 @@ export function _cond(
       cl = c
     }
   }
-  if (test.direct && typeof a !== 'function' && typeof b !== 'function') {
-    update(test._v)
-    const unsub = test.direct(() => update(test._v))
+  if (direct) {
+    update()
+    const unsub = (test.direct as (fn: () => void) => () => void)(update)
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(unsub, 1, 'child', parent)
 
     return unsub
   }
-  const e = _effectOwned(() => {
-    update(read())
-    // Dev: a test that tracked nothing on its first run can never re-run, so
-    // its graph node is dropped instead of labelled (the dead-binding rule).
-    // Keyed by the anchor, which exists before the effect: no production local.
-    if (process.env.NODE_ENV !== 'production' && !_condDead.has(placeholder)) {
-      _condDead.set(placeholder, _frameReads()?.length === 0)
-    }
-  })
+  const e = _effectOwned(update)
   if (process.env.NODE_ENV !== 'production') {
     if (_condDead.get(placeholder) === true) _rdDropBinding(e)
     else _rdLabelBinding(e, 'child', parent, undefined, 1)
@@ -212,8 +218,9 @@ export function _cond(
     // Disposes the arm's bindings and LEAVES its nodes, which leave with the
     // template (see the teardown note above): the same for an arm a client
     // mount built and one hydration adopted, whose removers otherwise detach.
-    const c = cl
-    if (c) runUntracked(() => _detachAsUnit(placeholder.parentNode ?? parent, c))
+    // Called directly, as `mountReactive`'s teardown calls its cleanup: a
+    // closure here would be allocated for every row a list clears.
+    if (cl) _detachAsUnit(placeholder.parentNode ?? parent, cl)
   }
 }
 
