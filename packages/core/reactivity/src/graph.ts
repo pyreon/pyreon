@@ -583,8 +583,9 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
           // walk at once. A queued owner sits after `i`: everything before it
           // was dispatched, which clears the flag, and a re-queue appends.)
           let top: Owned | null = null
-          for (let o = (e as unknown as Owned)._o; o != null; o = o._o)
+          for (let o = (e as unknown as Owned)._o; o != null; o = o._o) {
             if ((o._f & (F_QUEUED | F_DISPOSED)) === F_QUEUED) top = o
+          }
           if (top !== null) {
             q.splice(q.indexOf(top as unknown as WatcherNode, i), 1)
             q.splice(i--, 0, top as unknown as WatcherNode)

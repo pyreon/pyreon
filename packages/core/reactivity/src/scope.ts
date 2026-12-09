@@ -1,5 +1,5 @@
 import { _enterCleanupFrame, _exitCleanupFrame } from './effect'
-import { _report } from './graph'
+import { _report, _runWithOwner, _t, type Owned } from './graph'
 import { _rdSetOwnerReader } from './reactive-devtools'
 
 /**
@@ -408,6 +408,18 @@ export function setContextOwner(owner: EffectScope | null): EffectScope | null {
   const prev = _sc.o
   _sc.o = owner
   return prev
+}
+
+/**
+ * @internal Capture where a mount stands now, for a continuation that mounts
+ * after it (an async component's resolved subtree, a lazily hydrated one):
+ * the context owner AND the run that owns what is created here (see
+ * OWNERSHIP in graph.ts). The returned function runs `fn` back inside both.
+ */
+export function _resumeOwners(): <T>(fn: () => T) => T {
+  const owner = _sc.o
+  const run = (_t.e ?? _t.u) as Owned | null
+  return (fn) => runWithContextOwner(owner, () => _runWithOwner(run, fn))
 }
 
 /** Run `fn` with `owner` as the current context owner, then restore. */

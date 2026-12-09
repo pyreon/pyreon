@@ -65,3 +65,4 @@ export {
 export { _resetSentinel } from './singleton-sentinel'
 export { _frameReads, _replayReads, _sampleReads } from './tracking'
 export { _owner, _runWithOwner } from './graph'
+export { _resumeOwners } from './scope'
