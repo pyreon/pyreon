@@ -2173,20 +2173,29 @@ export function createRouter<TNames extends string = string>(
     return isClient ? { kind: 'cancel' } : null
   }
 
+  /**
+   * `prepareRoute` for the initial navigation: `null` to go on; otherwise the
+   * outcome (superseded, or — a failed validator chunk — `continue` so the
+   * route's error boundary shows, with no middleware or guard run on the raw
+   * search).
+   */
+  async function prepareInitial(to: ResolvedRoute, gen: number): Promise<InitialNavigationOutcome | null> {
+    const prepared = prepareRoute(to, initialPath)
+    if (prepared === null) return null
+    const ready = await prepared
+    if (gen !== _navGen) return { kind: 'superseded' }
+
+    return ready ? null : { kind: 'continue' }
+  }
+
   async function runInitialPipeline(to: ResolvedRoute): Promise<InitialNavigationOutcome> {
     const gen = ++_navGen
     const from = START_ROUTE
 
     // The same preparation a navigation does, before any middleware or guard
     // (a deep link must not see a different `to.search` than a click).
-    const prepared = prepareRoute(to, initialPath)
-    if (prepared !== null) {
-      const ready = await prepared
-      if (gen !== _navGen) return { kind: 'superseded' }
-      // A failed validator chunk: the route's error boundary shows; nothing
-      // runs on the raw search.
-      if (!ready) return { kind: 'continue' }
-    }
+    const prep = await prepareInitial(to, gen)
+    if (prep !== null) return prep
 
     const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) return { kind: 'redirect', target: redirectTarget }

@@ -88,11 +88,9 @@ function ThemeProvider(props) {
     pattern: /has a server loader \(hasServerLoader\), but this router has no server-data client/,
     diagnose: () => ({
       cause:
-        "A route record carries `hasServerLoader` (its data comes from zero's data endpoint), but the router has no client to fetch it. The client is a separate value, `serverData()` from `@pyreon/router`, so apps without server loaders do not bundle it. zero's generated routes attach it to each such record; a hand-written router must pass it.",
+        "A route record carries `hasServerLoader` (its data comes from zero's data endpoint), but the router has no client to fetch it. The client is a separate value, the router's `serverData()`, so apps without server loaders do not bundle it. zero's generated routes attach it to each such record; a hand-written router must pass it.",
       fix: 'Pass the client to the router: `createRouter({ routes, serverData: serverData() })`, or put `serverData: serverData()` on the `hasServerLoader` records.',
-      fixCode: `import { createRouter, serverData } from '@pyreon/router'
-
-const router = createRouter({ routes, mode: 'history', serverData: serverData() })`,
+      fixCode: `const router = createRouter({ routes, mode: 'history', serverData: serverData() })`,
     }),
   },
   {
