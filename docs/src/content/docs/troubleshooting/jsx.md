@@ -124,6 +124,14 @@ An expression child of a templated element that builds JSX (`{items.map((x) => <
 
 ---
 
+### [FIXED, 2026-12] A compiler walk that lists the container kinds it enters
+
+The JS walk descends into every child of every node (type-only keys excepted); the Rust walk matched a list of statement and expression kinds and dropped the rest (`_ => {}`). JSX in any unlisted container shipped RAW on the default (Rust) backend, with no fallback: parameter and binding-pattern defaults (`({ icon = <b>{count()}</b> }) => …`), for-head / catch / assignment patterns, TS `namespace` / `module` bodies, decorators, the `extends` expression, `accessor` fields, computed keys, `import()` arguments, `#p in x`. The downstream JSX step then built it with plain `h()`, reading signals once. Each earlier fix (`walk_class_body`) closed one listed kind. **Rule: a walk that must reach every expression descends generically (oxc `Visit` / `walk::*`, the JS `forEachChild`) and overrides only the kinds whose semantics it tracks — scopes, component/callback classification, JSX. Never enumerate containers.** Reference: `native/src/lib.rs:GenericWalk`. Locked by `compiler/src/tests/corpus-parity.test.ts` (every tracked `.tsx`/`.jsx`/`.pyreon` file, JS ≡ Rust; `scripts/corpus-parity.ts --base=… --base-js=…` compares a base build), `compiler/src/tests/container-walk-parity.test.ts` (every container × 5 JSX shapes × client/SSR/Plain × 3 positions, plus a completeness check over oxc-parser's `visitorKeys` that fails on an unclassified node kind), the container arm of `fuzz-equivalence.test.ts`, and `runtime-dom/src/tests/compiled-container-walk.test.ts` (mounted and reactive). Open, same class:
+  - The Plain Mode PRE-PASS (`plain.ts` / `plain.rs`) still enumerates containers. Both skip the read rewrite (`count` → `count()`) in binding-pattern defaults, decorators, class fields and static blocks, enum initializers and namespaces. Inside JSX the JSX pass auto-calls it anyway; outside JSX the read stays the signal function. They also disagree with each other on four containers, each pinned with its input and both outputs in `KNOWN_PREPASS_DIVERGENCE`.
+  - (Fixed in the same change) a `const s = signal()` declared in a `namespace` / `module` body stayed registered after it in the JS walk (TS module blocks were not a scope in `scopeBindingNames`), so a later module-level `{s}` was auto-called. Both walks now scope module blocks; `container-walk-parity.test.ts` checks the registration ends with every block-like container on both backends.
+
+---
+
 ### A template mount hole without extent, hydrate counterpart and sweep
 
 A template's skeleton is adoptable only while it fully describes the DOM it claims. For a trailing mount hole the compiler bakes `data-pyreon-hole` (`TPL_HOLE_ATTR`) on the element, which `_tpl` strips at parse time.
