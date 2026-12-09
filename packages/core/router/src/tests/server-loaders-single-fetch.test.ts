@@ -646,5 +646,72 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
       router.destroy()
     }
   })
+
+  // Round 3: the belt applies only to a fresh document's FIRST navigation (a
+  // loop is always a cold start). A visitor who comes Back and clicks again
+  // gets the page again, not a "would loop" error.
+  test('after a commit, a second document load of the same URL is allowed (Back, click again)', async () => {
+    window.history.replaceState(null, '', '/')
+    const router = createRouter({ routes, mode: 'history' }) as RouterInstance
+    const a = observeAssign()
+    let answer: () => Response = () => json({ data: {} })
+    const f = stubFetch(() => answer())
+    try {
+      await router.push('/docs') // a committed navigation: no longer a cold start
+      answer = refused
+      await router.push('/dash')
+      await router.push('/dash')
+      expect(a.calls).toEqual([`${window.location.origin}/dash`, `${window.location.origin}/dash`])
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+    }
+  })
+
+  test('an A → B → A alternation of cold starts is caught (a bounded list, not one URL)', async () => {
+    // Each "document" redirects its own data request to the other page, which
+    // answers with a page: every cold start would load the other one.
+    const coldStart = async (at: string, other: string) => {
+      window.history.replaceState(null, '', at)
+      const router = createRouter({ routes, mode: 'history' }) as RouterInstance
+      const a = observeAssign()
+      const f = stubFetch((url) =>
+        url.includes(encodeURIComponent(at)) ? json({ redirect: { to: other, status: 302 } }) : html(),
+      )
+      try {
+        const outcome = await router.replace(at).then(String, (e: unknown) => String(e))
+        return { outcome, assigned: a.calls }
+      } finally {
+        f.restore()
+        a.restore()
+        router.destroy()
+      }
+    }
+    expect((await coldStart('/dash', '/docs')).assigned).toEqual([`${window.location.origin}/docs`])
+    expect((await coldStart('/docs', '/dash')).assigned).toEqual([`${window.location.origin}/dash`])
+    const third = await coldStart('/dash', '/docs')
+    expect(third.assigned).toEqual([])
+    expect(third.outcome).toMatch(/just loaded as a document/)
+  })
+
+  test('the belt is scoped by base path', async () => {
+    const cold = async (base: string) => {
+      window.history.replaceState(null, '', `${base}/`)
+      const router = createRouter({ routes, mode: 'history', base }) as RouterInstance
+      const a = observeAssign()
+      const f = stubFetch(html)
+      try {
+        await router.push('/dash').catch(() => {})
+        return a.calls
+      } finally {
+        f.restore()
+        a.restore()
+        router.destroy()
+      }
+    }
+    expect(await cold('/one')).toHaveLength(1)
+    expect(await cold('/two')).toHaveLength(1)
+  })
 })
 

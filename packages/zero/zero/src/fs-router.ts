@@ -5,10 +5,6 @@ import {
 } from '@pyreon/compiler/fs-route-convention'
 import { readFileSync } from 'node:fs'
 import { parseSync } from 'oxc-parser'
-import type { RouteSplitExport } from './route-export-split'
-import { ROUTE_EXPORT_QUERY } from './route-export-split'
-import type { RouteExportName } from './route-export-names'
-import { ROUTE_EXPORT_NAMES } from './route-export-names'
 import { join } from 'node:path'
 import type { FileRoute, RenderMode, RouteFileExports } from './types'
 import { jsStringLiteral } from './codegen-literal'
@@ -82,7 +78,25 @@ export type GetStaticPaths<
 //   _not-found  → alias for _404
 //   (group)     → route group (directory ignored in URL)
 
-/** Names whose top-level export presence we care about (`route-export-names.ts`). */
+/** Names whose top-level export presence we care about. */
+const ROUTE_EXPORT_NAMES = [
+  'loader',
+  'guard',
+  'meta',
+  'renderMode',
+  'hydrate',
+  'error',
+  'middleware',
+  'action',
+  'loaderKey',
+  'gcTime',
+  'getStaticPaths',
+  'revalidate',
+  'og',
+  'validateSearch',
+] as const
+
+type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
 
 /**
  * Detect which optional metadata exports a route file source declares.
@@ -713,6 +727,8 @@ export function generateRouteModuleFromRoutes(
   // Track whether we need lazy() at all (omitted in static-only mode and
   // when there are no routes that use it).
   let needsLazyImport = false
+  // Set when a lazy page exports `validateSearch` (`lazyValidateSearch`).
+  let needsLazyValidateSearch = false
 
   function nextImport(filePath: string, exportName = 'default'): string {
     const name = `_${importCounter++}`
@@ -730,22 +746,6 @@ export function generateRouteModuleFromRoutes(
     const name = `_m${importCounter++}`
     const fullPath = `${routesDir}/${filePath}`
     imports.push(`import * as ${name} from ${jsStringLiteral(fullPath)}`)
-
-    return name
-  }
-
-  /**
-   * A static import of ONE export of a lazily loaded route, through its split
-   * module (`<file>?zero-route-export=<name>`, served by zero's plugin from
-   * `routeExportModule`): only that export and the declarations and imports it
-   * references, so the page component and the rest of its graph stay in the
-   * route's own chunk. For exports the router needs SYNCHRONOUSLY before the
-   * page loads (`validateSearch`, read while matching).
-   */
-  function nextSplitExport(filePath: string, exportName: RouteSplitExport): string {
-    const name = `_s${importCounter++}`
-    const fullPath = `${routesDir}/${filePath}?${ROUTE_EXPORT_QUERY}=${exportName}`
-    imports.push(`import { ${exportName} as ${name} } from ${jsStringLiteral(fullPath)}`)
 
     return name
   }
@@ -1031,16 +1031,20 @@ export function generateRouteModuleFromRoutes(
 
     addHydrateMeta(exp, props, `${indent}  `)
 
-    // `validateSearch` (#5085): the router calls it while MATCHING, before any
-    // lazy chunk loads, so it is a static reference — from the namespace this
-    // record already imports eagerly, else through the split module so the
-    // page keeps its own chunk.
+    // `validateSearch` (#5085): from the namespace this record already imports
+    // eagerly; else a LAZY resolver over the page's own dynamic import, which
+    // the router loads in the async part of a navigation (and in
+    // `preloadComponents` / `RouterView` / prefetch) before anything reads the
+    // validated search. The page keeps its own chunk and the entry gains only
+    // the resolver.
     if (exp.hasValidateSearch) {
-      const ref = eagerMod
-        ? `${eagerMod}.validateSearch`
-        : useStaticOnly
-          ? nextImport(page.filePath, 'validateSearch')
-          : nextSplitExport(page.filePath, 'validateSearch')
+      let ref: string
+      if (eagerMod) ref = `${eagerMod}.validateSearch`
+      else if (useStaticOnly) ref = nextImport(page.filePath, 'validateSearch')
+      else {
+        needsLazyValidateSearch = true
+        ref = `lazyValidateSearch(() => import(${jsStringLiteral(`${routesDir}/${page.filePath}`)}).then((m) => m.validateSearch))`
+      }
       props.push(`${indent}  validateSearch: ${ref}`)
     }
 
@@ -1169,7 +1173,8 @@ export function generateRouteModuleFromRoutes(
   const routeDefs = generateNode(tree, 0)
 
   const lines: string[] = []
-  if (needsLazyImport) lines.push(`import { lazy } from "@pyreon/router"`, '')
+  const routerImports = [...(needsLazyImport ? ['lazy'] : []), ...(needsLazyValidateSearch ? ['lazyValidateSearch'] : [])]
+  if (routerImports.length > 0) lines.push(`import { ${routerImports.join(', ')} } from "@pyreon/router"`, '')
   lines.push(...imports, '')
 
   lines.push(

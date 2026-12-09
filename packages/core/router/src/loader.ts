@@ -100,6 +100,8 @@ export async function prefetchLoaderData(
   request?: Request,
 ): Promise<void> {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.prefetch')
+  // Warm the route's lazy `validateSearch` too (#5085).
+  await router._resolveValidators(router._resolve(path).matched)
   const route = router._resolve(path)
   // Use a local AbortController — prefetch is best-effort and must NOT
   // clobber `router._abortController`, which belongs to the active

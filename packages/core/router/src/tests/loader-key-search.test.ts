@@ -241,6 +241,56 @@ describe('the default loader key is the query parameters the loader read', () =>
     expect(runs).toEqual(['run', 'run'])
   })
 
+  // Round 3: a prefetch result that can still read the query later (a getter,
+  // the view nested deeper, a function) is keyed on the WHOLE query at settle
+  // time, so a navigation to another query never serves it.
+  for (const [label, make] of [
+    ['a getter', (q: Record<string, string>) => ({ get page() { return q.page } })],
+    ['the view nested two levels', (q: Record<string, string>) => ({ meta: { query: q } })],
+    ['a function over it', (q: Record<string, string>) => ({ page: () => q.page })],
+  ] as const) {
+    it(`prefetch then navigate: data holding ${label} is never served for another query`, async () => {
+      const runs: string[] = []
+      const routes: RouteRecord[] = [
+        home,
+        {
+          path: '/g',
+          component: () => h('p', null, 'g'),
+          loader: async ({ query }) => {
+            runs.push('run')
+            return make(query)
+          },
+        },
+      ]
+      start(routes, '/')
+      await prefetchLoaderData(router as RouterInstance, '/g?page=2')
+      await router!.push('/g?page=3')
+      await settle()
+      expect(runs).toEqual(['run', 'run'])
+    })
+  }
+
+  it('the view nested in the data is replaced by a plain copy', async () => {
+    const routes: RouteRecord[] = [home, { path: '/n', component: () => h('p', null, 'n'), loader: async ({ query }) => ({ meta: { query } }) }]
+    start(routes, '/')
+    await router!.push('/n?page=1')
+    const data = (router as RouterInstance)._loaderData.get(routes[1]!) as { meta: { query: Record<string, string> } }
+    expect(structuredClone(data)).toEqual({ meta: { query: { page: '1' } } })
+  })
+
+  it('the whole-query marker cannot collide with a parameter named *a', async () => {
+    const routes: RouteRecord[] = [
+      home,
+      { path: '/s', component: () => h('p', null, 's'), loader: async ({ query }) => ({ ...query }) },
+      { path: '/r', component: () => h('p', null, 'r'), loader: async ({ query }) => query['*a'] },
+    ]
+    start(routes, '/')
+    await router!.push('/s?a=1')
+    await router!.push('/r?*a=1')
+    await settle()
+    expect([...cache().keys()].sort()).toEqual(['/r:{}?*a=1', '/s:{}?#a=1'])
+  })
+
   it('Object.entries / JSON.stringify count as reading the whole query; a spread copy is cloneable', async () => {
     const seen: string[] = []
     const routes: RouteRecord[] = [

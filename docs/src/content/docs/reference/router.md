@@ -123,6 +123,7 @@ const User = () => {
 | [`useValidatedSearch`](#usevalidatedsearch-function) | function | Returns a REACTIVE ACCESSOR `() => T` for the current route's VALIDATED search params. |
 | [`notFound / NotFoundBoundary`](#notfound-notfoundboundary-function) | function | The Next.js-style 404 pair. |
 | [`lazy`](#lazy-function) | function | Code-split a route component. |
+| [`lazyValidateSearch`](#lazyvalidatesearch-function) | function | A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). |
 | [`LoaderData`](#loaderdata-type) | type | Derive a route loader's RESOLVED data type from the loader function itself — pair with… |
 | [`getActiveRouter / setActiveRouter`](#getactiverouter-setactiverouter-function) | function | The module-level FALLBACK a hook resolves against when no `<RouterProvider>` context is above it. |
 | [`classifyHref / toRouterPath`](#classifyhref-torouterpath-function) | function | The classification `<RouterLink>` uses internally to decide client-side-navigate vs plain-anchor-behavior, exported for… |
@@ -880,6 +881,34 @@ const routes = [
 - Assuming `lazy()` dedupes concurrent imports — it does not; the router owns caching (bounded LRU, default 100; `preloadRoute()` / `router.preloadComponents()` warm it before SSR renderToString, which is required so a lazy route is not blank on the server).
 
 **See also:** `createRouter` · `RouterView`
+
+---
+
+### `lazyValidateSearch` `function`
+
+```ts
+lazyValidateSearch(load: () => Promise<SearchValidator>) => SearchValidator
+```
+
+A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read `to.search`, before commit), in `preloadComponents` / `preloadRoute` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in `prefetchLoaderData`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (`router._resolve`, an active-link check, another loaded route reading `useRoute()`) carries the RAW query as `search`; a component of the route itself never observes it. A module that fails to load leaves the raw search and is retried by the next navigation. zero's file-system router emits it for a lazy page that exports `validateSearch`.
+
+**Example**
+
+```tsx
+const routes = [
+  {
+    path: '/search',
+    component: lazy(() => import('./search')),
+    validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)),
+  },
+]
+```
+
+**Common mistakes**
+
+- Reading `route.search` of a route that has not been navigated to or preloaded and expecting validated values — before its module loads, `search` is the raw query.
+
+**See also:** `useValidatedSearch` · `lazy` · `createRouter`
 
 ---
 

@@ -735,9 +735,10 @@ function renderLazyRoute(
   }
 
   const tryLoad = (attempt: number): Promise<void> =>
-    raw
-      .loader()
-      .then((mod) => {
+    // The route's lazy `validateSearch` with it, so the component never
+    // renders with the raw search (#5085).
+    Promise.all([raw.loader(), router._resolveValidators(router.currentRoute().matched)])
+      .then(([mod]) => {
         const resolved = typeof mod === 'function' ? mod : mod.default
         cacheSet(router, record, resolved)
         router._loadingSignal.update((n) => n + 1)
@@ -795,6 +796,7 @@ function liveRouteProps(
 
     return isLeaf && !sameParams(r.params, rendered.params) ? rendered : r
   }
+
   return {
     get params() {
       return live().params
@@ -844,6 +846,7 @@ function renderWithLoader(
           state.boundaryErrored = false
           reset()
         }
+
         return h(record.errorComponent!, withError(routeProps, error as Error, recover))
       },
       children: carriesLoaderData

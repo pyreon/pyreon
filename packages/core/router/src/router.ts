@@ -25,6 +25,7 @@ import {
   type ComponentFn,
   type InitialNavigationOutcome,
   isLazy,
+  _pendingSearchValidators,
   type LoaderContext,
   type NavigationGuard,
   type NavigationGuardResult,
@@ -153,28 +154,61 @@ function trackQueryReads(query: Record<string, string>): QueryTracker {
   }
 }
 
-/**
- * `data` with the tracked view replaced by a plain copy of the query, at the
- * top level or one level down (an array or plain object holding it), so the
- * cached value is not a live window onto a later query. `replaced` says the
- * run handed the query itself back: it depends on all of it.
- */
-function detachQueryView(data: unknown, view: object, raw: Record<string, string>): { data: unknown; replaced: boolean } {
-  if (data === view) return { data: { ...raw }, replaced: true }
-  if (Array.isArray(data) && data.includes(view)) {
-    return { data: data.map((v) => (v === view ? { ...raw } : v)), replaced: true }
-  }
-  if (data !== null && typeof data === 'object') {
-    const proto = Object.getPrototypeOf(data)
-    if ((proto === Object.prototype || proto === null) && Object.values(data).includes(view)) {
-      const copy: Record<string, unknown> = Object.create(proto)
-      for (const [k, v] of Object.entries(data)) copy[k] = v === view ? { ...raw } : v
+/** How far {@link detachQueryView} looks into loader data (levels, nodes). */
+const DETACH_DEPTH = 4
+const DETACH_BUDGET = 256
 
-      return { data: copy, replaced: true }
+const isPlainContainer = (v: object): boolean => {
+  if (Array.isArray(v)) return true
+  const proto = Object.getPrototypeOf(v)
+
+  return proto === Object.prototype || proto === null
+}
+
+/**
+ * Settle-time check of a loader's result (#5089): could it still read the
+ * tracked query LATER (a prefetch result shown under another query)? Walks
+ * the plain objects and arrays of `data`, at most {@link DETACH_DEPTH}
+ * levels and {@link DETACH_BUDGET} nodes, cycle-safe. The view itself is
+ * replaced by a plain copy of the query (in place, where writable); a getter
+ * or a function anywhere in reach could read it on demand. Either makes the
+ * run depend on the WHOLE query (`dependsOnAll`). Data beyond the budget is
+ * not inspected; a read through a view left there drops the entry when it
+ * happens (`onLateRead`).
+ */
+function detachQueryView(data: unknown, view: object, raw: Record<string, string>): { data: unknown; dependsOnAll: boolean } {
+  if (data === view) return { data: { ...raw }, dependsOnAll: true }
+  if (typeof data === 'function') return { data, dependsOnAll: true }
+  if (data === null || typeof data !== 'object' || !isPlainContainer(data)) return { data, dependsOnAll: false }
+  let dependsOnAll = false
+  let budget = DETACH_BUDGET
+  const seen = new Set<object>()
+  const stack: Array<[Record<string | number, unknown>, number]> = [[data as Record<string, unknown>, 1]]
+  while (stack.length > 0 && budget > 0) {
+    const [node, depth] = stack.pop()!
+    if (seen.has(node)) continue
+    seen.add(node)
+    for (const key of Object.keys(node)) {
+      if (--budget <= 0) break
+      const desc = Object.getOwnPropertyDescriptor(node, key)
+      if (desc === undefined) continue
+      if (desc.get !== undefined) {
+        dependsOnAll = true
+        continue
+      }
+      const v = desc.value as unknown
+      if (v === view) {
+        dependsOnAll = true
+        if (desc.writable) node[key] = { ...raw }
+      } else if (typeof v === 'function') {
+        dependsOnAll = true
+      } else if (v !== null && typeof v === 'object' && depth < DETACH_DEPTH && isPlainContainer(v)) {
+        stack.push([v as Record<string, unknown>, depth + 1])
+      }
     }
   }
 
-  return { data, replaced: false }
+  return { data, dependsOnAll }
 }
 
 /** `keys` of `query` as `k=v` pairs, sorted; a key the query lacks is the bare name. */
@@ -190,36 +224,47 @@ function encodeQueryKeys(keys: Iterable<string>, query: Record<string, string>):
 
 /**
  * The search part of a cache key for a loader that read `reads`. A run that
- * enumerated the query is marked `*`: its entry is valid only for that exact
+ * enumerated the query is marked `#`: its entry is valid only for that exact
  * query, so it must never answer a lookup keyed on fewer parameters.
  */
 function readsKey(reads: QueryReads, query: Record<string, string>): string {
   if (reads !== 'all') return encodeQueryKeys(reads, query)
   const all = encodeQueryKeys(Object.keys(query), query)
 
-  return `*${all}`
+  // `#` cannot start an encoded parameter name (`encodeURIComponent` escapes
+  // it), so this cannot collide with a read set (`*` could: `?*a=1`).
+  return `#${all}`
 }
 
-/** How long one canonical URL may not be auto-loaded as a document again. */
+/** How long a canonical URL counts as "just loaded as a document". */
 const DOCUMENT_LOAD_WINDOW_MS = 30_000
-const DOCUMENT_LOAD_KEY = 'pyreon:router:document-load'
+/** How many recent document loads are remembered (catches A → B → A). */
+const DOCUMENT_LOAD_MEMORY = 8
 
 /**
- * Record an automatic document load of `canonical` in this tab's
- * `sessionStorage` (it survives the reload). `false` when the same URL was
- * loaded that way within the window — the second load of a loop. Storage
+ * The belt against a reload loop the canonical comparison cannot see (a
+ * host that rewrites the URL it serves): only a freshly loaded document's
+ * FIRST navigation can be part of a loop, so only that one consults it. It
+ * remembers this tab's recent automatic document loads (bounded, per base
+ * path, in `sessionStorage`, which survives the reload) and refuses a URL
+ * loaded within the window. Any successful data answer clears it. Storage
  * that throws (blocked, private mode) allows the load: the canonical
  * comparison is still in front of it.
  */
-function claimDocumentLoad(canonical: string): boolean {
+function claimDocumentLoad(key: string, canonical: string): boolean {
   try {
     const store = isClient ? window.sessionStorage : undefined
     if (store === undefined) return true
-    const prev = JSON.parse(store.getItem(DOCUMENT_LOAD_KEY) ?? 'null') as { url?: string; at?: number } | null
-    if (prev?.url === canonical && typeof prev.at === 'number' && Date.now() - prev.at < DOCUMENT_LOAD_WINDOW_MS) {
-      return false
-    }
-    store.setItem(DOCUMENT_LOAD_KEY, JSON.stringify({ url: canonical, at: Date.now() }))
+    const now = Date.now()
+    const parsed = JSON.parse(store.getItem(key) ?? '[]') as unknown
+    const recent = (Array.isArray(parsed) ? parsed : []).filter(
+      (e): e is { url: string; at: number } =>
+        typeof e === 'object' && e !== null && typeof (e as { at?: unknown }).at === 'number' &&
+        now - (e as { at: number }).at < DOCUMENT_LOAD_WINDOW_MS,
+    )
+    if (recent.some((e) => e.url === canonical)) return false
+    recent.push({ url: canonical, at: now })
+    store.setItem(key, JSON.stringify(recent.slice(-DOCUMENT_LOAD_MEMORY)))
   } catch {
     // No storage: rely on the canonical comparison alone.
   }
@@ -228,9 +273,9 @@ function claimDocumentLoad(canonical: string): boolean {
 }
 
 /** A data request answered with data: the belt is released. */
-function releaseDocumentLoad(): void {
+function releaseDocumentLoad(key: string): void {
   try {
-    if (isClient) window.sessionStorage.removeItem(DOCUMENT_LOAD_KEY)
+    if (isClient) window.sessionStorage.removeItem(key)
   } catch {
     // No storage: nothing was recorded.
   }
@@ -1008,6 +1053,21 @@ export function createRouter<TNames extends string = string>(
   // ── Signals ───────────────────────────────────────────────────────────────
 
   const currentPath = signal(normalizeTrailingSlash(getInitialLocation(), trailingSlash))
+  /** Bumped when a lazy `validateSearch` resolves: `currentRoute` re-validates its search. */
+  const validatorsVersion = signal(0)
+
+  /**
+   * Load the matched chain's lazy `validateSearch` resolvers (#5085); `null`
+   * when there is none to load (the synchronous common case).
+   */
+  function resolveValidators(matched: readonly RouteRecord[]): Promise<void> | null {
+    const pending = _pendingSearchValidators(matched)
+    if (pending.length === 0) return null
+
+    return Promise.all(pending.map((v) => v.load())).then(() => {
+      validatorsVersion.update((n) => n + 1)
+    })
+  }
   // Loader-not-found state: the pathname whose loaders threw `notFound()`
   // ("matched route, missing resource"). While it equals the current path the
   // route resolves to the not-found fallback chain, so SSR (status 404), the
@@ -1016,8 +1076,11 @@ export function createRouter<TNames extends string = string>(
   // prefetch, revalidate and hydrateLoaderData; the next commit overwrites it.
   const loaderNotFound = signal<string | null>(null)
   const currentRoute = computed<ResolvedRoute>(() => {
+    // A lazy `validateSearch` resolving re-validates the route on screen.
+    validatorsVersion()
     const r = resolveRoute(currentPath(), routes)
     const nf = loaderNotFound()
+
     return nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
   })
 
@@ -1450,7 +1513,7 @@ export function createRouter<TNames extends string = string>(
       tracker.done()
     }
     const detached = detachQueryView(result, tracker.query, loaderCtx.query)
-    const key = cacheKeyAfterRun(record, route, detached.replaced ? 'all' : tracker.done())
+    const key = cacheKeyAfterRun(record, route, detached.dependsOnAll ? 'all' : tracker.done())
     // A read through the view after the run (a getter over it in the data):
     // the run depended on more than its key says — drop the entry, and key
     // this loader on the whole search from now on.
@@ -1667,6 +1730,9 @@ export function createRouter<TNames extends string = string>(
    * `{ redirect: { to, status } }` when a server loader threw `redirect()`,
    * which becomes a client-side navigation here.
    */
+  /** This router's document-load belt (`claimDocumentLoad`), per base path. */
+  const documentLoadKey = `pyreon:router:document-load:${base || '/'}`
+
   /**
    * A router path in ONE canonical form: the trailing-slash policy applied,
    * resolved, and its query parsed and re-serialised by one builder (sorted).
@@ -1698,9 +1764,9 @@ export function createRouter<TNames extends string = string>(
    *   current URL and a revalidate re-reads it, so a document load of it
    *   would come back to the same answer and reload forever;
    * - and a belt for what the comparison cannot model (a host that rewrites
-   *   the URL it serves): one canonical URL is loaded automatically at most
-   *   once per {@link DOCUMENT_LOAD_WINDOW_MS}, recorded in `sessionStorage`
-   *   across the reload and cleared by the next successful data load.
+   *   the URL it serves), on a fresh document's FIRST navigation only (a loop
+   *   is always a cold start): the recent automatic document loads of this
+   *   tab are remembered (`claimDocumentLoad`) and one of them is refused.
    *
    * A refusal fails the navigation into the route error boundary with the
    * reason.
@@ -1725,7 +1791,9 @@ export function createRouter<TNames extends string = string>(
     if (canonical === canonicalPath(stripBase(loc.pathname, base) + loc.search)) {
       refuse('it is the page already on screen, and loading it again would loop')
     }
-    if (!claimDocumentLoad(canonical)) {
+    // Only a fresh document's first navigation can be a loop: after a commit
+    // (a later click, Back, a bfcache restore) the visitor asked for it.
+    if (_commitCount === 0 && !claimDocumentLoad(documentLoadKey, canonical)) {
       refuse('the same page was just loaded as a document for the same answer, and loading it again would loop')
     }
 
@@ -1761,11 +1829,11 @@ export function createRouter<TNames extends string = string>(
       if (!res.ok) {
         throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
       }
-      // A data answer: the document-load belt for this tab is released.
-      releaseDocumentLoad()
       if (payload.redirect) {
         return { action: 'redirect', target: payload.redirect.to }
       }
+      // Data (or a not-found answer): this tab's document-load belt is released.
+      releaseDocumentLoad(documentLoadKey)
       if (payload.notFound === true) {
         to._loaderNotFound = true
         return { action: 'continue' }
@@ -2108,6 +2176,20 @@ export function createRouter<TNames extends string = string>(
     to._href = hashAt === -1 ? path : path.slice(0, hashAt)
     const from = currentRoute()
 
+    // A lazy `validateSearch` (#5085) is loaded here, before middleware,
+    // guards and loaders see `to.search`, and before commit. A chunk that
+    // fails to load leaves the raw search; loading the route's component then
+    // fails the same way and its error boundary shows it.
+    const validators = resolveValidators(to.matched)
+    if (validators !== null) {
+      await validators.catch(() => {})
+      if (gen !== _navGen) {
+        loadingSignal.update((n) => n - 1)
+        return 'superseded'
+      }
+      to.search = resolveRoute(path, routes).search
+    }
+
     const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) {
       loadingSignal.update((n) => n - 1)
@@ -2344,6 +2426,7 @@ export function createRouter<TNames extends string = string>(
     _executeLoader: (record, ctx, route) => executeLoader(record, ctx, route),
     _loaderKeyOf: (record, route) => exactKeyOf(record, route),
     _loaderMountKeyOf: (record, route) => getMountKey(record, route),
+    _resolveValidators: (matched) => resolveValidators(matched),
     _startInitialNavigation: startInitialNavigation,
     _initialGate: () => initialGate(),
 
@@ -2422,6 +2505,9 @@ export function createRouter<TNames extends string = string>(
         if (outcome.kind === 'cancel' || outcome.kind === 'redirect') return false
       }
       const resolved = resolveRoute(path, routes)
+      // The route's lazy `validateSearch` too: SSR renders, and the client
+      // hydrates, with the validated search (#5085).
+      await resolveValidators(resolved.matched)
       // Load lazy components in parallel and populate the component cache so
       // the synchronous render pass finds ready components instead of kicking
       // off async imports (which would fall back to loadingComponent).

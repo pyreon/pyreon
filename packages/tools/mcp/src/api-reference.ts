@@ -2304,6 +2304,19 @@ const app = (
 - Assuming \`lazy()\` dedupes concurrent imports — it does not; the router owns caching (bounded LRU, default 100; \`preloadRoute()\` / \`router.preloadComponents()\` warm it before SSR renderToString, which is required so a lazy route is not blank on the server).`,
   },
 
+  'router/lazyValidateSearch': {
+    signature: 'lazyValidateSearch(load: () => Promise<SearchValidator>) => SearchValidator',
+    example: `const routes = [
+  {
+    path: '/search',
+    component: lazy(() => import('./search')),
+    validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)),
+  },
+]`,
+    notes: `A route \`validateSearch\` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read \`to.search\`, before commit), in \`preloadComponents\` / \`preloadRoute\` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in \`prefetchLoaderData\`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (\`router._resolve\`, an active-link check, another loaded route reading \`useRoute()\`) carries the RAW query as \`search\`; a component of the route itself never observes it. A module that fails to load leaves the raw search and is retried by the next navigation. zero's file-system router emits it for a lazy page that exports \`validateSearch\`. See also: useValidatedSearch, lazy, createRouter.`,
+    mistakes: '- Reading `route.search` of a route that has not been navigated to or preloaded and expecting validated values — before its module loads, `search` is the raw query.',
+  },
+
   'router/LoaderData': {
     signature: 'type LoaderData<L> = L extends (...args: never[]) => infer R ? Awaited<R> : never',
     example: `export const loader = async () => ({ posts: await fetchPosts() })

@@ -90,7 +90,7 @@ export default function Layout(props) {
 | `src/routes/(group)/x.tsx` | `/x` — group prefix is stripped from the URL                      |
 | `src/routes/api/*.ts`      | API routes — `export function GET / POST / PUT / DELETE / …`      |
 
-Each route file may also export `loader`, `meta`, `middleware`, `guard`, `getStaticPaths`, `revalidate`, `renderMode`, `hydrate` and `validateSearch` (what `useValidatedSearch()` returns; imported through a split module that carries only it and what it depends on, so the page keeps its own chunk — or re-export it from its own module).
+Each route file may also export `loader`, `meta`, `middleware`, `guard`, `getStaticPaths`, `revalidate`, `renderMode`, `hydrate` and `validateSearch` (what `useValidatedSearch()` returns; a lazy page's is loaded with the page during the navigation, so it stays in the page chunk).
 
 ## Rendering modes
 

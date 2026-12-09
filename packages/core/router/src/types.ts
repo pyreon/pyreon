@@ -171,6 +171,74 @@ export function isLazy(c: RouteComponent): c is LazyComponent {
 
 export type RouteComponent = ComponentFn | LazyComponent
 
+// ─── Lazy search validator ────────────────────────────────────────────────────
+
+/** A route's `validateSearch`: raw query in, typed search out. */
+export type SearchValidator = (raw: Record<string, string>) => Record<string, unknown>
+
+const LAZY_SEARCH: unique symbol = Symbol.for('pyreon.lazySearch') as never
+
+interface LazySearchState {
+  /** Load the real validator (deduped); resolves once it is in place. */
+  load: () => Promise<void>
+  /** Whether the real validator is in place. */
+  ready: () => boolean
+}
+
+/**
+ * A `validateSearch` that lives in a module loaded on demand — the route's own
+ * lazy chunk (#5085). The router resolves it in the ASYNC part of a navigation
+ * (before middleware, guards and loaders run, before commit), in
+ * `preloadComponents` (SSR, SSG, the hydrating client), when `RouterView`
+ * loads the route's lazy component, and in `prefetchLoaderData`; from then on
+ * it validates synchronously. Matching itself is synchronous, so a route
+ * resolved BEFORE that (`router.resolve(path)`, a `<Link>` active check, a
+ * `useRoute()` read in a component of ANOTHER, already-loaded route) carries
+ * the RAW query as its `search`. A component of the route itself only renders
+ * after its module is loaded, so it never observes the raw search. A plain
+ * function `validateSearch` (any route record written by hand) is used as
+ * is, fully synchronous. zero's file-system router emits this for a lazy page
+ * that exports `validateSearch`.
+ *
+ * @example
+ * { path: '/search', component: lazy(() => import('./search')),
+ *   validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)) }
+ */
+export function lazyValidateSearch(load: () => Promise<SearchValidator>): SearchValidator {
+  let real: SearchValidator | null = null
+  let pending: Promise<void> | null = null
+  const validator = ((raw: Record<string, string>) => (real ? real(raw) : { ...raw })) as SearchValidator & {
+    [LAZY_SEARCH]: LazySearchState
+  }
+  validator[LAZY_SEARCH] = {
+    load: () =>
+      (pending ??= load().then(
+        (fn) => {
+          real = fn
+        },
+        (err: unknown) => {
+          // A failed chunk can be retried by the next navigation.
+          pending = null
+          throw err
+        },
+      )),
+    ready: () => real !== null,
+  }
+
+  return validator
+}
+
+/** @internal The not-yet-loaded lazy validators of a matched chain. */
+export function _pendingSearchValidators(matched: readonly RouteRecord[]): LazySearchState[] {
+  const out: LazySearchState[] = []
+  for (const record of matched) {
+    const state = (record.validateSearch as { [LAZY_SEARCH]?: LazySearchState } | undefined)?.[LAZY_SEARCH]
+    if (state !== undefined && !state.ready()) out.push(state)
+  }
+
+  return out
+}
+
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
 export type NavigationGuardResult = boolean | string | undefined
@@ -447,8 +515,11 @@ export interface RouteRecord<TPath extends string = string> {
    *   q: z.string().default(''),
    * }).parse
    * ```
+   *
+   * A validator in a lazily loaded module: `lazyValidateSearch(() => import(…))`
+   * (resolved during the navigation; see {@link lazyValidateSearch}).
    */
-  validateSearch?: (raw: Record<string, string>) => Record<string, unknown>
+  validateSearch?: SearchValidator
   /** Per-route middleware — runs before guards, can accumulate context data. */
   middleware?: RouteMiddleware | RouteMiddleware[]
 }
@@ -828,6 +899,8 @@ export interface RouterInstance extends Router {
    * resource.
    */
   _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
+  /** Load the matched chain's lazy `validateSearch` resolvers; `null` when none is pending. */
+  _resolveValidators: (matched: readonly RouteRecord[]) => Promise<void> | null
   /** AbortController for the in-flight loader batch — aborted when a newer navigation starts */
   _abortController: AbortController | null
   /** Registered navigation blockers */
