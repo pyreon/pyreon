@@ -24,6 +24,7 @@ function stubDataEndpoint(): Array<string | null> {
       return new Response(JSON.stringify({ data: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }),
   )
+
   return froms
 }
 

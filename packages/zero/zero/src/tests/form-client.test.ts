@@ -29,11 +29,13 @@ function fakeRouter() {
 }
 
 let containers: HTMLElement[] = []
+
 function mountInto(vnode: ReturnType<typeof h>) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   containers.push(el)
   const dispose = mount(vnode, el)
+
   return { el, dispose }
 }
 
@@ -247,6 +249,7 @@ describe('useSubmission — revalidate sends the committed `from`', () => {
           dataFroms.push(u.searchParams.get('from'))
           return Response.json({ data: {} })
         }
+
         return Response.json({ kind: 'data', status: 200, data: { ok: true } })
       }),
     )
