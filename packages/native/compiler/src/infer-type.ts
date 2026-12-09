@@ -819,6 +819,16 @@ export function typeIsFunctionOrOptionalFunction(t: TypeIR | undefined): boolean
   return t !== undefined && unwrapOptionalType(t).kind === 'function'
 }
 
+/**
+ * A property type a literal may OMIT: `undefined`, or a union with an `undefined` branch (`f?: T`, `f: T | undefined`,
+ * `f?: T | null`). Not `T | null`: omitting that property is a TypeScript error, so a struct whose omitted property is
+ * `T | null` is not the literal's type, and picking it would make the compiler write a `null` the source never did.
+ * The struct-literal resolution rungs (by subset, by an expected type) test the properties a literal omits with this.
+ */
+export function typeAdmitsAbsent(t: TypeIR): boolean {
+  return t.kind === 'undefined' || (t.kind === 'union' && t.branches.some((b) => b.kind === 'undefined'))
+}
+
 export function typeIsOptional(t: TypeIR): boolean {
   if (t.kind === 'null' || t.kind === 'undefined') return true
   return (
@@ -853,6 +863,7 @@ export function isValueAccessorForFunction(value: ExprIR, expected: TypeIR | und
   if (fn.kind !== 'function' || fn.params.length !== 0) return false
   if (ctx.signals.has(value.name) || ctx.computeds.has(value.name)) return true
   const ext = ctx.extDecls?.get(value.name)
+
   return ext !== undefined && !pluginDeclIsCallable(ext) && pluginValueType(ext) !== undefined
 }
 
@@ -1158,6 +1169,40 @@ function forEachNestedBody(s: StatementIR, visit: (body: StatementIR[]) => void)
   for (const body of childStatementLists(s)) visit(body)
 }
 
+/**
+ * The spread-free object literal a body-local was initialized with, when nothing in its scope reassigns the local or
+ * writes to (or deletes) one of its properties: keyed WEAKLY by the local's own type object in `locals` (a fresh one
+ * per binding), so a copy of the `locals` map (a nested scope, a cloned ctx) keeps the association, a rebinding of the
+ * name replaces it, and an entry lives exactly as long as some scope holds that type. What the local holds was written
+ * by that literal: see `EmitContext.localLiteral`.
+ */
+const localLiterals = new WeakMap<TypeIR, Extract<ExprIR, { kind: 'object' }>>()
+
+/** The object literal the body-local `name` was initialized with (and never changed from), in `ctx`'s scope. */
+export function localObjectLiteral(name: string, ctx: InferenceCtx): Extract<ExprIR, { kind: 'object' }> | undefined {
+  const t = ctx.locals.get(name)
+  return t === undefined ? undefined : localLiterals.get(t)
+}
+
+/** Whether a statement in `stmts` (at any depth) reassigns `name`, or writes to or deletes a property of it. */
+function changesLocal(stmts: readonly StatementIR[], name: string): boolean {
+  const rootOf = (e: unknown): string | undefined => {
+    let x = e as { kind?: string; object?: unknown; inner?: unknown; name?: string } | undefined
+    while (x !== undefined && (x.kind === 'member' || x.kind === 'index' || x.kind === 'paren')) x = (x.kind === 'paren' ? x.inner : x.object) as typeof x
+    return x?.kind === 'identifier' ? x.name : undefined
+  }
+  const walk = (node: unknown): boolean => {
+    if (typeof node !== 'object' || node === null) return false
+    if (Array.isArray(node)) return node.some(walk)
+    const n = node as { kind?: string; target?: unknown; op?: string; argument?: unknown }
+    if (n.kind === 'assign' && rootOf(n.target) === name) return true
+    if ((n.kind === 'unary' || n.kind === 'update') && (n.op === 'delete' || n.kind === 'update') && rootOf(n.argument) === name) return true
+    return Object.values(node).some(walk)
+  }
+
+  return walk(stmts)
+}
+
 export function seedHandlerLocals(
   stmts: StatementIR[],
   ctx: InferenceCtx,
@@ -1169,7 +1214,16 @@ export function seedHandlerLocals(
       const t = inferType(s.expr, ctx)
       // The ANNOTATION is evidence the initializer's inference may lack —
       // `const out: Double[] = []` seeded unknown from the empty literal.
-      ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t)
+      const local = t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t
+      let init = s.expr
+      while (init.kind === 'paren') init = init.inner
+      if (init.kind === 'object' && (init.spreads === undefined || init.spreads.length === 0) && s.mutable !== true && !changesLocal(stmts, s.name)) {
+        const own: TypeIR = { ...local }
+        localLiterals.set(own, init)
+        ctx.locals.set(s.name, own)
+      } else {
+        ctx.locals.set(s.name, local)
+      }
     }
     // `let lo: Double` (assigned later, per branch): the annotation is its only type. Unseeded, `hi - lo` after it
     // inferred unknown and every numeric use converted it again.
@@ -2395,11 +2449,13 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         // When the left resolves to a concrete non-optional type, that's the
         // result. Otherwise the fallback (right) carries the type — the more
         // literal side (`quotes.data() ?? []` → the `[]` array type).
-        // `a ?? null` (the web's undefined → null) is still optional: the fallback IS the absence.
+        // `a ?? null` (the web's undefined → null) is still optional: the fallback IS the absence. `a ?? undefined`
+        // (null → undefined) is too, with the nil the source wrote.
         if (expr.right.kind === 'literal' && expr.right.value === null && unwrapped.kind !== 'unknown') {
-          return { kind: 'union', branches: [unwrapped, { kind: 'null' }] }
+          return { kind: 'union', branches: [unwrapped, expr.right.undefined === true ? { kind: 'undefined' } : { kind: 'null' }] }
         }
         if (unwrapped.kind !== 'unknown' && !typeIsOptional(unwrapped)) return unwrapped
+
         return inferType(expr.right, ctx)
       }
       if (expr.kind === 'logical' && expr.op === '||') {
@@ -2449,6 +2505,11 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       }
       const t = normalizeNumericAlias(inferType(expr.then, branchCtx(true)))
       const o = normalizeNumericAlias(inferType(expr.otherwise, branchCtx(false)))
+      // `c ? v : undefined` / `c ? v : null` (and nested, parenthesised, `as`-cast forms) is `T | undefined` /
+      // `T | null`, as TypeScript types it: the nil branch typed nothing, so the ternary degraded to `unknown`, and a
+      // const holding it lost its optionality (a schema read its nil as neither).
+      const withNil = ternaryWithNil(expr.then, t, expr.otherwise, o)
+      if (withNil !== undefined) return withNil
       if (t.kind === o.kind) {
         // Mixed Int/Double numeric branches — `cond ? 1 : 2.5` unifies to
         // Double in JS (and Swift, which types both integer + float LITERAL
@@ -2485,6 +2546,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const lit = x.kind === 'paren' ? x.inner : x
         if (st.kind !== 'typeRef' || lit.kind !== 'object' || (lit.spreads?.length ?? 0) > 0) return false
         const fields = ctx.structs.get(st.name)
+
         return fields !== undefined && lit.fields.length > 0 && lit.fields.every((f) => fields.has(f.name))
       }
       if (literalFitsStruct(t, expr.otherwise)) return t
@@ -2514,6 +2576,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           returnType: expr.returnAnnot,
         }
       }
+
       return { kind: 'unknown' }
     case 'jsx-element':
     case 'jsx-fragment':
@@ -2770,4 +2833,33 @@ export function rootedAtExtDecl(e: ExprIR, ctx: InferenceCtx): boolean {
   let root: ExprIR = e
   while (root.kind === 'member' || root.kind === 'call') root = root.kind === 'member' ? root.object : root.callee
   return root.kind === 'identifier' && ctx.extDecls?.has(root.name) === true
+}
+
+/** The nils a branch can only be: `undefined` / `null` for the literal, both through a ternary of nils (under parentheses). */
+function nilOnlyKinds(e: ExprIR): ReadonlySet<'undefined' | 'null'> | undefined {
+  const x = e.kind === 'paren' ? e.inner : e
+  if (x.kind === 'paren') return nilOnlyKinds(x)
+  if (x.kind === 'literal' && x.value === null) return new Set([x.undefined === true ? 'undefined' : 'null'])
+  if (x.kind !== 'ternary') return undefined
+  const a = nilOnlyKinds(x.then)
+  const b = nilOnlyKinds(x.otherwise)
+
+  return a && b ? new Set([...a, ...b]) : undefined
+}
+
+/**
+ * A ternary with a nil branch, typed as the union of the other branch's type and that nil (`T | undefined`,
+ * `T | null`, both through a nested ternary of nils). Undefined when neither branch is only nil or the other is untyped.
+ */
+function ternaryWithNil(thenE: ExprIR, t: TypeIR, otherE: ExprIR, o: TypeIR): TypeIR | undefined {
+  const tn = nilOnlyKinds(thenE)
+  const on = nilOnlyKinds(otherE)
+  if ((tn === undefined) === (on === undefined)) return undefined
+  const value = tn === undefined ? t : o
+  const nils = (tn ?? on)!
+  if (value.kind === 'unknown') return undefined
+  const branches = value.kind === 'union' ? value.branches : [value]
+  const added = [...nils].filter((n) => !branches.some((b) => b.kind === n)).map((n): TypeIR => ({ kind: n }))
+
+  return added.length === 0 ? value : { kind: 'union', branches: [...branches, ...added] }
 }

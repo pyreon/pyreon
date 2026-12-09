@@ -162,7 +162,9 @@ import {
   rewriteObjectKeys,
   rewriteObjectValues,
   seedHandlerLocals,
+  localObjectLiteral,
   typeContainsFunction,
+  typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
   isInlineObjectAnnotation,
@@ -210,11 +212,14 @@ import {
   isWholeValued,
   typeWantsInteger,
 } from './integer-field-coercion'
-import { buildObjectConstFields, planObjectSpread, resolveSpreadFields } from './spread-lowering'
+import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
+import { structLiteralNilWarning } from './nil-kind'
+import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
   createKotlinEmitContext,
+  helperLiteralOf,
   type ComponentInfo,
   type KotlinEmitContext,
   type MemberEmitScope,
@@ -450,6 +455,7 @@ let _exportedNames: ReadonlySet<string> = new Set()
 function isAppComponentKotlin(tag: string): boolean {
   return _componentNames.has(tag) || _importedComponentNames.has(tag)
 }
+
 /**
  * Each component's data classes from its PROP types, rendered before any component is emitted — emit-swift's
  * `_componentSynth` twin. The component's own emit starts from this list, so the classes are still declared with it.
@@ -464,6 +470,8 @@ let _moduleViewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
+/** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
+let _activeFunctionName: string | undefined
 
 let _signalEnumTypes: Map<string, string> = new Map()
 let _activeEnumType: string | undefined
@@ -517,6 +525,23 @@ function emitAsStringParameter(value: ExprIR, at: number): string {
  * reached kotlinc. The Swift twin resolves both rungs to one struct name and
  * coerces in a single place; this is that place for Kotlin.
  */
+/**
+ * Twin of the Swift `warnStructLiteralNil`: an object literal constructing the data class `structName` (declared field
+ * types `fieldT`) whose written nil for a key is not the declared one is warned by name (see `nil-kind.ts`).
+ */
+function warnStructLiteralNilKotlin(structName: string, fields: readonly { name: string; value: ExprIR }[], fieldT: ReadonlyMap<string, TypeIR>): void {
+  // Only a DECLARED struct can disagree with the literal: one the compiler synthesized takes its property types from
+  // the literals themselves (a merge of rows that omit a key and rows that write \`null\` is its own choice, not the
+  // user's, and there is no declaration to annotate).
+  if (!_declaredStructs.some((st) => st.name === structName)) return
+  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _kotlinExprInferCtx), {
+    location: sourceLocationOf(fields),
+    scope: _activeFunctionName ?? (_activeComponentName !== '' ? _activeComponentName : undefined),
+    omitted: [...fieldT.keys()].filter((name) => !fields.some((f) => f.name === name)),
+  })
+  if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
+}
+
 function kotlinStructCtorArgs(
   fields: { name: string; value: ExprIR }[],
   structName: string,
@@ -527,9 +552,12 @@ function kotlinStructCtorArgs(
     _synthExprStructs.find((st) => st.name === structName) ??
     _synthStateClassesKotlin.get(structName)
   const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
+  // The ONE struct-literal funnel: a key whose written nil is not the nil the struct declares is named.
+  warnStructLiteralNilKotlin(structName, fields, fieldT)
   // Kotlin evaluates named arguments in the order WRITTEN, so a reorder that would move two effectful values
   // (`{ a: f(), b: g() }` into a class declared `b, a`) keeps the literal's source order — JavaScript's order.
   const declared = orderFieldsByStructK(fields, structName)
+
   return (reorderChangesEffects(fields, declared) ? fields : declared)
     .map((f) => {
       const ft = fieldT.get(f.name)
@@ -732,7 +760,7 @@ function typeWantsFloat(t: TypeIR): boolean {
  */
 let _expectedTypeKotlin: TypeIR | undefined
 
-/** The struct `_expectedTypeKotlin` names, when it accepts the literal's fields (every unset field optional). */
+/** The struct `_expectedTypeKotlin` names, when it accepts the literal's fields (every unset field may be absent). */
 function expectedStructForKotlin(fields: readonly { name: string }[]): string | null {
   const t = _expectedTypeKotlin
   if (t === undefined || t.kind !== 'typeRef') return null
@@ -740,7 +768,7 @@ function expectedStructForKotlin(fields: readonly { name: string }[]): string | 
   if (st === undefined) return null
   const given = new Set(fields.map((f) => f.name))
   for (const g of given) if (!st.fields.some((f) => f.name === g)) return null
-  for (const f of st.fields) if (!given.has(f.name) && !typeIsOptional(f.type)) return null
+  for (const f of st.fields) if (!given.has(f.name) && !typeAdmitsAbsent(f.type)) return null
 
   return st.name
 }
@@ -1056,6 +1084,8 @@ function kotlinModuleAlias(name: string): string {
  * `derivedStateOf` mostly self-infers, but a helper call in a typed position
  * still benefits). */
 let _helperReturns: Map<string, TypeIR> = new Map()
+/** The file-scope helpers by name (what `EmitContext.helperLiteral` reads). */
+let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
 let _helperParamTypesKotlin: Map<string, TypeIR[]> = new Map()
@@ -1281,6 +1311,7 @@ export function emitKotlin(
   // free-function call in ANY component.
   _helperFnNames = new Set(typedHelpers.map((h) => h.name))
   _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypesKotlin = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
   _valueArgHelperNames = namesTakingAValue(typedHelpers)
@@ -1715,6 +1746,7 @@ function emitKotlinStruct(s: StructIR): string {
       // A rewritten name (the empty key, an unquotable one) keeps its JSON key.
       const key = serializable ? kotlinSerialName(f.name) : undefined
       const serialName = key === undefined ? '' : `@SerialName(${kotlinStr(key)}) `
+
       return `${serialName}${kotlinDateField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
     })
     .join(', ')
@@ -3103,8 +3135,14 @@ function kotlinParamType(t: TypeIR, ctx: KotlinCtx | undefined, name: string): s
 }
 
 function emitKotlinFunction(d: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
-  // Any Kotlin function may throw — the error reaches its caller, as in JavaScript.
-  return withKotlinThrowCtx('throws', () => emitKotlinFunctionBody(d, ctx))
+  const outerFunction = _activeFunctionName
+  _activeFunctionName = d.name
+  try {
+    // Any Kotlin function may throw — the error reaches its caller, as in JavaScript.
+    return withKotlinThrowCtx('throws', () => emitKotlinFunctionBody(d, ctx))
+  } finally {
+    _activeFunctionName = outerFunction
+  }
 }
 
 function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
@@ -3155,6 +3193,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
         p.defaultValue === undefined
           ? ''
           : ` = ${namedEnum(p.type, _enumTypingKotlin) !== undefined ? emitKotlinAgainst(p.type, p.defaultValue, 0) : emitKotlinExpr(p.defaultValue, 0)}`
+
       return `${kotlinIdent(p.name)}: ${kotlinParamType(p.type, ctx, p.name)}${dflt}`
     })
     .join(', ')
@@ -3387,13 +3426,18 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         ((s.expr.kind === 'logical' && s.expr.op === '??' && s.expr.right.kind === 'literal' && s.expr.right.value === null) ||
           !typeIsOptional(inferType(s.expr, _kotlinExprInferCtx)))
       // An optional ENUM annotation over a String value keeps the binding a String (#4972): `String?`.
-      const annType =
+      const optionalEnumString =
         s.declaredType !== undefined && namedEnum(s.declaredType, _enumTypingKotlin) !== undefined && !enumTypeOfExpr(s.expr)
+      const annType = optionalEnumString
           ? 'String?'
           : s.declaredType !== undefined
             ? kotlinType(s.declaredType)
             : ''
-      const ann = (emptyLiteral || keepsOptional) && s.declaredType !== undefined ? `: ${annType}` : ''
+      // (Its value is an optional string now that `flag ? undefined : 'off'` is typed, so it is kept for the enum too.)
+      const ann =
+        (emptyLiteral || keepsOptional || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
+          ? `: ${annType}`
+          : ''
       const prevTyped = _typedLambdaLet
       if (s.expr.kind === 'arrow') _typedLambdaLet = true
       // The annotation steers an object/array literal to its named struct —
@@ -6272,6 +6316,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         if (plan !== null) {
           // An expression can be emitted more than once (type probing, then the value); name it once.
           if (plan.warn !== undefined && !_emitWarnings.includes(plan.warn)) _emitWarnings.push(plan.warn)
+          const nilWarn = spreadNilWarning(
+            plan,
+            (x) => inferType(x, _kotlinExprInferCtx),
+            (source, name) => {
+              const t = inferType(source, _kotlinExprInferCtx)
+              return t.kind === 'typeRef' ? _kotlinStructDefs.find((st) => st.name === t.name)?.fields.find((f) => f.name === name)?.type : undefined
+            },
+            (x) => emitKotlinExpr(x, indent),
+          )
+          if (nilWarn !== undefined && !_emitWarnings.includes(nilWarn)) _emitWarnings.push(nilWarn)
           // Swift twin: optionality is warned on every arm.
           if (isNullableType(inferType(plan.source, _kotlinExprInferCtx))) {
             _emitWarnings.push(
@@ -6346,7 +6400,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const subset = subsetStructName(
           e.fields.map((f) => f.name),
           _declaredStructs,
-          typeIsOptional,
+          typeAdmitsAbsent,
         )
         if (subset !== null) {
           const args = kotlinStructCtorArgs(e.fields, subset, indent)
@@ -6396,6 +6450,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
               .join(',') === fieldNames,
         )
         if (byNames !== undefined) {
+          warnStructLiteralNilKotlin(byNames.name, e.fields, new Map(byNames.fields.map((f) => [f.name, f.type])))
           const args = e.fields
             .map((f) => `${kotlinMember(f.name)} = ${emitKotlinExpr(f.value, indent)}`)
             .join(', ')
@@ -6598,6 +6653,8 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       rowType: resolveKotlinRowTypeName,
       rowFields: resolveKotlinStructFields,
       inferType: (e) => inferType(e, _kotlinExprInferCtx),
+      localLiteral: (name) => localObjectLiteral(name, _kotlinExprInferCtx),
+      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name)),
       structs: kotlinStructRegistry,
       warnOnce: (message) => {
         if (!_emitWarnings.includes(message)) _emitWarnings.push(message)
@@ -6664,7 +6721,7 @@ const kotlinStructRegistry: StructRegistry = {
       subsetStructName(
         fields.map((f) => f.name),
         _declaredStructs,
-        typeIsOptional,
+        typeAdmitsAbsent,
       ) ??
       synthLiteralStructName(
         [...fields],
@@ -9326,6 +9383,7 @@ type FrameKind = 'scroll' | 'for' | 'bounded' | 'unknown'
 function isScrollerFrame(kind: FrameKind | undefined): kind is 'scroll' | 'for' {
   return kind === 'scroll' || kind === 'for'
 }
+
 /**
  * Per axis, the nearest frame a component puts around one of its slots. The slot's content is emitted at the CALL
  * site (`Clamp(children = { … })`), outside the component's own frames, so the call site opens these around it. An

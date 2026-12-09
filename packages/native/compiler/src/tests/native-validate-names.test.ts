@@ -71,14 +71,22 @@ function runSwiftSchema(src: string, main: string): string {
   }
 }
 
-/** The Kotlin twin, on any JDK, with the two runtime types `parse()` touches declared as PyreonSchema.kt does. */
+/** The Kotlin twin, on any JDK, with the runtime declarations `parse()` touches, as PyreonSchema.kt declares them. */
 function runKotlinSchema(src: string, main: string): string {
   const code = transform(src, { target: 'kotlin' }).code.replace(/^import .*$/gm, '').replace(/^package .*$/gm, '').replace(/^@Serializable$/gm, '')
   const runtime = [
     'sealed class PyreonSchemaError(message: String) : Exception(message) {',
-    '    data class MissingOrWrongType(val field: String, val expected: String) : PyreonSchemaError("missing $field")',
+    '    data class Missing(val field: String, val expected: String, val nullable: Boolean = false) : PyreonSchemaError("missing $field")',
+    '    data class WrongType(val field: String, val expected: String) : PyreonSchemaError("wrong type $field")',
     '    data class ConstraintViolation(val field: String, val rule: String) : PyreonSchemaError("violated $rule")',
+    '    companion object {',
+    '        fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =',
+    '            if (!input.containsKey(field)) Missing(field, expected) else WrongType(field, expected)',
+    '    }',
     '}',
+    'fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean =',
+    '    input.containsKey(key) && !(acceptsNull && input[key] == null)',
+    'fun pyreonSchemaIsNull(value: Any?): Boolean = value == null',
   ].join('\n')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-names-kotlin-'))
   try {

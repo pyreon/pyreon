@@ -60,6 +60,25 @@ export interface ComponentInfo {
   isDeclared(tag: string): boolean
 }
 
+/** See `EmitContext.helperLiteral`. */
+export interface HelperLiteral {
+  readonly literal: Extract<ExprIR, { kind: 'object' }>
+  readonly params: readonly { readonly name: string; readonly type: TypeIR }[]
+  /** The helper's return type: the struct its literal is constructed as. */
+  readonly returnType: TypeIR
+}
+
+/** The literal a helper's body is (`return { … }`, no spreads), with its parameters; undefined for any other body. */
+export function helperLiteralOf(decl: Extract<DeclIR, { kind: 'function' }> | undefined): HelperLiteral | undefined {
+  const only = decl?.body.length === 1 ? decl.body[0] : undefined
+  if (only?.kind !== 'return' || only.expr === undefined) return undefined
+  let x = only.expr
+  while (x.kind === 'paren') x = x.inner
+  if (x.kind !== 'object' || (x.spreads !== undefined && x.spreads.length > 0)) return undefined
+
+  return { literal: x, params: decl!.params.map((p) => ({ name: p.name, type: p.type })), returnType: decl!.returnType }
+}
+
 /**
  * The struct registry the emitter keeps for the file: structs the source
  * declared, and the ones synthesised for object literals. A plugin that builds
@@ -142,6 +161,10 @@ export interface EmitContextBackendExtras {
   rowFields(element: TypeIR): readonly { name: string; type: TypeIR }[]
   /** The emitter's expression-type inference over the active component. */
   inferType(e: ExprIR): TypeIR
+  /** The spread-free object literal the body-local `name` was initialized with, in the scope being emitted. */
+  localLiteral(name: string): Extract<ExprIR, { kind: 'object' }> | undefined
+  /** The object literal the file-scope helper `name` returns as its whole body, with the helper's parameters. */
+  helperLiteral(name: string): HelperLiteral | undefined
   /** The file's struct registry. */
   structs: StructRegistry
   /** Push `message` unless the sink already holds it. */
@@ -340,6 +363,17 @@ export interface EmitContext {
   rowFields(element: TypeIR): readonly { name: string; type: TypeIR }[]
   /** The type the emitter infers for `e` in the active component. */
   inferType(e: ExprIR): TypeIR
+  /**
+   * The object literal a body-local `const` / `let` (`name`) was initialized with, when it is one with no spreads, in
+   * the function or handler being emitted (`undefined` otherwise). The literal says which struct the local was emitted
+   * as (`structs.forLiteralFields`) where the type inference names none (a struct picked by subset, or synthesized).
+   */
+  localLiteral(name: string): Extract<ExprIR, { kind: 'object' }> | undefined
+  /**
+   * The object literal a file-scope helper returns when its whole body is `return { … }` (no spreads), with the
+   * helper's parameters (what the literal's values refer to): what a call to it holds was written by that literal.
+   */
+  helperLiteral(name: string): HelperLiteral | undefined
   /** The file's struct registry (declared and synthesised structs). */
   readonly structs: StructRegistry
   /** Report a limitation unless the exact message was already reported. */
@@ -491,6 +525,8 @@ export function createEmitContext(
     rowType: (element) => (backend.rowType ?? (() => missing('rowType')))(element),
     rowFields: (element) => (backend.rowFields ?? (() => missing('rowFields')))(element),
     inferType: (e) => (backend.inferType ?? (() => missing('inferType')))(e),
+    localLiteral: (name) => backend.localLiteral?.(name),
+    helperLiteral: (name) => backend.helperLiteral?.(name),
     structs: backend.structs ?? {
       forTypeFields: () => missing('structs'),
       forLiteralFields: () => missing('structs'),

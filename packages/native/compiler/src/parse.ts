@@ -98,6 +98,7 @@ import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
 import { typeShapeKey, lowerRouteParams } from './expr-utils'
 import { bodyReturnsValue } from './async-function'
+import { recordSourceLocation } from './source-location'
 
 // oxc-parser's typed AST is rich; for Phase 0 we walk it loosely via
 // `any` to keep the parser readable. As the IR coverage grows we can
@@ -7064,13 +7065,20 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
           // optional TS one — every call/literal site omitting it failed the
           // real compile. An already-optional type (`x?: string | undefined`)
           // is left as-is — no double wrap.
-          const isAlreadyOptional =
-            fieldType.kind === 'union' &&
-            fieldType.branches.some((b) => b.kind === 'undefined' || b.kind === 'null')
-          const type =
-            m.optional === true && !isAlreadyOptional
-              ? ({ kind: 'union', branches: [fieldType, { kind: 'undefined' }] } as TypeIR)
-              : fieldType
+          //
+          // `x?: string | null` keeps its `undefined` too (flat, as one more branch): the native type is the same
+          // `T?`, but what a nil MEANS differs (an absent key or `null`), and a schema reading a typed value needs it.
+          // That branch is marked `optionalMember`: the one native nil cannot say which it was, so text keeps
+          // printing it as `null`, as it did when the `?` was dropped here.
+          const hasUndefined = fieldType.kind === 'union' && fieldType.branches.some((b) => b.kind === 'undefined')
+          const hasNull = fieldType.kind === 'union' && fieldType.branches.some((b) => b.kind === 'null')
+          const added: TypeIR = hasNull ? { kind: 'undefined', optionalMember: true } : { kind: 'undefined' }
+          const type: TypeIR =
+            m.optional !== true || hasUndefined
+              ? fieldType
+              : fieldType.kind === 'union'
+                ? { kind: 'union', branches: [...fieldType.branches, added] }
+                : { kind: 'union', branches: [fieldType, added] }
 
           return { name: memberName(m)!, type }
         })
@@ -7377,7 +7385,8 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // unresolved reference on both targets. (The TYPE-level
       // `undefined` is a separate TypeIR kind, handled in the type
       // emitters.)
-      if (node.name === 'undefined') return { kind: 'literal', value: null }
+      // `undefined: true` keeps which nil the source wrote, for the readers that must tell them apart (see ExprIR).
+      if (node.name === 'undefined') return { kind: 'literal', value: null, undefined: true }
       const pluginAlias = ctx.pluginAliases.get(node.name as string)
       if (pluginAlias !== undefined) return structuredClone(pluginAlias)
       // Hook-field-alias lowering: a name bound via `const { data } =
@@ -7902,7 +7911,14 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
             afterSpreads: spreads.length,
           })
         } else if (p.type === 'SpreadElement') {
-          spreads.push(parseExpr(p.argument, ctx))
+          // A spread's operand is part of the enclosing literal, never a value of its own: an empty `{}` in it
+          // (`...(c ? { tag: null } : {})`) contributes nothing, which the spread lowerings write as such.
+          _objectLiteralDepth++
+          try {
+            spreads.push(parseExpr(p.argument, ctx))
+          } finally {
+            _objectLiteralDepth--
+          }
         } else {
           // What is left is a NUMERIC-literal key (`{ 1: 'a' }`) — neither an
           // identifier nor a string. It was dropped with no signal, the same
@@ -7946,7 +7962,11 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
         )
       }
 
-      return spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }
+      const literal: ExprIR = spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }
+      recordSourceLocation(literal, locOf(node, ctx))
+      recordSourceLocation(fields, locOf(node, ctx))
+
+      return literal
     }
     case 'ParenthesizedExpression': {
       // Parens around JSX in source (`return (<X>...)`) are syntactic

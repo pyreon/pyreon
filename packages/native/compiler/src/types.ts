@@ -601,7 +601,12 @@ export type TypeIR =
   | { kind: 'set'; element: TypeIR }
   | { kind: 'object'; fields: { name: string; type: TypeIR }[] }
   | { kind: 'null' }
-  | { kind: 'undefined' }
+  /**
+   * `optionalMember`: the `undefined` a `?` adds to a property whose declared type already admits `null`
+   * (`x?: T | null`). Its nil is ONE native `T?` either way, so text keeps printing it as `null` (`optional-text.ts`),
+   * while a schema reading the typed value still sees that it may be absent. Emitters ignore it; it is set nowhere else.
+   */
+  | { kind: 'undefined'; optionalMember?: true }
   /**
    * Union types — `string | number`, `Foo | null` (nullable), etc.
    * The branches are flat (no nested unions); the type mapper handles
@@ -636,7 +641,12 @@ export type ExprIR =
   // refinement post-pass when a reduce accumulates a Double column, so
   // the seed type matches (`reduce(0.0, …)` not `reduce(0, …)`). Additive
   // — absent/false renders the literal verbatim (the existing behaviour).
-  | { kind: 'literal'; value: string | number | boolean | null; float?: boolean }
+  //
+  // `undefined: true` marks a `null` literal written as `undefined` in the source. Both targets have one nil, so every
+  // emitter ignores it and prints the same nil; only a reader that must tell the web's two nils apart reads it (a
+  // schema's `parse({ f: undefined })`, where `undefined` is an absent key and `null` a value). `moduleTag` hashes the
+  // node without it, so no synthesized name moves.
+  | { kind: 'literal'; value: string | number | boolean | null; float?: boolean; undefined?: true }
   | { kind: 'identifier'; name: string }
   /**
    * `f(args)` — a plain call, OR `f?.(args)` when `optional: true` (the

@@ -1129,16 +1129,31 @@ public enum PyreonJSON {
 // throws / returns these; they live in the runtime so two schema-bearing
 // files in one target cannot both declare them.
 public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
-    case missingOrWrongType(field: String, expected: String)
+    /// The key is absent (or holds \`undefined\`) where the field requires a value. \`nullable\`: the field is
+    /// \`.nullable()\`, which accepts a \`null\` and still requires the key, the most common surprise.
+    case missing(field: String, expected: String, nullable: Bool = false)
+    /// The key holds a value of the wrong type (a \`null\` included, for a field that accepts none).
+    case wrongType(field: String, expected: String)
     case constraintViolation(field: String, rule: String)
     case unknown
+
+    /// The failure of reading \`field\` from \`input\`: \`missing\` when there is no value at all, else \`wrongType\`.
+    public static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError {
+        let raw = input[field]
+        return raw == nil || raw is PyreonUndefined ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
+    }
 
     /// The same text Kotlin's PyreonSchemaError carries as its message, so a caught Pet.parse(x) failure
     /// reads identically on both targets (e.message in the shared source).
     public var errorDescription: String? {
         switch self {
-        case let .missingOrWrongType(field, expected):
-            return "Field '\\(field)' missing or wrong type (expected \\(expected))"
+        case let .missing(field, expected, nullable):
+            if nullable {
+                return "Field '\\(field)' is missing (expected \\(expected) or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent"
+            }
+            return "Field '\\(field)' is missing (expected \\(expected))"
+        case let .wrongType(field, expected):
+            return "Field '\\(field)' has the wrong type (expected \\(expected))"
         case let .constraintViolation(field, rule):
             return "Field '\\(field)' violated constraint '\\(rule)'"
         case .unknown:
@@ -1205,7 +1220,8 @@ public struct PyreonValidationResult<T> {
 /// The failing field of a native schema error (\`""\` when it names none).
 func pyreonIssueField(_ e: Error) -> String {
     switch e as? PyreonSchemaError {
-    case let .missingOrWrongType(field, _)?: return field
+    case let .missing(field, _, _)?: return field
+    case let .wrongType(field, _)?: return field
     case let .constraintViolation(field, _)?: return field
     default: return ""
     }
@@ -1239,6 +1255,97 @@ public func pyreonValidationResult<T>(_ parse: () throws -> T) -> PyreonValidati
 public func pyreonSchemaInput<T: Encodable>(_ value: T) -> [String: Any] { [:] }
 public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] { value }
 public func pyreonSchemaValue<T: Encodable>(_ value: T) -> Any { value }
+// Copied VERBATIM from PyreonSchema.swift (schema-stub-parity.test.ts): a typed argument's per-property nil rules.
+public final class PyreonSchemaNils {
+    public let absent: Set<String>
+    public let nulls: Set<String>
+    public let nested: [String: PyreonSchemaNils]
+    public let each: PyreonSchemaNils?
+    public let nilValues: String?
+
+    public init(absent: Set<String> = [], nulls: Set<String> = [], nested: [String: PyreonSchemaNils] = [:], each: PyreonSchemaNils? = nil, nilValues: String? = nil) {
+        self.absent = absent
+        self.nulls = nulls
+        self.nested = nested
+        self.each = each
+        self.nilValues = nilValues
+    }
+
+    /// \`value\` (a converted typed value) with each nil property resolved.
+    public func apply(_ value: Any) -> Any {
+        if let list = value as? [Any] { return list.map(apply) }
+        guard var object = value as? [String: Any] else { return value }
+        if let each { object = object.mapValues(each.apply) }
+        if let nilValues {
+            for (key, v) in object where v is NSNull || v is PyreonTypedNil {
+                object[key] = pyreonSchemaNilValue(nilValues)
+            }
+        }
+        for key in absent where object[key] is PyreonTypedNil { object.removeValue(forKey: key) }
+        for key in nulls where object[key] is PyreonTypedNil { object[key] = NSNull() }
+        for (key, rules) in nested {
+            if let inner = object[key] { object[key] = rules.apply(inner) }
+        }
+        return object
+    }
+}
+public func pyreonSchemaNilValue(_ rule: String) -> Any {
+    rule == "null" ? NSNull() : PyreonUndefined()
+}
+public func pyreonSchemaInput<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> [String: Any] { [:] }
+public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> Any { value }
+public func pyreonSchemaWithUndefined(_ object: [String: Any?], _ keys: Set<String>) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for (key, value) in object {
+        if let value { out[key] = value } else { out[key] = keys.contains(key) ? PyreonUndefined() : NSNull() }
+    }
+    return out
+}
+public func pyreonSchemaSpread(_ parts: [Any]) -> [String: Any] {
+    var out: [String: Any] = [:]
+    for part in parts {
+        guard let object = part as? [String: Any] else { continue }
+        for (key, value) in object { out[key] = value }
+    }
+    return out
+}
+public func pyreonSchemaUntyped(_ value: Any) -> Any {
+    pyreonSchemaOptional(value) ?? PyreonUndefined()
+}
+public func pyreonSchemaObject(_ input: [String: Any]?) throws -> [String: Any] {
+    guard let input else { throw PyreonSchemaError.wrongType(field: "", expected: "object") }
+    return input
+}
+public func pyreonSchemaOptional(_ value: Any) -> Any? {
+    let mirror = Mirror(reflecting: value)
+    guard mirror.displayStyle == .optional else { return value }
+    return mirror.children.first.flatMap { pyreonSchemaOptional($0.value) }
+}
+public func pyreonSchemaSettled(_ value: Any) -> Any {
+    if let list = value as? [Any] { return list.map(pyreonSchemaSettled) }
+    guard let object = value as? [String: Any] else { return value }
+    var out: [String: Any] = [:]
+    for (key, v) in object where !(v is PyreonTypedNil) { out[key] = pyreonSchemaSettled(v) }
+    return out
+}
+// Copied VERBATIM from PyreonSchema.swift (schema-stub-parity.test.ts): every optional field read calls these.
+public struct PyreonTypedNil {
+    public init() {}
+}
+public struct PyreonUndefined {
+    public init() {}
+}
+public func pyreonSchemaAbsent(_ input: [String: Any], _ key: String) -> Bool {
+    guard let raw = input[key] else { return true }
+    return raw is PyreonUndefined
+}
+public func pyreonSchemaPresent(_ input: [String: Any], _ key: String, acceptsNull: Bool) -> Any? {
+    guard let raw = input[key], !(raw is PyreonUndefined) else { return nil }
+    return acceptsNull && raw is NSNull ? nil : raw
+}
+public func pyreonSchemaIsNull(_ value: Any) -> Bool {
+    value is NSNull
+}
 // Mirror of PyreonWebView.swift's public surface, parameter ORDER included —
 // Swift labels are positional, so a stub that reorders them accepts a call
 // the real runtime rejects.

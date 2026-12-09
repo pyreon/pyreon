@@ -150,7 +150,7 @@ export const s = zodSchema(z.object({
     // Field is optional
     expect(r.code).toContain('var nickname: String? = nil')
     // The constraint check is emitted inside the if-let block (deeper indent)
-    expect(r.code).toContain('if let raw = input["nickname"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "nickname"')
     expect(r.code).toContain('nicknameVal.utf16.count < 2')
     expect(r.code).toContain('rule: "min length 2"')
   })
@@ -166,7 +166,7 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'swift' })
     expect(r.code).toContain('var contact: String? = nil')
-    expect(r.code).toContain('if let raw = input["contact"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "contact"')
     expect(r.code).toContain('contactVal.range(of: ')
     expect(r.code).toContain('rule: "email"')
   })
@@ -184,7 +184,7 @@ export const s = zodSchema(z.object({
     // Optional array
     expect(r.code).toContain('var tags: [String]? = nil')
     // Element loop is INSIDE the if-let block
-    expect(r.code).toContain('if let raw = input["tags"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "tags"')
     expect(r.code).toContain('for tagsElement in tagsVal')
     expect(r.code).toContain('tagsElement.utf16.count < 2')
     expect(r.code).toContain('rule: "min length 2 (element)"')

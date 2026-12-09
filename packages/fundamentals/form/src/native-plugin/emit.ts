@@ -132,10 +132,7 @@ const submit = (decl: ExtDecl, ctx: EmitContext): readonly string[] => {
     payload: {},
   }
   const at = ctx.target === 'swift' ? 10 : 4
-  const type: TypeIR = {
-    kind: 'object',
-    fields: formOf(decl).initialValues.map(({ key }) => ({ name: key, type: { kind: 'string' } })),
-  }
+  const type = formValuesType(decl)
   const locals = new Map([[callback.param, type]])
   const hasReturn = JSON.stringify(callback.body).includes('"kind":"return"')
   const control =
@@ -167,8 +164,16 @@ export const formDecl: DeclEmitter = {
     if (d.schemaName !== undefined) d.schemaName = renames.get(d.schemaName) ?? d.schemaName
   },
   lifecycle: { stableHost: true, earlyOrder: 0, swift: submit, kotlin: submit },
+  // `form.values()`: an object of the initial values' keys, each a string that is never nil natively (a read lowers to
+  // `values["k"] ?? ""`), so a reader such as a schema literal knows it holds a value without reading emitted text.
+  typing: { methodReturn: (decl, method) => (method === 'values' ? formValuesType(decl) : undefined) },
   swift: emitFormSwift,
   kotlin: emitFormKotlin,
+}
+
+/** The type of `form.values()` (and of `onSubmit`'s `values`): the initial values' keys, each a string. */
+export function formValuesType(decl: ExtDecl): TypeIR {
+  return { kind: 'object', fields: formOf(decl).initialValues.map(({ key }) => ({ name: key, type: { kind: 'string' } })) }
 }
 export const fieldArrayDecl: DeclEmitter = {
   legacyKind: 'fieldArray',

@@ -11,13 +11,18 @@ import type { ExprIR, TypeIR } from './types'
 /**
  * How the web spells an absent value of type `t`, or `null` when `t` is not optional. A type that admits
  * `undefined` (an optional field, `.find`, `.at`, `?.`) prints `undefined`; one that only admits `null` prints `null`.
+ *
+ * A property declared `x?: T | null` is one native `T?`, so its nil cannot say whether the web held `undefined` or
+ * `null` (a decoded JSON `null` and a missing key are the same nil). It prints `null`: the `undefined` its `?` adds is
+ * marked `optionalMember` and does not count here.
  */
 export function absentSpelling(t: TypeIR): 'undefined' | 'null' | null {
   if (t.kind === 'undefined') return 'undefined'
   if (t.kind === 'null') return 'null'
   if (t.kind !== 'union') return null
-  if (t.branches.some((b) => b.kind === 'undefined')) return 'undefined'
-  if (t.branches.some((b) => b.kind === 'null')) return 'null'
+  const nul = t.branches.some((b) => b.kind === 'null')
+  if (t.branches.some((b) => b.kind === 'undefined' && !(nul && b.optionalMember === true))) return 'undefined'
+  if (nul) return 'null'
 
   return null
 }

@@ -168,11 +168,31 @@ export function bindServices(decls: readonly DeclIR[]): Map<string, ServiceDescr
 }
 
 /**
+ * A node carrying a nil marker, as the IR was before it carried it (undefined for any other node): a literal's
+ * `undefined` flag dropped, a union's `optionalMember` branch (the `undefined` a `?` adds to `x?: T | null`) left out.
+ */
+function withoutNilMarkers(value: object): unknown {
+  const node = value as { kind?: unknown; undefined?: unknown; branches?: unknown }
+  if (node.kind === 'literal' && node.undefined === true) {
+    const { undefined: _flag, ...rest } = value as Record<string, unknown>
+    return rest
+  }
+  if (node.kind !== 'union' || !Array.isArray(node.branches)) return undefined
+  const marked = (b: unknown): boolean => (b as { optionalMember?: unknown } | null)?.optionalMember === true
+  if (!node.branches.some(marked)) return undefined
+
+  return { ...value, branches: node.branches.filter((b) => !marked(b)) }
+}
+
+/**
  * `JSON.stringify` replacer for `moduleTag`: a `service` declaration hashes as
- * the pre-descriptor `{ kind, name }` it replaced (see `legacyKind`).
+ * the pre-descriptor `{ kind, name }` it replaced (see `legacyKind`), and the two nil markers (a literal's
+ * `undefined`, a union's `optionalMember` branch) hash as the IR did before it carried them.
  */
 export function hashServiceDeclsAsLegacy(_key: string, value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
+    const nilMarked = withoutNilMarkers(value)
+    if (nilMarked !== undefined) return nilMarked
     const v = value as {
       kind?: unknown
       hook?: unknown

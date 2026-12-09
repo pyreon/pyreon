@@ -54,10 +54,13 @@ public data class PyreonHttpRequest(
      */
     val upload: PyreonHttpUpload? = null,
     /**
-     * The whole-request deadline in MILLISECONDS — `@pyreon/http`'s `timeout`.
-     * `null` leaves the executor's default. A request that runs past it fails
-     * (an `InterruptedIOException`), so the caller lands in its error state, as
-     * the web's `TimeoutError` does.
+     * The deadline in MILLISECONDS — `@pyreon/http`'s `timeout`. `null` sets
+     * none. As on the web it covers the WHOLE call ([PyreonHttpPipeline.run]):
+     * every attempt `retry` makes and every backoff wait count against it, and
+     * when it passes the call fails with [PyreonHttpTimeoutError], the web's
+     * `TimeoutError`. The executor receives each attempt with the time LEFT
+     * here, so the OkHttp default's `callTimeout` cuts the attempt in flight
+     * at the deadline.
      */
     val timeoutMs: Long? = null,
 ) {
@@ -163,6 +166,35 @@ public class PyreonHttpMessageError(
         other is PyreonHttpMessageError && other.message == message && other.status == status && other.errors == errors && other.name == name
 
     override fun hashCode(): Int = ((message.hashCode() * 31 + status) * 31 + errors.hashCode()) * 31 + name.hashCode()
+}
+
+/**
+ * `@pyreon/http`'s `TimeoutError`: the request's `timeout` passed before the
+ * call settled. The message, [name] and `toString()` are the web's, so one
+ * shared source shows the same text on both targets. An
+ * `InterruptedIOException`, the type OkHttp's own timeouts have, so code that
+ * treats those as timeouts treats this one the same way. The Swift
+ * `PyreonHttpTimeoutError`.
+ */
+public class PyreonHttpTimeoutError(
+    /** The request's `timeout` in milliseconds. */
+    public val timeoutMs: Long,
+    method: String,
+    url: String,
+) : java.io.InterruptedIOException(
+    "[Pyreon] $method ${PyreonHttpPipeline.redactUrl(url)} timed out after ${timeoutMs}ms. " +
+        "Pass `timeout` to raise it, or `timeout: false` to disable.",
+) {
+    /** The web error's `name`. */
+    public val name: String = "TimeoutError"
+
+    /** `String(error)` on the web: `TimeoutError: <message>`. */
+    override fun toString(): String = "$name: $message"
+
+    override fun equals(other: Any?): Boolean =
+        other is PyreonHttpTimeoutError && other.timeoutMs == timeoutMs && other.message == message
+
+    override fun hashCode(): Int = timeoutMs.hashCode() * 31 + message.hashCode()
 }
 
 /** The error `@pyreon/feature` throws for this (non-2xx) answer to `method url` (`url` as the web's message spells it). */
@@ -450,7 +482,7 @@ public object PyreonHttp {
         middleware: List<PyreonHttpMiddleware> = emptyList(),
     ): PyreonHttpResponse {
         val exec = executor ?: fallback ?: throw PyreonHttpError.NoExecutor()
-        if (middleware.isEmpty()) return exec.send(request)
+        // Through the pipeline even with no middleware: it owns the call's deadline.
         return PyreonHttpPipeline.run(request, middleware) { exec.send(it) }
     }
 
@@ -784,6 +816,12 @@ public class PyreonHttpPipelineEnv(
     public val now: () -> Double,
     public val log: (String, Double) -> Unit,
     public val isDebug: Boolean,
+    /**
+     * A MONOTONIC clock in milliseconds, for the call's deadline: a wall-clock step (NTP, the user changing the time)
+     * must not end or extend a call. Defaults to [now], so a test's fake clock drives both; the live env reads
+     * `System.nanoTime()`. [now] stays the wall clock, which an HTTP-date `Retry-After` is measured against.
+     */
+    public val clock: () -> Double = now,
 ) {
     public companion object {
         /**
@@ -806,6 +844,7 @@ public class PyreonHttpPipelineEnv(
                 now = { System.currentTimeMillis().toDouble() },
                 log = { line, ms -> println("$line (${Math.round(ms)}ms)") },
                 isDebug = debugBuild,
+                clock = { System.nanoTime() / 1_000_000.0 },
             )
     }
 }
@@ -814,14 +853,63 @@ public object PyreonHttpPipeline {
     /** The request as the chain sees it: one box, mutated in place. */
     private class Box(var request: PyreonHttpRequest)
 
-    /** Run [request] through [middleware] (outermost first) into [transport]. */
+    /**
+     * Run [request] through [middleware] (outermost first) into [transport],
+     * within the request's `timeoutMs`.
+     *
+     * The deadline is the web client's: ONE for the whole call, fixed before
+     * the outermost layer, so every attempt `retry` makes and every backoff
+     * wait count against it. It is enforced where time is spent, with no timer
+     * of its own: an attempt starts only while time is left and reaches the
+     * transport with `timeoutMs` = the time LEFT (OkHttp's `callTimeout` then
+     * cancels the attempt in flight at the deadline; its timeout surfaces as
+     * [PyreonHttpTimeoutError]), and a backoff wait that would end past the
+     * deadline waits only until it, then fails with [PyreonHttpTimeoutError].
+     * `retry` never replays it. Without a `timeoutMs` the chain runs as is.
+     */
     @JvmStatic
     public fun run(
         request: PyreonHttpRequest,
         middleware: List<PyreonHttpMiddleware>,
         env: PyreonHttpPipelineEnv = PyreonHttpPipelineEnv.live,
         transport: (PyreonHttpRequest) -> PyreonHttpResponse,
-    ): PyreonHttpResponse = dispatch(0, Box(request), middleware, env, transport)
+    ): PyreonHttpResponse {
+        val ms = request.timeoutMs
+        if (ms == null || ms <= 0) return dispatch(0, Box(request), middleware, env, transport)
+        val box = Box(request)
+        val deadline = env.clock() + ms
+        val timedOut = { PyreonHttpTimeoutError(ms, box.request.method.verb, box.request.url) }
+        val bounded = PyreonHttpPipelineEnv(
+            sleep = { wait ->
+                val left = deadline - env.clock()
+                if (wait >= left) {
+                    env.sleep(maxOf(left, 0.0))
+                    throw timedOut()
+                }
+                env.sleep(wait)
+            },
+            random = env.random,
+            now = env.now,
+            log = env.log,
+            isDebug = env.isDebug,
+            clock = env.clock,
+        )
+        return dispatch(0, box, middleware, bounded) { req ->
+            val left = Math.ceil(deadline - env.clock()).toLong()
+            if (left <= 0) throw timedOut()
+            try {
+                transport(req.copy(timeoutMs = left))
+            } catch (error: java.io.InterruptedIOException) {
+                // The attempt's `callTimeout` (set to the time left) IS the deadline, and fires once it has passed; so
+                // does any other timeout that lands after it. Before the deadline an `InterruptedIOException` is not
+                // the call's timeout (a connect / read / write `SocketTimeoutException`, or the thread interrupted),
+                // and it is rethrown as it is.
+                if (error is PyreonHttpTimeoutError) throw error
+                if (env.clock() >= deadline) throw timedOut().apply { initCause(error) }
+                throw error
+            }
+        }
+    }
 
     private fun dispatch(
         index: Int,

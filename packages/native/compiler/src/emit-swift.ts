@@ -171,7 +171,9 @@ import {
   rewriteObjectKeys,
   rewriteObjectValues,
   seedHandlerLocals,
+  localObjectLiteral,
   typeContainsFunction,
+  typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
   isInlineObjectAnnotation,
@@ -219,11 +221,14 @@ import {
   isWholeValued,
   typeWantsInteger,
 } from './integer-field-coercion'
-import { buildObjectConstFields, planObjectSpread, resolveSpreadFields } from './spread-lowering'
+import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
+import { structLiteralNilWarning } from './nil-kind'
+import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
   createSwiftEmitContext,
+  helperLiteralOf,
   type ComponentInfo,
   type HostStateSlot,
   type MemberEmitScope,
@@ -450,6 +455,7 @@ let _exportedNames: ReadonlySet<string> = new Set()
 function isAppComponentSwift(tag: string): boolean {
   return _componentNames.has(tag) || _importedComponentNames.has(tag)
 }
+
 /** The slots of the component being emitted, by prop name. */
 let _activeSlots: Map<string, SlotProp> = new Map()
 /** Optional slots of the active component emitted as REQUIRED (the fallback) — invoked without `?`. */
@@ -467,6 +473,8 @@ let _moduleViewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
+/** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
+let _activeFunctionName: string | undefined
 
 /**
  * Struct name → sorted-field-names key. Phase 2 follow-up to the
@@ -766,7 +774,24 @@ function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emit
   return swiftEnumRaw(value, emitted) ?? emitted
 }
 
-/** The struct `_expectedType` names, when it accepts the literal's fields (every unset field optional). */
+/**
+ * An object literal constructing the struct `structName` (declared field types `fieldT`): any key whose written nil is
+ * not the one the struct declares is warned by name (see `nil-kind.ts`). Every struct-literal emit calls this.
+ */
+function warnStructLiteralNil(structName: string, fields: readonly { name: string; value: ExprIR }[], fieldT: ReadonlyMap<string, TypeIR>): void {
+  // Only a DECLARED struct can disagree with the literal: one the compiler synthesized takes its property types from
+  // the literals themselves (a merge of rows that omit a key and rows that write \`null\` is its own choice, not the
+  // user's, and there is no declaration to annotate).
+  if (!_declaredStructs.some((st) => st.name === structName)) return
+  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _activeInferCtx), {
+    location: sourceLocationOf(fields),
+    scope: _activeFunctionName ?? (_activeComponentName !== '' ? _activeComponentName : undefined),
+    omitted: [...fieldT.keys()].filter((name) => !fields.some((f) => f.name === name)),
+  })
+  if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
+}
+
+/** The struct `_expectedType` names, when it accepts the literal's fields (every unset field may be absent). */
 function expectedStructFor(fields: readonly { name: string }[]): string | null {
   const t = _expectedType
   if (t === undefined || t.kind !== 'typeRef') return null
@@ -774,7 +799,7 @@ function expectedStructFor(fields: readonly { name: string }[]): string | null {
   if (st === undefined) return null
   const given = new Set(fields.map((f) => f.name))
   for (const g of given) if (!st.fields.some((f) => f.name === g)) return null
-  for (const f of st.fields) if (!given.has(f.name) && !typeIsOptional(f.type)) return null
+  for (const f of st.fields) if (!given.has(f.name) && !typeAdmitsAbsent(f.type)) return null
 
   return st.name
 }
@@ -922,6 +947,8 @@ function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): s
 /** File-scope helper name → return type, assigned onto each component's infer
  * ctx so a computed over a helper call infers its return type (not `Any`). */
 let _helperReturns: Map<string, TypeIR> = new Map()
+/** The file-scope helpers by name (what `EmitContext.helperLiteral` reads). */
+let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
 /** Top-level helper name → its parameter types; steers an object-literal ARGUMENT to the parameter's named struct. */
@@ -1471,6 +1498,7 @@ export function emitSwift(
   // Helper name → return type, so a computed over a helper call
   // (`computed(() => dbl(21))`) infers `Int` instead of `Any`.
   _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypes = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _exprInferCtx.helperReturns = _helperReturns
   _activeInferCtx.helperReturns = _helperReturns
@@ -3609,6 +3637,10 @@ function isClosureInit(e: ExprIR): boolean {
  * (`exprIsFunctionValued`): `const cb = c() ? f : g` and `let g: (() => string) | undefined` were emitted as `cb`, a
  * closure where a value was expected.
  */
+/** An untyped value, or an optional string (`flag ? undefined : 'off'`, typed by its branches). */
+const stringOrUntyped = (t: TypeIR): boolean =>
+  t.kind === 'unknown' || (t.kind === 'union' && t.branches.every((b) => b.kind === 'string' || b.kind === 'null' || b.kind === 'undefined'))
+
 function bindsFunction(s: { expr: ExprIR; declaredType?: TypeIR | undefined }): boolean {
   return typeIsFunctionOrOptionalFunction(s.declaredType) || isFunctionValuedHere(s.expr)
 }
@@ -3959,6 +3991,20 @@ function emitSwiftFunction(
   visibility: 'private' | 'internal' = 'private',
   inferCtx?: ReturnType<typeof buildInferenceCtx>,
 ): string {
+  const outerFunction = _activeFunctionName
+  _activeFunctionName = d.name
+  try {
+    return emitSwiftFunctionIn(d, visibility, inferCtx)
+  } finally {
+    _activeFunctionName = outerFunction
+  }
+}
+
+function emitSwiftFunctionIn(
+  d: Extract<DeclIR, { kind: 'function' }>,
+  visibility: 'private' | 'internal',
+  inferCtx: ReturnType<typeof buildInferenceCtx> | undefined,
+): string {
   // A function whose whole body returns a view is a VIEW function — see
   // render-slots.ts. Emitted as a plain `func` it returned Void, and every
   // call to it interpolated a View into a string.
@@ -3977,6 +4023,7 @@ function emitSwiftFunction(
         p.defaultValue === undefined
           ? ''
           : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
+
       return `_ ${swiftIdent(p.name)}: ${swiftParamType(p.type)}${dflt}`
     })
     .join(', ')
@@ -4162,6 +4209,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       _exprInferCtx.locals.set(s.name, s.declaredType)
       // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
       if (typeIsFunctionOrOptionalFunction(s.declaredType)) _functionNames.add(s.name)
+
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
       if (bindsFunction(s)) _functionNames.add(s.name)
@@ -4209,9 +4257,11 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         s.declaredType !== undefined &&
         typeIsOptional(s.declaredType) &&
         namedEnum(s.declaredType, _enumTyping) !== undefined &&
-        inferType(s.expr, _activeInferCtx).kind === 'unknown'
+        stringOrUntyped(inferType(s.expr, _activeInferCtx))
+      // `let tag: string | undefined = undefined` — a bare `nil` has no type of its own, so the annotation must stay.
+      const nilInit = s.expr.kind === 'literal' && s.expr.value === null
       const ann =
-        emptyLiteral && s.declaredType !== undefined
+        (emptyLiteral || nilInit) && s.declaredType !== undefined
           ? `: ${swiftType(s.declaredType)}`
           : optionalEnumString
             ? `: ${swiftType(annotatedBindingType(s.declaredType!, _enumTyping))}`
@@ -4673,7 +4723,7 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
   const subset = subsetStructName(
     fields.map((f) => f.name),
     _declaredStructs,
-    typeIsOptional,
+    typeAdmitsAbsent,
   )
   if (subset !== null) return subset
 
@@ -7498,6 +7548,16 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         if (plan !== null) {
           // An expression can be emitted more than once (type probing, then the value); name it once.
           if (plan.warn !== undefined && !_emitWarnings.includes(plan.warn)) _emitWarnings.push(plan.warn)
+          const nilWarn = spreadNilWarning(
+            plan,
+            (x) => inferType(x, _activeInferCtx),
+            (source, name) => {
+              const t = inferType(source, _activeInferCtx)
+              return t.kind === 'typeRef' ? _structDefs.find((st) => st.name === t.name)?.fields.find((f) => f.name === name)?.type : undefined
+            },
+            (x) => emitSwiftExpr(x, indent),
+          )
+          if (nilWarn !== undefined && !_emitWarnings.includes(nilWarn)) _emitWarnings.push(nilWarn)
           // An OPTIONAL source is a warning on EVERY arm, not just the
           // override one: `let r = o` where `o` is `T?` mistypes exactly as
           // `var c = o` did, and the copy arm is reachable for the shape the
@@ -7586,6 +7646,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             _declaredStructs.find((st) => st.name === structName) ??
             _synthExprStructs.find((st) => st.name === structName)
           const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
+          // The ONE struct-literal funnel: a key whose written nil is not the nil the struct declares is named.
+          warnStructLiteralNil(structName, e.fields, fieldT)
           const valueOf = (f: { name: string; value: ExprIR }): string => {
             const ft = fieldT.get(f.name)
             const raw = emitSwiftAgainst(ft, f.value, indent)
@@ -7810,6 +7872,8 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       rowType: (element) => swiftType(element, _activeSynth),
       rowFields: (element) => resolveSwiftStructFields(element, _activeSynth),
       inferType: (e) => inferType(e, _activeInferCtx),
+      localLiteral: (name) => localObjectLiteral(name, _activeInferCtx),
+      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name)),
       structs: swiftStructRegistry,
       warnOnce: (message) => {
         if (!_emitWarnings.includes(message)) _emitWarnings.push(message)

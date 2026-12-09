@@ -69,7 +69,7 @@ export const userSchema = zodSchema(z.object({
 `
     const r = transform(src, { target: 'swift' })
     expect(r.code).toContain('var profile: PyreonZodSchema_userSchema_Profile? = nil')
-    expect(r.code).toContain('if let raw = input["profile"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "profile"')
     expect(r.code).toContain('PyreonZodSchema_userSchema_Profile.parse(')
   })
 
@@ -114,7 +114,7 @@ export const userSchema = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var profile: PyreonZodSchema_userSchema_Profile? = null')
-    expect(r.code).toContain('input.containsKey("profile")')
+    expect(r.code).toContain('pyreonSchemaHasValue(input, "profile"')
     expect(r.code).toContain('PyreonZodSchema_userSchema_Profile.parse(raw)')
   })
 
@@ -173,7 +173,7 @@ export const userSchema = zodSchema(z.object({
     expect(r.code).toContain(
       'var comments: [PyreonZodSchema_userSchema_Comments_Item]? = nil',
     )
-    expect(r.code).toContain('if let raw = input["comments"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "comments"')
     expect(r.code).toContain('PyreonZodSchema_userSchema_Comments_Item.parse')
   })
 
@@ -211,7 +211,8 @@ export const s = zodSchema(z.object({
 }))
 `
     const r = transform(src, { target: 'kotlin' })
-    expect(r.code).toContain('input["items"] as? List<Map<String, Any?>>')
+    // Each element checked to be a String-keyed map: no unchecked `as? List<Map<String, Any?>>`.
+    expect(r.code).toContain('((input["items"] as? List<*>)?.let list@{ l -> l.map { el -> ((el as? Map<*, *>)?.takeIf { m -> m.keys.all { it is String } }')
   })
 
   it('Kotlin: optional array of objects emits as List<_Item>? = null', () => {
@@ -227,7 +228,7 @@ export const userSchema = zodSchema(z.object({
     expect(r.code).toContain(
       'var comments: List<PyreonZodSchema_userSchema_Comments_Item>? = null',
     )
-    expect(r.code).toContain('input.containsKey("comments")')
+    expect(r.code).toContain('pyreonSchemaHasValue(input, "comments"')
     expect(r.code).toContain('PyreonZodSchema_userSchema_Comments_Item.parse')
   })
 

@@ -119,7 +119,8 @@ describe('the emitted parse RUNS like the web library', () => {
       ).join('\n')
       writeFileSync(
         join(dir, 'Main.kt'),
-        `import com.pyreon.runtime.PyreonSchemaError\n\n${struct}\nfun main() {\n${calls}\n}\n`,
+        // The emitted struct reads through the runtime's schema helpers too (`pyreonSchemaHasValue`, …).
+        `import com.pyreon.runtime.*\n\n${struct}\nfun main() {\n${calls}\n}\n`,
       )
       execFileSync(
         'kotlinc',

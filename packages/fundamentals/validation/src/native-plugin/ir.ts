@@ -138,6 +138,9 @@ export type ZodFieldType =
       valueNullable?: boolean
     }
 
+/** A `.default()` value a target writes as a literal: a scalar, or the empty array / record (`[]` / `{}`). */
+export type SchemaDefault = { readonly value: string | number | boolean } | { readonly empty: true }
+
 export interface ZodSchemaDefnIR {
   /** Top-level binding name (e.g. `userSchema`). */
   bindingName: string
@@ -148,11 +151,28 @@ export interface ZodSchemaDefnIR {
     /** Gap 4 v2.1 — constraints extracted from the modifier chain. */
     constraints?: ZodFieldConstraints
     /**
-     * Gap 4 v2.2 — `.optional()` or `.nullable()` modifier present.
-     * Emitted as `T?` in both Swift and Kotlin; parse() returns nil
-     * (not throw) when the field is missing.
+     * `.optional()`, `.nullable()` or `.nullish()` is in the modifier chain: the field is `T?` in Swift and Kotlin.
+     * Without `nulls` (`.optional()` alone) an ABSENT key parses to nil and an explicit JSON `null` is a wrong type,
+     * as on the web, where `.optional()` rejects `null`.
      */
     optional?: boolean
+    /**
+     * Which explicit JSON `null` the web accepts, parsed to nil (Swift reads it as `NSNull`, Kotlin as `null`):
+     *
+     * - `nullable`: `.nullable()` alone. The key is still REQUIRED: an absent key fails, as on the web.
+     * - `nullish`: `.nullish()`, or `.optional()` and `.nullable()` in one chain. Absent and `null` both parse to nil.
+     *
+     * Absent when no `null` is accepted. Set only together with `optional`.
+     */
+    nulls?: 'nullable' | 'nullish'
+    /**
+     * What an ABSENT key parses to, from a `.default(d)` (or a `.catch(d)`) anywhere in the chain whose `d` is a
+     * literal the target can write (`'d'`, `2.5`, `false`, `[]`, `{}`). It overrides the absent rule of `nulls`: a
+     * `.nullable().default(d)` field accepts `null` (nil) AND an absent key (`d`). Without `optional` the field is a
+     * plain `T`, as its web output type is. A default the target cannot write is not recorded here: the field is
+     * `optional` instead (an absent key parses to nil) and a warning names it.
+     */
+    absentValue?: SchemaDefault
     /**
      * `.int()` is in the modifier chain. Absent on a `number()` field means
      * the schema accepts a FRACTION (`1.5`), which is the evidence

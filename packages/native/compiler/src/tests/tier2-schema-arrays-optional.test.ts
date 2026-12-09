@@ -19,9 +19,9 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'swift' })
     expect(r.code).toContain('var tags: [String]')
-    // parse() casts the input to [String] with the same MissingOrWrongType throw
+    // parse() casts the input to [String] with the same failed-read throw
     expect(r.code).toContain('input["tags"] as? [String]')
-    expect(r.code).toContain('field: "tags"')
+    expect(r.code).toContain('failedRead(input, "tags"')
   })
 
   it('Swift: z.array(z.number()) emits [Int]', () => {
@@ -65,7 +65,7 @@ export const s = zodSchema(z.object({
     // Field declaration: optional type with nil default
     expect(r.code).toContain('var nickname: String? = nil')
     // parse() uses present-checked branch (not the required-or-throw shape)
-    expect(r.code).toContain('if let raw = input["nickname"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "nickname"')
   })
 
   it('Swift: .nullable() field is treated as optional', () => {
@@ -79,7 +79,7 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'swift' })
     expect(r.code).toContain('var bio: String? = nil')
-    expect(r.code).toContain('if let raw = input["bio"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "bio"')
   })
 
   it('Swift: mixed optional + required fields generate both shapes', () => {
@@ -100,7 +100,7 @@ export const s = zodSchema(z.object({
     )
     // Optional field: nullable + present-checked shape
     expect(r.code).toContain('var nickname: String? = nil')
-    expect(r.code).toContain('if let raw = input["nickname"]')
+    expect(r.code).toContain('if let raw = pyreonSchemaPresent(input, "nickname"')
   })
 
   // ───────────────────────────────── Kotlin ────────────────────────────────
@@ -116,7 +116,8 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var tags: List<String>')
-    expect(r.code).toContain('input["tags"] as? List<String>')
+    // Element by element: `as? List<String>` is unchecked (kotlinc warns) and accepted `["a", 1]`.
+    expect(r.code).toContain('((input["tags"] as? List<*>)?.let list@{ l -> l.map { el -> (el as? String) ?: return@list null } })')
   })
 
   it('Kotlin: z.array(z.number()) emits List<Int>', () => {
@@ -130,7 +131,7 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var scores: List<Long>')
-    expect(r.code).toContain('input["scores"] as? List<Long>')
+    expect(r.code).toContain('((input["scores"] as? List<*>)?.let list@{ l -> l.map { el -> ((el as? Number)?.let')
   })
 
   it('Kotlin: z.array(z.boolean()) emits List<Boolean>', () => {
@@ -144,7 +145,7 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var flags: List<Boolean>')
-    expect(r.code).toContain('input["flags"] as? List<Boolean>')
+    expect(r.code).toContain('((input["flags"] as? List<*>)?.let list@{ l -> l.map { el -> (el as? Boolean) ?: return@list null } })')
   })
 
   it('Kotlin: .optional() field emits nullable type with null default', () => {
@@ -158,8 +159,8 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var nickname: String? = null')
-    // parse() uses containsKey-gated branch (not the unconditional cast-or-throw)
-    expect(r.code).toContain('input.containsKey("nickname")')
+    // parse() uses the has-value-gated branch (not the unconditional cast-or-throw)
+    expect(r.code).toContain('pyreonSchemaHasValue(input, "nickname"')
   })
 
   it('Kotlin: .nullable() field is treated as optional', () => {
@@ -173,7 +174,7 @@ export const s = zodSchema(z.object({
 `
     const r = transform(src, { target: 'kotlin' })
     expect(r.code).toContain('var bio: String? = null')
-    expect(r.code).toContain('input.containsKey("bio")')
+    expect(r.code).toContain('pyreonSchemaHasValue(input, "bio"')
   })
 
   it('Kotlin: mixed optional + required fields generate both shapes', () => {
@@ -190,7 +191,7 @@ export const s = zodSchema(z.object({
     expect(r.code).toContain('var email: String = ""')
     expect(r.code).toContain('input["email"] as? String')
     expect(r.code).toContain('var nickname: String? = null')
-    expect(r.code).toContain('input.containsKey("nickname")')
+    expect(r.code).toContain('pyreonSchemaHasValue(input, "nickname"')
   })
 
   // ───────────────────────────── Cross-target ─────────────────────────────
