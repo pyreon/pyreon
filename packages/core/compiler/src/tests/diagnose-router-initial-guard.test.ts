@@ -42,3 +42,13 @@ describe('diagnoseError — guards and the data endpoint', () => {
     expect(d?.fixCode).toContain('createRouter({ routes, url: path })')
   })
 })
+
+describe('diagnoseError — a late `from`', () => {
+  it('explains a `from` passed after the initial navigation started', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] A `from` was passed after the initial navigation had started, so the guards saw the START route instead. Call runServerLoaders synchronously right after createRouter (the initial navigation starts on the next microtask).',
+    )
+    expect(d?.cause).toContain('START route')
+    expect(d?.fixCode).toContain('runServerLoaders(router, path, request, { from })')
+  })
+})

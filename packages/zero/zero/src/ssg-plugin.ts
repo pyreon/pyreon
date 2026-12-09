@@ -267,7 +267,9 @@ export default async function renderPath(path, options) {
   // loader data THIS render already produced (loaders run once per path).
   // Rasterization happens in the outer plugin (Node + sharp).
   // A page whose guards did not approve it gets no card either.
-  const ogSvg = options?.isNotFound === true || router._initialGate?.() === true
+  const ogSvg = options?.isNotFound === true
+    || router._initialGate?.() === true
+    || router.currentRoute().isNotFound === true
     ? null
     : await renderOgSvgFromLoaded(routes, path, router._loaderData)
   return {

@@ -38,7 +38,7 @@
 import type { VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, preloadRoute, resolveRoute } from '@pyreon/router'
+import { createRouter, getRedirectInfo, preloadRoute, resolveRoute } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { _registerFrameworkLocal } from '@pyreon/server/internal'
 import type { Middleware } from '@pyreon/server'
@@ -130,10 +130,18 @@ export async function renderRouteOgSvg(
       _loaderData: Map<RouteRecord, unknown>
       _initialGate: () => boolean
     }
-    await preloadRoute(router, path, request)
-    // The route's guards did not approve it: no card (the endpoint answers
-    // 404), exactly as the page renders nothing.
-    if (router._initialGate()) return null
+    try {
+      await preloadRoute(router, path, request)
+    } catch (err) {
+      // A redirect (from a guard or a loader): an image endpoint does not
+      // redirect; there is no card for this path.
+      if (getRedirectInfo(err)) return null
+      throw err
+    }
+    // No card (the endpoint answers 404 `no-store`) when the route's guards
+    // did not approve it (the page renders nothing) or the path is in the
+    // not-found state (a guard's or a loader's `notFound()`).
+    if (router._initialGate() || router.currentRoute().isNotFound === true) return null
 
     return renderOgSvgFromLoaded(routes, path, router._loaderData)
   })

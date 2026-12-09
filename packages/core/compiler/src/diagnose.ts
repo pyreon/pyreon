@@ -2775,6 +2775,16 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // `runServerLoaders(router, path, request, { from })` after an await: the
+    // initial navigation already started with the START route.
+    pattern: /A `from` was passed after the initial navigation had started/,
+    diagnose: () => ({
+      cause: 'runServerLoaders received a `from` after the router\'s initial navigation had started (createRouter starts it on the next microtask), so the guards saw the START route instead of the route the client navigates from.',
+      fix: 'Call runServerLoaders synchronously right after createRouter, with nothing awaited between them.',
+      fixCode: 'const router = createRouter({ routes, url: path })\nconst result = await runServerLoaders(router, path, request, { from })',
+    }),
+  },
+  {
     // `runServerLoaders` must run the guards of the path it serves, which is
     // the router's initial navigation only when the router was created there.
     pattern: /runServerLoaders\(router, "([^"\n]*)"\) was given a router created at a different URL/,

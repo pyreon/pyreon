@@ -1066,6 +1066,8 @@ export function createRouter<TNames extends string = string>(
     | { action: 'continue' }
     | { action: 'cancel' }
     | { action: 'redirect'; target: string }
+    /** A guard threw `notFound()`: the navigation commits into the not-found state, like a loader's. */
+    | { action: 'notFound' }
 
   async function evaluateGuard(
     guard: NavigationGuard,
@@ -1073,7 +1075,18 @@ export function createRouter<TNames extends string = string>(
     from: ResolvedRoute,
     gen: number,
   ): Promise<GuardOutcome> {
-    const result = await runGuard(guard, to, from)
+    let result: NavigationGuardResult
+    try {
+      result = await guard(to, from)
+    } catch (err) {
+      if (gen !== _navGen) return { action: 'cancel' }
+      if (isNotFoundError(err)) return { action: 'notFound' }
+      if (process.env.NODE_ENV !== 'production') {
+        // oxlint-disable-next-line no-console
+        console.warn(`[Pyreon Router] Navigation guard threw an error — navigation cancelled:`, err)
+      }
+      result = false
+    }
     if (gen !== _navGen) return { action: 'cancel' }
     if (result === false) return { action: 'cancel' }
     if (typeof result === 'string') return { action: 'redirect', target: result }
@@ -1348,6 +1361,7 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     gen: number,
     ac: AbortController,
+    navFrom?: ResolvedRoute,
   ): Promise<GuardOutcome> {
     if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return { action: 'continue' }
     // Phase 5 — server loaders. On the SERVER the function import exists
@@ -1378,7 +1392,7 @@ export function createRouter<TNames extends string = string>(
     }
 
     if (remote.length > 0) {
-      const outcome = await fetchServerLoaderData(remote, to, gen, ac)
+      const outcome = await fetchServerLoaderData(remote, to, gen, ac, navFrom)
       if (outcome.action !== 'continue') return outcome
     }
     if (blocking.length > 0) {
@@ -1388,6 +1402,31 @@ export function createRouter<TNames extends string = string>(
     if (swr.length > 0) revalidateSwrLoaders(swr, to, ac)
 
     return { action: 'continue' }
+  }
+
+  /** Path + query of a resolved route (`route.path` is the pathname only). */
+  function withQuery(r: ResolvedRoute): string {
+    const qs = Object.entries(r.query)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join('&')
+
+    return `${r.path}${qs ? `?${qs}` : ''}`
+  }
+
+  /**
+   * The ONE place a data request's `from` is decided: the route the server's
+   * guards see as `from`. A navigation to another location sends the route
+   * it leaves. Anything that loads the route already on screen (a
+   * `revalidate()`, a `<Form revalidate>`, a replace of the current URL, the
+   * SPA cold start) sends the `from` of the navigation that COMMITTED the
+   * current route, or nothing (START) when none did. After a guard redirect
+   * A → B, B's `from` is the route on screen when the navigation to A
+   * started (A never showed).
+   */
+  function dataRequestFrom(to: ResolvedRoute, navFrom: ResolvedRoute | undefined): ResolvedRoute | null {
+    if (navFrom !== undefined && navFrom.matched.length > 0 && withQuery(navFrom) !== withQuery(to)) return navFrom
+
+    return committedFrom
   }
 
   /**
@@ -1403,20 +1442,12 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     gen: number,
     ac: AbortController,
+    navFrom?: ResolvedRoute,
   ): Promise<GuardOutcome> {
     try {
-      // path + query reassembled — `to.path` is just the pathname.
-      const withQuery = (r: ResolvedRoute): string => {
-        const qs = Object.entries(r.query)
-          .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-          .join('&')
-        return `${r.path}${qs ? `?${qs}` : ''}`
-      }
       const target = withQuery(to)
-      // The route this navigation leaves (not committed yet): the server runs
-      // the target's guards with it as `from`, as this navigation did.
-      const fromRoute = currentRoute()
-      const fromParam = fromRoute.matched.length > 0 ? `&from=${encodeURIComponent(withQuery(fromRoute))}` : ''
+      const fromRoute = dataRequestFrom(to, navFrom)
+      const fromParam = fromRoute !== null ? `&from=${encodeURIComponent(withQuery(fromRoute))}` : ''
       const res = await fetch(
         `${dataEndpoint}?path=${encodeURIComponent(target)}${fromParam}`,
         { signal: ac.signal, headers: { Accept: 'application/json' } },
@@ -1481,6 +1512,10 @@ export function createRouter<TNames extends string = string>(
       // Any committed navigation supersedes the initial one: the route on
       // screen is now one the pipeline approved.
       _commitCount++
+      // The `from` a later data request for this route sends (see
+      // `dataRequestFrom`). A commit of the location already on screen keeps
+      // the one that brought it there.
+      if (withQuery(from) !== withQuery(to)) committedFrom = from.matched.length > 0 ? from : null
       if (initialGate.peek()) initialGate.set(false)
       // Publish the middleware chain's accumulated data BEFORE flipping the
       // path so any reactive reader waking up on the route change sees the
@@ -1804,6 +1839,15 @@ export function createRouter<TNames extends string = string>(
     }
 
     const guardOutcome = await runAllGuards(to, from, gen)
+    if (guardOutcome.action === 'notFound') {
+      // A guard's `notFound()`: the not-found chain renders for this URL, as
+      // for a loader's, and no loader of the guarded route runs.
+      to._loaderNotFound = true
+      await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
+      loadingSignal.update((n) => n - 1)
+
+      return 'committed'
+    }
     if (guardOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (guardOutcome.action === 'redirect') {
@@ -1817,7 +1861,7 @@ export function createRouter<TNames extends string = string>(
     const ac = new AbortController()
     router._abortController = ac
 
-    const loaderOutcome = await runLoaders(to, gen, ac)
+    const loaderOutcome = await runLoaders(to, gen, ac, from)
     if (loaderOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (loaderOutcome.action === 'redirect') {
@@ -1871,6 +1915,9 @@ export function createRouter<TNames extends string = string>(
   // `push()` supersedes the initial navigation; the request then redirects
   // there instead of rendering the abandoned target).
   let _lastNavPath: string | null = null
+  // The route the navigation that committed the current route came from
+  // (null: START). Client-side only in practice; see `dataRequestFrom`.
+  let committedFrom: ResolvedRoute | null = null
   let _initialNav: Promise<InitialNavigationOutcome> | null = null
   let _commitCount = 0
 
@@ -1885,6 +1932,8 @@ export function createRouter<TNames extends string = string>(
 
   /** Client: a throw cancels. Server: a throw fails the request (never renders the route). */
   function initialThrow(what: string, err: unknown): InitialNavigationOutcome {
+    // `notFound()` is flow control, not a failure: the not-found chain (404).
+    if (isNotFoundError(err)) return { kind: 'notFound' }
     if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
@@ -1963,6 +2012,13 @@ export function createRouter<TNames extends string = string>(
       loadingSignal.update((n) => n - 1)
       if (outcome.kind === 'continue') {
         initialGate.set(false)
+      } else if (outcome.kind === 'notFound') {
+        // The not-found chain is what is approved to show: the URL's path in
+        // the loader-not-found state (status 404 on the server).
+        batch(() => {
+          loaderNotFound.set(to.path)
+          initialGate.set(false)
+        })
       } else if (outcome.kind === 'redirect' && isClient) {
         // The browser is AT the guarded URL — replace it, never push.
         await applyRedirect(outcome.target, true, 1)
@@ -2035,26 +2091,23 @@ export function createRouter<TNames extends string = string>(
     _isInitialPath: (path: string) => normalizeTrailingSlash(path, trailingSlash) === initialPath,
     async _approveInitial(path: string, fromPath?: string) {
       if (normalizeTrailingSlash(path, trailingSlash) !== initialPath) return true
-      if (fromPath !== undefined && _initialNav === null) {
-        const f = resolveRoute(normalizeTrailingSlash(fromPath, trailingSlash), routes)
-        // An unresolvable `from` (no match, a not-found chain) stays START.
-        if (f.matched.length > 0 && f.isNotFound !== true) initialFrom = f
+      if (fromPath !== undefined) {
+        if (_initialNav === null) {
+          const f = resolveRoute(normalizeTrailingSlash(fromPath, trailingSlash), routes)
+          // An unresolvable `from` (no match, a not-found chain) stays START.
+          if (f.matched.length > 0 && f.isNotFound !== true) initialFrom = f
+        } else if (process.env.NODE_ENV !== 'production') {
+          // oxlint-disable-next-line no-console
+          console.warn(
+            '[Pyreon Router] A `from` was passed after the initial navigation had started, so the guards saw the START route instead. Call runServerLoaders synchronously right after createRouter (the initial navigation starts on the next microtask).',
+          )
+        }
       }
       const outcome = await startInitialNavigation()
-      if (outcome.kind === 'error') {
-        // A guard's `notFound()` has a loader's semantics on the server: the
-        // path renders its not-found chain (404), and no loader of the
-        // guarded route runs.
-        if (!isClient && isNotFoundError(outcome.error)) {
-          batch(() => {
-            loaderNotFound.set(resolveRoute(initialPath, routes).path)
-            initialGate.set(false)
-          })
-
-          return false
-        }
-        throw outcome.error
-      }
+      if (outcome.kind === 'error') throw outcome.error
+      // A guard's `notFound()`: the path is in the not-found state (set when
+      // the pipeline settled); none of the guarded route's loaders run.
+      if (outcome.kind === 'notFound') return false
       if (!isClient) {
         if (outcome.kind === 'redirect') throwRedirect(outcome.target)
         // A guard navigated (`push()`) instead of returning a path: the
@@ -2137,13 +2190,22 @@ export function createRouter<TNames extends string = string>(
       // navigation's guards first (`_approveInitial`). A route the guards did
       // not approve is never preloaded: its chunk is not fetched, and the
       // result is `false` so `preloadRoute` skips its loaders.
-      if (!(await router._approveInitial(path))) return false
+      const approved = await router._approveInitial(path)
       const resolved = resolveRoute(path, routes)
+      // A guard's `notFound()` approves the path's NOT-FOUND chain instead
+      // (its layouts, then the not-found page): load that chain, as the
+      // loader `notFound()` path renders a loaded chain. Still `false`: no
+      // loader of the guarded route runs.
+      const notFoundChain =
+        !approved && loaderNotFound.peek() === resolved.path && !initialGate.peek()
+          ? resolveLoaderNotFound(resolved, routes).matched
+          : null
+      if (!approved && notFoundChain === null) return false
       // Load lazy components in parallel and populate the component cache so
       // the synchronous render pass finds ready components instead of kicking
       // off async imports (which would fall back to loadingComponent).
       await Promise.all(
-        resolved.matched.map(async (record) => {
+        (notFoundChain ?? resolved.matched).map(async (record) => {
           if (componentCache.has(record)) return
           const raw = record.component
           if (!isLazy(raw)) {
@@ -2155,7 +2217,7 @@ export function createRouter<TNames extends string = string>(
           componentCache.set(record, comp)
         }),
       )
-      return true
+      return approved
     },
 
     async revalidate() {
@@ -2367,22 +2429,6 @@ function _hmrIdMatches(recordId: string, incomingId: string): boolean {
   if (a === b) return true
 
   return a.length >= b.length ? a.endsWith(b) : b.endsWith(a)
-}
-
-async function runGuard(
-  guard: NavigationGuard,
-  to: ResolvedRoute,
-  from: ResolvedRoute,
-): Promise<NavigationGuardResult> {
-  try {
-    return await guard(to, from)
-  } catch (err) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn(`[Pyreon Router] Navigation guard threw an error — navigation cancelled:`, err)
-    }
-
-    return false
-  }
 }
 
 function resolveNamedPath(

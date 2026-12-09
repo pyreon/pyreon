@@ -416,6 +416,20 @@ describe('runServerLoaders', () => {
     expect(ran.n).toBe(1)
   })
 
+  it('a `from` passed after the initial navigation started is ignored with a dev warning', async () => {
+    const warn = quietWarn()
+    try {
+      const ran = { n: 0 }
+      const router = createRouter({ routes: routesFor(wizard, ran), url: '/step2', mode: 'history' })
+      await Promise.resolve()
+      const result = await runServerLoaders(router, '/step2', undefined, { from: '/step1' })
+      expect(result.kind === 'redirect' && result.to).toBe('/step1')
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('A `from` was passed after the initial navigation had started'))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('without `from`, or with an unresolvable one, the guards see START', async () => {
     for (const from of [undefined, '/nope/nothing-matches']) {
       const ran = { n: 0 }
@@ -438,7 +452,23 @@ describe('runServerLoaders', () => {
       }
       const hits = warn.mock.calls.filter((c) => String(c[0]).includes('on a data request'))
       expect(hits).toHaveLength(1)
-      expect(String(hits[0]![0])).toContain('Navigation guard "requireAdmin" returned false for "/step2"')
+      // A constant format string; the guard and the request path are arguments.
+      expect(String(hits[0]![0])).toContain('[Pyreon Router] %s returned false for "%s" on a data request')
+      expect(hits[0]!.slice(1, 3)).toEqual(['Navigation guard "requireAdmin"', '/step2'])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('the denial warning cannot be shaped by the request path (format directives, control characters)', async () => {
+    const warn = quietWarn()
+    try {
+      const path = '/step2?x=%c%o\n[INFO] forged'
+      const router = createRouter({ routes: routesFor(() => false, { n: 0 }), url: path, mode: 'history' })
+      expect(await runServerLoaders(router, path)).toEqual({ kind: 'denied' })
+      const hit = warn.mock.calls.find((c) => String(c[0]).includes('on a data request'))
+      expect(String(hit?.[0])).not.toContain('%c')
+      expect(hit?.[2]).toBe('/step2?x=%c%o?[INFO] forged')
     } finally {
       warn.mockRestore()
     }

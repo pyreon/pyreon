@@ -131,6 +131,19 @@ describe('the route OG image honours the route guards', () => {
     expect(res.headers.get('Cache-Control')).toBe('no-store')
   })
 
+  it("a guard's notFound(): no card, 404 no-store", async () => {
+    const { notFound } = await import('@pyreon/router')
+    expect(await renderRouteOgSvg(guarded(() => notFound()), '/admin')).toBeNull()
+    const res = (await createOgImageMiddleware(guarded(() => notFound()))(ctx('http://h/_zero/og/admin.png'))) as Response
+    expect([res.status, res.headers.get('Cache-Control')]).toEqual([404, 'no-store'])
+  })
+
+  it('a guard redirect: no card, 404 no-store (an image endpoint does not redirect)', async () => {
+    expect(await renderRouteOgSvg(guarded(() => '/login'), '/admin')).toBeNull()
+    const res = (await createOgImageMiddleware(guarded(() => '/login'))(ctx('http://h/_zero/og/admin.png'))) as Response
+    expect([res.status, res.headers.get('Cache-Control')]).toEqual([404, 'no-store'])
+  })
+
   it('control: a passing guard renders the card with the loader data', async () => {
     expect(await renderRouteOgSvg(guarded(() => true), '/admin')).toContain('LOADER-DATA-42')
   })

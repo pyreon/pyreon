@@ -122,6 +122,8 @@ export type InitialNavigationOutcome =
   /** `by` names what cancelled (a guard's function name, or route middleware) for dev warnings. */
   | { kind: 'cancel'; by?: string }
   | { kind: 'superseded' }
+  /** A guard or route middleware threw `notFound()`: the path renders its not-found chain. */
+  | { kind: 'notFound' }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
 

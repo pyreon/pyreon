@@ -2,7 +2,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, notFound, RouterView, useLoaderData } from '@pyreon/router'
+import { createRouter, lazy, notFound, RouterView, useLoaderData } from '@pyreon/router'
 import { createHandler } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
 import { renderPage } from '../render-page'
@@ -238,5 +238,33 @@ describe('review round 1 of #5102 through createHandler', () => {
     expect(body).toContain('NOT-FOUND-PAGE')
     expect(body).not.toContain('TOP-SECRET')
     expect(ran).toBe(0)
+  })
+})
+
+describe("review round 2 of #5102: a guard's notFound() under lazy layouts", () => {
+  test('answers 404 with the lazy ROOT LAYOUT and the not-found page, like a loader notFound()', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const Layout: ComponentFn = () => h('div', { id: 'layout' }, 'ROOT LAYOUT ', h(RouterView, null))
+      const shape = (doc: Partial<RouteRecord>): RouteRecord[] => [
+        {
+          path: '/',
+          component: lazy(() => Promise.resolve({ default: Layout })),
+          notFoundComponent: () => h('p', null, 'NOT FOUND PAGE'),
+          children: [{ path: 'doc', component: lazy(() => Promise.resolve({ default: Secret })), ...doc }],
+        },
+      ]
+      for (const doc of [{ beforeEnter: () => notFound() }, { loader: () => notFound() }]) {
+        const handler = createHandler({ App, routes: shape(doc as Partial<RouteRecord>) })
+        const res = await handler(new Request('http://localhost/doc'))
+        const body = await res.text()
+        expect(res.status).toBe(404)
+        expect(body).toContain('ROOT LAYOUT')
+        expect(body).toContain('NOT FOUND PAGE')
+        expect(body).not.toContain('TOP-SECRET')
+      }
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
