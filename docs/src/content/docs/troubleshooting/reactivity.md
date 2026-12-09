@@ -90,12 +90,6 @@ One write reaches a boundary (`<Show when>`) and a binding it mounted; if the bi
 
 ---
 
-### Letting the last signal and computed die takes V8's hidden classes with them.
-
-A signal and a computed are closures given a prototype and then fields; V8 holds the resulting hidden classes (maps) only weakly. After a full teardown plus a GC (a route change, a benchmark that builds a fresh graph per sample) no instance is left, the maps are collected, and every optimized function that embedded them (`link`, the reads, `propagate`, the write, the computed refresh) deoptimizes ("embedded weak objects cleared", then "field type constness changed") and recompiles for the next graph: js-reactivity-benchmark S `updateComputations1000to1` ran 4.2 ms vs 2.2 ms. The pre-graph core was fast there only because it incidentally retained the last written signal and its computed after `dispose()`. The fix is a deliberate, constant-size anchor at the end of `computed.ts` (one computed reading one signal, held on the tracking frame, production only so the devtools never list it); never "fix" it by retaining user nodes. Diagnose with `v8.setFlagsFromString('--trace-deopt')` around one sample and a `WeakRef` survivor check after `dispose()` + `gc()`.
-
----
-
 ### A repeated read after a flipped branch must not add an edge.
 
 When the previous run read something else at the cursor, `link` cannot use "nothing unconfirmed is left"; it must still find the source's newest edge from this subscriber at or before the cursor (`isConfirmed`). Without it each repeated read (`head() % 2 ? a() : b()` in a loop) inserted an edge that the end of the run dropped again: kairo `unstable` 3x slower, mostly GC. The shape is measured (node 26): `link` holds only the two allocation-free checks (adjacent repeat `prev.dep === dep` first, then the steady state `next.dep === dep`) and calls `linkSlow` for the rest. Any slow-path code left inside `link` (even hoisting `dep._sl` above the checks) made 1 signal → 1 effect +28% (1,160 → 1,490 ns per 100 writes), most likely lost inlining; checking `next.dep` before `prev.dep` cost kairo `repeatedObservers` +20%. Test: `repeated-read-after-flip.test.ts` (bisect-verified, 42 → 5 edges).

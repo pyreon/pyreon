@@ -63,7 +63,8 @@ describe('dispose releases every node', () => {
         try {
           for (let i = 0; i < 10; i++) refs.push(...graph(1000, observed))
         } finally {
-          process.env.NODE_ENV = prev
+          if (prev === undefined) delete process.env.NODE_ENV
+          else process.env.NODE_ENV = prev
         }
         expect(await countCollected(refs)).toBe(refs.length)
       })
