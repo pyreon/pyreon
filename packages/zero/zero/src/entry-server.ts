@@ -13,6 +13,7 @@ import { createPipelineGate } from './isr-gate'
 import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipeline'
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
+import { isrCacheControl, withPageCacheControl } from './page-cache-control'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
@@ -333,7 +334,11 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // silently, with `config.isr` ignored and no signal pointing at the
   // cause (Pattern D from the audit). The wireRenderMode helper makes
   // the dispatch explicit + drift-tested.
-  const handler = withRouteOgMeta(
+  // The page's Cache-Control comes from its render mode (#5083): the ISR
+  // cache marks what it serves shared-cacheable for the revalidation window,
+  // every other page is private (`page-cache-control.ts`). Outside og:image
+  // injection, inside the handler scope's per-visitor exit.
+  const handler = withPageCacheControl(withRouteOgMeta(
     wirePerRouteModes(
       config.mode ?? 'ssr',
       baseHandler,
@@ -362,7 +367,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
     ),
     options.routes,
     config.routeOg,
-  )
+  ), isEndpoint)
 
   // M1.2 — Runtime SSR 404 routes through the router (PR L5).
   // When a URL doesn't match any leaf, @pyreon/router's resolveRoute
@@ -534,7 +539,11 @@ export function wirePerRouteModes(
   // gates as a render); without a gate (tests, custom embeddings) the cache
   // wraps a handler that runs its own middleware, as before.
   const isrHandler = needsIsr
-    ? gateCache((front) => _createISRHandler(isrBase, config.isr ?? { revalidate: 60 }, front), gate)
+    ? gateCache((front) => {
+        const isrConfig = config.isr ?? { revalidate: 60 }
+
+        return _createISRHandler(isrBase, isrConfig, front, isrCacheControl(isrConfig.revalidate))
+      }, gate)
     : null
   // CSR shell for 'spa' routes: the built template with the injection
   // placeholders blanked. `startClient` sees no SSR content and takes the
@@ -595,7 +604,10 @@ export function wireRenderMode(
       // didn't provide config.isr — beats silently falling back to
       // SSR (which is what the pre-PR-S5 code did).
       const isrConfig = config.isr ?? { revalidate: 60 }
-      const isr = gateCache((front) => _createISRHandler(baseHandler, isrConfig, front), gate)
+      const isr = gateCache(
+        (front) => _createISRHandler(baseHandler, isrConfig, front, isrCacheControl(isrConfig.revalidate)),
+        gate,
+      )
       if (!isEndpoint) return isr
       return (req) => (isEndpoint(new URL(req.url).pathname) ? baseHandler(req) : isr(req))
     }

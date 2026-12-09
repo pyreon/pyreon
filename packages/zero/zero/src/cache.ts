@@ -3,121 +3,77 @@ import { matchGlob } from './cache-glob'
 
 // ─── Cache control middleware ───────────────────────────────────────────────
 //
-// Smart caching middleware that sets appropriate cache headers based on
-// asset type, URL patterns, and build hashes.
+// A page's `Cache-Control` comes from its render mode (`page-cache-control.ts`,
+// #5083): an ISR page is shared-cacheable for its revalidation window, every
+// other server-rendered page is `private, no-cache`. Static assets never reach
+// the server entry: the deploy adapters serve them with an immutable policy
+// for `<base><assetsDir>/` (`adapters/cache-headers.ts`). What is left for this
+// middleware is the one thing neither knows: an explicit per-path override.
 //
-// Strategies:
-// - Immutable: hashed assets (JS/CSS bundles) — cached forever
-// - Static: images, fonts, media — long cache with revalidation
-// - Dynamic: HTML pages — short or no cache, stale-while-revalidate
-// - API: JSON responses — no cache by default
+// It used to stamp every page `no-cache` by default (`pages: 0`), which the
+// ISR cache reads as "do not store", so the scaffold's entry turned ISR off;
+// its immutable branch matched `name.<hex>.js`, a file name Vite never emits,
+// and could not run anyway because asset requests are answered before any
+// middleware.
 
 export interface CacheConfig {
-  /** Cache duration for immutable hashed assets (seconds). Default: 31536000 (1 year) */
-  immutable?: number
-  /** Cache duration for static assets like images/fonts (seconds). Default: 86400 (1 day) */
-  static?: number
   /**
-   * Cache duration for pages (seconds). Default: 0, which sends `no-cache`.
-   *
-   * Note for `mode: 'isr'`: ISR refuses to cache a response marked
-   * `no-cache`, so with the default this middleware turns ISR off for every
-   * page. Scope it with `rules` (for example assets only), or leave pages to
-   * ISR. A request carrying a Cookie or Authorization header always gets
-   * `private, no-cache` for its page, whatever this is set to.
+   * `Cache-Control` per URL pattern, first match wins. A matching request's
+   * response gets exactly this value; anything else keeps the render-mode
+   * policy. A rule is an explicit choice: one that sends `private`,
+   * `no-store` or `no-cache` to an ISR page also stops the ISR cache from
+   * storing it.
    */
-  pages?: number
-  /** Stale-while-revalidate window for pages (seconds). Default: 60 */
-  staleWhileRevalidate?: number
-  /** Custom rules by URL pattern. */
   rules?: CacheRule[]
 }
 
+/** Options removed in 0.57 (see the module comment); passing one warns. */
+const REMOVED_OPTIONS = ['pages', 'immutable', 'static', 'staleWhileRevalidate'] as const
+
 export interface CacheRule {
-  /** URL pattern to match (glob-style). e.g. "/api/*" */
+  /** URL pattern to match (glob-style, `*` matches anything including `/`). e.g. "/blog/*" */
   match: string
   /** Cache-Control header value. */
   control: string
 }
 
-const HASHED_ASSET = /\.[a-f0-9]{8,}\.\w+$/
-const STATIC_EXT = /\.(png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav)$/i
-const SCRIPT_EXT = /\.(js|css|mjs)$/i
-
-function resolveControl(
-  path: string,
-  immutableDuration: number,
-  staticDuration: number,
-  pageDuration: number,
-  swr: number,
-): string {
-  if (HASHED_ASSET.test(path)) {
-    return `public, max-age=${immutableDuration}, immutable`
-  }
-  if (SCRIPT_EXT.test(path)) {
-    return `public, max-age=3600, stale-while-revalidate=${swr}`
-  }
-  if (STATIC_EXT.test(path)) {
-    return `public, max-age=${staticDuration}, stale-while-revalidate=${swr}`
-  }
-  if (pageDuration > 0) {
-    return `public, max-age=${pageDuration}, stale-while-revalidate=${swr}`
-  }
-  return 'no-cache'
-}
-
 /**
- * Cache control middleware for Zero.
- * Sets Cache-Control headers on the response based on asset type.
+ * Set `Cache-Control` for the paths `config.rules` names. Pages it does not
+ * name keep the policy of their render mode.
  *
  * @example
  * import { cacheMiddleware } from "@pyreon/zero/cache"
  *
- * export default createHandler({
+ * export default createServer({
  *   routes,
  *   middleware: [
  *     cacheMiddleware({
- *       pages: 60,
- *       staleWhileRevalidate: 300,
- *       rules: [
- *         { match: "/api/*", control: "no-store" },
- *       ],
+ *       rules: [{ match: "/docs/*", control: "public, max-age=0, s-maxage=300" }],
  *     }),
  *   ],
  * })
  */
 export function cacheMiddleware(config: CacheConfig = {}): Middleware {
-  const immutableDuration = config.immutable ?? 31536000
-  const staticDuration = config.static ?? 86400
-  const pageDuration = config.pages ?? 0
-  const swr = config.staleWhileRevalidate ?? 60
   const rules = config.rules ?? []
+  const removed = REMOVED_OPTIONS.filter((key) => key in config)
+  if (removed.length > 0) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] cacheMiddleware: ${removed.join(', ')} no longer exist and are ignored. A page's Cache-Control ` +
+        'now comes from its render mode (ISR pages are shared-cacheable for the revalidation window, other ' +
+        'pages are private) and the deploy adapter caches static assets. Remove them; for a per-path override ' +
+        'use `rules`.',
+    )
+  }
 
   return (ctx: MiddlewareContext) => {
     const path = ctx.url.pathname
-
     for (const rule of rules) {
       if (matchGlob(rule.match, path)) {
         ctx.headers.set('Cache-Control', rule.control)
         return
       }
     }
-
-    let control = resolveControl(path, immutableDuration, staticDuration, pageDuration, swr)
-    // A page rendered for a request that carried credentials is per-user:
-    // `public` would let a CDN serve it to the next visitor (and lift ISR's
-    // own credential fail-safe, which honours an explicit `public`). Assets
-    // are unaffected — they are the same for everyone.
-    if (
-      control.startsWith('public') &&
-      !HASHED_ASSET.test(path) &&
-      !SCRIPT_EXT.test(path) &&
-      !STATIC_EXT.test(path) &&
-      (ctx.req.headers.has('cookie') || ctx.req.headers.has('authorization'))
-    ) {
-      control = 'private, no-cache'
-    }
-    ctx.headers.set('Cache-Control', control)
   }
 }
 

@@ -29,6 +29,24 @@ The Vercel/Netlify/Cloudflare adapters carved out `/favicon.*`, `/robots.txt`, `
 
 ---
 
+### A generic middleware deciding every page's `Cache-Control`, against the render mode
+
+The create-zero entry (every template and mode, four example apps) shipped `cacheMiddleware({ staleWhileRevalidate: 120 })`, whose default stamped every page `no-cache`; the ISR cache refuses `no-cache`, so a `--mode isr` app (and any `routeRules` / `renderMode` ISR route in an SSR app) answered every request `BYPASS` (#5083). The middleware cannot know a page's mode, so the page policy belongs to the layer that does: `_createISRHandler(…, sharedCacheControl)` stamps `public, max-age=0, s-maxage=R, stale-while-revalidate=R` on what it serves or stores, `withPageCacheControl` stamps every other HTML page `private, no-cache` (`packages/zero/zero/src/page-cache-control.ts`), an app-set header wins, and the handler scope's per-visitor exit still strips shared permission last. Its immutable-asset branch keyed `name.<hex>.js`, a name Vite never emits, and could never run (assets are served before the handler); it is gone. Locked by `scaffold-isr-cache.test.ts` (each shipped entry × mode) and `integration/isr-locale-build.test.ts` (real build of the template).
+
+---
+
+### A Vite `configureServer` hook doing request work production never does
+
+It runs only under `vite dev`. `i18nRouting()` negotiated the root locale there (production served everyone the default page) and `aiPlugin()` served `/.well-known/openapi.yaml` without ever emitting it (#5086). Request behaviour goes into the shared pipeline (`createRequestPipeline`, which dev and `createServer` both run; the locale step is `locale-negotiation.ts`), and a served file comes from ONE list the dev middleware and the build hook both read (`aiFiles`). Every zero plugin with the hook declares its counterpart (`declareDevParity`, `dev-parity.ts`: a build hook, a runtime path, or `devOnly` with the reason); `tests/dev-parity.test.ts` finds hooks by scanning the sources and fails an undeclared one (zero-content: `_dev-parity.test.ts`).
+
+---
+
+### A per-visitor answer shared under the URL alone
+
+The locale redirect and the root page it negotiates depend on the visitor's cookie and `Accept-Language`, so a CDN storing either would pin one visitor's locale for everyone. The redirect is `private, no-store` + `Vary: Accept-Language, Cookie`; the root page gets `_privateHeaders(headers, 'locale')` + the same `Vary` from a response hook, so it applies to an ISR HIT and never reaches the in-process store (which sits after the negotiation and may keep the root for the visitors who stay there). Do not put `Vary: Cookie` in `ctx.headers` for this: ISR refuses a `Vary: Cookie` render under the default key.
+
+---
+
 ### ISR cacheability that checks only response signals
 
 A loader that reads the request's `Cookie`/`Authorization` can return a plain `200` with no `Set-Cookie`/`Vary`, and a URL-keyed shared cache then serves one user's page to the next visitor. `isCacheable(res, req)` in `packages/zero/zero/src/isr.ts` refuses to cache a credentialed request under the default or `'path-only'` key unless the response sends whole-token `Cache-Control: public`; an explicit `cacheKey` function opts out. The revalidate path passes the original request too, so a credentialed background re-render cannot overwrite a public entry. The refusal warning fires once per handler in production as well. Locked by `packages/zero/zero/src/tests/isr.test.ts` (request-credential fail-safe specs).

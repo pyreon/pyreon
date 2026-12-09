@@ -310,7 +310,19 @@ export function _createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
   front: CacheFront | undefined,
+  sharedCacheControl?: string,
 ): ISRHandler {
+  // zero's `createServer` passes the page cache policy of an ISR route
+  // (`isrCacheControl`): every response this cache serves or stores (HIT,
+  // STALE, MISS) is shared-cacheable for the revalidation window, so a CDN
+  // in front caches it too. A `Cache-Control` the render or the middleware
+  // set wins. A BYPASS (a per-visitor or non-cacheable render) never gets it.
+  const shareable = (headers: Record<string, string>): Record<string, string> => {
+    if (sharedCacheControl === undefined) return headers
+    for (const name in headers) if (name.toLowerCase() === 'cache-control') return headers
+
+    return { ...headers, 'cache-control': sharedCacheControl }
+  }
   // Pluggable backing store. Default keeps the prior in-memory LRU
   // behaviour byte-identical (same `maxEntries` default, same Map +
   // delete+re-insert LRU bump) so existing callers see no behavioural
@@ -790,7 +802,7 @@ export function _createISRHandler(
           // The STORED content type wins; the default only covers entries a
           // custom store saved without one.
           'content-type': 'text/html; charset=utf-8',
-          ...entry.headers,
+          ...shareable(entry.headers),
           'x-isr-cache': age > revalidateMs ? 'STALE' : 'HIT',
           'x-isr-age': String(Math.round(age / 1000)),
         },
@@ -817,7 +829,7 @@ export function _createISRHandler(
         if (shared) {
           return new Response(shared.html, {
             status: 200,
-            headers: { ...shared.headers, 'x-isr-cache': 'MISS' },
+            headers: { ...shareable(shared.headers), 'x-isr-cache': 'MISS' },
           })
         }
         // Leader's render was not shareable — render our own.
@@ -963,7 +975,7 @@ export function _createISRHandler(
 
     return new Response(html, {
       status: 200,
-      headers: { ...headers, 'x-isr-cache': 'MISS' },
+      headers: { ...shareable(headers), 'x-isr-cache': 'MISS' },
     })
   }
 

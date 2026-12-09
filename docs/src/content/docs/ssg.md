@@ -372,7 +372,7 @@ The on-disk `dist/` layout stays **unprefixed** (`dist/about/index.html`, not `d
 
 ## i18n localized routes
 
-`zero({ i18n: { locales, defaultLocale, strategy } })` fans every route into per-locale variants **at build time** (`expandRoutesForLocales`). This is independent from the request-time `i18nRouting()` middleware — both can be used together.
+`zero({ i18n: { locales, defaultLocale, strategy } })` fans every route into per-locale variants **at build time** (`expandRoutesForLocales`). The same config also drives request-time locale negotiation at the site root in server modes (dev and production); a static deploy has no server, so `/` serves the default locale to everyone (see [Zero → i18n](/docs/zero#i18n)).
 
 ```ts title="zero.config.ts"
 import { defineConfig } from '@pyreon/zero/server'
@@ -694,8 +694,8 @@ type GetStaticPaths<TParams = Record<string, string>> = () =>
 | `locales`       | `string[]`                          | —                        | Required, validated                    |
 | `defaultLocale` | `string`                            | —                        | Required, validated                    |
 | `strategy`      | `'prefix' \| 'prefix-except-default'` | `'prefix-except-default'` | URL strategy                          |
-| `detectLocale`  | `boolean`                           | `true`                   | Request-time only (`i18nRouting()`)    |
-| `cookieName`    | `string`                            | `'locale'`               | Request-time only (`i18nRouting()`)    |
+| `detectLocale`  | `boolean`                           | `true`                   | Root locale redirect (server modes)    |
+| `cookieName`    | `string`                            | `'locale'`               | Root locale redirect (server modes)    |
 
 ## Diagnostics — `pyreon doctor --only ssg-audit`
 

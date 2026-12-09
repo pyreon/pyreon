@@ -24,6 +24,7 @@ import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApiMiddleware, matchApiRoute } from './api-routes'
 import { createDataEndpointMiddleware, dataEndpointTargetPathname } from './data-endpoint-middleware'
+import { createLocaleMiddleware } from './locale-negotiation'
 import { createOgImageMiddleware, ROUTE_MIDDLEWARE_RAN } from './og-route'
 import { pagePathFromOgEndpoint } from './og-route-shared'
 import { createServerIslandMiddleware, FRAGMENT_PREFIX, fragmentPage } from './server-islands-middleware'
@@ -90,6 +91,15 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
     ...(config.middleware ?? []),
     ...(options.middleware ?? []),
   ]
+  // Locale negotiation for the site root (`zero({ i18n })`), after the
+  // app-wide middleware (rate limits, IP gates still apply to it) and before
+  // any route middleware or endpoint. Dev and production both run it here:
+  // it used to be a dev-only Vite middleware (#5086).
+  const locale = createLocaleMiddleware(
+    config.i18n,
+    config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : '',
+  )
+  if (locale) middleware.push(locale)
   if (options.routeMiddleware?.length) {
     middleware.push(createRouteMiddlewareDispatcher(options.routeMiddleware, config, options.routes))
   }

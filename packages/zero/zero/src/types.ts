@@ -716,12 +716,13 @@ export interface ZeroConfig {
   base?: string | undefined
 
   /**
-   * i18n routing — locale-prefixed route variants generated at build time
-   * (PR H of the SSG roadmap). When set, every `FileRoute` is fanned into
-   * per-locale duplicates by `expandRoutesForLocales` from
-   * `@pyreon/zero`. Independent from the `i18nRouting()` Vite plugin
-   * (which only handles request-time locale detection); both can be used
-   * together. See `expandRoutesForLocales` JSDoc for strategy semantics.
+   * i18n routing. At build time every `FileRoute` is fanned into per-locale
+   * duplicates by `expandRoutesForLocales` (see its JSDoc for strategy
+   * semantics). At request time, in `zero dev` and the production server
+   * alike, a visitor at the site root is redirected to the locale their
+   * cookie (`cookieName`) or `Accept-Language` asks for (`detectLocale`,
+   * default on; `locale-negotiation.ts`). The deprecated `i18nRouting()`
+   * plugin adds nothing.
    */
   i18n?: I18nRoutingConfig
 

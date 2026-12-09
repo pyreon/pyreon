@@ -97,6 +97,7 @@ import { ssrPlugin } from "./ssr-plugin";
 import { themeScript } from "./theme";
 import { clientFlagsPlugin, mayDeclareIslandsOnly, rulesDeclareHydrate } from "./client-flags-plugin";
 import { serializeServerConfig } from "./server-config";
+import { declareDevParity } from "./dev-parity";
 import { requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
@@ -1100,6 +1101,12 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// recover it via `getZeroPluginConfig(plugin)` without us hanging a
 	// `_`-prefixed property off the public Plugin object.
 	zeroPluginConfigMap.set(mainPlugin, userConfig);
+	// Its dev middleware runs the production request pipeline
+	// (`createRequestPipeline`, which `createServer` runs too) and the page
+	// render: nothing there is dev-only.
+	declareDevParity(mainPlugin, {
+		runtime: "createRequestPipeline (pipeline.ts), the chain createServer runs in production",
+	});
 
 	// Each render mode auto-wires its build-time companion plugin:
 	//   - `ssg` → ssgPlugin (prerender every path to dist/<path>/index.html)

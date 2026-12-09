@@ -1,4 +1,4 @@
-import { cacheMiddleware, securityHeaders, varyEncoding } from '@pyreon/zero/cache'
+import { securityHeaders, varyEncoding } from '@pyreon/zero/cache'
 import { createServer } from '@pyreon/zero/server'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
@@ -13,5 +13,8 @@ export default createServer({
   config: {
     ssr: { mode: 'string' },
   },
-  middleware: [securityHeaders(), cacheMiddleware({ staleWhileRevalidate: 120 }), varyEncoding()],
+  // A page's Cache-Control comes from its render mode (ISR pages are
+  // shared-cacheable for the revalidation window, others private); the deploy
+  // adapter caches static assets.
+  middleware: [securityHeaders(), varyEncoding()],
 })
