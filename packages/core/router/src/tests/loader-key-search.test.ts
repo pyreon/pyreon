@@ -276,7 +276,7 @@ describe('the default loader key is the query parameters the loader read', () =>
     constructor(readonly q: Record<string, string>) {}
   }
   for (const [label, make] of [
-    ['the view behind 2000 rows (the walk budget runs out first)', (q: Record<string, string>) => ({ rows: Array.from({ length: 2000 }, (_, i) => ({ i })), meta: { query: q } })],
+    ['the view behind 5000 row objects (the walk budget runs out first)', (q: Record<string, string>) => ({ rows: Array.from({ length: 5000 }, (_, i) => ({ i })), meta: { deep: { query: q } } })],
     ['the view 7 levels down', (q: Record<string, string>) => ({ a: { b: { c: { d: { e: { f: { g: q } } } } } } })],
     ['a class instance', (q: Record<string, string>) => ({ box: new Box(q) })],
     ['a Map', (q: Record<string, string>) => ({ m: new Map([['q', q]]) })],
@@ -321,6 +321,73 @@ describe('the default loader key is the query parameters the loader read', () =>
     await router!.push('/w?page=1&utm_source=x')
     await settle()
     expect(runs).toEqual(['1'])
+  })
+
+  // Round 5 (S3'): a loader that never reads `ctx.query` cannot hold it, so
+  // no walk and the narrow key, whatever its data size — a layout's category
+  // list must not refetch on every search keystroke.
+  for (const n of [100, 1000, 10000]) {
+    it(`a layout loader that never reads the query, returning ${n} rows, runs once across query changes`, async () => {
+      let runs = 0
+      const routes: RouteRecord[] = [
+        home,
+        {
+          path: '/shop',
+          component: () => h('section', null, h(RouterView, null)),
+          loader: async () => {
+            runs++
+            return Array.from({ length: n }, (_, i) => ({ id: i, name: `c${i}`, slug: `c-${i}` }))
+          },
+          children: [{ path: 'list', component: () => h('p', null, 'list'), loader: async ({ query }) => query.q ?? '' }],
+        },
+      ]
+      start(routes, '/')
+      for (const q of ['a', 'ab', 'abc', 'abcd']) await router!.push(`/shop/list?q=${q}`)
+      await settle()
+      expect(runs).toBe(1)
+    })
+  }
+
+  it('a leaf that reads page and returns 1,000 plain rows: a utm change is a hit, a page change a miss', async () => {
+    const runs: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/rows',
+        component: () => h('p', null, 'rows'),
+        loader: async ({ query }) => {
+          runs.push(query.page ?? '1')
+          return Array.from({ length: 1000 }, (_, i) => ({ id: i, page: query.page ?? '1' }))
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/rows?page=1')
+    await router!.push('/rows?page=1&utm_source=x')
+    await router!.push('/rows?page=2&utm_source=x')
+    await settle()
+    expect(runs).toEqual(['1', '2'])
+  })
+
+  it('a view under a symbol key is found', async () => {
+    const tag = Symbol('q')
+    const runs: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/sym',
+        component: () => h('p', null, 'sym'),
+        loader: async ({ query }) => {
+          runs.push('run')
+          return { [tag]: query }
+        },
+      },
+    ]
+    start(routes, '/')
+    await prefetchLoaderData(router as RouterInstance, '/sym?page=2')
+    await router!.push('/sym?page=3')
+    await settle()
+    expect(runs).toEqual(['run', 'run'])
   })
 
   it('the view nested in the data is replaced by a plain copy', async () => {

@@ -213,23 +213,29 @@ export interface LazySearchState {
 export function lazyValidateSearch(load: () => Promise<SearchValidator>): SearchValidator {
   let real: SearchValidator | null = null
   let pending: Promise<void> | null = null
+  // Bumped by `set` (HMR): a load that started before it must not overwrite it.
+  let version = 0
   const validator = ((raw: Record<string, string>) => (real ? real(raw) : { ...raw })) as SearchValidator & {
     [LAZY_SEARCH]: LazySearchState
   }
   validator[LAZY_SEARCH] = {
-    load: () =>
-      (pending ??= load().then(
+    load: () => {
+      const started = version
+
+      return (pending ??= load().then(
         (fn) => {
-          real = fn
+          if (version === started) real = fn
         },
         (err: unknown) => {
           // A failed chunk can be retried by the next navigation.
           pending = null
           throw err
         },
-      )),
+      ))
+    },
     ready: () => real !== null,
     set: (fn) => {
+      version++
       real = fn
     },
   }

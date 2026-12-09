@@ -53,6 +53,12 @@ The router's default loader key was `path + params`, but loaders read `query`, s
 
 ---
 
+### Committing a route to show an error when a step BEFORE its guards failed
+
+(#5092): committing a route whose lazy validator chunk failed — to show its error boundary — rendered a guarded layout, and after a later prefetch its leaf, with no guard run; on a deep link it opened the initial gate. Contract: a failure in any step that runs before the guards (a preparation step, a lazy validator) NEVER commits and NEVER opens the initial gate. The navigation is cancelled (`onError`), a stale chunk becomes a document load the server gates, and the next attempt runs the whole pipeline. Order in every pipeline: blockers → preparation → middleware → guards → loaders → commit. Test: `router/src/tests/lazy-validate-search.test.ts`.
+
+---
+
 ### A route export the router reads synchronously, while its module is loaded lazily (#5085)
 
 `validateSearch` was read while MATCHING, so it could be neither a `then()` thunk like `loader` nor a static import of the route (a module lives in one chunk: the whole page lands in the entry). Do not slice the route module to extract it: a slice cannot keep the promise that it computes what the full module computes (an import used only by the page carries side effects the validator reads; implicit conversions run code; keeping everything that might, puts `styled(...)` and `defineStore(...)` calls in the entry and runs them twice). Lift the constraint instead: the record carries a lazy resolver (`lazyValidateSearch`), the router resolves it in the async part of a navigation and in `preloadComponents` / RouterView / prefetch, matching stays sync and yields the raw query until then, and a validated value is only read after resolution. Also compare every advertised route export with what the generator emits: `validateSearch` was advertised and never collected (`useValidatedSearch()` was `{}`). Tests: `router/src/tests/lazy-validate-search.test.ts`, `zero/src/tests/fs-router-validate-search.test.ts`, `integration/loader-route-split.test.ts`.

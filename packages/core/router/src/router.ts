@@ -11,6 +11,7 @@ import {
   stringifyQuery,
 } from './match'
 import { setLoaderData } from './loader-data-store'
+import { isStaleChunk } from './stale-chunk'
 import { encodeQueryKeys } from './query-keys'
 import type { ServerDataHost } from './server-data'
 import { isNotFoundError } from './not-found'
@@ -123,9 +124,10 @@ function trackQueryReads(query: Record<string, string>): QueryTracker {
   }
 }
 
-/** How far {@link detachQueryView} walks loader data (levels, values). */
+/** How far {@link detachQueryView} walks loader data: levels, containers, keys. */
 const DETACH_DEPTH = 6
-const DETACH_BUDGET = 1024
+const DETACH_NODES = 4096
+const DETACH_KEYS = 200_000
 
 const isPlainContainer = (v: object): boolean => {
   if (Array.isArray(v)) return true
@@ -150,8 +152,10 @@ function valueKind(v: unknown, view: object, seen: Set<object>): 'view' | 'reach
  * Settle-time check of a loader's result (#5089): can it still read the
  * tracked query LATER (a prefetched result shown under another query)? The
  * rule is conservative — the run depends on the WHOLE query unless the walk
- * PROVES otherwise. Breadth-first over plain objects and arrays, at most
- * {@link DETACH_DEPTH} levels and {@link DETACH_BUDGET} values, cycle-safe.
+ * PROVES otherwise. Breadth-first over plain objects and arrays (every own
+ * key, symbols and non-enumerable ones included), at most {@link DETACH_DEPTH}
+ * levels, {@link DETACH_NODES} containers and {@link DETACH_KEYS} keys,
+ * cycle-safe. It runs only for a loader that READ `ctx.query`.
  * Whole query when it finds the view (replaced in place by a plain copy, where
  * writable), a getter, a function, or any value it cannot see into (a Map,
  * Set, Promise, class instance, a container past the depth), or when the
@@ -164,14 +168,18 @@ function detachQueryView(data: unknown, view: object, raw: Record<string, string
   if (isInertObject(data)) return { data, dependsOnAll: false }
   if (!isPlainContainer(data)) return { data, dependsOnAll: true }
   let dependsOnAll = false
-  let budget = DETACH_BUDGET
+  let nodes = DETACH_NODES
+  let keys = DETACH_KEYS
   const seen = new Set<object>([data])
   let level: Array<Record<string | number, unknown>> = [data as Record<string, unknown>]
   for (let depth = 1; level.length > 0; depth++) {
     const next: Array<Record<string | number, unknown>> = []
     for (const node of level) {
-      for (const key of Object.keys(node)) {
-        if (--budget < 0) return { data, dependsOnAll: true }
+      if (--nodes < 0) return { data, dependsOnAll: true }
+      // Every own key: a view under a symbol or a non-enumerable property
+      // counts too.
+      for (const key of Reflect.ownKeys(node)) {
+        if (--keys < 0) return { data, dependsOnAll: true }
         const desc = Object.getOwnPropertyDescriptor(node, key)
         if (desc === undefined) continue
         if (desc.get !== undefined) {
@@ -180,7 +188,7 @@ function detachQueryView(data: unknown, view: object, raw: Record<string, string
         }
         const v = desc.value as unknown
         const kind = valueKind(v, view, seen)
-        if (kind === 'view' && desc.writable) node[key] = { ...raw }
+        if (kind === 'view' && desc.writable) (node as Record<string | symbol, unknown>)[key] = { ...raw }
         if (kind === 'walk') {
           seen.add(v as object)
           if (depth < DETACH_DEPTH) next.push(v as Record<string, unknown>)
@@ -208,6 +216,27 @@ function readsKey(reads: QueryReads, query: Record<string, string>): string {
   // `#` cannot start an encoded parameter name (`encodeURIComponent` escapes
   // it), so this cannot collide with a read set (`*` could: `?*a=1`).
   return `#${all}`
+}
+
+/**
+ * Reload the page once for `path` after a stale-chunk failure of the initial
+ * navigation; `false` when this tab already did within a minute (the chunk is
+ * really missing: show the error instead of reloading forever).
+ */
+function reloadOnce(path: string): boolean {
+  const w = isClient ? window : undefined
+  if (w === undefined) return false
+  try {
+    const key = 'pyreon:router:stale-reload'
+    const prev = JSON.parse(w.sessionStorage.getItem(key) ?? 'null') as { path?: string; at?: number } | null
+    if (prev?.path === path && typeof prev.at === 'number' && Date.now() - prev.at < 60_000) return false
+    w.sessionStorage.setItem(key, JSON.stringify({ path, at: Date.now() }))
+  } catch {
+    return false
+  }
+  w.location.reload()
+
+  return true
 }
 
 /**
@@ -991,14 +1020,11 @@ export function createRouter<TNames extends string = string>(
   /** Bumped when a lazy `validateSearch` resolves: `currentRoute` re-validates its search. */
   const validatorsVersion = signal(0)
 
-  /** Records errored because their lazy `validateSearch` chunk failed (cleared on a later success). */
-  const validatorErrored = new WeakSet<RouteRecord>()
-
   /**
    * Load the matched chain's lazy `validateSearch` resolvers (#5085); `null`
-   * when there is none to load (the synchronous common case). A record whose
-   * chunk fails is marked errored (its error boundary shows) and the promise
-   * rejects; a later success clears it. The route on screen re-validates only
+   * when there is none to load (the synchronous common case). A chunk that
+   * fails rejects the promise (the lazy validator drops the failed load, so a
+   * later attempt retries). The route on screen re-validates only
    * when one of ITS validators resolved (a prefetch of another route does not
    * re-run `currentRoute()` readers).
    */
@@ -1007,14 +1033,10 @@ export function createRouter<TNames extends string = string>(
     if (pending.length === 0) return null
 
     return Promise.all(
-      pending.map(({ record, state }) =>
+      pending.map(({ state }) =>
         state.load().then(
-          () => {
-            if (validatorErrored.delete(record)) router._erroredChunks.delete(record)
-          },
+          () => {},
           (err: unknown) => {
-            validatorErrored.add(record)
-            router._erroredChunks.add(record)
             throw err
           },
         ),
@@ -1031,17 +1053,46 @@ export function createRouter<TNames extends string = string>(
    * validators and re-validate `to.search`. `null` when there is nothing to
    * load; otherwise `false` when a validator's chunk failed.
    */
-  function prepareRoute(to: ResolvedRoute, path: string): Promise<boolean> | null {
+  function prepareRoute(to: ResolvedRoute, path: string): Promise<true | { error: unknown }> | null {
     const validators = resolveValidators(to.matched)
     if (validators === null) return null
 
     return validators.then(
       () => {
         to.search = resolveRoute(path, routes).search
-        return true
+        return true as const
       },
-      () => false,
+      (error: unknown) => ({ error }),
     )
+  }
+
+  /**
+   * A preparation step failed (a validator chunk did not load): the
+   * navigation fails and NOTHING commits — the route on screen stays. A stale
+   * chunk after a deploy (outside a cold start) loads the target as a
+   * document instead, so the server serves the new build and gates it; the
+   * lazy validator dropped its failed load, so the next attempt runs the whole
+   * pipeline again.
+   */
+  function preparationFailed(error: unknown, path: string, coldStart: boolean): NavigationResult {
+    if (isClient && mode === 'history' && !coldStart && isStaleChunk(error)) {
+      const url = new URL(`${window.location.origin}${base}${path}`)
+      if (url.origin === window.location.origin) {
+        window.location.assign(url.href)
+        return 'cancelled'
+      }
+    }
+    reportPreparationError(error, path)
+
+    return 'cancelled'
+  }
+
+  function reportPreparationError(error: unknown, path: string): void {
+    if (process.env.NODE_ENV !== 'production') {
+      // oxlint-disable-next-line no-console
+      console.error(`[Pyreon Router] Navigation to "${path}" failed: the route's search validator did not load.`, error)
+    }
+    if (onError) onError(error, resolveRoute(path, routes))
   }
 
   // Loader-not-found state: the pathname whose loaders threw `notFound()`
@@ -1481,22 +1532,46 @@ export function createRouter<TNames extends string = string>(
     if (record.loaderKey) {
       return { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
     }
-    const tracker = trackQueryReads(loaderCtx.query)
+    // `ctx.query` is an accessor: a loader that never reads it gets no view —
+    // nothing to track, nothing to walk, and the narrow key (path + params)
+    // whatever its data holds. Spreading or destructuring the context reads
+    // it (conservative).
+    let tracker: QueryTracker | null = null
+    let late: (() => void) | null = null
+    const ctx = { ...loaderCtx }
+    Object.defineProperty(ctx, 'query', {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        if (tracker === null) {
+          // First read AFTER the run (through a closure over `ctx`): the
+          // entry no longer describes what it depends on.
+          if (late !== null) late()
+          tracker = trackQueryReads(loaderCtx.query)
+        }
+
+        return tracker.query
+      },
+    })
     let result: unknown
     try {
-      result = await record.loader!({ ...loaderCtx, query: tracker.query })
+      result = await record.loader!(ctx)
     } finally {
-      tracker.done()
+      ;(tracker as QueryTracker | null)?.done()
     }
-    const detached = detachQueryView(result, tracker.query, loaderCtx.query)
-    const key = cacheKeyAfterRun(record, route, detached.dependsOnAll ? 'all' : tracker.done())
-    // A read through the view after the run (a getter over it in the data):
-    // the run depended on more than its key says — drop the entry, and key
-    // this loader on the whole search from now on.
-    tracker.onLateRead(() => {
+    const touched = tracker as QueryTracker | null
+    const detached = touched === null ? { data: result, dependsOnAll: false } : detachQueryView(result, touched.query, loaderCtx.query)
+    const key = cacheKeyAfterRun(record, route, detached.dependsOnAll ? 'all' : touched === null ? new Set<string>() : touched.done())
+    // A read after the run (a getter over the view in the data, a closure over
+    // `ctx`): the run depended on more than its key says — drop the entry,
+    // and key this loader on the whole search from now on.
+    const invalidate = (): void => {
+      late = null
       queryReads.set(record, 'all')
       router._loaderCache.delete(key)
-    })
+    }
+    if (touched === null) late = invalidate
+    else touched.onLateRead(invalidate)
 
     return { data: detached.data, key }
   }
@@ -2049,23 +2124,6 @@ export function createRouter<TNames extends string = string>(
     if (coldStart) to._coldStart = true
     const from = currentRoute()
 
-    const prepared = prepareRoute(to, path)
-    if (prepared !== null) {
-      const ready = await prepared
-      if (gen !== _navGen) {
-        loadingSignal.update((n) => n - 1)
-        return 'superseded'
-      }
-      if (!ready) {
-        // A validator's chunk failed: nothing may run on the raw search. The
-        // route commits with its chunk marked errored, so its error boundary
-        // shows; the next navigation retries the chunk.
-        await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
-        loadingSignal.update((n) => n - 1)
-        return 'committed'
-      }
-    }
-
     const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) {
       loadingSignal.update((n) => n - 1)
@@ -2076,6 +2134,22 @@ export function createRouter<TNames extends string = string>(
     if (blockerResult !== 'continue') {
       loadingSignal.update((n) => n - 1)
       return gen === _navGen ? 'cancelled' : 'superseded'
+    }
+
+    // The ONE preparation step (lazy validators, `to.search`), after the
+    // blockers and before middleware and guards. A failure NEVER commits:
+    // nothing of the route renders without its guards having run.
+    const prepared = prepareRoute(to, path)
+    if (prepared !== null) {
+      const result = await prepared
+      if (gen !== _navGen) {
+        loadingSignal.update((n) => n - 1)
+        return 'superseded'
+      }
+      if (result !== true) {
+        loadingSignal.update((n) => n - 1)
+        return preparationFailed(result.error, path, coldStart)
+      }
     }
 
     // Run per-route middleware chain (before guards)
@@ -2174,18 +2248,20 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * `prepareRoute` for the initial navigation: `null` to go on; otherwise the
-   * outcome (superseded, or — a failed validator chunk — `continue` so the
-   * route's error boundary shows, with no middleware or guard run on the raw
-   * search).
+   * `prepareRoute` for the initial navigation: `null` to go on, or
+   * `superseded`. A failure throws: the initial gate stays shut, so nothing
+   * of the route renders unguarded.
    */
   async function prepareInitial(to: ResolvedRoute, gen: number): Promise<InitialNavigationOutcome | null> {
     const prepared = prepareRoute(to, initialPath)
     if (prepared === null) return null
-    const ready = await prepared
+    const result = await prepared
     if (gen !== _navGen) return { kind: 'superseded' }
-
-    return ready ? null : { kind: 'continue' }
+    if (result === true) return null
+    // The gate stays shut: SSR answers with an error, never the unguarded
+    // page. On a client, a stale chunk reloads once (this tab, this URL).
+    if (isClient && isStaleChunk(result.error) && reloadOnce(initialPath)) return { kind: 'superseded' }
+    throw result.error
   }
 
   async function runInitialPipeline(to: ResolvedRoute): Promise<InitialNavigationOutcome> {
@@ -2274,6 +2350,12 @@ export function createRouter<TNames extends string = string>(
       // is no approved route to show. `preloadComponents` turns a server redirect into
       // the HTTP redirect.
       return outcome
+    }, (err: unknown) => {
+      // A failed preparation step: the gate stays SHUT (nothing of the route
+      // renders unguarded) and the failure surfaces to whoever awaits it
+      // (SSR's `preloadRoute` answers with an error).
+      loadingSignal.update((n) => n - 1)
+      throw err
     })
 
     return _initialNav

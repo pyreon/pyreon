@@ -8,11 +8,12 @@
 import { h } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prefetchLoaderData } from '../loader'
 import { lazy, lazyValidateSearch, RouterProvider, RouterView, useValidatedSearch } from '../index'
 import { createRouter, setActiveRouter } from '../router'
 import type { RouteRecord, Router, RouterInstance } from '../types'
+import { _lazySearchState } from '../types'
 
 const settle = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -111,24 +112,147 @@ describe('lazyValidateSearch', () => {
     expect(seen).toEqual([{ page: 6 }])
   })
 
-  it('a module that fails to load fails the navigation into the error boundary; guards never see the raw search; a retry works', async () => {
-    const { validator, state } = lazyValidator(1, 1)
-    const guardSaw: unknown[] = []
+  // Round 5: a failure in any step before the guards NEVER commits and never
+  // opens the initial gate — committing to show an error boundary rendered a
+  // guarded layout (and, after a later prefetch, its leaf) with no guard run.
+  function guardedAdmin(fail: number, error: () => Error = () => new Error('chunk failed')) {
+    const state = { loads: 0, failuresLeft: fail, guardRuns: 0 }
+    const validator = lazyValidateSearch(async () => {
+      state.loads++
+      await settle(1)
+      if (state.failuresLeft > 0) {
+        state.failuresLeft--
+        throw error()
+      }
+
+      return toPage
+    })
     const routes: RouteRecord[] = [
       home,
-      { path: '/s', component: lazy(async () => () => null), validateSearch: validator, beforeEnter: (to) => (guardSaw.push(to.search), true) },
+      {
+        path: '/admin',
+        component: () => h('section', null, 'ADMIN-LAYOUT', h(RouterView, null)),
+        beforeEnter: () => {
+          state.guardRuns++
+          return '/'
+        },
+        children: [{ path: 'users', component: lazy(async () => () => h('p', null, 'SECRET-LEAF')), validateSearch: validator }],
+      },
     ]
-    router = createRouter({ routes, url: '/' })
-    expect(await router.push('/s?page=2')).toBe('committed')
-    expect(guardSaw).toEqual([])
-    expect((router as RouterInstance)._erroredChunks.has(routes[1]!)).toBe(true)
-    await router.push('/')
-    await router.push('/s?page=3')
-    expect(state.loads).toBe(2)
-    expect(guardSaw).toEqual([{ page: 3 }])
-    expect((router as RouterInstance)._erroredChunks.has(routes[1]!)).toBe(false)
-    expect(router.currentRoute().search).toEqual({ page: 3 })
+
+    return { routes, state }
+  }
+
+  it('a validator chunk that fails commits NOTHING; a later prefetch cannot make the route appear; a retry runs the guards', async () => {
+    const { routes, state } = guardedAdmin(1)
+    window.history.replaceState(null, '', '/')
+    router = createRouter({ routes, mode: 'history' })
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+    await settle()
+    expect(await router.push('/admin/users?page=2')).toBe('cancelled')
+    expect(router.currentRoute().path).toBe('/')
+    expect(el.textContent).toBe('home')
+    // A hover-prefetch afterwards resolves the validator — and must not show
+    // anything of the route.
+    await prefetchLoaderData(router as RouterInstance, '/admin/users?page=2')
+    await settle(5)
+    expect(el.textContent).toBe('home')
+    expect(state.guardRuns).toBe(0)
+    // The next attempt runs the whole pipeline: the parent's guard redirects.
+    await router.push('/admin/users?page=2')
+    expect(state.guardRuns).toBe(1)
+    expect(router.currentRoute().path).toBe('/')
+    expect(el.textContent).toBe('home')
   })
+
+  it('a deep link whose validator chunk fails keeps the initial gate shut and rejects preloadComponents (SSR answers an error)', async () => {
+    const { routes, state } = guardedAdmin(1)
+    router = createRouter({ routes, url: '/admin/users?page=2' })
+    await expect(router.preloadComponents('/admin/users?page=2')).rejects.toThrow(/chunk failed/)
+    expect(state.guardRuns).toBe(0)
+    expect((router as RouterInstance)._initialGate()).toBe(true)
+  })
+
+  it('a stale chunk (after a deploy) loads the target as a document, origin-checked; nothing commits', async () => {
+    const { routes } = guardedAdmin(1, () => new TypeError('Failed to fetch dynamically imported module'))
+    window.history.replaceState(null, '', '/')
+    router = createRouter({ routes, mode: 'history' })
+    await router.push('/') // a committed navigation: not the cold start
+    const calls: string[] = []
+    const spy = vi.spyOn(window.location, 'assign').mockImplementation((u: string | URL) => {
+      calls.push(String(u))
+    })
+    try {
+      expect(await router.push('/admin/users?page=2')).toBe('cancelled')
+      expect(calls).toEqual([`${window.location.origin}/admin/users?page=2`])
+      expect(router.currentRoute().path).toBe('/')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('order: blockers → validator load → middleware → beforeEnter → beforeEach → loader → commit (push, replace, popstate)', async () => {
+    const log: string[] = []
+    const validator = lazyValidateSearch(async () => {
+      log.push('validator')
+      return toPage
+    })
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/s',
+        component: () => null,
+        validateSearch: validator,
+        middleware: () => {
+          log.push('middleware')
+        },
+        beforeEnter: () => (log.push('beforeEnter'), true),
+        // Reads the query, so every step here is a cache miss and the loader runs.
+        loader: async ({ query }) => (log.push('loader'), query.page),
+      },
+    ]
+    window.history.replaceState(null, '', '/')
+    router = createRouter({
+      routes,
+      mode: 'history',
+      beforeEach: [(to) => (to.path === '/s' && log.push('beforeEach'), true)],
+      afterEach: [(to) => void (to.path === '/s' && log.push('commit'))],
+    })
+    ;(router as RouterInstance)._blockers.add((to) => (to.path === '/s' && log.push('blocker'), false))
+    await router.push('/s?page=1')
+    expect(log).toEqual(['blocker', 'validator', 'middleware', 'beforeEnter', 'beforeEach', 'loader', 'commit'])
+    log.length = 0
+    await router.replace('/s?page=2')
+    expect(log).toEqual(['blocker', 'middleware', 'beforeEnter', 'beforeEach', 'loader', 'commit'])
+    await router.push('/')
+    log.length = 0
+    window.history.replaceState(null, '', '/s?page=3')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await settle(10)
+    expect(log).toEqual(['blocker', 'middleware', 'beforeEnter', 'beforeEach', 'loader', 'commit'])
+  })
+
+  it('a blocker that refuses stops the navigation before the validator loads', async () => {
+    const { validator, state } = lazyValidator()
+    router = createRouter({ routes: [home, { path: '/s', component: () => null, validateSearch: validator }], url: '/' })
+    ;(router as RouterInstance)._blockers.add(() => true)
+    expect(await router.push('/s?page=2')).toBe('cancelled')
+    expect(state.loads).toBe(0)
+  })
+
+  it('an HMR set() during the first load wins over that load', async () => {
+    let release: (fn: (r: Record<string, string>) => Record<string, unknown>) => void = () => {}
+    const validator = lazyValidateSearch(() => new Promise((res) => (release = res)))
+    const state = _lazySearchState({ path: '/s', component: () => null, validateSearch: validator })!
+    const loading = state.load()
+    state.set(() => ({ from: 'hmr' }))
+    release(() => ({ from: 'load' }))
+    await loading
+    expect(validator({})).toEqual({ from: 'hmr' })
+  })
+
 
   // Round 4 (M1): ONE preparation step for every pipeline — a deep link (SSR,
   // the hydrating client) and a click give guards and middleware the same

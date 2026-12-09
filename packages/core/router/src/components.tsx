@@ -1,4 +1,5 @@
 import type { ClassValue, ComponentFn, Props, VNodeChild } from '@pyreon/core'
+import { isStaleChunk } from './stale-chunk'
 import {
   createRef,
   cx,
@@ -1030,17 +1031,6 @@ function isSegmentPrefix(current: string, target: string): boolean {
   if (ts.length > cs.length) return false
 
   return ts.every((seg, i) => seg === cs[i])
-}
-
-/**
- * Detect a stale chunk error — happens post-deploy when the browser requests
- * a hashed filename that no longer exists on the server. Trigger a full reload
- * so the user gets the new bundle instead of a broken loading state.
- */
-function isStaleChunk(err: unknown): boolean {
-  if (err instanceof TypeError && String(err.message).includes('Failed to fetch')) return true
-  if (err instanceof SyntaxError) return true
-  return false
 }
 
 // Mark router framework components as native — compat-mode jsx() runtimes
