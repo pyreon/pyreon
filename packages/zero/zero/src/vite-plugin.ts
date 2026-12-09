@@ -1958,13 +1958,7 @@ async function renderSsr(
 		// A guard's `notFound()` on the initial navigation: a bare 404, as in
 		// production (`createHandler`). The brand is realm-shared, so the dev
 		// SSR graph's router and this module agree without an import.
-		if (
-			typeof err === "object" &&
-			err !== null &&
-			(err as Record<symbol, unknown>)[Symbol.for("pyreon.notFound")] === true
-		) {
-			return { kind: "html", html: "Not Found", status: 404 };
-		}
+		if (isNotFoundBrand(err)) return { kind: "html", html: "Not Found", status: 404 };
 		if (typeof err === "object" && err !== null) {
 			let route: string | undefined;
 			try {
@@ -1995,6 +1989,15 @@ async function renderSsr(
 	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
 	const html = fillDevTemplate(template, result);
 	return { kind: "html", html, status: result.status };
+}
+
+/** `notFound()`'s realm-shared brand (`isNotFoundError` without importing the router here). */
+function isNotFoundBrand(err: unknown): boolean {
+	return (
+		typeof err === "object" &&
+		err !== null &&
+		(err as Record<symbol, unknown>)[Symbol.for("pyreon.notFound")] === true
+	);
 }
 
 /**

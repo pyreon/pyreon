@@ -272,6 +272,7 @@ describe("a guard's notFound() on the server answers a bare 404", () => {
       },
     ]
     if (where === 'catch-all present') admin.beforeEnter = deny
+
     return { routes, loaders }
   }
   const expectBare = async (res: Response, loaders: string[]) => {

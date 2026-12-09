@@ -183,6 +183,7 @@ export async function runServerLoaders(
     const info = getRedirectInfo(err)
     if (info) return { kind: 'redirect', to: info.url, status: info.status }
     if (isNotFoundError(err)) return { kind: 'denied', status: 404 }
+
     return { kind: 'guardError', error: err }
   }
   if (!approved) {
