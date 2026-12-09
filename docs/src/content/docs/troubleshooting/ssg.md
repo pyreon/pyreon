@@ -55,7 +55,7 @@ The router's default loader key was `path + params`, but loaders read `query`, s
 
 ### Committing a route to show an error when a step BEFORE its guards failed
 
-(#5092): committing a route whose lazy validator chunk failed — to show its error boundary — rendered a guarded layout, and after a later prefetch its leaf, with no guard run; on a deep link it opened the initial gate. Contract: a failure in any step that runs before the guards (a preparation step, a lazy validator) NEVER commits and NEVER opens the initial gate. The navigation is cancelled (`onError`), a stale chunk becomes a document load the server gates, and the next attempt runs the whole pipeline. Order in every pipeline: blockers → preparation → middleware → guards → loaders → commit. Test: `router/src/tests/lazy-validate-search.test.ts`.
+Committing to show an error boundary renders a guarded layout (and, after a later prefetch, its leaf) with no guard run, and on a deep link opens the initial gate. Contract: a failed preparation step (a lazy `validateSearch` chunk) NEVER commits and NEVER opens the initial gate — the navigation is cancelled and reported (`onError`, the console; on the initial navigation through its one rejection exit), a stale chunk leaves the SPA through the router's one document-load funnel (`loadDocument`: `replace` honoured, a reload when the URL is already on screen), and the next attempt runs the whole pipeline. Order: blockers → preparation → middleware → guards → loaders → commit. Test: `router/src/tests/lazy-validate-search.test.ts`.
 
 ---
 

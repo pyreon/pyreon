@@ -139,6 +139,42 @@ const isPlainContainer = (v: object): boolean => {
 /** Objects that cannot hold a reference to the query view. */
 const isInertObject = (v: object): boolean => v instanceof Date || v instanceof RegExp || ArrayBuffer.isView(v) || v instanceof ArrayBuffer
 
+/** How many keys {@link canRunLater} reads before it gives up (whole query). */
+const SCAN_KEYS = 1_000_000
+
+/**
+ * Can `data` run code later (and so read the loader context's query after the
+ * run)? A COMPLETE, cycle-safe scan of plain objects and arrays — every own
+ * key — for a function, an accessor property, or a value it cannot see into
+ * (a Promise or thenable, a Map, a Set, a class instance). Inert values
+ * (primitives, Date, RegExp, binary) are skipped. Past {@link SCAN_KEYS} keys
+ * it answers `true` (unproven). Plain JSON-like data is a linear pass.
+ */
+function canRunLater(data: unknown): boolean {
+  if (typeof data === 'function') return true
+  if (data === null || typeof data !== 'object') return false
+  let keys = SCAN_KEYS
+  const seen = new Set<object>()
+  const stack: object[] = [data]
+  while (stack.length > 0) {
+    const o = stack.pop()!
+    if (seen.has(o) || isInertObject(o)) continue
+    seen.add(o)
+    if (!isPlainContainer(o)) return true
+    for (const key of Reflect.ownKeys(o)) {
+      if (--keys < 0) return true
+      const desc = Object.getOwnPropertyDescriptor(o, key)
+      if (desc === undefined) continue
+      if (desc.get !== undefined || desc.set !== undefined) return true
+      const v = desc.value as unknown
+      if (typeof v === 'function') return true
+      if (v !== null && typeof v === 'object') stack.push(v)
+    }
+  }
+
+  return false
+}
+
 /** How {@link detachQueryView} treats one value of the data. */
 function valueKind(v: unknown, view: object, seen: Set<object>): 'view' | 'reach' | 'walk' | 'inert' {
   if (v === view) return 'view'
@@ -223,6 +259,22 @@ function readsKey(reads: QueryReads, query: Record<string, string>): string {
  * navigation; `false` when this tab already did within a minute (the chunk is
  * really missing: show the error instead of reloading forever).
  */
+/** Set once a stale-chunk reload of this document has started. */
+let staleReloadStarted = false
+
+/**
+ * The router's ONE way to leave the SPA for a document load: `replace` keeps
+ * the history entry, and a target that differs from the page on screen only
+ * by its hash is a real reload (assigning it would be a fragment navigation).
+ */
+function loadDocument(href: string, replace: boolean): void {
+  const loc = isClient ? window.location : undefined
+  if (loc === undefined) return
+  if (href.split('#')[0] === loc.href.split('#')[0]) loc.reload()
+  else if (replace) loc.replace(href)
+  else loc.assign(href)
+}
+
 function reloadOnce(path: string): boolean {
   const w = isClient ? window : undefined
   if (w === undefined) return false
@@ -234,6 +286,7 @@ function reloadOnce(path: string): boolean {
   } catch {
     return false
   }
+  staleReloadStarted = true
   w.location.reload()
 
   return true
@@ -1074,24 +1127,37 @@ export function createRouter<TNames extends string = string>(
    * lazy validator dropped its failed load, so the next attempt runs the whole
    * pipeline again.
    */
-  function preparationFailed(error: unknown, path: string, coldStart: boolean): NavigationResult {
+  function preparationFailed(
+    error: unknown,
+    path: string,
+    coldStart: boolean,
+    replace: boolean,
+    depth: number,
+  ): NavigationResult | Promise<NavigationResult> {
     if (isClient && mode === 'history' && !coldStart && isStaleChunk(error)) {
       const url = new URL(`${window.location.origin}${base}${path}`)
-      if (url.origin === window.location.origin) {
-        window.location.assign(url.href)
-        return 'cancelled'
-      }
+      // The router's one way out of the SPA (`applyRedirect` → `loadDocument`):
+      // `replace` honoured, a real reload when the URL is already on screen
+      // (Back/Forward moved it), and the navigation counts as committed so a
+      // traversal does not undo the URL the load is going to.
+      if (url.origin === window.location.origin) return applyRedirect(url.href, replace, depth + 1)
     }
-    reportPreparationError(error, path)
+    reportNavigationFailure(error, path)
 
     return 'cancelled'
   }
 
-  function reportPreparationError(error: unknown, path: string): void {
+  /** A navigation (or the initial one) failed before its guards: tell the app. */
+  function reportNavigationFailure(error: unknown, path: string): void {
     if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
-      console.error(`[Pyreon Router] Navigation to "${path}" failed: the route's search validator did not load.`, error)
+      console.error(
+        `[Pyreon Router] Navigation to "${path}" failed before its guards ran (the route's code did not load), so ` +
+          'nothing of it is shown. Reload the page; after a deploy the old chunks are gone.',
+        error,
+      )
     }
+    // Production apps hear of it here (and can render their error state).
     if (onError) onError(error, resolveRoute(path, routes))
   }
 
@@ -1560,7 +1626,14 @@ export function createRouter<TNames extends string = string>(
       ;(tracker as QueryTracker | null)?.done()
     }
     const touched = tracker as QueryTracker | null
-    const detached = touched === null ? { data: result, dependsOnAll: false } : detachQueryView(result, touched.query, loaderCtx.query)
+    // Untouched during the run: the data can still reach `ctx.query` LATER
+    // only through something that runs code (a function, a getter, a Promise,
+    // a class instance — `ctx` itself carries a getter). A complete scan for
+    // those; plain data keeps the narrow key.
+    const detached =
+      touched === null
+        ? { data: result, dependsOnAll: canRunLater(result) }
+        : detachQueryView(result, touched.query, loaderCtx.query)
     const key = cacheKeyAfterRun(record, route, detached.dependsOnAll ? 'all' : touched === null ? new Set<string>() : touched.done())
     // A read after the run (a getter over the view in the data, a closure over
     // `ctx`): the run depended on more than its key says — drop the entry,
@@ -2071,7 +2144,7 @@ export function createRouter<TNames extends string = string>(
       // canonical env primitive (already imported above) and discriminates on
       // `document`, which does not misreport a DOM-less environment that
       // polyfills `window`.
-      if (isClient) window.location.assign(c.url)
+      if (isClient) loadDocument(c.url, replace)
       return 'committed'
     }
 
@@ -2148,7 +2221,7 @@ export function createRouter<TNames extends string = string>(
       }
       if (result !== true) {
         loadingSignal.update((n) => n - 1)
-        return preparationFailed(result.error, path, coldStart)
+        return preparationFailed(result.error, path, coldStart, replace, redirectDepth)
       }
     }
 
@@ -2351,10 +2424,13 @@ export function createRouter<TNames extends string = string>(
       // the HTTP redirect.
       return outcome
     }, (err: unknown) => {
-      // A failed preparation step: the gate stays SHUT (nothing of the route
-      // renders unguarded) and the failure surfaces to whoever awaits it
-      // (SSR's `preloadRoute` answers with an error).
+      // The initial pipeline threw: the gate stays SHUT (nothing of the route
+      // renders unguarded). The ONE exit for every such throw — on the client
+      // the app hears of it (`onError`, the console), never a silent blank
+      // route; on the server it propagates (`preloadRoute` → an error
+      // response).
       loadingSignal.update((n) => n - 1)
+      if (isClient && !staleReloadStarted) reportNavigationFailure(err, initialPath)
       throw err
     })
 
@@ -2483,6 +2559,8 @@ export function createRouter<TNames extends string = string>(
         const outcome = await startInitialNavigation()
         if (outcome.kind === 'redirect' && !isClient) throwRedirect(outcome.target)
         if (outcome.kind === 'cancel' || outcome.kind === 'redirect') return false
+        // A stale-chunk reload is under way: do not fetch the chunk again.
+        if (staleReloadStarted) return false
       }
       const resolved = resolveRoute(path, routes)
       // The route's lazy `validateSearch` too: SSR renders, and the client

@@ -403,11 +403,14 @@ describe('fetchServerLoaderData — a page answer becomes a document load', () =
 
   function observeAssign(): { calls: string[]; restore: () => void } {
     const calls: string[] = []
-    const spy = vi.spyOn(window.location, 'assign').mockImplementation((url: string | URL) => {
-      calls.push(String(url))
-    })
+    // The router's document-load funnel assigns on a push and replaces on a
+    // replace: both are a document load of `url`.
+    const spies = [
+      vi.spyOn(window.location, 'assign').mockImplementation((url: string | URL) => void calls.push(String(url))),
+      vi.spyOn(window.location, 'replace').mockImplementation((url: string | URL) => void calls.push(String(url))),
+    ]
 
-    return { calls, restore: () => spy.mockRestore() }
+    return { calls, restore: () => spies.forEach((spy) => spy.mockRestore()) }
   }
 
   const html = (status = 200): Response =>
@@ -518,11 +521,14 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
 
   function observeAssign(): { calls: string[]; restore: () => void } {
     const calls: string[] = []
-    const spy = vi.spyOn(window.location, 'assign').mockImplementation((url: string | URL) => {
-      calls.push(String(url))
-    })
+    // The router's document-load funnel assigns on a push and replaces on a
+    // replace: both are a document load of `url`.
+    const spies = [
+      vi.spyOn(window.location, 'assign').mockImplementation((url: string | URL) => void calls.push(String(url))),
+      vi.spyOn(window.location, 'replace').mockImplementation((url: string | URL) => void calls.push(String(url))),
+    ]
 
-    return { calls, restore: () => spy.mockRestore() }
+    return { calls, restore: () => spies.forEach((spy) => spy.mockRestore()) }
   }
 
   const html = (): Response => new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } })

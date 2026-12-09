@@ -369,6 +369,37 @@ describe('the default loader key is the query parameters the loader read', () =>
     expect(runs).toEqual(['1', '2'])
   })
 
+  // Round 6: a loader that does not read `ctx.query` DURING its run can still
+  // reach it LATER through a closure over `ctx`. The untouched run's data is
+  // scanned for anything that runs code later; found → keyed on the whole query.
+  for (const [label, make] of [
+    ['a function over ctx', (ctx: LoaderContext) => ({ page: () => ctx.query.page })],
+    ['a getter over ctx', (ctx: LoaderContext) => ({ get page() { return ctx.query.page } })],
+    ['ctx itself', (ctx: LoaderContext) => ({ ctx })],
+    ['a Promise reading ctx later', (ctx: LoaderContext) => ({ later: Promise.resolve().then(() => ctx.query.page) })],
+  ] as const) {
+    it(`untouched during the run, ${label}: never served for another query (prefetch, and plain navigations)`, async () => {
+      const runs: string[] = []
+      const routes: RouteRecord[] = [
+        home,
+        {
+          path: '/u',
+          component: () => h('p', null, 'u'),
+          loader: async (ctx) => {
+            runs.push('run')
+            return make(ctx)
+          },
+        },
+      ]
+      start(routes, '/')
+      await prefetchLoaderData(router as RouterInstance, '/u?page=2')
+      await router!.push('/u?page=3')
+      await router!.push('/u?page=4')
+      await settle()
+      expect(runs).toEqual(['run', 'run', 'run'])
+    })
+  }
+
   it('a view under a symbol key is found', async () => {
     const tag = Symbol('q')
     const runs: string[] = []

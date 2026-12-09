@@ -175,23 +175,54 @@ describe('lazyValidateSearch', () => {
     expect((router as RouterInstance)._initialGate()).toBe(true)
   })
 
-  it('a stale chunk (after a deploy) loads the target as a document, origin-checked; nothing commits', async () => {
-    const { routes } = guardedAdmin(1, () => new TypeError('Failed to fetch dynamically imported module'))
+  it('a stale chunk (after a deploy) leaves the SPA through the one funnel: assign on push, replace on replace, reload when the URL is already on screen', async () => {
+    const { routes } = guardedAdmin(3, () => new TypeError('Failed to fetch dynamically imported module'))
     window.history.replaceState(null, '', '/')
     router = createRouter({ routes, mode: 'history' })
     await router.push('/') // a committed navigation: not the cold start
     const calls: string[] = []
-    const spy = vi.spyOn(window.location, 'assign').mockImplementation((u: string | URL) => {
-      calls.push(String(u))
-    })
+    const spies = [
+      vi.spyOn(window.location, 'assign').mockImplementation((u: string | URL) => void calls.push(`assign ${String(u)}`)),
+      vi.spyOn(window.location, 'replace').mockImplementation((u: string | URL) => void calls.push(`replace ${String(u)}`)),
+      vi.spyOn(window.location, 'reload').mockImplementation(() => void calls.push('reload')),
+    ]
     try {
-      expect(await router.push('/admin/users?page=2')).toBe('cancelled')
-      expect(calls).toEqual([`${window.location.origin}/admin/users?page=2`])
+      expect(await router.push('/admin/users?page=2')).toBe('committed')
+      expect(await router.replace('/admin/users?page=3')).toBe('committed')
+      // Back/Forward: the browser already shows the target URL.
+      window.history.replaceState(null, '', '/admin/users?page=4')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      await settle(10)
+      expect(calls).toEqual([
+        `assign ${window.location.origin}/admin/users?page=2`,
+        `replace ${window.location.origin}/admin/users?page=3`,
+        'reload',
+      ])
+      // Nothing of the route committed, and the traversal did not undo the URL.
       expect(router.currentRoute().path).toBe('/')
+      expect(window.location.pathname).toBe('/admin/users')
     } finally {
-      spy.mockRestore()
+      for (const spy of spies) spy.mockRestore()
     }
   })
+
+  it('a failed initial navigation on the client is reported (onError, console), never a silent blank route', async () => {
+    const { routes } = guardedAdmin(1)
+    window.history.replaceState(null, '', '/admin/users?page=2')
+    const errors: unknown[] = []
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      router = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
+      await router.isReady()
+      expect(errors).toHaveLength(1)
+      expect(String(errors[0])).toMatch(/chunk failed/)
+      expect(consoleSpy.mock.calls.some((c) => /Reload the page; after a deploy the old chunks are gone/.test(String(c[0])))).toBe(true)
+      expect((router as RouterInstance)._initialGate()).toBe(true)
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
 
   it('order: blockers → validator load → middleware → beforeEnter → beforeEach → loader → commit (push, replace, popstate)', async () => {
     const log: string[] = []
