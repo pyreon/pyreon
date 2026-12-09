@@ -229,7 +229,9 @@ describe('one exit: every response of a per-visitor request', () => {
     expect(r.headers.get('cache-control')).toBe('private')
     const e = await handler(new Request('http://x/e', { headers: ALICE }))
     expect(e.status).toBe(500)
-    expect(e.headers.get('cache-control')).toBe('private')
+    // A failed render is `no-store` for every request; the per-visitor exit
+    // keeps that and adds `private`.
+    expect(e.headers.get('cache-control')).toBe('private, no-store')
     err.mockRestore()
   })
 })
