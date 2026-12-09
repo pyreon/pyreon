@@ -194,6 +194,7 @@ async function warnDataDenial(r: RouterInstance, leaf: RouteRecord | undefined, 
   _warnedDataDenial.add(leaf)
   const outcome = await r._startInitialNavigation()
   const by = outcome.kind === 'cancel' && outcome.by ? outcome.by : 'A navigation guard'
+  if (process.env.NODE_ENV === 'production') return
   // oxlint-disable-next-line no-console
   console.warn(
     `[Pyreon Router] ${by} returned false for "${path}" on a data request (/_pyreon/data): the server answered 403 and the route's server loader did not run. A guard runs on the server for data requests too, so a guard that cannot decide there must PASS on the server (\`isServer || …\`) and leave the access check to the server loader or route middleware, which receive the request. See https://pyreon.dev/docs/router#the-initial-navigation`,

@@ -11,6 +11,7 @@ import type { RouteRecord, Router, RouterInstance } from '../types'
 // `preloadRoute(router, url)` before rendering, so a guard decision there must reach
 // the response — a redirect is thrown as the same `redirect()` a loader throws.
 const Page = () => null
+
 const routes = (enter?: RouteRecord['beforeEnter']): RouteRecord[] => [
   { path: '/', component: Page },
   { path: '/login', component: Page },
@@ -332,6 +333,7 @@ describe('a guard that navigates (push) instead of returning a path', () => {
       if (awaitFirst) await Promise.resolve()
       return false
     }
+
     return [
       { path: '/', component: Page },
       { path: '/login', component: Page },

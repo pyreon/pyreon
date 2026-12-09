@@ -268,7 +268,7 @@ export function holdUntilBodyEnds(response: Response, request?: Request): Respon
 function logServerError(what: string, path: string, err: unknown): void {
   // A constant format string: `path` comes from the request, so a `%o` or a
   // newline in it must not shape the log line.
-  // oxlint-disable-next-line no-console
+  // oxlint-disable-next-line no-console, no-control-regex -- control characters are what the strip removes
   console.error('[Pyreon] %s%s:', what, path ? ` for ${path.replace(/[\u0000-\u001f\u007f]/g, '?')}` : '', err)
 }
 
