@@ -275,6 +275,9 @@ describe('router — client single-fetch for hasServerLoader records', () => {
     await router.push('/dash')
     expect(calls).toHaveLength(1)
     expect(calls[0]).toContain('/_pyreon/data?path=%2Fdash')
+    // The route the navigation leaves goes along as `from` (#5102 review):
+    // the server's guards see it as `from`.
+    expect(calls[0]).toContain('&from=%2F')
     expect((router as unknown as { _loaderData: Map<RouteRecord, unknown> })._loaderData.get(dashPage)).toEqual({ n: 42 })
   })
 

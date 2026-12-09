@@ -1405,13 +1405,20 @@ export function createRouter<TNames extends string = string>(
     ac: AbortController,
   ): Promise<GuardOutcome> {
     try {
-      // path + query + hash reassembled — `to.path` is just the pathname.
-      const qs = Object.entries(to.query)
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .join('&')
-      const target = `${to.path}${qs ? `?${qs}` : ''}`
+      // path + query reassembled — `to.path` is just the pathname.
+      const withQuery = (r: ResolvedRoute): string => {
+        const qs = Object.entries(r.query)
+          .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+          .join('&')
+        return `${r.path}${qs ? `?${qs}` : ''}`
+      }
+      const target = withQuery(to)
+      // The route this navigation leaves (not committed yet): the server runs
+      // the target's guards with it as `from`, as this navigation did.
+      const fromRoute = currentRoute()
+      const fromParam = fromRoute.matched.length > 0 ? `&from=${encodeURIComponent(withQuery(fromRoute))}` : ''
       const res = await fetch(
-        `${dataEndpoint}?path=${encodeURIComponent(target)}`,
+        `${dataEndpoint}?path=${encodeURIComponent(target)}${fromParam}`,
         { signal: ac.signal, headers: { Accept: 'application/json' } },
       )
       if (gen !== _navGen) return { action: 'cancel' }
@@ -1764,6 +1771,7 @@ export function createRouter<TNames extends string = string>(
     }
 
     const path = normalizeTrailingSlash(rawPath, trailingSlash)
+    _lastNavPath = path
     const tabPlan = tabCtl !== null ? (tabPlanIn ?? tabCtl.plan(path, replace)) : null
     if (_initialNav === null) void startInitialNavigation('navigate')
     const gen = ++_navGen
@@ -1853,6 +1861,16 @@ export function createRouter<TNames extends string = string>(
   // cancels, exactly as on any other navigation.
   const initialPath = currentPath.peek()
   const initialGate = signal(false)
+  // The route the initial navigation comes FROM: START, or (server, the data
+  // endpoint) the client's current route it sent with the request. Advisory:
+  // it is client-supplied, so it may only shape navigation UX (a wizard step
+  // guard), never an access decision. Set by `_approveInitial` before the
+  // pipeline starts; ignored once it has.
+  let initialFrom: ResolvedRoute | null = null
+  // Server: the target of the last navigation started (a guard that calls
+  // `push()` supersedes the initial navigation; the request then redirects
+  // there instead of rendering the abandoned target).
+  let _lastNavPath: string | null = null
   let _initialNav: Promise<InitialNavigationOutcome> | null = null
   let _commitCount = 0
 
@@ -1882,7 +1900,7 @@ export function createRouter<TNames extends string = string>(
 
   async function runInitialPipeline(to: ResolvedRoute): Promise<InitialNavigationOutcome> {
     const gen = ++_navGen
-    const from = START_ROUTE
+    const from = initialFrom ?? START_ROUTE
 
     const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) return { kind: 'redirect', target: redirectTarget }
@@ -1890,7 +1908,7 @@ export function createRouter<TNames extends string = string>(
     try {
       const mw = await runMiddleware(to, from, gen)
       if (gen !== _navGen) return { kind: 'superseded' }
-      if (mw.action === 'cancel') return { kind: 'cancel' }
+      if (mw.action === 'cancel') return { kind: 'cancel', by: 'Route middleware' }
       if (mw.action === 'redirect') return { kind: 'redirect', target: mw.target }
     } catch (err) {
       return initialThrow('Route middleware', err)
@@ -1910,7 +1928,7 @@ export function createRouter<TNames extends string = string>(
         return initialThrow('Navigation guard', err)
       }
       if (gen !== _navGen) return { kind: 'superseded' }
-      if (result === false) return { kind: 'cancel' }
+      if (result === false) return { kind: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
       if (typeof result === 'string') return { kind: 'redirect', target: result }
     }
     router._committedMiddlewareData = to._middlewareData ?? {}
@@ -2014,11 +2032,40 @@ export function createRouter<TNames extends string = string>(
     // `_redirects`, the data endpoint's envelope) applies unchanged. A server
     // `error` (a guard or middleware threw) rejects with that error: the
     // host's error path answers, and the route is never rendered.
-    async _approveInitial(path: string) {
+    _isInitialPath: (path: string) => normalizeTrailingSlash(path, trailingSlash) === initialPath,
+    async _approveInitial(path: string, fromPath?: string) {
       if (normalizeTrailingSlash(path, trailingSlash) !== initialPath) return true
+      if (fromPath !== undefined && _initialNav === null) {
+        const f = resolveRoute(normalizeTrailingSlash(fromPath, trailingSlash), routes)
+        // An unresolvable `from` (no match, a not-found chain) stays START.
+        if (f.matched.length > 0 && f.isNotFound !== true) initialFrom = f
+      }
       const outcome = await startInitialNavigation()
-      if (outcome.kind === 'error') throw outcome.error
-      if (outcome.kind === 'redirect' && !isClient) throwRedirect(outcome.target)
+      if (outcome.kind === 'error') {
+        // A guard's `notFound()` has a loader's semantics on the server: the
+        // path renders its not-found chain (404), and no loader of the
+        // guarded route runs.
+        if (!isClient && isNotFoundError(outcome.error)) {
+          batch(() => {
+            loaderNotFound.set(resolveRoute(initialPath, routes).path)
+            initialGate.set(false)
+          })
+
+          return false
+        }
+        throw outcome.error
+      }
+      if (!isClient) {
+        if (outcome.kind === 'redirect') throwRedirect(outcome.target)
+        // A guard navigated (`push()`) instead of returning a path: the
+        // abandoned target is NOT approved. Answer what a returned path
+        // answers, a redirect to where the navigation went.
+        if (outcome.kind === 'superseded') {
+          if (_lastNavPath !== null && _lastNavPath !== initialPath) throwRedirect(_lastNavPath)
+
+          return false
+        }
+      }
 
       return outcome.kind !== 'cancel' && outcome.kind !== 'redirect'
     },

@@ -488,7 +488,7 @@ This is default-on in `@pyreon/vite-plugin` and requires no application code cha
 
 ## runWithRequestContext
 
-Run an async function with a fresh, isolated context stack and store registry. This is useful when you need to call Pyreon APIs (such as `useHead` or `prefetchLoaderData`) outside of `renderToString` but still want per-request isolation.
+Run an async function with a fresh, isolated context stack and store registry. This is useful when you need to call Pyreon APIs (such as `useHead` or `preloadRoute`) outside of `renderToString` but still want per-request isolation.
 
 ### Basic Usage
 
@@ -498,7 +498,7 @@ import { runWithRequestContext } from '@pyreon/runtime-server'
 app.get('/page', async (req, res) => {
   const html = await runWithRequestContext(async () => {
     // Set up context, prefetch data, etc.
-    await prefetchLoaderData(router, req.url)
+    await preloadRoute(router, req.url)
     return renderToString(<App />)
   })
   res.end(html)
@@ -517,7 +517,7 @@ app.get('/page', async (req, res) => {
 import { runWithRequestContext, renderToString } from '@pyreon/runtime-server'
 import {
   createRouter,
-  prefetchLoaderData,
+  preloadRoute,
   serializeLoaderData,
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
@@ -527,8 +527,8 @@ app.get('*', async (req, res) => {
   const result = await runWithRequestContext(async () => {
     const router = createRouter({ routes, url: req.url })
 
-    // Prefetch in the same context scope as the render
-    await prefetchLoaderData(router, req.url)
+    // Guards, lazy components and loaders, in the same context scope as the render
+    await preloadRoute(router, req.url)
 
     // Render in the same context scope
     const html = await renderToString(<App router={router} />)
@@ -1005,7 +1005,7 @@ export async function handler(req: Request): Promise<Response> {
 
 ```tsx
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { createRouter, prefetchLoaderData } from '@pyreon/router'
+import { createRouter, preloadRoute } from '@pyreon/router'
 import { h } from '@pyreon/core'
 import { routes } from './routes'
 import { App } from './App'
@@ -1019,8 +1019,8 @@ export async function handler(req: Request): Promise<Response> {
       url: url.pathname + url.search,
     })
 
-    // Prefetch loader data for the matched route
-    await prefetchLoaderData(router, url.pathname + url.search)
+    // Run the route's guards, load its lazy components and run its loaders
+    await preloadRoute(router, url.pathname + url.search, req)
 
     return renderToString(<App router={router} />)
   })
@@ -1165,7 +1165,7 @@ Use `runWithRequestContext` to prefetch all necessary data before calling `rende
 ```tsx
 const html = await runWithRequestContext(async () => {
   // One prefetch call, not N component-level fetches
-  await prefetchLoaderData(router, url)
+  await preloadRoute(router, url)
   return renderToString(<App />)
 })
 ```

@@ -58,7 +58,25 @@ const DATA_PREFIX = '/_pyreon/data'
  * contains them, so they are only ever a parser-differential probe.
  */
 export function dataEndpointTarget(url: URL): string | null {
-  const raw = url.searchParams.get('path')
+  return canonicalPagePath(url.searchParams.get('path'))
+}
+
+/**
+ * The route the client navigates FROM (`from`, sent by the client router), in
+ * the same canonical form as the target, or `undefined` when absent or not a
+ * page path a client router produces (the guards then see the START route).
+ * Client-supplied and advisory: it shapes navigation-UX guards only and never
+ * changes which loaders run.
+ */
+export function dataEndpointFrom(url: URL): string | undefined {
+  const raw = url.searchParams.get('from')
+  // Stricter than the target: a client router never sends an empty segment,
+  // so `//x` is refused rather than collapsed.
+  if (raw === null || /^[^?#]*\/\//.test(raw)) return undefined
+  return canonicalPagePath(raw) ?? undefined
+}
+
+function canonicalPagePath(raw: string | null): string | null {
   if (!raw || raw.charCodeAt(0) !== 47) return null
   const hashAt = raw.indexOf('#')
   const beforeHash = hashAt === -1 ? raw : raw.slice(0, hashAt)
@@ -84,6 +102,12 @@ export function dataEndpointTargetPathname(url: URL): string | null {
   if (target === null) return null
   const q = target.indexOf('?')
   return q === -1 ? target : target.slice(0, q)
+}
+
+/** `text` without control characters, for a log line. */
+function logSafe(text: string): string {
+  // oxlint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f]/g, '?')
 }
 
 export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware {
@@ -113,11 +137,13 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
         // client-side; running them here would double-fire side effects),
         // keyed by matched-chain index (path-keying collided layout+index —
         // review findings C + F).
-        result = await runServerLoaders(router, path, ctx.req)
+        result = await runServerLoaders(router, path, ctx.req, { from: dataEndpointFrom(ctx.url) })
       } catch (err) {
         // An operator signal in every environment, like a failed page render.
+        // A constant format string: the path comes from the request (`%o` or a
+        // newline in it must not shape the log line).
         // oxlint-disable-next-line no-console
-        console.error(`[Pyreon] Data endpoint failed for ${path}:`, err)
+        console.error('[Pyreon] Data endpoint failed for %s:', logSafe(path), err)
         ctx.reportError?.(err, 'render')
         return new Response(JSON.stringify({ error: 'loader failed' }), {
           status: 500,

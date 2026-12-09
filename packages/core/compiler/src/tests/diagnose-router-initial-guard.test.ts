@@ -23,3 +23,22 @@ describe('diagnoseError — a guard that throws on the initial navigation', () =
     expect(d?.cause).toContain('A navigation guard threw on the client')
   })
 })
+
+describe('diagnoseError — guards and the data endpoint', () => {
+  it('explains a guard that returned false on a data request', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] Navigation guard "requireAdmin" returned false for "/admin" on a data request (/_pyreon/data): the server answered 403 and the route\'s server loader did not run.',
+    )
+    expect(d?.cause).toContain('/admin')
+    expect(d?.cause).toContain('403')
+    expect(d?.fix).toContain('isServer ||')
+  })
+
+  it('explains runServerLoaders with a router created elsewhere', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] runServerLoaders(router, "/admin") was given a router created at a different URL, so that path\'s guards would not run before its server loaders.',
+    )
+    expect(d?.cause).toContain('/admin')
+    expect(d?.fixCode).toContain('createRouter({ routes, url: path })')
+  })
+})

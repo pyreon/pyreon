@@ -1093,7 +1093,8 @@ describe('route loaders — serializeLoaderData / hydrateLoaderData', () => {
     const loaderRoutes: RouteRecord[] = [
       { path: '/items', component: Home, loader: async () => [1, 2, 3] },
     ]
-    const router = createRouter(loaderRoutes) as RouterInstance
+    // Created AT /items: only the rendered chain's data is serialized.
+    const router = createRouter({ routes: loaderRoutes, url: '/items' }) as RouterInstance
     await prefetchLoaderData(router, '/items')
 
     const serialized = serializeLoaderData(router)

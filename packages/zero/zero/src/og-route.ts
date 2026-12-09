@@ -128,8 +128,12 @@ export async function renderRouteOgSvg(
       // not exported from @pyreon/router's entry; the SSG entry reads the
       // same field.
       _loaderData: Map<RouteRecord, unknown>
+      _initialGate: () => boolean
     }
     await preloadRoute(router, path, request)
+    // The route's guards did not approve it: no card (the endpoint answers
+    // 404), exactly as the page renders nothing.
+    if (router._initialGate()) return null
     return renderOgSvgFromLoaded(routes, path, router._loaderData)
   })
 }
@@ -209,7 +213,7 @@ export function createOgImageMiddleware(
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
     }
     const svg = await renderRouteOgSvg(routes, pagePath, ctx.req)
-    if (svg === null) return new Response('Not Found', { status: 404 })
+    if (svg === null) return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } })
     const png = await rasterizeOgSvg(svg, width, height)
     // A shared cache sits AFTER the origin's gates: a `public` image rendered
     // for a request the page's middleware admitted (or from a loader that read

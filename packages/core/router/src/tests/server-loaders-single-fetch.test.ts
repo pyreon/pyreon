@@ -158,7 +158,7 @@ describe('runServerLoaders — what the data endpoint runs', () => {
         },
       },
     ]
-    const router = makeRouter(routes, '/u/7')
+    const router = makeRouter(routes, '/u/7?tab=posts')
     const request = new Request('https://example.test/u/7?tab=posts')
     await runServerLoaders(router, '/u/7?tab=posts', request)
 

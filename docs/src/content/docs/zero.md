@@ -399,9 +399,12 @@ export const middleware = (ctx) => {
   if (!ctx.req.headers.get('authorization')) return new Response('Unauthorized', { status: 401 })
 }
 
-// Optional: navigation guard. It runs on the server too (page render and
-// /_pyreon/data): a throw there fails closed with a 500, so a guard that
-// reads browser-only state decides for the server with `isServer`.
+// Optional: navigation guard. It runs on the server too, for the page render
+// AND for every client navigation's /_pyreon/data request: `false` there
+// answers 403 (the server loader is unreachable), a throw answers 500. A guard
+// that reads browser-only state must PASS on the server (`isServer || …`);
+// protect the data in the server loader or `middleware`. It does NOT run for
+// actions, API routes or server-island fragments: only `middleware` gates those.
 export function guard({ params }) {
   return params.id ? true : '/404'
 }
@@ -769,7 +772,7 @@ const data = useLoaderData<Dashboard>() // read data() in JSX / effects
 How it works:
 
 - **SSR / SSG / fragments**: the serverLoader runs in-process, exactly like a `loader` (full `LoaderContext`, including `request`).
-- **Client navigations**: the router fetches `GET /_pyreon/data?path=<to>` — ONE request for the whole matched chain (single-fetch), auto-mounted by `createServer`. Cookies flow (same-origin). A `redirect()` thrown in a serverLoader comes back as a JSON envelope and becomes a client-side navigation. The endpoint runs the target page's `guard` (and router route middleware) before any serverLoader, as the page render does: a guard that returns `false` answers 403, one that returns a path answers the redirect envelope, and one that throws answers a JSON 500 (reported to `onError`). None of them runs the serverLoader.
+- **Client navigations**: the router fetches `GET /_pyreon/data?path=<to>` — ONE request for the whole matched chain (single-fetch), auto-mounted by `createServer`. Cookies flow (same-origin). A `redirect()` thrown in a serverLoader comes back as a JSON envelope and becomes a client-side navigation. The endpoint runs the target page's `guard` (and router route middleware) before any serverLoader, as the page render does: a guard that returns `false` answers 403, one that returns a path answers the redirect envelope, and one that throws answers a JSON 500 (reported to `onError`). None of them runs the serverLoader. So a `guard` that denies on the server (`!isServer && …`) makes the page's server data unreachable by client navigation; a guard that can only decide in the browser must pass on the server, and the serverLoader (which receives the request) or `middleware` protects the data. The client sends the route it navigates from as `from`, which the guards receive as `from`. It is client-supplied, so it is for navigation UX only, never an access decision. A page's `guard` does not run for server actions, API routes or server-island fragments; `middleware` gates those. A signed server-island marker can be replayed until it expires (`maxAge`), for the page it was signed for.
 - **Every server-module extension is recognized**: `.server.ts`, `.server.tsx`, `.server.js`, and `.server.jsx` siblings are all picked up as server-loader modules AND all excluded from the client bundle.
 - **Bundle exclusion is structural**: the client routes module never imports `.server.*` files — the server code can't leak into the client bundle by construction (gated in CI by an artifact-level sentinel scan).
 - A route may have `loader` OR a `.server.ts` sibling, **not both** — the build fails with the fix spelled out (move the public fetching into the serverLoader).

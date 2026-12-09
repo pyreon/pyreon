@@ -2,7 +2,7 @@ import { setLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
-import type { Router, RouterInstance } from './types'
+import type { RouteRecord, Router, RouterInstance } from './types'
 
 // Server-side loader passes. They are free functions, not router methods, so a
 // client bundle that never calls them carries none of their code (a method on
@@ -82,6 +82,21 @@ export async function preloadRoute(router: Router, path: string, request?: Reque
   }
 }
 
+/** Options of {@link runServerLoaders}. */
+export interface RunServerLoadersOptions {
+  /**
+   * The path the client navigates FROM (the data endpoint's `from`
+   * parameter). When it resolves to a route, the guards see it as `from`;
+   * otherwise they see the START route. It is client-supplied: a caller can
+   * send any route, so it may only shape navigation UX (a wizard step guard),
+   * never an access decision. It never changes which loaders run.
+   */
+  from?: string | undefined
+}
+
+/** Routes whose data-request denial was already reported in development (one warning per route). */
+const _warnedDataDenial = new WeakSet<RouteRecord>()
+
 /** What {@link runServerLoaders} answers for the single-fetch data endpoint. */
 export type ServerLoadersResult =
   | { kind: 'data'; data: Record<number, unknown> }
@@ -106,6 +121,12 @@ export type ServerLoadersResult =
  * reachable directly, so a route's data must be gated by the same guards as
  * its page.
  *
+ * The router must be created at `path`: a router created at another URL
+ * throws (its initial navigation is not `path`'s, so `path`'s guards would
+ * not run). `options.from` is the route the client navigates from (see
+ * {@link RunServerLoadersOptions}). A guard's `notFound()` answers
+ * `{ kind: 'notFound' }`, like a server loader's.
+ *
  * Returns the data, a redirect descriptor when a guard redirected or a server
  * loader threw `redirect()`, `{ kind: 'notFound' }` when one threw
  * `notFound()`, or `{ kind: 'denied' }`. Server-only: `serverLoader` functions
@@ -115,8 +136,14 @@ export async function runServerLoaders(
   router: Router,
   path: string,
   request?: Request,
+  options: RunServerLoadersOptions = {},
 ): Promise<ServerLoadersResult> {
   const r = router as unknown as RouterInstance
+  if (!r._isInitialPath(path)) {
+    throw new Error(
+      `[Pyreon Router] runServerLoaders(router, "${path}") was given a router created at a different URL, so that path's guards would not run before its server loaders. Create the router at the path whose data it serves: createRouter({ routes, url: path }).`,
+    )
+  }
   const resolved = r._resolve(path)
   const ac = new AbortController()
   const loaderCtx = {
@@ -128,7 +155,13 @@ export async function runServerLoaders(
   const data: Record<number, unknown> = {}
   let notFoundThrown = false
   try {
-    if (!(await r._approveInitial(path))) return { kind: 'denied' }
+    if (!(await r._approveInitial(path, options.from))) {
+      // A guard's `notFound()`: the path is in the not-found state.
+      if (r._loaderNotFound.peek() === resolved.path) return { kind: 'notFound' }
+      if (process.env.NODE_ENV !== 'production') await warnDataDenial(r, resolved.matched.at(-1), path)
+
+      return { kind: 'denied' }
+    }
     await Promise.all(
       resolved.matched.map(async (rec, i) => {
         if (typeof rec.serverLoader !== 'function') return
@@ -149,4 +182,20 @@ export async function runServerLoaders(
   if (notFoundThrown) return { kind: 'notFound' }
 
   return { kind: 'data', data }
+}
+
+/**
+ * Dev: a guard returned `false` on a data request. The usual cause is a guard
+ * that denies on the server (`!isServer && …`), which makes the route's
+ * server loader unreachable by client navigation. Once per route.
+ */
+async function warnDataDenial(r: RouterInstance, leaf: RouteRecord | undefined, path: string): Promise<void> {
+  if (leaf === undefined || _warnedDataDenial.has(leaf)) return
+  _warnedDataDenial.add(leaf)
+  const outcome = await r._startInitialNavigation()
+  const by = outcome.kind === 'cancel' && outcome.by ? outcome.by : 'A navigation guard'
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon Router] ${by} returned false for "${path}" on a data request (/_pyreon/data): the server answered 403 and the route's server loader did not run. A guard runs on the server for data requests too, so a guard that cannot decide there must PASS on the server (\`isServer || …\`) and leave the access check to the server loader or route middleware, which receive the request. See https://pyreon.dev/docs/router#the-initial-navigation`,
+  )
 }

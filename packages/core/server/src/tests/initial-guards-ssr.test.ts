@@ -2,7 +2,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, RouterView, useLoaderData } from '@pyreon/router'
+import { createRouter, notFound, RouterView, useLoaderData } from '@pyreon/router'
 import { createHandler } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
 import { renderPage } from '../render-page'
@@ -171,5 +171,72 @@ describe('a guard or route middleware that throws on the server fails closed', (
     )
     await expect(page).rejects.toThrow('auth service down')
     expect(ran.n).toBe(0)
+  })
+})
+
+describe('review round 1 of #5102 through createHandler', () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>
+  let warnSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+    warnSpy.mockRestore()
+  })
+
+  test('with a base, a doubled base prefix routes to the base-prefixed route (base stripped once)', async () => {
+    const OtherPage: ComponentFn = () => {
+      const data = useLoaderData<{ other: string }>()
+      return h('p', null, 'APP-ADMIN ', () => data()?.other ?? '')
+    }
+    const handler = createHandler({
+      App,
+      base: '/app',
+      routes: [
+        { path: '/', component: Home },
+        {
+          path: '/admin',
+          component: Secret,
+          beforeEnter: () => {
+            throw new Error('auth service down')
+          },
+        },
+        { path: '/app/admin', component: OtherPage, loader: async () => ({ other: 'OTHER-DATA' }) },
+      ],
+    })
+    expect((await handler(new Request('http://localhost/app/admin'))).status).toBe(500)
+    const res = await handler(new Request('http://localhost/app/app/admin'))
+    const body = await res.text()
+    expect(res.status).toBe(200)
+    expect(body).toContain('APP-ADMIN')
+    expect(body).toContain('OTHER-DATA')
+    expect(body).not.toContain('TOP-SECRET')
+  })
+
+  test('a guard that throws notFound() answers 404 through the not-found chain, without the route', async () => {
+    let ran = 0
+    const handler = createHandler({
+      App,
+      routes: [
+        { path: '/', component: Home, notFoundComponent: () => h('p', null, 'NOT-FOUND-PAGE') },
+        {
+          path: '/admin',
+          component: Secret,
+          beforeEnter: () => notFound(),
+          loader: async () => {
+            ran++
+            return 1
+          },
+        },
+      ],
+    })
+    const res = await handler(new Request('http://localhost/admin'))
+    const body = await res.text()
+    expect(res.status).toBe(404)
+    expect(body).toContain('NOT-FOUND-PAGE')
+    expect(body).not.toContain('TOP-SECRET')
+    expect(ran).toBe(0)
   })
 })

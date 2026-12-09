@@ -266,8 +266,10 @@ export function holdUntilBodyEnds(response: Response, request?: Request): Respon
  * only ever sees a generic body.
  */
 function logServerError(what: string, path: string, err: unknown): void {
+  // A constant format string: `path` comes from the request, so a `%o` or a
+  // newline in it must not shape the log line.
   // oxlint-disable-next-line no-console
-  console.error(`[Pyreon] ${what}${path ? ` for ${path}` : ''}:`, err)
+  console.error('[Pyreon] %s%s:', what, path ? ` for ${path.replace(/[\u0000-\u001f\u007f]/g, '?')}` : '', err)
 }
 
 /**
@@ -360,7 +362,11 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     const appPath = stripHandlerBase(path, base)
     // Created inside the render's own frame (never the handler's), so its
     // computeds are owned by the render: a streamed page outlives the handler.
-    const newRouter = () => createRouter({ routes, mode: 'history', url: appPath, ...(base ? { base } : {}) })
+    // The router strips `base` from `url` itself: hand it the base-ful path,
+    // never `appPath` (stripping twice turned `/app/app/admin` into `/admin`,
+    // so the router rendered a route whose guards `preloadRoute` never ran).
+    const newRouter = () =>
+      createRouter({ routes, mode: 'history', url: base ? base + appPath : appPath, ...(base ? { base } : {}) })
 
     if (mode === 'stream') {
       // Streaming keeps its own pipeline — renderToStream's shell flush +

@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { isServer } from '@pyreon/reactivity'
+import { prefetchLoaderData, serializeLoaderData } from '../loader'
+import { notFound } from '../not-found'
 import { getRedirectInfo, redirect } from '../redirect'
 import { preloadRoute, runServerLoaders } from '../server-loaders'
 import { createRouter } from '../router'
-import type { RouteRecord, RouterInstance } from '../types'
+import type { RouteRecord, Router, RouterInstance } from '../types'
 
 // Server half of the initial-navigation guard contract: an SSR host calls
 // `preloadRoute(router, url)` before rendering, so a guard decision there must reach
@@ -254,6 +256,230 @@ describe('runServerLoaders runs the guards first', () => {
       })
       await expect(runServerLoaders(router, '/admin')).rejects.toThrow('auth service down')
       expect(ran.n).toBe(0)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+// Review round 1 of #5102: the rest of the class — every way a route's data
+// can leave the server without its guards having approved it.
+describe('the documented SSR recipe (prefetchLoaderData + serializeLoaderData) honours the guards', () => {
+  const routesWith = (enter: NonNullable<RouteRecord['beforeEnter']>, ran: { n: number }): RouteRecord[] => [
+    { path: '/', component: Page },
+    { path: '/login', component: Page },
+    {
+      path: '/admin',
+      component: Page,
+      beforeEnter: enter,
+      loader: async () => {
+        ran.n++
+        return { secret: 'LOADER-DATA-42' }
+      },
+    },
+  ]
+
+  it('a cancelling guard: no loader runs and nothing is serialized', async () => {
+    const ran = { n: 0 }
+    const router = createRouter({ routes: routesWith(() => false, ran), url: '/admin', mode: 'history' })
+    await prefetchLoaderData(router as unknown as RouterInstance, '/admin')
+    expect(ran.n).toBe(0)
+    expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual({})
+  })
+
+  it('a throwing guard rejects and runs no loader', async () => {
+    const warn = quietWarn()
+    try {
+      const ran = { n: 0 }
+      const router = createRouter({
+        routes: routesWith(() => {
+          throw new Error('auth service down')
+        }, ran),
+        url: '/admin',
+        mode: 'history',
+      })
+      await expect(prefetchLoaderData(router as unknown as RouterInstance, '/admin')).rejects.toThrow('auth service down')
+      expect(ran.n).toBe(0)
+      expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual({})
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('a redirecting guard rejects with the redirect', async () => {
+    const router = createRouter({ routes: routesWith(() => '/login', { n: 0 }), url: '/admin', mode: 'history' })
+    const err = await prefetchLoaderData(router as unknown as RouterInstance, '/admin').then(
+      () => null,
+      (e: unknown) => e,
+    )
+    expect(getRedirectInfo(err)?.url).toBe('/login')
+  })
+
+  it('serializeLoaderData never emits a record outside the rendered chain', async () => {
+    const ran = { n: 0 }
+    const router = createRouter({ routes: routesWith(() => true, ran), url: '/login', mode: 'history' })
+    // A prefetch of another path (link warm-up) puts /admin data in the map.
+    await prefetchLoaderData(router as unknown as RouterInstance, '/admin')
+    expect(ran.n).toBe(1)
+    expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual({})
+  })
+})
+
+describe('a guard that navigates (push) instead of returning a path', () => {
+  function pushingRoutes(holder: { router: Router | null }, ran: { n: number }, awaitFirst: boolean): RouteRecord[] {
+    const guard = async () => {
+      void holder.router!.push('/login')
+      if (awaitFirst) await Promise.resolve()
+      return false
+    }
+    return [
+      { path: '/', component: Page },
+      { path: '/login', component: Page },
+      {
+        path: '/admin',
+        component: Page,
+        beforeEnter: guard,
+        loader: async () => {
+          ran.n++
+          return { secret: 'LOADER-DATA-42' }
+        },
+      },
+      {
+        path: '/report',
+        component: Page,
+        beforeEnter: guard,
+        serverLoader: async () => {
+          ran.n++
+          return { secret: 'SERVER-LOADER-DATA-77' }
+        },
+      } as RouteRecord,
+    ]
+  }
+
+  for (const awaitFirst of [false, true]) {
+    it(`preloadRoute redirects to where it navigated; no loader of the abandoned route runs (await=${awaitFirst})`, async () => {
+      const ran = { n: 0 }
+      const holder: { router: Router | null } = { router: null }
+      const router = createRouter({ routes: pushingRoutes(holder, ran, awaitFirst), url: '/admin', mode: 'history' })
+      holder.router = router
+      const err = await preloadRoute(router, '/admin').then(
+        () => null,
+        (e: unknown) => e,
+      )
+      expect(getRedirectInfo(err)?.url).toBe('/login')
+      expect(ran.n).toBe(0)
+      expect(serializeLoaderData(router as unknown as RouterInstance)).not.toHaveProperty('/admin')
+    })
+
+    it(`runServerLoaders answers the redirect, not the data (await=${awaitFirst})`, async () => {
+      const ran = { n: 0 }
+      const holder: { router: Router | null } = { router: null }
+      const router = createRouter({ routes: pushingRoutes(holder, ran, awaitFirst), url: '/report', mode: 'history' })
+      holder.router = router
+      const result = await runServerLoaders(router, '/report')
+      expect(result.kind).toBe('redirect')
+      expect(result.kind === 'redirect' && result.to).toBe('/login')
+      expect(ran.n).toBe(0)
+    })
+  }
+})
+
+describe('runServerLoaders', () => {
+  const routesFor = (enter: NonNullable<RouteRecord['beforeEnter']>, ran: { n: number }): RouteRecord[] => [
+    { path: '/', component: Page },
+    { path: '/step1', component: Page },
+    {
+      path: '/step2',
+      component: Page,
+      beforeEnter: enter,
+      serverLoader: async () => {
+        ran.n++
+        return { secret: 'S' }
+      },
+    } as RouteRecord,
+  ]
+  const wizard: NonNullable<RouteRecord['beforeEnter']> = (_to, from) => from.path === '/step1' || '/step1'
+
+  it('throws when the router was created at another URL (the path would run no guards)', async () => {
+    const ran = { n: 0 }
+    const router = createRouter({ routes: routesFor(() => false, ran), url: '/', mode: 'history' })
+    await expect(runServerLoaders(router, '/step2')).rejects.toThrow(/created at a different URL/)
+    expect(ran.n).toBe(0)
+  })
+
+  it('a navigation-shaped guard sees the client-sent `from`', async () => {
+    const ran = { n: 0 }
+    const router = createRouter({ routes: routesFor(wizard, ran), url: '/step2', mode: 'history' })
+    expect((await runServerLoaders(router, '/step2', undefined, { from: '/step1' })).kind).toBe('data')
+    expect(ran.n).toBe(1)
+  })
+
+  it('without `from`, or with an unresolvable one, the guards see START', async () => {
+    for (const from of [undefined, '/nope/nothing-matches']) {
+      const ran = { n: 0 }
+      const router = createRouter({ routes: routesFor(wizard, ran), url: '/step2', mode: 'history' })
+      const result = await runServerLoaders(router, '/step2', undefined, { from })
+      expect(result.kind === 'redirect' && result.to).toBe('/step1')
+      expect(ran.n).toBe(0)
+    }
+  })
+
+  it('a guard denial warns once per route in development, naming the guard', async () => {
+    const warn = quietWarn()
+    try {
+      const routes = routesFor(function requireAdmin() {
+        return false
+      }, { n: 0 })
+      for (let i = 0; i < 2; i++) {
+        const router = createRouter({ routes, url: '/step2', mode: 'history' })
+        expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'denied' })
+      }
+      const hits = warn.mock.calls.filter((c) => String(c[0]).includes('on a data request'))
+      expect(hits).toHaveLength(1)
+      expect(String(hits[0]![0])).toContain('Navigation guard "requireAdmin" returned false for "/step2"')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('a guard that throws notFound() answers notFound, like a server loader', async () => {
+    const warn = quietWarn()
+    try {
+      const ran = { n: 0 }
+      const router = createRouter({ routes: routesFor(() => notFound(), ran), url: '/step2', mode: 'history' })
+      expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'notFound' })
+      expect(ran.n).toBe(0)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('a guard that throws notFound() during SSR', () => {
+  it('puts the path in the not-found state (404) and runs no loader', async () => {
+    const warn = quietWarn()
+    try {
+      const ran = { n: 0 }
+      const router = createRouter({
+        routes: [
+          { path: '/', component: Page, notFoundComponent: Page, children: [] },
+          {
+            path: '/admin',
+            component: Page,
+            beforeEnter: () => notFound(),
+            loader: async () => {
+              ran.n++
+              return 1
+            },
+          },
+        ],
+        url: '/admin',
+        mode: 'history',
+      })
+      await expect(preloadRoute(router, '/admin')).resolves.toBeUndefined()
+      expect(ran.n).toBe(0)
+      expect(router.currentRoute().isNotFound).toBe(true)
+      expect(gateOf(router)).toBe(false)
     } finally {
       warn.mockRestore()
     }

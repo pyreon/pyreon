@@ -266,7 +266,8 @@ export default async function renderPath(path, options) {
   // Route OG images: render the leaf route's \`og\` export to SVG with the
   // loader data THIS render already produced (loaders run once per path).
   // Rasterization happens in the outer plugin (Node + sharp).
-  const ogSvg = options?.isNotFound === true
+  // A page whose guards did not approve it gets no card either.
+  const ogSvg = options?.isNotFound === true || router._initialGate?.() === true
     ? null
     : await renderOgSvgFromLoaded(routes, path, router._loaderData)
   return {

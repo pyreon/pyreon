@@ -1426,20 +1426,39 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
 - While the guards are pending, and after they cancel, `<RouterView>` renders nothing, so guarded content never reaches the DOM. A cancelled deep link has no previous route to stay on, so return a path (`'/login'`) rather than `false` when you want the user to land somewhere.
 - The guards run on the server **and** on the client. A guard that returns `false` or a path on the server gates the SSR HTML.
 - A guard or route `middleware` that **throws** on the server **fails closed**. The request answers with the host's error response (HTTP 500 with a generic body and `Cache-Control: no-store`, reported to `onError`). No loader runs, and neither the route's markup, its head tags nor its loader data is sent. A throw says nothing about the visitor: the auth service may be down, or the guard has a bug. On the client a throw cancels the navigation.
-- A guard that can only decide in the browser (it reads `window` or `localStorage`) must return a value on the server itself. Otherwise it throws there and the deep link answers 500. Use `isServer`:
+- **The guard's SERVER answer gates both the page and its data.** The server runs a route's guards for a deep link (the SSR render) and for every client navigation to a route with a `serverLoader` (the data request to `/_pyreon/data`). What a guard returns on the server decides both:
+  - `false` on the server: the page renders nothing, and the data request answers 403. The client navigation then fails with a route error **every time**, even for a visitor the client-side check would admit.
+  - a path on the server: an HTTP redirect, and a redirect envelope for the data request.
+  - a throw: 500 (see above).
+
+  A guard that can only decide in the browser (it reads `window`, `localStorage` or a client-side auth store) must therefore **pass** on the server, and the data must be protected where the credentials are: in the `serverLoader` / `loader` (it receives the `request` and its cookies) or in route middleware. Two patterns, side by side:
 
   ```ts
   import { isServer } from '@pyreon/reactivity'
+  import { redirect } from '@pyreon/router'
 
-  // The server never renders /admin; the client renders it for an admin.
-  beforeEach: [(to) => to.path !== '/admin' || (!isServer && isAdmin())]
+  // A. Decide where the request is: server route middleware (zero's
+  //    `export const middleware`) reads the session cookie and gates the page,
+  //    its data request and its actions alike.
+  export const middleware = (ctx) => {
+    if (!sessionOf(ctx.req)) return Response.redirect(new URL('/login', ctx.url), 302)
+  }
 
-  // Or: let the server render, and let the client decide.
-  beforeEach: [(to) => to.path !== '/admin' || isServer || isAdmin()]
+  // B. The guard only knows browser state: it PASSES on the server and
+  //    decides on the client. The server data is protected by the loader.
+  beforeEnter: () => isServer || isLoggedInLocally() || '/login'
+  export async function serverLoader({ request }) {
+    const user = await sessionUser(request)
+    if (!user) redirect('/login')
+    return loadAdminData(user)
+  }
   ```
 
-  The second form sends the page to everyone who asks, so a guard that only knows browser state cannot protect the server's HTML or data. Gate server-rendered content with route middleware or a `loader` that throws `redirect()` (loaders receive the `request` and its cookies).
-- The single-fetch data endpoint (`runServerLoaders`, zero's `/_pyreon/data`) runs the target route's guards and middleware before any `serverLoader`: a cancel answers 403, a redirect answers the redirect, a throw answers a JSON 500. The endpoint is reachable directly, so a route's server data is gated by the same guards as its page.
+  `!isServer && isAdmin()` (deny on the server) keeps the page out of the server HTML, but it also makes the route's server loader unreachable by client navigation (403 every time). Use it only for a route without a `serverLoader`.
+- **`from` on a data request is advisory.** The client sends the route it navigates from with the data request, and the server's guards receive it as `from` (an absent or unresolvable `from` is the START route). Anyone can send any `from`, so a guard may use it for navigation UX only (a wizard step: `from.path === '/step1' || '/step1'`), never for an access decision. It never changes which loaders run.
+- **A guard that navigates instead of returning a path** (`router.push('/login'); return false`) is answered on the server as a redirect to where it navigated; the abandoned route renders nothing and none of its loaders run. Return the path instead.
+- **A guard that throws `notFound()`** has a loader's semantics: the path renders its not-found chain with status 404 (on a data request, `{ "notFound": true }`), and no loader of the guarded route runs.
+- The single-fetch data endpoint (`runServerLoaders`, zero's `/_pyreon/data`) runs the target route's guards and middleware before any `serverLoader`: a cancel answers 403, a redirect answers the redirect, a throw answers a JSON 500. The endpoint is reachable directly, so a route's server data is gated by the same guards as its page. `runServerLoaders` throws when its router was created at a different URL than the path it serves. In development, a guard that returns `false` on a data request logs a warning once per route.
 - Register guards before you mount. Options (`beforeEach: [...]`) and `router.beforeEach()` calls made right after `createRouter` are included; a guard added after the first `<RouterView>` mounts misses the initial navigation.
 - An app with no guards renders on the first pass exactly as before — nothing is deferred. With guards, hydrate after `await router.isReady()` (or `router.preloadComponents`) so the first client render matches the server's. `@pyreon/zero` already does this.
 

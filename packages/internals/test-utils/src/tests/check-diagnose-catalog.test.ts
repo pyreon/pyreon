@@ -556,7 +556,7 @@ export function _bindProp(props: object, key: string, node: Text, parent: Node):
 }
 `
 
-/** #4108 (fix, router/src/router.ts): two new dev warnings. */
+/** router/src/router.ts: the two initial-navigation dev warnings (#4108, reworded by #5102). */
 const ROUTER_BASE = `
   function useRouter(): Router {
     const router = useContext(RouterContext)
@@ -568,18 +568,18 @@ const ROUTER_BASE = `
   }
 `
 const ROUTER_HEAD = `${ROUTER_BASE}
-  /** Server: a throw defers to the client. Client: a throw cancels. */
-  function initialThrow(what: string, err: unknown): InitialNavigationOutcome | null {
+  /** Client: a throw cancels. Server: a throw fails the request (never renders the route). */
+  function initialThrow(what: string, err: unknown): InitialNavigationOutcome {
     if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
         isClient
           ? \`[Pyreon Router] \${what} threw on the initial navigation — navigation cancelled:\`
-          : \`[Pyreon Router] \${what} threw during SSR on the initial navigation — rendering, and deferring the decision to the client's initial navigation. Guard browser-only reads with \\\`isServer\\\` from @pyreon/reactivity to decide explicitly:\`,
+          : \`[Pyreon Router] \${what} threw during SSR on the initial navigation — the route is not rendered and the request fails with this error. A guard that can only decide in the browser must return a value on the server itself (\\\`isServer\\\` from @pyreon/reactivity):\`,
         err,
       )
     }
-    return isClient ? { kind: 'cancel' } : null
+    return isClient ? { kind: 'cancel' } : { kind: 'error', error: err }
   }
 `
 /** The entry #4108 added with those warnings. */
@@ -625,11 +625,11 @@ describe('newMessages (real diffs)', () => {
     ).toEqual([])
   })
 
-  it('the warnings #4108 added are new, with their file and line', () => {
+  it('the initial-navigation warnings are new against a base without them, with their file and line', () => {
     const added = newMessages([{ path: ROUTER, base: ROUTER_BASE, head: ROUTER_HEAD }])
     expect(added.map((m) => m.text)).toEqual([
       '[Pyreon Router] ${} threw on the initial navigation — navigation cancelled:',
-      "[Pyreon Router] ${} threw during SSR on the initial navigation — rendering, and deferring the decision to the client's initial navigation. Guard browser-only reads with `isServer` from @pyreon/reactivity to decide explicitly:",
+      '[Pyreon Router] ${} threw during SSR on the initial navigation — the route is not rendered and the request fails with this error. A guard that can only decide in the browser must return a value on the server itself (`isServer` from @pyreon/reactivity):',
     ])
     expect(added.every((m) => m.file === ROUTER && m.line > 9)).toBe(true)
   })

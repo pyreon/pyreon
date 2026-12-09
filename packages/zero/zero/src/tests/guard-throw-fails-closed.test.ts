@@ -8,6 +8,7 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
+import * as routerMod from '@pyreon/router'
 import { useLoaderData } from '@pyreon/router'
 import type { ServerErrorInfo } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -125,6 +126,71 @@ describe('zero createServer — a throwing guard fails closed', () => {
       expect(res.headers.get('Cache-Control')).toBe('no-store')
       expect(await res.text()).not.toContain('LOADER-DATA-42')
       expect(ran.n).toBe(0)
+    })
+
+    it('a navigation-shaped guard sees the `from` the client sends; without it, or malformed, START', async () => {
+      const ran = { n: 0 }
+      const wizard: Guard = (_to, from) => from.path === '/step1' || '/step1'
+      const handler = createServer({
+        routes: [
+          { path: '/', component: Home },
+          { path: '/step1', component: Home },
+          {
+            path: '/step2',
+            component: Secret,
+            beforeEnter: wizard,
+            serverLoader: async () => {
+              ran.n++
+              return { secret: 'STEP2-DATA' }
+            },
+            hasServerLoader: true,
+          } as RouteRecord,
+        ],
+        config: configs[0]![1],
+      })
+      const ask = (from?: string) =>
+        handler(
+          new Request(
+            `http://localhost/_pyreon/data?path=${encodeURIComponent('/step2')}${from === undefined ? '' : `&from=${encodeURIComponent(from)}`}`,
+          ),
+        )
+      // A real client navigation from /step1.
+      const ok = await ask('/step1')
+      expect(ok.status).toBe(200)
+      expect(await ok.text()).toContain('STEP2-DATA')
+      // A direct request, and malformed or unresolvable `from` values: START.
+      for (const from of [undefined, '//step1', '/a/../step1', 'step1', '\\step1', '/no/such/route']) {
+        const res = await ask(from)
+        expect(await res.json(), String(from)).toEqual({ redirect: { to: '/step1', status: 307 } })
+      }
+      // A forged but valid `from` passes a UX guard: acceptable and documented
+      // (`from` is advisory; access decisions never read it).
+      expect((await ask('/step1?forged=1')).status).toBe(200)
+      expect(ran.n).toBe(2)
+    })
+
+    it('a guard that throws notFound() answers { notFound: true }, like a server loader', async () => {
+      const ran = { n: 0 }
+      const res = await data(
+        createServer({
+          routes: routes(() => {
+            const { notFound } = routerMod
+            return notFound()
+          }, ran),
+          config: configs[0]![1],
+        }),
+      )
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ notFound: true })
+      expect(ran.n).toBe(0)
+    })
+
+    it('a failure is logged with a constant format string (the request path is an argument)', async () => {
+      const res = await data(createServer({ routes: routes(throwing, { n: 0 }), config: configs[0]![1] }))
+      expect(res.status).toBe(500)
+      const call = errorSpy.mock.calls.find((c) => String(c[0]).includes('Data endpoint failed'))
+      expect(call?.[0]).toBe('[Pyreon] Data endpoint failed for %s:')
+      expect(call?.[1]).toBe('/report')
     })
 
     it('a throwing guard answers a JSON 500 through onError without running the loader', async () => {

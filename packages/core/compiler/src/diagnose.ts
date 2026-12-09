@@ -2765,6 +2765,26 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // A guard returned false on the server for a client navigation's data
+    // request: the route's server loader is unreachable by navigation.
+    pattern: /returned false for "([^"\n]*)" on a data request/,
+    diagnose: (m) => ({
+      cause: `A guard (or router route middleware) of ${m[1] ?? "the route"} returned false on the SERVER for a client navigation's /_pyreon/data request, so the endpoint answered 403 and the route's server loader never ran. Usually the guard denies on the server on purpose (\`!isServer && …\`) or reads client-only state that is empty there.`,
+      fix: "A guard that cannot decide on the server must PASS there (`isServer || isAdmin()`); protect the data in the server loader (it receives the request and its cookies) or in route middleware. A guard that can decide on the server reads the request's session through route middleware.",
+      related: 'Router guards run on the initial navigation (Vue Router model)',
+    }),
+  },
+  {
+    // `runServerLoaders` must run the guards of the path it serves, which is
+    // the router's initial navigation only when the router was created there.
+    pattern: /runServerLoaders\(router, "([^"\n]*)"\) was given a router created at a different URL/,
+    diagnose: (m) => ({
+      cause: `runServerLoaders was asked for ${m[1] ?? "a path"} with a router created at another URL, so that path's guards would not have run before its server loaders.`,
+      fix: 'Create a router per request at the path whose data it serves, then call runServerLoaders with the same path.',
+      fixCode: 'const router = createRouter({ routes, url: path })\nconst result = await runServerLoaders(router, path, request)',
+    }),
+  },
+  {
     // The initial navigation (deep link / reload / SSR request URL) runs the
     // router's guards. On the server a throw fails closed (the request
     // answers 500); a guard reading browser-only state throws there.
@@ -2775,7 +2795,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
       cause: m[2]
         ? `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw while the server evaluated the initial navigation (it reads window or localStorage, or a service it checks is down). The server fails closed: the route is not rendered, no loader runs, and the request answers 500.`
         : `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw on the client's initial navigation, so the deep link was cancelled and <RouterView> renders nothing.`,
-      fix: "Make the guard decide explicitly per environment: import { isServer } from '@pyreon/reactivity' and return a value on the server (`!isServer && isAdmin()` keeps the server from rendering a guarded page; `isServer || isAdmin()` lets the server render it for everyone). To gate server-rendered HTML on a session, use route middleware or throw redirect() from the route's loader, which receives the request. A guard that throws because a service is down is answered with 500 on purpose.",
+      fix: "Make the guard decide explicitly on the server (import { isServer } from '@pyreon/reactivity'). Its SERVER answer gates both the page and the route's /_pyreon/data request: a guard that can only decide in the browser must PASS there (`isServer || isAdmin()`), and the data must be protected by the server loader or route middleware, which receive the request. `!isServer && isAdmin()` (deny on the server) keeps the page out of the server HTML but makes a server loader unreachable by client navigation (403). A guard that throws because a service is down is answered with 500 on purpose.",
       related: 'Router guards run on the initial navigation (Vue Router model)',
     }),
   },
