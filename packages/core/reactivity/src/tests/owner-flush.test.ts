@@ -123,6 +123,46 @@ describe('many owned writers, one unrelated reader', () => {
   })
 })
 
+describe('a queued owner does not jump ahead of unrelated watchers', () => {
+  // The owned child waits for its owner; the owner does NOT move up to the
+  // child's place. A watcher queued between them still runs before the owner,
+  // as on the pre-graph core. (Pulling the owner up broke @pyreon/calendar:
+  // its focus-follow effect ran after the grid re-rendered, saw focus already
+  // gone, and did not refocus.)
+  it('order: unrelated, owner, then the child', () => {
+    const x = signal(0)
+    const u = signal(0)
+    const o = signal(0)
+    const order: string[] = []
+    const owner = effect(() => {
+      o()
+      order.push('owner')
+      untrack(() => {
+        effect(() => {
+          x()
+          order.push('child')
+        })
+      })
+    })
+    const unrelated = effect(() => {
+      u()
+      order.push('unrelated')
+    })
+    order.length = 0
+    batch(() => {
+      x.set(1)
+      u.set(1)
+      o.set(1)
+    })
+    // The owner's re-run makes a new child (it runs inside that run); the old
+    // one (created in `untrack`, so the re-run does not dispose it) runs after
+    // the owner.
+    expect(order).toEqual(['unrelated', 'owner', 'child', 'child'])
+    owner.dispose()
+    unrelated.dispose()
+  })
+})
+
 describe('a throw from the window that closes a first run does not orphan the watcher', () => {
   for (const kind of ['effect', 'renderEffect'] as const) {
     it(`${kind}: scope.stop() disposes it`, () => {

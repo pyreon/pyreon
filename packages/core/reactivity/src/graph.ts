@@ -112,8 +112,8 @@ const F_MARKED = F_DIRTY | F_PENDING
  * boundary's child bindings; runtime-dom mounts those inside `runUntracked`,
  * which keeps the hidden run in `_t.u`) records that run as its owner (`_o`).
  * The flush never runs a watcher while a watcher in its owner chain is still
- * queued: it runs that owner first (see `drainFrom`), whose run may dispose
- * it. Unrelated watchers keep their queue order.
+ * queued: it moves the watcher to just after that owner (see `drainFrom`),
+ * whose run may dispose it. Every other watcher keeps its queue order.
  */
 
 // ─── Shapes ─────────────────────────────────────────────────────────────────
@@ -578,18 +578,21 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
           const e = q[i] as QueueEntry
           const f = (e as Subscriber)._f
           // Owner first (see OWNERSHIP): when a watcher in this one's owner
-          // chain is still queued, the outermost such owner moves here and
-          // runs first; its run may dispose this one. Nothing else moves.
-          // (A computed or a queued function has no `_o`: `!= null` ends the
-          // walk at once. A queued owner sits after `i`: everything before it
-          // was dispatched, which clears the flag, and a re-queue appends.)
+          // chain is still queued, this one moves to just after the
+          // outermost such owner; that owner's run may dispose it. Nothing
+          // else moves, so every other watcher keeps its place relative to
+          // the owner. (A computed or a queued function has no `_o`: `!= null`
+          // ends the walk at once. A queued owner sits after `i`: everything
+          // before it was dispatched, which clears the flag, and a re-queue
+          // appends.)
           let top: Owned | null = null
           for (let o = (e as unknown as Owned)._o; o != null; o = o._o) {
             if ((o._f & (F_QUEUED | F_DISPOSED)) === F_QUEUED) top = o
           }
           if (top !== null) {
-            q.splice(q.indexOf(top as unknown as WatcherNode, i), 1)
-            q.splice(i--, 0, top as unknown as WatcherNode)
+            q.splice(i, 1)
+            q.splice(q.indexOf(top as unknown as WatcherNode, i) + 1, 0, e)
+            i--
             continue
           }
           if ((f & F_RAN) !== 0) {
