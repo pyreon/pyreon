@@ -460,5 +460,33 @@ for (const [name, compile] of backends) {
     on.set(false)
     expect(inner()).toBe('<u>x</u><i>B</i><u>y</u>')
   })
+
+  it(`reads made while ADOPTING an arm (a component's setup) do not subscribe the boundary (${name})`, async () => {
+    const x = signal(1)
+    const n = signal(6)
+    let setups = 0
+    const Panel = () => {
+      setups++
+      x()
+      return core.h('p', null, 'p')
+    }
+    const g = globalThis as { __pyreon_count__?: ((k: string, c?: number) => void) | undefined }
+    const prev = g.__pyreon_count__
+    let keeps = 0
+    g.__pyreon_count__ = (k) => {
+      if (k === 'runtime.cond.keep') keeps++
+    }
+    try {
+      const { out } = await roundTrip(compile, `const App = () => <div>{S.n() > 5 ? <Panel/> : <i>b</i>}</div>`, { n, Panel })
+      expect(out).toContain('_cond(')
+      const s0 = setups
+      x.set(2)
+      x.set(3)
+      expect(keeps).toBe(0)
+      expect(setups).toBe(s0)
+    } finally {
+      g.__pyreon_count__ = prev
+    }
+  })
 }
 

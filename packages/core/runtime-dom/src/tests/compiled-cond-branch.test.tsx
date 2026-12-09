@@ -13,7 +13,7 @@ import { transformJSX, transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
 import { createStore, signal } from '@pyreon/reactivity'
-import { _hasSubscribers } from '@pyreon/reactivity/internal'
+import { _hasSubscribers, _rdTargetBindings } from '@pyreon/reactivity/internal'
 import { transformSync } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as dom from '../index'
@@ -222,6 +222,9 @@ for (const [name, compile] of backends) {
         [true, 'yes'],
         [Number.NaN, 'NaN'],
         [0, '0'],
+        [0n, '0'],
+        [true, 'yes'],
+        [0n, '0'],
       ]
       expect(text()).toBe('0')
       for (const [value, shown] of table) {
@@ -599,6 +602,24 @@ for (const [name, compile] of backends) {
       expect(strip(root.innerHTML)).toContain('caught')
     })
 
+    it('a component branch flipped away to a null arm is unmounted once, not again on teardown', () => {
+      let unmounts = 0
+      function Panel() {
+        core.onUnmount(() => {
+          unmounts++
+        })
+
+        return core.h('p', null, 'p')
+      }
+      const n = signal(1)
+      const { App } = load(compile, `const App = () => <div>{S.n() > 0 ? <Panel/> : null}</div>`, { n, Panel })
+      const { dispose } = mountApp(App)
+      n.set(0)
+      expect(unmounts).toBe(1)
+      dispose()
+      expect(unmounts).toBe(1)
+    })
+
     it('a component branch is unmounted exactly once on teardown', () => {
       let unmounts = 0
       function Panel() {
@@ -683,6 +704,141 @@ describe('a Plain Mode conditional at runtime', () => {
     expect(root.querySelector('input')).toBe(input)
     mod.bump(1)
     expect(strip(root.innerHTML)).toBe('<div><b>small</b></div>')
+  })
+})
+
+// Pins for what the mutation pass over cond.ts showed no other test observed.
+describe('_cond contracts the DOM alone does not show', () => {
+  const compile: Backend = (src) => transformJSX_JS(src, 'cond.tsx').code
+
+  it('counts runtime.cond per boundary and runtime.cond.keep per kept run', () => {
+    const n = signal(6)
+    const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <b>a</b> : <i>b</i>}</div>`, { n })
+    mountApp(App)
+    expect(counts['runtime.cond']).toBe(1)
+    n.set(7)
+    n.set(8)
+    expect(counts['runtime.cond.keep']).toBe(2)
+  })
+
+  it('a depth-1 member test that is not a signal is called with its receiver', () => {
+    const flag = signal(true)
+    const obj = {
+      flag,
+      isOn() {
+        return this.flag()
+      },
+    }
+    const { App, out } = load(compile, `const App = () => <div>{obj.isOn() ? <b>a</b> : <i>b</i>}</div>`, { obj })
+    expect(out).toMatch(/_cond\(obj\.isOn, .*, obj\)/)
+    const { root } = mountApp(App)
+    expect(strip(root.innerHTML)).toBe('<div><b>a</b></div>')
+    flag.set(false)
+    expect(strip(root.innerHTML)).toBe('<div><i>b</i></div>')
+  })
+
+  it('the direct tier runs no effect on a flip', () => {
+    const on = signal(true)
+    const { App, out } = load(compile, `const App = () => <div>{S.on() ? <b>a</b> : <i>b</i>}</div>`, { on })
+    expect(out).toContain('_cond(S.on,')
+    mountApp(App)
+    const before = counts['reactivity.effectRun'] ?? 0
+    on.set(false)
+    on.set(true)
+    expect(counts['reactivity.effectRun'] ?? 0).toBe(before)
+  })
+
+  it('a direct-tier boundary built inside an outer reactive accessor does not subscribe that accessor to its test', () => {
+    // `||` is not lowered: its accessor builds the <b> template inside its own
+    // tracked run, so the inner `_cond`'s first run happens there.
+    const on = signal(true)
+    const x = signal<unknown>(null)
+    const { App, out } = load(compile, `const App = () => <div>{S.x() || <b>{S.on() ? <i>a</i> : <s>b</s>}</b>}</div>`, { on, x })
+    expect(out).toContain('_cond(S.on,')
+    const { root } = mountApp(App)
+    const b = root.querySelector('b')
+    on.set(false)
+    expect(root.querySelector('b')).toBe(b)
+    expect(strip(root.innerHTML)).toBe('<div><b><s>b</s></b></div>')
+  })
+
+  it("reads made by an arm's mount or teardown do not subscribe the boundary", () => {
+    const x = signal(1)
+    const y = signal(1)
+    const n = signal(6)
+    function Panel() {
+      x()
+      core.onUnmount(() => {
+        y()
+      })
+
+      return core.h('p', null, 'p')
+    }
+    const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <Panel/> : <i>b</i>}</div>`, { n, Panel })
+    mountApp(App)
+    x.set(2)
+    expect(counts['runtime.cond.keep'] ?? 0).toBe(0)
+    n.set(1)
+    y.set(2)
+    x.set(3)
+    expect(counts['runtime.cond.keep'] ?? 0).toBe(0)
+  })
+
+  it("an arm's bindings survive a same-truthiness re-run of an effect-tier boundary", () => {
+    const n = signal(6)
+    const t = signal('a')
+    const { App } = load(compile, `const App = () => <div>{S.n() > 5 ? <b>{S.t()}</b> : <i>b</i>}</div>`, { n, t })
+    const { root } = mountApp(App)
+    n.set(7)
+    t.set('b')
+    expect(strip(root.innerHTML)).toBe('<div><b>b</b></div>')
+  })
+
+  it('a list clear removes no _cond arm node by itself and walks no contains (the bulk-detach window)', () => {
+    const rows = signal([1, 2, 3].map((id) => ({ id, on: signal(id % 2 === 0), t: signal('t') })))
+    const { App } = load(
+      compile,
+      `const App = () => <table><tbody><For each={S.rows} by={(r) => r.id}>{(r) => <tr><td>{r.on() ? <b>{r.t()}</b> : <i>x</i>}</td><td>{r.on() ? <b>s</b> : <i>y</i>}</td></tr>}</For></tbody></table>`,
+      { rows },
+    )
+    mountApp(App)
+    const proto = Node.prototype as unknown as { contains: (n: Node) => boolean; removeChild: (n: Node) => Node }
+    const origContains = proto.contains
+    const origRemove = proto.removeChild
+    let contains = 0
+    let removedArms = 0
+    proto.contains = function (this: Node, n: Node) {
+      contains++
+      return origContains.call(this, n)
+    }
+    proto.removeChild = function (this: Node, n: Node) {
+      if ((n as Element).tagName === 'B' || (n as Element).tagName === 'I') removedArms++
+      return origRemove.call(this, n)
+    }
+    try {
+      rows.set([])
+    } finally {
+      proto.contains = origContains
+      proto.removeChild = origRemove
+    }
+    expect(removedArms).toBe(0)
+    expect(contains).toBe(0)
+  })
+
+  it('the dev reactive graph labels the boundary as a binding of its parent, and drops one whose test read nothing', () => {
+    const on = signal(true)
+    const { App } = load(
+      compile,
+      `const App = (props) => <main><p class="direct">{S.on() ? <b>a</b> : <i>b</i>}</p><p class="effect">{S.on() ? <b>{S.on()}</b> : <i>b</i>}</p><p class="dead">{() => (props.flag ? <b>a</b> : <i>b</i>)}</p></main>`,
+      { on },
+    )
+    const { root } = mountApp(App, { flag: true })
+    const bindings = (sel: string) => _rdTargetBindings(root.querySelector(sel)!)
+    // one binding (the boundary) is registered on each live slot's parent
+    expect(bindings('p.direct')).toHaveLength(1)
+    expect(bindings('p.effect')).toHaveLength(1)
+    // a test that read nothing can never re-run: its node is dropped
+    expect(bindings('p.dead')).toHaveLength(0)
   })
 })
 
