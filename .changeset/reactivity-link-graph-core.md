@@ -3,6 +3,7 @@
 '@pyreon/mcp': patch
 '@pyreon/runtime-dom': patch
 '@pyreon/atlas': patch
+'@pyreon/store': patch
 ---
 
 A new propagation core for `@pyreon/reactivity`, behind the same API. A write now only marks what may be stale; a read re-evaluates a computed only when a value it read really changed, resolving its dependencies bottom-up. Computeds, effects and render bindings are graph nodes with one small edge object per dependency, so they retain less memory: signal + computed 672 → 504 B and signal + effect 690 → 418 B (node, `NODE_ENV=production`), and a mounted 2,047-component tree 353.5 → 313.1 KB (Chromium). A signal is unchanged at 152 B.
@@ -39,3 +40,5 @@ Upgrade: nothing to change for documented API. Internal fields changed (`_s1`/`_
 A computed that re-reads a source after a branch flipped (`head() % 2 ? a() : b()` in a loop) keeps one edge per source during the run instead of adding one per read. In production builds, a module that creates computeds keeps one internal computed and signal alive, so a graph built after a full teardown does not lose V8's optimized code (2x on rebuild-heavy workloads).
 
 Fixed: when a flush hits the 32-pass limit (an effect ping-pong), a computed with `direct()` updaters that was still queued kept the value from before the dropped writes, and later reads returned it; it is now brought up to date. `_openBatch`/`_closeBatch` (`@pyreon/reactivity/internal`, used by `@pyreon/store`'s `patch()`) are `batch`'s own prologue and epilogue on this core.
+
+`@pyreon/store`: no behaviour change; a direct-change notification with no subscriber left is skipped by one condition instead of an early return (that path is unreachable now that a removed, queued detector no longer runs).

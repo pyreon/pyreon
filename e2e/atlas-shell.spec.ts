@@ -643,14 +643,16 @@ test.describe('Reactive coverage → named bindings', () => {
   })
 
   test('the list follows interaction with the preview while recording', async ({ browser }) => {
-    // Toggle's render reads `on` itself, so a click re-mounts the preview —
-    // but its own `on` bindings are notified first, so they really fired.
+    // Toggle's render reads `on` itself, so a click re-mounts the preview.
+    // An owner runs before what it owns (@pyreon/reactivity), so the old
+    // tree's `on` bindings are disposed before they could update in place:
+    // the row follows the click to `rebuilt` (re-created by the re-mount).
     const { page } = await open(browser, { path: '/?c=toggle&p=reactivity' })
     await page.getByTestId('coverage-toggle').click()
     const track = row(page, 'class ← on, mode, theme').first()
     await expect(track).toHaveAttribute('data-status', 'never')
     await page.locator('[data-testid="canvas-preview"] label span').first().click()
-    await expect(track).toHaveAttribute('data-status', 'covered')
+    await expect(track).toHaveAttribute('data-status', 'rebuilt')
     await expect(track).toContainText('2 mounts')
   })
 
