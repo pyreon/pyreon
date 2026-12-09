@@ -651,3 +651,121 @@ describe('without queryReadKeys(): the whole query', () => {
     expect(el.textContent).toBe('2')
   })
 })
+
+// Edges of the tracking view and the result scan.
+describe('queryReadKeys(): tracking edges', () => {
+  function route(loader: RouteRecord['loader']): RouteRecord[] {
+    return [home, { path: '/e', component: () => h('p', null, 'e'), loader }]
+  }
+
+  it('a symbol read (a spread of the view uses Symbol.iterator checks) does not record a parameter name', async () => {
+    const runs: string[] = []
+    start(
+      route(async ({ query }) => {
+        runs.push('run')
+        void (query as unknown as Record<symbol, unknown>)[Symbol.toStringTag]
+        return { page: query.page }
+      }),
+      '/',
+    )
+    await router!.push('/e?page=1')
+    await router!.push('/e?page=1&utm_source=x')
+    await settle()
+    expect(runs).toEqual(['run'])
+  })
+
+  it('a loader that returns a function is keyed on the whole query', async () => {
+    const runs: string[] = []
+    start(
+      route(async () => {
+        runs.push('run')
+        return () => 'later'
+      }),
+      '/',
+    )
+    await router!.push('/e?a=1')
+    await router!.push('/e?a=2')
+    await settle()
+    expect(runs).toEqual(['run', 'run'])
+  })
+
+  it('a deeply frozen result is scanned once and keeps the narrow key', async () => {
+    const data = Object.freeze({ rows: Object.freeze([Object.freeze({ id: 1 })]) })
+    const runs: string[] = []
+    start(
+      route(async () => {
+        runs.push('run')
+        return data
+      }),
+      '/',
+    )
+    await router!.push('/e?a=1')
+    await router!.push('/e?a=2')
+    await settle()
+    expect(runs).toEqual(['run'])
+  })
+
+  it('a Proxy that lists a key it does not have is scanned without a crash', async () => {
+    const liar = new Proxy({} as Record<string, unknown>, {
+      ownKeys: () => ['ghost'],
+      getOwnPropertyDescriptor: () => undefined,
+    })
+    const runs: string[] = []
+    start(
+      route(async () => {
+        runs.push('run')
+        return { liar }
+      }),
+      '/',
+    )
+    expect(await router!.push('/e?a=1')).toBe('committed')
+    await router!.push('/e?a=2')
+    await settle()
+    expect(runs).toEqual(['run'])
+  })
+
+  it('a getter over the view read twice after the run drops the entry once', async () => {
+    const runs: string[] = []
+    let data: { page: string } | null = null
+    start(
+      route(async ({ query }) => {
+        runs.push('run')
+        const out = {
+          get page() {
+            return query.page ?? '1'
+          },
+        }
+        data = out
+
+        return out
+      }),
+      '/',
+    )
+    await router!.push('/e?page=1')
+    void data!.page
+    void data!.page
+    await router!.push('/e?page=1&x=1')
+    await settle()
+    expect(runs).toEqual(['run', 'run'])
+  })
+
+  it('enumerating the view after the run (a closure doing Object.keys) drops the entry', async () => {
+    const runs: string[] = []
+    let later: (() => string[]) | null = null
+    start(
+      route(async ({ query }) => {
+        runs.push('run')
+        void query.page
+        later = () => Object.keys(query)
+
+        return { page: query.page }
+      }),
+      '/',
+    )
+    await router!.push('/e?page=1')
+    later!()
+    await router!.push('/e?page=1&utm_source=x')
+    await settle()
+    expect(runs).toEqual(['run', 'run'])
+  })
+})

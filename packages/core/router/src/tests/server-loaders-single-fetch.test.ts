@@ -809,3 +809,64 @@ describe('serverData() is a separate value', () => {
     }
   })
 })
+
+// Edges of reading the data endpoint's answer.
+describe('fetchServerLoaderData — answer edge cases', () => {
+  const routes: RouteRecord[] = [
+    { path: '/', component: Page },
+    { path: '/dash', component: Page, hasServerLoader: true, serverData: SD },
+  ]
+
+  async function run(answer: () => Response | Promise<Response>, during?: (r: RouterInstance) => void) {
+    window.history.replaceState(null, '', '/')
+    const router = createRouter({ routes, mode: 'history' }) as RouterInstance
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    const f = stubFetch(async () => {
+      during?.(router)
+      return answer()
+    })
+    try {
+      const outcome = await router.push('/dash').then(String, (e: unknown) => `threw: ${String(e)}`)
+      return { outcome, assigned: assign.mock.calls.length, path: router.currentRoute().path }
+    } finally {
+      f.restore()
+      assign.mockRestore()
+      router.destroy()
+    }
+  }
+
+  test('an answer without a content type is a page, never parsed as data: a document load', async () => {
+    const res = await run(() => new Response('<p>proxy</p>', { status: 200 }))
+    expect(res.assigned).toBe(1)
+  })
+
+  test('a JSON null body is an empty payload: the navigation commits with no data', async () => {
+    const res = await run(() => new Response('null', { status: 200, headers: { 'content-type': 'application/json' } }))
+    expect(res.outcome).toBe('committed')
+    expect(res.path).toBe('/dash')
+  })
+
+  test('a 500 whose JSON body does not parse fails naming the status', async () => {
+    const res = await run(() => new Response('{oops', { status: 500, headers: { 'content-type': 'application/json' } }))
+    expect(res.outcome).not.toBe('committed')
+    expect(res.path).toBe('/')
+  })
+
+  test('a corrupt belt entry in sessionStorage is ignored, not a crash', async () => {
+    sessionStorage.setItem('pyreon:router:document-load:/', '{"not":"a list"}')
+    const res = await run(() => json({ document: true }, 401))
+    expect(res.assigned).toBe(1)
+  })
+
+  test('an answer that arrives after a newer navigation started writes nothing', async () => {
+    let newer: Promise<unknown> | null = null
+    const res = await run(
+      () => json({ data: { 0: 'stale' } }),
+      (r) => {
+        newer = r.push('/')
+      },
+    )
+    await newer
+    expect(res.path).toBe('/')
+  })
+})

@@ -669,3 +669,93 @@ describe('lazyValidateSearch', () => {
     expect(router.currentRoute().path).toBe('/t')
   })
 })
+
+// Edges of the first navigation's failure handling.
+describe('lazyValidateSearch: first-navigation edges', () => {
+  it('a navigation started while the initial validator loads supersedes it: no report, the new route shows', async () => {
+    const { validator } = lazyValidator(50)
+    const routes: RouteRecord[] = [home, { path: '/s', component: () => h('p', null, 'S'), validateSearch: validator }]
+    window.history.replaceState(null, '', '/s?page=2')
+    const errors: unknown[] = []
+    router = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
+    await settle()
+    expect(await router.push('/')).toBe('committed')
+    await settle(80)
+    expect(router.currentRoute().path).toBe('/')
+    expect(errors).toEqual([])
+  })
+
+  it('preloadComponents of the initial route while a stale-chunk reload is under way fetches nothing', async () => {
+    const state = { loads: 0 }
+    const validator = lazyValidateSearch(async () => {
+      state.loads++
+      await settle(1)
+      throw new TypeError('Failed to fetch dynamically imported module')
+    })
+    const routes: RouteRecord[] = [
+      home,
+      { path: '/admin', component: () => h('section', null, h(RouterView, null)), beforeEnter: () => true, children: [{ path: 'users', component: () => h('p', null, 'leaf'), validateSearch: validator }] },
+    ]
+    window.history.replaceState(null, '', '/admin/users?page=2')
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    fakeTimers()
+    try {
+      router = createRouter({ routes, mode: 'history' })
+      await pastRetries(router.isReady())
+      expect(reloadSpy).toHaveBeenCalledTimes(1)
+      const loads = state.loads
+      expect(await router.preloadComponents('/admin/users?page=2')).toBe(false)
+      expect(state.loads).toBe(loads)
+    } finally {
+      reloadSpy.mockRestore()
+    }
+  })
+
+  it("the error page's reset() reloads the document", async () => {
+    const { validator } = lazyValidator(1, FAILS_FOR_GOOD)
+    let reset: (() => void) | null = null
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/s',
+        component: () => h('p', null, 'S'),
+        validateSearch: validator,
+        errorComponent: ((p: { reset: () => void }) => {
+          reset = p.reset
+          return h('p', null, 'err')
+        }) as ComponentFn,
+      },
+    ]
+    window.history.replaceState(null, '', '/s')
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
+    try {
+      router = createRouter({ routes, mode: 'history', onError: () => undefined })
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+      await pastRetries(router.isReady())
+      await vi.advanceTimersByTimeAsync(10)
+      reset!()
+      expect(reloadSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      reloadSpy.mockRestore()
+      consoleSpy.mockRestore()
+    }
+  })
+
+  it('a production build names the missing serverData() in a short message', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      router = createRouter({
+        routes: [home, { path: '/remote', component: () => null, hasServerLoader: true }],
+        url: '/',
+      })
+      const outcome = await router.push('/remote').then(String, (e: unknown) => String(e))
+      expect(outcome).toMatch(/serverData\(\) missing/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
