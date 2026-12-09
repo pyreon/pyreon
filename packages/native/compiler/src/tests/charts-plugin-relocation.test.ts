@@ -58,6 +58,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'kotlinStr',
       'literalScalar',
       'localBase',
+      'nilKind',
       'propName',
       'readEntryNodes',
       'readJsonLiteral',
@@ -79,6 +80,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'topLevelDeclarators',
       'unconsumedSlotWarning',
       'unwrapTypeLayers',
+      'writtenNil',
     ])
     expect(pluginApi.NATIVE_COMPILER_PLUGIN_API_V2).toBe(chartsPlugin.apiVersion)
   })

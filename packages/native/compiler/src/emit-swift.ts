@@ -773,6 +773,10 @@ function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emit
  * not the one the struct declares is warned by name (see `nil-kind.ts`). Every struct-literal emit calls this.
  */
 function warnStructLiteralNil(structName: string, fields: readonly { name: string; value: ExprIR }[], fieldT: ReadonlyMap<string, TypeIR>): void {
+  // Only a DECLARED struct can disagree with the literal: one the compiler synthesized takes its property types from
+  // the literals themselves (a merge of rows that omit a key and rows that write \`null\` is its own choice, not the
+  // user's, and there is no declaration to annotate).
+  if (!_declaredStructs.some((st) => st.name === structName)) return
   const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _activeInferCtx))
   if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
 }

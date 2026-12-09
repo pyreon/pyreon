@@ -524,6 +524,10 @@ function emitAsStringParameter(value: ExprIR, at: number): string {
  * types `fieldT`) whose written nil for a key is not the declared one is warned by name (see `nil-kind.ts`).
  */
 function warnStructLiteralNilKotlin(structName: string, fields: readonly { name: string; value: ExprIR }[], fieldT: ReadonlyMap<string, TypeIR>): void {
+  // Only a DECLARED struct can disagree with the literal: one the compiler synthesized takes its property types from
+  // the literals themselves (a merge of rows that omit a key and rows that write \`null\` is its own choice, not the
+  // user's, and there is no declaration to annotate).
+  if (!_declaredStructs.some((st) => st.name === structName)) return
   const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _kotlinExprInferCtx))
   if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
 }

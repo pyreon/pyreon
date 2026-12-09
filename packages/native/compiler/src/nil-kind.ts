@@ -67,8 +67,8 @@ export function nilMismatches(
 
 /**
  * An object literal lowered to the named struct `struct` (picked by its field names, or by the position's type) that
- * writes a nil the struct cannot hold: named, never silent. Every struct construction from an object literal goes
- * through this, on both targets (`emit-swift.ts` / `emit-kotlin.ts`, locked by `native-struct-literal-nil-funnel`).
+ * writes a nil the struct cannot hold: named, never silent. Every construction of a DECLARED struct from an object
+ * literal goes through this, on both targets (a struct the compiler synthesized takes its types from the literals) (`emit-swift.ts` / `emit-kotlin.ts`, locked by `native-struct-literal-nil-funnel`).
  */
 export function structLiteralNilWarning(
   struct: string,
