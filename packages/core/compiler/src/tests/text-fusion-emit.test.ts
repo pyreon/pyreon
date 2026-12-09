@@ -92,7 +92,7 @@ describe('text fusion — the boundary (what stays on its existing path)', () =>
     expect(ssrT(SIG + `const v = <p>Hello {name}!<i></i></p>`)).toContain('<!--$-->')
   })
 
-  it('mount-slot shapes never fuse: children read, JSX helper call, inline JSX, element-valued const', () => {
+  it('slot shapes never fuse: children read, JSX helper call, inline JSX (a conditional is a _cond), element-valued const', () => {
     for (const src of [
       `function C(props){ return <p>a {props.children} b</p> }`,
       `const cell = (v) => <b>{v}</b>; ` + SIG + `const v = <p>a {cell(n())} b</p>`,
@@ -100,7 +100,8 @@ describe('text fusion — the boundary (what stays on its existing path)', () =>
       `const el = <b/>; ` + SIG + `const v = <p>{name} {el}</p>`,
     ]) {
       const c = client(src)
-      expect(c, src).toContain('_mountSlot(')
+      // A slot helper: _mountSlot, or _cond for the pure conditional.
+      expect(c, src).toMatch(/_mountSlot\(|_cond\(/)
       expect(c, src).not.toContain('_fuse(')
     }
   })

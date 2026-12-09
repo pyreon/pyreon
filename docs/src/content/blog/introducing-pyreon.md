@@ -1,6 +1,6 @@
 ---
 title: "Introducing Pyreon: write it once, ship it fine-grained to the web, iOS and Android"
-description: "A TypeScript UI framework where components run once, 10,000 rows build 2.6× faster than React, the same app ships at a quarter of React’s bundle, and one .tsx file compiles to SwiftUI and Jetpack Compose. What’s in the box, and how to start in a minute."
+description: "A TypeScript UI framework where components run once, 10,000 rows build 2.6× faster than React, the same app ships at about a quarter of React’s bundle, and one .tsx file compiles to SwiftUI and Jetpack Compose. What’s in the box, and how to start in a minute."
 date: 2026-12-01
 slug: introducing-pyreon
 tags: [javascript, typescript, webdev, opensource]
@@ -11,7 +11,7 @@ What if your component ran once, and a state change touched only the exact text 
 
 ::: bench
 - **2.6×** faster than React 19 building 10,000 rows
-- **17.2 KB** gzipped for the same app, a quarter of React’s 69.6 KB
+- **18.5 KB** gzipped for the same app, about a quarter of React’s 69.6 KB
 :::
 
 *Synthetic, author-run, Apple M3 Max, real Chromium. Reproduce: [pyreon.dev/docs/benchmarks](/docs/benchmarks).*
@@ -63,7 +63,7 @@ We publish where we lose, so you can trust where we win. Our benchmark record ha
 
 Each one is written down in the repo, with the guard that stops it coming back. [Last week's post](/blog/we-keep-retracting-our-benchmark-wins) walks through all of them.
 
-What survives that scrutiny? On the current row-list board (10 frameworks, real Chromium), Pyreon has one outright win: clear rows, 130 µs against Vue 3.6 Vapor RC's 145 µs. Create, replace, partial update, swap and remove are statistical ties with Vapor RC, Octane and Vue 3. Against React 19, creating 10,000 rows is about 2.6× faster (72.6 vs 192.0 ms). We lose deep component-tree mounts to Solid (1.15–1.18×), and our bundle for the same app is 17.2 KB gzipped against Solid's 7.5 KB.
+What survives that scrutiny? On the current row-list board (10 frameworks, real Chromium), Pyreon led clear rows on 5 November, 130 µs against Vue 3.6 Vapor RC's 145 µs, but later runs split between a win and a tie with Octane, so we do not claim it. Create, replace, partial update, swap and remove are statistical ties with Vapor RC, Octane and Vue 3. Against React 19, creating 10,000 rows is about 2.6× faster (72.6 vs 192.0 ms). We lose deep component-tree mounts to Solid (1.15–1.18×), and our bundle for the same app is 18.5 KB gzipped against Solid's 7.7 KB.
 
 *Apple M3 Max, real Chromium, synthetic, author-run. Reproduce it: [benchmarks](/docs/benchmarks).*
 

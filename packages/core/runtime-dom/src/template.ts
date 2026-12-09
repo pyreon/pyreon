@@ -688,7 +688,7 @@ export { _ref } from './compiled-ref'
 const TPL_CACHE_MAX = 1024
 const _tplCache = new Map<string, HTMLTemplateElement>()
 /** A cached template carrying its parsed root element (see `_tpl`). */
-type CachedTemplate = HTMLTemplateElement & { _root?: Element | null }
+export type CachedTemplate = HTMLTemplateElement & { _root?: Element | null }
 
 // True ONLY while `buildTpl` runs a bind against a FRESH CLONE (never during an
 // adoption bind). Two per-row DOM reads exist purely so a hydration-ADOPTED
@@ -1879,6 +1879,19 @@ export { _markMidSlotText, _parkSlotRange, _takeParkedRange } from './slot-brand
 
 export { _setSlotHydrator, type SlotHydrator } from './parked-text'
 
+/**
+ * Where an ADOPTED slot's server content starts, or `undefined` for a clone's
+ * inert `<!>` (see `_mountSlot` for the three adopted states and why their
+ * order is load-bearing): the slot's `<!--$-->` (parked or in place), or `null`
+ * for a SOLE slot whose markers SSR elided.
+ */
+export function serverSlot(placeholder: Node, sole: unknown): Comment | null | undefined {
+  if (placeholder != null && isRangeOpen(placeholder) && hasParkedRange(placeholder)) return placeholder as Comment
+  if (sole && !isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)) return null
+  if (placeholder != null && isRangeOpen(placeholder)) return placeholder as Comment
+  return undefined
+}
+
 export function _mountSlot(
   children: VNodeChild | VNodeChild[],
   parent: Node,
@@ -1926,15 +1939,8 @@ export function _mountSlot(
   // carries `sole` — a mid slot has content after it — and takes the clone
   // path below like any `_textSlot`-shaped placeholder that reached here.
   if (_slotHydrator !== null) {
-    if (placeholder != null && isRangeOpen(placeholder) && hasParkedRange(placeholder)) {
-      return _slotHydrator(children, parent, placeholder as Comment)
-    }
-    if (sole === true && !isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)) {
-      return _slotHydrator(children, parent, null)
-    }
-    if (placeholder != null && isRangeOpen(placeholder)) {
-      return _slotHydrator(children, parent, placeholder as Comment)
-    }
+    const open = serverSlot(placeholder, sole)
+    if (open !== undefined) return _slotHydrator(children, parent, open)
   }
   if (children == null || children === false || children === true) {
     parent.removeChild(placeholder)

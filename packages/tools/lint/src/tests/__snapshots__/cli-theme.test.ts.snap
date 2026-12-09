@@ -126,14 +126,18 @@ exports[`--list > renders at truecolor (one level is enough: the roles are the r
       Prefer \`onInput\` over \`onChange\` on input elements for keypress-by-keypress updates. ␛[38;2;74;222;128mfixable␛[39m
     pyreon/no-ternary-conditional  ␛[38;2;138;134;150mjsx␛[39m  ␛[38;2;250;204;21mwarn␛[39m
       Style preference for <Show> over a ternary with JSX branches. Opt-in — NOT a correctness or
-      efficiency rule: the compiler lowers \`{cond ? <a/> : <b/>}\` and \`<Show>\` to the SAME reactive
-      \`_mountSlot(() => …)\` accessor, so they mount, swap, and unmount identically. \`<Show>\` adds
-      \`fallback\`/\`keyed\`, but a ternary is fully valid and not measurably slower.
+      efficiency rule. Both render reactively, but they are not the same boundary: a compiled \`{cond
+      ? <a/> : <b/>}\` whose branches make no read the compiler can see while built lowers to
+      \`_cond\`, which keeps the mounted branch (components included) while the truthiness holds;
+      \`<Show>\` keeps only compiled-template children and rebuilds a component child on every re-run.
+      A ternary is fully valid and not slower.
     pyreon/no-and-conditional  ␛[38;2;138;134;150mjsx␛[39m  ␛[38;2;250;204;21mwarn␛[39m
-      Style preference for <Show> over \`&&\` with JSX. Opt-in — NOT a correctness rule: the compiler
-      lowers \`{cond && <el/>}\` and \`<Show>\` to the SAME reactive \`_mountSlot(() => …)\` accessor, so
-      they mount, swap, and unmount identically. \`<Show>\` adds \`fallback\`/\`keyed\` and a well-tested
-      reactive boundary, but bare \`&&\` is fully valid conditional rendering.
+      Style preference for <Show> over \`&&\` with JSX. Opt-in — NOT a correctness rule. Both render
+      reactively, but they are not the same boundary: a compiled \`{cond && <el/>}\` whose branch
+      makes no read the compiler can see while built lowers to \`_cond\`, which keeps the mounted
+      branch (components included) while the truthiness holds; \`<Show>\` keeps only compiled-template
+      children and rebuilds a component child on every re-run. \`<Show>\` adds \`fallback\`, but bare
+      \`&&\` is fully valid conditional rendering.
     pyreon/no-line-comment-in-jsx  ␛[38;2;138;134;150mjsx␛[39m  ␛[38;2;248;113;113merror␛[39m
       A \`//\` line in JSX child position is not a comment — JSX has no line comments, so it renders
       as literal text on web AND, through PMTC, on iOS and Android. Use \`{/* … */}\`.

@@ -165,9 +165,7 @@
           "template": "product",
           "reference": "reference/pkg-*.html (pkg-form, pkg-native, pkg-charts, pkg-ai, pkg-reactivity, pkg-zero drawn; the rest share ProductPage.tsx)",
           "decision": "keep",
-          "state": "redesign",
-          "status": "next release",
-          "note": "@pyreon/auth is not on npm until the next release; the page ships with the release or carries the next-release label."
+          "state": "redesign"
         },
         {
           "route": "/products/query",

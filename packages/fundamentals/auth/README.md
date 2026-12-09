@@ -344,7 +344,7 @@ on 2026-11-24, to be fixed after it):
 - **A leaked authorization request still allows login CSRF.** Pushed authorization requests (PAR) are not offered.
 - **Server sign-ins need the public callback path or URL, and HTTPS.** The binding cookie is `__Host-` (Secure): Safari does not set it on `http://localhost`, so a local server sign-in fails with `unbound_flow` — develop over HTTPS (`https()` from `@pyreon/zero/server`). `response_mode=form_post` is not supported. Redirect URIs must be ASCII (punycode hosts), with no `%2e`, backslash or whitespace.
 - **A refresh that cannot reach the provider** keeps the session in `error` until `refresh()` succeeds or the app relaunches. If the response to a rotating refresh is lost in transit, the new refresh token is lost with it and a provider with reuse detection may revoke the family — inherent to rotation.
-- **The first npm version, 0.54.0, is published by hand** from the commit that made the package public (after the `v0.54.0` tag, which does not contain a public auth), without provenance. From the next release on it publishes through CI with provenance.
+- **0.54.0, the first npm version, has no provenance.** It was published by hand from the commit that made the package public (after the `v0.54.0` tag, which does not contain a public auth). 0.55.0 and later publish through CI with npm provenance.
 - **TOTP secrets under 128 bits throw** unless `allowShortSecret: true` is set. Existing 80-bit enrolments need the flag: a behaviour change to announce. `verifyTotpWithMigration(secret, code)` verifies a legacy enrolment and returns a fresh 160-bit `reEnrol` secret to move the user to — replace the stored secret only after `verifyTotp(reEnrol, code)` succeeds.
 
 MIT

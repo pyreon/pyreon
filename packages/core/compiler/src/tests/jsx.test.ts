@@ -77,9 +77,11 @@ describe('JSX transform — children', () => {
   })
 
   test('wraps logical expression containing a call', () => {
-    // Reactive element-conditional → _mountSlot with a reactive accessor.
+    // Reactive element-conditional → the `_cond` branch primitive (was a
+    // `_mountSlot` accessor): the signal itself as the test, `0` = the falsy
+    // test value renders on the false side.
     expect(t('<div>{show() && <span />}</div>')).toContain(
-      '_mountSlot(() => (show() && <span />)',
+      '_cond(show, () => (<span />), 0, __root, __p0, 1)',
     )
   })
 
@@ -899,10 +901,10 @@ describe('JSX transform — template emission', () => {
   test('templatizes expression children containing JSX via _mountSlot', () => {
     // Previously this BAILED to the jsx runtime (no _tpl). Now the wrapper
     // keeps the _tpl fast path and the element-conditional child routes
-    // through _mountSlot (consistent with how .map-returning children work).
+    // through a slot helper (`_cond` for a conditional with pure branches).
     const result = t('<div><span />{show() && <em />}</div>')
     expect(result).toContain('_tpl(')
-    expect(result).toContain('_mountSlot(() => (show() && <em />)')
+    expect(result).toContain('_cond(show, () => (<em />), 0, __root, __p0)')
   })
 
   test('handles mixed element + expression children', () => {
@@ -1370,10 +1372,10 @@ describe('JSX transform — nested fragment in templateFragmentCount', () => {
   test('nested fragment with expression containing JSX templatizes via _mountSlot', () => {
     // Fragment-in-fragment with a JSX-containing expression: previously bailed
     // to the jsx runtime; now the wrapper keeps _tpl and the element-conditional
-    // routes through _mountSlot.
+    // routes through a slot helper (`_cond` for a conditional with pure branches).
     const result = t('<div><><>{show() && <em />}</></></div>')
     expect(result).toContain('_tpl(')
-    expect(result).toContain('_mountSlot(() => (show() && <em />)')
+    expect(result).toContain('_cond(show, () => (<em />), 0, __root, __p0)')
   })
 
   test('nested fragment with empty expression in templateFragmentCount', () => {

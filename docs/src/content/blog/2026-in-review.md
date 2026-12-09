@@ -75,7 +75,7 @@ The native compiler grew the most. In early November alone it learned to lower `
 
 `@pyreon/query` gained `queryOptions`, `infiniteQueryOptions` and `mutationOptions` (#4188). And `mode: 'auto'` now prerenders the routes it infers as static (#4138); before that fix, an inferred SSG route in a server app fell back to SSR at runtime. In the same weeks the primitives gained `<Tabs>` with per-tab back stacks (#4059, #4091) and a vector-drawing `<Canvas>` (#4064), and `Intl` date and number formatting started lowering to both phones (#4050).
 
-On 5 November we re-ran the benchmark record end to end and rebuilt its confidence intervals with a cluster bootstrap over page loads (#4129). That turned a published loss and two published wins on the row board into ties or splits. The board today has one outright win, `clear rows` (1.11–1.12× over Vue 3.6 Vapor RC), and a section that lists where Pyreon is not the fastest: deep component-tree mount (Solid 1.15–1.18× ahead), bundle size (17.2 KB against Solid's 7.5 KB for the same app) and signal creation (about 5× slower than Preact Signals).
+On 5 November we re-ran the benchmark record end to end and rebuilt its confidence intervals with a cluster bootstrap over page loads (#4129). That turned a published loss and two published wins on the row board into ties or splits. The board that day had one outright win, `clear rows` (1.11–1.12× over Vue 3.6 Vapor RC), which later sessions split between a win and a tie, so it is no longer claimed. The record also lists where Pyreon is not the fastest; that day it named deep component-tree mount (Solid 1.15–1.18× ahead), bundle size (17.2 KB against Solid's 7.5 KB for the same app) and signal creation (about 5× slower than Preact Signals).
 
 *Synthetic, author-run, Apple M3 Max. Reproduce: [pyreon.dev/docs/benchmarks](/docs/benchmarks).*
 
@@ -86,7 +86,7 @@ On 5 November we re-ran the benchmark record end to end and rebuilt its confiden
 - **No independent benchmark run.** The keyed implementation for krausest/js-framework-benchmark is staged in `contrib/krausest/pyreon-keyed/`. As of 10 November it is not submitted yet.
 - **Native is pre-1.0 and still filling in.** The capability matrix in the [multiplatform docs](/docs/multiplatform) credits a category only for behaviour asserted on a simulator or emulator, and its weakest rows (payments, crash reporting, push, store release) are low.
 - **A full-stack benchmark without results.** A suite that runs `@pyreon/zero` against eight meta-frameworks now lives in the repo (`examples/stacks-bench`). No result from it is published yet.
-- **Bundle size.** 17.2 KB for the benchmark app is more than twice Solid's, and it grew a little over the autumn instead of shrinking.
+- **Bundle size.** 18.5 KB for the benchmark app is more than twice Solid's 7.7 KB, and it grew a little over the autumn instead of shrinking.
 - **Contributors.** For most of the year there was one. That is the thing I most want to change in 2027.
 
 ## 2027 starts on phones
