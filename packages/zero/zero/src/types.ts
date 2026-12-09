@@ -1009,6 +1009,8 @@ export interface RouteFileExports {
    * back to omitting the entry.
    */
   revalidateLiteral?: string
+  /** The `revalidate` export as `readRevalidateExport` read it (set whenever the route exports `revalidate`). */
+  revalidate?: import('@pyreon/compiler/fs-route-convention').RevalidateExport
 }
 
 /** Internal representation of a file-system route before conversion to RouteRecord. */

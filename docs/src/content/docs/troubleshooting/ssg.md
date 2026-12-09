@@ -147,9 +147,9 @@ Without an enumerator, `[id].tsx` produces no `dist/` file and production 404s. 
 
 ---
 
-### `export const revalidate = TTL` (non-literal) dropped from the ISR manifest
+### A route `revalidate` the build cannot read without running the module
 
-`extractLiteralExport` captures only a numeric literal or `false`; identifiers, arithmetic and calls are dropped and adapter `revalidate()` returns `regenerated: false`. Inline the literal (`export const revalidate = 60`). Caught by `pyreon/revalidate-not-pure-literal` (error) and `pyreon doctor --only ssg-audit`.
+`export const revalidate = TTL`, arithmetic, a string, `export let`, a re-export. The value sets the route's runtime ISR window and the build manifest, so it is read from the AST at route scan by ONE reader, `readRevalidateExport` (`@pyreon/compiler` `fs-route-convention.ts`), which the lint rule `pyreon/revalidate-not-pure-literal` uses too (they cannot disagree): the number a literal DENOTES (`86_400`, `0x3c`, `3_600 as const`) or `false`, also through `const revalidate = 60; export { revalidate }`. Anything else is a `[Pyreon]` build error naming the route and saying what to write. Never match source text with a regex for this: it rejected valid literals the lint rule accepted.
 
 ---
 

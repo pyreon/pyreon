@@ -15,7 +15,7 @@ import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipe
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import { registerPageCacheDecision, withPageCacheControl } from './page-cache-control'
-import { _tagAppMiddleware, warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
+import { _tagAppMiddleware, _tagRouteRevalidate, warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
 
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
@@ -405,7 +405,10 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // one for the same Request.
   // This entry's cache front: an outer `createISRHandler(createServer(...))`
   // runs the middleware in front of its cache through it (#5072).
-  const front = _tagAppMiddleware(serverCacheFront(gate, isEndpoint, handler), appMiddleware)
+  const front = _tagRouteRevalidate(
+    _tagAppMiddleware(serverCacheFront(gate, isEndpoint, handler), appMiddleware),
+    routeRevalidate(options.routes, config),
+  )
 
   return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
 }

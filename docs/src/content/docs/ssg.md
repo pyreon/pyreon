@@ -498,7 +498,7 @@ export default function Post({ params }) { /* … */ }
 All enumerated children of a dynamic route inherit the route's value. The manifest is **only** written when at least one route has a revalidate literal (absence is a meaningful signal to adapters: "no per-route ISR — use platform defaults"). It's atomically written (temp file + rename) so an interrupted build never leaves a half-written manifest.
 
 :::warning{title="revalidate must be a plain literal"}
-Only `export const revalidate = 60` / `export const revalidate = false` are captured. A variable reference (`export const revalidate = TTL`), arithmetic (`30 * 60`), or any non-literal expression can't be read at build time — the route is silently absent from the manifest. Inline the literal.
+`revalidate` must be a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c` all work) or `false`, declared `const` in the route file (`export const revalidate = 60`, or `const revalidate = 60; export { revalidate }`). A variable reference (`export const revalidate = TTL`), arithmetic (`30 * 60`), a string, `export let` or a re-export cannot be read without running the module, so it is a `[Pyreon]` build error naming the route and saying what to write; the `pyreon/revalidate-not-pure-literal` lint rule reports the same thing in the editor (one shared reader, so they agree).
 :::
 
 ### Adapter `revalidate(path)`

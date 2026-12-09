@@ -567,16 +567,46 @@ export const _internal = {
  * warning. The server-start warning judges the real functions.
  */
 export function sharedCacheMiddlewareRisk(config: ZeroConfig, entrySource: string | undefined): boolean {
-  const sharing = config.isr?.sharedCache !== undefined || (entrySource !== undefined && /\bsharedCache\b/.test(entrySource))
+  const code = entrySource === undefined ? undefined : stripComments(entrySource)
+  const sharing = config.isr?.sharedCache !== undefined || (code !== undefined && /\bsharedCache\b/.test(code))
   if (!sharing) return false
   if (config.middleware?.some((mw) => !isHeaderOnlyMiddleware(mw))) return true
-  if (entrySource === undefined) return false
-  const list = /\bmiddleware\s*:\s*\[([^\]]*)\]/.exec(entrySource)
-  if (list === null) return /\bmiddleware\s*[:,}]/.test(entrySource)
-  const entries = list[1]!
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== '')
+  if (code === undefined) return false
+  // EVERY `middleware: [...]` list (a commented-out one is gone with the comments).
+  const lists = [...code.matchAll(/\bmiddleware\s*:\s*\[([^\]]*)\]/g)]
+  if (lists.length === 0) return /\bmiddleware\s*[:,}]/.test(code)
 
-  return entries.some((entry) => !/^(?:securityHeaders|varyEncoding)\(\s*\)$/.test(entry))
+  return lists.some((list) =>
+    list[1]!
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '')
+      .some((entry) => !/^(?:securityHeaders|varyEncoding)\(\s*\)$/.test(entry)),
+  )
+}
+
+/** `source` without line and block comments; strings and template literals are kept. */
+function stripComments(source: string): string {
+  let out = ''
+  let i = 0
+  while (i < source.length) {
+    const c = source[i]!
+    const next = source[i + 1]
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1
+      while (j < source.length && source[j] !== c) j += source[j] === '\\' ? 2 : 1
+      out += source.slice(i, j + 1)
+      i = j + 1
+    } else if (c === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+    } else if (c === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end === -1 ? source.length : end + 2
+    } else {
+      out += c
+      i++
+    }
+  }
+
+  return out
 }

@@ -47,6 +47,7 @@ export function stripRouteExtension(filePath: string): string {
   for (const ext of ROUTE_EXTENSIONS) {
     if (filePath.endsWith(ext)) return filePath.slice(0, -ext.length)
   }
+
   return filePath
 }
 
@@ -160,4 +161,130 @@ export function filePathToUrlPath(filePath: string): string {
   // the template literal is never falsy (zero's original carried a dead
   // `path || '/'` fallback; dropped here so V8 branch coverage stays real).
   return `/${urlSegments.join('/')}`
+}
+
+// ─── `export const revalidate` ──────────────────────────────────────────────
+
+/** An ESTree node as `oxc-parser` produces it (only the fields read below). */
+interface EsNode {
+  type: string
+  [key: string]: unknown
+}
+
+/** What a route file's `revalidate` export is, read without running the module. */
+export type RevalidateExport =
+  /** A valid value: seconds >= 0 (`0` = never cached) or `false` (cached until explicitly revalidated). */
+  | { status: 'value'; value: number | false }
+  /** `export let` / `export var`: reassignable, so not statically known. */
+  | { status: 'not-const'; kind: string }
+  /** A re-export from another module (`export { revalidate } from './x'`). */
+  | { status: 're-export' }
+  /** A const whose initializer is not a number literal or `false` (a reference, math, a call, a string, `true`, a negative number). */
+  | { status: 'not-literal' }
+  /** A number literal that is not a finite number >= 0. */
+  | { status: 'out-of-range'; value: number }
+
+const TS_EXPRESSION_WRAPPERS = new Set([
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+  'TSTypeAssertion',
+  'ParenthesizedExpression',
+])
+
+/**
+ * The value of a `revalidate` initializer node: the number a numeric literal
+ * DENOTES (`86_400`, `0x3c`, `60.`, `1e3` are all valid) or `false`, with
+ * TypeScript wrappers (`as const`, `satisfies`, `!`, `<T>`) and parentheses
+ * removed. Anything else is not statically known.
+ */
+function revalidateInitValue(node: EsNode): RevalidateExport {
+  if (TS_EXPRESSION_WRAPPERS.has(node.type)) return revalidateInitValue(node.expression as EsNode)
+  if (node.type === 'Literal' && node.value === false) return { status: 'value', value: false }
+  if (node.type === 'Literal' && typeof node.value === 'number' && node.bigint == null) {
+    const value = node.value
+
+    return Number.isFinite(value) && value >= 0 ? { status: 'value', value } : { status: 'out-of-range', value }
+  }
+
+  return { status: 'not-literal' }
+}
+
+/** The top-level `const NAME = …` initializer of `program`, if `NAME` is declared that way. */
+function topLevelDeclaration(program: EsNode, name: string): { kind: string; init: EsNode | null } | undefined {
+  for (const stmt of program.body as EsNode[]) {
+    const decl = (stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt) as EsNode | null
+    if (!decl || decl.type !== 'VariableDeclaration') continue
+    for (const d of decl.declarations as EsNode[]) {
+      const id = d.id as EsNode
+      if (id.type === 'Identifier' && id.name === name) return { kind: decl.kind as string, init: (d.init as EsNode | null) ?? null }
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * Read a route module's `revalidate` export from its parsed program
+ * (`oxc-parser`), without running it. THE one reader: `@pyreon/zero`'s route
+ * inliner and build manifest, and `@pyreon/lint`'s
+ * `pyreon/revalidate-not-pure-literal`, all call it, so they cannot disagree.
+ *
+ * Supports `export const revalidate = <literal>` and a top-level
+ * `const x = <literal>` exported as `revalidate` (`export { revalidate }`,
+ * `export { x as revalidate }`). `undefined` when the module exports no
+ * `revalidate`.
+ */
+export function readRevalidateExport(program: EsNode): RevalidateExport | undefined {
+  for (const stmt of program.body as EsNode[]) {
+    if (stmt.type !== 'ExportNamedDeclaration' || stmt.exportKind === 'type') continue
+    const decl = stmt.declaration as EsNode | null
+    if (decl?.type === 'VariableDeclaration') {
+      for (const d of decl.declarations as EsNode[]) {
+        const id = d.id as EsNode
+        if (id.type !== 'Identifier' || id.name !== 'revalidate') continue
+        if (decl.kind !== 'const') return { status: 'not-const', kind: decl.kind as string }
+
+        return d.init ? revalidateInitValue(d.init as EsNode) : { status: 'not-literal' }
+      }
+      continue
+    }
+    const listed = exportListRevalidate(program, stmt)
+    if (listed !== undefined) return listed
+  }
+
+  return undefined
+}
+
+/** `revalidate` exported through an export list of `stmt` (`export { revalidate }`, `export { x as revalidate }`), resolved to its declaration. */
+function exportListRevalidate(program: EsNode, stmt: EsNode): RevalidateExport | undefined {
+  for (const spec of (stmt.specifiers as EsNode[] | undefined) ?? []) {
+    if (spec.exportKind === 'type') continue
+    const exported = spec.exported as EsNode
+    if ((exported.name ?? exported.value) !== 'revalidate') continue
+    if (stmt.source) return { status: 're-export' }
+    const local = spec.local as EsNode
+    const found = topLevelDeclaration(program, (local.name ?? local.value) as string)
+    if (found === undefined) return { status: 'not-literal' }
+    if (found.kind !== 'const') return { status: 'not-const', kind: found.kind }
+
+    return found.init ? revalidateInitValue(found.init) : { status: 'not-literal' }
+  }
+
+  return undefined
+}
+
+/** What to write instead, for a `revalidate` export that is not a valid value (shared wording for the build error and the lint rule). */
+export function revalidateExportProblem(result: Exclude<RevalidateExport, { status: 'value' }>): string {
+  const want = 'a number literal of seconds >= 0 (`0` = never cached) or `false` (cached until explicitly revalidated), e.g. `export const revalidate = 60`'
+  switch (result.status) {
+    case 'not-const':
+      return `\`revalidate\` is declared with \`${result.kind}\`: declare it \`const\` (\`export const revalidate = 60\`), so its value is known without running the module.`
+    case 're-export':
+      return `\`revalidate\` is re-exported from another module: declare it in the route file itself as ${want}.`
+    case 'out-of-range':
+      return `\`revalidate\` is ${result.value}: it must be ${want}.`
+    case 'not-literal':
+      return `\`revalidate\` is not a literal (a reference, an expression, a string or \`true\`): it must be ${want}, read without running the module.`
+  }
 }

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { securityHeaders, varyEncoding } from '../cache'
 import { createServer } from '../entry-server'
 import { createISRHandler } from '../isr'
-import { _resetSharedCacheMiddlewareWarning } from '../shared-cache-gate'
+import { _resetSharedCacheMiddlewareWarning, isHeaderOnlyMiddleware } from '../shared-cache-gate'
 import { sharedCacheMiddlewareRisk } from '../ssr-plugin'
 
 function Dash() {
@@ -153,5 +153,53 @@ describe('revalidate has ONE meaning at both levels (review 3)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('review 4 nits', () => {
+  it('an isr block without revalidate gets the default window (it used to throw)', async () => {
+    const s = createServer({ routes, config: { mode: 'isr', ssr: { mode: 'string' }, isr: { cacheKey: 'path-only' } as never } })
+    const states: Array<string | null> = []
+    for (let i = 0; i < 2; i++) {
+      const res = await s(new Request('http://localhost/dash'))
+      await res.text()
+      states.push(res.headers.get('x-isr-cache'))
+    }
+    expect(states).toEqual(['MISS', 'HIT'])
+  })
+
+  it('zero() names the value the user wrote (Infinity would arrive as null through JSON)', async () => {
+    const { validateZeroConfig } = await import('../config-validation')
+    expect(() => validateZeroConfig({ mode: 'isr', isr: { revalidate: Number.POSITIVE_INFINITY } })).toThrow(/`isr`: revalidate .* got Infinity/)
+    expect(() => validateZeroConfig({ mode: 'isr', isr: { revalidate: 60, sharedCache: null } })).toThrow(/`isr`: sharedCache .* got null/)
+  })
+
+  it('a commented-out middleware list does not hide the real one in the build check', () => {
+    const source = 'createServer({\n  // middleware: [],\n  /* middleware: [securityHeaders()], */\n  middleware: [gate],\n  config: { isr: { revalidate: 60, sharedCache: {} } },\n})'
+    expect(sharedCacheMiddlewareRisk({}, source)).toBe(true)
+    // And a commented-out gate is not one: only header-only middleware is configured.
+    const quiet = 'createServer({\n  // middleware: [gate],\n  middleware: [securityHeaders()],\n  config: { isr: { revalidate: 60, sharedCache: {} } },\n})'
+    expect(sharedCacheMiddlewareRisk({}, quiet)).toBe(false)
+    // Every list counts, not only the first one.
+    expect(sharedCacheMiddlewareRisk({}, 'const a = createServer({ middleware: [securityHeaders()] })\nconst b = createServer({ middleware: [gate], config: { isr: { revalidate: 60, sharedCache: {} } } })')).toBe(true)
+  })
+
+  it('the header-only brand does not travel with Object.assign or a spread', () => {
+    const gate: Middleware = () => undefined
+    const assigned = Object.assign(gate, securityHeaders())
+    expect(isHeaderOnlyMiddleware(assigned)).toBe(false)
+    expect(isHeaderOnlyMiddleware(securityHeaders())).toBe(true)
+  })
+
+  it('a report-only CSP nonce is per response too: never stored or shared', async () => {
+    const csp: Middleware = (ctx) => void ctx.headers.set('content-security-policy-report-only', "script-src 'nonce-abc'")
+    const s = createServer({ routes, middleware: [csp], config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60 } } })
+    const states: Array<string | null> = []
+    for (let i = 0; i < 2; i++) {
+      const res = await s(new Request('http://localhost/dash'))
+      await res.text()
+      states.push(res.headers.get('x-isr-cache'))
+    }
+    expect(states).toEqual(['BYPASS', 'BYPASS'])
   })
 })

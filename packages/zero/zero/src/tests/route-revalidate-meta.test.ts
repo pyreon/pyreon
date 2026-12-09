@@ -23,18 +23,34 @@ describe('export const revalidate → meta.revalidate', () => {
     expect(code).toMatch(/meta: \{ renderMode: 'isr', revalidate: 30 \}/)
   })
 
-  it('number forms are read exactly like the build manifest reads them (one parser)', () => {
-    expect(generate('k.tsx', 'export default function K() { return null }\nexport const revalidate = 1e3\n')).toMatch(/meta: \{ revalidate: 1000 \}/)
-    expect(generate('h.tsx', 'export default function H() { return null }\nexport const revalidate = 0.5\n')).toMatch(/meta: \{ revalidate: 0\.5 \}/)
+  it.each([
+    ['1e3', '1000'],
+    ['0.5', '0.5'],
+    ['86_400', '86400'],
+    ['3_600 as const', '3600'],
+    ['0x3c', '60'],
+    ['60.', '60'],
+    ['(60) satisfies number', '60'],
+  ])('the number a literal DENOTES is inlined: %s', (literal, value) => {
+    expect(generate('k.tsx', `export default function K() { return null }\nexport const revalidate = ${literal}\n`)).toContain(`meta: { revalidate: ${value} }`)
+  })
+
+  it('the export-list const form is statically resolvable and inlined', () => {
+    expect(generate('l.tsx', 'export default function L() { return null }\nconst revalidate = 30\nexport { revalidate }\n')).toContain('meta: { revalidate: 30 }')
+    expect(generate('m.tsx', 'export default function M() { return null }\nconst ttl = 45\nexport { ttl as revalidate }\n')).toContain('meta: { revalidate: 45 }')
   })
 
   it.each([
-    ['a computed value', 'const T = 5\nexport const revalidate = T'],
-    ['a string', "export const revalidate = '60'"],
-    ['a negative number', 'export const revalidate = -5'],
-    ['true', 'export const revalidate = true'],
-  ])('%s is a [Pyreon] build error naming the route', (_label, decl) => {
-    expect(() => generate('bad.tsx', `export default function B() { return null }\n${decl}\n`)).toThrow(/\[Pyreon\] Route "bad\.tsx" exports `revalidate`/)
+    ['a computed value', 'const T = 5\nexport const revalidate = T', 'is not a literal'],
+    ['a string', "export const revalidate = '60'", 'is not a literal'],
+    ['a negative number', 'export const revalidate = -5', 'is not a literal'],
+    ['true', 'export const revalidate = true', 'is not a literal'],
+    ['export let', 'export let revalidate = 60', 'is declared with `let`: declare it `const`'],
+    ['an export-list let', 'let revalidate = 60\nexport { revalidate }', 'is declared with `let`'],
+    ['a re-export', "export { revalidate } from './ttl'", 'is re-exported from another module'],
+  ])('%s is a [Pyreon] build error naming the route, saying what to write', (_label, decl, phrase) => {
+    expect(() => generate('bad.tsx', `export default function B() { return null }\n${decl}\n`)).toThrow(/^\[Pyreon\] Route "bad\.tsx": `revalidate`/)
+    expect(() => generate('bad.tsx', `export default function B() { return null }\n${decl}\n`)).toThrow(phrase)
   })
 
   it('the shared parser is anchored as a whole (no prefix or suffix matches)', async () => {

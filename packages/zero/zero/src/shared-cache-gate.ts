@@ -72,7 +72,11 @@ export type HeaderOnlyMiddleware = Middleware & { readonly [HEADER_ONLY]: true }
 
 /** @internal Brand `mw` as header-only (only zero's own factories call this). */
 export function _headerOnly(mw: Middleware): HeaderOnlyMiddleware {
-  return Object.assign(mw, { [HEADER_ONLY]: true as const })
+  // Non-enumerable: `Object.assign(myGate, securityHeaders())` or a spread
+  // does not carry the brand onto someone else's function.
+  Object.defineProperty(mw, HEADER_ONLY, { value: true, enumerable: false })
+
+  return mw as HeaderOnlyMiddleware
 }
 
 /** Whether `mw` carries the header-only brand. */
@@ -90,6 +94,25 @@ export function _tagAppMiddleware<F extends object>(front: F, middleware: readon
 /** @internal The app-wide middleware a cache front's entry runs, when the entry recorded it. */
 export function _appMiddlewareOf(front: object | undefined): readonly Middleware[] {
   return (front as { [APP_MIDDLEWARE]?: readonly Middleware[] } | undefined)?.[APP_MIDDLEWARE] ?? []
+}
+
+const ROUTE_REVALIDATE: unique symbol = Symbol.for('pyreon.zero.routeRevalidate') as never
+
+/** A route's own revalidation window for a URL (`undefined`: the cache's own `revalidate` applies). */
+export type RouteRevalidateResolver = (url: URL) => number | false | undefined
+
+/**
+ * @internal Record on a cache front how its entry resolves a route's own
+ * `export const revalidate`, so an outer `createISRHandler(createServer(...))`
+ * honours it exactly as `mode: 'isr'` does.
+ */
+export function _tagRouteRevalidate<F extends object>(front: F, resolve: RouteRevalidateResolver | undefined): F {
+  return resolve === undefined ? front : Object.assign(front, { [ROUTE_REVALIDATE]: resolve })
+}
+
+/** @internal The route-revalidate resolver a cache front's entry recorded, if any. */
+export function _routeRevalidateOf(front: object | undefined): RouteRevalidateResolver | undefined {
+  return (front as { [ROUTE_REVALIDATE]?: RouteRevalidateResolver } | undefined)?.[ROUTE_REVALIDATE]
 }
 
 let warnedSharedCacheMiddleware = false

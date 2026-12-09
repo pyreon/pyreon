@@ -38,10 +38,13 @@ export { migrateToPlain } from './plain-migrate'
 // project scanner (`@pyreon/compiler/audits`) and `@pyreon/zero`'s
 // fs-router/api-routes (which re-export it via the
 // `@pyreon/compiler/fs-route-convention` subpath).
+export type { RevalidateExport } from './fs-route-convention'
 export {
   apiFilePathToPattern,
   filePathToUrlPath,
   isApiRoute,
+  readRevalidateExport,
+  revalidateExportProblem,
   ROUTE_EXTENSIONS,
   SPECIAL_ROUTE_FILES,
   stripRouteExtension,

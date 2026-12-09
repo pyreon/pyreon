@@ -228,8 +228,9 @@ exports[`--list > renders at truecolor (one level is enough: the roles are the r
       Dynamic route files (\`[id].tsx\`, \`[...slug].tsx\`) should export \`getStaticPaths\` — under
       \`mode: "ssg"\` the SSG plugin silently skips routes without it.
     pyreon/revalidate-not-pure-literal  ␛[38;2;138;134;150mssg␛[39m  ␛[38;2;248;113;113merror␛[39m
-      \`export const revalidate = X\` must be a numeric literal or \`false\` — non-literal forms are
-      silently dropped from the build-time ISR manifest (PR I limitation)."
+      A route's \`revalidate\` export must be a number literal of seconds >= 0 or \`false\`, declared
+      \`const\` in the route file — anything else is a build error (zero reads it without running the
+      module)."
 `;
 
 exports[`--why-off > renders at 16 colours 1`] = `
