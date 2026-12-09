@@ -59,6 +59,7 @@ describe('@pyreon/native-compiler/plugin-api', () => {
       'literalScalar',
       'localBase',
       'nilKind',
+      'nilWarningTag',
       'propName',
       'readEntryNodes',
       'readJsonLiteral',
