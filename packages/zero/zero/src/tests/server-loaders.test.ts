@@ -43,6 +43,7 @@ describe('fs-router — .server.ts siblings', () => {
       mkdirSync(join(full, '..'), { recursive: true })
       writeFileSync(full, content)
     }
+
     return dir
   }
 
@@ -264,14 +265,14 @@ describe('router — client single-fetch for hasServerLoader records', () => {
         })
       }),
     )
-    const { createRouter } = await import('@pyreon/router')
+    const { createRouter, serverData } = await import('@pyreon/router')
     // Layout '/' (index 0) wrapping '/dash' (index 1) — the canonical chain
     // where index-keying matters.
     const dashPage = { path: '/dash', component: C, hasServerLoader: true } as RouteRecord
     const routes: RouteRecord[] = [
       { path: '/', component: C, children: [dashPage] } as RouteRecord,
     ]
-    const router = createRouter({ routes, mode: 'history', url: '/' })
+    const router = createRouter({ routes, mode: 'history', url: '/', serverData: serverData() })
     await router.push('/dash')
     expect(calls).toHaveLength(1)
     expect(calls[0]).toContain('/_pyreon/data?path=%2Fdash')
@@ -287,13 +288,13 @@ describe('router — client single-fetch for hasServerLoader records', () => {
           headers: { 'Content-Type': 'application/json' },
         })),
     )
-    const { createRouter } = await import('@pyreon/router')
+    const { createRouter, serverData } = await import('@pyreon/router')
     const routes: RouteRecord[] = [
       { path: '/', component: C } as RouteRecord,
       { path: '/admin', component: C, hasServerLoader: true } as RouteRecord,
       { path: '/login', component: C } as RouteRecord,
     ]
-    const router = createRouter({ routes, mode: 'history', url: '/' })
+    const router = createRouter({ routes, mode: 'history', url: '/', serverData: serverData() })
     await router.push('/admin')
     expect(router.currentRoute().path).toBe('/login')
   })

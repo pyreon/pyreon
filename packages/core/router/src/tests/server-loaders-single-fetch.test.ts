@@ -19,6 +19,7 @@
  * redirect that never happens. The happy path was never the risk.
  */
 import { afterEach, vi } from 'vitest'
+import { serverData } from '../server-data'
 import { runServerLoaders } from '../server-loaders'
 import { createRouter } from '../router'
 import { redirect } from '../redirect'
@@ -27,6 +28,7 @@ import type { LoaderContext, RouteRecord, RouterInstance } from '../types'
 // The document-load belt lives in sessionStorage across a reload; each test starts clean.
 afterEach(() => sessionStorage.clear())
 
+const SD = serverData()
 const Layout = () => null
 const Page = () => null
 
@@ -219,8 +221,8 @@ describe('fetchServerLoaderData — the client half', () => {
       {
         path: '/dash',
         component: Layout,
-        hasServerLoader: true,
-        children: [{ path: '', component: Page, hasServerLoader: true }],
+        hasServerLoader: true, serverData: SD,
+        children: [{ path: '', component: Page, hasServerLoader: true, serverData: SD }],
       },
     ]
     const router = makeRouter(routes, '/')
@@ -236,7 +238,7 @@ describe('fetchServerLoaderData — the client half', () => {
   })
 
   test('sends path, query and hash-free target to the endpoint, URL-encoded', async () => {
-    const routes: RouteRecord[] = [{ path: '/search', component: Page, hasServerLoader: true }]
+    const routes: RouteRecord[] = [{ path: '/search', component: Page, hasServerLoader: true, serverData: SD }]
     const router = makeRouter(routes, '/')
     const f = stubFetch(() => json({ data: {} }))
     try {
@@ -256,7 +258,7 @@ describe('fetchServerLoaderData — the client half', () => {
   test('a non-OK response THROWS naming the status rather than continuing blank', async () => {
     // Silently continuing would render the route with no data, which looks
     // like an empty result rather than a failed fetch.
-    const routes: RouteRecord[] = [{ path: '/x', component: Page, hasServerLoader: true }]
+    const routes: RouteRecord[] = [{ path: '/x', component: Page, hasServerLoader: true, serverData: SD }]
     const router = makeRouter(routes, '/')
     const f = stubFetch(() => json({}, 503))
     try {
@@ -268,7 +270,7 @@ describe('fetchServerLoaderData — the client half', () => {
 
   test('a payload redirect becomes a client navigation', async () => {
     const routes: RouteRecord[] = [
-      { path: '/private', component: Page, hasServerLoader: true },
+      { path: '/private', component: Page, hasServerLoader: true, serverData: SD },
       { path: '/login', component: Page },
     ]
     const router = makeRouter(routes, '/')
@@ -289,7 +291,7 @@ describe('fetchServerLoaderData — the client half', () => {
       {
         path: '/mix',
         component: Layout,
-        children: [{ path: '', component: Page, hasServerLoader: true }],
+        children: [{ path: '', component: Page, hasServerLoader: true, serverData: SD }],
       },
     ]
     const router = makeRouter(routes, '/')
@@ -305,7 +307,7 @@ describe('fetchServerLoaderData — the client half', () => {
   })
 
   test('an absent `data` key is treated as empty, not as a crash', async () => {
-    const routes: RouteRecord[] = [{ path: '/x', component: Page, hasServerLoader: true }]
+    const routes: RouteRecord[] = [{ path: '/x', component: Page, hasServerLoader: true, serverData: SD }]
     const router = makeRouter(routes, '/')
     const f = stubFetch(() => json({}))
     try {
@@ -320,8 +322,8 @@ describe('fetchServerLoaderData — the client half', () => {
     // navigation has committed must not clobber it. Three generation checks
     // exist for this; without them the user sees the previous page's data.
     const routes: RouteRecord[] = [
-      { path: '/slow', component: Page, hasServerLoader: true },
-      { path: '/fast', component: Page, hasServerLoader: true },
+      { path: '/slow', component: Page, hasServerLoader: true, serverData: SD },
+      { path: '/fast', component: Page, hasServerLoader: true, serverData: SD },
     ]
     const router = makeRouter(routes, '/')
     let releaseSlow: (r: Response) => void = () => {}
@@ -356,7 +358,7 @@ describe('fetchServerLoaderData — the client half', () => {
   test('an aborted fetch cancels quietly instead of surfacing as a route error', async () => {
     // An abort is a navigation being superseded, not a fault — surfacing it
     // would flash the route error boundary on every fast double-click.
-    const routes: RouteRecord[] = [{ path: '/x', component: Page, hasServerLoader: true }]
+    const routes: RouteRecord[] = [{ path: '/x', component: Page, hasServerLoader: true, serverData: SD }]
     const router = makeRouter(routes, '/')
     const f = stubFetch((_url, init) => {
       const signal = (init as { signal?: AbortSignal }).signal
@@ -391,7 +393,7 @@ describe('fetchServerLoaderData — the client half', () => {
 describe('fetchServerLoaderData — a page answer becomes a document load', () => {
   const routes: RouteRecord[] = [
     { path: '/', component: Page },
-    { path: '/dash', component: Page, hasServerLoader: true },
+    { path: '/dash', component: Page, hasServerLoader: true, serverData: SD },
   ]
 
   function historyRouter(base?: string): RouterInstance {
@@ -509,9 +511,9 @@ describe('fetchServerLoaderData — a page answer becomes a document load', () =
 describe('fetchServerLoaderData — the document-load funnel refuses loops and other origins', () => {
   const routes: RouteRecord[] = [
     { path: '/', component: Page },
-    { path: '/dash', component: Page, hasServerLoader: true },
-    { path: '/docs', component: Page, hasServerLoader: true },
-    { path: '/:a/:b', component: Page, hasServerLoader: true },
+    { path: '/dash', component: Page, hasServerLoader: true, serverData: SD },
+    { path: '/docs', component: Page, hasServerLoader: true, serverData: SD },
+    { path: '/:a/:b', component: Page, hasServerLoader: true, serverData: SD },
   ]
 
   function observeAssign(): { calls: string[]; restore: () => void } {
@@ -621,24 +623,18 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     expect(res.assigned).toEqual([`${window.location.origin}/dash?a=1&a=2&flag&q=a+b`])
   })
 
-  test('the belt: one URL is loaded as a document at most once until a data answer arrives', async () => {
+  // Round 4: the belt is consulted only on the COLD-START chain (the first
+  // navigation replaying the URL on screen, and its redirects). A hydrated
+  // page never commits, so "no commit yet" is not a cold start: a visitor's
+  // own repeat click must never be refused.
+  test('a visitor’s repeat click on a hydrated page is never refused by the belt', async () => {
     window.history.replaceState(null, '', '/')
     const router = createRouter({ routes, mode: 'history' }) as RouterInstance
     const a = observeAssign()
-    let answer: () => Response = html
-    const f = stubFetch(() => answer())
+    const f = stubFetch(refused)
     try {
-      await router.push('/dash')
-      // A host that rewrote the URL so the comparison cannot see it is the same
-      // page: the location never shows /dash, and the answer is a page again.
-      const second = await router.push('/dash').then(String, (e: unknown) => String(e))
-      expect(a.calls).toEqual([`${window.location.origin}/dash`])
-      expect(second).toMatch(/just loaded as a document/)
-      // A data answer releases it.
-      answer = () => json({ data: {} })
-      await router.push('/docs')
-      answer = html
-      await router.push('/dash')
+      await router.push('/dash') // the gate: a document load
+      await router.push('/dash') // Back, then the same click
       expect(a.calls).toEqual([`${window.location.origin}/dash`, `${window.location.origin}/dash`])
     } finally {
       f.restore()
@@ -696,13 +692,15 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
   })
 
   test('the belt is scoped by base path', async () => {
+    // A cold start at <base>/dash whose data request redirects to /docs, which
+    // answers with a page.
     const cold = async (base: string) => {
-      window.history.replaceState(null, '', `${base}/`)
+      window.history.replaceState(null, '', `${base}/dash`)
       const router = createRouter({ routes, mode: 'history', base }) as RouterInstance
       const a = observeAssign()
-      const f = stubFetch(html)
+      const f = stubFetch((url) => (url.includes('%2Fdash') ? json({ redirect: { to: '/docs', status: 302 } }) : html()))
       try {
-        await router.push('/dash').catch(() => {})
+        await router.replace('/dash').catch(() => {})
         return a.calls
       } finally {
         f.restore()
@@ -712,6 +710,32 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     }
     expect(await cold('/one')).toHaveLength(1)
     expect(await cold('/two')).toHaveLength(1)
+    expect(await cold('/one')).toHaveLength(0)
   })
+
 })
 
+
+// Round 4 (S5): the data-endpoint client is a separate value, so a router
+// without server loaders does not bundle it. A hasServerLoader route with no
+// client fails loudly, naming the fix.
+describe('serverData() is a separate value', () => {
+  test('a hasServerLoader navigation without a client fails naming serverData()', async () => {
+    const router = createRouter({ routes: [{ path: '/', component: Page }, { path: '/x', component: Page, hasServerLoader: true }] })
+    await expect(router.push('/x')).rejects.toThrow(/serverData\(\)/)
+  })
+
+  test('the router option covers records that carry none', async () => {
+    const router = createRouter({
+      routes: [{ path: '/', component: Page }, { path: '/x', component: Page, hasServerLoader: true }],
+      serverData: serverData(),
+    }) as RouterInstance
+    const f = stubFetch(() => json({ data: { 0: 'X' } }))
+    try {
+      await router.push('/x')
+      expect(router._loaderData.get(router.currentRoute().matched[0]!)).toBe('X')
+    } finally {
+      f.restore()
+    }
+  })
+})

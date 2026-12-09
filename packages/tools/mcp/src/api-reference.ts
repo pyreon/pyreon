@@ -2304,6 +2304,13 @@ const app = (
 - Assuming \`lazy()\` dedupes concurrent imports — it does not; the router owns caching (bounded LRU, default 100; \`preloadRoute()\` / \`router.preloadComponents()\` warm it before SSR renderToString, which is required so a lazy route is not blank on the server).`,
   },
 
+  'router/serverData': {
+    signature: 'serverData() => ServerData',
+    example: `const router = createRouter({ routes, mode: 'history', serverData: serverData() })`,
+    notes: `The client side of server loaders (\`hasServerLoader\` records): on a client navigation it fetches the whole chain's data from the data endpoint in ONE request and applies \`{ data }\`, \`{ redirect }\`, \`{ notFound }\` or \`{ document: true }\`; an answer that is a page (followed redirect, not JSON, \`{ document: true }\`) loads the page as a document through one funnel that refuses the page already on screen, other origins, and (on a fresh document's cold-start chain) a URL this tab just loaded that way. A separate VALUE like \`routerTabs()\`: pass it as \`createRouter({ serverData: serverData() })\` or put it on the \`hasServerLoader\` records (zero's generated routes do), and an app without server loaders does not bundle it. See also: createRouter, runServerLoaders.`,
+    mistakes: '- A hand-written `hasServerLoader` route with no `serverData` client: the navigation fails with a message naming `serverData()`.',
+  },
+
   'router/lazyValidateSearch': {
     signature: 'lazyValidateSearch(load: () => Promise<SearchValidator>) => SearchValidator',
     example: `const routes = [
@@ -2313,7 +2320,7 @@ const app = (
     validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)),
   },
 ]`,
-    notes: `A route \`validateSearch\` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read \`to.search\`, before commit), in \`preloadComponents\` / \`preloadRoute\` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in \`prefetchLoaderData\`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (\`router._resolve\`, an active-link check, another loaded route reading \`useRoute()\`) carries the RAW query as \`search\`; a component of the route itself never observes it. A module that fails to load leaves the raw search and is retried by the next navigation. zero's file-system router emits it for a lazy page that exports \`validateSearch\`. See also: useValidatedSearch, lazy, createRouter.`,
+    notes: `A route \`validateSearch\` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read \`to.search\`, before commit), in \`preloadComponents\` / \`preloadRoute\` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in \`prefetchLoaderData\`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (\`router._resolve\`, an active-link check, another loaded route reading \`useRoute()\`) carries the RAW query as \`search\`; a component of the route itself never observes it. Every pipeline (a navigation, a deep link's initial navigation on the server and the hydrating client) resolves it in ONE preparation step before route middleware and guards, so \`to.search\` is the same either way. A module that fails to load fails the navigation into the route's error boundary (guards never see the raw search) and is retried by the next navigation. zero's file-system router emits it for a lazy page that exports \`validateSearch\`. See also: useValidatedSearch, lazy, createRouter.`,
     mistakes: '- Reading `route.search` of a route that has not been navigated to or preloaded and expecting validated values — before its module loads, `search` is the raw query.',
   },
 

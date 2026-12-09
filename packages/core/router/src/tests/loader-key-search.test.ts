@@ -270,6 +270,59 @@ describe('the default loader key is the query parameters the loader read', () =>
     })
   }
 
+  // Round 4: the walk proves "does not depend on the query" or the run is
+  // keyed on the whole query — never "gave up, assume not".
+  class Box {
+    constructor(readonly q: Record<string, string>) {}
+  }
+  for (const [label, make] of [
+    ['the view behind 2000 rows (the walk budget runs out first)', (q: Record<string, string>) => ({ rows: Array.from({ length: 2000 }, (_, i) => ({ i })), meta: { query: q } })],
+    ['the view 7 levels down', (q: Record<string, string>) => ({ a: { b: { c: { d: { e: { f: { g: q } } } } } } })],
+    ['a class instance', (q: Record<string, string>) => ({ box: new Box(q) })],
+    ['a Map', (q: Record<string, string>) => ({ m: new Map([['q', q]]) })],
+    ['a Promise', (q: Record<string, string>) => ({ later: Promise.resolve().then(() => q.page) })],
+  ] as const) {
+    it(`prefetch then navigate: ${label} is never served for another query`, async () => {
+      const runs: string[] = []
+      const routes: RouteRecord[] = [
+        home,
+        {
+          path: '/g',
+          component: () => h('p', null, 'g'),
+          loader: async ({ query }) => {
+            runs.push('run')
+            return make(query)
+          },
+        },
+      ]
+      start(routes, '/')
+      await prefetchLoaderData(router as RouterInstance, '/g?page=2')
+      await router!.push('/g?page=3')
+      await settle()
+      expect(runs).toEqual(['run', 'run'])
+    })
+  }
+
+  it('plain, fully walked data that never holds the query keeps the narrow key (utm does not refetch)', async () => {
+    const runs: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/w',
+        component: () => h('p', null, 'w'),
+        loader: async ({ query }) => {
+          runs.push(query.page ?? '')
+          return { page: query.page, at: new Date(0), rows: [{ id: 1, tags: ['a'] }] }
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/w?page=1')
+    await router!.push('/w?page=1&utm_source=x')
+    await settle()
+    expect(runs).toEqual(['1'])
+  })
+
   it('the view nested in the data is replaced by a plain copy', async () => {
     const routes: RouteRecord[] = [home, { path: '/n', component: () => h('p', null, 'n'), loader: async ({ query }) => ({ meta: { query } }) }]
     start(routes, '/')

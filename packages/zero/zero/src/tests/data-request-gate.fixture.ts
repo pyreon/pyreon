@@ -6,7 +6,7 @@
  */
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { redirect, RouterView } from '@pyreon/router'
+import { redirect, RouterView, serverData } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { createServer } from '../entry-server'
 import { ROUTE_GATE_TAG } from '../route-gate'
@@ -21,7 +21,7 @@ export const ORIGIN = 'http://localhost'
 /** Server and client route trees: the same shape, the server's with the loaders. */
 export function trees(): { server: RouteRecord[]; client: RouteRecord[] } {
   const build = (server: boolean): RouteRecord[] => {
-    const loader = (fn: () => unknown) => (server ? { serverLoader: async () => fn() } : { hasServerLoader: true })
+    const loader = (fn: () => unknown) => (server ? { serverLoader: async () => fn() } : { hasServerLoader: true, serverData: serverData() })
     const gated = (path: string, gate: string): RouteRecord =>
       ({
         path,
@@ -30,6 +30,7 @@ export function trees(): { server: RouteRecord[]; client: RouteRecord[] } {
         children: [{ path, component: Page, ...loader(() => ({ secret: `SECRET_${gate}` })) }],
       }) as RouteRecord
 
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: an unmatched URL must stay unmatched
     return [
       { path: '/', component: Page },
       { path: '/login', component: Page },

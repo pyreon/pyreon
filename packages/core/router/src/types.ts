@@ -1,4 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { ServerData } from './server-data'
 import type { RouterTabs } from './tabs'
 import type { LinkConfig } from './typed-routes'
 
@@ -119,6 +120,8 @@ export interface ResolvedRoute<
    * cannot.
    */
   _href?: string | undefined
+  /** @internal Part of a fresh document's cold-start chain (the reload belt applies). */
+  _coldStart?: boolean | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -178,11 +181,14 @@ export type SearchValidator = (raw: Record<string, string>) => Record<string, un
 
 const LAZY_SEARCH: unique symbol = Symbol.for('pyreon.lazySearch') as never
 
-interface LazySearchState {
+/** @internal The loading state of a {@link lazyValidateSearch} validator. */
+export interface LazySearchState {
   /** Load the real validator (deduped); resolves once it is in place. */
   load: () => Promise<void>
   /** Whether the real validator is in place. */
   ready: () => boolean
+  /** Put a validator in place directly (HMR: the edited module's export). */
+  set: (fn: SearchValidator) => void
 }
 
 /**
@@ -223,17 +229,27 @@ export function lazyValidateSearch(load: () => Promise<SearchValidator>): Search
         },
       )),
     ready: () => real !== null,
+    set: (fn) => {
+      real = fn
+    },
   }
 
   return validator
 }
 
-/** @internal The not-yet-loaded lazy validators of a matched chain. */
-export function _pendingSearchValidators(matched: readonly RouteRecord[]): LazySearchState[] {
-  const out: LazySearchState[] = []
+/** @internal The lazy-validator state of a record's `validateSearch`, if it is one. */
+export function _lazySearchState(record: RouteRecord): LazySearchState | undefined {
+  return (record.validateSearch as { [LAZY_SEARCH]?: LazySearchState } | undefined)?.[LAZY_SEARCH]
+}
+
+/** @internal The not-yet-loaded lazy validators of a matched chain, with their records. */
+export function _pendingSearchValidators(
+  matched: readonly RouteRecord[],
+): Array<{ record: RouteRecord; state: LazySearchState }> {
+  const out: Array<{ record: RouteRecord; state: LazySearchState }> = []
   for (const record of matched) {
-    const state = (record.validateSearch as { [LAZY_SEARCH]?: LazySearchState } | undefined)?.[LAZY_SEARCH]
-    if (state !== undefined && !state.ready()) out.push(state)
+    const state = _lazySearchState(record)
+    if (state !== undefined && !state.ready()) out.push({ record, state })
   }
 
   return out
@@ -520,6 +536,12 @@ export interface RouteRecord<TPath extends string = string> {
    * (resolved during the navigation; see {@link lazyValidateSearch}).
    */
   validateSearch?: SearchValidator
+  /**
+   * The server-data client for a record with `hasServerLoader` (see
+   * `serverData()`); zero's generated routes set it. A router option of the
+   * same name covers every record.
+   */
+  serverData?: ServerData
   /** Per-route middleware — runs before guards, can accumulate context data. */
   middleware?: RouteMiddleware | RouteMiddleware[]
 }
@@ -584,6 +606,13 @@ export interface RouterOptions {
    * it; prefix with your `base` for sub-path deploys.
    */
   dataEndpoint?: string
+  /**
+   * The client for routes with server loaders (`hasServerLoader`):
+   * `serverData()` from `@pyreon/router`. A separate value, so a router
+   * without server loaders does not bundle it; a record may carry its own
+   * (zero's generated routes do).
+   */
+  serverData?: ServerData
   /**
    * Base path for the application. Used when deploying to a sub-path
    * (e.g. `"/app"` for `https://example.com/app/`).

@@ -737,7 +737,9 @@ function renderLazyRoute(
   const tryLoad = (attempt: number): Promise<void> =>
     // The route's lazy `validateSearch` with it, so the component never
     // renders with the raw search (#5085).
-    Promise.all([raw.loader(), router._resolveValidators(router.currentRoute().matched)])
+    // Only this record's own: no tracked read of the route here (a route
+    // change while the chunk loads must not restart the load).
+    Promise.all([raw.loader(), router._resolveValidators([record])])
       .then(([mod]) => {
         const resolved = typeof mod === 'function' ? mod : mod.default
         cacheSet(router, record, resolved)

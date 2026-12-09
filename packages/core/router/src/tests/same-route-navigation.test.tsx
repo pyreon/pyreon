@@ -9,6 +9,7 @@
 // URL, for every way a navigation arrives: push, replace, Back/Forward
 // (popstate), a tab stack's top entry, and nested layouts.
 import { h, onMount, onUnmount } from '@pyreon/core'
+import { serverData } from '../server-data'
 import { effect, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -488,7 +489,7 @@ describe('loader data under the same loader key is delivered in place (#4814)', 
         mode: 'history',
         routes: [
           { path: '/', component: () => h('p', null, 'home') },
-          { path: '/d', component: loaderPage(counts, 'accessor', shown), hasServerLoader: true },
+          { path: '/d', component: loaderPage(counts, 'accessor', shown), hasServerLoader: true, serverData: serverData() },
         ],
       })
       mountRouter(router)

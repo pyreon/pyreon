@@ -69,7 +69,7 @@ const User = () => {
   features: [
     'Native compiler tooling: routerPlugin from @pyreon/router/native-plugin owns hook recognition and Swift/Kotlin lowering; the native CLI discovers it through pyreon.native.plugin, and direct compiler callers install it explicitly',
     'Server loaders (zero integration): records carry `serverLoader` (SSR module graph only) / `hasServerLoader` (client marker) — client navigations fetch the whole chain via ONE request to the `dataEndpoint` (default `<base>/_pyreon/data`); redirect() from a server loader arrives as a JSON envelope the client turns into a navigation; a `{ document: true }` envelope (zero: a refusing gate, 401/403), a non-JSON answer or a fetch that followed a redirect loads the page as a DOCUMENT instead of parsing it (history mode; a hash/memory router fails the navigation with the reason)',
-    'Loader cache: the default key is path + params + the raw values of the query parameters the loader READ (`ctx.query` records them; enumerating it reads all), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing; `loaderKey` overrides it. A query-only navigation re-runs only the loaders that read a changed parameter, while the page stays mounted. A data-endpoint page answer loads as a document, never the URL already on screen and never another origin',
+    'Loader cache: the default key is path + params + the raw values of the query parameters the loader READ (`ctx.query` records them; enumerating it reads all), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing; `loaderKey` overrides it. A query-only navigation re-runs only the loaders that read a changed parameter, while the page stays mounted. A data-endpoint page answer loads as a document, never the URL already on screen (one canonical form) and never another origin. The data-endpoint client is a separate value, `serverData()` (router option or per record), so apps without server loaders do not bundle it',
     'createRouter() — factory with routes, guards, middleware, loaders, hash/history/memory mode',
     'RouterProvider / RouterView / RouterLink — context-based rendering components',
     'useRouter / useRoute — programmatic navigation and typed route access',
@@ -593,11 +593,23 @@ const app = (
       seeAlso: ['createRouter', 'RouterView'],
     },
     {
+      name: 'serverData',
+      kind: 'function',
+      signature: 'serverData() => ServerData',
+      summary:
+        "The client side of server loaders (`hasServerLoader` records): on a client navigation it fetches the whole chain's data from the data endpoint in ONE request and applies `{ data }`, `{ redirect }`, `{ notFound }` or `{ document: true }`; an answer that is a page (followed redirect, not JSON, `{ document: true }`) loads the page as a document through one funnel that refuses the page already on screen, other origins, and (on a fresh document's cold-start chain) a URL this tab just loaded that way. A separate VALUE like `routerTabs()`: pass it as `createRouter({ serverData: serverData() })` or put it on the `hasServerLoader` records (zero's generated routes do), and an app without server loaders does not bundle it.",
+      example: `const router = createRouter({ routes, mode: 'history', serverData: serverData() })`,
+      mistakes: [
+        'A hand-written `hasServerLoader` route with no `serverData` client: the navigation fails with a message naming `serverData()`.',
+      ],
+      seeAlso: ['createRouter', 'runServerLoaders'],
+    },
+    {
       name: 'lazyValidateSearch',
       kind: 'function',
       signature: 'lazyValidateSearch(load: () => Promise<SearchValidator>) => SearchValidator',
       summary:
-        "A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read `to.search`, before commit), in `preloadComponents` / `preloadRoute` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in `prefetchLoaderData`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (`router._resolve`, an active-link check, another loaded route reading `useRoute()`) carries the RAW query as `search`; a component of the route itself never observes it. A module that fails to load leaves the raw search and is retried by the next navigation. zero's file-system router emits it for a lazy page that exports `validateSearch`.",
+        "A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read `to.search`, before commit), in `preloadComponents` / `preloadRoute` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in `prefetchLoaderData`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (`router._resolve`, an active-link check, another loaded route reading `useRoute()`) carries the RAW query as `search`; a component of the route itself never observes it. Every pipeline (a navigation, a deep link's initial navigation on the server and the hydrating client) resolves it in ONE preparation step before route middleware and guards, so `to.search` is the same either way. A module that fails to load fails the navigation into the route's error boundary (guards never see the raw search) and is retried by the next navigation. zero's file-system router emits it for a lazy page that exports `validateSearch`.",
       example: `const routes = [
   {
     path: '/search',

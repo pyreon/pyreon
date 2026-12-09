@@ -729,6 +729,8 @@ export function generateRouteModuleFromRoutes(
   let needsLazyImport = false
   // Set when a lazy page exports `validateSearch` (`lazyValidateSearch`).
   let needsLazyValidateSearch = false
+  // Set when a client record fetches server-loader data (`serverData()`).
+  let needsServerData = false
 
   function nextImport(filePath: string, exportName = 'default'): string {
     const name = `_${importCounter++}`
@@ -1065,6 +1067,12 @@ export function generateRouteModuleFromRoutes(
       if (emitServerLoaders) {
         const sMod = nextModuleImport(exp.serverLoaderFile)
         props.push(`${indent}  serverLoader: ${sMod}.serverLoader`)
+      } else {
+        // The client fetches it from the data endpoint through
+        // `serverData()`, a separate value: an app without server loaders
+        // never imports it (#5084).
+        needsServerData = true
+        props.push(`${indent}  serverData: __serverData`)
       }
     }
 
@@ -1173,8 +1181,13 @@ export function generateRouteModuleFromRoutes(
   const routeDefs = generateNode(tree, 0)
 
   const lines: string[] = []
-  const routerImports = [...(needsLazyImport ? ['lazy'] : []), ...(needsLazyValidateSearch ? ['lazyValidateSearch'] : [])]
+  const routerImports = [
+    ...(needsLazyImport ? ['lazy'] : []),
+    ...(needsLazyValidateSearch ? ['lazyValidateSearch'] : []),
+    ...(needsServerData ? ['serverData'] : []),
+  ]
   if (routerImports.length > 0) lines.push(`import { ${routerImports.join(', ')} } from "@pyreon/router"`, '')
+  if (needsServerData) lines.push('const __serverData = serverData()', '')
   lines.push(...imports, '')
 
   lines.push(

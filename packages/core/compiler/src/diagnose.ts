@@ -83,6 +83,19 @@ function ThemeProvider(props) {
     }),
   },
   {
+    // #5084: the data-endpoint client is a separate value, `serverData()`; a
+    // hand-written router with `hasServerLoader` routes and no client fails.
+    pattern: /has a server loader \(hasServerLoader\), but this router has no server-data client/,
+    diagnose: () => ({
+      cause:
+        "A route record carries `hasServerLoader` (its data comes from zero's data endpoint), but the router has no client to fetch it. The client is a separate value, `serverData()` from `@pyreon/router`, so apps without server loaders do not bundle it. zero's generated routes attach it to each such record; a hand-written router must pass it.",
+      fix: 'Pass the client to the router: `createRouter({ routes, serverData: serverData() })`, or put `serverData: serverData()` on the `hasServerLoader` records.',
+      fixCode: `import { createRouter, serverData } from '@pyreon/router'
+
+const router = createRouter({ routes, mode: 'history', serverData: serverData() })`,
+    }),
+  },
+  {
     // #5084: something in front of zero's data endpoint answered a client
     // navigation's data request with a page (a gate redirect fetch followed,
     // a 401/403, a proxy or SPA fallback), and the router could not load it
