@@ -201,8 +201,10 @@ async function warnDataDenial(r: RouterInstance, leaf: RouteRecord | undefined, 
     console.warn(
       '[Pyreon Router] %s returned false for "%s" on a data request (/_pyreon/data): the server answered 403 and the route\'s server loader did not run. A guard runs on the server for data requests too, so a guard that cannot decide there must PASS on the server (`isServer || …`) and leave the access check to the server loader or route middleware, which receive the request. See https://pyreon.dev/docs/router#the-initial-navigation',
       by,
+      // C0, DEL, C1 and the Unicode line/paragraph separators. The router has
+      // its own copy of @pyreon/server's `_logSafe`: it cannot depend on it.
       // oxlint-disable-next-line no-control-regex -- control characters are what the strip removes
-      path.replace(/[\u0000-\u001f\u007f]/g, '?'),
+      path.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?'),
     )
   }
 }

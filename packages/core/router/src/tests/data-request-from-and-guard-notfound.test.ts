@@ -8,6 +8,7 @@
  *    screen when the navigation to A started.
  *  - a guard's `notFound()` behaves like a loader's on the client too.
  */
+import { lazy } from '../types'
 import { createRouter } from '../router'
 import { notFound } from '../not-found'
 import type { RouteRecord, RouterInstance } from '../types'
@@ -101,5 +102,81 @@ describe("a guard's notFound() on the client", () => {
     expect(await router.preloadComponents('/x')).toBe(false)
     expect(router._initialGate()).toBe(false)
     expect(router.currentRoute().isNotFound).toBe(true)
+  })
+})
+
+describe("a guard's notFound() denies its record on the client too", () => {
+  const RootNF = () => null
+  const AdminNF = () => null
+  function tree(adminGuard: (() => never) | undefined, imported: { n: number }): RouteRecord[] {
+    return [
+      {
+        path: '/',
+        component: Page,
+        notFoundComponent: RootNF,
+        children: [
+          { path: 'home', component: Page },
+          {
+            path: 'admin',
+            component: lazy(() => {
+              imported.n++
+              return Promise.resolve({ default: Page })
+            }),
+            notFoundComponent: AdminNF,
+            ...(adminGuard ? { beforeEnter: adminGuard } : {}),
+            children: [{ path: 'users', component: Page, notFoundComponent: AdminNF }],
+          },
+        ],
+      },
+    ]
+  }
+  const deny = (): never => notFound()
+  const leaf = (r: { currentRoute: () => { matched: RouteRecord[] } }) => r.currentRoute().matched.at(-1)?.component
+
+  it('a navigation renders the root not-found inside the root layout only', async () => {
+    const imported = { n: 0 }
+    const router = createRouter({ routes: tree(deny, imported), mode: 'memory', url: '/home' })
+    expect(await router.push('/admin/users')).toBe('committed')
+    expect(router.currentRoute().matched.map((r) => r.path)[0]).toBe('/')
+    expect(router.currentRoute().matched).toHaveLength(2)
+    expect(leaf(router)).toBe(RootNF)
+    expect(imported.n).toBe(0)
+  })
+
+  it('the initial navigation (hydration) does the same and loads no admin module', async () => {
+    const imported = { n: 0 }
+    const router = createRouter({ routes: tree(deny, imported), mode: 'memory', url: '/admin/users' })
+    expect(await router.preloadComponents('/admin/users')).toBe(false)
+    expect(leaf(router)).toBe(RootNF)
+    expect(imported.n).toBe(0)
+  })
+
+  it('a global beforeEach notFound() leaves nothing of the target chain', async () => {
+    const imported = { n: 0 }
+    const router = createRouter({ routes: tree(undefined, imported), mode: 'memory', url: '/home', beforeEach: [(to) => (to.path === '/admin/users' ? deny() : true)] })
+    expect(await router.push('/admin/users')).toBe('committed')
+    expect(router.currentRoute().isNotFound).toBe(true)
+    expect(router.currentRoute().matched).toEqual([])
+  })
+
+  it('a beforeLeave guard that throws notFound() cancels (it has no say over the target)', async () => {
+    const router = createRouter({
+      routes: [
+        { path: '/', component: Page },
+        { path: '/a', component: Page, beforeLeave: () => notFound() },
+        { path: '/b', component: Page },
+      ],
+      mode: 'memory',
+      url: '/a',
+    })
+    await router.preloadComponents('/a')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await router.push('/b')).toBe('cancelled')
+      expect(router.currentRoute().path).toBe('/a')
+      expect(router.currentRoute().isNotFound).not.toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

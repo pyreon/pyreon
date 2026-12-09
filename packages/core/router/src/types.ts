@@ -113,6 +113,12 @@ export interface ResolvedRoute<
    * into the router's loader-not-found state for that path.
    */
   _loaderNotFound?: boolean | undefined
+  /**
+   * Internal: set with `_loaderNotFound` when a GUARD's `notFound()` produced
+   * it: the index in `matched` of the denying record. The not-found page is
+   * then chosen only among the records strictly above it.
+   */
+  _notFoundCeiling?: number | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -122,8 +128,11 @@ export type InitialNavigationOutcome =
   /** `by` names what cancelled (a guard's function name, or route middleware) for dev warnings. */
   | { kind: 'cancel'; by?: string }
   | { kind: 'superseded' }
-  /** A guard or route middleware threw `notFound()`: the path renders its not-found chain. */
-  | { kind: 'notFound' }
+  /**
+   * A guard or route middleware threw `notFound()`: the path renders the
+   * not-found chain ABOVE `matched[at]` (the denying record; 0 for a global guard).
+   */
+  | { kind: 'notFound'; at: number }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
 

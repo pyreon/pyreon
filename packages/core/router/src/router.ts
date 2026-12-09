@@ -824,10 +824,22 @@ export function createRouter<TNames extends string = string>(
   // all render the SAME chain. Written only by commitNavigation, preloadRoute,
   // prefetch, revalidate and hydrateLoaderData; the next commit overwrites it.
   const loaderNotFound = signal<string | null>(null)
+  // When the not-found state came from a GUARD's (or route middleware's)
+  // `notFound()`: the index in the path's matched chain of the record whose
+  // guard threw (0 for a global `beforeEach`). The not-found page is then
+  // chosen only among the records strictly above it, so the denying layout
+  // (its chrome, its own not-found page, its lazy module) never renders. A
+  // loader's `notFound()` leaves it null: its layout was approved.
+  const notFoundCeiling = signal<{ path: string; index: number } | null>(null)
   const currentRoute = computed<ResolvedRoute>(() => {
     const r = resolveRoute(currentPath(), routes)
     const nf = loaderNotFound()
-    return nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
+    if (nf === null || nf !== r.path) return r
+    // A guard's `notFound()` (see `notFoundCeiling`): only what is above the
+    // denying record may render.
+    const c = notFoundCeiling()
+
+    return resolveLoaderNotFound(r, routes, c !== null && c.path === nf ? c.index : undefined)
   })
 
   // ── Tabs: one back stack per tab ──────────────────────────────────────────
@@ -1066,21 +1078,25 @@ export function createRouter<TNames extends string = string>(
     | { action: 'continue' }
     | { action: 'cancel' }
     | { action: 'redirect'; target: string }
-    /** A guard threw `notFound()`: the navigation commits into the not-found state, like a loader's. */
-    | { action: 'notFound' }
+    /** A guard threw `notFound()`: the navigation commits into the not-found state above `to.matched[at]`. */
+    | { action: 'notFound'; at: number }
 
   async function evaluateGuard(
     guard: NavigationGuard,
     to: ResolvedRoute,
     from: ResolvedRoute,
     gen: number,
+    // Index in `to.matched` of the record the guard belongs to (0 for a
+    // global guard), or null for a `beforeLeave` guard: a leave guard has no
+    // say over whether the target exists, so its `notFound()` cancels.
+    notFoundAt: number | null,
   ): Promise<GuardOutcome> {
     let result: NavigationGuardResult
     try {
       result = await guard(to, from)
     } catch (err) {
       if (gen !== _navGen) return { action: 'cancel' }
-      if (isNotFoundError(err)) return { action: 'notFound' }
+      if (isNotFoundError(err) && notFoundAt !== null) return { action: 'notFound', at: notFoundAt }
       if (process.env.NODE_ENV !== 'production') {
         // oxlint-disable-next-line no-console
         console.warn(`[Pyreon Router] Navigation guard threw an error — navigation cancelled:`, err)
@@ -1101,12 +1117,13 @@ export function createRouter<TNames extends string = string>(
     from: ResolvedRoute,
     gen: number,
   ): Promise<GuardOutcome> {
-    for (const record of records) {
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i]!
       const raw = record[guardKey]
       if (!raw) continue
       const routeGuards = Array.isArray(raw) ? raw : [raw]
       for (const guard of routeGuards) {
-        const outcome = await evaluateGuard(guard, to, from, gen)
+        const outcome = await evaluateGuard(guard, to, from, gen, guardKey === 'beforeEnter' ? i : null)
         if (outcome.action !== 'continue') return outcome
       }
     }
@@ -1121,7 +1138,7 @@ export function createRouter<TNames extends string = string>(
     gen: number,
   ): Promise<GuardOutcome> {
     for (const guard of globalGuards) {
-      const outcome = await evaluateGuard(guard, to, from, gen)
+      const outcome = await evaluateGuard(guard, to, from, gen, 0)
       if (outcome.action !== 'continue') return outcome
     }
 
@@ -1527,17 +1544,24 @@ export function createRouter<TNames extends string = string>(
       // batch as the path so no reader sees the new path with a stale state.
       const nf = to._loaderNotFound === true ? to.path : null
       const nfChanged = nf !== loaderNotFound.peek()
+      // A guard's `notFound()` carries the index of the denying record.
+      const ceiling =
+        nf !== null && to._notFoundCeiling !== undefined ? { path: nf, index: to._notFoundCeiling } : null
+      const prevCeiling = notFoundCeiling.peek()
+      const ceilingChanged = ceiling?.path !== prevCeiling?.path || ceiling?.index !== prevCeiling?.index
       if (tabPlan !== null) {
         // The stacks, the active tab and the URL move as ONE step, so no reader
         // sees a stack whose top disagrees with the path.
         batch(() => {
           tabCtl!.commit(tabPlan, path)
           if (nfChanged) loaderNotFound.set(nf)
+          if (ceilingChanged) notFoundCeiling.set(ceiling)
           currentPath.set(path)
         })
-      } else if (nfChanged) {
+      } else if (nfChanged || ceilingChanged) {
         batch(() => {
           loaderNotFound.set(nf)
+          notFoundCeiling.set(ceiling)
           currentPath.set(path)
         })
       } else {
@@ -1715,13 +1739,18 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     from: ResolvedRoute,
     gen: number,
+    // Out: the index in `to.matched` of the record whose middleware runs (the
+    // one that threw, when it throws).
+    at: { index: number } = { index: 0 },
   ): Promise<
     { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
   > {
     const ctx: RouteMiddlewareContext = { to, from, data: {} }
 
-    for (const record of to.matched) {
+    for (let i = 0; i < to.matched.length; i++) {
+      const record = to.matched[i]!
       if (!record.middleware) continue
+      at.index = i
       const mws = Array.isArray(record.middleware) ? record.middleware : [record.middleware]
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
@@ -1843,6 +1872,7 @@ export function createRouter<TNames extends string = string>(
       // A guard's `notFound()`: the not-found chain renders for this URL, as
       // for a loader's, and no loader of the guarded route runs.
       to._loaderNotFound = true
+      to._notFoundCeiling = guardOutcome.at
       await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
       loadingSignal.update((n) => n - 1)
 
@@ -1931,9 +1961,10 @@ export function createRouter<TNames extends string = string>(
   }
 
   /** Client: a throw cancels. Server: a throw fails the request (never renders the route). */
-  function initialThrow(what: string, err: unknown): InitialNavigationOutcome {
-    // `notFound()` is flow control, not a failure: the not-found chain (404).
-    if (isNotFoundError(err)) return { kind: 'notFound' }
+  function initialThrow(what: string, err: unknown, at: number): InitialNavigationOutcome {
+    // `notFound()` is flow control, not a failure: the not-found chain above
+    // the record at `at` (see `notFoundCeiling`), status 404.
+    if (isNotFoundError(err)) return { kind: 'notFound', at }
     if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
@@ -1954,27 +1985,29 @@ export function createRouter<TNames extends string = string>(
     const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) return { kind: 'redirect', target: redirectTarget }
 
+    const mwAt = { index: 0 }
     try {
-      const mw = await runMiddleware(to, from, gen)
+      const mw = await runMiddleware(to, from, gen, mwAt)
       if (gen !== _navGen) return { kind: 'superseded' }
       if (mw.action === 'cancel') return { kind: 'cancel', by: 'Route middleware' }
       if (mw.action === 'redirect') return { kind: 'redirect', target: mw.target }
     } catch (err) {
-      return initialThrow('Route middleware', err)
+      return initialThrow('Route middleware', err, mwAt.index)
     }
 
-    const all: NavigationGuard[] = []
-    for (const record of to.matched) {
+    // Each guard with the index of its record in `to.matched` (0: global).
+    const all: Array<[NavigationGuard, number]> = []
+    to.matched.forEach((record, i) => {
       const raw = record.beforeEnter
-      if (raw) for (const g of Array.isArray(raw) ? raw : [raw]) all.push(g)
-    }
-    for (const g of guards) all.push(g)
-    for (const guard of all) {
+      if (raw) for (const g of Array.isArray(raw) ? raw : [raw]) all.push([g, i])
+    })
+    for (const g of guards) all.push([g, 0])
+    for (const [guard, at] of all) {
       let result: NavigationGuardResult
       try {
         result = await guard(to, from)
       } catch (err) {
-        return initialThrow('Navigation guard', err)
+        return initialThrow('Navigation guard', err, at)
       }
       if (gen !== _navGen) return { kind: 'superseded' }
       if (result === false) return { kind: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
@@ -2013,10 +2046,11 @@ export function createRouter<TNames extends string = string>(
       if (outcome.kind === 'continue') {
         initialGate.set(false)
       } else if (outcome.kind === 'notFound') {
-        // The not-found chain is what is approved to show: the URL's path in
-        // the loader-not-found state (status 404 on the server).
+        // The not-found chain ABOVE the denying record is what is approved to
+        // show: the URL's path in the not-found state (status 404 on the server).
         batch(() => {
           loaderNotFound.set(to.path)
+          notFoundCeiling.set({ path: to.path, index: outcome.at })
           initialGate.set(false)
         })
       } else if (outcome.kind === 'redirect' && isClient) {
@@ -2198,7 +2232,7 @@ export function createRouter<TNames extends string = string>(
       // loader of the guarded route runs.
       const notFoundChain =
         !approved && loaderNotFound.peek() === resolved.path && !initialGate.peek()
-          ? resolveLoaderNotFound(resolved, routes).matched
+          ? currentRoute().matched
           : null
       if (!approved && notFoundChain === null) return false
       // Load lazy components in parallel and populate the component cache so

@@ -268,3 +268,105 @@ describe("review round 2 of #5102: a guard's notFound() under lazy layouts", () 
     }
   })
 })
+
+// Review round 3: a guard's notFound() DENIES its record. The not-found page is
+// chosen only above it; the denying layout (chrome, own not-found page, lazy
+// module) never renders.
+describe("review round 3 of #5102: a guard's notFound() never renders the denying layout", () => {
+  const RootLayout: ComponentFn = () => h('div', { id: 'root' }, 'ROOT LAYOUT ', h(RouterView, null))
+  const AdminLayout: ComponentFn = () => h('div', { id: 'admin' }, 'ADMIN LAYOUT ', h(RouterView, null))
+  const RootNF: ComponentFn = () => h('p', null, 'ROOT NOT FOUND')
+  const AdminNF: ComponentFn = () => h('p', null, 'ADMIN NOT FOUND')
+
+  function tree(opts: { adminGuard?: () => never; childGuard?: () => never; lazyAdmin: boolean }) {
+    const counts = { adminImported: 0, loaders: 0 }
+    const adminComponent = opts.lazyAdmin
+      ? lazy(() => {
+          counts.adminImported++
+          return Promise.resolve({ default: AdminLayout })
+        })
+      : AdminLayout
+    const routes: RouteRecord[] = [
+      {
+        path: '/',
+        component: lazy(() => Promise.resolve({ default: RootLayout })),
+        notFoundComponent: RootNF,
+        children: [
+          {
+            path: 'admin',
+            component: adminComponent,
+            // zero's fs-router shape: `_layout.tsx` + `_404.tsx` put the
+            // not-found page on the layout AND on every page under it.
+            notFoundComponent: AdminNF,
+            ...(opts.adminGuard ? { beforeEnter: opts.adminGuard } : {}),
+            loader: async () => {
+              counts.loaders++
+              return 1
+            },
+            children: [
+              {
+                path: 'users',
+                component: Secret,
+                notFoundComponent: AdminNF,
+                ...(opts.childGuard ? { beforeEnter: opts.childGuard } : {}),
+                loader: async () => {
+                  counts.loaders++
+                  return 2
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ]
+    return { routes, counts }
+  }
+  const deny = (): never => notFound()
+
+  for (const lazyAdmin of [true, false]) {
+    for (const url of ['/admin/users', '/admin/nope']) {
+      test(`the admin layout's guard throws notFound(): root layout + root not-found only (${url}, lazy=${lazyAdmin})`, async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          const { routes, counts } = tree({ adminGuard: deny, lazyAdmin })
+          const res = await createHandler({ App, routes })(new Request(`http://localhost${url}`))
+          const body = await res.text()
+          expect(res.status).toBe(404)
+          expect(body).toContain('ROOT LAYOUT')
+          expect(body).toContain('ROOT NOT FOUND')
+          expect(body).not.toContain('ADMIN')
+          expect(body).not.toContain('TOP-SECRET')
+          expect(counts).toEqual({ adminImported: 0, loaders: 0 })
+        } finally {
+          warn.mockRestore()
+        }
+      })
+    }
+  }
+
+  test("a child's guard throws notFound() under a passing admin layout: admin layout + admin not-found", async () => {
+    const { routes, counts } = tree({ childGuard: deny, lazyAdmin: true })
+    const res = await createHandler({ App, routes })(new Request('http://localhost/admin/users'))
+    const body = await res.text()
+    expect(res.status).toBe(404)
+    expect(body).toContain('ADMIN LAYOUT')
+    expect(body).toContain('ADMIN NOT FOUND')
+    expect(body).not.toContain('TOP-SECRET')
+    expect(counts.loaders).toBe(0)
+  })
+
+  test('a global beforeEach throwing notFound() renders nothing of the target chain (404)', async () => {
+    const { routes, counts } = tree({ lazyAdmin: true })
+    const result = await renderPage(
+      App,
+      () => createRouter({ routes, url: '/admin/users', mode: 'history', beforeEach: [deny] }),
+      '/admin/users',
+    )
+    expect(result.kind).toBe('html')
+    if (result.kind !== 'html') return
+    expect(result.status).toBe(404)
+    expect(result.appHtml).not.toContain('LAYOUT')
+    expect(result.appHtml).not.toContain('NOT FOUND')
+    expect(counts).toEqual({ adminImported: 0, loaders: 0 })
+  })
+})

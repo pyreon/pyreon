@@ -5,6 +5,7 @@
  * registry middleware use to see their final response. Nothing here carries a
  * semver promise. See "What counts as public API" on the stability page.
  */
+export { _logSafe } from './log-safe'
 export { _resetServerIslands } from './server-island'
 export {
   applyResponseHooks,

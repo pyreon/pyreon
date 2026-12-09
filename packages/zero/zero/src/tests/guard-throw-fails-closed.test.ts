@@ -210,4 +210,42 @@ describe('zero createServer — a throwing guard fails closed', () => {
       expect(seen.map((s) => (s.error as Error).message)).toEqual(['auth service down'])
     })
   })
+
+  // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter) and
+  // `admin/_404.tsx` (→ notFoundComponent on the layout and every page under
+  // it). The layout's guard throwing notFound() denies the layout: the root
+  // not-found renders, never the admin chrome or its own not-found page.
+  it("an admin _layout guard's notFound() renders the root _404, not the admin layout", async () => {
+    let adminImported = 0
+    const RootLayout: ComponentFn = () => h('div', null, 'ROOT LAYOUT ', h(routerMod.RouterView, null))
+    const AdminNF: ComponentFn = () => h('p', null, 'ADMIN NOT FOUND')
+    const handler = createServer({
+      routes: [
+        {
+          path: '/',
+          component: RootLayout,
+          notFoundComponent: () => h('p', null, 'ROOT NOT FOUND'),
+          children: [
+            {
+              path: 'admin',
+              component: routerMod.lazy(() => {
+                adminImported++
+                return Promise.resolve({ default: () => h('div', null, 'ADMIN LAYOUT') })
+              }),
+              notFoundComponent: AdminNF,
+              beforeEnter: () => routerMod.notFound(),
+              children: [{ path: 'users', component: Secret, notFoundComponent: AdminNF }],
+            },
+          ],
+        },
+      ],
+      config: configs[0]![1],
+    })
+    const res = await handler(new Request('http://localhost/admin/users'))
+    const body = await res.text()
+    expect(res.status).toBe(404)
+    expect(body).toContain('ROOT NOT FOUND')
+    expect(body).not.toContain('ADMIN')
+    expect(adminImported).toBe(0)
+  })
 })

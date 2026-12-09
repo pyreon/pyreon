@@ -64,6 +64,7 @@ import type { Middleware, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { provideRequestLocals } from './locals'
 import { recordResponseError, withResponseHooks } from './response-hooks'
+import { _logSafe } from './log-safe'
 
 
 export interface HandlerOptions {
@@ -268,8 +269,8 @@ export function holdUntilBodyEnds(response: Response, request?: Request): Respon
 function logServerError(what: string, path: string, err: unknown): void {
   // A constant format string: `path` comes from the request, so a `%o` or a
   // newline in it must not shape the log line.
-  // oxlint-disable-next-line no-console, no-control-regex -- control characters are what the strip removes
-  console.error('[Pyreon] %s%s:', what, path ? ` for ${path.replace(/[\u0000-\u001f\u007f]/g, '?')}` : '', err)
+  // oxlint-disable-next-line no-console
+  console.error('[Pyreon] %s%s:', what, path ? ` for ${_logSafe(path)}` : '', err)
 }
 
 /**

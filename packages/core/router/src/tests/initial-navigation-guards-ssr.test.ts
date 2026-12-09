@@ -463,12 +463,12 @@ describe('runServerLoaders', () => {
   it('the denial warning cannot be shaped by the request path (format directives, control characters)', async () => {
     const warn = quietWarn()
     try {
-      const path = '/step2?x=%c%o\n[INFO] forged'
+      const path = '/step2?x=%c%o\n[INFO] forged\u0085\u2028\u2029'
       const router = createRouter({ routes: routesFor(() => false, { n: 0 }), url: path, mode: 'history' })
       expect(await runServerLoaders(router, path)).toEqual({ kind: 'denied' })
       const hit = warn.mock.calls.find((c) => String(c[0]).includes('on a data request'))
       expect(String(hit?.[0])).not.toContain('%c')
-      expect(hit?.[2]).toBe('/step2?x=%c%o?[INFO] forged')
+      expect(hit?.[2]).toBe('/step2?x=%c%o?[INFO] forged???')
     } finally {
       warn.mockRestore()
     }

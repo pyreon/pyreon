@@ -33,6 +33,7 @@ import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
+import { _logSafe } from '@pyreon/server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 
 const DATA_PREFIX = '/_pyreon/data'
@@ -104,11 +105,6 @@ export function dataEndpointTargetPathname(url: URL): string | null {
   return q === -1 ? target : target.slice(0, q)
 }
 
-/** `text` without control characters, for a log line. */
-function logSafe(text: string): string {
-  // oxlint-disable-next-line no-control-regex
-  return text.replace(/[\u0000-\u001f\u007f]/g, '?')
-}
 
 export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware {
   return async (ctx) => {
@@ -143,7 +139,7 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
         // A constant format string: the path comes from the request (`%o` or a
         // newline in it must not shape the log line).
         // oxlint-disable-next-line no-console
-        console.error('[Pyreon] Data endpoint failed for %s:', logSafe(path), err)
+        console.error('[Pyreon] Data endpoint failed for %s:', _logSafe(path), err)
         ctx.reportError?.(err, 'render')
         return new Response(JSON.stringify({ error: 'loader failed' }), {
           status: 500,

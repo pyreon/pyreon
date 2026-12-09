@@ -1376,8 +1376,11 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
  * empty when no record carries a `notFoundComponent`; `isNotFound` is `true`
  * either way, so SSR answers 404.
  */
-export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute {
-  const nfb = findNotFoundFallback(routes, route.path, buildRouteIndex(routes).notFoundTrie)
+export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], ceiling?: number): ResolvedRoute {
+  const nfb =
+    ceiling === undefined
+      ? findNotFoundFallback(routes, route.path, buildRouteIndex(routes).notFoundTrie)
+      : notFoundAbove(route, routes, ceiling)
   return {
     path: route.path,
     params: route.params,
@@ -1388,6 +1391,34 @@ export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[
     search: {},
     isNotFound: true,
   }
+}
+
+/**
+ * The not-found chain for a `notFound()` thrown by a GUARD (or route
+ * middleware) of `matched[ceiling]`: the deepest record STRICTLY ABOVE it
+ * that has a `notFoundComponent`, inside its ancestors. The denying record,
+ * and everything below it, never renders (its lazy module is never loaded):
+ * a guard that denies a layout also denies that layout's own not-found page.
+ * With none above it (`ceiling` 0 is a global `beforeEach`), the app's own
+ * fallback for the URL is used only when it contains no denied record (a
+ * top-level not-found page outside the chain); otherwise nothing.
+ */
+function notFoundAbove(route: ResolvedRoute, routes: RouteRecord[], ceiling: number): RouteRecord[] | null {
+  const matched = route.matched
+  for (let i = Math.min(ceiling, matched.length) - 1; i >= 0; i--) {
+    const record = matched[i]!
+    if (record.notFoundComponent) {
+      const syntheticLeaf: RouteRecord = {
+        path: SYNTHETIC_NOT_FOUND_PATH,
+        component: record.notFoundComponent as RouteComponent,
+      }
+      return [...matched.slice(0, i + 1), syntheticLeaf]
+    }
+  }
+  const denied = matched.slice(Math.max(ceiling, 0))
+  const fallback = findNotFoundFallback(routes, route.path, buildRouteIndex(routes).notFoundTrie)
+
+  return fallback !== null && !fallback.some((r) => denied.includes(r)) ? fallback : null
 }
 
 // ─── notFoundComponent walking ───────────────────────────────────────────────
