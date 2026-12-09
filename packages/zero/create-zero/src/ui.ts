@@ -217,6 +217,7 @@ export function spinner(): Spinner {
         write(`\r${ESC}[K${done}`)
         showCursor()
         process.off('exit', showCursor)
+
         return
       }
       write(done)
@@ -260,6 +261,7 @@ export function decodeKeys(chunk: string): Key[] {
     else if (ch === '\u007f' || ch === '\b') keys.push({ name: 'backspace' })
     else if (ch >= ' ') keys.push({ name: 'char', char: ch })
   }
+
   return keys
 }
 
@@ -366,6 +368,7 @@ function lineReader(input: PromptInput): LineReader {
     },
   }
   readers.set(input, reader)
+
   return reader
 }
 
@@ -405,6 +408,7 @@ function promptHead(t: Term, state: PromptState, message: string): string {
       : state === 'submit'
         ? t.ok(t.sym('promptDone'))
         : t.err(t.sym('err'))
+
   return `${icon}  ${message}`
 }
 
@@ -450,6 +454,7 @@ export async function text(opts: TextOptions): Promise<string | Cancel> {
       const cursor = t.accent(glyph(t, 'cursor'))
       const shown = value === '' && opts.placeholder ? `${cursor}${t.dim(opts.placeholder)}` : `${value}${cursor}`
       const body = `${promptHead(t, state, opts.message)}\n${activeGutter(t)}  ${shown}`
+
       return `${body}\n${error ? errorFooter(t, error) : hintFooter(t, ['enter submit', CANCEL_HINT])}`
     },
     key(key) {
@@ -460,15 +465,18 @@ export async function text(opts: TextOptions): Promise<string | Cancel> {
           error = problem
           return undefined
         }
+
         return 'submit'
       }
       error = undefined
       if (key.name === 'backspace') value = value.slice(0, -1)
       else if (key.name === 'space') value += ' '
       else if (key.name === 'char') value += key.char
+
       return undefined
     },
   })
+
   return submitted ? value : CANCEL
 }
 
@@ -496,6 +504,7 @@ function pickToken<T>(options: ReadonlyArray<Option<T>>, token: string): Option<
   const byValue = options.find((o) => String(o.value) === token)
   if (byValue) return byValue
   const n = Number(token)
+
   return Number.isInteger(n) && n >= 1 && n <= options.length ? options[n - 1] : undefined
 }
 
@@ -521,6 +530,7 @@ export async function select<T>(opts: SelectOptions<T>): Promise<T | Cancel> {
       if (state !== 'active') return settled(t, state, opts.message, chosen.label)
       const rows = options.map((o, i) => `${activeGutter(t)}  ${choiceRow(t, i === cursor, o.label, o.hint)}`)
       const foot = hintFooter(t, [moveHint(t), 'enter select', CANCEL_HINT])
+
       return `${promptHead(t, state, opts.message)}\n${rows.join('\n')}\n${foot}`
     },
     key(key) {
@@ -531,9 +541,11 @@ export async function select<T>(opts: SelectOptions<T>): Promise<T | Cancel> {
       } else if (key.name === 'down' || key.name === 'tab' || (key.name === 'char' && key.char === 'j')) {
         cursor = (cursor + 1) % options.length
       }
+
       return undefined
     },
   })
+
   return submitted ? (options[cursor] as Option<T>).value : CANCEL
 }
 
@@ -584,6 +596,7 @@ async function multi<T>(
         if (!hit) return { error: `"${token}" is not one of: ${items.map((o) => String(o.value)).join(', ')}` }
         picked.push(hit.value)
       }
+
       return { value: order(picked) }
     })
   }
@@ -608,11 +621,13 @@ async function multi<T>(
         const box = selected.has(row.option.value) ? t.accent(glyph(t, 'boxOn')) : t.gray(glyph(t, 'boxOff'))
         const label = on ? t.bold(row.option.label) : row.option.label
         const hint = row.option.hint ? ` ${t.dim(`${t.sym('dash')} ${row.option.hint}`)}` : ''
+
         return `${activeGutter(t)}  ${grouped ? '  ' : ''}${pointer} ${box} ${label}${hint}`
       })
       const foot = error
         ? errorFooter(t, error)
         : hintFooter(t, [moveHint(t), 'space toggle', 'a all', 'enter submit', CANCEL_HINT])
+
       return `${promptHead(t, state, message)}\n${lines.join('\n')}\n${foot}`
     },
     key(key) {
@@ -622,6 +637,7 @@ async function multi<T>(
           error = emptyError
           return undefined
         }
+
         return 'submit'
       }
       error = undefined
@@ -638,9 +654,11 @@ async function multi<T>(
         selected.clear()
         if (!all) for (const o of items) selected.add(o.value)
       }
+
       return undefined
     },
   })
+
   return submitted ? order(selected) : CANCEL
 }
 
@@ -659,6 +677,7 @@ export function groupMultiselect<T>(opts: GroupMultiSelectOptions<T>): Promise<T
     rows.push({ group })
     for (const option of options) rows.push({ option, group })
   }
+
   return multi(opts.message, rows, opts.initialValues, opts.required ?? true)
 }
 
@@ -677,6 +696,7 @@ export async function confirm(opts: ConfirmOptions): Promise<boolean | Cancel> {
       if (answer === '') return { value: initial }
       if (answer === 'y' || answer === 'yes') return { value: true }
       if (answer === 'n' || answer === 'no') return { value: false }
+
       return { error: `Answer y or n (got "${line}").` }
     })
   }
@@ -687,6 +707,7 @@ export async function confirm(opts: ConfirmOptions): Promise<boolean | Cancel> {
       if (state !== 'active') return settled(t, state, opts.message, value ? 'Yes' : 'No')
       const choices = `${choiceRow(t, value, 'Yes', undefined)} ${t.dim('/')} ${choiceRow(t, !value, 'No', undefined)}`
       const foot = hintFooter(t, [`${glyph(t, 'leftRight')} or y/n`, 'enter submit', CANCEL_HINT])
+
       return `${promptHead(t, state, opts.message)}\n${activeGutter(t)}  ${choices}\n${foot}`
     },
     key(key) {
@@ -703,8 +724,10 @@ export async function confirm(opts: ConfirmOptions): Promise<boolean | Cancel> {
       if (key.name === 'left' || key.name === 'right' || key.name === 'up' || key.name === 'down' || key.name === 'tab') {
         value = !value
       }
+
       return undefined
     },
   })
+
   return submitted ? value : CANCEL
 }

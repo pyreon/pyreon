@@ -32,6 +32,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@pyreon/ai-guidance": "workspace:*",
     "@pyreon/ansi": "workspace:*",
     "@pyreon/lint": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
