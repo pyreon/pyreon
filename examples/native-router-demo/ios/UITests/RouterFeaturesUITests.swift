@@ -53,7 +53,7 @@ final class RouterFeaturesUITests: XCTestCase {
         let before = navCount()
         XCTAssertGreaterThanOrEqual(before, 1, "afterEach never ran for the deep-link navigation")
 
-        app.buttons["Open sent"].firstMatch.tap()
+        app.buttons["Open sent"].firstMatch.tapWhenReady()
         XCTAssertTrue(page("mail-sent").waitToExist(timeout: 10), "the sent child did not open")
         XCTAssertTrue(page("mail-shell").exists, "the sent child rendered without its layout")
         XCTAssertEqual(navCount(), before + 1, "afterEach did not run exactly once for one navigation")
@@ -81,9 +81,9 @@ final class RouterFeaturesUITests: XCTestCase {
     func test_replaceSwapsTheEntrySoBackSkipsIt() throws {
         try open("mail/inbox")
         XCTAssertTrue(page("mail-inbox").waitToExist(timeout: 20), "the inbox did not open")
-        app.buttons["Replace with sent"].firstMatch.tap()
+        app.buttons["Replace with sent"].firstMatch.tapWhenReady()
         XCTAssertTrue(page("mail-sent").waitToExist(timeout: 10), "replace did not show the sent page")
-        app.buttons["Go back"].firstMatch.tap()
+        app.buttons["Go back"].firstMatch.tapWhenReady()
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline && !page("home-page").isHittable && !page("mail-inbox").exists {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
