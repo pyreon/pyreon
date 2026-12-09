@@ -1843,11 +1843,14 @@ export function createRouter<TNames extends string = string>(
   //
   // Environment contract: guards run on the SERVER too, so a guard that
   // returns `false` / a path there gates the SSR output (a redirect becomes an
-  // HTTP redirect via `preloadComponents`). A guard that THROWS on the server — almost
-  // always one reading `window` / `localStorage` — is treated as "cannot be
-  // decided here": the server renders, and the client re-runs the guard on
-  // its own initial navigation and enforces it. On the client a throw cancels,
-  // exactly as on any other navigation.
+  // HTTP redirect via `preloadComponents`). A guard or route middleware that
+  // THROWS on the server fails CLOSED: the outcome is `error`, the gate stays
+  // set, and `preloadComponents` rejects with the error, so every host answers
+  // its error path and neither the route nor its loader data is sent. A throw
+  // proves nothing about the visitor (an auth service that is down, a bug), so
+  // it can never mean "render". A guard that can only decide in the browser
+  // returns a value on the server itself (`isServer`). On the client a throw
+  // cancels, exactly as on any other navigation.
   const initialPath = currentPath.peek()
   const initialGate = signal(false)
   let _initialNav: Promise<InitialNavigationOutcome> | null = null
@@ -1862,19 +1865,19 @@ export function createRouter<TNames extends string = string>(
     meta: Object.freeze({}),
   }
 
-  /** Server: a throw defers to the client. Client: a throw cancels. */
-  function initialThrow(what: string, err: unknown): InitialNavigationOutcome | null {
+  /** Client: a throw cancels. Server: a throw fails the request (never renders the route). */
+  function initialThrow(what: string, err: unknown): InitialNavigationOutcome {
     if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
         isClient
           ? `[Pyreon Router] ${what} threw on the initial navigation — navigation cancelled:`
-          : `[Pyreon Router] ${what} threw during SSR on the initial navigation — rendering, and deferring the decision to the client's initial navigation. Guard browser-only reads with \`isServer\` from @pyreon/reactivity to decide explicitly:`,
+          : `[Pyreon Router] ${what} threw during SSR on the initial navigation — the route is not rendered and the request fails with this error. A guard that can only decide in the browser must return a value on the server itself (\`isServer\` from @pyreon/reactivity):`,
         err,
       )
     }
 
-    return isClient ? { kind: 'cancel' } : null
+    return isClient ? { kind: 'cancel' } : { kind: 'error', error: err }
   }
 
   async function runInitialPipeline(to: ResolvedRoute): Promise<InitialNavigationOutcome> {
@@ -1890,8 +1893,7 @@ export function createRouter<TNames extends string = string>(
       if (mw.action === 'cancel') return { kind: 'cancel' }
       if (mw.action === 'redirect') return { kind: 'redirect', target: mw.target }
     } catch (err) {
-      const o = initialThrow('Route middleware', err)
-      if (o) return o
+      return initialThrow('Route middleware', err)
     }
 
     const all: NavigationGuard[] = []
@@ -1905,9 +1907,7 @@ export function createRouter<TNames extends string = string>(
       try {
         result = await guard(to, from)
       } catch (err) {
-        const o = initialThrow('Navigation guard', err)
-        if (o) return o
-        continue
+        return initialThrow('Navigation guard', err)
       }
       if (gen !== _navGen) return { kind: 'superseded' }
       if (result === false) return { kind: 'cancel' }
@@ -1954,8 +1954,8 @@ export function createRouter<TNames extends string = string>(
         // A newer navigation took over; it clears the gate when it commits.
         // If it has already committed, the gate is already clear.
       }
-      // 'cancel' (both envs) and a server 'redirect' keep the gate set: there
-      // is no approved route to show. `preloadComponents` turns a server redirect into
+      // 'cancel' (both envs), a server 'redirect' and a server 'error' keep
+      // the gate set: there is no approved route to show. `preloadComponents` turns a server redirect into
       // the HTTP redirect.
       return outcome
     })
@@ -2009,6 +2009,19 @@ export function createRouter<TNames extends string = string>(
     _loaderKeyOf: (record, route) => getCacheKey(record, route),
     _startInitialNavigation: startInitialNavigation,
     _initialGate: () => initialGate(),
+    // A guard redirect on the server becomes the same thrown `redirect()` a
+    // loader produces, so every host's redirect handling (HTTP 30x, SSG
+    // `_redirects`, the data endpoint's envelope) applies unchanged. A server
+    // `error` (a guard or middleware threw) rejects with that error: the
+    // host's error path answers, and the route is never rendered.
+    async _approveInitial(path: string) {
+      if (normalizeTrailingSlash(path, trailingSlash) !== initialPath) return true
+      const outcome = await startInitialNavigation()
+      if (outcome.kind === 'error') throw outcome.error
+      if (outcome.kind === 'redirect' && !isClient) throwRedirect(outcome.target)
+
+      return outcome.kind !== 'cancel' && outcome.kind !== 'redirect'
+    },
 
     async push(
       location:
@@ -2074,16 +2087,10 @@ export function createRouter<TNames extends string = string>(
       }
       // Preloading the INITIAL route — what every SSR/SSG host and zero's
       // hydrating client do before their first render — runs the initial
-      // navigation's guards first. A guard redirect on the server becomes the
-      // same thrown `redirect()` a loader produces, so every host's existing
-      // redirect handling (HTTP 30x, SSG `_redirects`) applies unchanged. A
-      // route the guards did not approve is never preloaded: its chunk is not
-      // fetched, and the result is `false` so `preloadRoute` skips its loaders.
-      if (normalizeTrailingSlash(path, trailingSlash) === initialPath) {
-        const outcome = await startInitialNavigation()
-        if (outcome.kind === 'redirect' && !isClient) throwRedirect(outcome.target)
-        if (outcome.kind === 'cancel' || outcome.kind === 'redirect') return false
-      }
+      // navigation's guards first (`_approveInitial`). A route the guards did
+      // not approve is never preloaded: its chunk is not fetched, and the
+      // result is `false` so `preloadRoute` skips its loaders.
+      if (!(await router._approveInitial(path))) return false
       const resolved = resolveRoute(path, routes)
       // Load lazy components in parallel and populate the component cache so
       // the synchronous render pass finds ready components instead of kicking

@@ -78,6 +78,12 @@ In `/<[^>]+>/g`, `/!?\[([^\]]*)\]\([^)]*\)/g` or `/\{([^}]*)\}/g` the negated cl
 
 ---
 
+### A server-side authorization step that FAILS OPEN on an exception
+
+A guard, route middleware or any check that decides whether a route's content may be sent must treat a throw as "not approved". A throw proves nothing about the visitor (an auth service that is down, a timeout, a bug), and a client-side re-check cannot take back HTML and embedded data the server already sent. Contract (`@pyreon/router`): on the server, a `beforeEnter` / `beforeEach` / route `middleware` that throws or rejects during the initial navigation yields outcome `error`; `_approveInitial` (behind `router.preloadComponents` and `preloadRoute`) rejects with that error, the initial gate stays set, and no loader runs. Every host already turns a preload rejection into its error path: `createHandler` (string and stream) answers 500 `no-store` through `onError` before any byte is flushed, `renderPage` rethrows (zero SSG records the path in `errors[]` and writes no page; zero dev shows the overlay), ISR stores no non-2xx answer. A guard that can only decide in the browser returns a value on the server itself (`isServer`); never detect "browser-only" from the error (`ReferenceError` / `typeof window`): an outage can throw the same type. The same rule covers every endpoint that serves a route's data: `runServerLoaders` (zero's `/_pyreon/data`) runs the target's initial navigation before any `serverLoader` and answers `denied` (403), the redirect, or rejects (JSON 500). Not covered by this contract: `preloadComponents(path)` for a path other than the router's initial `url` gates nothing (that is client link prefetch); a server host must create the router at the path it preloads. A guard that never settles hangs the request (no timeout), as a loader does; nothing is sent. Locked by `router/src/tests/initial-navigation-guards-ssr.test.ts`, `server/src/tests/initial-guards-ssr.test.ts`, `zero/src/tests/guard-throw-fails-closed.test.ts` and the `ssr-node` / `isr-node` production-truth spec for `/guard-throws`.
+
+---
+
 ### URL guard that classifies the handed string, not the browser-preprocessed one
 
 The WHATWG URL parser first strips leading/trailing C0 controls and space, then removes all ASCII tab/newline from anywhere. `trim()` covers neither fully, so `"\u0000//evil"` and `"/<TAB>/evil"` resolve off-origin, and `"java<TAB>script:alert(1)"` resolves to a live `javascript:` URL.

@@ -17,9 +17,17 @@
  * a real 30x would make `fetch` follow it transparently and return the
  * target's HTML to a JSON consumer).
  *
- * Loader THROWS surface as HTTP 500 with a JSON error envelope — the
- * client treats it like a failed loader (route error boundary), same as
- * the SSR render path would.
+ * The target route's guards (`beforeEnter`, global guards) and route
+ * middleware run BEFORE any server loader, as they do for the page itself
+ * (`runServerLoaders`): the endpoint is reachable directly, so data the page
+ * would not render is never answered here. A guard that cancels answers HTTP
+ * 403 `{ "error": "navigation denied" }`; a guard redirect answers the redirect
+ * envelope.
+ *
+ * Loader or guard THROWS surface as HTTP 500 with a JSON error envelope and no
+ * data — the client treats it like a failed loader (route error boundary),
+ * same as the SSR render path would. The error is logged and reported to
+ * `onError`. Every answer carries `Cache-Control: no-store`.
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
@@ -106,10 +114,21 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
         // keyed by matched-chain index (path-keying collided layout+index —
         // review findings C + F).
         result = await runServerLoaders(router, path, ctx.req)
-      } catch {
+      } catch (err) {
+        // An operator signal in every environment, like a failed page render.
+        // oxlint-disable-next-line no-console
+        console.error(`[Pyreon] Data endpoint failed for ${path}:`, err)
+        ctx.reportError?.(err, 'render')
         return new Response(JSON.stringify({ error: 'loader failed' }), {
           status: 500,
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        })
+      }
+      // The target's guards or route middleware cancelled: no loader ran.
+      if (result.kind === 'denied') {
+        return new Response('{"error":"navigation denied"}', {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
         })
       }
       if (result.kind === 'redirect') {

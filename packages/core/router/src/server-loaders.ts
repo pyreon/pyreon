@@ -87,6 +87,8 @@ export type ServerLoadersResult =
   | { kind: 'data'; data: Record<number, unknown> }
   | { kind: 'redirect'; to: string; status: number }
   | { kind: 'notFound' }
+  /** The target's guards or route middleware cancelled the navigation: no loader ran. */
+  | { kind: 'denied' }
 
 /**
  * The single-fetch data endpoint's worker: run ONLY the matched chain's
@@ -96,16 +98,26 @@ export type ServerLoadersResult =
  * index page share a path. The client resolves the same path to the same
  * chain, so the indices map back exactly.
  *
- * Returns the data, a redirect descriptor when a server loader threw
- * `redirect()`, or `{ kind: 'notFound' }` when one threw `notFound()`.
- * Server-only: `serverLoader` functions exist only in the SSR module graph.
+ * The target's initial navigation (route `redirect`, route middleware,
+ * `beforeEnter`, global guards) runs FIRST, exactly as for a server render:
+ * create the router with `url: path`. A cancel answers `{ kind: 'denied' }`, a
+ * guard redirect answers the redirect, and a throwing guard or middleware
+ * rejects with its error; in all three no server loader runs. The endpoint is
+ * reachable directly, so a route's data must be gated by the same guards as
+ * its page.
+ *
+ * Returns the data, a redirect descriptor when a guard redirected or a server
+ * loader threw `redirect()`, `{ kind: 'notFound' }` when one threw
+ * `notFound()`, or `{ kind: 'denied' }`. Server-only: `serverLoader` functions
+ * exist only in the SSR module graph.
  */
 export async function runServerLoaders(
   router: Router,
   path: string,
   request?: Request,
 ): Promise<ServerLoadersResult> {
-  const resolved = (router as unknown as RouterInstance)._resolve(path)
+  const r = router as unknown as RouterInstance
+  const resolved = r._resolve(path)
   const ac = new AbortController()
   const loaderCtx = {
     params: resolved.params,
@@ -116,6 +128,7 @@ export async function runServerLoaders(
   const data: Record<number, unknown> = {}
   let notFoundThrown = false
   try {
+    if (!(await r._approveInitial(path))) return { kind: 'denied' }
     await Promise.all(
       resolved.matched.map(async (rec, i) => {
         if (typeof rec.serverLoader !== 'function') return

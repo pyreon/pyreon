@@ -1424,16 +1424,22 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
 - `from` is a START route with no `matched` records, so no `beforeLeave` runs. Route `redirect`, `middleware`, `beforeEnter` and global guards all run.
 - A redirect REPLACES the deep link (it never adds a history entry). On the server it becomes an HTTP redirect: `preloadRoute(router, url)`, which every SSR/SSG host calls before rendering, throws the same `redirect()` a loader does.
 - While the guards are pending, and after they cancel, `<RouterView>` renders nothing, so guarded content never reaches the DOM. A cancelled deep link has no previous route to stay on, so return a path (`'/login'`) rather than `false` when you want the user to land somewhere.
-- The guards run on the server **and** on the client. A guard that returns `false` or a path on the server gates the SSR HTML. A guard that **throws** on the server — almost always one reading `window` or `localStorage` — is treated as undecidable there: the server renders, and the client's initial navigation re-runs it and enforces it. Decide explicitly with `isServer` when you can:
+- The guards run on the server **and** on the client. A guard that returns `false` or a path on the server gates the SSR HTML.
+- A guard or route `middleware` that **throws** on the server **fails closed**. The request answers with the host's error response (HTTP 500 with a generic body and `Cache-Control: no-store`, reported to `onError`). No loader runs, and neither the route's markup, its head tags nor its loader data is sent. A throw says nothing about the visitor: the auth service may be down, or the guard has a bug. On the client a throw cancels the navigation.
+- A guard that can only decide in the browser (it reads `window` or `localStorage`) must return a value on the server itself. Otherwise it throws there and the deep link answers 500. Use `isServer`:
 
   ```ts
   import { isServer } from '@pyreon/reactivity'
 
   // The server never renders /admin; the client renders it for an admin.
   beforeEach: [(to) => to.path !== '/admin' || (!isServer && isAdmin())]
+
+  // Or: let the server render, and let the client decide.
+  beforeEach: [(to) => to.path !== '/admin' || isServer || isAdmin()]
   ```
 
-  A guard that only knows browser state cannot protect the server's HTML. Gate server-rendered content with a `loader` that throws `redirect()` (loaders receive the `request` and its cookies).
+  The second form sends the page to everyone who asks, so a guard that only knows browser state cannot protect the server's HTML or data. Gate server-rendered content with route middleware or a `loader` that throws `redirect()` (loaders receive the `request` and its cookies).
+- The single-fetch data endpoint (`runServerLoaders`, zero's `/_pyreon/data`) runs the target route's guards and middleware before any `serverLoader`: a cancel answers 403, a redirect answers the redirect, a throw answers a JSON 500. The endpoint is reachable directly, so a route's server data is gated by the same guards as its page.
 - Register guards before you mount. Options (`beforeEach: [...]`) and `router.beforeEach()` calls made right after `createRouter` are included; a guard added after the first `<RouterView>` mounts misses the initial navigation.
 - An app with no guards renders on the first pass exactly as before — nothing is deferred. With guards, hydrate after `await router.isReady()` (or `router.preloadComponents`) so the first client render matches the server's. `@pyreon/zero` already does this.
 

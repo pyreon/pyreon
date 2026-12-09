@@ -399,7 +399,9 @@ export const middleware = (ctx) => {
   if (!ctx.req.headers.get('authorization')) return new Response('Unauthorized', { status: 401 })
 }
 
-// Optional: navigation guard
+// Optional: navigation guard. It runs on the server too (page render and
+// /_pyreon/data): a throw there fails closed with a 500, so a guard that
+// reads browser-only state decides for the server with `isServer`.
 export function guard({ params }) {
   return params.id ? true : '/404'
 }
@@ -767,7 +769,7 @@ const data = useLoaderData<Dashboard>() // read data() in JSX / effects
 How it works:
 
 - **SSR / SSG / fragments**: the serverLoader runs in-process, exactly like a `loader` (full `LoaderContext`, including `request`).
-- **Client navigations**: the router fetches `GET /_pyreon/data?path=<to>` — ONE request for the whole matched chain (single-fetch), auto-mounted by `createServer`. Cookies flow (same-origin). A `redirect()` thrown in a serverLoader comes back as a JSON envelope and becomes a client-side navigation.
+- **Client navigations**: the router fetches `GET /_pyreon/data?path=<to>` — ONE request for the whole matched chain (single-fetch), auto-mounted by `createServer`. Cookies flow (same-origin). A `redirect()` thrown in a serverLoader comes back as a JSON envelope and becomes a client-side navigation. The endpoint runs the target page's `guard` (and router route middleware) before any serverLoader, as the page render does: a guard that returns `false` answers 403, one that returns a path answers the redirect envelope, and one that throws answers a JSON 500 (reported to `onError`). None of them runs the serverLoader.
 - **Every server-module extension is recognized**: `.server.ts`, `.server.tsx`, `.server.js`, and `.server.jsx` siblings are all picked up as server-loader modules AND all excluded from the client bundle.
 - **Bundle exclusion is structural**: the client routes module never imports `.server.*` files — the server code can't leak into the client bundle by construction (gated in CI by an artifact-level sentinel scan).
 - A route may have `loader` OR a `.server.ts` sibling, **not both** — the build fails with the fix spelled out (move the public fetching into the serverLoader).

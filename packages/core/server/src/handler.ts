@@ -270,6 +270,20 @@ function logServerError(what: string, path: string, err: unknown): void {
   console.error(`[Pyreon] ${what}${path ? ` for ${path}` : ''}:`, err)
 }
 
+/**
+ * The answer to a page whose render failed: before any of the page went out (a
+ * loader, a guard or route middleware that threw on the initial navigation,
+ * the render itself). A generic body, never the route's content, and never
+ * stored by a shared cache: the failure may be one visitor's (an auth service
+ * timing out) and must not be served to the next.
+ */
+function renderFailedResponse(): Response {
+  return new Response('Internal Server Error', {
+    status: 500,
+    headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' },
+  })
+}
+
 export function createHandler(options: HandlerOptions): (req: Request) => Promise<Response> {
   const {
     App,
@@ -405,10 +419,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           recordResponseError(req, err)
           callOnError(onError, err, req, 'render')
 
-          return new Response('Internal Server Error', {
-            status: 500,
-            headers: { 'Content-Type': 'text/plain' },
-          })
+          return renderFailedResponse()
         }
       })
     }
@@ -469,10 +480,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       callOnError(onError, err, req, 'render')
-      return new Response('Internal Server Error', {
-        status: 500,
-        headers: { 'Content-Type': 'text/plain' },
-      })
+      return renderFailedResponse()
     }
   })
 

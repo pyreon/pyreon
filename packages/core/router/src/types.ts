@@ -121,6 +121,8 @@ export type InitialNavigationOutcome =
   | { kind: 'redirect'; target: string }
   | { kind: 'cancel' }
   | { kind: 'superseded' }
+  /** Server only: a guard or route middleware threw. The route is never rendered. */
+  | { kind: 'error'; error: unknown }
 
 // ─── Lazy component ───────────────────────────────────────────────────────────
 
@@ -687,6 +689,8 @@ export interface Router<TNames extends string = string> {
    * the initial navigation's guards run first: a route they cancel or
    * redirect is not loaded and the result is `false` (on the server a guard
    * redirect rejects with that `redirect()`, which hosts turn into HTTP 30x).
+   * On the server, a guard or route middleware that THROWS rejects with that
+   * error: hosts answer their error path (500) and never render the route.
    *
    * Never runs loaders. A server render that also needs loader data calls
    * `preloadRoute(router, path, request)`; the single-fetch data endpoint
@@ -817,6 +821,14 @@ export interface RouterInstance extends Router {
    * initial path, or on the microtask after `createRouter`, whichever is first.
    */
   _startInitialNavigation: () => Promise<InitialNavigationOutcome>
+  /**
+   * Whether the initial navigation approved `path`. `true` when `path` is not
+   * the router's initial path (nothing to gate). On the server a guard
+   * redirect rejects with that `redirect()` and a throwing guard or route
+   * middleware rejects with its error. The gating half of `preloadComponents`,
+   * shared with `runServerLoaders`.
+   */
+  _approveInitial: (path: string) => Promise<boolean>
   /**
    * `true` while the initial navigation's guards are pending, or after they
    * cancelled / redirected it on the server. `RouterView` renders nothing

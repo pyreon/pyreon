@@ -88,7 +88,7 @@ const User = () => {
       kind: 'function',
       signature: 'preloadRoute(router: Router, path: string, request?: Request): Promise<void>',
       summary:
-        "Resolve `path` for a server render: the initial navigation's guards, the matched lazy route components (`router.preloadComponents`), then the matched loaders (`serverLoader` when the record has one, else `loader`) with `request`. Afterwards a `RouterView` for `path` renders final HTML synchronously. A loader's `redirect()` rejects (hosts turn it into HTTP 30x); a loader's `notFound()` puts the router in the not-found state (status 404); a route the initial guards cancel runs no loaders. A free function, so client bundles that never call it do not carry it. `@pyreon/server`'s handler and `renderPage`, zero's SSG and OG images all call it.",
+        "Resolve `path` for a server render: the initial navigation's guards, the matched lazy route components (`router.preloadComponents`), then the matched loaders (`serverLoader` when the record has one, else `loader`) with `request`. Afterwards a `RouterView` for `path` renders final HTML synchronously. A loader's `redirect()` rejects (hosts turn it into HTTP 30x); a loader's `notFound()` puts the router in the not-found state (status 404); a route the initial guards cancel runs no loaders; a guard or route middleware that THROWS rejects with its error and runs no loaders (hosts answer 500, never the route). A free function, so client bundles that never call it do not carry it. `@pyreon/server`'s handler and `renderPage`, zero's SSG and OG images all call it.",
       mistakes: [
         'Calling `router.preloadComponents(path)` in an SSR host and expecting loader data — it loads code only; `preloadRoute` runs the loaders',
         'Only running `prefetchLoaderData` before `renderToString` — that runs loaders but does not resolve `lazy()` components, so the page renders blank',
@@ -101,16 +101,18 @@ const html = await renderToString(h(RouterProvider, { router }, h(App, null)))`,
       name: 'runServerLoaders',
       kind: 'function',
       signature:
-        "runServerLoaders(router: Router, path: string, request?: Request): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' }>",
+        "runServerLoaders(router: Router, path: string, request?: Request): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied' }>",
       summary:
-        "The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.",
+        "The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`): a cancel returns `{ kind: 'denied' }`, a guard redirect returns the redirect descriptor, and a throwing guard or middleware rejects — in all three no server loader runs, because the endpoint is reachable directly. A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.",
       mistakes: [
         'Calling it client-side — `serverLoader` is undefined in the client graph; the client router does the single FETCH instead',
         'Expecting isomorphic `loader`s to run here — deliberately excluded (double-fire prevention); they run on the client during navigation',
+        'Handling only `data` / `redirect` / `notFound` — `{ kind: \'denied\' }` (the guards cancelled) must answer without data (zero answers HTTP 403)',
       ],
       example: `// zero's /_pyreon/data endpoint does exactly this:
 const result = await runServerLoaders(router, '/dash', ctx.req)
 if (result.kind === 'redirect') return jsonRedirect(result)
+if (result.kind === 'denied') return json({ error: 'navigation denied' }, 403)
 return json({ data: result.data }) // keyed by matched-chain index`,
     },
     {
@@ -152,7 +154,8 @@ const router = createRouter({
         'Defining route paths without leading `/` in root routes — all root-level paths must start with `/`',
         'Using `redirect: "/target"` with a guard on the same route — redirects bypass guards. Use `beforeEnter` to conditionally redirect instead',
         'Forgetting the catch-all route — `{ path: "(.*)", component: NotFound }` should be the last route to handle 404s',
-        'Registering a guard with `router.beforeEach()` AFTER the first `<RouterView>` mounts — the initial navigation (a deep link, a reload, the SSR request URL) runs the guards too, but only the ones registered by then. Pass guards as the `beforeEach` option or register them before mounting. On the server a guard that throws (reads `window`/`localStorage`) defers to the client; gate server-rendered HTML with `!isServer && …` or a loader `redirect()` instead',
+        'Registering a guard with `router.beforeEach()` AFTER the first `<RouterView>` mounts — the initial navigation (a deep link, a reload, the SSR request URL) runs the guards too, but only the ones registered by then. Pass guards as the `beforeEach` option or register them before mounting. On the server a guard or route middleware that THROWS fails closed: the request answers 500 and neither the route nor its loader data is sent',
+        'A guard that reads `window` / `localStorage` (or any browser-only state) without deciding for the server — it throws during SSR and the deep link answers 500. Return a value on the server explicitly: `(to) => isServer || isLoggedInLocally()` lets the server render (protect the server data with route middleware or a loader `redirect()`), `!isServer && …` keeps the server from rendering it',
         'With `tabs`, putting a plain `<RouterView />` OUTSIDE the `<Tabs router>` and expecting it to keep a hidden tab\'s page — only a `<RouterView />` inside a `<Tab>` reads that tab\'s stack; one outside follows the URL (the active tab) and remounts on every tab switch',
         'With `tabs`, omitting a top-level literal route at a tab\'s `root` — the root is the screen that tab\'s stack opens on, so native renders a "no route" placeholder (with a compiler warning)',
       ],

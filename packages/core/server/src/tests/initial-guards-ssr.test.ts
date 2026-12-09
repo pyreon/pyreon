@@ -1,7 +1,11 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { RouterView } from '@pyreon/router'
+import { useHead } from '@pyreon/head'
+import type { RouteRecord } from '@pyreon/router'
+import { createRouter, RouterView, useLoaderData } from '@pyreon/router'
 import { createHandler } from '../handler'
+import type { ServerErrorInfo } from '../middleware'
+import { renderPage } from '../render-page'
 
 // A deep link to a guarded route must be gated on the SERVER too: the handler
 // preloads the initial route, which runs its `beforeEnter` / `beforeEach`, so a
@@ -51,3 +55,121 @@ for (const mode of ['string', 'stream'] as const) {
     })
   })
 }
+
+// #5102: a guard or route middleware that THROWS on the server fails CLOSED.
+// The response is the handler's 500, through `onError`, never stored by a
+// shared cache, and it carries neither the route's markup, its head tags nor
+// its loader data. Before, a throw was read as "browser-only guard, let the
+// client decide": the server answered 200 with the guarded page and its
+// embedded loader data.
+describe('a guard or route middleware that throws on the server fails closed', () => {
+  const SecretPage: ComponentFn = () => {
+    const data = useLoaderData<{ secret: string }>()
+    useHead({ title: 'SECRET-TITLE' })
+    return h('h1', null, 'TOP-SECRET ', () => data()?.secret ?? '')
+  }
+  const fail = (): never => {
+    throw new Error('auth service down')
+  }
+  const secretRoute = (ran: { n: number }, extra: Partial<RouteRecord>): RouteRecord => ({
+    path: '/admin',
+    component: SecretPage,
+    loader: async () => {
+      ran.n++
+      return { secret: 'LOADER-DATA-42' }
+    },
+    ...extra,
+  })
+
+  const shapes: Array<[string, (ran: { n: number }) => RouteRecord[], string]> = [
+    ['beforeEnter throws synchronously', (ran) => [{ path: '/', component: Home }, secretRoute(ran, { beforeEnter: fail })], '/admin'],
+    [
+      'beforeEnter returns a rejected promise',
+      (ran) => [
+        { path: '/', component: Home },
+        secretRoute(ran, { beforeEnter: () => Promise.reject(new Error('auth service down')) }),
+      ],
+      '/admin',
+    ],
+    ['route middleware throws', (ran) => [{ path: '/', component: Home }, secretRoute(ran, { middleware: fail })], '/admin'],
+    [
+      'the layout guard passes and the child guard throws',
+      (ran) => [
+        { path: '/', component: Home },
+        secretRoute(ran, {
+          beforeEnter: () => true,
+          children: [{ path: 'users', component: SecretPage, beforeEnter: fail, loader: async () => ({ secret: 'LOADER-DATA-42' }) }],
+        }),
+      ],
+      '/admin/users',
+    ],
+  ]
+
+  let errorSpy: ReturnType<typeof vi.spyOn>
+  let warnSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+    warnSpy.mockRestore()
+  })
+
+  for (const mode of ['string', 'stream'] as const) {
+    test(`control (${mode}): a passing guard renders the page, its head and its data`, async () => {
+      const ran = { n: 0 }
+      const handler = createHandler({
+        App,
+        mode,
+        routes: [{ path: '/', component: Home }, secretRoute(ran, { beforeEnter: () => true })],
+      })
+      const res = await handler(new Request('http://localhost/admin'))
+      const body = await res.text()
+      expect(res.status).toBe(200)
+      expect(body).toContain('TOP-SECRET')
+      expect(body).toContain('LOADER-DATA-42')
+      expect(ran.n).toBe(1)
+    })
+
+    for (const [label, make, url] of shapes) {
+      test(`${label} (${mode}): 500 through onError, no content, no data, no-store`, async () => {
+        const ran = { n: 0 }
+        const seen: Array<{ error: unknown; info: ServerErrorInfo }> = []
+        const handler = createHandler({
+          App,
+          mode,
+          routes: make(ran),
+          onError: (error, info) => void seen.push({ error, info }),
+        })
+        const res = await handler(new Request(`http://localhost${url}`))
+        const body = await res.text()
+        expect(res.status).toBe(500)
+        expect(body).not.toContain('TOP-SECRET')
+        expect(body).not.toContain('LOADER-DATA-42')
+        expect(body).not.toContain('SECRET-TITLE')
+        expect(body).not.toContain('__PYREON_LOADER_DATA__')
+        expect(res.headers.get('Cache-Control')).toBe('no-store')
+        expect(ran.n).toBe(0)
+        expect(seen.map((s) => [s.info.phase, (s.error as Error).message])).toEqual([['render', 'auth service down']])
+      })
+    }
+  }
+
+  test('renderPage (SSG prerender, zero dev SSR) rejects: a throwing global beforeEach', async () => {
+    const ran = { n: 0 }
+    const page = renderPage(
+      App,
+      () =>
+        createRouter({
+          routes: [{ path: '/', component: Home }, secretRoute(ran, {})],
+          url: '/admin',
+          mode: 'history',
+          beforeEach: [fail],
+        }),
+      '/admin',
+    )
+    await expect(page).rejects.toThrow('auth service down')
+    expect(ran.n).toBe(0)
+  })
+})
