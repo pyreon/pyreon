@@ -27,7 +27,7 @@ import {
   wrap,
   WRAP_WIDTH,
 } from '@pyreon/ansi'
-import { detectPackageManagerAgent } from '@pyreon/ai-guidance'
+import { detectPackageManagerAgent, installCommand, runScript } from '@pyreon/ai-guidance'
 import { OWN_VERSION } from './own-version'
 import { buildScaffold, validateScheme } from './scaffold'
 
@@ -225,6 +225,12 @@ export interface ScaffoldSummary {
   files: number
   /** Wall time of validation + writing. */
   elapsedMs: number
+  /**
+   * The package manager the scaffolder ran through. The next steps use it, as
+   * AGENTS.md and `.mcp.json` do: a project installed with another tool may not
+   * have the `node_modules` layout `.mcp.json` expects. Default npm.
+   */
+  packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn' | undefined
 }
 
 /**
@@ -234,9 +240,13 @@ export interface ScaffoldSummary {
 export function formatSummary(s: ScaffoldSummary, style?: OutputStyle): string {
   const t = termFor(style, process.stdout.isTTY === true)
   const b = t.sym('bullet')
+  const pm = s.packageManager ?? 'npm'
   const steps = columns([
-    [t.dim('next'), `cd ${s.dir} && npm install && npm run dev`],
-    [t.dim('native'), `npm run build:ios (Xcode) ${b} npm run build:android (Android SDK)`],
+    [t.dim('next'), `cd ${s.dir} && ${installCommand(pm)} && ${runScript(pm, 'dev')}`],
+    [
+      t.dim('native'),
+      `${runScript(pm, 'build:ios')} (Xcode) ${b} ${runScript(pm, 'build:android')} (Android SDK)`,
+    ],
   ])
 
   return [
@@ -287,12 +297,8 @@ export async function main(argv: string[], style?: OutputStyle): Promise<void> {
   validateTargetDir(dir)
   // buildScaffold validates the scheme too; doing it here fails BEFORE any file is written.
   if (scheme !== undefined) validateScheme(scheme)
-  const written = await writeScaffold(
-    name,
-    dir,
-    scheme,
-    detectPackageManagerAgent(process.env.npm_config_user_agent, process.versions.bun !== undefined),
-  )
+  const agent = detectPackageManagerAgent(process.env.npm_config_user_agent, process.versions.bun !== undefined)
+  const written = await writeScaffold(name, dir, scheme, agent)
   // The native toolchain (@pyreon/native-cli, the Swift/Kotlin runtimes and
   // routers) publishes to npm alongside this scaffolder — same fixed release
   // group — so `npm install` resolves every declared dependency. The
@@ -302,7 +308,7 @@ export async function main(argv: string[], style?: OutputStyle): Promise<void> {
   // eslint-disable-next-line no-console
   console.log(
     formatSummary(
-      { name, dir, files: written.length, elapsedMs: performance.now() - started },
+      { name, dir, files: written.length, elapsedMs: performance.now() - started, packageManager: agent.name },
       style,
     ),
   )

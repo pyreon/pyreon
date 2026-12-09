@@ -39,8 +39,15 @@ describe('get_api lookup', () => {
     )
   })
 
-  it('accepts the @pyreon/ scope and any letter case', () => {
+  it('accepts the @pyreon/ scope in any case, padding, a subpath, and any symbol case', () => {
     expect(lookup.find('@pyreon/router', 'notfound')?.key).toBe('router/notFound / NotFoundBoundary')
+    expect(lookup.find(' @PYREON/router ', 'notFound')?.key).toBe('router/notFound / NotFoundBoundary')
+    // The guidance says to import `island` from `@pyreon/server/client`.
+    expect(lookup.find('@pyreon/server/client', 'island')?.key).toBe('server/island')
+  })
+
+  it('does not index the last word of a descriptive key as a symbol', () => {
+    expect(apiKeyNames('query/Persistence subpath re-exports')).not.toContain('re-exports')
   })
 
   it('suggests near matches from the same package first', () => {
@@ -60,6 +67,13 @@ describe('get_api lookup', () => {
         }
         expect(r.content[0]?.text).toContain('## @pyreon/router — notFound / NotFoundBoundary')
       }
+      // The header names the entry's package even when the scope is passed.
+      const scoped = (await client.callTool({
+        name: 'get_api',
+        arguments: { package: '@pyreon/router', symbol: 'notFound' },
+      })) as { content: Array<{ text: string }> }
+      expect(scoped.content[0]?.text).toContain('## @pyreon/router — ')
+      expect(scoped.content[0]?.text).not.toContain('@pyreon/@pyreon')
     } finally {
       await client.close()
       await server.close()

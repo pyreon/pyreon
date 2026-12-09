@@ -1377,17 +1377,27 @@ function LoginForm() {
       <div class="field">
         <label {...form.labelProps('email')}>Email</label>
         <input type="email" {...form.register('email')} />
-        {form.fields.email.touched() && form.fields.email.error() && (
-          <span class="error">{form.fields.email.error()}</span>
-        )}
+        <span class="error" {...form.errorProps('email')}>
+          {() => {
+            // Read both signals every time, so a later error still repaints.
+            const error = form.fields.email.error()
+
+            return form.fields.email.touched() ? (error ?? '') : ''
+          }}
+        </span>
       </div>
 
       <div class="field">
         <label {...form.labelProps('password')}>Password</label>
         <input type="password" {...form.register('password')} />
-        {form.fields.password.touched() && form.fields.password.error() && (
-          <span class="error">{form.fields.password.error()}</span>
-        )}
+        <span class="error" {...form.errorProps('password')}>
+          {() => {
+            // Read both signals every time, so a later error still repaints.
+            const error = form.fields.password.error()
+
+            return form.fields.password.touched() ? (error ?? '') : ''
+          }}
+        </span>
       </div>
 
       <label class="checkbox-label">

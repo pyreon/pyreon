@@ -76,7 +76,8 @@ describe('rendered guidance', () => {
     const all = [renderCoreRules(), renderWebAppRules(), renderToolsSection()].join('\n')
     expect(all).not.toMatch(/children as function/i)
     expect(all).not.toMatch(/preserve across reload/i)
-    expect(all).toContain('Signals in `.ts` modules and state created inside a component reset')
+    expect(all).toContain('`.ts` / `.js` files that import `@pyreon/core/plain`')
+    expect(all).toContain('Signals in other `.ts` modules, and state created inside a component, reset')
     expect(all).toContain('the one place children are a function')
   })
 

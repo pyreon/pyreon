@@ -18,7 +18,7 @@ export default function NotFoundPage() {
   })
 
   return (
-    <article class="not-found">
+    <article>
       <h1>404</h1>
       <p>The page you requested does not exist.</p>
       <p>

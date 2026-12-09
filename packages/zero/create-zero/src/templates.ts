@@ -44,8 +44,9 @@ export interface ProjectConfig {
   aiTools: AiToolId[]
   /**
    * The package manager the scaffolder was run through. The generated
-   * `.mcp.json` and the commands in the AI instruction files use it. Default
-   * bun; the monorepo template always uses bun.
+   * `.mcp.json`, the template README and the commands in the AI instruction
+   * files use it. Default npm (`npx` ships with Node); the monorepo template
+   * always uses bun.
    */
   packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn' | undefined
   /**

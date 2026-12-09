@@ -9,7 +9,9 @@ import { mcpServerCommand, type PackageManager } from '../index'
 // `yarn run v1.22.22`, `$ pyreon-mcp` and `Done in …` into the channel. This
 // spawns every generated command, for each package manager installed on the
 // machine, against a stand-in `@pyreon/mcp` that prints one JSON-RPC line, and
-// requires stdout to be JSON lines only.
+// requires stdout to be JSON lines only. Yarn 2+ runs nowhere: its `run`
+// needs a project berry installed itself (install state), which an offline
+// test cannot create.
 
 const PROJECT = mkdtempSync(join(tmpdir(), 'pyreon-mcp-stdio-'))
 afterAll(() => rmSync(PROJECT, { recursive: true, force: true }))
@@ -38,6 +40,12 @@ function versionOf(bin: string): string | undefined {
 
   return r.status === 0 ? r.stdout.trim() : undefined
 }
+
+/** Package managers that must be present (CI sets this to what it provisions). */
+const REQUIRED = (process.env.PYREON_REQUIRE_PACKAGE_MANAGERS ?? '')
+  .split(',')
+  .map((p) => p.trim())
+  .filter((p) => p.length > 0)
 
 const CASES: Array<[PackageManager, string]> = [
   ['npm', 'npx'],
@@ -69,8 +77,14 @@ describe('the generated MCP command keeps stdout pure JSON-RPC', () => {
   for (const [pm, bin] of CASES) {
     it(`${pm}: stdout carries only the server JSON lines`, (ctx) => {
       const version = versionOf(pm)
-      // Not installed on this machine: nothing to run (npm always is, above).
-      if (version === undefined) return ctx.skip(`${pm} is not installed`)
+      if (version === undefined) {
+        // CI lists the package managers it provisions; there a missing one
+        // is a broken gate, not a skip (a skip in CI proved nothing for pnpm
+        // until it was provisioned). Locally, an absent tool just skips.
+        expect(REQUIRED, `${pm} is required here (PYREON_REQUIRE_PACKAGE_MANAGERS) but not installed`).not.toContain(pm)
+
+        return ctx.skip(`${pm} is not installed`)
+      }
       expectPureJsonStdout(pm, bin, version)
     })
   }

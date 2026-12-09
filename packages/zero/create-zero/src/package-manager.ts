@@ -9,7 +9,7 @@
  * npm — `npx` ships with Node — unless this process runs on Bun.
  */
 
-import { detectPackageManagerAgent } from '@pyreon/ai-guidance'
+import { detectPackageManagerAgent, installCommand, runScript } from '@pyreon/ai-guidance'
 
 export type PackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn'
 
@@ -30,6 +30,7 @@ export function detectAgent(userAgent: string | undefined): { name: PackageManag
  */
 export function nextSteps(dir: string, pm: PackageManager, template: string): string[] {
   const tool: PackageManager = template === 'monorepo' ? 'bun' : pm
-  const dev = tool === 'npm' || tool === 'bun' ? `${tool} run dev` : `${tool} dev`
-  return [`cd ${dir}`, `${tool} install`, dev]
+
+  // The same helpers create-multiplatform and the AI instruction files use.
+  return [`cd ${dir}`, installCommand(tool), runScript(tool, 'dev')]
 }

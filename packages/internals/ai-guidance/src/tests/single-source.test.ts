@@ -61,7 +61,10 @@ describe('one source for the scaffolded AI guidance', () => {
   })
 
   it.each(FRAMES.map((f) => [f.slice(REPO.length + 1), f]))('%s is only a frame around {{principles}}', (_rel, file) => {
-    expect(frameProblems(readFileSync(file, 'utf8'))).toEqual([])
+    const text = readFileSync(file, 'utf8')
+    expect(frameProblems(text)).toEqual([])
+    // Headings, frontmatter and the intro paragraph carry no rule prose either.
+    expect(RULE_PROSE.filter((re) => re.test(text)).map(String)).toEqual([])
   })
 
   it('the frame check rejects content (a list, a table, a second paragraph)', () => {

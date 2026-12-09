@@ -16,6 +16,7 @@ const ESC = String.fromCharCode(27)
 const visible = (s: string): string => s.replaceAll(ESC, '␛').replaceAll(OWN_VERSION, '<version>')
 
 const SUMMARY = { name: 'my-app', dir: 'my-app', files: 30, elapsedMs: 42 }
+
 const LONG_ERROR = new Error(
   'Project name "MyApp" must start with a lowercase letter. Native targets (Xcode + Gradle) reject leading digits/special chars. Try "myapp" instead.',
 )
@@ -44,6 +45,20 @@ describe('report shape', () => {
     expect(lines[0]).toBe(`create-multiplatform · ${OWN_VERSION}`)
     expect(lines.at(-1)).toBe('✓ scaffolded my-app → my-app/ · 30 files · 42 ms')
     expect(lines).toContain('  next    cd my-app && npm install && npm run dev')
+  })
+
+  // The next steps printed npm for everyone while AGENTS.md and `.mcp.json`
+  // followed the detected package manager: a yarn 4 user who followed them
+  // got an npm-installed project that `.mcp.json`'s `yarn run` never starts.
+  it.each([
+    ['npm', 'cd my-app && npm install && npm run dev', 'npm run build:ios'],
+    ['bun', 'cd my-app && bun install && bun run dev', 'bun run build:ios'],
+    ['pnpm', 'cd my-app && pnpm install && pnpm run dev', 'pnpm run build:ios'],
+    ['yarn', 'cd my-app && yarn install && yarn run dev', 'yarn run build:ios'],
+  ] as const)('%s: next steps use that package manager', (pm, next, native) => {
+    const out = formatSummary({ ...SUMMARY, packageManager: pm }, { color: 0, unicode: true })
+    expect(out).toContain(`next    ${next}`)
+    expect(out).toContain(native)
   })
 
   it('wraps a long error at 100 columns, never inside a word, keeping the message whole', () => {

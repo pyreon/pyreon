@@ -35,7 +35,7 @@ import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { adapterFor } from './adapters'
-import { applyAiTools } from './ai-tools'
+import { applyAiTools, effectivePackageManager } from './ai-tools'
 import { generateOxlintConfig } from './generators/oxlint-config'
 import { generatePackageJson } from './generators/package-json'
 import { generateViteConfig } from './generators/vite-config'
@@ -82,7 +82,14 @@ async function scaffoldFlat(config: ProjectConfig): Promise<void> {
   // 1. Template base. Per-template files can reference `{{name}}` (README
   //    titles, etc.) — substitution is a no-op when the placeholder is
   //    absent so existing template files are unaffected.
-  await copyOverlay(templateDir(config.template), config.targetDir, { name: projectName })
+  //    `{{install}}` / `{{run}}` name the package manager the project was
+  //    created with, so a README never tells a pnpm user to run bun.
+  const pm = effectivePackageManager(config)
+  await copyOverlay(templateDir(config.template), config.targetDir, {
+    name: projectName,
+    install: `${pm} install`,
+    run: `${pm} run`,
+  })
 
   // 2. Shared base files (gitignore, env.d.ts, entry-server.ts).
   await copyOverlay(SHARED_ROOT, config.targetDir, sharedVars, { skipUnderscoreDirs: true })

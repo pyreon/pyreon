@@ -125,7 +125,7 @@ This is a Pyreon Zero project: a signal-based, full-stack framework. It is not R
    import { island } from '@pyreon/server/client'
    ```
 
-5. Hot reload keeps the value of top-level `const` / `let x = signal(…)` declarations in `.tsx` / `.jsx` files. Signals in `.ts` modules and state created inside a component reset when their module is edited.
+5. Hot reload keeps the value of top-level `const` / `let x = signal(…)` (and Plain Mode `let x = state(…)`) in the files Pyreon compiles: `.tsx`, `.jsx`, `.pyreon`, and `.ts` / `.js` files that import `@pyreon/core/plain`. Signals in other `.ts` modules, and state created inside a component, reset when their module is edited.
 
 ## Check your work with the Pyreon MCP server
 

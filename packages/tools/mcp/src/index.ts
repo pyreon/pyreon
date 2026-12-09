@@ -87,7 +87,7 @@ import {
   parseAntiPatterns,
 } from './anti-patterns'
 import { API_REFERENCE } from './api-reference'
-import { buildApiLookup } from './api-lookup'
+import { buildApiLookup, normalizeApiPackage } from './api-lookup'
 import { buildErrorDossier, parseErrorReport } from './explain-error'
 import { explainReactivity } from './explain-reactivity'
 import {
@@ -149,6 +149,7 @@ export function createServer(): McpServer {
       contextCwd = process.cwd()
       cachedContext = generateContext(contextCwd)
     }
+
     return cachedContext
   }
 
@@ -187,7 +188,7 @@ export function createServer(): McpServer {
       const suggestions = apiLookup.suggest(pkg, symbol)
 
       return textResult(
-        `Symbol '${symbol}' not found in @pyreon/${pkg}.\n\n${
+        `Symbol '${symbol}' not found in @pyreon/${normalizeApiPackage(pkg)}.\n\n${
           suggestions.length > 0
             ? `Did you mean one of these?\n${suggestions.map((s) => `  - ${s}`).join('\n')}`
             : 'No similar symbols found.'
@@ -197,11 +198,15 @@ export function createServer(): McpServer {
 
     const entry = found.entry
     // A combined entry (`router/notFound / NotFoundBoundary`) is titled with
-    // everything it documents, so the reader knows why the others appear.
-    const title = found.key.slice(found.key.indexOf('/') + 1)
+    // everything it documents, so the reader knows why the others appear. The
+    // package comes from the entry, not the request (`@pyreon/router` printed
+    // `@pyreon/@pyreon/router`).
+    const slash = found.key.indexOf('/')
+    const entryPkg = found.key.slice(0, slash)
+    const title = found.key.slice(slash + 1)
 
     return textResult(
-      `## @pyreon/${pkg} — ${title}\n\n**Signature:**\n\`\`\`typescript\n${entry.signature}\n\`\`\`\n\n**Usage:**\n\`\`\`typescript\n${entry.example}\n\`\`\`\n\n${entry.notes ? `**Notes:** ${entry.notes}\n\n` : ''}${entry.mistakes ? `**Common mistakes:**\n${entry.mistakes}\n` : ''}`,
+      `## @pyreon/${entryPkg} — ${title}\n\n**Signature:**\n\`\`\`typescript\n${entry.signature}\n\`\`\`\n\n**Usage:**\n\`\`\`typescript\n${entry.example}\n\`\`\`\n\n${entry.notes ? `**Notes:** ${entry.notes}\n\n` : ''}${entry.mistakes ? `**Common mistakes:**\n${entry.mistakes}\n` : ''}`,
     )
   },
 )
@@ -459,6 +464,7 @@ server.registerTool(
       { error, componentSource, filename, reactiveTrace, phase },
       { diagnoseError, detectPyreonPatterns, antiPatterns },
     )
+
     return textResult(formatEnrichedDiagnosis({ error }, enriched))
   },
 )
@@ -519,6 +525,7 @@ server.registerTool(
     const dossierOpts: Parameters<typeof buildErrorDossier>[1] = {}
     if (componentSource !== undefined) dossierOpts.componentSource = componentSource
     if (antiPatterns !== undefined) dossierOpts.antiPatterns = antiPatterns
+
     return textResult(buildErrorDossier(parsed, dossierOpts))
   },
 )
@@ -625,6 +632,7 @@ server.registerTool(
           )
         }
         const names = all.map((c) => c.name).join(', ')
+
         return textResult(
           `Collection \`${name}\` not found. Known collections: ${names}`,
         )
@@ -641,6 +649,7 @@ server.registerTool(
             `- \`${e.slug || '(index)'}\` — ${e.title ?? '*(missing title)*'} (\`${e.relPath}\`)`,
         )
         .join('\n')
+
       return textResult(
         `${header}\n\n${meta}\n\n## Entries\n\n${rows || '*(no markdown entries found)*'}`,
       )
@@ -659,6 +668,7 @@ server.registerTool(
           `- \`${c.name}\` (${c.type}) — ${c.entries.length} entr${c.entries.length === 1 ? 'y' : 'ies'} at \`${relativeToCwd(c.contentDir, cwd)}\``,
       )
       .join('\n')
+
     return textResult(`# Content collections (${all.length})\n\n${rows}`)
   },
 )
@@ -692,6 +702,7 @@ server.registerTool(
           )
         }
         const names = all.map((cc) => cc.name).join(', ')
+
         return textResult(
           `Collection \`${collection}\` not found. Known collections: ${names}`,
         )
@@ -701,6 +712,7 @@ server.registerTool(
         .slice(0, 5)
         .map((e) => `  - \`${e.slug}\``)
         .join('\n')
+
       return textResult(
         `Entry \`${collection}/${slug}\` not found.${
           close ? `\n\nNearest matches:\n${close}` : ''
@@ -713,6 +725,7 @@ server.registerTool(
     const fmRows = Object.entries(entry.frontmatter)
       .map(([k, v]) => `- **${k}**: ${v}`)
       .join('\n')
+
     return textResult(
       [
         `# \`${collection}/${entry.slug || '(index)'}\``,
@@ -818,6 +831,7 @@ server.registerTool(
         }
         if (/\.browser\.test\.(?:ts|tsx)$/.test(name)) return true
       }
+
       return false
     }
 
@@ -896,6 +910,7 @@ server.registerTool(
       parts.push(`? Listed in browser-packages.json but not found in this repo (${unknown.length}):`)
       for (const n of unknown) parts.push(`  - ${n}`)
     }
+
     return textResult(parts.join('\n'))
   },
 )
@@ -931,6 +946,7 @@ server.registerTool(
                 'Re-run `atlas scan`.',
         )
       }
+
       return textResult(renderCatalogIndex(loaded.catalog, tag))
     },
   )
@@ -957,6 +973,7 @@ server.registerTool(
                 'Re-run `atlas scan`.',
         )
       }
+
       return textResult(renderComponent(loaded.catalog, name))
     },
   )
@@ -992,6 +1009,7 @@ server.registerTool(
             : `Found loom-report.json but could not read it${loaded.detail ? `: ${loaded.detail}` : ''}. Re-run \`loom scan\`.`,
         )
       }
+
       return textResult(
         pkgName
           ? renderPackageFabric(loaded.report, pkgName, loaded.ageDays)
@@ -1107,6 +1125,7 @@ server.registerTool(
           readContractSide(read(before), before).surface,
           readContractSide(read(afterPath), afterPath).surface,
         )
+
         return textResult(renderDiffExplanation(renderContractDiff(diff, 'markdown'), diff.changes))
       } catch (err) {
         return textResult(`Could not compute the diff: ${(err as Error).message}`)
@@ -1139,6 +1158,7 @@ server.registerTool(
         suggestions.length > 0
           ? `Did you mean one of these?\n${suggestions.map((s) => `  - ${s}`).join('\n')}\n\nOr call get_pattern() with no arg to see the full list.`
           : 'Call get_pattern() with no arg to see available patterns.'
+
       return textResult(`Pattern "${name}" not found.\n\n${suggestText}`)
     },
   )
@@ -1203,6 +1223,7 @@ server.registerTool(
             `No anti-pattern title matches "${name}". Call get_anti_patterns() for the full index. First entries:\n${titles}`,
           )
         }
+
         return textResult(formatAntiPatterns(matches, 'all'))
       }
 
@@ -1282,6 +1303,7 @@ server.registerTool(
         suggestions.length > 0
           ? `Did you mean one of these?\n${suggestions.map((s) => `  - ${s}`).join('\n')}\n\nOr call get_changelog() with no arg for the full list.`
           : 'Call get_changelog() with no arg for the list of packages that ship a CHANGELOG.'
+
       return textResult(`Changelog for "${pkg}" not found.\n\n${suggestText}`)
     },
   )
@@ -1423,6 +1445,7 @@ function isProcessEntry(): boolean {
       resolvedEntryUrl = null
     }
   }
+
   return matchesProcessEntry(
     (import.meta as { main?: boolean }).main,
     import.meta.url,

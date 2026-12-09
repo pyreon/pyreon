@@ -26,8 +26,8 @@ describe('next steps use the package manager the scaffolder was invoked with', (
 
   it('prints each tool’s own install and dev commands', () => {
     expect(nextSteps('my-app', 'npm', 'app')).toEqual(['cd my-app', 'npm install', 'npm run dev'])
-    expect(nextSteps('my-app', 'pnpm', 'app')).toEqual(['cd my-app', 'pnpm install', 'pnpm dev'])
-    expect(nextSteps('my-app', 'yarn', 'blog')).toEqual(['cd my-app', 'yarn install', 'yarn dev'])
+    expect(nextSteps('my-app', 'pnpm', 'app')).toEqual(['cd my-app', 'pnpm install', 'pnpm run dev'])
+    expect(nextSteps('my-app', 'yarn', 'blog')).toEqual(['cd my-app', 'yarn install', 'yarn run dev'])
     expect(nextSteps('my-app', 'bun', 'dashboard')).toEqual(['cd my-app', 'bun install', 'bun run dev'])
   })
 

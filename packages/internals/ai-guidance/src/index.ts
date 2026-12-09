@@ -49,6 +49,11 @@ export function detectPackageManager(userAgent: string | undefined, runningOnBun
   return detectPackageManagerAgent(userAgent, runningOnBun).name
 }
 
+/** `<pm> install`. */
+export function installCommand(pm: PackageManager): string {
+  return `${pm} install`
+}
+
 /** `<pm> run <script>` — the form all four package managers accept. */
 export function runScript(pm: PackageManager, script: string): string {
   return `${pm} run ${script}`

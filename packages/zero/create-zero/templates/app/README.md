@@ -5,8 +5,8 @@ A [Pyreon Zero](https://pyreon.dev/docs/zero) application — signal-based react
 ## Getting started
 
 ```bash
-bun install
-bun run dev          # → http://localhost:3000
+{{install}}
+{{run}} dev # → http://localhost:3000
 ```
 
 ## What's in this project
@@ -21,16 +21,18 @@ bun run dev          # → http://localhost:3000
 
 ## Scripts
 
-| Command              | What it does                                                 |
-| -------------------- | ------------------------------------------------------------ |
-| `bun run dev`        | Dev server with signal-preserving HMR                        |
-| `bun run build`      | Build for production (client + server bundles)               |
-| `bun run preview`    | Serve the production build locally                           |
-| `bun run doctor`     | Audit the project (lint + types + perf budgets)              |
-| `bun run doctor:fix` | Auto-fix what's safe                                         |
-| `bun run lint`       | Run oxlint and `@pyreon/lint` with the `readable` preset     |
-| `bun run format`     | Format with oxfmt (`oxfmt.config.ts`)                        |
-| `bun run fix`        | Format, then apply every lint autofix (blank lines, imports) |
+| Script       | What it does                                                                      |
+| ------------ | --------------------------------------------------------------------------------- |
+| `dev`        | Dev server with hot reload (top-level signals in compiled files keep their value) |
+| `build`      | Build for production (client + server bundles)                                    |
+| `preview`    | Serve the production build locally                                                |
+| `doctor`     | Audit the project (lint + types + perf budgets)                                   |
+| `doctor:fix` | Auto-fix what's safe                                                              |
+| `lint`       | Run oxlint and `@pyreon/lint` with the `readable` preset                          |
+| `format`     | Format with oxfmt (`oxfmt.config.ts`)                                             |
+| `fix`        | Format, then apply every lint autofix (blank lines, imports)                      |
+
+Run each with `{{run}} <script>`.
 
 ## Deploying
 

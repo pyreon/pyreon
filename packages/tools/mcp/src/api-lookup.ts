@@ -15,6 +15,8 @@
  * carries a `Type.` prefix lends it to the parts after it
  * (`Machine.onExit / onEnter` → `Machine.onEnter` too), and a parenthesised
  * list contributes its members (`Final states (final / isFinal)` → `final`).
+ * A descriptive part (`Persistence subpath re-exports`) is kept whole: its
+ * last word is not a symbol name.
  */
 export function apiKeyNames(key: string): string[] {
   const slash = key.indexOf('/')
@@ -24,7 +26,8 @@ export function apiKeyNames(key: string): string[] {
   const prefix = /^([A-Za-z_$][\w$]*)\./.exec(parts[0] ?? '')?.[1]
   for (const part of parts) {
     names.add(part)
-    const token = part.replace(/[()]/g, ' ').trim().split(/\s+/).pop()
+    const inList = /[()]/.test(part) || !/\s/.test(part)
+    const token = inList ? part.replace(/[()]/g, ' ').trim().split(/\s+/).pop() : undefined
     if (token) names.add(token)
     if (prefix !== undefined && token && !token.includes('.')) names.add(`${prefix}.${token}`)
   }
@@ -37,6 +40,15 @@ export interface ApiLookupIndex<E> {
   find(pkg: string, symbol: string): { key: string; entry: E } | undefined
   /** Up to `limit` keys whose package or names contain `symbol`, same package first. */
   suggest(pkg: string, symbol: string, limit?: number): string[]
+}
+
+/**
+ * The package part of a `get_api` request: `@pyreon/router`, ` Router `,
+ * `@PYREON/router` and a subpath like `server/client` or `core/plain` all
+ * become the reference's package (`router`, `server`, `core`).
+ */
+export function normalizeApiPackage(pkg: string): string {
+  return pkg.trim().replace(/^@pyreon\//i, '').split('/')[0]!.toLowerCase()
 }
 
 export function buildApiLookup<E>(reference: Readonly<Record<string, E>>): ApiLookupIndex<E> {
@@ -54,7 +66,7 @@ export function buildApiLookup<E>(reference: Readonly<Record<string, E>>): ApiLo
 
   return {
     find(pkg, symbol) {
-      const k = `${pkg.replace(/^@pyreon\//, '')}/${symbol.trim()}`
+      const k = `${normalizeApiPackage(pkg)}/${symbol.trim()}`
       const key = exact.get(k) ?? folded.get(k.toLowerCase())
       if (key === undefined) return undefined
       const entry = reference[key]
@@ -63,7 +75,7 @@ export function buildApiLookup<E>(reference: Readonly<Record<string, E>>): ApiLo
     },
     suggest(pkg, symbol, limit = 5) {
       const q = symbol.trim().toLowerCase()
-      const p = pkg.replace(/^@pyreon\//, '')
+      const p = normalizeApiPackage(pkg)
       const hits = Object.keys(reference).filter((k) => q.length > 0 && k.toLowerCase().includes(q))
       hits.sort((a, b) => Number(!a.startsWith(`${p}/`)) - Number(!b.startsWith(`${p}/`)))
 

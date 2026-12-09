@@ -34,6 +34,17 @@ export default function NewPostPage() {
         <div class="form-field">
           <label {...form.labelProps('title')}>Title</label>
           <input {...form.register('title')} />
+          <span
+            style="color: var(--c-danger); font-size: 0.85rem;"
+            {...form.errorProps('title')}
+          >
+            {() => {
+              // Read both signals every time, so a later error still repaints.
+              const error = form.fields.title.error()
+
+              return form.fields.title.touched() ? (error ?? '') : ''
+            }}
+          </span>
         </div>
         <div class="form-field">
           <label {...form.labelProps('body')}>Body</label>
@@ -41,6 +52,17 @@ export default function NewPostPage() {
             rows={6}
             {...form.register('body')}
           />
+          <span
+            style="color: var(--c-danger); font-size: 0.85rem;"
+            {...form.errorProps('body')}
+          >
+            {() => {
+              // Read both signals every time, so a later error still repaints.
+              const error = form.fields.body.error()
+
+              return form.fields.body.touched() ? (error ?? '') : ''
+            }}
+          </span>
         </div>
         <div class="form-field">
           <label class="checkbox-label">
