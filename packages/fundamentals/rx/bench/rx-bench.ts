@@ -43,7 +43,7 @@
  * ── OBJECTIVITY CONTRACT (same discipline as the other fundamentals benches) ──
  *  - NODE_ENV=production, forced BEFORE any library loads (dev reactive-
  *    devtools registries dominate otherwise).
- *  - Solid imported from its BROWSER build (`solid-js/dist/solid.js`) — the
+ *  - Solid imported from its BROWSER build (`solid-js-2/dist/solid.js`, Solid 2 under the alias the row board uses) — the
  *    bare `solid-js` specifier resolves to the inert SSR stub.
  *  - CORRECTNESS GATE: every impl must produce the SAME derived result AND
  *    rx.pipe must equal the naive rx chain (else the count comparison is moot).
@@ -84,7 +84,8 @@ import {
   createMemo as solidMemo,
   createRoot as solidRoot,
   createSignal as solidSignal,
-} from 'solid-js/dist/solid.js'
+  flush as solidFlush,
+} from '../node_modules/solid-js-2/dist/solid.js'
 import { filter, groupBy, map, pipe, sortBy, sum } from '../src/index'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 
@@ -169,6 +170,7 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => get().filter(PRED))
         return () => {
           set(nextData())
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
           sink += m().length
         }
       })
@@ -206,6 +208,7 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => get().map(MAPFN))
         return () => {
           set(nextData())
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
           sink += m().length
         }
       })
@@ -244,6 +247,7 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => nat(get()))
         return () => {
           set(nextData())
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
           sink += m().length
         }
       })
@@ -286,6 +290,7 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => nat(get()))
         return () => {
           set(nextData())
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
           sink += Object.keys(m()).length
         }
       })
@@ -324,6 +329,7 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => nat(get()))
         return () => {
           set(nextData())
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
           sink += m()
         }
       })
@@ -376,6 +382,7 @@ function buildThunk(op: string, impl: Impl): () => void {
       const m = solidMemo(() => nat(get()))
       return () => {
         set(nextData())
+        solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
         sink += m().length
       }
     })
@@ -496,6 +503,19 @@ function eq(a: unknown, b: unknown): boolean {
     return v
   })
   if (!eq(solidCheck, DATA_A.filter(PRED))) throw new Error('[correctness] solid filter')
+  // …and re-derives after a write (Solid 2 only does so once the write is flushed; an arm that skipped the flush
+  // would time a cached read).
+  const solidAfterWrite = solidRoot((dispose) => {
+    const [get, set] = solidSignal(DATA_A)
+    const m = solidMemo(() => get().filter(PRED))
+    m()
+    set(DATA_B)
+    solidFlush()
+    const v = m()
+    dispose()
+    return v
+  })
+  if (!eq(solidAfterWrite, DATA_B.filter(PRED))) throw new Error('[correctness] solid filter after a write')
 
   // rx.pipe MUST equal the naive rx chain — else the count comparison is moot.
   const ps = signal(DATA_A)

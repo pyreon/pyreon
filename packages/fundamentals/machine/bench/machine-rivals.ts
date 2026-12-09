@@ -115,7 +115,6 @@ const make: Record<Id, () => Inst> = {
 
 await runRivalBench<Id>({
   title: '@pyreon/machine vs XState / Robot',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

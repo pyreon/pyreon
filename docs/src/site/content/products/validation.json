@@ -5,15 +5,15 @@
  "package": "@pyreon/validate",
  "category": "fundamentals · schema validation",
  "hero": {
-  "title": "Write it like Zod. It won all 12 cells of our workload bench.",
-  "emberWord": "all 12",
+  "title": "Write it like Zod. Fastest in 8 of 12 cells of our workload bench.",
+  "emberWord": "8 of 12",
   "lede": "`s` is a schema library with the chain you already know, compiled to one flat function on first parse. The same schema runs light in the browser and strict on the server, and Zod, Valibot or ArkType schemas plug into every Pyreon package that takes one.",
   "install": "bun add @pyreon/validate",
   "ctaShort": "Install",
   "facts": [
    {
     "key": "workload bench",
-    "value": "12 of 12 cells fastest<small>vs Zod, Valibot, ArkType; one run.</small>"
+    "value": "8 of 12 cells fastest<small>in both of two runs vs Zod, Valibot, ArkType; the other four tie or split.</small>"
    },
    {
     "key": "results",
@@ -260,25 +260,25 @@
  },
  "benchmarks": {
   "rival": "vs Zod 4 (interpreted and compiled), Valibot, ArkType, typia, TypeBox, Yup and Joi · bun (JavaScriptCore)",
-  "run": "final pass, one run",
-  "h": "Fastest in all 12 cells of the multi-schema workload.",
-  "p": "The workload bench runs many schemas through one call site, the way a real app does. In the 10-library protocol bench, Zod's compiled mode, ArkType and typia take six cells, all on valid input or email; they are in the table.",
+  "run": "workload bench: two runs, 9 Dec 2026 · protocol bench: one run",
+  "h": "Fastest in 8 of the 12 cells of the multi-schema workload, in both runs.",
+  "p": "The workload bench runs many schemas through one call site, the way a real app does. Two cells tie and two split between the runs; ArkType ties or leads on both array cells. In the 10-library protocol bench, Zod's compiled mode, ArkType and typia take six cells, all on valid input or email; they are in the table.",
   "rows": [
    {
     "op": "multi-schema workload, 12 cells",
     "pyreon": null,
     "rival": null,
     "unit": "x",
-    "verdict": "win",
-    "label": "fastest in 12 of 12 vs Zod, Valibot, ArkType"
+    "verdict": "split",
+    "label": "fastest in 8 of 12 in both runs vs Zod, Valibot, ArkType · 2 ties · 2 splits"
    },
    {
-    "op": "invalid scalar string (closest cell)",
-    "pyreon": 34.9,
-    "rival": 44.7,
+    "op": "array of 20 objects, invalid input (the cell ArkType leads)",
+    "pyreon": 1054.6,
+    "rival": 916.8,
     "unit": "ns",
-    "verdict": "win",
-    "label": "1.28× vs Valibot · 1.40× vs Zod (CI margin 0.1 ns)"
+    "verdict": "split",
+    "label": "tie in run 1 · ArkType 1.15× ahead in run 2 (shown)"
    },
    {
     "op": "protocol bench, 24 cells",
@@ -349,9 +349,9 @@
  "glyphSvg": "<path d=\"M18 62 L46 90 L102 30\" stroke=\"currentColor\" stroke-width=\"10\" fill=\"none\" stroke-linecap=\"square\"/><circle cx=\"24\" cy=\"30\" r=\"14\" fill=\"url(#eg)\"/>",
  "proof": [
   {
-   "stat": "12 / 12",
-   "label": "cells won on a multi-schema workload against Zod, Valibot and ArkType.",
-   "source": "BENCHMARKS.md §9 'Validate — multi-schema megamorphic workload', final pass 2026-11-05, one run"
+   "stat": "8 / 12",
+   "label": "cells won in both of two runs on a multi-schema workload against Zod, Valibot and ArkType; the other four tie or split.",
+   "source": "BENCHMARKS.md §9 'Validate — multi-schema megamorphic workload', re-measured 2026-12-09, two runs"
   },
   {
    "stat": "18 / 24",
@@ -359,9 +359,9 @@
    "source": "BENCHMARKS.md §9 'Validate — 10-library protocol bench', final pass, one run"
   },
   {
-   "stat": "1.40×",
-   "label": "faster than Zod rejecting a bad string: the closest of the twelve cells (34.9 vs 48.7 ns).",
-   "source": "BENCHMARKS.md §9 megamorphic, invalid scalar string, one run"
+   "stat": "1.9–2.1×",
+   "label": "faster than the next library, Valibot, rejecting a bad integer or a bad nested object, in both runs.",
+   "source": "BENCHMARKS.md §9 'Validate — multi-schema megamorphic workload', re-measured 2026-12-09, two runs, int invalid and nested object invalid"
   }
  ],
  "comingFrom": [
@@ -421,8 +421,8 @@
  ],
  "sources": [
   {
-   "claim": "Megamorphic 12/12, invalid string 34.9 vs valibot 44.7 (1.28×) vs zod 48.7 (1.40×), 0.1 ns CI margin",
-   "path": "BENCHMARKS.md §6 Validate megamorphic (final pass 779a82f01, one run)"
+   "claim": "Megamorphic, two runs: win in both on 8 of 12; tie on string invalid (valibot) and array-of-20 valid (arktype); split on nested valid (tie / 1.18×) and array-of-20 invalid (tie / arktype 1.15×: 1,054.6 vs 916.8 ns); int invalid 1.91× / 2.09× and nested invalid 2.05× / 2.04× vs valibot",
+   "path": "BENCHMARKS.md §9 Validate megamorphic (re-measured 2026-12-09, b218dfa532, two runs)"
   },
   {
    "claim": "Protocol bench: 18/24 won or tied; losses zod-c email 24 vs 29, int 3 vs 5, array-of-20 107 vs 119; arktype object.user 35 vs 43; check email valid typia 21/arktype 22 vs 27; email invalid arktype 19 vs 22",

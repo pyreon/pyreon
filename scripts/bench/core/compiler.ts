@@ -10,13 +10,41 @@
  *   - Pyreon + OXC        — full pipeline (what Pyreon pays on Vite 8)
  *   - Pyreon overhead     — the extra cost of reactive analysis
  *
- * Also compares other bundler transforms for reference:
+ * Also prints other bundler transforms for reference:
  *   - esbuild  — Go-based (Vite 5, tsup)
  *   - SWC      — Rust-based (Next.js, Turbopack)
  *   - Babel    — JS-based, @babel/plugin-transform-react-jsx only (NOT
  *                babel-preset-solid, whose dom-expressions pass costs more)
  *
+ * WHAT THIS IS, AND IS NOT. The rows answer one question: what does Pyreon's
+ * reactive pass cost on top of a plain JSX transform? They are NOT a ranking of
+ * compilers. None of the reference transforms does a reactive analysis, and no
+ * reactive-compiler peer is measured here (babel-preset-solid, the Svelte and
+ * Vue compilers, React Compiler). "Pyreon is faster than X" is not a claim this
+ * file can support for any X.
+ *
+ * Two things the reference rows got wrong until the 2026-12 fairness audit, and
+ * what holds them now:
+ *   - SWC had no `jsc.target`, so it also lowered the code to its default
+ *     ES5-era target (arrow functions, optional chaining, async and spread all
+ *     rewritten through helpers) while OXC and Pyreon emit ESNext. The target
+ *     is `esnext` now, and `assertLikeForLike()` fails the run if any
+ *     reference transform's output lost an arrow function or an optional chain.
+ *   - esbuild's `transformSync` hands every call to its Go service over a
+ *     synchronous channel. That fixed cost is per CALL, not per byte, and a
+ *     bundler pays it once per build, not once per file. The row is printed
+ *     three ways: raw, the empty-input floor measured in the same loop shape
+ *     (the channel plus esbuild's fixed per-call setup), and raw minus floor.
+ *     Raw minus floor is the figure to read beside the in-process transforms;
+ *     it slightly UNDERSTATES esbuild's work, because the floor also contains a
+ *     little real setup. The async API is not used: its batches run on several
+ *     cores, which is no more comparable to a single-threaded loop.
+ *
+ * Still open: one 2 s window per cell, no confidence interval, fixed order.
+ * Treat every figure as an order of magnitude.
+ *
  * Usage: bun scripts/bench/core/compiler.ts
+ *        BENCH_QUICK=1 shortens each window to 150 ms (a smoke run, not a result).
  */
 
 import * as babel from '@babel/core'
@@ -52,9 +80,13 @@ interface BenchResult {
   label: string
   opsPerSec: number
   avgNs: number
+  /** Printed instead of the two numbers when the row has no usable figure. */
+  unresolved?: string
 }
 
-function bench(label: string, fn: () => void, durationMs = 2000): BenchResult {
+const WINDOW_MS = process.env.BENCH_QUICK ? 150 : 2000
+
+function bench(label: string, fn: () => void, durationMs = WINDOW_MS): BenchResult {
   for (let i = 0; i < 100; i++) fn()
   let ops = 0
   const start = performance.now()
@@ -76,6 +108,10 @@ function printTable(title: string, results: BenchResult[]) {
   console.log(`${'transform'.padEnd(36)}${'ops/sec'.padStart(14)}${'avg ns/op'.padStart(14)}`)
   console.log('-'.repeat(64))
   for (const r of results) {
+    if (r.unresolved) {
+      console.log(`${r.label.padEnd(36)}${r.unresolved.padStart(28)}`)
+      continue
+    }
     console.log(
       `${r.label.padEnd(36)}${r.opsPerSec.toLocaleString().padStart(14)}${r.avgNs.toLocaleString().padStart(14)}`,
     )
@@ -187,6 +223,9 @@ const BABEL_OPTS: babel.InputOptions = {
 
 const SWC_OPTS = {
   jsc: {
+    // Without a target SWC lowers to its default (ES5-era) output: a second,
+    // larger job the other transforms are not asked to do.
+    target: 'esnext' as const,
     parser: { syntax: 'typescript' as const, tsx: true },
     transform: { react: { runtime: 'automatic' as const, importSource: '@pyreon/core' } },
   },
@@ -227,16 +266,75 @@ function benchVitePipeline(code: string): BenchResult[] {
   return results
 }
 
+const ESBUILD_OPTS = { loader: 'tsx', jsx: 'automatic', jsxImportSource: '@pyreon/core' } as const
+
+function esbuildPass(code: string): string {
+  return esbuild.transformSync(code, ESBUILD_OPTS).code
+}
+
+function swcPass(code: string): string {
+  return swcTransform(code, SWC_OPTS).code
+}
+
+function babelPass(code: string): string {
+  return babel.transformSync(code, BABEL_OPTS)?.code ?? ''
+}
+
+/**
+ * Every reference transform must do the JSX transform and nothing else. The
+ * probe uses syntax a downlevelling target rewrites; a transform whose output
+ * lost it is doing extra work and its row would not be like for like.
+ */
+function assertLikeForLike(): void {
+  const probe = 'const f = async (x) => <div class={x?.a ?? "b"}>{[...x].map((y) => <i>{y}</i>)}</div>'
+  const arms: [string, (code: string) => string][] = [
+    ['OXC', oxcJsxPass],
+    ['esbuild', esbuildPass],
+    ['SWC', swcPass],
+    ['Babel', babelPass],
+  ]
+  for (const [name, run] of arms) {
+    const out = run(probe)
+    const lost = [
+      ['an arrow function', '=>'],
+      ['optional chaining', '?.'],
+      ['nullish coalescing', '??'],
+      ['array spread', '...'],
+      ['the async keyword', 'async'],
+    ].filter(([, token]) => !out.includes(token as string))
+    if (lost.length > 0) {
+      throw new Error(
+        `[like-for-like] ${name} rewrote ${lost.map(([what]) => what).join(', ')} in the probe: it is lowering the code to an older target, which the other transforms are not asked to do. Set its target to esnext.`,
+      )
+    }
+    if (out.includes('<div')) throw new Error(`[like-for-like] ${name} left JSX in its output`)
+  }
+  console.log('✓ like-for-like gate passed — OXC, esbuild, SWC and Babel transform JSX and keep ESNext syntax')
+}
+
+/** esbuild's fixed cost per `transformSync` call: the sync channel to its Go service, plus per-call setup. */
+function esbuildFloor(): BenchResult {
+  return bench('  └─ empty-input floor (per call)', () => esbuildPass(''))
+}
+
+function minus(label: string, raw: BenchResult, floor: BenchResult): BenchResult {
+  const avgNs = raw.avgNs - floor.avgNs
+  // The floor is a separate window, so on a busy machine it can come out at or
+  // above the raw figure. A difference under a tenth of the floor is the two
+  // windows' noise, not esbuild's transform time: print no number for it.
+  if (avgNs < floor.avgNs / 10) return { label, avgNs: 0, opsPerSec: 0, unresolved: 'below the floor noise' }
+  return { label, avgNs, opsPerSec: Math.round(1e9 / avgNs) }
+}
+
 function benchAlternatives(code: string): BenchResult[] {
+  const raw = bench('esbuild, raw transformSync', () => esbuildPass(code))
+  const floor = esbuildFloor()
   return [
-    bench('esbuild (Vite 5)', () =>
-      esbuild.transformSync(code, {
-        loader: 'tsx',
-        jsx: 'automatic',
-        jsxImportSource: '@pyreon/core',
-      })),
-    bench('SWC (Next.js)', () => swcTransform(code, SWC_OPTS)),
-    bench('Babel react-jsx (not babel-preset-solid)', () => babel.transformSync(code, BABEL_OPTS)),
+    raw,
+    floor,
+    minus('  └─ esbuild minus the floor', raw, floor),
+    bench('SWC (target esnext)', () => swcPass(code)),
+    bench('Babel react-jsx (not babel-preset-solid)', () => babelPass(code)),
   ]
 }
 
@@ -264,6 +362,8 @@ function printStats() {
 
 // ─── Run ─────────────────────────────────────────────────────────────────────
 
+assertLikeForLike()
+console.log()
 console.log('Compiler Benchmark — Vite 8 Pipeline')
 console.log(`${'='.repeat(72)}`)
 console.log()
@@ -289,7 +389,8 @@ for (const [label, code] of sizes) {
 }
 
 // Other bundler transforms for reference
-console.log('\n\n▸ Other Bundler Transforms (reference)')
+console.log('\n\n▸ Other Bundler Transforms (reference, not a ranking: none does a reactive pass)')
+console.log('  esbuild is shown raw, as its per-call floor, and as raw minus the floor; read the last beside the in-process rows.')
 console.log('─'.repeat(72))
 for (const [label, code] of sizes) {
   printTable(label, benchAlternatives(code))

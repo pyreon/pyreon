@@ -110,7 +110,6 @@ function cycle<T>(items: readonly T[]): () => T {
 
 await runRivalBench<Id>({
   title: '@pyreon/time vs Date, Temporal, date-fns, Day.js and Luxon (ISO string in, ISO string out)',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

@@ -57,7 +57,7 @@
     "@pyreon/typescript": "workspace:^",
     "@pyreon/vitest-config": "workspace:*",
     "rxjs": "^7.8.2",
-    "solid-js": "^1.9.19"
+    "solid-js-2": "npm:solid-js@2.0.3"
   },
   "engines": {
     "node": ">=22"
