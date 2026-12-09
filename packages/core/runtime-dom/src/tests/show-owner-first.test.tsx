@@ -13,10 +13,11 @@
  * path (real `transformJSX`), must neither throw nor leave the `<p>`.
  */
 import { transformJSX } from '@pyreon/compiler'
+import { transformSync } from 'oxc-transform'
 import { _lc, h, Show } from '@pyreon/core'
 import { computed, signal } from '@pyreon/reactivity'
-import { bindPolymorphicText, mount } from '../index'
-import { _tpl } from '../template'
+import { _setText, bindPolymorphicText, mount } from '../index'
+import { _bindDirect, _tpl } from '../template'
 
 type User = { name: string; email: string } | null
 
@@ -80,18 +81,27 @@ describe('<Show> runs before the bindings it owns (compiled _tpl, real transform
       it(`when: ${when} · child: ${child}`, () => {
         const { user, displayName, whenFn } = setup(when, child)
         const expr = child === 'direct read' ? 'user().email' : "displayName() + ' ' + user().email"
-        const { code } = transformJSX(`const make = () => <p>{${expr}}</p>`, 'show-owner-first.tsx')
-        const body = code.replace(/^import\s+.*$/gm, '').trim()
-        // The child template is compiled (`_tpl` + a text binding), as an app's would be.
-        expect(body).toContain('_tpl(')
-        const make = new Function('_tpl', 'bindPolymorphicText', 'user', 'displayName', `${body}\nreturn make`)(
+        // The whole boundary through the real compiler, as an app's source is:
+        // the child becomes `_lc(() => _tpl(…))`, and the JSX the compiler
+        // leaves (the component) goes through the JSX transform after it.
+        const { code } = transformJSX(`const view = () => <div><Show when={whenFn}><p>{${expr}}</p></Show></div>`, 'show-owner-first.tsx')
+        expect(code).toContain('_lc(')
+        expect(code).toContain('_tpl(')
+        const js = transformSync('show-owner-first.tsx', code.replace(/^import\s+.*$/gm, ''), {
+          jsx: { runtime: 'classic', pragma: 'h', pragmaFrag: 'Fragment' },
+        }).code
+        const view = new Function('h', 'Show', '_lc', '_tpl', 'bindPolymorphicText', 'user', 'displayName', 'whenFn', `${js}\nreturn view`)(
+          h,
+          Show,
+          _lc,
           _tpl,
           bindPolymorphicText,
           user,
           displayName,
+          whenFn,
         ) as () => unknown
         const res = runCell((root) => {
-          mount(h('div', null, h(Show, { when: whenFn }, _lc(make as never))), root)
+          mount(view() as never, root)
         }, user)
         expect(res.threw).toBeNull()
         expect(res.afterNull).toBeNull()
@@ -100,4 +110,41 @@ describe('<Show> runs before the bindings it owns (compiled _tpl, real transform
       })
     }
   }
+})
+
+describe('an owned compiled direct binding runs after its boundary', () => {
+  // `{n().toFixed(2)}` compiles to `_bindDirect(n, (v) => _setText(t, v.toFixed(2)))`:
+  // a direct updater that evaluates code on the value. Direct updaters run in
+  // the direct tier, ahead of every watcher, so inside a `<Show>` it ran
+  // before the boundary that was about to remove it and threw on `n.set(null)`.
+  // Created under an owner it is a tracked render binding now.
+  it('`<Show when={() => n() !== null}>{n().toFixed(2)}</Show>`: n.set(null) neither throws nor leaves the text', () => {
+    // `n` is declared in the compiled source, so the compiler knows it is a signal.
+    const { code } = transformJSX(
+      `const n = signal(1)\nconst view = () => <div><Show when={() => n() !== null}><p>{n().toFixed(2)}</p></Show></div>`,
+      'show-owner-first-direct.tsx',
+    )
+    expect(code).toContain('_bindDirect(n,')
+    const js = transformSync('show-owner-first-direct.tsx', code.replace(/^import\s+.*$/gm, ''), {
+      jsx: { runtime: 'classic', pragma: 'h', pragmaFrag: 'Fragment' },
+    }).code
+    const { view, n } = new Function('h', 'Show', '_lc', '_tpl', '_bindDirect', '_setText', 'signal', `${js}\nreturn { view, n }`)(
+      h,
+      Show,
+      _lc,
+      _tpl,
+      _bindDirect,
+      _setText,
+      signal,
+    ) as { view: () => unknown; n: ReturnType<typeof signal<number | null>> }
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    mount(view() as never, root)
+    expect(root.querySelector('p')?.textContent).toBe('1.00')
+    expect(() => n.set(null)).not.toThrow()
+    expect(root.querySelector('p')).toBeNull()
+    n.set(3)
+    expect(root.querySelector('p')?.textContent).toBe('3.00')
+    root.remove()
+  })
 })

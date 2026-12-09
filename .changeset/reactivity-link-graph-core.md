@@ -2,6 +2,7 @@
 '@pyreon/reactivity': minor
 '@pyreon/mcp': patch
 '@pyreon/runtime-dom': patch
+'@pyreon/atlas': patch
 ---
 
 A new propagation core for `@pyreon/reactivity`, behind the same API. A write now only marks what may be stale; a read re-evaluates a computed only when a value it read really changed, resolving its dependencies bottom-up. Computeds, effects and render bindings are graph nodes with one small edge object per dependency, so they retain less memory: signal + computed 672 → 504 B and signal + effect 690 → 418 B (node, `NODE_ENV=production`), and a mounted 2,047-component tree 353.5 → 313.1 KB (Chromium). A signal is unchanged at 152 B.
@@ -15,6 +16,17 @@ Changes you can observe:
 - **`subscribe()` listeners run with the direct updaters, before the effects of the same write** (they ran after earlier-subscribed effects before).
 - **An effect whose first run writes a signal it already read re-runs right after that first run**, still before `effect()` returns, instead of nested inside it.
 - **Effects reached by a selection change run after the `createSelector` source effect**, not nested inside it.
+- **An owner runs before what it owns.** An effect or binding created during another watcher's run (an inner effect, the bindings a `<Show>`, `<For>` or reactive child mounts) never runs while that owner is still queued in the same flush; the owner runs first, and a child its run disposes does not run at all. Fixed: `user.set(null)` under `<Show when={() => user() !== null}>` no longer runs the child's `user()!.email` first and throws, whichever edge was linked first (main threw when `when` read a module-level computed). The order is carried as an owner depth inside the node's flags, so no watcher grew.
+- **A throwing render binding or listener no longer drops the rest of the flush.** Every other queued effect still runs; the first such error is rethrown to the writer once the queue is empty, and later ones go to the error handler (main dropped the rest of the queue).
+- **A throwing effect keeps the dependencies of its last completed run.** A run that throws drops nothing, so a later write to a source only the earlier run read still re-runs it (and it may throw and report again).
+- **Computeds are lazy with `equals` too, so a computed body or an `equals` comparator with a side effect no longer runs until something reads the computed.** Move side effects into `effect()`, or make sure something reads the computed. Checked in this repo: `@pyreon/atlas` live args (its comparator recorded changed keys; fixed), the charts facet `keys` computed (writes each panel's rows; the panel list reads it on every change), flow's `nodeMap`/`edgeMap` cache sweeps and calendar's layout memo (no `equals`; lazy before too), styler's class computed (the class binding reads it, so the sheet insert happens in the same flush).
+- **`effect().dispose` and `computed.dispose` are stable** (`e.dispose === e.dispose`), made on first read. An effect handle is the graph node itself now: spreading it (`{ ...e }`) does not copy `dispose` (a prototype getter), and `Object.keys(e)` lists the node's internal fields.
+
+Fixed: a `renderEffect`, `_bind` or `_renderBind` whose first run throws is disposed (it used to stay subscribed and re-run on every write, with no disposer anyone could call). Work started from inside another run no longer links its reads to that run: a static binding's first-run re-settle, a signal's sole direct updater run by a write made while a computed evaluates, an effect's teardown when another run disposes it, and the error handler of an effect, a computed or a stopping scope. `EffectScope.stop()` runs a bare function it holds even when that function was also queued as a listener. Dev only: the reactive devtools record at most 256 distinct reads per write segment of one binding's first run (the rest is dropped silently; production pays nothing).
+
+`@pyreon/runtime-dom`: a compiled direct binding with an updater (`{n().toFixed(2)}`) created inside a boundary or list row is a tracked render binding now, so it runs after its owner like any binding instead of in the direct tier ahead of it.
+
+`@pyreon/atlas`: Controls reports a prop whose value changed even when the component read it once at setup (the changed keys come from the values, not from a comparator that no longer runs eagerly).
 
 Fixed: an effect disposed during its own run now tears down what that run registered after the dispose (its `onCleanup` callbacks and returned cleanup run, its inner effects are disposed); they used to leak, and the inner effects kept running.
 

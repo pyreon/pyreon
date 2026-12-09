@@ -10,6 +10,7 @@ import {
   type Link,
   type Source,
   type Subscriber,
+  _ownerStamp,
   _t,
   link,
   runUntracked,
@@ -74,6 +75,10 @@ class SampleNode implements Subscriber {
  */
 export function _sampleReads<T>(fn: () => T, reads: SubscriberHost[]): T {
   const node = new SampleNode()
+  // The sample stands in for the binding that will own what it creates (a
+  // boundary's first run, see runtime-dom's `FirstRun`): it gets that
+  // binding's owner depth, so a child created here sits one level below it.
+  node._f = F_DIRTY | _ownerStamp()
   const prev = _t.e
   _t.e = node
   try {

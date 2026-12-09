@@ -5,7 +5,7 @@
 // the value a host really sees.
 import { describe, expect, it, vi } from 'vitest'
 import { For, Fragment, Show, h, makeReactiveProps } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { effect, signal } from '@pyreon/reactivity'
 import {
   Arc,
   Axis,
@@ -424,6 +424,30 @@ describe('<Chart> — the accessors it hands its host', () => {
     // The same values again recompute to the same key list.
     rows.set(ROWS.filter((r) => r.region === 'eu'))
     expect(panels()).toHaveLength(1)
+  })
+
+  // The facet `keys` computed writes each panel's rows signal as it groups
+  // (a side effect in a computed with `equals`). Computeds are lazy, `equals`
+  // included, so the write happens when something reads `keys` — the grid's
+  // panel list does on every data change, before any panel reads its rows.
+  it('a data change that keeps the facet values reaches the surviving panel through the panel list', () => {
+    const rows = signal<Row[]>(ROWS)
+    const grid = Chart<Row>({ data: () => rows(), facet: 'region', children: h(Bar<Row>, { y: 'revenue' }) } as never) as VNode
+    const list = grid.children[0] as () => VNode[]
+    let panels: VNode[] = []
+    const seen: number[][] = []
+    const e1 = effect(() => {
+      panels = list()
+    })
+    const e2 = effect(() => {
+      const data = readProps(panels[0]!)['data'] as Row[]
+      seen.push(data.map((r) => r.revenue))
+    })
+    rows.set(ROWS.map((r) => ({ ...r, revenue: r.revenue + 100 })))
+    expect(panels.map((n) => (n.props as { title: string }).title)).toEqual(['eu', 'us'])
+    expect(seen.at(-1)).toEqual([110, 112])
+    e1.dispose()
+    e2.dispose()
   })
 
   it('a faceted plot with a PINNED domain uses it, and one with nothing to scale shares none', () => {
