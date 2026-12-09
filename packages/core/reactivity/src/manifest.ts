@@ -248,7 +248,7 @@ effect(() => {
         'Nesting `effect()` inside `effect()` — use `computed()` for derived values instead',
         'Creating signals inside an effect — they re-create on every run; create once outside',
         'Passing an `async` function — only signal reads BEFORE the first `await` are tracked (dev mode warns at registration); read every tracked signal before awaiting, or use `watch(source, asyncCb)`',
-        'Depending on the RUN ORDER of two effects reached by the same write — effects run in depth-first subscription order (an effect behind a computed can run before a later effect on the signal itself), and `subscribe()` listeners and compiled bindings run before effects. Neither order is a contract: if one effect needs another\'s result, derive it with `computed()`',
+        'Depending on the RUN ORDER of two effects reached by the same write — effects run in depth-first subscription order (an effect behind a computed can run before a later effect on the signal itself), and `subscribe()` listeners and compiled direct bindings run before effects. One order IS a contract: an effect or binding created during another watcher\'s run (an inner effect, what a `<Show>`/`<For>` mounts) never runs while that owner is queued in the same flush — the owner runs first and may dispose it. No other order is a contract: if one effect needs another\'s result, derive it with `computed()`',
         'Assuming a conditional read (`cond() ? a() : b()`) keeps BOTH branches subscribed — only the branch actually read this run is a dependency; the effect re-runs when the read branch or the condition changes, then re-tracks (stale-branch subscriptions are dropped on the next run)',
       ],
       seeAlso: ['onCleanup', 'computed', 'renderEffect'],

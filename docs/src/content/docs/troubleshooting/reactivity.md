@@ -78,6 +78,12 @@ The walks (`propagate`, `checkDirty`, `updateComputed`) load `_f` / `_subs` / `_
 
 ---
 
+### A watcher running before the run that owns it
+
+One write reaches a boundary (`<Show when>`) and a binding it mounted; if the binding runs first it sees the state the boundary is about to tear down (`user()!.email` after `user.set(null)`) and throws out of the write. Which one is queued first depends on which edge to the source was linked first (a computed a header read earlier, a module-level `when` computed), so ordering rules per shape leave another shape broken (review of #4715: main and the PR each broke a different 2×2 cell). The class collapses at the flush: every watcher carries its OWNER DEPTH in `_f` (`graph.ts` `D_SHIFT`; set from the creating run, through `runUntracked` via `_t.u`, and for a pre-run sample via `_sampleReads`), and `drainFrom` never runs a deeper watcher while a shallower one is queued. Direct updaters have no depth, so runtime-dom's `_bindDirect` (which evaluates code on the value) becomes a render binding when created under an owner; `_bindText` and listeners stay direct because they run no expression. Tests: `ownership-fuzz.test.ts` (DOOMED / OWNER_PENDING oracles), runtime-dom `show-owner-first.test.tsx` (h() and compiled `_tpl`, plus the direct-binding case), bisect-verified.
+
+---
+
 ### A dev-only branch inside a small hot core function
 
 `if (process.env.NODE_ENV !== 'production') hook()` is free only where a minifier deletes it. `@pyreon/vite-plugin` folds the expression to a same-length literal in Node SSR builds, and the core micro-benchmark's folded arm does the same, so V8 keeps the dead branch. One dev-only call in `graph.ts:link` measured +18% on a 1 signal → 1 effect re-run (node 26, 2026-12-08, process medians 1,162 → 1,391 ns per 100 writes; lost inlining is the likely cause, not verified). Put dev reporting in a function the dev gate SELECTS at creation (the development signal read closure in `signal.ts`, `readComputedDev` in `computed.ts`), never inside `link`, `trackSubscriber`, `unlinkSub` or `readComputed`. Test: `no-dev-branch-in-hot-read.test.ts` (bisect-verified).
