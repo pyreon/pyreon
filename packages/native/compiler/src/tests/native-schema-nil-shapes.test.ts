@@ -98,6 +98,7 @@ interface Shape {
 }
 
 const VALUE_B: Run = { c: true, m: 'nil', b: 'value' }
+
 const SHAPES: readonly Shape[] = [
   { name: 'direct', arg: (lit) => lit, nested: false, runs: () => [VALUE_B] },
   { name: 'ternary', arg: (lit) => `c ? ${lit} : b`, nested: false, runs: (d) => [VALUE_B, ...d.bases.map((b) => ({ c: false, m: 'nil' as const, b }))] },
@@ -227,18 +228,22 @@ function webVerdict(cell: Cell): string {
 
 // ── the native program ──
 
+/** A string literal in the target's spelling. */
+const lit = (s: string, target: Target): string => (target === 'swift' ? swiftLit(s) : kotlinLit(s))
+
 function baseNative(d: Declared, state: BaseState, target: Target): string {
   const sep = target === 'swift' ? ': ' : ' = '
   const nil = target === 'swift' ? 'nil' : 'null'
-  const value = state === 'value' ? (target === 'swift' ? swiftLit('v') : kotlinLit('v')) : nil
-  return `${d.struct}(id${sep}${target === 'swift' ? swiftLit('b') : kotlinLit('b')}, ${d.key}${sep}${value})`
+  const value = state === 'value' ? lit('v', target) : nil
+
+  return `${d.struct}(id${sep}${lit('b', target)}, ${d.key}${sep}${value})`
 }
 
 function callOf(cell: Cell, target: Target): string {
   const nil = target === 'swift' ? 'nil' : 'null'
   const { fn, run } = cell
   const m = run.m === 'nil' ? nil : baseNative(fn.d, run.m, target)
-  const v = cell.v === 'value' ? (target === 'swift' ? swiftLit('w') : kotlinLit('w')) : nil
+  const v = cell.v === 'value' ? lit('w', target) : nil
 
   return `${fn.name}(${run.c}, ${m}, ${baseNative(fn.d, run.b, target)}, ${v})`
 }
@@ -285,6 +290,7 @@ function judge(target: Target, out: readonly string[]): { silent: string[]; warn
       warned++
       for (const code of fnCodes) codes[code] = (codes[code] ?? 0) + 1
       if (out[i] !== web) warnedDiffering++
+
       return
     }
     if (out[i] !== web) silent.push(`${cell.label}: web=${web} native=${out[i]}`)

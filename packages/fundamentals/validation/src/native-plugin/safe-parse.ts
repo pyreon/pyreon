@@ -463,14 +463,14 @@ const neverFalsy = (t: TypeIR): boolean => ['typeRef', 'object', 'array', 'set',
  * check (`nil-kind.ts`) names every key whose written nil is not the struct's: never silent either way.
  */
 type Structural =
-  | { readonly kind: 'cond'; readonly cond: ExprIR; readonly then: ExprIR; readonly otherwise: ExprIR }
+  | { readonly kind: 'cond'; readonly cond: ExprIR; readonly whenTrue: ExprIR; readonly whenFalse: ExprIR }
   | { readonly kind: 'coalesce'; readonly left: ExprIR; readonly right: ExprIR }
 
 function structural(e: ExprIR, ctx: EmitContext, site: Site, path: string): Structural | undefined {
   const x = unparen(e)
   if (x.kind === 'object' || !holdsLiteral(x)) return undefined
   if (x.kind === 'ternary') {
-    if (ctx.inferType(x.cond).kind === 'boolean') return { kind: 'cond', cond: x.cond, then: x.then, otherwise: x.otherwise }
+    if (ctx.inferType(x.cond).kind === 'boolean') return { kind: 'cond', cond: x.cond, whenTrue: x.then, whenFalse: x.otherwise }
     ctx.warn(
       `\`${site.schema}.parse(…)\`: the conditional${path ? ` in \`${path}\`` : ''} has an object literal in a branch and a condition that is not a boolean, so it is lowered as one value of its inferred type, whose nil rules are that type's declared ones, not the ones the literal wrote (\`f: undefined\` may be read as \`null\`). Make the condition a boolean (\`x !== undefined ? … : …\`).`,
     )
@@ -572,7 +572,7 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', s
 function swiftSpreadValue(e: ExprIR, overridden: ReadonlySet<string>, ctx: EmitContext, site: Site, path: string): string {
   if (unparen(e).kind === 'object') return swiftDynamicValue(unparen(e), ctx, site, path)
   const form = structural(e, ctx, site, path)
-  if (form !== undefined) return swiftForm(form, (b) => `(${swiftSpreadValue(b, overridden, ctx, site, path)} as Any)`, ctx, site, path)
+  if (form !== undefined) return swiftForm(form, { operand: (b) => `(${swiftSpreadValue(b, overridden, ctx, site, path)} as Any)` }, ctx, site, path)
   if (ctx.inferType(e).kind === 'unknown') {
     warnUnknownSpread(path, site, ctx)
     return ctx.expr(e)
@@ -595,19 +595,21 @@ function swiftField(f: LiteralField, ctx: EmitContext, site: Site, path: string)
 }
 
 /**
- * A structural form in Swift, its operands lowered by `operand` (each a non-optional `Any`, or a `[String: Any]` at
- * the top): `c ? a : b` branch by branch, `a ?? b` as `a` converted by its own type's rules when it holds a value, else
- * `b` (`a` whose type has no nil is lowered alone). `optional` converts `a` to an optional of the operand type.
+ * How a structural form's operands are lowered: `operand` (each a non-optional `Any`, or a `[String: Any]` at the
+ * top), and `optional`, which converts the left of `??` to an optional of the operand type (a field value's by
+ * default).
  */
-function swiftForm(
-  form: Structural,
-  operand: (e: ExprIR) => string,
-  ctx: EmitContext,
-  site: Site,
-  path: string,
-  optional?: (e: ExprIR) => string,
-): string {
-  if (form.kind === 'cond') return `(${ctx.expr(form.cond)} ? ${operand(form.then)} : ${operand(form.otherwise)})`
+interface Operands {
+  readonly operand: (e: ExprIR) => string
+  readonly optional?: ((e: ExprIR) => string) | undefined
+}
+
+/**
+ * A structural form in Swift: `c ? a : b` branch by branch, `a ?? b` as `a` converted by its own type's rules when it
+ * holds a value, else `b` (`a` whose type has no nil is lowered alone).
+ */
+function swiftForm(form: Structural, { operand, optional }: Operands, ctx: EmitContext, site: Site, path: string): string {
+  if (form.kind === 'cond') return `(${ctx.expr(form.cond)} ? ${operand(form.whenTrue)} : ${operand(form.whenFalse)})`
   if (leftOnly(form, ctx)) return operand(form.left)
   const left = optional?.(form.left) ?? swiftOptionalValue(form.left, ctx.inferType(form.left), ctx, site, path)
 
@@ -622,7 +624,7 @@ function swiftForm(
 function swiftBranch(e: ExprIR, name: string, ctx: EmitContext, site: Site, path: string): string {
   const parent = path.split('.').slice(0, -1).join('.')
   const form = structural(e, ctx, site, path)
-  if (form !== undefined) return swiftForm(form, (b) => swiftBranch(b, name, ctx, site, path), ctx, site, path)
+  if (form !== undefined) return swiftForm(form, { operand: (b) => swiftBranch(b, name, ctx, site, path) }, ctx, site, path)
   const [f] = literalFields({ kind: 'object', fields: [{ name, value: unparen(e) }] }, site, parent, ctx)
   const value = swiftField(f!, ctx, site, path)
 
@@ -681,7 +683,7 @@ function swiftSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
   if (x.kind === 'object') return swiftDynamicValue(x, ctx, site)
   if (x.kind === 'literal' && x.value === null) return '[String: Any]()'
   const form = structural(x, ctx, site, '')
-  if (form !== undefined) return swiftForm(form, (b) => swiftSchemaInput(b, ctx, site), ctx, site, '', (left) => swiftOptionalInput(left, ctx, site))
+  if (form !== undefined) return swiftForm(form, { operand: (b) => swiftSchemaInput(b, ctx, site), optional: (left) => swiftOptionalInput(left, ctx, site) }, ctx, site, '')
   const spec = nilSpec(ctx.inferType(e), ctx)
   warnEither(spec, site, '', ctx)
 
@@ -739,7 +741,7 @@ function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', 
 function kotlinSpreadValue(e: ExprIR, overridden: ReadonlySet<string>, ctx: EmitContext, site: Site, path: string): string {
   if (unparen(e).kind === 'object') return kotlinDynamicValue(unparen(e), ctx, site, path)
   const form = structural(e, ctx, site, path)
-  if (form !== undefined) return kotlinForm(form, (b) => kotlinSpreadValue(b, overridden, ctx, site, path), ctx, site, path)
+  if (form !== undefined) return kotlinForm(form, { operand: (b) => kotlinSpreadValue(b, overridden, ctx, site, path) }, ctx, site, path)
   if (ctx.inferType(e).kind === 'unknown') {
     warnUnknownSpread(path, site, ctx)
     return ctx.expr(e)
@@ -771,15 +773,8 @@ function kotlinField(f: LiteralField, ctx: EmitContext, site: Site, path: string
 }
 
 /** The Kotlin twin of {@link swiftForm}: `a`'s conversion is `null` when `a` is, so `?:` takes `b`. */
-function kotlinForm(
-  form: Structural,
-  operand: (e: ExprIR) => string,
-  ctx: EmitContext,
-  site: Site,
-  path: string,
-  optional?: (e: ExprIR) => string,
-): string {
-  if (form.kind === 'cond') return `(if (${ctx.expr(form.cond)}) ${operand(form.then)} else ${operand(form.otherwise)})`
+function kotlinForm(form: Structural, { operand, optional }: Operands, ctx: EmitContext, site: Site, path: string): string {
+  if (form.kind === 'cond') return `(if (${ctx.expr(form.cond)}) ${operand(form.whenTrue)} else ${operand(form.whenFalse)})`
   if (leftOnly(form, ctx)) return operand(form.left)
   const left = optional?.(form.left) ?? kotlinOptionalValue(form.left, ctx, site, path)
 
@@ -800,7 +795,7 @@ function kotlinOptionalValue(e: ExprIR, ctx: EmitContext, site: Site, path: stri
 function kotlinBranch(e: ExprIR, name: string, ctx: EmitContext, site: Site, path: string): string {
   const parent = path.split('.').slice(0, -1).join('.')
   const form = structural(e, ctx, site, path)
-  if (form !== undefined) return kotlinForm(form, (b) => kotlinBranch(b, name, ctx, site, path), ctx, site, path)
+  if (form !== undefined) return kotlinForm(form, { operand: (b) => kotlinBranch(b, name, ctx, site, path) }, ctx, site, path)
   const [f] = literalFields({ kind: 'object', fields: [{ name, value: unparen(e) }] }, site, parent, ctx)
   const value = kotlinField(f!, ctx, site, path)
 
@@ -813,7 +808,7 @@ function kotlinSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
   if (x.kind === 'object') return kotlinDynamicValue(x, ctx, site)
   if (x.kind === 'literal' && x.value === null) return 'mapOf<String, Any?>()'
   const form = structural(x, ctx, site, '')
-  if (form !== undefined) return kotlinForm(form, (b) => kotlinSchemaInput(b, ctx, site), ctx, site, '', (left) => kotlinOptionalInput(left, ctx, site))
+  if (form !== undefined) return kotlinForm(form, { operand: (b) => kotlinSchemaInput(b, ctx, site), optional: (left) => kotlinOptionalInput(left, ctx, site) }, ctx, site, '')
   const spec = nilSpec(ctx.inferType(e), ctx)
   warnEither(spec, site, '', ctx)
 
