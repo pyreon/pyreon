@@ -35,6 +35,7 @@ afterEach(() => {
  */
 const FAILS_FOR_GOOD = 4
 const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
 async function pastRetries<T>(work: Promise<T>): Promise<T> {
   await vi.advanceTimersByTimeAsync(4000)
   return work
@@ -323,6 +324,7 @@ describe('lazyValidateSearch', () => {
       const r = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
       await pastRetries(r.isReady())
       r.destroy()
+
       return errors
     }
     try {

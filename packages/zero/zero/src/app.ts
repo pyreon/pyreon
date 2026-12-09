@@ -72,6 +72,7 @@ export function reportNavigationError(err: unknown, route: { path: string }): un
     // oxlint-disable-next-line no-console
     console.error('[Pyreon] Navigation to "%s" failed:', route.path, err)
   }
+
   return undefined
 }
 

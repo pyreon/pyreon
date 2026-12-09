@@ -386,6 +386,7 @@ describe('the default loader key is the query parameters the loader read', () =>
           return ctx.query.page
         }
       }
+
       return { at: new Stamp(0) }
     }],
     ['an Array subclass with a prototype getter', (ctx: LoaderContext) => {
@@ -394,6 +395,7 @@ describe('the default loader key is the query parameters the loader read', () =>
           return ctx.query.page
         }
       }
+
       return { rows: Rows.from([1, 2]) }
     }],
     ['a function nested deeper than any walk budget', (ctx: LoaderContext) => {
@@ -438,6 +440,7 @@ describe('the default loader key is the query parameters the loader read', () =>
           runs.push(query.page ?? '1')
           let deep: Record<string, unknown> = { leaf: 1 }
           for (let i = 0; i < 20; i++) deep = { deep }
+
           return { deep, rows: Array.from({ length: 5000 }, (_, i) => ({ id: i })) }
         },
       },

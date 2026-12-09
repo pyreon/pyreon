@@ -189,6 +189,37 @@ function scanLoaderResult(
   if (view !== null && data === view) return { data: { ...raw }, dependsOnAll: true }
   if (typeof data === 'function') return { data, dependsOnAll: true }
   if (data === null || typeof data !== 'object' || provenInert.has(data)) return { data, dependsOnAll: false }
+  const { dependsOnAll, frozen } = walkLoaderResult(data, view, raw)
+  if (!dependsOnAll && frozen) provenInert.set(data, true)
+
+  return { data, dependsOnAll }
+}
+
+/** What one own property of scanned loader data is (see {@link scanLoaderResult}). */
+function propertyKind(desc: PropertyDescriptor, view: object | null): 'view' | 'runs' | 'object' | 'plain' {
+  const v = desc.value as unknown
+  if (view !== null && v === view) return 'view'
+  if (desc.get !== undefined || desc.set !== undefined || typeof v === 'function') return 'runs'
+
+  return v !== null && typeof v === 'object' ? 'object' : 'plain'
+}
+
+const isScannable = (node: object): boolean => {
+  const proto = Object.getPrototypeOf(node) as object | null
+
+  return proto === null || SCANNABLE_PROTOTYPES.has(proto)
+}
+
+/**
+ * The walk of {@link scanLoaderResult}: every own key of every reachable
+ * object, cycle-safe, replacing the view in place where writable. Also
+ * reports whether every object it visited was frozen (the verdict cache).
+ */
+function walkLoaderResult(
+  data: object,
+  view: object | null,
+  raw: Record<string, string>,
+): { dependsOnAll: boolean; frozen: boolean } {
   let dependsOnAll = false
   let frozen = true
   let keys = SCAN_KEYS
@@ -196,30 +227,26 @@ function scanLoaderResult(
   const stack: object[] = [data]
   while (stack.length > 0) {
     const node = stack.pop()!
-    const proto = Object.getPrototypeOf(node) as object | null
-    if (proto !== null && !SCANNABLE_PROTOTYPES.has(proto)) return { data, dependsOnAll: true }
+    if (!isScannable(node)) return { dependsOnAll: true, frozen: false }
     if (frozen && !Object.isFrozen(node)) frozen = false
     for (const key of Reflect.ownKeys(node)) {
-      if (--keys < 0) return { data, dependsOnAll: true }
+      if (--keys < 0) return { dependsOnAll: true, frozen: false }
       const desc = Object.getOwnPropertyDescriptor(node, key)
       if (desc === undefined) continue
-      const v = desc.value as unknown
-      if (view !== null && v === view) {
-        if (desc.writable) (node as Record<string | symbol, unknown>)[key] = { ...raw }
+      const kind = propertyKind(desc, view)
+      if (kind === 'view' && desc.writable) (node as Record<string | symbol, unknown>)[key] = { ...raw }
+      if (kind === 'view' || kind === 'runs') {
+        // Untouched: the first hit decides; touched: keep walking to detach every view.
+        if (view === null) return { dependsOnAll: true, frozen: false }
         dependsOnAll = true
-      } else if (desc.get !== undefined || desc.set !== undefined || typeof v === 'function') {
-        dependsOnAll = true
-      } else if (v !== null && typeof v === 'object' && !seen.has(v)) {
-        seen.add(v)
-        stack.push(v)
+      } else if (kind === 'object' && !seen.has(desc.value as object)) {
+        seen.add(desc.value as object)
+        stack.push(desc.value as object)
       }
-      // Untouched: the first hit decides; touched: keep walking to detach every view.
-      if (dependsOnAll && view === null) return { data, dependsOnAll }
     }
   }
-  if (!dependsOnAll && frozen) provenInert.set(data, true)
 
-  return { data, dependsOnAll }
+  return { dependsOnAll, frozen }
 }
 
 /**
