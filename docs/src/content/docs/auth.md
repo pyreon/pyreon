@@ -16,7 +16,7 @@ Everything is secure by default — S256 PKCE, `state` and `nonce`, the RFC 9207
 ## Installation
 
 :::warning
-`@pyreon/auth` is **Experimental**: its API may change in a minor release (see the [stability policy](/docs/stability-and-direction)). Its first npm version is 0.54.0; if `npm install` reports that the package does not exist, it has not been published yet.
+`@pyreon/auth` is **Experimental**: its API may change in a minor release (see the [stability policy](/docs/stability-and-direction)). It has been on npm since 0.54.0 and is versioned with the rest of Pyreon.
 :::
 
 :::code-group
@@ -762,7 +762,7 @@ The live demo at the top of this page is built exactly this way — its provider
 - **A leaked authorization request still allows login CSRF.** Pushed authorization requests (PAR) are not offered.
 - **Server sign-ins need the public callback path or URL, and HTTPS.** The binding cookie is `__Host-` (Secure): Safari does not set it on `http://localhost`, so a local server sign-in fails with `unbound_flow` — develop over HTTPS (`https()` from `@pyreon/zero/server`). `response_mode=form_post` is not supported. Redirect URIs must be ASCII (punycode hosts), with no `%2e`, backslash or whitespace.
 - **A refresh that cannot reach the provider** keeps the session in `error` until `refresh()` succeeds or the app relaunches. If the response to a rotating refresh is lost in transit, the new refresh token is lost with it and a provider with reuse detection may revoke the family — inherent to rotation.
-- **The first npm version, 0.54.0, is published by hand** from the commit that made the package public (after the `v0.54.0` tag, which does not contain a public auth), without provenance. From the next release on it publishes through CI with provenance.
+- **0.54.0, the first npm version, has no provenance.** It was published by hand from the commit that made the package public (after the `v0.54.0` tag, which does not contain a public auth). 0.55.0 and later publish through CI with npm provenance.
 - **TOTP secrets under 128 bits throw** unless `allowShortSecret: true` is set. Existing 80-bit enrolments need the flag: a behaviour change to announce. `verifyTotpWithMigration(secret, code)` verifies a legacy enrolment and returns a fresh 160-bit `reEnrol` secret to move the user to — replace the stored secret only after `verifyTotp(reEnrol, code)` succeeds.
 
 **Your production checklist** — these need storage or policy only your app has:

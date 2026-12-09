@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { EXTRA_SECTIONS } from '../content/extra-sections'
@@ -78,10 +78,35 @@ describe('product pages', () => {
     if (content.extraSectionsHtml) expect((EXTRA_SECTIONS[id] ?? EXTRA_SECTIONS_MORE[id])?.length ?? 0, `EXTRA_SECTIONS.${id}`).toBeGreaterThan(0)
   })
 
-  it('an unreleased product never shows a copyable install command', () => {
-    const auth = read<{ hero: { install: string } }>(resolve(site, 'content/products/auth.json'))
-    // ProductPage renders a `#` install line as a "next release" note.
-    expect(auth.hero.install.trimStart().startsWith('#')).toBe(true)
+  it('a product shows a copyable install command exactly when its package is published', () => {
+    // ProductPage renders a `#` install line as a "next release" note. Whether
+    // a package is published comes from its package.json (`private`), never
+    // from a hardcoded list here: a hardcoded "unreleased" id kept the Auth page
+    // saying "not on npm" after @pyreon/auth was published.
+    const packagesDir = resolve(__dirname, '../../../../packages')
+    const privateByName = new Map<string, boolean>()
+    for (const category of readdirSync(packagesDir)) {
+      const categoryDir = resolve(packagesDir, category)
+      if (!statSync(categoryDir).isDirectory()) continue
+      for (const dir of readdirSync(categoryDir)) {
+        const manifestPath = resolve(categoryDir, dir, 'package.json')
+        if (!existsSync(manifestPath)) continue
+        const pkg = read<{ name: string; private?: boolean }>(manifestPath)
+        privateByName.set(pkg.name, pkg.private === true)
+      }
+    }
+    let checked = 0
+    for (const id of IDS) {
+      const content = read<{ package: string; hero: { install: string } }>(resolve(productsDir, `${id}.json`))
+      const isPrivate = privateByName.get(content.package)
+      // Multi-package products ("@pyreon/rich-text · @pyreon/code") name no single package.
+      if (isPrivate === undefined) continue
+      checked++
+      const isNote = content.hero.install.trimStart().startsWith('#')
+      expect(isNote, `${id}: a # install note exactly when ${content.package} is private`).toBe(isPrivate)
+      if (!isPrivate) expect(content.hero.install, `${id}: the install command names ${content.package}`).toContain(content.package)
+    }
+    expect(checked, 'single-package products checked').toBeGreaterThan(20)
   })
 
   it('an extra section that names a diagram has it in the page visuals', () => {
