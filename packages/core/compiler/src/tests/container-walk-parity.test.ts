@@ -36,6 +36,7 @@ type NativePlain = (code: string, filename: string, known: string[] | null) => {
 
 let nativeTransform: NativeTransform | null = null
 let nativePlain: NativePlain | null = null
+
 try {
   const here = dirname(fileURLToPath(import.meta.url))
   const native = createRequire(import.meta.url)(join(here, '..', '..', 'native', 'pyreon-compiler.node')) as {
@@ -372,6 +373,7 @@ function jsxNodeCount(code: string): number {
     for (const v of Object.values(node)) if (v && typeof v === 'object') visit(v)
   }
   visit(program)
+
   return n
 }
 
@@ -382,6 +384,7 @@ function lowerBaseline(src: string, mode: Mode): { lowering: string; jsxCount: n
   const out = compileJs(src, mode)
   const m = /\/\*<R\*\/([\s\S]*?)\/\*R>\*\//.exec(out)
   if (!m) throw new Error(`[test] baseline markers lost:\n${out}`)
+
   return { lowering: m[1]!, jsxCount: jsxNodeCount(out) }
 }
 
@@ -404,6 +407,7 @@ function baseline(mode: Mode, shape: string, position: Position): Baseline {
   }
   const entry = { lowerings, jsxCount: main.jsxCount }
   baselineCache.set(key, entry)
+
   return entry
 }
 
@@ -441,6 +445,7 @@ function check(container: Container, position: Position): string[] {
       }
     }
   }
+
   return failures
 }
 
@@ -519,10 +524,12 @@ describe('container matrix completeness', () => {
         path.push(n.type)
         const found = Object.entries(node).some(([k, v]) => !TYPE_ONLY_KEYS.has(k) && v && typeof v === 'object' && visit(v))
         path.pop()
+
         return found
       }
       expect(visit(program), `${c.name}: the JSX was not found in the parsed source`).toBe(true)
     }
+
     return covered
   }
 

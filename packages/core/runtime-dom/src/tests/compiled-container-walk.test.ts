@@ -96,6 +96,7 @@ function load(compile: Backend): Loaded {
     target: 'es2022',
   }).code
   const names = Object.keys(bindings)
+
   return new Function(...names, `${code}\nreturn { count, Card, Views, Holder, decorated }`)(
     ...Object.values(bindings),
   ) as Loaded
@@ -105,6 +106,7 @@ function mount(node: unknown): HTMLElement {
   const host = document.createElement('div')
   document.body.appendChild(host)
   dom.mountChild(node as never, host)
+
   return host
 }
 
