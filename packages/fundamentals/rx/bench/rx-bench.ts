@@ -43,7 +43,7 @@
  * ── OBJECTIVITY CONTRACT (same discipline as the other fundamentals benches) ──
  *  - NODE_ENV=production, forced BEFORE any library loads (dev reactive-
  *    devtools registries dominate otherwise).
- *  - Solid imported from its BROWSER build (`solid-js/dist/solid.js`) — the
+ *  - Solid imported from its BROWSER build (`solid-js-2/dist/solid.js`, Solid 2 under the alias the row board uses) — the
  *    bare `solid-js` specifier resolves to the inert SSR stub.
  *  - CORRECTNESS GATE: every impl must produce the SAME derived result AND
  *    rx.pipe must equal the naive rx chain (else the count comparison is moot).
@@ -85,7 +85,7 @@ import {
   createRoot as solidRoot,
   createSignal as solidSignal,
   flush as solidFlush,
-} from '../node_modules/solid-js/dist/solid.js'
+} from '../node_modules/solid-js-2/dist/solid.js'
 import { filter, groupBy, map, pipe, sortBy, sum } from '../src/index'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 

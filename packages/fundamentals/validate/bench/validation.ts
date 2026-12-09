@@ -96,6 +96,12 @@
  *      bun bench/validation.ts --only du.
  *      bun bench/validation.ts --cell K        (internal worker mode)
  */
+// The rivals added on 2026-12-07. Static imports are hoisted, so their place above the next line changes nothing at run time.
+import * as Sury from 'sury'
+import { Result as EffectResult, Schema as E } from 'effect'
+import Ajv from 'ajv'
+import addFormats from 'ajv-formats'
+
 process.env.NODE_ENV = 'production'
 
 import { z } from 'zod'
@@ -103,10 +109,6 @@ import * as v from 'valibot'
 import { type } from 'arktype'
 import Type, { type TSchema } from 'typebox'
 import { Compile } from 'typebox/compile'
-import * as S from 'sury'
-import { Result as EffectResult, Schema as E } from 'effect'
-import Ajv from 'ajv'
-import addFormats from 'ajv-formats'
 import * as yup from 'yup'
 import Joi from 'joi'
 // Pre-compiled ahead of time — typia builds its validators from a TYPE at
@@ -379,9 +381,9 @@ const bind = {
     return { check: (i) => c.Check(i) }
   },
   /** Sury compiles each operation when it is created from the schema alone: one parse and one input check, both reused. */
-  sury: (Sc: S.Schema<unknown, unknown>): Bound => {
-    const parse = S.parseAsResult(Sc)
-    const check = S.isInput(Sc)
+  sury: (Sc: Sury.Schema<unknown, unknown>): Bound => {
+    const parse = Sury.parseAsResult(Sc)
+    const check = Sury.isInput(Sc)
 
     return {
       parse: (i) => {
@@ -454,7 +456,7 @@ interface SchemaSet {
   valibot: v.GenericSchema
   arktype: Parameters<(typeof bind)['arktype']>[0]
   typebox: TSchema
-  sury: S.Schema<unknown, unknown>
+  sury: Sury.Schema<unknown, unknown>
   effect: E.Top
   ajv: object
   typia: TypiaPair
@@ -526,7 +528,7 @@ function scenarios(): Scenario[] {
       valibot: v.pipe(v.string(), v.email()),
       arktype: type('string.email'),
       typebox: Type.String({ format: 'email' }),
-      sury: S.email,
+      sury: Sury.email,
       effect: effectEmail,
       ajv: { type: 'string', format: 'email' },
       typia: { is: typiaGen.isStringEmail, validate: typiaGen.validateStringEmail },
@@ -546,7 +548,7 @@ function scenarios(): Scenario[] {
       valibot: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(150)),
       arktype: type('0 <= number.integer <= 150'),
       typebox: Type.Integer({ minimum: 0, maximum: 150 }),
-      sury: S.integer.with(S.gte, 0).with(S.lte, 150),
+      sury: Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150),
       effect: E.Int.check(E.isBetween({ minimum: 0, maximum: 150 })),
       ajv: { type: 'integer', minimum: 0, maximum: 150 },
       typia: { is: typiaGen.isNumberRange, validate: typiaGen.validateNumberRange },
@@ -591,11 +593,11 @@ function scenarios(): Scenario[] {
         email: Type.String({ format: 'email' }),
         tags: Type.Array(Type.String()),
       }),
-      sury: S.schema({
-        name: S.string.with(S.minLength, 2),
-        age: S.integer.with(S.gte, 0).with(S.lte, 150),
-        email: S.email,
-        tags: S.array(S.string),
+      sury: Sury.schema({
+        name: Sury.string.with(Sury.minLength, 2),
+        age: Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150),
+        email: Sury.email,
+        tags: Sury.array(Sury.string),
       }),
       effect: E.Struct({
         name: E.String.check(E.isMinLength(2)),
@@ -655,7 +657,7 @@ function scenarios(): Scenario[] {
           age: Type.Integer({ minimum: 0, maximum: 150 }),
         }),
       ),
-      sury: S.array(S.schema({ name: S.string.with(S.minLength, 2), age: S.integer.with(S.gte, 0).with(S.lte, 150) })),
+      sury: Sury.array(Sury.schema({ name: Sury.string.with(Sury.minLength, 2), age: Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150) })),
       effect: E.Array(E.Struct({ name: E.String.check(E.isMinLength(2)), age: E.Int.check(E.isBetween({ minimum: 0, maximum: 150 })) })),
       ajv: {
         type: 'array',
@@ -729,11 +731,11 @@ function scenarios(): Scenario[] {
           }),
         }),
       }),
-      sury: S.schema({
-        id: S.integer,
-        user: S.schema({
-          name: S.string.with(S.minLength, 2),
-          address: S.schema({ city: S.string.with(S.minLength, 1), zip: S.string.with(S.length, 5) }),
+      sury: Sury.schema({
+        id: Sury.integer,
+        user: Sury.schema({
+          name: Sury.string.with(Sury.minLength, 2),
+          address: Sury.schema({ city: Sury.string.with(Sury.minLength, 1), zip: Sury.string.with(Sury.length, 5) }),
         }),
       }),
       effect: E.Struct({
@@ -835,9 +837,9 @@ function scenarios(): Scenario[] {
           }),
         ),
       }),
-      sury: S.schema({
-        page: S.integer.with(S.gte, 0),
-        items: S.array(S.schema({ id: S.integer, title: S.string.with(S.minLength, 1), done: S.boolean })),
+      sury: Sury.schema({
+        page: Sury.integer.with(Sury.gte, 0),
+        items: Sury.array(Sury.schema({ id: Sury.integer, title: Sury.string.with(Sury.minLength, 1), done: Sury.boolean })),
       }),
       effect: E.Struct({
         page: E.Int.check(E.isGreaterThanOrEqualTo(0)),
@@ -942,10 +944,10 @@ function scenarios(): Scenario[] {
         Type.Object({ kind: Type.Literal('rect'), w: Type.Number(), h: Type.Number() }),
         Type.Object({ kind: Type.Literal('label'), text: Type.String(), size: Type.Number() }),
       ]),
-      sury: S.union([
-        S.schema({ kind: 'circle', radius: S.number }),
-        S.schema({ kind: 'rect', w: S.number, h: S.number }),
-        S.schema({ kind: 'label', text: S.string, size: S.number }),
+      sury: Sury.union([
+        Sury.schema({ kind: 'circle', radius: Sury.number }),
+        Sury.schema({ kind: 'rect', w: Sury.number, h: Sury.number }),
+        Sury.schema({ kind: 'label', text: Sury.string, size: Sury.number }),
       ]),
       effect: E.Union([
         E.Struct({ kind: E.Literal('circle'), radius: E.Number }),
@@ -1089,7 +1091,7 @@ if (setupArg !== -1) {
       : lib === 'typebox'
         ? () => void Compile(schema as TSchema)
         : lib === 'sury'
-          ? () => void (S.parseAsResult(schema as S.Schema<unknown, unknown>), S.isInput(schema as S.Schema<unknown, unknown>))
+          ? () => void (Sury.parseAsResult(schema as Sury.Schema<unknown, unknown>), Sury.isInput(schema as Sury.Schema<unknown, unknown>))
           : lib === 'ajv'
             ? (() => {
                 // AJV caches a compiled schema by object identity: every timed call compiles its own copy.
