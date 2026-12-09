@@ -29,6 +29,7 @@
  * ```
  */
 import { existsSync } from 'node:fs'
+import { declareDevParity } from './dev-parity'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
 import { renderOgImage } from './og-image-render'
@@ -147,7 +148,7 @@ export function ogImagePlugin(config: OgImagePluginConfig): Plugin {
   let root = ''
   let isBuild = false
 
-  return {
+  return declareDevParity({
     name: 'pyreon-zero-og-image',
     enforce: 'pre',
 
@@ -241,5 +242,5 @@ export function ogImagePlugin(config: OgImagePluginConfig): Plugin {
         this.emitFile({ type: 'asset', fileName, source: buffer })
       }
     },
-  }
+  }, { build: 'generateBundle' })
 }

@@ -7,6 +7,7 @@ import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
+import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders } from "@pyreon/runtime-server/internal";
 import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
@@ -1100,6 +1101,12 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// recover it via `getZeroPluginConfig(plugin)` without us hanging a
 	// `_`-prefixed property off the public Plugin object.
 	zeroPluginConfigMap.set(mainPlugin, userConfig);
+	// Its dev middleware runs the production request pipeline
+	// (`createRequestPipeline`, which `createServer` runs too) and the page
+	// render: nothing there is dev-only.
+	declareDevParity(mainPlugin, {
+		runtime: "createRequestPipeline",
+	});
 
 	// Each render mode auto-wires its build-time companion plugin:
 	//   - `ssg` → ssgPlugin (prerender every path to dist/<path>/index.html)

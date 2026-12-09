@@ -49,7 +49,7 @@ final class FormStateUITests: XCTestCase {
         expect(app, "fs-can", "Can submit: yes")
 
         // A failed submit sets the error, which makes the form invalid.
-        app.buttons["fs-submit"].tap()
+        app.buttons["fs-submit"].tapWhenReady()
         expect(app, "fs-error", "Error: too short")
         expect(app, "fs-can", "Can submit: no")
 
@@ -61,8 +61,8 @@ final class FormStateUITests: XCTestCase {
 
         // resetField restores the initial value: clean again, no error.
         field.typeText("x")
-        app.buttons["fs-submit"].tap()
-        app.buttons["fs-reset"].tap()
+        app.buttons["fs-submit"].tapWhenReady()
+        app.buttons["fs-reset"].tapWhenReady()
         expect(app, "fs-watch", "Watch: ")
         expect(app, "fs-can", "Can submit: no")
         expect(app, "fs-error", "Error: ")

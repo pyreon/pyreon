@@ -247,7 +247,7 @@ describe('loggerMiddleware', () => {
   it('requests the server builds for itself are never logged: an ISR revalidation, a no-JS form re-render', async () => {
     const entries: LogEntry[] = []
     const logger = loggerMiddleware({ format: (e) => (entries.push({ ...e }), null) })
-    const isr = createServer({ routes, config: { mode: 'isr', isr: { revalidate: 0 } }, middleware: [logger] })
+    const isr = createServer({ routes, config: { mode: 'isr', isr: { revalidate: 0.001 } }, middleware: [logger] })
     await (await isr(new Request('http://localhost/'))).text() // MISS
     await sleep(5)
     await (await isr(new Request('http://localhost/'))).text() // STALE: background revalidation

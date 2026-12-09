@@ -53,7 +53,7 @@
  */
 
 import { term } from '@pyreon/ansi'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
@@ -84,6 +84,7 @@ import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryP
 import { serializeServerConfig } from './server-config'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
 import type { ZeroConfig } from './types'
+import { isHeaderOnlyMiddleware, sharedCacheMiddlewareWarning } from './shared-cache-gate'
 
 /**
  * Filename for the synthetic entry materialized at the project root.
@@ -204,6 +205,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     if (config.mode !== 'ssr' && config.mode !== 'isr') return 'mode'
     if (isSsrTargetBuild) return 'server-target'
     if (isInnerBuild) return 'inner-build'
+
     return null
   }
 
@@ -281,6 +283,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             `[zero:ssr] Skipping the SSR post-step: an inner-build env flag (${SSR_BUILD_FLAG} / ${SSG_BUILD_FLAG}) is set but no zero sub-build is running in this process — the flag leaked in from the environment. Unset it to restore the SSR bundle + adapter steps.`,
           )
         }
+
         return
       }
       // Past the `mode` gate inside `postStepSkipReason` the mode is
@@ -299,6 +302,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         console.warn(
           `[zero:ssr] Skipping SSR build — ${indexHtmlPath} not found. Did the client build complete?`,
         )
+
         return
       }
 
@@ -335,6 +339,12 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
               'Create src/entry-server.ts and pass it to createServer({ config, middleware }) — see https://pyreon.dev/docs/zero#createserver.',
           )
         }
+      }
+
+      // `isr.sharedCache` + app-wide middleware cannot be proven safe (a CDN
+      // answers without running it): say what to check at build time too.
+      if (sharedCacheMiddlewareRisk(userConfig, userEntryExists ? readFileSync(userEntryPath, 'utf-8') : undefined)) {
+        console.warn(sharedCacheMiddlewareWarning())
       }
 
       // Per-route deploy metadata (`export const runtime` / `schedule`).
@@ -432,6 +442,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         console.warn(
           `[zero:ssr] SSR build did not produce ${serverEntry} — skipping adapter.build()`,
         )
+
         return
       }
 
@@ -542,4 +553,60 @@ export const _internal = {
   SSR_ENTRY_FILENAME,
   SSR_OUTPUT_FILENAME,
   SSR_OUT_SUBDIR,
+}
+
+/**
+ * Build-time: shared caching is on (`zero({ isr: { sharedCache } })`, or
+ * `sharedCache` in `src/entry-server.ts`: its `createServer` config or a
+ * `createISRHandler` around it) and app-wide middleware other than zero's
+ * header-only ones is configured (`zero({ middleware })`, judged by the
+ * runtime brand; or a `middleware` option in the entry source). The source
+ * is not evaluated: a middleware array whose every entry is a call to
+ * `securityHeaders()` / `varyEncoding()` (the factories that brand their
+ * result header-only) counts as header-only; anything else errs towards
+ * warning. The server-start warning judges the real functions.
+ */
+export function sharedCacheMiddlewareRisk(config: ZeroConfig, entrySource: string | undefined): boolean {
+  const code = entrySource === undefined ? undefined : stripComments(entrySource)
+  const sharing = config.isr?.sharedCache !== undefined || (code !== undefined && /\bsharedCache\b/.test(code))
+  if (!sharing) return false
+  if (config.middleware?.some((mw) => !isHeaderOnlyMiddleware(mw))) return true
+  if (code === undefined) return false
+  // EVERY `middleware: [...]` list (a commented-out one is gone with the comments).
+  const lists = [...code.matchAll(/\bmiddleware\s*:\s*\[([^\]]*)\]/g)]
+  if (lists.length === 0) return /\bmiddleware\s*[:,}]/.test(code)
+
+  return lists.some((list) =>
+    list[1]!
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '')
+      .some((entry) => !/^(?:securityHeaders|varyEncoding)\(\s*\)$/.test(entry)),
+  )
+}
+
+/** `source` without line and block comments; strings and template literals are kept. */
+function stripComments(source: string): string {
+  let out = ''
+  let i = 0
+  while (i < source.length) {
+    const c = source[i]!
+    const next = source[i + 1]
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1
+      while (j < source.length && source[j] !== c) j += source[j] === '\\' ? 2 : 1
+      out += source.slice(i, j + 1)
+      i = j + 1
+    } else if (c === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+    } else if (c === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end === -1 ? source.length : end + 2
+    } else {
+      out += c
+      i++
+    }
+  }
+
+  return out
 }

@@ -77,7 +77,7 @@ final class PyreonShowcaseUITests: XCTestCase {
         }
         beat("typed", hold: 0.6)
 
-        app.buttons["today-add"].tap()
+        app.buttons["today-add"].tapWhenReady()
         let added = app.staticTexts["Pick up oat milk"]
         XCTAssertTrue(added.waitToExist(timeout: 5), "the new todo did not appear")
         XCTAssertEqual(count.label, "3 left")
@@ -91,7 +91,7 @@ final class PyreonShowcaseUITests: XCTestCase {
         XCTAssertTrue(count.waitForLabel("2 left"), "toggling the new todo did not update the count")
         beat("toggled", hold: 1.6)
 
-        app.buttons["todo-4-remove"].tap()
+        app.buttons["todo-4-remove"].tapWhenReady()
         XCTAssertTrue(added.waitForNonExistence(timeout: 5), "the removed todo is still listed")
         XCTAssertEqual(count.label, "2 left")
         beat("removed", hold: 1.2)
@@ -109,7 +109,7 @@ final class PyreonShowcaseUITests: XCTestCase {
         app.launchFresh()
         XCTAssertTrue(app.otherElements["today-app"].firstMatch.waitToExist(timeout: 30))
         for id in 1...3 {
-            app.buttons["todo-\(id)-remove"].tap()
+            app.buttons["todo-\(id)-remove"].tapWhenReady()
         }
         XCTAssertTrue(
             app.staticTexts["All clear. Enjoy the afternoon."].waitToExist(timeout: 5),

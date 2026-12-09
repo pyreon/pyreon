@@ -68,7 +68,7 @@ final class PyreonFinanceUITests: XCTestCase {
     /// leaves the probe as a crash-recovery net rather than the mechanism.
     private func signOutIfSignedIn(_ app: XCUIApplication) {
         guard app.otherElements["dashboard-page"].exists else { return }
-        app.buttons["dash-logout"].tap()
+        app.buttons["dash-logout"].tapWhenReady()
         _ = app.otherElements["login-page"].waitToExist(timeout: 15)
     }
 
@@ -97,7 +97,7 @@ final class PyreonFinanceUITests: XCTestCase {
             "App did not render either screen", file: file, line: line,
         )
         if app.otherElements["dashboard-page"].waitToExist(timeout: 3) {
-            app.buttons["dash-logout"].tap()
+            app.buttons["dash-logout"].tapWhenReady()
             XCTAssertTrue(
                 app.otherElements["login-page"].waitToExist(timeout: 15),
                 "Could not sign out of a rehydrated session", file: file, line: line,
@@ -137,7 +137,7 @@ final class PyreonFinanceUITests: XCTestCase {
         let field = app.textFields["login-username"]
         XCTAssertTrue(field.waitToExist(timeout: 30), "Username field did not render")
         field.tapAndType("ab", in: app, expecting: "ab")
-        app.buttons["login-submit"].tap()
+        app.buttons["login-submit"].tapWhenReady()
 
         XCTAssertTrue(
             app.staticTexts["login-error"].waitToExist(timeout: 10),
@@ -162,7 +162,7 @@ final class PyreonFinanceUITests: XCTestCase {
         let field = app.textFields["login-username"]
         XCTAssertTrue(field.waitToExist(timeout: 30), "Username field did not render")
         field.tapAndType("alice", in: app, expecting: "alice")
-        app.buttons["login-submit"].tap()
+        app.buttons["login-submit"].tapWhenReady()
 
         XCTAssertTrue(
             app.otherElements["dashboard-page"].waitToExist(timeout: 15),
@@ -190,7 +190,7 @@ final class PyreonFinanceUITests: XCTestCase {
         let field = app.textFields["login-username"]
         XCTAssertTrue(field.waitToExist(timeout: 30), "Username field did not render")
         field.tapAndType("alice", in: app, expecting: "alice")
-        app.buttons["login-submit"].tap()
+        app.buttons["login-submit"].tapWhenReady()
 
         XCTAssertTrue(
             app.otherElements["dashboard-page"].waitToExist(timeout: 15),
@@ -214,7 +214,7 @@ final class PyreonFinanceUITests: XCTestCase {
         let field = app.textFields["login-username"]
         XCTAssertTrue(field.waitToExist(timeout: 30), "Username field did not render")
         field.tapAndType("alice", in: app, expecting: "alice")
-        app.buttons["login-submit"].tap()
+        app.buttons["login-submit"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["dashboard-page"].waitToExist(timeout: 15),
             "Did not reach the dashboard"
@@ -259,7 +259,7 @@ final class PyreonFinanceUITests: XCTestCase {
         let field = app.textFields["login-username"]
         XCTAssertTrue(field.waitToExist(timeout: 30), "Username field did not render")
         field.tapAndType("alice", in: app, expecting: "alice")
-        app.buttons["login-submit"].tap()
+        app.buttons["login-submit"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["dashboard-page"].waitToExist(timeout: 15),
             "Did not reach the dashboard"
@@ -270,7 +270,7 @@ final class PyreonFinanceUITests: XCTestCase {
         desc.tapAndType("Coffee", in: app, expecting: "Coffee")
         let amount = app.textFields["new-tx-amount"]
         amount.tapAndType("-5", in: app, expecting: "-5")
-        app.buttons["new-tx-add"].tap()
+        app.buttons["new-tx-add"].tapWhenReady()
 
         // The handler ran: 2700 + (−5).
         let balance = app.staticTexts["dash-balance"]
@@ -330,7 +330,7 @@ final class PyreonFinanceUITests: XCTestCase {
         let field = app.textFields["login-username"]
         XCTAssertTrue(field.waitToExist(timeout: 15), "Username field did not render")
         field.tapAndType("alice", in: app, expecting: "alice")
-        app.buttons["login-submit"].tap()
+        app.buttons["login-submit"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["dashboard-page"].waitToExist(timeout: 15),
             "Sign-in did not reach the dashboard"
@@ -345,7 +345,7 @@ final class PyreonFinanceUITests: XCTestCase {
                 + "the route guard broke somewhere in the chain"
         )
 
-        app.buttons["dash-logout"].tap()
+        app.buttons["dash-logout"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["login-page"].waitToExist(timeout: 15),
             "Sign-out did not return to the login screen"

@@ -2339,6 +2339,17 @@ const payments = usePayments()
 
 `connectStore(productIds)` connects the platform store with no app code. On iOS it is StoreKit 2: products load in the order you pass them, `purchase(id)` runs `Product.purchase()` and finishes the verified transaction, ownership comes from the store's current entitlements (at connect and on `restore()`), and transaction updates are listened to while the container lives. Android has no Google Play Billing edge yet, because testing Billing needs a Play Console account: there `connectStore` sets `error` and the compiler warns. The web has no platform store, so `connectStore` sets `error` and warns once in development; use `connect(actions)` with your payment provider on those targets.
 
+**Every result names its operation.** A purchase, a restore and a catalog load each start with a token (`purchaseStarted(id)`, `restoreStarted()`, `productsStarted()`); `purchase(id)` and `restore()` hand it to your action, which reports its result with it. A result of an operation that a newer one of the same kind superseded is dropped, so a slow restore or catalog never wipes the failure of a purchase made meanwhile, and an older purchase never ends a newer one. The full rule, with what clears `error`, is in the [usePayments reference](/docs/reference/hooks#usepayments-hook).
+
+```tsx
+pay.connect(() => ({
+  purchase: (p) => store.buy(p.productId).then(() => pay.purchaseSucceeded(p), (e) => pay.purchaseFailed(p, String(e))),
+  restore: (r) => store.restorePurchases().then((ids) => pay.restored(r, ids), (e) => pay.restoreFailed(r, String(e))),
+}))
+```
+
+Known limit: `ownedProductIds` only grows. A refund or an expired subscription stays owned until the container is recreated (the next launch re-reads entitlements).
+
 ```tsx
 const pay = usePayments()
 <Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>

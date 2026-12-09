@@ -50,7 +50,9 @@ set -uo pipefail
 
 max_attempts=3
 backoff="${PYREON_GRADLE_RETRY_SLEEP:-20}"
-download_failure='Could not resolve all (artifacts|files|dependencies|task dependencies)|Could not (GET|HEAD|download) |Could not resolve [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:'
+# A plugin marker Gradle could not fetch is worded in lower case inside "Plugin [...] was not found": #5096's
+# Android job failed on it in 13 s, twice, with no retry, while a main run on the same cache resolved it.
+download_failure='Could not resolve all (artifacts|files|dependencies|task dependencies)|Could not (GET|HEAD|download) |Could not resolve [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:|could not resolve plugin artifact '"'"'[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:'
 generated_code='/com/pyreon/generated/'
 # `w: file:///a/b/X.kt:12:3 message` / `w: /a/b/build.gradle.kts:83:17: message`
 compiler_warning='^w: (file://)?/[^ ]+\.kts?:[0-9]+:[0-9]+:? '

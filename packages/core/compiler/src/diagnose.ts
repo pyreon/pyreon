@@ -2879,6 +2879,18 @@ export const collections = {
         "// jest.config.js: a jsdom suite that also renders on the server\nexport default {\n  testEnvironment: 'jsdom',\n  testEnvironmentOptions: { customExportConditions: ['pyreon-server', 'browser'] },\n}\n\n// esbuild server bundle for a Worker\nawait build({ platform: 'browser', conditions: ['pyreon-server', 'worker'] })",
     }),
   },
+  {
+    // A route's `revalidate` export that cannot be read without running the
+    // module (@pyreon/zero build error, `pyreon/revalidate-not-pure-literal`,
+    // the doctor SSG audit; one reader, `readRevalidateExport`).
+    pattern: /`(?:export const )?revalidate` (?:must be a NUMERIC LITERAL|is not a literal|is declared with `(?:let|var)`|is re-exported from another module|is -?\d)/,
+    diagnose: () => ({
+      cause:
+        "A route's `revalidate` export sets the route's runtime ISR window and the build-time revalidate manifest, and @pyreon/zero reads it from the route file's syntax tree at route scan, without running the module. Only a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c`) or `false` can be read that way, declared `const` in the route file itself (`export const revalidate = 60`, or `const revalidate = 60` exported through an export list). A reference to another constant, arithmetic, a call, a string, `true`, a negative number, `export let`/`var` or a re-export from another module is a build error naming the route.",
+      fix: 'Inline the number in the route file: `export const revalidate = 3600` (`0` = never cached, `false` = cached until explicitly revalidated). To share one value across routes, put it in a routeRules glob or in `zero({ isr: { revalidate } })` instead of a constant.',
+      fixCode: "// src/routes/blog/[slug].tsx\nexport const revalidate = 3600 // not TTL, not 60 * 60",
+    }),
+  },
 ]
 
 /** Diagnose an error message and return structured fix information */

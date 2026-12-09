@@ -136,11 +136,9 @@ export {
 	createLocaleContext,
 	detectLocaleFromHeader,
 } from "./i18n-routing";
-// Server-only Vite plugin — kept OUT of `i18n-routing.ts` (which is client-safe,
-// re-exported from the main entry) because it holds the dynamic `node:async_hooks`
-// ALS import. Importing it from a client-reachable module made Vite emit the
-// `i18n-routing-als` chunk + "node:async_hooks externalized" warning in consumer
-// client builds. See `i18n-routing-plugin.ts`.
+// Deprecated no-op Vite plugin: locale negotiation is configured by
+// `zero({ i18n })` and runs in the shared request pipeline (#5086). Kept out of
+// the client-safe `i18n-routing.ts`. See `i18n-routing-plugin.ts`.
 export { i18nRouting } from "./i18n-routing-plugin";
 
 // `https()` — TLS for the dev server. Server-only for the same reason as the

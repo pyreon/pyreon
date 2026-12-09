@@ -648,7 +648,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
     return files.sort()
   }
 
-  return {
+  const plugin: Plugin = {
     name: 'pyreon-zero-content',
     enforce: 'pre',
 
@@ -1429,5 +1429,11 @@ export {}
       return undefined
     },
   }
+  // Its dev hook serves `/search-index*.json` on demand; `closeBundle` writes
+  // the same files at build. Declared for @pyreon/zero's dev/production parity
+  // contract (`dev-parity.ts` there; registry key, so no import of it).
+  ;(plugin as Plugin & Record<symbol, unknown>)[Symbol.for('pyreon.zero.devParity')] = { build: 'closeBundle' }
+
+  return plugin
 }
 

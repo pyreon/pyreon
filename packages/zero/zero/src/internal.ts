@@ -18,8 +18,7 @@
 //     `_registerActionRoutes` (the route-middleware module),
 //     `_registerI18nConfig` (the routes module)
 //   - cross-module internals: `_getAction`, `_resolveAction`, `_isKnownAction`,
-//     `_actionDeclaringRoute`, `_setActionSnapshotReader`,
-//     `_setLocaleStoreReader`
+//     `_actionDeclaringRoute`, `_setActionSnapshotReader`
 //   - test-reset helpers: `_resetActions`, `_resetSubmissions`,
 //     `_resetInitThemeForTests`, `_resetRateLimitWarning`
 //   - the action protocol shared by `<Form>`, the action endpoint and the
@@ -61,7 +60,7 @@ export {
 export type { ActionSnapshot, EnhancedActionResponse } from './form'
 export { buildHydrationReport } from './hydration-report'
 export { matchLocale, validateLocale } from './i18n-locale-guards'
-export { _registerI18nConfig, _setLocaleStoreReader } from './i18n-routing-state'
+export { _registerI18nConfig } from './i18n-routing-state'
 export { _resetRateLimitWarning } from './rate-limit-state'
 export { islandsOnlyNavigation } from './islands-navigation'
 export { toRfc822 } from './seo-rss'
