@@ -814,6 +814,11 @@ public struct PyreonProduct: Sendable, Equatable {
     self.id = id; self.displayName = displayName; self.price = price
   }
 }
+public final class PyreonPurchase {
+  public let productId: String
+  init(productId: String) { self.productId = productId }
+}
+public final class PyreonRestore { init() {} }
 public final class PyreonPayments {
   public private(set) var products: [PyreonProduct] = []
   public private(set) var ownedProductIds: Set<String> = []
@@ -821,6 +826,15 @@ public final class PyreonPayments {
   public private(set) var error: Error?
   public init() {}
   public func owns(_ productId: String) -> Bool { false }
+  public func productsLoaded(_ products: [PyreonProduct]) {}
+  public func productsFailed(_ failure: Error) {}
+  @discardableResult public func purchaseStarted(_ productId: String) -> PyreonPurchase { PyreonPurchase(productId: productId) }
+  public func purchaseSucceeded(_ purchase: PyreonPurchase) {}
+  public func purchaseFailed(_ purchase: PyreonPurchase, _ failure: Error) {}
+  public func restoreStarted() -> PyreonRestore { PyreonRestore() }
+  public func restored(_ restore: PyreonRestore, _ productIds: [String]) {}
+  public func restoreFailed(_ restore: PyreonRestore, _ failure: Error) {}
+  public func entitled(_ productIds: [String]) {}
   public func purchase(_ productId: String) {}
   public func restore() {}
   public func connectStore(_ productIds: [String]) {}

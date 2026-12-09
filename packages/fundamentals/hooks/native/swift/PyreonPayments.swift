@@ -21,8 +21,9 @@
 // The purchase MECHANISM (StoreKit `Product.products(for:)` / `.purchase()` /
 // `Transaction.updates`) is async + app-orchestrated — you trigger a purchase
 // from a button and the SDK resolves later. So `PyreonPayments` is the
-// reactive STATE + pure transitions (`productsLoaded` / `purchaseStarted` /
-// `purchaseSucceeded` / `purchaseFailed` / `restored`), plus an INJECTED
+// reactive STATE + pure transitions (`productsLoaded` / `productsFailed` /
+// `purchaseStarted` / `purchaseSucceeded` / `purchaseFailed` / `restoreStarted`
+// / `restored` / `restoreFailed` / `entitled`), plus an INJECTED
 // action seam: `connect(register:)` takes the app's StoreKit-backed
 // `PyreonPaymentActions` (`purchase` / `restore`), and `purchase(_:)` /
 // `restore()` route through it. The container stays StoreKit-free + fully
@@ -101,14 +102,29 @@ public struct PyreonProduct: Sendable, Equatable {
     }
 }
 
+/// One purchase attempt, handed out by `purchaseStarted(_:)`. Report its
+/// result with it: `purchaseSucceeded(_:)` / `purchaseFailed(_:_:)`.
+public final class PyreonPurchase {
+    public let productId: String
+    init(productId: String) { self.productId = productId }
+}
+
+/// One restore, handed out by `restoreStarted()`. Report its result with it:
+/// `restored(_:_:)` / `restoreFailed(_:_:)`.
+public final class PyreonRestore {
+    /// The container's failure count when this restore began.
+    let began: Int
+    init(began: Int) { self.began = began }
+}
+
 /// The store actions the app wires (StoreKit-backed). Returned by the app's
 /// `register` so the container can drive `purchase` / `restore` without
-/// importing StoreKit.
+/// importing StoreKit. Each receives the operation it must report on.
 public struct PyreonPaymentActions {
-    public let purchase: (String) -> Void
-    public let restore: () -> Void
+    public let purchase: (PyreonPurchase) -> Void
+    public let restore: (PyreonRestore) -> Void
 
-    public init(purchase: @escaping (String) -> Void, restore: @escaping () -> Void) {
+    public init(purchase: @escaping (PyreonPurchase) -> Void, restore: @escaping (PyreonRestore) -> Void) {
         self.purchase = purchase
         self.restore = restore
     }
@@ -122,8 +138,8 @@ public struct PyreonPaymentActions {
 protocol PyreonPaymentStore: AnyObject {
     /// The products for `ids`, in the order given; an id the store does not know is left out.
     func loadProducts(_ ids: [String], _ done: @escaping (Result<[PyreonProduct], PyreonPaymentsError>) -> Void)
-    /// Buy `id`; succeeds with the product id the store now entitles.
-    func purchase(_ id: String, _ done: @escaping (Result<String, PyreonPaymentsError>) -> Void)
+    /// Buy `id`.
+    func purchase(_ id: String, _ done: @escaping (Result<Void, PyreonPaymentsError>) -> Void)
     /// The product ids the user is currently entitled to.
     func currentEntitlements(_ done: @escaping ([String]) -> Void)
     /// Purchases completed outside `purchase` (Ask to Buy approvals, other devices), for the container's lifetime.
@@ -133,44 +149,53 @@ protocol PyreonPaymentStore: AnyObject {
 }
 
 /// Observable purchase-state container — the SwiftUI half of `usePayments`.
+/// Call its members on the main thread (the StoreKit edge delivers there).
 ///
-/// ## Who may write `error` and `purchasing` (the stale-completion rule)
+/// ## Every result names its operation (#5080)
 ///
-/// Store work is asynchronous, so a completion can arrive after the user has
-/// moved on. Each completion therefore writes only the state that is still
-/// its own, the same on every target (web `usePayments`, Kotlin, Swift):
+/// Store work is asynchronous, so a result can arrive after the user has moved
+/// on. `purchaseStarted` / `restoreStarted` hand out a token the result must
+/// present, and each result writes only the state that is still its own — the
+/// same on every target (web `usePayments`, Kotlin, Swift):
 ///
-///   - `error` holds the latest failure. A completion clears it only when no
-///     failure was recorded after its operation began. A purchase begins at
-///     `purchase(id)` / `purchaseStarted(id)` (which clear `error` then); a
-///     restore begins at `restore()`. Results that no user action started (the
-///     catalog, `restored(ids)` with no `restore()` waiting, connect-time
-///     entitlements) never clear `error`.
-///   - `purchasing` belongs to the latest purchase: a success or failure of
-///     anything else (an older purchase, a transaction update, a catalog load)
-///     leaves it alone.
-///   - `ownedProductIds` only grows, so an ownership fact applies whenever it arrives.
+///   - `purchasing` belongs to the latest purchase; a result of an older one,
+///     or ownership from elsewhere (`entitled`), leaves it alone.
+///   - `error` holds the latest failure. A new purchase clears it. Otherwise
+///     only a result of the operation that owns it does: a restore that began
+///     after the last failure, a catalog after a catalog failure, the purchase
+///     that reported it (Ask to Buy: `.pending`, then the approval).
+///   - A stale purchase failure is dropped: the newer purchase owns the spinner
+///     and the error slot. A stale success still grants ownership.
+///   - `ownedProductIds` only grows: a refund or an expired subscription stays
+///     owned until the container is recreated (a known limit).
 @available(iOS 17.0, macOS 14.0, *)
 @Observable
 public final class PyreonPayments {
+    /// Who reported the current `error`.
+    private enum ErrorOwner {
+        case purchase(PyreonPurchase)
+        case catalog
+        case other
+    }
+
     /// The available products (loaded from the store).
     public private(set) var products: [PyreonProduct] = []
-    /// Product ids the user owns (purchased or restored).
+    /// Product ids the user owns (purchased or restored). Only grows.
     public private(set) var ownedProductIds: Set<String> = []
-    /// The product id currently being purchased, or `nil` when idle.
+    /// The product id of the latest purchase while it runs, or `nil` when idle.
     public private(set) var purchasing: String?
-    /// Most recent failure, or `nil` before the first one and after a later
-    /// operation succeeded (see the stale-completion rule above).
+    /// The latest failure, or `nil` (see the rule above for what clears it).
     public private(set) var error: Error?
 
     @ObservationIgnored private var actions: PyreonPaymentActions?
-    /// Bumped by every recorded failure: a completion compares it with the value when its operation began.
+    /// The latest purchase while it runs: only its result may end `purchasing`.
+    @ObservationIgnored private var current: PyreonPurchase?
+    @ObservationIgnored private var errorOwner: ErrorOwner?
+    /// Bumped by every recorded failure; a restore remembers the value it began with.
     @ObservationIgnored private var failures = 0
-    /// `failures` when the latest `restore()` began; nil when no restore is waiting.
-    @ObservationIgnored private var restoreBegan: Int?
-    /// Bumped by every purchase start: a store purchase completion owns `purchasing` only while it matches.
-    @ObservationIgnored private var purchaseToken = 0
     @ObservationIgnored private var store: PyreonPaymentStore?
+    /// Purchases StoreKit left pending (Ask to Buy), completed by their approval.
+    @ObservationIgnored private var pending: [String: PyreonPurchase] = [:]
 
     public init() {}
 
@@ -181,43 +206,79 @@ public final class PyreonPayments {
 
     // MARK: - Pure state-machine transitions
 
-    /// Record the loaded product catalog. Leaves `error` alone: no user action
-    /// started the load, so a failure next to it is not its to clear.
+    /// Record the loaded catalog. Clears `error` only when it is a catalog failure.
     public func productsLoaded(_ products: [PyreonProduct]) {
         self.products = products
+        if case .catalog = errorOwner { clearError() }
     }
 
-    /// Enter the purchasing state for `productId` (clear prior error).
-    public func purchaseStarted(_ productId: String) {
-        purchaseToken += 1
+    /// Record that the catalog could not be loaded.
+    public func productsFailed(_ failure: Error) {
+        record(failure, .catalog)
+    }
+
+    /// Begin a purchase of `productId`: it becomes `purchasing`, `error` clears.
+    @discardableResult
+    public func purchaseStarted(_ productId: String) -> PyreonPurchase {
+        let p = PyreonPurchase(productId: productId)
+        current = p
         purchasing = productId
-        error = nil
+        clearError()
+        return p
     }
 
-    /// Complete a purchase: add to owned; clear `purchasing` when it names this product.
-    public func purchaseSucceeded(_ productId: String) {
-        ownedProductIds.insert(productId)
-        if purchasing == productId { purchasing = nil }
+    /// The purchase completed: its product is owned. Clears `purchasing` when it
+    /// is still the latest purchase, and `error` when this purchase reported it.
+    public func purchaseSucceeded(_ purchase: PyreonPurchase) {
+        ownedProductIds.insert(purchase.productId)
+        if current === purchase {
+            current = nil
+            purchasing = nil
+        }
+        if case .purchase(let owner) = errorOwner, owner === purchase { clearError() }
     }
 
-    /// Fail a purchase: set `error`, clear `purchasing`. Ownership unchanged.
-    public func purchaseFailed(_ failure: Error) {
-        record(failure)
+    /// The purchase failed: records `failure` and clears `purchasing`, only when
+    /// it is still the latest purchase (an older purchase's failure is dropped).
+    public func purchaseFailed(_ purchase: PyreonPurchase, _ failure: Error) {
+        guard current === purchase else { return }
+        current = nil
+        record(failure, .purchase(purchase))
         purchasing = nil
     }
 
-    /// Apply a restore: union the restored ids into owned. Clears `error` only
-    /// when it completes a `restore()` and no failure was recorded since that
-    /// restore began.
-    public func restored(_ productIds: [String]) {
-        ownedProductIds.formUnion(productIds)
-        if let began = restoreBegan, began == failures { error = nil }
-        restoreBegan = nil
+    /// Begin a restore.
+    public func restoreStarted() -> PyreonRestore {
+        PyreonRestore(began: failures)
     }
 
-    private func record(_ failure: Error) {
+    /// The restore completed: its ids are owned. Clears `error` when no failure
+    /// was recorded after this restore began.
+    public func restored(_ restore: PyreonRestore, _ productIds: [String]) {
+        ownedProductIds.formUnion(productIds)
+        if restore.began == failures { clearError() }
+    }
+
+    /// The restore failed: records `failure`.
+    public func restoreFailed(_ restore: PyreonRestore, _ failure: Error) {
+        record(failure, .other)
+    }
+
+    /// Ownership no user action asked for (a purchase completed elsewhere,
+    /// launch-time entitlements). Touches nothing else.
+    public func entitled(_ productIds: [String]) {
+        ownedProductIds.formUnion(productIds)
+    }
+
+    private func record(_ failure: Error, _ owner: ErrorOwner) {
         failures += 1
+        errorOwner = owner
         error = failure
+    }
+
+    private func clearError() {
+        errorOwner = nil
+        error = nil
     }
 
     // MARK: - Injected store-action edge
@@ -229,19 +290,17 @@ public final class PyreonPayments {
         actions = register()
     }
 
-    /// Trigger a purchase via the injected actions + enter the purchasing
-    /// state. No-op (records nothing) if not connected.
+    /// Start a purchase and hand it to the injected actions. No-op (records
+    /// nothing) if not connected.
     public func purchase(_ productId: String) {
         guard let actions else { return }
-        purchaseStarted(productId)
-        actions.purchase(productId)
+        actions.purchase(purchaseStarted(productId))
     }
 
-    /// Trigger a restore via the injected actions. No-op if not connected.
+    /// Start a restore and hand it to the injected actions. No-op if not connected.
     public func restore() {
         guard let actions else { return }
-        restoreBegan = failures
-        actions.restore()
+        actions.restore(restoreStarted())
     }
 
     // MARK: - The platform store edge
@@ -253,51 +312,53 @@ public final class PyreonPayments {
         #if canImport(StoreKit)
         connectStore(productIds, store: PyreonStoreKitPaymentStore())
         #else
-        purchaseFailed(PyreonPaymentsError.store("StoreKit is not available on this platform."))
+        record(PyreonPaymentsError.store("StoreKit is not available on this platform."), .other)
         #endif
     }
 
     /// `connectStore` against any `PyreonPaymentStore` (the unit tests pass a fake).
+    /// It reports every result through the transitions above, like an app's own store.
     func connectStore(_ productIds: [String], store: PyreonPaymentStore) {
         guard actions == nil else { return }
         self.store = store
         connect {
             PyreonPaymentActions(
-                purchase: { [weak self] id in self?.storePurchase(id) },
-                restore: { [weak self] in
-                    self?.store?.currentEntitlements { [weak self] owned in self?.restored(owned) }
+                purchase: { [weak self] purchase in self?.storePurchase(purchase) },
+                restore: { [weak self] restore in
+                    self?.store?.currentEntitlements { [weak self] owned in self?.restored(restore, owned) }
                 }
             )
         }
-        store.listenForTransactions { [weak self] id in self?.purchaseSucceeded(id) }
+        store.listenForTransactions { [weak self] id in
+            guard let self else { return }
+            // An approval completes the purchase that StoreKit left pending; anything else is ownership from elsewhere.
+            if let purchase = self.pending.removeValue(forKey: id) {
+                self.purchaseSucceeded(purchase)
+            } else {
+                self.entitled([id])
+            }
+        }
         store.loadProducts(productIds) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let products): self.productsLoaded(products)
-            // A catalog failure is reported, but `purchasing` is not the load's to clear.
-            case .failure(let failure): self.record(failure)
+            case .failure(let failure): self.productsFailed(failure)
             }
-            // Connect-time ownership: what a reinstall or a second device already owns. It is not a
-            // `restore()`, so it only adds ownership and never clears an error a purchase recorded meanwhile.
-            self.store?.currentEntitlements { [weak self] owned in self?.ownedProductIds.formUnion(owned) }
+            // Launch-time ownership (a reinstall, a second device). No user asked for it, so it is `entitled`,
+            // never a restore: it cannot clear a failure a purchase recorded meanwhile.
+            self.store?.currentEntitlements { [weak self] owned in self?.entitled(owned) }
         }
     }
 
-    private func storePurchase(_ productId: String) {
-        let token = purchaseToken
-        store?.purchase(productId) { [weak self] result in
+    private func storePurchase(_ purchase: PyreonPurchase) {
+        store?.purchase(purchase.productId) { [weak self] result in
             guard let self else { return }
-            let current = token == self.purchaseToken
             switch result {
-            case .success(let owned):
-                self.ownedProductIds.insert(owned)
-                if current { self.purchasing = nil }
+            case .success:
+                self.purchaseSucceeded(purchase)
             case .failure(let failure):
-                // A newer purchase owns `purchasing` (and cleared `error` when it began): an older
-                // purchase's failure does not end its spinner or replace what it reports.
-                guard current else { return }
-                self.record(failure)
-                self.purchasing = nil
+                if failure == .pending { self.pending[purchase.productId] = purchase }
+                self.purchaseFailed(purchase, failure)
             }
         }
     }
@@ -330,7 +391,7 @@ final class PyreonStoreKitPaymentStore: PyreonPaymentStore {
         }
     }
 
-    func purchase(_ id: String, _ done: @escaping (Result<String, PyreonPaymentsError>) -> Void) {
+    func purchase(_ id: String, _ done: @escaping (Result<Void, PyreonPaymentsError>) -> Void) {
         _Concurrency.Task { @MainActor [weak self] in
             guard let product = self?.products[id] else {
                 done(.failure(.unknownProduct(id)))
@@ -344,7 +405,7 @@ final class PyreonStoreKitPaymentStore: PyreonPaymentStore {
                         return
                     }
                     await transaction.finish()
-                    done(.success(transaction.productID))
+                    done(.success(()))
                 case .userCancelled:
                     done(.failure(.cancelled))
                 case .pending:

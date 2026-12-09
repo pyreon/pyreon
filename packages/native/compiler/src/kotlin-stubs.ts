@@ -2509,12 +2509,23 @@ fun rememberPyreonBackgroundTasks(): PyreonBackgroundTasks = PyreonBackgroundTas
 })
 
 class PyreonProduct(val id: String, val displayName: String, val price: String)
+class PyreonPurchase(val productId: String)
+class PyreonRestore
 class PyreonPayments {
   val products = mutableStateOf<List<PyreonProduct>>(emptyList())
   val ownedProductIds = mutableStateOf<Set<String>>(emptySet())
   val purchasing = mutableStateOf<String?>(null)
   val error = mutableStateOf<Throwable?>(null)
   fun owns(productId: String): Boolean = false
+  fun productsLoaded(products: List<PyreonProduct>) {}
+  fun productsFailed(failure: Throwable) {}
+  fun purchaseStarted(productId: String): PyreonPurchase = PyreonPurchase(productId)
+  fun purchaseSucceeded(purchase: PyreonPurchase) {}
+  fun purchaseFailed(purchase: PyreonPurchase, failure: Throwable) {}
+  fun restoreStarted(): PyreonRestore = PyreonRestore()
+  fun restored(restore: PyreonRestore, productIds: List<String>) {}
+  fun restoreFailed(restore: PyreonRestore, failure: Throwable) {}
+  fun entitled(productIds: List<String>) {}
   fun purchase(productId: String) {}
   fun restore() {}
   fun connectStore(productIds: List<String>) {}

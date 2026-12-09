@@ -17,8 +17,9 @@
 //                       SERVICE_OPTIONAL_FIELDS types it `string`)
 //   error             Error?           -> string | null
 //   owns(id)          convenience membership read
-//   productsLoaded / purchaseStarted / purchaseSucceeded / purchaseFailed /
-//   restored — the pure transitions
+//   the transitions   productsLoaded / productsFailed / purchaseStarted /
+//                     purchaseSucceeded / purchaseFailed / restoreStarted /
+//                     restored / restoreFailed / entitled
 //   connect(register) / purchase(id) / restore() — the injected action seam
 //
 // PURE STATE + INJECTED STORE ACTIONS — the same design on all three targets:
@@ -29,32 +30,35 @@
 // through them after entering the purchasing state. The container stays
 // SDK-free and synchronously unit-testable on every target.
 //
-// TRANSITION DETAILS THAT ARE EASY TO GET WRONG (each mirrors the Swift/Kotlin
-// containers line-for-line, and each has a test):
-//   - `purchase(id)` is a TOTAL no-op when not connected — it does not even
-//     enter the purchasing state (native: `guard let actions else { return }`
-//     BEFORE `purchaseStarted`).
-//   - `purchaseSucceeded` clears `purchasing` only when it names that product
-//     (a purchase completed elsewhere must not end the one in progress), and
-//     deliberately does NOT clear `error`.
-//   - `purchaseFailed` clears `purchasing`; ownership is unchanged.
+// EVERY RESULT NAMES ITS OPERATION (#5080). Store work is asynchronous, so a
+// result can arrive after the user has moved on. `purchaseStarted(id)` and
+// `restoreStarted()` hand out a token (`PyreonPurchase` / `PyreonRestore`);
+// the app's action receives it and reports the result WITH it. The container
+// then lets each result write only the state that is still its own:
+//   - `purchasing` belongs to the latest purchase. A result of an older one
+//     (or of a purchase completed elsewhere, `entitled`) leaves it alone.
+//   - `error` holds the latest failure. `purchaseStarted` clears it (a new
+//     attempt). A result clears it only when it is the result of the operation
+//     that owns it: a restore clears it when no failure was recorded after that
+//     restore began; a catalog clears a catalog failure; a purchase's success
+//     clears the failure that same purchase reported (Ask to Buy: `.pending`,
+//     then the approval). Nothing else clears it.
+//   - A stale purchase FAILURE is dropped: a newer purchase started after it,
+//     cleared `error` and owns the spinner, so A's failure shown next to B's
+//     spinner (and still shown after B succeeded) would be misattributed.
+//     A stale purchase SUCCESS still grants ownership.
+//   - `ownedProductIds` only grows. A refund or an expired subscription stays
+//     owned until the container is recreated — a known limit.
 //
-// WHO MAY WRITE `error` AND `purchasing` (the stale-completion rule, #5080):
-// store work is asynchronous, so a result can arrive after the user has moved
-// on, and each result writes only the state that is still its own.
-//   - `error` holds the latest failure. A result clears it only when no
-//     failure was recorded after its operation began. A purchase begins at
-//     `purchase(id)` / `purchaseStarted(id)` (which clear `error` then); a
-//     restore begins at `restore()`. Results no user action started (the
-//     catalog, `restored(ids)` with no `restore()` waiting, the iOS
-//     connect-time entitlements) never clear `error`.
-//   - `purchasing` belongs to the latest purchase.
-//   - `ownedProductIds` only grows, so ownership applies whenever it arrives.
+// OTHER DETAILS THAT ARE EASY TO GET WRONG (each mirrors the Swift/Kotlin
+// containers, and each has a test):
+//   - `purchase(id)` is a TOTAL no-op when not connected — it does not even
+//     enter the purchasing state.
 //   - `connect` is idempotent — a second call while connected is a no-op.
 //   - `price` is a pre-formatted STRING (the store formats per storefront);
 //     carrying a number here would diverge from what native can render.
 
-import { batch, signal } from '@pyreon/reactivity'
+import { batch, signal, type Signal } from '@pyreon/reactivity'
 
 /** An in-app product — id + display name + pre-formatted localized price. */
 export interface PyreonProduct {
@@ -64,49 +68,67 @@ export interface PyreonProduct {
   readonly price: string
 }
 
-/** The store actions the app wires (its payment-SDK edge). */
+/** One purchase attempt. Report its result with it: `purchaseSucceeded(p)` / `purchaseFailed(p, …)`. */
+export interface PyreonPurchase {
+  readonly kind: 'purchase'
+  readonly productId: string
+}
+
+/** One restore. Report its result with it: `restored(r, ids)` / `restoreFailed(r, …)`. */
+export interface PyreonRestore {
+  readonly kind: 'restore'
+}
+
+/** The store actions the app wires (its payment-SDK edge). Each receives the operation it must report on. */
 export interface PyreonPaymentActions {
-  purchase(productId: string): void
-  restore(): void
+  purchase(purchase: PyreonPurchase): void
+  restore(restore: PyreonRestore): void
 }
 
 /** Purchase-state handle. Mirrors the native `PyreonPayments`. */
 export interface UsePaymentsResult {
   /** The available products (loaded from the store). */
   readonly products: PyreonProduct[]
-  /** Product ids the user owns (purchased or restored). */
+  /** Product ids the user owns (purchased or restored). Only grows. */
   readonly ownedProductIds: ReadonlySet<string>
-  /** The product id currently being purchased, or `null` when idle. */
+  /** The product id of the latest purchase while it runs, or `null` when idle. */
   readonly purchasing: string | null
   /**
-   * Most recent failure, or `null` before the first one and after a later operation succeeded. A result
-   * clears it only when no failure was recorded after its operation began, so a slow restore or catalog
-   * never wipes the failure of a purchase made meanwhile.
+   * The latest failure, or `null`. Cleared by a new purchase starting, or by a result of the operation that
+   * owns it (see `restored`, `productsLoaded`, `purchaseSucceeded`) — never by an unrelated late result.
    */
   readonly error: string | null
   /** Convenience: does the user own `productId`? */
   owns(productId: string): boolean
-  /** Record the loaded product catalog. Leaves `error` alone: no user action started the load. */
-  productsLoaded(products: PyreonProduct[]): void
-  /** Enter the purchasing state for `productId` (clears `error`). */
-  purchaseStarted(productId: string): void
-  /** Complete a purchase: add to owned; clear `purchasing` when it names this product. */
-  purchaseSucceeded(productId: string): void
-  /** Fail a purchase: set `error`, clear `purchasing`. Ownership unchanged. */
-  purchaseFailed(failure: string): void
+  /** Record the loaded catalog. Clears `error` only when it is a catalog failure. */
+  productsLoaded(products: readonly PyreonProduct[]): void
+  /** Record that the catalog could not be loaded. */
+  productsFailed(failure: string): void
+  /** Begin a purchase of `productId`: it becomes `purchasing`, `error` clears. Report its result with the token. */
+  purchaseStarted(productId: string): PyreonPurchase
   /**
-   * Apply a restore: union the ids into owned. Clears `error` only when it completes a `restore()` and no
-   * failure was recorded since that restore began.
+   * The purchase completed: its product is owned. Clears `purchasing` when it is still the latest purchase,
+   * and `error` when this purchase reported it (an Ask to Buy approval after `pending`).
    */
-  restored(productIds: readonly string[]): void
+  purchaseSucceeded(purchase: PyreonPurchase): void
+  /** The purchase failed: records `failure` and clears `purchasing` — only when it is still the latest purchase. */
+  purchaseFailed(purchase: PyreonPurchase, failure: string): void
+  /** Begin a restore. Report its result with the token. */
+  restoreStarted(): PyreonRestore
+  /** The restore completed: its ids are owned. Clears `error` when no failure was recorded after it began. */
+  restored(restore: PyreonRestore, productIds: readonly string[]): void
+  /** The restore failed: records `failure`. */
+  restoreFailed(restore: PyreonRestore, failure: string): void
+  /** Ownership no user action asked for (a purchase completed elsewhere, launch-time entitlements). */
+  entitled(productIds: readonly string[]): void
   /** Wire the app's store actions. Idempotent while connected. */
   connect(register: () => PyreonPaymentActions): void
   /**
-   * Trigger a purchase via the injected actions and enter the purchasing
-   * state. A TOTAL no-op (no state change) when not connected.
+   * Start a purchase (`purchaseStarted`) and hand it to the injected actions. A TOTAL no-op (no state
+   * change) when not connected.
    */
   purchase(productId: string): void
-  /** Trigger a restore via the injected actions (the restore begins here). No-op when not connected. */
+  /** Start a restore (`restoreStarted`) and hand it to the injected actions. No-op when not connected. */
   restore(): void
   /**
    * Connect the platform's own store for `productIds`: StoreKit 2 on iOS (products, purchase, restore, and
@@ -123,86 +145,157 @@ export const WEB_STORE_UNAVAILABLE =
 
 let warnedNoWebStore = false
 
+/** Who reported the current `error`: a purchase, the catalog, or anything else. */
+type ErrorOwner = PyreonPurchase | 'catalog' | 'other' | null
+
+type Transitions = Pick<
+  UsePaymentsResult,
+  | 'productsLoaded'
+  | 'productsFailed'
+  | 'purchaseStarted'
+  | 'purchaseSucceeded'
+  | 'purchaseFailed'
+  | 'restoreStarted'
+  | 'restored'
+  | 'restoreFailed'
+  | 'entitled'
+>
+
+interface PaymentSignals {
+  products: Signal<PyreonProduct[]>
+  owned: Signal<ReadonlySet<string>>
+  purchasing: Signal<string | null>
+  error: Signal<string | null>
+}
+
+/**
+ * The transitions and the operation bookkeeping behind the stale-result rule (see the header): which
+ * purchase is current, who reported `error`, and how many failures each restore saw before it began.
+ */
+function createTransitions({ products, owned, purchasing, error }: PaymentSignals) {
+  // The latest purchase while it runs: only its result may end `purchasing`.
+  let current: PyreonPurchase | null = null
+  let errorOwner: ErrorOwner = null
+  // Bumped by every recorded failure; a restore remembers the value it began with.
+  let failures = 0
+  const restoreBegan = new WeakMap<PyreonRestore, number>()
+
+  const record = (failure: string, owner: ErrorOwner): void => {
+    failures += 1
+    errorOwner = owner
+    error.set(failure)
+  }
+  const clearError = (): void => {
+    errorOwner = null
+    error.set(null)
+  }
+  const own = (ids: readonly string[]): void => {
+    owned.set(new Set([...owned.peek(), ...ids]))
+  }
+
+  const transitions: Transitions = {
+    productsLoaded(next) {
+      batch(() => {
+        products.set([...next])
+        if (errorOwner === 'catalog') clearError()
+      })
+    },
+    productsFailed(failure) {
+      record(failure, 'catalog')
+    },
+    purchaseStarted(productId) {
+      const p: PyreonPurchase = Object.freeze({ kind: 'purchase', productId })
+      current = p
+      batch(() => {
+        purchasing.set(productId)
+        clearError()
+      })
+
+      return p
+    },
+    purchaseSucceeded(p) {
+      batch(() => {
+        own([p.productId])
+        if (current === p) {
+          current = null
+          purchasing.set(null)
+        }
+        if (errorOwner === p) clearError()
+      })
+    },
+    purchaseFailed(p, failure) {
+      if (current !== p) return
+      current = null
+      batch(() => {
+        record(failure, p)
+        purchasing.set(null)
+      })
+    },
+    restoreStarted() {
+      const r: PyreonRestore = Object.freeze({ kind: 'restore' })
+      restoreBegan.set(r, failures)
+
+      return r
+    },
+    restored(r, productIds) {
+      batch(() => {
+        own(productIds)
+        if (restoreBegan.get(r) === failures) clearError()
+      })
+    },
+    restoreFailed(_r, failure) {
+      record(failure, 'other')
+    },
+    entitled(productIds) {
+      own(productIds)
+    },
+  }
+
+  return { transitions, reportMissingStore: (failure: string) => record(failure, 'other') }
+}
+
 /**
  * Reactive purchase-state container — the web half of the cross-platform
  * `usePayments` story. See the header for the exact native mirror contract.
  */
 export function usePayments(): UsePaymentsResult {
-  const products = signal<PyreonProduct[]>([])
-  const owned = signal<ReadonlySet<string>>(new Set())
-  const purchasing = signal<string | null>(null)
-  const error = signal<string | null>(null)
-
+  const signals: PaymentSignals = {
+    products: signal<PyreonProduct[]>([]),
+    owned: signal<ReadonlySet<string>>(new Set()),
+    purchasing: signal<string | null>(null),
+    error: signal<string | null>(null),
+  }
+  const { transitions, reportMissingStore } = createTransitions(signals)
   let actions: PyreonPaymentActions | null = null
-  // Bumped by every recorded failure: a result compares it with the value when its operation began.
-  let failures = 0
-  // `failures` when the latest `restore()` began; null when no restore is waiting.
-  let restoreBegan: number | null = null
-
-  const record = (failure: string): void => {
-    failures += 1
-    error.set(failure)
-  }
-
-  const purchaseStarted = (productId: string): void => {
-    batch(() => {
-      purchasing.set(productId)
-      error.set(null)
-    })
-  }
 
   return {
     get products() {
-      return products()
+      return signals.products()
     },
     get ownedProductIds() {
-      return owned()
+      return signals.owned()
     },
     get purchasing() {
-      return purchasing()
+      return signals.purchasing()
     },
     get error() {
-      return error()
+      return signals.error()
     },
     owns(productId) {
-      return owned().has(productId)
+      return signals.owned().has(productId)
     },
-    productsLoaded(next) {
-      products.set([...next])
-    },
-    purchaseStarted,
-    purchaseSucceeded(productId) {
-      batch(() => {
-        owned.set(new Set([...owned.peek(), productId]))
-        if (purchasing.peek() === productId) purchasing.set(null)
-      })
-    },
-    purchaseFailed(failure) {
-      batch(() => {
-        record(failure)
-        purchasing.set(null)
-      })
-    },
-    restored(productIds) {
-      batch(() => {
-        owned.set(new Set([...owned.peek(), ...productIds]))
-        if (restoreBegan !== null && restoreBegan === failures) error.set(null)
-      })
-      restoreBegan = null
-    },
+    ...transitions,
     connect(register) {
       if (actions !== null) return
       actions = register()
     },
     purchase(productId) {
       if (actions === null) return
-      purchaseStarted(productId)
-      actions.purchase(productId)
+      actions.purchase(transitions.purchaseStarted(productId))
     },
     restore() {
       if (actions === null) return
-      restoreBegan = failures
-      actions.restore()
+      actions.restore(transitions.restoreStarted())
     },
     connectStore(_productIds) {
       if (actions !== null) return
@@ -210,7 +303,7 @@ export function usePayments(): UsePaymentsResult {
         warnedNoWebStore = true
         console.warn(`[Pyreon] usePayments.${WEB_STORE_UNAVAILABLE}`)
       }
-      record(WEB_STORE_UNAVAILABLE)
+      reportMissingStore(WEB_STORE_UNAVAILABLE)
     },
   }
 }

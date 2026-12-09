@@ -7013,23 +7013,50 @@ onMount(() => push.start((handlers) => {
   },
 
   'hooks/usePayments': {
-    signature: '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
-    example: `// The platform store (StoreKit 2 on iOS):
-const pay = usePayments()
-<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
+    signature: '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(products): void; productsFailed(failure: string): void; purchaseStarted(id): PyreonPurchase; purchaseSucceeded(purchase): void; purchaseFailed(purchase, failure: string): void; restoreStarted(): PyreonRestore; restored(restore, ids): void; restoreFailed(restore, failure: string): void; entitled(ids): void; connect(register: () => { purchase(purchase: PyreonPurchase): void; restore(restore: PyreonRestore): void }): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
+    example: `// Your own provider (any target). Each action reports its result WITH the operation it was handed.
+declare const store: {
+  buy(productId: string): Promise<void>
+  restorePurchases(): Promise<string[]>
+}
 
-// Your own provider (any target):
-onMount(() => pay.connect({
-  purchase: (id) => store.buy(id).then(() => pay.purchaseSucceeded(id)).catch((e) => pay.purchaseFailed(e)),
-  restore: () => store.restorePurchases().then((ids) => pay.restored(ids)),
-}))
-<Button disabled={() => pay.owns('pro')} onPress={() => pay.purchase('pro')}>Buy Pro — {product.price}</Button>`,
-    notes: 'In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). Store results arrive late, so each writes only state still its own: `error` is cleared only by a result whose operation began after the last failure, and `purchasing` only by the purchase it names (the same rule on web, iOS and Android). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. `connectStore(productIds)` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (`Product.products(for:)` in the given order, `Product.purchase()` with verified transactions finished, ownership from `Transaction.currentEntitlements` at connect and on `restore()`, `Transaction.updates` for the container lifetime), proven on the iOS Simulator against a local `.storekit` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): `connectStore` sets `error` and the compiler warns. The web has no platform store: `connectStore` sets `error` and warns once in development. See also: useAuth, useSecureStorage, useBackgroundTasks.',
-    mistakes: `- Calling \`purchase(id)\` before \`connect(actions)\` — it is a total no-op (does not even set \`purchasing\`) rather than an error, so a missing \`connect()\` call silently does nothing
-- Assuming a late result clears \`error\` — a result clears it only when no failure was recorded after its operation began: \`purchaseStarted\` clears it, \`restored(ids)\` clears it only when it completes a \`restore()\` that began before the failure, and \`productsLoaded\`, \`purchaseSucceeded\` and a \`restored(ids)\` no \`restore()\` started never do. So a slow restore or catalog never wipes the failure of a purchase made meanwhile; route user restores through \`restore()\` so the container knows when they began
+function Paywall() {
+  const pay = usePayments()
+  onMount(() =>
+    pay.connect(() => ({
+      purchase: (p) =>
+        store.buy(p.productId).then(
+          () => pay.purchaseSucceeded(p),
+          (e: unknown) => pay.purchaseFailed(p, String(e)),
+        ),
+      restore: (r) =>
+        store.restorePurchases().then(
+          (ids) => pay.restored(r, ids),
+          (e: unknown) => pay.restoreFailed(r, String(e)),
+        ),
+    })),
+  )
+
+  return (
+    <div>
+      <button onClick={() => pay.purchase('pro')}>{pay.purchasing === 'pro' ? 'Buying…' : 'Buy Pro'}</button>
+      <button onClick={() => pay.restore()}>Restore purchases</button>
+      <p>{pay.owns('pro') ? 'Pro unlocked' : pay.error}</p>
+    </div>
+  )
+}
+
+// The platform store (StoreKit 2 on iOS) needs no actions: pay.connectStore(['pro', 'coins'])`,
+    notes: `In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native \`PyreonPayments\` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — \`connect(() => actions)\` hands the container your \`{ purchase, restore }\` implementations, and \`purchase(id)\`/\`restore()\` start the operation and hand it to them. \`purchase(id)\` is a TOTAL no-op when not connected — it does not even enter the purchasing state. \`connect\` is idempotent (a second call while already connected is a no-op). EVERY RESULT NAMES ITS OPERATION: \`purchaseStarted(id)\` returns a \`PyreonPurchase\` and \`restoreStarted()\` a \`PyreonRestore\`; your action receives it and reports with it (\`purchaseSucceeded(p)\`, \`purchaseFailed(p, failure)\`, \`restored(r, ids)\`, \`restoreFailed(r, failure)\`); a catalog reports \`productsLoaded\`/\`productsFailed\`, and ownership no user asked for (a purchase made elsewhere, launch-time entitlements) goes to \`entitled(ids)\`. Each result then writes only the state still its own, the same on every target: \`purchasing\` belongs to the latest purchase, so an older purchase's result never ends it; a stale purchase FAILURE is dropped (the newer purchase cleared \`error\` when it began and owns the spinner) while a stale SUCCESS still grants ownership; \`error\` is cleared by a new purchase starting, by a restore that began AFTER the last failure, by a catalog after a catalog failure, and by the success of the purchase that reported it (Ask to Buy: pending, then the approval) — never by anything else. \`ownedProductIds\` only grows, so a refund or an expired subscription stays owned until the container is recreated. \`price\` is a pre-formatted STRING (the store formats it per storefront) on every target. \`connectStore(productIds)\` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (\`Product.products(for:)\` in the given order, \`Product.purchase()\` with verified transactions finished, ownership from \`Transaction.currentEntitlements\` at connect and on \`restore()\`, \`Transaction.updates\` for the container lifetime, an approval completing the purchase StoreKit left pending), proven on the iOS Simulator against a local \`.storekit\` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): \`connectStore\` sets \`error\` and the compiler warns. The web has no platform store: \`connectStore\` sets \`error\` and warns once in development. See also: useAuth, useSecureStorage, useBackgroundTasks.`,
+    mistakes: `- Calling \`purchase(id)\` before \`connect(() => actions)\` — it is a total no-op (does not even set \`purchasing\`) rather than an error, so a missing \`connect()\` call silently does nothing
+- Passing the actions object to \`connect\` — it takes a REGISTER function, \`connect(() => ({ purchase, restore }))\`, called once
+- Reporting a result without its operation — \`purchaseSucceeded\`/\`purchaseFailed\` take the \`PyreonPurchase\` your \`purchase\` action was handed and \`restored\`/\`restoreFailed\` the \`PyreonRestore\`; that is how a late result of an older operation is kept from ending a newer purchase or wiping its error
+- Reporting a restore failure through \`purchaseFailed\` — use \`restoreFailed(r, failure)\`, which records the failure without touching a purchase in flight
+- Applying launch-time or elsewhere-made ownership with \`restored\` — use \`entitled(ids)\`; it only adds ownership, so it cannot clear the failure of a purchase made while it ran (#5080)
+- Expecting a refund or an expired subscription to drop ownership — \`ownedProductIds\` only grows; recreate the container to re-read entitlements
 - Carrying \`price\` as a number and formatting it yourself — it is already a localized, pre-formatted string on every target; reformatting risks disagreeing with the storefront
-- Expecting \`connectStore\` to work on Android or the web — it is StoreKit 2 on iOS only; Android reports the missing Play Billing edge in \`error\` (and the compiler warns), the web reports that it has no platform store. Wire those targets through \`connect(actions)\`
-- Calling \`connectStore\` after \`connect(actions)\` (or the reverse) — both are idempotent connects, so the second one is a no-op`,
+- Expecting \`connectStore\` to work on Android or the web — it is StoreKit 2 on iOS only; Android reports the missing Play Billing edge in \`error\` (and the compiler warns), the web reports that it has no platform store. Wire those targets through \`connect(() => actions)\`
+- Calling \`connectStore\` after \`connect(() => actions)\` (or the reverse) — both are idempotent connects, so the second one is a no-op`,
   },
 
   'hooks/useBackgroundTasks': {
