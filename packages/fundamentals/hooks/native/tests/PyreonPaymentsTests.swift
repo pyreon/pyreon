@@ -88,6 +88,9 @@ enum PyreonPaymentsTests {
         theSameProductTwice()
         aRestoreOrCatalogFailureDoesNotEndAPurchase()
         catalogClearsOnlyACatalogFailure()
+        aSupersededOperationOfAnyKindWritesNothingButOwnership()
+        aLateSuccessClearsAFailureForTheSameProduct()
+        unknownTokensAreIgnoredWithAWarning()
         if failed > 0 { exit(1) }
         print("[PyreonPaymentsTests] all assertions passed")
     }
@@ -240,7 +243,7 @@ enum PyreonPaymentsTests {
         h.pay.restore()
         h.pay.restoreFailed(h.restores[0], PaymentsFakeError(m: "restore offline"))
         expect(h.pay.purchasing == "pro" && msg(h.pay) == "restore offline", "a restore failure ended the purchase: \(state(h.pay))")
-        h.pay.productsFailed(PaymentsFakeError(m: "catalog offline"))
+        h.pay.productsFailed(h.pay.productsStarted(), PaymentsFakeError(m: "catalog offline"))
         expect(h.pay.purchasing == "pro", "a catalog failure ended the purchase")
         h.pay.entitled(["coins"])
         expect(h.pay.purchasing == "pro" && msg(h.pay) == "catalog offline", "entitled touched more than ownership")
@@ -248,11 +251,71 @@ enum PyreonPaymentsTests {
 
     static func catalogClearsOnlyACatalogFailure() {
         let pay = PyreonPayments()
-        pay.productsFailed(PaymentsFakeError(m: "offline"))
-        pay.productsLoaded([pro])
+        pay.productsFailed(pay.productsStarted(), PaymentsFakeError(m: "offline"))
+        pay.productsLoaded(pay.productsStarted(), [pro])
         expect(pay.error == nil, "a catalog clears the catalog failure")
         pay.purchaseFailed(pay.purchaseStarted("pro"), PaymentsFakeError(m: "declined"))
-        pay.productsLoaded([pro])
+        pay.productsLoaded(pay.productsStarted(), [pro])
         expect(msg(pay) == "declined", "a catalog cleared a purchase failure")
+    }
+
+    /// One rule, three operation kinds: op1 started, op2 started and finished, op1's result arrives late. A late
+    /// failure is dropped; a late success adds only ownership (a catalog has none, so it is dropped whole).
+    static func aSupersededOperationOfAnyKindWritesNothingButOwnership() {
+        typealias Ops = (failOld: () -> Void, succeedOld: () -> Void, finishNew: () -> Void)
+        let kinds: [(kind: String, run: (PyreonPayments) -> Ops, owned: [String], products: [String])] = [
+            ("purchase", { pay in
+                let a = pay.purchaseStarted("pro"); let b = pay.purchaseStarted("coins")
+                return ({ pay.purchaseFailed(a, "old failed") }, { pay.purchaseSucceeded(a) }, { pay.purchaseSucceeded(b) })
+            }, ["coins", "pro"], []),
+            ("restore", { pay in
+                let r1 = pay.restoreStarted(); let r2 = pay.restoreStarted()
+                return ({ pay.restoreFailed(r1, "old failed") }, { pay.restored(r1, ["pro"]) }, { pay.restored(r2, ["coins"]) })
+            }, ["coins", "pro"], []),
+            ("catalog", { pay in
+                let l1 = pay.productsStarted(); let l2 = pay.productsStarted()
+                return ({ pay.productsFailed(l1, "old failed") }, { pay.productsLoaded(l1, [pro]) }, { pay.productsLoaded(l2, [coins]) })
+            }, [], ["coins"]),
+        ]
+        for k in kinds {
+            let failing = PyreonPayments()
+            let f = k.run(failing)
+            f.finishNew(); f.failOld()
+            expect(failing.error == nil && failing.purchasing == nil, "\(k.kind): a late failure was recorded: \(state(failing))")
+            let succeeding = PyreonPayments()
+            let s = k.run(succeeding)
+            s.finishNew(); s.succeedOld()
+            expect(succeeding.ownedProductIds.sorted() == k.owned, "\(k.kind): late success ownership: \(state(succeeding))")
+            expect(succeeding.products.map(\.id) == k.products, "\(k.kind): a late catalog replaced the newer one")
+        }
+    }
+
+    static func aLateSuccessClearsAFailureForTheSameProduct() {
+        let pay = PyreonPayments()
+        let first = pay.purchaseStarted("pro")
+        let second = pay.purchaseStarted("pro")
+        pay.purchaseFailed(second, "second attempt declined")
+        pay.purchaseSucceeded(first)
+        expect(pay.owns("pro") && pay.error == nil, "the user owns the product but its failure is still shown: \(state(pay))")
+    }
+
+    static func unknownTokensAreIgnoredWithAWarning() {
+        var warnings: [String] = []
+        let pay = PyreonPayments()
+        pay.warn = { warnings.append($0) }
+        let other = PyreonPayments()
+        other.warn = { _ in }
+        pay.purchaseFailed(pay.purchaseStarted("pro"), "declined")
+        pay.restored(other.restoreStarted(), ["coins"])
+        expect(msg(pay) == nil && err(pay) == .store("declined"), "another container's restore cleared this one's failure: \(state(pay))")
+        expect(!pay.owns("coins"), "another container's restore granted ownership")
+        expect(warnings.count == 1 && warnings[0].contains("[Pyreon] usePayments.restored: this PyreonRestore was not issued by this container"),
+               "no warning for an unknown token: \(warnings)")
+        let b = pay.purchaseStarted("coins")
+        let stale = pay.purchaseStarted("pro")
+        _ = b
+        pay.purchaseFailed(pay.purchaseStarted("coins"), "x")
+        pay.purchaseFailed(stale, "late")
+        expect(warnings.count == 1, "a stale token this container issued warned: \(warnings)")
     }
 }

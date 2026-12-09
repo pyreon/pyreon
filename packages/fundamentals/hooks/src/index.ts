@@ -75,6 +75,7 @@ export { usePayments } from './usePayments'
 export type {
   PyreonPaymentActions,
   PyreonProduct,
+  PyreonProductsLoad,
   PyreonPurchase,
   PyreonRestore,
   UsePaymentsResult,

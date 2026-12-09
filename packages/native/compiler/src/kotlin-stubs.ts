@@ -2509,22 +2509,29 @@ fun rememberPyreonBackgroundTasks(): PyreonBackgroundTasks = PyreonBackgroundTas
 })
 
 class PyreonProduct(val id: String, val displayName: String, val price: String)
-class PyreonPurchase(val productId: String)
-class PyreonRestore
+class PyreonPurchase internal constructor(val productId: String)
+class PyreonRestore internal constructor()
+class PyreonProductsLoad internal constructor()
+class PyreonPaymentActions(val purchase: (PyreonPurchase) -> Unit, val restore: (PyreonRestore) -> Unit)
 class PyreonPayments {
   val products = mutableStateOf<List<PyreonProduct>>(emptyList())
   val ownedProductIds = mutableStateOf<Set<String>>(emptySet())
   val purchasing = mutableStateOf<String?>(null)
   val error = mutableStateOf<Throwable?>(null)
   fun owns(productId: String): Boolean = false
-  fun productsLoaded(products: List<PyreonProduct>) {}
-  fun productsFailed(failure: Throwable) {}
+  fun connect(register: () -> PyreonPaymentActions) {}
+  fun productsStarted(): PyreonProductsLoad = PyreonProductsLoad()
+  fun productsLoaded(load: PyreonProductsLoad, products: List<PyreonProduct>) {}
+  fun productsFailed(load: PyreonProductsLoad, failure: Throwable) {}
+  fun productsFailed(load: PyreonProductsLoad, message: String) {}
   fun purchaseStarted(productId: String): PyreonPurchase = PyreonPurchase(productId)
   fun purchaseSucceeded(purchase: PyreonPurchase) {}
   fun purchaseFailed(purchase: PyreonPurchase, failure: Throwable) {}
+  fun purchaseFailed(purchase: PyreonPurchase, message: String) {}
   fun restoreStarted(): PyreonRestore = PyreonRestore()
   fun restored(restore: PyreonRestore, productIds: List<String>) {}
   fun restoreFailed(restore: PyreonRestore, failure: Throwable) {}
+  fun restoreFailed(restore: PyreonRestore, message: String) {}
   fun entitled(productIds: List<String>) {}
   fun purchase(productId: String) {}
   fun restore() {}

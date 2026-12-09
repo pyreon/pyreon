@@ -2339,12 +2339,7 @@ const payments = usePayments()
 
 `connectStore(productIds)` connects the platform store with no app code. On iOS it is StoreKit 2: products load in the order you pass them, `purchase(id)` runs `Product.purchase()` and finishes the verified transaction, ownership comes from the store's current entitlements (at connect and on `restore()`), and transaction updates are listened to while the container lives. Android has no Google Play Billing edge yet, because testing Billing needs a Play Console account: there `connectStore` sets `error` and the compiler warns. The web has no platform store, so `connectStore` sets `error` and warns once in development; use `connect(actions)` with your payment provider on those targets.
 
-**Every result names its operation.** Store work is asynchronous, so a result can arrive after the user has moved on. `purchase(id)` and `restore()` start an operation (`purchaseStarted(id)` returns a `PyreonPurchase`, `restoreStarted()` a `PyreonRestore`) and hand it to your action, which reports its result with it. Each result then writes only the state that is still its own, the same on web, iOS and Android:
-
-- `purchasing` belongs to the latest purchase. A result of an older purchase never ends it, including an earlier attempt at the same product.
-- `error` holds the latest failure. Starting a purchase clears it. Otherwise only a result of the operation that owns it clears it: a restore that began after the last failure, a catalog after a catalog failure, or the success of the purchase that reported it (Ask to Buy: `pending`, then the approval). A restore or catalog that was still running when a purchase failed keeps that failure on screen.
-- A late failure of an older purchase is dropped, because the newer purchase cleared `error` and owns the spinner. A late success still grants ownership.
-- `restoreFailed(r, failure)` and `productsFailed(failure)` record a failure without touching a purchase in flight. Ownership no user asked for (a purchase made on another device, launch-time entitlements) goes to `entitled(ids)`, which changes nothing else.
+**Every result names its operation.** A purchase, a restore and a catalog load each start with a token (`purchaseStarted(id)`, `restoreStarted()`, `productsStarted()`); `purchase(id)` and `restore()` hand it to your action, which reports its result with it. A result of an operation that a newer one of the same kind superseded is dropped, so a slow restore or catalog never wipes the failure of a purchase made meanwhile, and an older purchase never ends a newer one. The full rule, with what clears `error`, is in the [usePayments reference](/docs/reference/hooks#usepayments-hook).
 
 ```tsx
 pay.connect(() => ({

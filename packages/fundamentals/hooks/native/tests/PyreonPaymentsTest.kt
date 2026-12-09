@@ -38,13 +38,13 @@ fun testPayProductsLoaded() {
         PyreonProduct("pro", "Pro", "$4.99"),
         PyreonProduct("max", "Max", "$9.99"),
     )
-    pay.productsFailed(RuntimeException("offline"))
-    pay.productsLoaded(products)
+    pay.productsFailed(pay.productsStarted(), RuntimeException("offline"))
+    pay.productsLoaded(pay.productsStarted(), products)
     check(pay.products.value == products) { "products loaded" }
     check(pay.products.value[0].price == "$4.99") { "price carried" }
     check(pay.error.value == null) { "a catalog clears the catalog failure" }
     pay.purchaseFailed(pay.purchaseStarted("pro"), RuntimeException("declined"))
-    pay.productsLoaded(products)
+    pay.productsLoaded(pay.productsStarted(), products)
     check(pay.error.value?.message == "declined") { "a catalog cleared a purchase failure" }
 }
 
@@ -194,7 +194,7 @@ fun testPayRestoreOrCatalogFailureDoesNotEndAPurchase() {
     h.pay.restore()
     h.pay.restoreFailed(h.restores[0], RuntimeException("restore offline"))
     check(h.pay.purchasing.value == "pro" && h.pay.error.value?.message == "restore offline") { "a restore failure ended the purchase: ${payState(h.pay)}" }
-    h.pay.productsFailed(RuntimeException("catalog offline"))
+    h.pay.productsFailed(h.pay.productsStarted(), RuntimeException("catalog offline"))
     check(h.pay.purchasing.value == "pro") { "a catalog failure ended the purchase" }
     h.pay.entitled(listOf("coins"))
     check(h.pay.purchasing.value == "pro" && h.pay.error.value?.message == "catalog offline") { "entitled touched more than ownership" }
@@ -204,7 +204,7 @@ fun testPayBackgroundResultsNeverClearAPurchaseFailure() {
     val h = PayHeld()
     h.pay.purchase("ghost")
     h.pay.purchaseFailed(h.purchases[0], RuntimeException("unknown product"))
-    h.pay.productsLoaded(listOf(PyreonProduct("pro", "Pro", "$4.99")))
+    h.pay.productsLoaded(h.pay.productsStarted(), listOf(PyreonProduct("pro", "Pro", "$4.99")))
     h.pay.entitled(listOf("pro"))
     check(h.pay.error.value?.message == "unknown product" && h.pay.owns("pro")) { "a background result cleared the failure: ${payState(h.pay)}" }
 }
@@ -223,6 +223,84 @@ fun testPayPendingApprovalClearsOnlyItsOwnError() {
     k.pay.purchaseFailed(k.purchases[1], RuntimeException("declined"))
     k.pay.purchaseSucceeded(k.purchases[0])
     check(k.pay.error.value?.message == "declined") { "a late approval cleared a newer failure: ${payState(k.pay)}" }
+}
+
+/** One rule, three operation kinds: op1 started, op2 started and finished, op1's result arrives late. */
+fun testPaySupersededOperationOfAnyKindWritesNothingButOwnership() {
+    class Ops(val failOld: () -> Unit, val succeedOld: () -> Unit, val finishNew: () -> Unit)
+    val pro = PyreonProduct("pro", "Pro", "$4.99")
+    val coins = PyreonProduct("coins", "Coins", "$0.99")
+    val kinds: List<Triple<String, (PyreonPayments) -> Ops, Pair<List<String>, List<String>>>> = listOf(
+        Triple("purchase", { pay: PyreonPayments ->
+            val a = pay.purchaseStarted("pro")
+            val b = pay.purchaseStarted("coins")
+            Ops({ pay.purchaseFailed(a, "old failed") }, { pay.purchaseSucceeded(a) }, { pay.purchaseSucceeded(b) })
+        }, listOf("coins", "pro") to emptyList()),
+        Triple("restore", { pay: PyreonPayments ->
+            val r1 = pay.restoreStarted()
+            val r2 = pay.restoreStarted()
+            Ops({ pay.restoreFailed(r1, "old failed") }, { pay.restored(r1, listOf("pro")) }, { pay.restored(r2, listOf("coins")) })
+        }, listOf("coins", "pro") to emptyList()),
+        Triple("catalog", { pay: PyreonPayments ->
+            val l1 = pay.productsStarted()
+            val l2 = pay.productsStarted()
+            Ops({ pay.productsFailed(l1, "old failed") }, { pay.productsLoaded(l1, listOf(pro)) }, { pay.productsLoaded(l2, listOf(coins)) })
+        }, emptyList<String>() to listOf("coins")),
+    )
+    for ((kind, run, expected) in kinds) {
+        val failing = PyreonPayments()
+        run(failing).let { it.finishNew(); it.failOld() }
+        check(failing.error.value == null && failing.purchasing.value == null) { "$kind: a late failure was recorded: ${payState(failing)}" }
+        val succeeding = PyreonPayments()
+        run(succeeding).let { it.finishNew(); it.succeedOld() }
+        check(succeeding.ownedProductIds.value.sorted() == expected.first) { "$kind: late success ownership: ${payState(succeeding)}" }
+        check(succeeding.products.value.map { it.id } == expected.second) { "$kind: a late catalog replaced the newer one" }
+    }
+}
+
+fun testPayLateSuccessClearsAFailureForTheSameProduct() {
+    val pay = PyreonPayments()
+    val first = pay.purchaseStarted("pro")
+    val second = pay.purchaseStarted("pro")
+    pay.purchaseFailed(second, "second attempt declined")
+    pay.purchaseSucceeded(first)
+    check(pay.owns("pro") && pay.error.value == null) { "the user owns the product but its failure is still shown: ${payState(pay)}" }
+}
+
+fun testPayUnknownTokensAreIgnoredWithAWarning() {
+    val warnings = mutableListOf<String>()
+    val pay = PyreonPayments()
+    pay.warn = { warnings.add(it) }
+    val other = PyreonPayments()
+    other.warn = {}
+    pay.purchaseFailed(pay.purchaseStarted("pro"), "declined")
+    pay.restored(other.restoreStarted(), listOf("coins"))
+    check(pay.error.value?.message == "declined") { "another container's restore cleared this one's failure: ${payState(pay)}" }
+    check(!pay.owns("coins")) { "another container's restore granted ownership" }
+    check(warnings.size == 1 && warnings[0].contains("[Pyreon] usePayments.restored: this PyreonRestore was not issued by this container")) {
+        "no warning for an unknown token: $warnings"
+    }
+    val stale = pay.purchaseStarted("pro")
+    pay.purchaseStarted("coins")
+    pay.purchaseFailed(stale, "late")
+    check(warnings.size == 1) { "a stale token this container issued warned: $warnings" }
+}
+
+/** The transitions are @Synchronized: eight threads buying distinct products lose no ownership write. */
+fun testPayTransitionsAreSafeFromManyThreads() {
+    val pay = PyreonPayments()
+    val threads = (0 until 8).map { t ->
+        Thread {
+            repeat(2000) { i ->
+                val p = pay.purchaseStarted("p$t-$i")
+                pay.purchaseSucceeded(p)
+                pay.restored(pay.restoreStarted(), listOf("r$t-$i"))
+            }
+        }
+    }
+    threads.forEach { it.start() }
+    threads.forEach { it.join() }
+    check(pay.ownedProductIds.value.size == 8 * 2000 * 2) { "concurrent transitions lost writes: ${pay.ownedProductIds.value.size} of ${8 * 2000 * 2}" }
 }
 
 fun main() {
@@ -244,5 +322,9 @@ fun main() {
     testPayRestoreOrCatalogFailureDoesNotEndAPurchase()
     testPayBackgroundResultsNeverClearAPurchaseFailure()
     testPayPendingApprovalClearsOnlyItsOwnError()
+    testPaySupersededOperationOfAnyKindWritesNothingButOwnership()
+    testPayLateSuccessClearsAFailureForTheSameProduct()
+    testPayUnknownTokensAreIgnoredWithAWarning()
+    testPayTransitionsAreSafeFromManyThreads()
     println("[PyreonPaymentsTest] all smoke tests passed")
 }

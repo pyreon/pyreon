@@ -23,6 +23,8 @@ import XCTest
 final class CountingStoreKitStore: PyreonPaymentStore {
     private let real = PyreonStoreKitPaymentStore()
     private(set) var finishedEntitlementReads = 0
+    /// What the latest finished entitlement read returned.
+    private(set) var lastEntitlements: [String] = []
 
     func loadProducts(_ ids: [String], _ done: @escaping (Result<[PyreonProduct], PyreonPaymentsError>) -> Void) {
         real.loadProducts(ids, done)
@@ -33,6 +35,7 @@ final class CountingStoreKitStore: PyreonPaymentStore {
     func currentEntitlements(_ done: @escaping ([String]) -> Void) {
         real.currentEntitlements { [weak self] owned in
             done(owned)
+            self?.lastEntitlements = owned
             self?.finishedEntitlementReads += 1
         }
     }
@@ -123,9 +126,12 @@ final class StoreKitPaymentsTests: XCTestCase {
         fresh.connectStore([pro, coins], store: store)
         try await waitFor("ownership restored from the store at connect", fresh) { fresh.owns(pro) }
         try await waitFor("the connect-time entitlement read", fresh) { store.finishedEntitlementReads == 1 }
+        // A user restore reads StoreKit's entitlements again: the store itself still reports the purchase, and
+        // the completed restore leaves the container owning it with no error.
         fresh.restore()
         try await waitFor("restore() to finish", fresh) { store.finishedEntitlementReads == 2 }
-        XCTAssertTrue(fresh.owns(pro), "restore() dropped the owned product: \(describe(fresh))")
+        XCTAssertEqual(store.lastEntitlements, [pro], "the restore's entitlement read did not return the purchase")
+        XCTAssertTrue(fresh.owns(pro), "the container does not own the restored product: \(describe(fresh))")
         XCTAssertNil(fresh.error, describe(fresh))
     }
 

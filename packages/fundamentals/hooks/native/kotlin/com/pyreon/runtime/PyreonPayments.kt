@@ -47,11 +47,19 @@ public data class PyreonProduct(
 
 /** One purchase attempt, handed out by [PyreonPayments.purchaseStarted]. Report its
  * result with it: [PyreonPayments.purchaseSucceeded] / [PyreonPayments.purchaseFailed]. */
-public class PyreonPurchase internal constructor(public val productId: String)
+public class PyreonPurchase internal constructor(
+    public val productId: String,
+    /** The container that issued it: a token from another container is unknown there. */
+    internal val owner: PyreonPayments,
+)
 
 /** One restore, handed out by [PyreonPayments.restoreStarted]. Report its result with
  * it: [PyreonPayments.restored] / [PyreonPayments.restoreFailed]. */
-public class PyreonRestore internal constructor(internal val began: Int)
+public class PyreonRestore internal constructor(internal val began: Int, internal val owner: PyreonPayments)
+
+/** One catalog load, handed out by [PyreonPayments.productsStarted]. Report its result
+ * with it: [PyreonPayments.productsLoaded] / [PyreonPayments.productsFailed]. */
+public class PyreonProductsLoad internal constructor(internal val owner: PyreonPayments)
 
 /** The store actions the app wires (Billing-backed). Returned by the app's
  * `register` so the container can drive `purchase` / `restore` without
@@ -77,20 +85,21 @@ public class PyreonPaymentsStoreUnavailable(productIds: List<String>) :
  * result can arrive after the user has moved on. [purchaseStarted] /
  * [restoreStarted] hand out a token the result must present, and each result
  * writes only the state that is still its own — the same on web, iOS and Android:
- *  - [purchasing] belongs to the latest purchase; a result of an older one, or
- *    ownership from elsewhere ([entitled]), leaves it alone.
- *  - [error] holds the latest failure. A new purchase clears it. Otherwise only
- *    a result of the operation that owns it does: a restore that began after the
- *    last failure, a catalog after a catalog failure, the purchase that reported
- *    it (a pending purchase, then its approval).
- *  - A stale purchase failure is dropped: the newer purchase owns the spinner and
- *    the error slot. A stale success still grants ownership.
+ *  - one rule for purchases, restores and catalog loads: a result of an operation
+ *    that a newer operation of the same kind superseded is dropped, except the
+ *    ownership a success grants;
+ *  - [error] is cleared by a new purchase, or by a result of the latest operation
+ *    whose kind owns it (a restore that began after the last failure, a catalog
+ *    after a catalog failure, a success for the product whose purchase failed —
+ *    a pending purchase's approval included);
+ *  - a token another container issued is ignored with a warning;
  *  - [ownedProductIds] only grows: a refund or an expired subscription stays
  *    owned until the container is recreated (a known limit).
+ * The authoritative statement is the `usePayments` manifest entry.
  *
- * Threading: the transitions may be called from any thread (a Billing callback
- * thread included). Each one runs under the container's lock, so the operation
- * bookkeeping stays consistent, and the state writes are Compose snapshot writes.
+ * Threading: the transitions are `@Synchronized` on the container, so they may be
+ * called from a Billing callback thread; concurrent calls do not lose a write
+ * (PyreonPaymentsTest runs them from eight threads).
  */
 public class PyreonPayments {
     /** The available products (loaded from the store). */
@@ -105,8 +114,13 @@ public class PyreonPayments {
     /** The latest failure, or null (see the rule above for what clears it). */
     public val error: MutableState<Throwable?> = mutableStateOf(null)
 
-    /** The latest purchase while it runs: only its result may end [purchasing]. */
+    /** The latest operation of each kind while it runs: only its result may write the state that kind owns. */
     private var current: PyreonPurchase? = null
+    private var latestRestore: PyreonRestore? = null
+    private var latestLoad: PyreonProductsLoad? = null
+
+    /** Where an unknown token is reported (stderr, which Android logs; the tests capture it). */
+    internal var warn: (String) -> Unit = { System.err.println(it) }
 
     /** Who reported the current [error]: a [PyreonPurchase], [CATALOG], or [OTHER]. */
     private var errorOwner: Any? = null
@@ -119,69 +133,102 @@ public class PyreonPayments {
 
     // MARK: - Pure state-machine transitions
 
-    /** Record the loaded catalog. Clears [error] only when it is a catalog failure. */
+    /** Whether this container issued the token owned by [owner]; warns about one it did not. */
+    private fun known(owner: PyreonPayments, token: String, method: String): Boolean {
+        if (owner === this) return true
+        warn(
+            "[Pyreon] usePayments.$method: this $token was not issued by this container (it came from another " +
+                "PyreonPayments), so the result was ignored. Report a result with the token your action was handed.",
+        )
+        return false
+    }
+
+    /** Begin a catalog load. */
     @Synchronized
-    public fun productsLoaded(products: List<PyreonProduct>) {
+    public fun productsStarted(): PyreonProductsLoad = PyreonProductsLoad(this).also { latestLoad = it }
+
+    /** The catalog loaded. Applied only for the latest load; clears [error] when it is a catalog failure. */
+    @Synchronized
+    public fun productsLoaded(load: PyreonProductsLoad, products: List<PyreonProduct>) {
+        if (!known(load.owner, "PyreonProductsLoad", "productsLoaded") || load !== latestLoad) return
+        latestLoad = null
         this.products.value = products
         if (errorOwner === CATALOG) clearError()
     }
 
-    /** Record that the catalog could not be loaded. */
+    /** The catalog could not be loaded. Recorded only for the latest load. */
     @Synchronized
-    public fun productsFailed(failure: Throwable) {
+    public fun productsFailed(load: PyreonProductsLoad, failure: Throwable) {
+        if (!known(load.owner, "PyreonProductsLoad", "productsFailed") || load !== latestLoad) return
+        latestLoad = null
         record(failure, CATALOG)
     }
+
+    /** [productsFailed] with a message, as shared source reports it. */
+    public fun productsFailed(load: PyreonProductsLoad, message: String): Unit = productsFailed(load, RuntimeException(message))
 
     /** Begin a purchase of [productId]: it becomes [purchasing], [error] clears. */
     @Synchronized
     public fun purchaseStarted(productId: String): PyreonPurchase {
-        val p = PyreonPurchase(productId)
+        val p = PyreonPurchase(productId, this)
         current = p
         purchasing.value = productId
         clearError()
         return p
     }
 
-    /** The purchase completed: its product is owned. Clears [purchasing] when it is
-     * still the latest purchase, and [error] when this purchase reported it. */
+    /** The purchase completed: its product is owned. Clears [purchasing] when it is still the
+     * latest purchase, and [error] when it is a purchase failure for the same product. */
     @Synchronized
     public fun purchaseSucceeded(purchase: PyreonPurchase) {
+        if (!known(purchase.owner, "PyreonPurchase", "purchaseSucceeded")) return
         ownedProductIds.value = ownedProductIds.value + purchase.productId
         if (current === purchase) {
             current = null
             purchasing.value = null
         }
-        if (errorOwner === purchase) clearError()
+        val owner = errorOwner
+        if (owner is PyreonPurchase && owner.productId == purchase.productId) clearError()
     }
 
     /** The purchase failed: records [failure] and clears [purchasing], only when it is
      * still the latest purchase (an older purchase's failure is dropped). */
     @Synchronized
     public fun purchaseFailed(purchase: PyreonPurchase, failure: Throwable) {
-        if (current !== purchase) return
+        if (!known(purchase.owner, "PyreonPurchase", "purchaseFailed") || current !== purchase) return
         current = null
         record(failure, purchase)
         purchasing.value = null
     }
 
+    /** [purchaseFailed] with a message, as shared source reports it. */
+    public fun purchaseFailed(purchase: PyreonPurchase, message: String): Unit = purchaseFailed(purchase, RuntimeException(message))
+
     /** Begin a restore. */
     @Synchronized
-    public fun restoreStarted(): PyreonRestore = PyreonRestore(failures)
+    public fun restoreStarted(): PyreonRestore = PyreonRestore(failures, this).also { latestRestore = it }
 
-    /** The restore completed: its ids are owned. Clears [error] when no failure was
-     * recorded after this restore began. */
+    /** The restore completed: its ids are owned. When it is still the latest restore,
+     * clears [error] if no failure was recorded after it began. */
     @Synchronized
     public fun restored(restore: PyreonRestore, productIds: List<String>) {
+        if (!known(restore.owner, "PyreonRestore", "restored")) return
+        val latest = restore === latestRestore
+        if (latest) latestRestore = null
         ownedProductIds.value = ownedProductIds.value + productIds
-        if (restore.began == failures) clearError()
+        if (latest && restore.began == failures) clearError()
     }
 
-    /** The restore failed: records [failure]. */
-    @Suppress("UNUSED_PARAMETER")
+    /** The restore failed: records [failure], only when it is still the latest restore. */
     @Synchronized
     public fun restoreFailed(restore: PyreonRestore, failure: Throwable) {
+        if (!known(restore.owner, "PyreonRestore", "restoreFailed") || restore !== latestRestore) return
+        latestRestore = null
         record(failure, OTHER)
     }
+
+    /** [restoreFailed] with a message, as shared source reports it. */
+    public fun restoreFailed(restore: PyreonRestore, message: String): Unit = restoreFailed(restore, RuntimeException(message))
 
     /** Ownership no user action asked for (a purchase completed elsewhere,
      * launch-time entitlements). Touches nothing else. */

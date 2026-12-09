@@ -58,12 +58,12 @@ describe('usePayments — the web half of PyreonPayments', () => {
 
   it('productsLoaded records the catalog, clears a catalog failure and keeps any other', () => {
     const pay = usePayments()
-    pay.productsFailed('offline')
-    pay.productsLoaded([pro, team])
+    pay.productsFailed(pay.productsStarted(), 'offline')
+    pay.productsLoaded(pay.productsStarted(), [pro, team])
     expect(pay.products.map((p) => p.id)).toEqual(['pro', 'team'])
     expect(pay.error).toBeNull()
     pay.purchaseFailed(pay.purchaseStarted('pro'), 'declined')
-    pay.productsLoaded([pro])
+    pay.productsLoaded(pay.productsStarted(), [pro])
     expect(pay.error).toBe('declined')
   })
 
@@ -221,7 +221,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.restore()
       pay.restoreFailed(restores[0]!, 'restore offline')
       expect(state(pay)).toEqual({ owned: [], purchasing: 'pro', error: 'restore offline' })
-      pay.productsFailed('catalog offline')
+      pay.productsFailed(pay.productsStarted(), 'catalog offline')
       expect(state(pay)).toEqual({ owned: [], purchasing: 'pro', error: 'catalog offline' })
     })
 
@@ -229,9 +229,9 @@ describe('usePayments — the web half of PyreonPayments', () => {
       const { pay, purchases } = held()
       pay.purchase('ghost')
       pay.purchaseFailed(purchases[0]!, 'unknown product')
-      pay.productsLoaded([pro])
-      pay.entitled(['pro'])
-      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: 'unknown product' })
+      pay.productsLoaded(pay.productsStarted(), [pro])
+      pay.entitled(['team'])
+      expect(state(pay)).toEqual({ owned: ['team'], purchasing: null, error: 'unknown product' })
     })
 
     it('a purchase completed elsewhere does not end the purchase in progress', () => {
@@ -250,7 +250,7 @@ describe('usePayments — the web half of PyreonPayments', () => {
       expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: null })
     })
 
-    it("a late approval does not clear a newer operation's failure", () => {
+    it("a late approval does not clear a newer failure for another product", () => {
       const { pay, purchases } = held()
       pay.purchase('pro')
       pay.purchaseFailed(purchases[0]!, 'pending')
@@ -258,6 +258,132 @@ describe('usePayments — the web half of PyreonPayments', () => {
       pay.purchaseFailed(purchases[1]!, 'declined')
       pay.purchaseSucceeded(purchases[0]!)
       expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: 'declined' })
+    })
+
+    it('a late success clears the failure of a newer attempt at the SAME product (the user owns it)', () => {
+      const { pay, purchases } = held()
+      pay.purchase('pro')
+      pay.purchase('pro')
+      pay.purchaseFailed(purchases[1]!, 'second attempt declined')
+      pay.purchaseSucceeded(purchases[0]!)
+      expect(state(pay)).toEqual({ owned: ['pro'], purchasing: null, error: null })
+    })
+  })
+
+  // One rule, three operation kinds: a result of an operation that a newer operation of the same kind superseded
+  // is dropped (op1 started, op2 started and finished, op1's result arrives late). Only a success's ownership,
+  // a fact, still applies.
+  describe('a superseded operation of any kind writes nothing but ownership', () => {
+    type Kind = {
+      kind: string
+      run: (pay: ReturnType<typeof usePayments>) => { failOld: () => void; succeedOld: () => void; finishNew: () => void }
+      afterLateSuccess: { owned: string[]; products: string[] }
+    }
+    const kinds: Kind[] = [
+      {
+        kind: 'purchase',
+        run: (pay) => {
+          const a = pay.purchaseStarted('pro')
+          const b = pay.purchaseStarted('team')
+          return {
+            failOld: () => pay.purchaseFailed(a, 'old failed'),
+            succeedOld: () => pay.purchaseSucceeded(a),
+            finishNew: () => pay.purchaseSucceeded(b),
+          }
+        },
+        afterLateSuccess: { owned: ['pro', 'team'], products: [] },
+      },
+      {
+        kind: 'restore',
+        run: (pay) => {
+          const r1 = pay.restoreStarted()
+          const r2 = pay.restoreStarted()
+          return {
+            failOld: () => pay.restoreFailed(r1, 'old failed'),
+            succeedOld: () => pay.restored(r1, ['pro']),
+            finishNew: () => pay.restored(r2, ['team']),
+          }
+        },
+        afterLateSuccess: { owned: ['pro', 'team'], products: [] },
+      },
+      {
+        kind: 'catalog',
+        run: (pay) => {
+          const l1 = pay.productsStarted()
+          const l2 = pay.productsStarted()
+          return {
+            failOld: () => pay.productsFailed(l1, 'old failed'),
+            succeedOld: () => pay.productsLoaded(l1, [pro]),
+            finishNew: () => pay.productsLoaded(l2, [team]),
+          }
+        },
+        afterLateSuccess: { owned: [], products: ['team'] },
+      },
+    ]
+
+    it.each(kinds)('$kind: a late failure is dropped', ({ run }) => {
+      const pay = usePayments()
+      const ops = run(pay)
+      ops.finishNew()
+      ops.failOld()
+      expect(pay.error).toBeNull()
+      expect(pay.purchasing).toBeNull()
+    })
+
+    it.each(kinds)('$kind: a late success adds only ownership', ({ run, afterLateSuccess }) => {
+      const pay = usePayments()
+      const ops = run(pay)
+      ops.finishNew()
+      ops.succeedOld()
+      expect([...pay.ownedProductIds].sort()).toEqual(afterLateSuccess.owned)
+      expect(pay.products.map((p) => p.id)).toEqual(afterLateSuccess.products)
+      expect(pay.purchasing).toBeNull()
+    })
+  })
+
+  describe('a token this container did not issue', () => {
+    it('cannot be built by hand: it is ignored with a dev warning', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const { pay } = held()
+        pay.purchase('pro')
+        const forged = { kind: 'purchase', productId: 'pro' } as unknown as PyreonPurchase
+        pay.purchaseFailed(forged, 'forged')
+        expect(state(pay)).toEqual({ owned: [], purchasing: 'pro', error: null })
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(String(warn.mock.calls[0]![0])).toContain(
+          '[Pyreon] usePayments.purchaseFailed: this PyreonPurchase was not issued by this container',
+        )
+      } finally {
+        warn.mockRestore()
+      }
+    })
+
+    it("another container's restore is ignored, never judged by this container's failures", () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const pay = usePayments()
+        const other = usePayments()
+        pay.purchaseFailed(pay.purchaseStarted('pro'), 'declined')
+        pay.restored(other.restoreStarted(), ['team'])
+        expect(state(pay)).toEqual({ owned: [], purchasing: null, error: 'declined' })
+        expect(String(warn.mock.calls[0]![0])).toContain('usePayments.restored: this PyreonRestore was not issued')
+      } finally {
+        warn.mockRestore()
+      }
+    })
+
+    it('a stale token this container issued is ignored silently', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const pay = usePayments()
+        const a = pay.purchaseStarted('pro')
+        pay.purchaseStarted('team')
+        pay.purchaseFailed(a, 'late')
+        expect(warn).not.toHaveBeenCalled()
+      } finally {
+        warn.mockRestore()
+      }
     })
   })
 })
