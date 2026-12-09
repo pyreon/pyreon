@@ -2768,11 +2768,13 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     // The initial navigation (deep link / reload / SSR request URL) runs the
     // router's guards. On the server a throw fails closed (the request
     // answers 500); a guard reading browser-only state throws there.
-    pattern: /(Navigation guard|Route middleware) threw (during SSR )?on the initial navigation/,
+    // The subject is interpolated in the router source (`${what} threw …`),
+    // so it is matched loosely and trimmed.
+    pattern: /([\w ]*?) ?threw (during SSR )?on the initial navigation/,
     diagnose: (m) => ({
       cause: m[2]
-        ? `A ${(m[1] ?? "guard").toLowerCase()} threw while the server evaluated the initial navigation (it reads window or localStorage, or a service it checks is down). The server fails closed: the route is not rendered, no loader runs, and the request answers 500.`
-        : `A ${(m[1] ?? "guard").toLowerCase()} threw on the client's initial navigation, so the deep link was cancelled and <RouterView> renders nothing.`,
+        ? `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw while the server evaluated the initial navigation (it reads window or localStorage, or a service it checks is down). The server fails closed: the route is not rendered, no loader runs, and the request answers 500.`
+        : `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw on the client's initial navigation, so the deep link was cancelled and <RouterView> renders nothing.`,
       fix: "Make the guard decide explicitly per environment: import { isServer } from '@pyreon/reactivity' and return a value on the server (`!isServer && isAdmin()` keeps the server from rendering a guarded page; `isServer || isAdmin()` lets the server render it for everyone). To gate server-rendered HTML on a session, use route middleware or throw redirect() from the route's loader, which receives the request. A guard that throws because a service is down is answered with 500 on purpose.",
       related: 'Router guards run on the initial navigation (Vue Router model)',
     }),
