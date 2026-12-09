@@ -21,6 +21,7 @@
  * SPA index).
  */
 
+import { parseRevalidateLiteral } from './revalidate-literal'
 import { term } from '@pyreon/ansi'
 import { existsSync } from 'node:fs'
 import { recordSsgOutcome } from './ssg-outcome'
@@ -1227,15 +1228,9 @@ async function runWithConcurrency<T>(
  */
 function manifestRevalidate(literal: string | undefined): number | false | null {
   if (literal === undefined) return null
-  try {
-    const parsed: unknown = JSON.parse(literal)
-    if ((typeof parsed === 'number' && parsed > 0) || parsed === false) return parsed
+  const value = parseRevalidateLiteral(literal)
 
-    return null
-  } catch {
-    // A non-literal expression cannot be parsed at build time.
-    return null
-  }
+  return value === 0 ? null : value
 }
 
 /**

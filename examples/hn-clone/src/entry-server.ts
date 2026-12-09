@@ -9,7 +9,7 @@ export default createServer({
   config: {
     ssr: { mode: 'string' },
   },
-  // A page's Cache-Control comes from its render mode; the deploy adapter
-  // caches static assets.
+  // Pages leave as `private, no-cache` (shared caching is the opt-in
+  // `isr.sharedCache`); the deploy adapter caches static assets.
   middleware: [securityHeaders(), varyEncoding()],
 })

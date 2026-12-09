@@ -13,8 +13,8 @@ export default createServer({
   config: {
     ssr: { mode: '{{ssrMode}}' },
   },
-  // A page's Cache-Control comes from its render mode (ISR pages are
-  // shared-cacheable for the revalidation window, others private); the deploy
-  // adapter caches static assets.
+  // Pages leave as `private, no-cache` (ISR still caches them in process;
+  // letting a CDN keep them is the opt-in `isr.sharedCache`); the deploy
+  // adapter caches static assets. Both middleware only add headers.
   middleware: [securityHeaders(), varyEncoding()],
 })

@@ -1,5 +1,9 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { matchGlob } from './cache-glob'
+import type { HeaderOnlyMiddleware } from './shared-cache-gate'
+import { _headerOnly } from './shared-cache-gate'
+
+export type { HeaderOnlyMiddleware } from './shared-cache-gate'
 
 // ─── Cache control middleware ───────────────────────────────────────────────
 //
@@ -59,9 +63,9 @@ export function cacheMiddleware(config: CacheConfig = {}): Middleware {
   if (removed.length > 0) {
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] cacheMiddleware: ${removed.join(', ')} no longer exist and are ignored. A page's Cache-Control ` +
-        'now comes from its render mode (ISR pages are shared-cacheable for the revalidation window, other ' +
-        'pages are private) and the deploy adapter caches static assets. Remove them; for a per-path override ' +
+      `[Pyreon] cacheMiddleware: ${removed.join(', ')} no longer exist and are ignored. Pages are now ` +
+        '`private, no-cache` by default (ISR still caches them in process; letting a CDN keep them is the opt-in ' +
+        '`isr.sharedCache`) and the deploy adapter caches static assets. Remove them; for a per-path override ' +
         'use `rules`.',
     )
   }
@@ -81,14 +85,14 @@ export function cacheMiddleware(config: CacheConfig = {}): Middleware {
  * Security headers middleware.
  * Adds common security headers to all responses.
  */
-export function securityHeaders(): Middleware {
-  return (ctx: MiddlewareContext) => {
+export function securityHeaders(): HeaderOnlyMiddleware {
+  return _headerOnly((ctx: MiddlewareContext) => {
     ctx.headers.set('X-Content-Type-Options', 'nosniff')
     ctx.headers.set('X-Frame-Options', 'DENY')
     ctx.headers.set('X-XSS-Protection', '1; mode=block')
     ctx.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
     ctx.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
-  }
+  })
 }
 
 /**
@@ -96,11 +100,11 @@ export function securityHeaders(): Middleware {
  * Sets Vary: Accept-Encoding header so caches can serve compressed variants.
  * Actual compression is handled by the runtime (Bun/Node) or reverse proxy.
  */
-export function varyEncoding(): Middleware {
-  return (ctx: MiddlewareContext) => {
+export function varyEncoding(): HeaderOnlyMiddleware {
+  return _headerOnly((ctx: MiddlewareContext) => {
     const existing = ctx.headers.get('Vary')
     if (!existing?.includes('Accept-Encoding')) {
       ctx.headers.set('Vary', existing ? `${existing}, Accept-Encoding` : 'Accept-Encoding')
     }
-  }
+  })
 }

@@ -4,6 +4,7 @@ import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
 import { ISLAND_EXPIRES_HEADER, islandSignaturesExpiring } from './server-island-token'
 import { _grantSharedCache, sharedWindow } from './page-cache-control'
+import { _appMiddlewareOf, warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
 import { claimResponseHooks } from './response-hooks'
 import { _detachedRunner, _openHandlerScope, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
@@ -277,6 +278,37 @@ export interface ISRHandler {
   revalidateTag(tag: string): Promise<{ dropped: number }>
 }
 
+/** Shared window (s) of a never-stale (`revalidate: false`) entry when the app has no positive `revalidate`. */
+export const NEVER_STALE_SHARED_WINDOW = 60
+
+function isSeconds(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+/**
+ * Reject an ISR config that would misbehave per request (a `null`
+ * `sharedCache` threw on every request; an `Infinity` window was sent as
+ * `s-maxage=Infinity`; a negative or NaN one silently meant "always stale" or
+ * "never stale") with a `[Pyreon]` error at startup.
+ */
+export function validateIsrConfig(config: ISRConfig): void {
+  const fail = (what: string): never => {
+    throw new Error(`[Pyreon] Invalid isr config: ${what}`)
+  }
+  if (config.revalidate !== false && !isSeconds(config.revalidate)) {
+    fail(`revalidate must be a finite number of seconds >= 0, or false (cached until explicitly revalidated); got ${String(config.revalidate)}.`)
+  }
+  const shared: unknown = config.sharedCache
+  if (shared === undefined) return
+  if (shared === null || typeof shared !== 'object' || Array.isArray(shared)) {
+    fail(`sharedCache must be an object ({} or { staleWhileRevalidate }) or left out; got ${shared === null ? 'null' : typeof shared}.`)
+  }
+  const swr = (shared as { staleWhileRevalidate?: unknown }).staleWhileRevalidate
+  if (swr !== undefined && !isSeconds(swr)) {
+    fail(`sharedCache.staleWhileRevalidate must be a finite number of seconds >= 0; got ${String(swr)}.`)
+  }
+}
+
 export function createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
@@ -287,6 +319,9 @@ export function createISRHandler(
   // the middleware headers hold here exactly as in `mode: 'isr'` (#5072).
   // The response hooks are claimed outside it, so they run on a HIT too.
   const front = _cacheFront(handler)
+  // Sharing with a CDN here, around an entry with app-wide middleware it
+  // cannot see into, is warned about exactly as on createServer's own config.
+  warnSharedCacheWithAppMiddleware(config.sharedCache !== undefined, _appMiddlewareOf(front))
   const isr = _createISRHandler(handler, config, front)
   if (front === undefined) return isr
   // The result keeps the front, so an ISR handler wrapped in another one
@@ -313,10 +348,11 @@ export function _createISRHandler(
   front: CacheFront | undefined,
   ttlFor?: (url: URL) => number | false | undefined,
 ): ISRHandler {
+  validateIsrConfig(config)
   // The window of `url`: a route's own `export const revalidate` (zero's
   // `createServer` resolves it, `ttlFor`), else `config.revalidate`. Seconds;
-  // `false` (a route's) = cached until explicitly revalidated (never stale).
-  // A route's `0` means never cached, handled before the lookup.
+  // `0` = never cached (rendered every request), `false` = cached until
+  // explicitly revalidated (never stale). Same meaning at both levels.
   const ttlOf = (url: URL): number | false => ttlFor?.(url) ?? config.revalidate
   // What this cache vouches for, per request, for zero's page cache policy
   // (`page-cache-control.ts` decides on the final response): a page it
@@ -324,14 +360,17 @@ export function _createISRHandler(
   // `cacheKey` FUNCTION: a CDN keys by URL and cannot keep apart what the
   // function keeps apart.
   // Only with `isr.sharedCache` (opt-in: a CDN answers without running the
-  // gates). A `false` window (never stale in process) is shared for at most
-  // the app's `revalidate`.
+  // gates). A never-stale entry (`false`) is shared for a FIXED window from
+  // now (the app's positive `revalidate`, else NEVER_STALE_SHARED_WINDOW), so
+  // the CDN bound stays `window + staleWhileRevalidate` however old it is.
   const grant = (req: Request, ttl: number | false, storedAt: number, headers: Record<string, string> | undefined): void => {
     if (config.sharedCache === undefined || typeof config.cacheKey === 'function') return
     const islandExpires = Number(headers?.[ISLAND_EXPIRES_HEADER] ?? 0)
+    const neverStale = ttl === false
+    const appWindow = typeof config.revalidate === 'number' && config.revalidate > 0 ? config.revalidate : NEVER_STALE_SHARED_WINDOW
     const window = sharedWindow({
-      ttl: ttl === false ? config.revalidate : ttl,
-      age: (Date.now() - storedAt) / 1000,
+      ttl: neverStale ? appWindow : ttl,
+      age: neverStale ? 0 : (Date.now() - storedAt) / 1000,
       swr: config.sharedCache.staleWhileRevalidate ?? 0,
       ...(islandExpires > 0 ? { islandExpiresAt: islandExpires, storedAt } : {}),
     })
@@ -524,14 +563,14 @@ export function _createISRHandler(
           _warnedCredentialRefusalHandlers.add(deriveKey)
           // oxlint-disable-next-line no-console
           console.warn(
-            '[Pyreon ISR] A request arrived with a Cookie/Authorization header, '
-            + 'no `cacheKey` is configured, and the response is not marked '
-            + '`Cache-Control: public` — refusing to cache it. The URL-only default '
+            '[Pyreon ISR] A request arrived with a Cookie/Authorization header and no '
+            + '`cacheKey` function is configured — refusing to cache it. The URL-only default '
             + 'key would otherwise serve this per-user render to other visitors '
-            + '(a cross-user data leak). To fix: supply `cacheKey: (req) => ...` '
-            + 'keyed on the user identity for personalized pages, or have the page '
-            + 'itself set `Cache-Control: public` if it is genuinely the same for '
-            + 'everyone (a public set by middleware does not count). See https://docs.pyreon.com/zero#isr-handler-runtime.',
+            + '(a cross-user data leak); such visitors get a fresh render (anonymous ones '
+            + 'still share the cached page). To cache their pages too, supply '
+            + '`cacheKey: (req) => ...` keyed on the user identity: one in-process entry per '
+            + 'user, never shared with a CDN. A `Cache-Control: public` set by middleware does '
+            + 'not lift this. See https://docs.pyreon.com/zero#isr-handler-runtime.',
           )
         }
 
@@ -812,10 +851,9 @@ export function _createISRHandler(
     // otherwise be refused once the signatures expire (an ISR entry can be
     // served stale for as long as nobody revalidates it).
     const ttl = ttlOf(url)
-    // A route's `export const revalidate = 0`: never cached, rendered every
-    // request. (The app-wide `isr.revalidate: 0` keeps its meaning: cached,
-    // and stale at once.)
-    if (ttl === 0 && ttlFor?.(url) === 0) {
+    // `revalidate = 0` (a route's export or the app's `isr.revalidate`):
+    // never cached, rendered every request.
+    if (ttl === 0) {
       const res = await handler(req)
       const headers = new Headers(res.headers)
       headers.set('x-isr-cache', 'BYPASS')

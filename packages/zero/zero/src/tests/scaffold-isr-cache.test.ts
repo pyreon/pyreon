@@ -10,8 +10,9 @@
  * ISR (`routeRules`, or a route's own `renderMode` — what `export const
  * revalidate` infers to under `mode: 'auto'`).
  *
- * The page's `Cache-Control` now comes from its render mode: ISR pages are
- * shared-cacheable for the revalidation window, every other page is private.
+ * The page's `Cache-Control` is now decided on the final response, after the
+ * ISR store decision: `private, no-cache` by default (shared caches only with
+ * the opt-in `isr.sharedCache`), so it never stops the in-process cache.
  *
  * Each case drives the REAL entry file (the template with `{{ssrMode}}`
  * substituted as `scaffold.ts` does, or the example's file as is), with only

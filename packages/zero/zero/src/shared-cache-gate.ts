@@ -12,6 +12,7 @@
  * header, a geo or proxy header): that is why handing pages to shared caches
  * is opt-in (`isr.sharedCache`) and documented as such.
  */
+import type { Middleware } from '@pyreon/server'
 
 /**
  * `ctx.locals` flag the route-middleware dispatcher (`pipeline.ts`) sets when
@@ -57,4 +58,60 @@ export function sharedCacheMiddlewareWarning(): string {
     'a page by anything other than Cookie/Authorization, have it set Cache-Control (e.g. private, no-cache) on ' +
     'those responses, or turn sharedCache off.'
   )
+}
+
+const HEADER_ONLY: unique symbol = Symbol.for('pyreon.zero.headerOnlyMiddleware') as never
+
+/**
+ * A zero middleware that only ADDS response headers that are the same for
+ * every request (`securityHeaders()`, `varyEncoding()`): it never answers,
+ * never reads the request to decide anything, so it cannot be a gate. The
+ * brand is set by the factory itself; a name proves nothing.
+ */
+export type HeaderOnlyMiddleware = Middleware & { readonly [HEADER_ONLY]: true }
+
+/** @internal Brand `mw` as header-only (only zero's own factories call this). */
+export function _headerOnly(mw: Middleware): HeaderOnlyMiddleware {
+  return Object.assign(mw, { [HEADER_ONLY]: true as const })
+}
+
+/** Whether `mw` carries the header-only brand. */
+export function isHeaderOnlyMiddleware(mw: Middleware): mw is HeaderOnlyMiddleware {
+  return (mw as Partial<HeaderOnlyMiddleware>)[HEADER_ONLY] === true
+}
+
+const APP_MIDDLEWARE: unique symbol = Symbol.for('pyreon.zero.appMiddleware') as never
+
+/** @internal Record on a cache front the app-wide middleware its entry runs (read by an outer `createISRHandler`). */
+export function _tagAppMiddleware<F extends object>(front: F, middleware: readonly Middleware[]): F {
+  return Object.assign(front, { [APP_MIDDLEWARE]: middleware })
+}
+
+/** @internal The app-wide middleware a cache front's entry runs, when the entry recorded it. */
+export function _appMiddlewareOf(front: object | undefined): readonly Middleware[] {
+  return (front as { [APP_MIDDLEWARE]?: readonly Middleware[] } | undefined)?.[APP_MIDDLEWARE] ?? []
+}
+
+let warnedSharedCacheMiddleware = false
+
+/**
+ * `isr.sharedCache` lets a CDN answer without running middleware. Route
+ * middleware and credentials are seen per request; app-wide middleware that
+ * gates by anything else is not. Warn (once per process, in production too:
+ * a live configuration risk) when sharing is on and app-wide middleware other
+ * than zero's header-only ones runs. Called by `createServer` (its own
+ * `isr.sharedCache`) and by `createISRHandler` (its `sharedCache`, with the
+ * wrapped entry's middleware).
+ */
+export function warnSharedCacheWithAppMiddleware(sharedCache: boolean, middleware: readonly Middleware[]): void {
+  if (warnedSharedCacheMiddleware || !sharedCache) return
+  if (!middleware.some((mw) => !isHeaderOnlyMiddleware(mw))) return
+  warnedSharedCacheMiddleware = true
+  // oxlint-disable-next-line no-console
+  console.warn(sharedCacheMiddlewareWarning())
+}
+
+/** @internal Test reset. */
+export function _resetSharedCacheMiddlewareWarning(): void {
+  warnedSharedCacheMiddleware = false
 }

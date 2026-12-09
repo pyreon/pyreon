@@ -175,8 +175,13 @@ function withHeaders(res: Response, change: (headers: Headers) => void): Respons
   } catch {
     const headers = new Headers(res.headers)
     change(headers)
+    // The copy READS the original body through a pipe, which locks it: a held
+    // body (`holdUntilBodyEnds`) is then neither cancelled by the hook runner
+    // (it releases only an unread body it sees replaced) nor re-read, and its
+    // request scope ends when the copy's body ends.
+    const body = res.body === null ? null : res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>())
 
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+    return new Response(body, { status: res.status, statusText: res.statusText, headers })
   }
 }
 

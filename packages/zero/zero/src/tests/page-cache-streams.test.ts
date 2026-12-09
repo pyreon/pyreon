@@ -12,6 +12,7 @@ import { holdUntilBodyEnds } from '@pyreon/server'
 import { describe, expect, it } from 'vitest'
 import { createServer } from '../entry-server'
 
+// pyreon-lint-disable-next-line pyreon/no-missing-fallback -- one page under test; unmatched URLs are not
 const routes: RouteRecord[] = [{ path: '/', component: () => h('p', null, 'home') }]
 
 function slowStream(): ReadableStream<Uint8Array> {
@@ -32,6 +33,16 @@ const answer: Middleware = (ctx) => {
   if (p === '/ndjson') return holdUntilBodyEnds(new Response(slowStream(), { headers: { 'content-type': 'application/x-ndjson' } }), ctx.req)
   if (p === '/feed.xml') return new Response('<rss/>', { headers: { 'content-type': 'application/rss+xml' } })
   if (p === '/data') return Response.json({ ok: true })
+  if (p === '/html-stream-immutable') {
+    // Headers made immutable (as a proxied `fetch` response has): the label
+    // is set on a copy, which must carry the held body intact.
+    const held = holdUntilBodyEnds(new Response(slowStream(), { headers: { 'content-type': 'text/html; charset=utf-8' } }), ctx.req)
+    const immutable = new Headers(held.headers)
+    Object.defineProperty(immutable, 'set', { value: () => { throw new TypeError('immutable') } })
+    Object.defineProperty(held, 'headers', { value: immutable, configurable: true })
+
+    return held
+  }
   if (p === '/html-stream') return holdUntilBodyEnds(new Response(slowStream(), { headers: { 'content-type': 'text/html; charset=utf-8' } }), ctx.req)
 
   return undefined
@@ -54,6 +65,11 @@ describe.each(['ssr', 'isr'] as const)('mode %s: middleware answers on page path
 
   it('a held HTML stream is labelled IN PLACE: its body is never re-wrapped', async () => {
     const res = await server()(new Request('http://localhost/html-stream'))
+    expect([await res.text(), res.headers.get('cache-control')]).toEqual([STREAMED, 'private, no-cache'])
+  })
+
+  it('a held HTML stream with IMMUTABLE headers is labelled on a copy that carries the body (review 3 nit c)', async () => {
+    const res = await server()(new Request('http://localhost/html-stream-immutable'))
     expect([await res.text(), res.headers.get('cache-control')]).toEqual([STREAMED, 'private, no-cache'])
   })
 

@@ -15,7 +15,8 @@ import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipe
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import { registerPageCacheDecision, withPageCacheControl } from './page-cache-control'
-import { sharedCacheMiddlewareWarning } from './shared-cache-gate'
+import { _tagAppMiddleware, warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
+
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
@@ -270,7 +271,8 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // The legacy `notFoundComponent` (no `_404` route) answers LAST in the chain:
   // after middleware, API routes and endpoints, only for a page request that
   // matches no route (#5067 review).
-  warnSharedCacheWithAppMiddleware(config, options.middleware)
+  const appMiddleware = [...(config.middleware ?? []), ...(options.middleware ?? [])]
+  warnSharedCacheWithAppMiddleware(config.isr?.sharedCache !== undefined, appMiddleware)
   const notFound = legacyNotFoundMiddleware(options)
   const gate = createPipelineGate(notFound ? [...allMiddleware, notFound] : allMiddleware, options.onError)
 
@@ -338,10 +340,10 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // silently, with `config.isr` ignored and no signal pointing at the
   // cause (Pattern D from the audit). The wireRenderMode helper makes
   // the dispatch explicit + drift-tested.
-  // The page's Cache-Control comes from its render mode (#5083): the ISR
-  // cache marks what it serves shared-cacheable for the revalidation window,
-  // every other page is private (`page-cache-control.ts`). Outside og:image
-  // injection, inside the handler scope's per-visitor exit.
+  // The page's Cache-Control is decided once, on the final response (#5083):
+  // private by default, shared only with `isr.sharedCache`
+  // (`page-cache-control.ts`). Outside og:image injection, inside the
+  // handler scope's per-visitor exit.
   const handler = withPageCacheControl(withRouteOgMeta(
     wirePerRouteModes(
       config.mode ?? 'ssr',
@@ -403,30 +405,9 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // one for the same Request.
   // This entry's cache front: an outer `createISRHandler(createServer(...))`
   // runs the middleware in front of its cache through it (#5072).
-  const front = serverCacheFront(gate, isEndpoint, handler)
+  const front = _tagAppMiddleware(serverCacheFront(gate, isEndpoint, handler), appMiddleware)
 
   return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
-}
-
-let warnedSharedCacheMiddleware = false
-
-/**
- * `isr.sharedCache` lets a CDN answer without running middleware. Route
- * middleware and credentials are seen per request, app-wide middleware that
- * gates by anything else is not: say what to check, once per process (in
- * production too: it is a live configuration risk).
- */
-export function warnSharedCacheWithAppMiddleware(config: ZeroConfig, middleware: Middleware[] | undefined): void {
-  if (warnedSharedCacheMiddleware || config.isr?.sharedCache === undefined) return
-  if (!middleware?.length && !config.middleware?.length) return
-  warnedSharedCacheMiddleware = true
-  // oxlint-disable-next-line no-console
-  console.warn(sharedCacheMiddlewareWarning())
-}
-
-/** @internal Test reset. */
-export function _resetSharedCacheMiddlewareWarning(): void {
-  warnedSharedCacheMiddleware = false
 }
 
 /**

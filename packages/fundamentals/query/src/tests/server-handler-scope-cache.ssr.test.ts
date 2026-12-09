@@ -386,6 +386,26 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     ])
   })
 
+  it.each([
+    ['createServer mode: \'isr\' + sharedCache', (middleware: Middleware[]) => createServer({ routes, config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60, sharedCache: {} } }, middleware })],
+    ['createISRHandler(createServer(...), { sharedCache })', (middleware: Middleware[]) => createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } }, middleware }), { revalidate: 60, sharedCache: {} })],
+  ])('%s (opt-in): anonymous visitors get a shared page, a signed-in one never does', async (_label, make) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const isr = make([tagged])
+    const seen: string[] = []
+    for (const who of ['alice@x', null, null, 'bob@x', null]) {
+      const res = await isr(new Request('http://x/q', who ? { headers: { 'x-forwarded-email': who } } : {}))
+      seen.push(`${res.headers.get('x-isr-cache')} ${p(await res.text())} cc=${res.headers.get('cache-control') ?? '-'}`)
+    }
+    expect(seen).toEqual([
+      'BYPASS <p>Hi alice@x</p> cc=private',
+      'MISS <p>Hi guest</p> cc=public, max-age=0, s-maxage=60',
+      'HIT <p>Hi guest</p> cc=public, max-age=0, s-maxage=60',
+      'BYPASS <p>Hi bob@x</p> cc=private',
+      'HIT <p>Hi guest</p> cc=public, max-age=0, s-maxage=60',
+    ])
+  })
+
   it.each(shapes)('%s: middleware runs once per request; a middleware answer is never cached', async (_label, make) => {
     let runs = 0
     const counting: Middleware = (ctx) => {

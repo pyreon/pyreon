@@ -62,17 +62,20 @@ export interface ISRConfig {
    */
   tagsForRequest?: (req: Request) => string[] | Promise<string[]>
   /**
-   * Revalidation interval in seconds — the RUNTIME stale-while-revalidate
-   * TTL applied by `createISRHandler` to every ISR-served route.
+   * Revalidation window — the RUNTIME stale-while-revalidate TTL applied by
+   * `createISRHandler` to every ISR-served route. `N` seconds (a page older
+   * than that is served STALE while it re-renders); `0` = never cached
+   * (rendered every request); `false` = cached until explicitly revalidated
+   * (`revalidateNow` / `revalidateTag`), never stale. Anything else (negative,
+   * NaN, Infinity) is a `[Pyreon]` error at startup.
    *
-   * A route file's `export const revalidate` overrides it for that route at
-   * runtime (`N` seconds; `0` = never cached, rendered every request;
-   * `false` = cached until explicitly revalidated, never stale), and also
-   * feeds the BUILD-TIME platform manifest (`_pyreon-revalidate.json`, read
-   * by the Vercel revalidate handler; `0` is left out of it, nothing to
-   * revalidate).
+   * A route file's `export const revalidate` overrides it for that route,
+   * with the same meaning, and also feeds the BUILD-TIME platform manifest
+   * (`_pyreon-revalidate.json`, read by the Vercel revalidate handler; `0` is
+   * left out of it, nothing to revalidate). For "always serve stale and
+   * regenerate in the background", use a small positive value, not `0`.
    */
-  revalidate: number
+  revalidate: number | false
   /**
    * OPT-IN: let shared caches (a CDN, a reverse proxy) keep the pages this
    * cache serves. Off by default: every page leaves as `private, no-cache`

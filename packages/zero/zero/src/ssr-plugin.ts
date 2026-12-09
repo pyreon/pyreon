@@ -84,7 +84,7 @@ import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryP
 import { serializeServerConfig } from './server-config'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
 import type { ZeroConfig } from './types'
-import { sharedCacheMiddlewareWarning } from './shared-cache-gate'
+import { isHeaderOnlyMiddleware, sharedCacheMiddlewareWarning } from './shared-cache-gate'
 
 /**
  * Filename for the synthetic entry materialized at the project root.
@@ -205,6 +205,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
     if (config.mode !== 'ssr' && config.mode !== 'isr') return 'mode'
     if (isSsrTargetBuild) return 'server-target'
     if (isInnerBuild) return 'inner-build'
+
     return null
   }
 
@@ -282,6 +283,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             `[zero:ssr] Skipping the SSR post-step: an inner-build env flag (${SSR_BUILD_FLAG} / ${SSG_BUILD_FLAG}) is set but no zero sub-build is running in this process — the flag leaked in from the environment. Unset it to restore the SSR bundle + adapter steps.`,
           )
         }
+
         return
       }
       // Past the `mode` gate inside `postStepSkipReason` the mode is
@@ -300,6 +302,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         console.warn(
           `[zero:ssr] Skipping SSR build — ${indexHtmlPath} not found. Did the client build complete?`,
         )
+
         return
       }
 
@@ -439,6 +442,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         console.warn(
           `[zero:ssr] SSR build did not produce ${serverEntry} — skipping adapter.build()`,
         )
+
         return
       }
 
@@ -552,13 +556,27 @@ export const _internal = {
 }
 
 /**
- * Build-time: `isr.sharedCache` is on and app-wide middleware is configured
- * (`zero({ middleware })`, or a `middleware` option in `src/entry-server.ts`).
- * A source check, not an evaluation: it errs towards warning.
+ * Build-time: shared caching is on (`zero({ isr: { sharedCache } })`, or
+ * `sharedCache` in `src/entry-server.ts`: its `createServer` config or a
+ * `createISRHandler` around it) and app-wide middleware other than zero's
+ * header-only ones is configured (`zero({ middleware })`, judged by the
+ * runtime brand; or a `middleware` option in the entry source). The source
+ * is not evaluated: a middleware array whose every entry is a call to
+ * `securityHeaders()` / `varyEncoding()` (the factories that brand their
+ * result header-only) counts as header-only; anything else errs towards
+ * warning. The server-start warning judges the real functions.
  */
 export function sharedCacheMiddlewareRisk(config: ZeroConfig, entrySource: string | undefined): boolean {
-  if (config.isr?.sharedCache === undefined) return false
-  if (config.middleware?.length) return true
+  const sharing = config.isr?.sharedCache !== undefined || (entrySource !== undefined && /\bsharedCache\b/.test(entrySource))
+  if (!sharing) return false
+  if (config.middleware?.some((mw) => !isHeaderOnlyMiddleware(mw))) return true
+  if (entrySource === undefined) return false
+  const list = /\bmiddleware\s*:\s*\[([^\]]*)\]/.exec(entrySource)
+  if (list === null) return /\bmiddleware\s*[:,}]/.test(entrySource)
+  const entries = list[1]!
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
 
-  return entrySource !== undefined && /\bmiddleware\s*[:,}]/.test(entrySource)
+  return entries.some((entry) => !/^(?:securityHeaders|varyEncoding)\(\s*\)$/.test(entry))
 }

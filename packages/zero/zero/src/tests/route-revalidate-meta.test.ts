@@ -23,8 +23,24 @@ describe('export const revalidate → meta.revalidate', () => {
     expect(code).toMatch(/meta: \{ renderMode: 'isr', revalidate: 30 \}/)
   })
 
-  it('a computed value is not inlined', () => {
-    expect(generate('b.tsx', 'export default function B() { return null }\nconst T = 5\nexport const revalidate = T\n')).not.toContain('revalidate:')
+  it('number forms are read exactly like the build manifest reads them (one parser)', () => {
+    expect(generate('k.tsx', 'export default function K() { return null }\nexport const revalidate = 1e3\n')).toMatch(/meta: \{ revalidate: 1000 \}/)
+    expect(generate('h.tsx', 'export default function H() { return null }\nexport const revalidate = 0.5\n')).toMatch(/meta: \{ revalidate: 0\.5 \}/)
+  })
+
+  it.each([
+    ['a computed value', 'const T = 5\nexport const revalidate = T'],
+    ['a string', "export const revalidate = '60'"],
+    ['a negative number', 'export const revalidate = -5'],
+    ['true', 'export const revalidate = true'],
+  ])('%s is a [Pyreon] build error naming the route', (_label, decl) => {
+    expect(() => generate('bad.tsx', `export default function B() { return null }\n${decl}\n`)).toThrow(/\[Pyreon\] Route "bad\.tsx" exports `revalidate`/)
+  })
+
+  it('the shared parser is anchored as a whole (no prefix or suffix matches)', async () => {
+    const { parseRevalidateLiteral } = await import('../revalidate-literal')
+    for (const bad of ['12abc', 'xfalse', 'false1', '1 2', '', '-1', 'Infinity', 'NaN', '1e999', '0x10', '0b11', '0o7']) expect(parseRevalidateLiteral(bad), bad).toBeNull()
+    expect([parseRevalidateLiteral('60'), parseRevalidateLiteral('1e3'), parseRevalidateLiteral('false'), parseRevalidateLiteral('0')]).toEqual([60, 1000, false, 0])
   })
 })
 
@@ -60,6 +76,6 @@ describe('route revalidate semantics at runtime (#5083 review 5)', () => {
     expect(generate('c.tsx', 'export default function C() { return null }\nexport const revalidate = false\n')).toMatch(/meta: \{ revalidate: false \}/)
     const { buildRevalidateManifest } = await import('../ssg-plugin')
     const route = (urlPath: string, literal: string) => ({ urlPath, isLayout: false, isError: false, isLoading: false, isNotFound: false, exports: { revalidateLiteral: literal } })
-    expect(buildRevalidateManifest([route('/a', '0'), route('/b', 'false'), route('/c', '30')], ['/a', '/b', '/c'])).toEqual({ '/b': false, '/c': 30 })
+    expect(buildRevalidateManifest([route('/a', '0'), route('/b', 'false'), route('/c', '30'), route('/d', '1e3')], ['/a', '/b', '/c', '/d'])).toEqual({ '/b': false, '/c': 30, '/d': 1000 })
   })
 })

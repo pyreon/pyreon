@@ -1,3 +1,4 @@
+import { invalidRevalidateError, parseRevalidateLiteral } from './revalidate-literal'
 import {
   filePathToUrlPath,
   ROUTE_EXTENSIONS,
@@ -787,13 +788,16 @@ export function generateRouteModuleFromRoutes(
    * `export const revalidate = N | false` as `meta.revalidate`, so the
    * runtime ISR cache uses the route's own window instead of only the app's
    * `isr.revalidate`: `N` seconds (`0` = never cached), `false` = cached
-   * until explicitly revalidated. Same merge as `addHydrateMeta`; a computed
-   * value is not inlined (the lint rule `revalidate-not-pure-literal` flags it).
+   * until explicitly revalidated. Same merge as `addHydrateMeta`. Anything
+   * else (a computed value, a string, a negative number) is a `[Pyreon]`
+   * build error naming the route (`parseRevalidateLiteral`, shared with the
+   * build manifest).
    */
-  function addRevalidateMeta(exp: RouteFileExports, props: string[], prefix: string): void {
-    const literal = exp.revalidateLiteral?.trim()
-    if (literal === undefined || !/^(?:\d+(?:\.\d+)?|false)$/.test(literal)) return
-    const part = `revalidate: ${literal}`
+  function addRevalidateMeta(exp: RouteFileExports, props: string[], prefix: string, filePath: string): void {
+    if (!exp.hasRevalidate) return
+    const value = exp.revalidateLiteral === undefined ? null : parseRevalidateLiteral(exp.revalidateLiteral)
+    if (value === null) throw invalidRevalidateError(filePath, exp.revalidateLiteral)
+    const part = `revalidate: ${String(value)}`
     const at = props.findIndex((p) => p.startsWith(`${prefix}meta: { `))
     if (at === -1) props.push(`${prefix}meta: { ${part} }`)
     else props[at] = (props[at] as string).replace(/ \}$/, `, ${part} }`)
@@ -991,7 +995,7 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, `${indent}  `)
-    addRevalidateMeta(exp, props, `${indent}  `)
+    addRevalidateMeta(exp, props, `${indent}  `, page.filePath)
 
     if (notFoundName) {
       props.push(`${indent}  notFoundComponent: ${notFoundName}`)
@@ -1066,7 +1070,7 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, indent)
-    addRevalidateMeta(exp, props, indent)
+    addRevalidateMeta(exp, props, indent, layout.filePath)
 
     if (errorName) {
       props.push(`${indent}errorComponent: ${errorName}`)
