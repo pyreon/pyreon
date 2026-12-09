@@ -1,7 +1,7 @@
 import type { ComponentFn, Props } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head'
-import type { LinkConfig, RouteRecord } from '@pyreon/router'
+import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
 import { createRouter, RouterView } from '@pyreon/router'
 
 // ─── App assembly ────────────────────────────────────────────────────────────
@@ -50,6 +50,29 @@ export interface CreateAppOptions {
    * URL the host serves without a redirect.
    */
   trailingSlash?: 'strip' | 'add' | 'ignore' | undefined
+
+  /**
+   * Navigation error hook, forwarded to `createRouter({ onError })`: a loader
+   * that throws, a route whose code did not load, a Back/Forward step that
+   * threw. Default: {@link reportNavigationError}, which logs to the console
+   * in production (the router logs these itself in development). Pass your
+   * own to send them to an error tracker; return `false` to cancel the
+   * navigation of a throwing loader.
+   */
+  onError?: RouterOptions['onError'] | undefined
+}
+
+/**
+ * zero's default navigation error hook. Without one a production app heard
+ * nothing of a failed navigation: the router's own report is dev-only. A
+ * constant format string, the path and the error as arguments.
+ */
+export function reportNavigationError(err: unknown, route: { path: string }): undefined {
+  if (process.env.NODE_ENV === 'production') {
+    // oxlint-disable-next-line no-console
+    console.error('[Pyreon] Navigation to "%s" failed:', route.path, err)
+  }
+  return undefined
 }
 
 /** Does this record (or a descendant) declare loader data? */
@@ -104,6 +127,7 @@ export function createApp(options: CreateAppOptions) {
     ...(options.base && options.base !== '/' ? { base: options.base } : {}),
     ...(options.links ? { links: options.links } : {}),
     ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
+    onError: options.onError ?? reportNavigationError,
     scrollBehavior: 'top',
   })
 

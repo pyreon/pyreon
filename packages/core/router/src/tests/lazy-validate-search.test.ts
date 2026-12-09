@@ -5,7 +5,7 @@
 // loaders, before commit), in `preloadComponents` (SSR / hydration), when
 // RouterView loads the route's lazy component, and in prefetch. A component of
 // the route never observes the raw search. A plain function stays synchronous.
-import { h } from '@pyreon/core'
+import { type ComponentFn, h } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,11 +20,25 @@ const settle = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 let router: Router | null = null
 
 afterEach(() => {
+  vi.useRealTimers()
+  sessionStorage.clear()
   router?.destroy()
   router = null
   setActiveRouter(null)
   document.body.innerHTML = ''
 })
+
+/**
+ * A route chunk is retried with the router's one policy (3 retries, backing
+ * off 500 ms, 1 s, 2 s) before a navigation gives up. Tests that exercise a
+ * FAILED chunk fake the timers and run past the backoff.
+ */
+const FAILS_FOR_GOOD = 4
+const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+async function pastRetries<T>(work: Promise<T>): Promise<T> {
+  await vi.advanceTimersByTimeAsync(4000)
+  return work
+}
 
 const toPage = (raw: Record<string, string>) => ({ page: Number(raw.page ?? '1') })
 
@@ -144,39 +158,45 @@ describe('lazyValidateSearch', () => {
   }
 
   it('a validator chunk that fails commits NOTHING; a later prefetch cannot make the route appear; a retry runs the guards', async () => {
-    const { routes, state } = guardedAdmin(1)
+    const { routes, state } = guardedAdmin(FAILS_FOR_GOOD)
     window.history.replaceState(null, '', '/')
     router = createRouter({ routes, mode: 'history' })
     const el = document.createElement('div')
     document.body.appendChild(el)
     mount(h(RouterProvider, { router }, h(RouterView, null)), el)
-    await settle()
-    expect(await router.push('/admin/users?page=2')).toBe('cancelled')
+    fakeTimers()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await pastRetries(router.push('/admin/users?page=2'))).toBe('cancelled')
+    expect(state.loads).toBe(FAILS_FOR_GOOD)
     expect(router.currentRoute().path).toBe('/')
     expect(el.textContent).toBe('home')
     // A hover-prefetch afterwards resolves the validator — and must not show
     // anything of the route.
-    await prefetchLoaderData(router as RouterInstance, '/admin/users?page=2')
-    await settle(5)
+    await pastRetries(prefetchLoaderData(router as RouterInstance, '/admin/users?page=2'))
+    await vi.advanceTimersByTimeAsync(5)
     expect(el.textContent).toBe('home')
     expect(state.guardRuns).toBe(0)
     // The next attempt runs the whole pipeline: the parent's guard redirects.
-    await router.push('/admin/users?page=2')
+    await pastRetries(router.push('/admin/users?page=2'))
     expect(state.guardRuns).toBe(1)
     expect(router.currentRoute().path).toBe('/')
     expect(el.textContent).toBe('home')
   })
 
   it('a deep link whose validator chunk fails keeps the initial gate shut and rejects preloadComponents (SSR answers an error)', async () => {
-    const { routes, state } = guardedAdmin(1)
+    const { routes, state } = guardedAdmin(FAILS_FOR_GOOD)
     router = createRouter({ routes, url: '/admin/users?page=2' })
-    await expect(router.preloadComponents('/admin/users?page=2')).rejects.toThrow(/chunk failed/)
+    fakeTimers()
+    const preload = router.preloadComponents('/admin/users?page=2')
+    preload.catch(() => {})
+    await expect(pastRetries(preload)).rejects.toThrow(/chunk failed/)
     expect(state.guardRuns).toBe(0)
     expect((router as RouterInstance)._initialGate()).toBe(true)
   })
 
   it('a stale chunk (after a deploy) leaves the SPA through the one funnel: assign on push, replace on replace, reload when the URL is already on screen', async () => {
-    const { routes } = guardedAdmin(3, () => new TypeError('Failed to fetch dynamically imported module'))
+    // Three navigations, each giving up after the retries.
+    const { routes } = guardedAdmin(3 * FAILS_FOR_GOOD, () => new TypeError('Failed to fetch dynamically imported module'))
     window.history.replaceState(null, '', '/')
     router = createRouter({ routes, mode: 'history' })
     await router.push('/') // a committed navigation: not the cold start
@@ -186,13 +206,14 @@ describe('lazyValidateSearch', () => {
       vi.spyOn(window.location, 'replace').mockImplementation((u: string | URL) => void calls.push(`replace ${String(u)}`)),
       vi.spyOn(window.location, 'reload').mockImplementation(() => void calls.push('reload')),
     ]
+    fakeTimers()
     try {
-      expect(await router.push('/admin/users?page=2')).toBe('committed')
-      expect(await router.replace('/admin/users?page=3')).toBe('committed')
+      expect(await pastRetries(router.push('/admin/users?page=2'))).toBe('committed')
+      expect(await pastRetries(router.replace('/admin/users?page=3'))).toBe('committed')
       // Back/Forward: the browser already shows the target URL.
       window.history.replaceState(null, '', '/admin/users?page=4')
       window.dispatchEvent(new PopStateEvent('popstate'))
-      await settle(10)
+      await vi.advanceTimersByTimeAsync(4010)
       expect(calls).toEqual([
         `assign ${window.location.origin}/admin/users?page=2`,
         `replace ${window.location.origin}/admin/users?page=3`,
@@ -206,19 +227,112 @@ describe('lazyValidateSearch', () => {
     }
   })
 
-  it('a failed initial navigation on the client is reported (onError, console), never a silent blank route', async () => {
-    const { routes } = guardedAdmin(1)
+  it('a failed initial navigation on the client is reported (onError, console) and isReady() still resolves', async () => {
+    const { routes } = guardedAdmin(FAILS_FOR_GOOD)
     window.history.replaceState(null, '', '/admin/users?page=2')
     const errors: unknown[] = []
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
     try {
       router = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
-      await router.isReady()
+      // isReady() resolves (it never rejects): the failure is reported and
+      // RouterView renders the error state (next test).
+      await pastRetries(router.isReady())
       expect(errors).toHaveLength(1)
       expect(String(errors[0])).toMatch(/chunk failed/)
       expect(consoleSpy.mock.calls.some((c) => /Reload the page; after a deploy the old chunks are gone/.test(String(c[0])))).toBe(true)
       expect((router as RouterInstance)._initialGate()).toBe(true)
     } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
+  // Round 7: the failure is VISIBLE. RouterView renders the route's
+  // errorComponent (else a default alert) — never a blank page and never the
+  // guarded content. A route whose ONLY async work is its lazy validator takes
+  // the same path (hasWork counts pending validators).
+  for (const [label, guarded] of [
+    ['a guarded route', true],
+    ['a route whose only async work is its lazy validator', false],
+  ] as const) {
+    it(`a failed initial navigation renders an error state, not a blank page (${label})`, async () => {
+      const { validator, state } = lazyValidator(1, FAILS_FOR_GOOD)
+      const leaf: RouteRecord = { path: '/s', component: () => h('p', null, 'SECRET'), validateSearch: validator }
+      const routes: RouteRecord[] = [home, guarded ? { ...leaf, beforeEnter: () => true } : leaf]
+      window.history.replaceState(null, '', '/s?page=2')
+      const errors: unknown[] = []
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      fakeTimers()
+      try {
+        router = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
+        const el = document.createElement('div')
+        document.body.appendChild(el)
+        mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+        await pastRetries(router.isReady())
+        await vi.advanceTimersByTimeAsync(10)
+        expect(state.loads).toBe(FAILS_FOR_GOOD)
+        expect(errors).toHaveLength(1)
+        expect(el.textContent).not.toContain('SECRET')
+        expect(el.querySelector('[role="alert"]')?.textContent).toMatch(/could not be loaded/)
+      } finally {
+        consoleSpy.mockRestore()
+      }
+    })
+  }
+
+  it("the route's errorComponent renders the initial failure", async () => {
+    const { validator } = lazyValidator(1, FAILS_FOR_GOOD)
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/s',
+        component: () => h('p', null, 'SECRET'),
+        validateSearch: validator,
+        errorComponent: ((p: { error: unknown }) => h('p', { class: 'mine' }, `oops: ${String(p.error)}`)) as ComponentFn,
+      },
+    ]
+    window.history.replaceState(null, '', '/s')
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
+    try {
+      router = createRouter({ routes, mode: 'history' })
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+      await pastRetries(router.isReady())
+      await vi.advanceTimersByTimeAsync(10)
+      expect(el.querySelector('.mine')?.textContent).toMatch(/oops: Error: chunk failed/)
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
+  // Round 7 (3): a stale chunk on the hydrating client reloads ONCE (no
+  // report: the reload is the remedy); the reloaded document, still failing
+  // within the window, reports exactly once instead of reloading again.
+  it('a stale chunk on a deep link reloads once; the reloaded page reports exactly once', async () => {
+    const stale = () => new TypeError('Failed to fetch dynamically imported module')
+    const reloads: string[] = []
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => void reloads.push('reload'))
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
+    const load = async () => {
+      const { routes } = guardedAdmin(FAILS_FOR_GOOD, stale)
+      window.history.replaceState(null, '', '/admin/users?page=2')
+      const errors: unknown[] = []
+      const r = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
+      await pastRetries(r.isReady())
+      r.destroy()
+      return errors
+    }
+    try {
+      expect(await load()).toEqual([])
+      expect(reloads).toEqual(['reload'])
+      const second = await load()
+      expect(second).toHaveLength(1)
+      expect(reloads).toEqual(['reload'])
+    } finally {
+      reloadSpy.mockRestore()
       consoleSpy.mockRestore()
     }
   })

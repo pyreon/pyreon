@@ -23,3 +23,5 @@ A full page load still gets the middleware's own `302` / `401`. There are no `un
 - A test or client that expected a raw `302` from `/_pyreon/data` now gets the JSON envelope; a refusing gate's status is unchanged.
 
 Upgrade: manual — app middleware that matched data requests by the `/_pyreon/data` path uses `dataRequestOf(ctx)` / `requestUrl(ctx)` from `@pyreon/zero/server`; a route that gives `validateSearch` only inside its default export exports it by name.
+
+**New.** `createApp` (and `startClient`) take `onError`, forwarded to `createRouter({ onError })`: a loader that throws, a route whose code did not load, a Back/Forward step that threw. Without one, zero wires a default that logs `[Pyreon] Navigation to "<path>" failed:` with the error in production (the router reports these itself in development), so a production app is no longer silent about a failed navigation. Pass your own to send them to an error tracker.

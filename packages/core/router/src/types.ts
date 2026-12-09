@@ -799,6 +799,9 @@ export interface Router<TNames extends string = string> {
   /**
    * Promise that resolves once the initial navigation is complete.
    * Useful for SSR and for delaying rendering until the first route is resolved.
+   * It never rejects: a FAILED initial navigation (a lazy `validateSearch`
+   * that cannot load) resolves it too, reports through `onError`, and
+   * `RouterView` renders the route's `errorComponent` (else a default alert).
    */
   isReady(): Promise<void>
   /**
@@ -936,6 +939,10 @@ export interface RouterInstance extends Router {
   _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
   /** Load the matched chain's lazy `validateSearch` resolvers; `null` when none is pending. */
   _resolveValidators: (matched: readonly RouteRecord[]) => Promise<void> | null
+  /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
+  _reloadForStaleChunk: (path: string) => boolean
+  /** Why the initial navigation failed, if it did (RouterView shows an error state). */
+  _initialError: () => { error: unknown } | null
   /** AbortController for the in-flight loader batch — aborted when a newer navigation starts */
   _abortController: AbortController | null
   /** Registered navigation blockers */

@@ -3,7 +3,7 @@ import { h, isServer } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { hydrateLoaderData, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
-import { createApp } from './app'
+import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
 import { islandsOnlyNavigation } from './islands-navigation'
 import { isObjectLiteral } from './object-literal'
@@ -48,6 +48,8 @@ export interface StartClientOptions extends IslandsOnlyOptions {
   layout?: ComponentFn
   /** Trailing-slash policy for the client router (see `CreateAppOptions.trailingSlash`). */
   trailingSlash?: 'strip' | 'add' | 'ignore'
+  /** Navigation error hook (see `CreateAppOptions.onError`). Default: logged in production. */
+  onError?: CreateAppOptions['onError']
 }
 
 /**
@@ -146,6 +148,7 @@ export function startClient(options: StartClientOptions) {
     ...(options.layout ? { layout: options.layout } : {}),
     ...(base ? { base } : {}),
     trailingSlash: options.trailingSlash,
+    ...(options.onError ? { onError: options.onError } : {}),
   })
 
   // A client-side navigation to an islands-only route becomes a full page

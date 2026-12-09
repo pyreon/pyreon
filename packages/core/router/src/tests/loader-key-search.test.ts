@@ -377,6 +377,30 @@ describe('the default loader key is the query parameters the loader read', () =>
     ['a getter over ctx', (ctx: LoaderContext) => ({ get page() { return ctx.query.page } })],
     ['ctx itself', (ctx: LoaderContext) => ({ ctx })],
     ['a Promise reading ctx later', (ctx: LoaderContext) => ({ later: Promise.resolve().then(() => ctx.query.page) })],
+    // Round 7: only EXACT built-in prototypes are inert, and their own keys
+    // are scanned too.
+    ['a Date carrying a function', (ctx: LoaderContext) => ({ at: Object.assign(new Date(0), { page: () => ctx.query.page }) })],
+    ['a Date subclass with a prototype getter', (ctx: LoaderContext) => {
+      class Stamp extends Date {
+        get page() {
+          return ctx.query.page
+        }
+      }
+      return { at: new Stamp(0) }
+    }],
+    ['an Array subclass with a prototype getter', (ctx: LoaderContext) => {
+      class Rows extends Array<number> {
+        get page() {
+          return ctx.query.page
+        }
+      }
+      return { rows: Rows.from([1, 2]) }
+    }],
+    ['a function nested deeper than any walk budget', (ctx: LoaderContext) => {
+      let deep: Record<string, unknown> = { page: () => ctx.query.page }
+      for (let i = 0; i < 20; i++) deep = { deep }
+      return deep
+    }],
   ] as const) {
     it(`untouched during the run, ${label}: never served for another query (prefetch, and plain navigations)`, async () => {
       const runs: string[] = []
@@ -399,6 +423,63 @@ describe('the default loader key is the query parameters the loader read', () =>
       expect(runs).toEqual(['run', 'run', 'run'])
     })
   }
+
+  // Round 7: ONE scan for touched and untouched runs, with no depth or
+  // container cap: plain data that read the query keeps the narrow key
+  // however deep or wide it is.
+  it('a touched loader returning deep, wide plain data keeps the narrow key (utm does not refetch)', async () => {
+    const runs: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/deep',
+        component: () => h('p', null, 'deep'),
+        loader: async ({ query }) => {
+          runs.push(query.page ?? '1')
+          let deep: Record<string, unknown> = { leaf: 1 }
+          for (let i = 0; i < 20; i++) deep = { deep }
+          return { deep, rows: Array.from({ length: 5000 }, (_, i) => ({ id: i })) }
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/deep?page=1')
+    await router!.push('/deep?page=1&utm_source=x')
+    await router!.push('/deep?page=2&utm_source=x')
+    await settle()
+    expect(runs).toEqual(['1', '2'])
+  })
+
+  // The verdict cache holds only DEEPLY FROZEN results: a shared mutable
+  // object proven plain once can gain a closure later.
+  it('a shared mutable result that later gains a closure is scanned again', async () => {
+    const shared: Record<string, unknown> = { rows: [1, 2] }
+    let ctxRef: LoaderContext | null = null
+    const runs: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/shared',
+        component: () => h('p', null, 'shared'),
+        loader: async (ctx) => {
+          runs.push('run')
+          ctxRef = ctx
+          return shared
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/shared?page=1')
+    await router!.push('/shared?page=2') // plain: the narrow key, a hit
+    expect(runs).toEqual(['run'])
+    await router!.push('/')
+    ;(router as RouterInstance)._loaderCache.clear()
+    shared.page = () => ctxRef?.query.page
+    await router!.push('/shared?page=3') // now holds a function: whole query
+    await router!.push('/shared?page=4')
+    await settle()
+    expect(runs).toEqual(['run', 'run', 'run'])
+  })
 
   it('a view under a symbol key is found', async () => {
     const tag = Symbol('q')

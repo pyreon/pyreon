@@ -301,3 +301,42 @@ describe('rapid double-Back — the same-path echo-guard residual', () => {
     router.destroy()
   })
 })
+
+// A traversal whose navigation THROWS was fire-and-forget: an unhandled
+// rejection, and `onError` never heard of it. It is reported like any other
+// navigation failure.
+describe('a throwing Back/Forward traversal is reported', () => {
+  it('reaches onError once, not an unhandled rejection', async () => {
+    const boom = new Error('middleware exploded')
+    let explode = false
+    const routes: RouteRecord[] = [
+      { path: '/', component: Noop },
+      {
+        path: '/a',
+        component: Noop,
+        // Middleware errors propagate out of navigate() (a guard's are caught).
+        middleware: () => {
+          if (explode) throw boom
+        },
+      },
+      { path: '/b', component: Noop },
+    ]
+    window.history.replaceState(null, '', '/')
+    const seen: unknown[] = []
+    const router = createRouter({ routes, mode: 'history', onError: (err) => void seen.push(err) })
+    await router.push('/a')
+    await router.push('/b')
+    explode = true
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      simulateBack('/a')
+      await flush(10)
+      expect(seen).toEqual([boom])
+      // An unhandled rejection would fail this file (vitest reports it).
+    } finally {
+      consoleError.mockRestore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+})

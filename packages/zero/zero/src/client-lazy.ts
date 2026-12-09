@@ -11,6 +11,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
+import type { StartClientOptions } from './client'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
 
 export type { IslandRootLoader, IslandsOnlyOptions, IslandsRegistry } from './client-marker'
@@ -25,6 +26,10 @@ export interface StartClientLazyOptions extends IslandsOnlyOptions {
   routes: () => Promise<{ routes: RouteRecord[] }>
   /** Root layout component. */
   layout?: ComponentFn
+  /** Trailing-slash policy for the client router (see `startClient`). */
+  trailingSlash?: StartClientOptions['trailingSlash']
+  /** Navigation error hook (see `startClient`). Default: logged in production. */
+  onError?: StartClientOptions['onError']
 }
 
 /**
@@ -69,6 +74,8 @@ export function startClientLazy(options: StartClientLazyOptions): () => void {
         ...(options.layout ? { layout: options.layout } : {}),
         ...(options.islands ? { islands: options.islands } : {}),
         ...(options.islandRoot ? { islandRoot: options.islandRoot } : {}),
+        ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
+        ...(options.onError ? { onError: options.onError } : {}),
       })
     },
     (err: unknown) => {

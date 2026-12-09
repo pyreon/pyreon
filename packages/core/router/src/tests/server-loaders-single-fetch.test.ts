@@ -719,6 +719,40 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     expect(await cold('/one')).toHaveLength(0)
   })
 
+  // Round 7: on Back/Forward the browser has already moved the URL to the
+  // target, so "the URL on screen" is the target itself. The refusal compares
+  // against what the router SHOWS (its committed path): the traversal reaches
+  // the document load, which reloads the URL on screen.
+  test('Back to a server-loader page whose data answer is a page reloads it as a document', async () => {
+    window.history.replaceState(null, '', '/')
+    const router = createRouter({ routes, mode: 'history' }) as RouterInstance
+    const a = observeAssign()
+    const reloads: string[] = []
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => void reloads.push(window.location.href))
+    let answer: () => Response = () => json({ data: {} })
+    const f = stubFetch(() => answer())
+    const errors: unknown[] = []
+    const onError = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void errors.push(args))
+    try {
+      await router.push('/docs')
+      await router.push('/dash')
+      answer = refused // the session ended: /docs is now behind the gate
+      // The browser's Back: the URL (and the entry's stamp) move first.
+      window.history.replaceState({ __pyreonIdx: 1 }, '', '/docs')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      await vi.waitFor(() => expect(reloads).toEqual([`${window.location.origin}/docs`]))
+      expect(a.calls).toEqual([])
+      expect(errors).toEqual([])
+    } finally {
+      f.restore()
+      a.restore()
+      reload.mockRestore()
+      onError.mockRestore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
 })
 
 

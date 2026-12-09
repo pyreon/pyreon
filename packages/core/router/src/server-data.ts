@@ -41,6 +41,12 @@ export interface ServerDataHost {
   normalize: (path: string) => string
   /** A browser pathname without the router base. */
   stripBase: (pathname: string) => string
+  /**
+   * The path the router has COMMITTED (what this document shows). Not the
+   * location: on Back/Forward the browser has already moved the URL to the
+   * target while the document still shows the previous page.
+   */
+  shownPath: () => string
   /** Whether navigation generation `gen` is still the current one. */
   isCurrent: (gen: number) => boolean
 }
@@ -150,9 +156,12 @@ function canonicalPath(host: ServerDataHost, raw: string): string {
  * - for anything but a plain same-origin path: classified like a pushed path
  *   (`//host`, `/\host`, schemes), joined to `location.origin` as a string
  *   (never resolved as a URL reference), and the origin checked;
- * - for the page already on screen, compared in ONE canonical form on both
- *   sides (the zero client's cold start replays the current URL, a revalidate
- *   re-reads it: loading it again would come back to the same answer);
+ * - for the page this document already shows (the router's committed path),
+ *   compared in ONE canonical form on both sides (the zero client's cold
+ *   start replays it, a revalidate re-reads it: loading it again would come
+ *   back to the same answer). On Back/Forward the URL has already moved to
+ *   the target while the document still shows the previous page, so the
+ *   load goes ahead (a reload of the URL on screen);
  * - on the cold-start chain, for a URL this tab just loaded that way
  *   (`claimDocumentLoad`).
  */
@@ -173,7 +182,7 @@ function documentNavigation(host: ServerDataHost, to: ResolvedRoute, rawTarget: 
   const url = new URL(`${loc.origin}${host.base}${rawTarget}`)
   if (url.origin !== loc.origin) refuse('the path does not stay on this origin')
   const canonical = canonicalPath(host, rawTarget)
-  if (canonical === canonicalPath(host, host.stripBase(loc.pathname) + loc.search)) {
+  if (canonical === canonicalPath(host, host.shownPath())) {
     refuse('it is the page already on screen, and loading it again would loop')
   }
   if (to._coldStart === true && !claimDocumentLoad(beltKey(host), canonical)) {
