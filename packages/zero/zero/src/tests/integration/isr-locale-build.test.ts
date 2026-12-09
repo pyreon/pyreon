@@ -25,7 +25,8 @@ import { aiPlugin } from '../../ai'
 import { zeroPlugin } from '../../vite-plugin'
 import { testCacheDir } from '../vite-test-cache'
 
-const SHARED_60 = 'public, max-age=0, s-maxage=60'
+// Default: cached in process, never handed to a shared cache (isr.sharedCache is opt-in).
+const PAGE_CC = 'private, no-cache'
 
 const TEMPLATE = resolve(import.meta.dirname, '../../../../create-zero/templates/_shared/src/entry-server.ts')
 // A PRIVATE copy: zero materializes its build entries inside the root, and
@@ -73,15 +74,15 @@ async function get(path: string, headers: Record<string, string> = {}): Promise<
 }
 
 describe('built ISR app from the create-zero template', () => {
-  it('#5083: the second GET of a page is an ISR HIT, shared-cacheable for the window', async () => {
+  it('#5083: the second GET of a page is an ISR HIT (in process; private by default)', async () => {
     const first = await get('/about')
     const second = await get('/about')
     expect([
       [first.status, first.headers.get('x-isr-cache'), first.headers.get('cache-control')],
       [second.status, second.headers.get('x-isr-cache'), second.headers.get('cache-control')],
     ]).toEqual([
-      [200, 'MISS', SHARED_60],
-      [200, 'HIT', SHARED_60],
+      [200, 'MISS', PAGE_CC],
+      [200, 'HIT', PAGE_CC],
     ])
     // The template's own middleware still runs on the HIT.
     expect(second.headers.get('x-content-type-options')).toBe('nosniff')
@@ -108,10 +109,10 @@ describe('built ISR app from the create-zero template', () => {
     expect([german.status, german.headers.get('location')]).toEqual([302, '/de/'])
   })
 
-  it('#5086: the locale pages render, and cache with the shared ISR policy', async () => {
+  it('#5086: the locale pages render and cache in process', async () => {
     await get('/de/about')
     const hit = await get('/de/about')
-    expect([hit.status, hit.headers.get('x-isr-cache'), hit.headers.get('cache-control')]).toEqual([200, 'HIT', SHARED_60])
+    expect([hit.status, hit.headers.get('x-isr-cache'), hit.headers.get('cache-control')]).toEqual([200, 'HIT', PAGE_CC])
   })
 
   it('#5086 class: aiPlugin emits every file its dev middleware serves, openapi.yaml included', () => {

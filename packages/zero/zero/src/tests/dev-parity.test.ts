@@ -43,7 +43,7 @@ const FACTORIES: Record<string, () => PluginOption> = {
  * access (`plugin.configureServer`). Comments are stripped first. A key built
  * from a non-literal expression is not seen.
  */
-const HOOK = /(?<![.\w$])['"`]?configureServer['"`]?(?![\w$])/g
+const HOOK = /(?<![.\w$])['"`]?configure(?:Preview)?Server['"`]?(?![\w$])/g
 
 function stripComments(source: string): string {
   // A small scanner: strings and template literals are kept (a glob like
@@ -80,6 +80,7 @@ describe('the hook scan', () => {
     ['shorthand', 'const p = { name, configureServer }'],
     ['quoted key', "{ 'configureServer': fn }"],
     ['computed literal key', "{ ['configureServer']: fn }"],
+    ['preview-server hook', 'configurePreviewServer(server) {}'],
   ])('sees a %s', (_kind, code) => {
     expect(stripComments(code).match(HOOK)?.length).toBe(1)
   })
@@ -127,8 +128,9 @@ describe('every zero plugin with a dev-server hook declares its production count
   })
 
   it.each(Object.keys(FACTORIES))('%s', (file) => {
-    const withHook = flatten(FACTORIES[file]!()).filter((p) => p.configureServer !== undefined)
-    expect(withHook.length, 'one instance per hook the file defines').toBe(definitions.get(file))
+    const withHook = flatten(FACTORIES[file]!()).filter((p) => p.configureServer !== undefined || p.configurePreviewServer !== undefined)
+    const hooks = withHook.reduce((n, p) => n + (p.configureServer ? 1 : 0) + (p.configurePreviewServer ? 1 : 0), 0)
+    expect(hooks, 'every hook the file defines is on an instance').toBe(definitions.get(file))
     for (const plugin of withHook) {
       const parity = devParityOf(plugin)
       expect(parity, `${plugin.name}: declareDevParity(plugin, { build | runtime | devOnly })`).toBeDefined()

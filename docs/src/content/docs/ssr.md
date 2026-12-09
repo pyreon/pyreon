@@ -82,7 +82,7 @@ The build log line `[zero:ssr] Built dist/server/entry-server.js` reports where 
 The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present. Author it when you need to:
 
 - pass runtime `config` — `ssr: { mode: 'stream' }` for streaming, or the full `isr: { ... }` block
-- ship request middleware (`securityHeaders()`, `varyEncoding()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; a page's `Cache-Control` otherwise comes from its render mode)
+- ship request middleware (`securityHeaders()`, `varyEncoding()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; every page is otherwise `private, no-cache`, and letting a CDN keep ISR pages is the opt-in `isr.sharedCache`, see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime))
 - configure `actions: { corsOrigins }`
 - construct the ISR handler yourself with `createISRHandler` to expose its imperative invalidation methods
 

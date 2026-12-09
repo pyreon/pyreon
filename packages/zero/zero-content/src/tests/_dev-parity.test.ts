@@ -16,7 +16,7 @@ import content from '../plugin'
 
 const SRC = join(import.meta.dirname, '..')
 // The hook as a method, property, shorthand or quoted key; never a member access. Comments stripped first.
-const HOOK = /(?<![.\w$])['"`]?configureServer['"`]?(?![\w$])/g
+const HOOK = /(?<![.\w$])['"`]?configure(?:Preview)?Server['"`]?(?![\w$])/g
 
 function stripComments(source: string): string {
   // A small scanner: strings and template literals are kept (a glob like

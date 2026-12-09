@@ -25,8 +25,6 @@ import { join, resolve } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { SERVER_RENDERED_CACHE_CONTROL } from '../page-cache-control'
 
-const SHARED_60 = 'public, max-age=0, s-maxage=60'
-
 const REPO = resolve(import.meta.dirname, '../../../../..')
 const TEMPLATE = join(REPO, 'packages/zero/create-zero/templates/_shared/src/entry-server.ts')
 const SCAFFOLD = join(REPO, 'packages/zero/create-zero/src/scaffold.ts')
@@ -114,8 +112,11 @@ async function expectIsrHit(handler: (req: Request) => Promise<Response>, path: 
     [firstState, [second.headers.get('x-isr-cache'), second.headers.get('cache-control')]],
     `first and second GET ${path}`,
   ).toEqual([
-    ['MISS', SHARED_60],
-    ['HIT', SHARED_60],
+    // Cached IN PROCESS (the #5083 bug), and by default never handed to a
+    // shared cache: the private label is applied on the way out, after the
+    // store decision.
+    ['MISS', SERVER_RENDERED_CACHE_CONTROL],
+    ['HIT', SERVER_RENDERED_CACHE_CONTROL],
   ])
 }
 

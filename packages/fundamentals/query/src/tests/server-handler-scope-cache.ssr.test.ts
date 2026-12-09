@@ -368,10 +368,10 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
   it.each(shapes)('%s: a signed-in visitor is never served the shared entry; a HIT carries only its own middleware headers', async (label, make) => {
     const isr = make([tagged])
     // zero's createServer decides a page's Cache-Control on the final response
-    // (#5083): a page an ISR cache in front served or stored, for a request
-    // without credentials, is shared for the time left of its window. A
+    // (#5083): private by default (shared caches only with the opt-in
+    // isr.sharedCache); the in-process cache still stores and serves. A
     // createHandler alone adds no header.
-    const shared = label.includes('createServer') ? 'public, max-age=0, s-maxage=60' : '-'
+    const shared = label.includes('createServer') ? 'private, no-cache' : '-'
     const seen: string[] = []
     for (const who of ['alice@x', null, null, 'bob@x', null]) {
       const res = await isr(new Request('http://x/q', who ? { headers: { 'x-forwarded-email': who } } : {}))

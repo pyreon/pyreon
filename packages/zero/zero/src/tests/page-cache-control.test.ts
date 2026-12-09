@@ -8,7 +8,7 @@ const html = (headers: Record<string, string> = {}) =>
 describe('decidePageCacheControl', () => {
   it('shares only what a cache vouched for', () => {
     const req = new Request('http://x/news')
-    _grantSharedCache(req, { kind: 'isr', maxAge: 30, swr: 0 })
+    _grantSharedCache(req, { maxAge: 30, swr: 0 })
     expect(decidePageCacheControl(html(), req).headers.get('cache-control')).toBe('public, max-age=0, s-maxage=30')
     expect(decidePageCacheControl(html(), new Request('http://x/news')).headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
   })
@@ -16,7 +16,7 @@ describe('decidePageCacheControl', () => {
   it('never shares a response with Set-Cookie or Vary: Cookie / Authorization / *', () => {
     for (const extra of [{ 'set-cookie': 'a=1' }, { vary: 'Cookie' }, { vary: 'Accept-Encoding, authorization' }, { vary: '*' }]) {
       const req = new Request('http://x/news')
-      _grantSharedCache(req, { kind: 'isr', maxAge: 30, swr: 0 })
+      _grantSharedCache(req, { maxAge: 30, swr: 0 })
       expect(decidePageCacheControl(html(extra), req).headers.get('cache-control'), JSON.stringify(extra)).toBe(SERVER_RENDERED_CACHE_CONTROL)
     }
   })
@@ -24,7 +24,7 @@ describe('decidePageCacheControl', () => {
   it('never shares for a request with credentials', () => {
     for (const h of [{ cookie: 'a=1' }, { authorization: 'Bearer x' }]) {
       const req = new Request('http://x/news', { headers: h })
-      _grantSharedCache(req, { kind: 'isr', maxAge: 30, swr: 0 })
+      _grantSharedCache(req, { maxAge: 30, swr: 0 })
       expect(decidePageCacheControl(html(), req).headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
     }
   })
@@ -51,8 +51,10 @@ describe('withPageCacheControl', () => {
     expect(res.headers.get('cache-control')).toBeNull()
   })
 
-  it('labels a response whose headers are immutable', async () => {
-    const res = await withResponseHooks(withPageCacheControl(async () => Response.redirect('http://x/a', 302), () => false))(new Request('http://x/'))
-    expect([res.status, res.headers.get('cache-control'), res.headers.get('location')]).toEqual([302, SERVER_RENDERED_CACHE_CONTROL, 'http://x/a'])
+  it('labels an HTML page whose headers are immutable (a copy), and leaves a redirect alone', async () => {
+    const page = await withResponseHooks(withPageCacheControl(async () => fetch('data:text/html,<p>x</p>'), () => false))(new Request('http://x/'))
+    expect([page.headers.get('cache-control'), await page.text()]).toEqual([SERVER_RENDERED_CACHE_CONTROL, '<p>x</p>'])
+    const go = await withResponseHooks(withPageCacheControl(async () => Response.redirect('http://x/a', 302), () => false))(new Request('http://x/'))
+    expect([go.status, go.headers.get('cache-control')]).toEqual([302, null])
   })
 })

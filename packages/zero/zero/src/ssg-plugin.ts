@@ -1220,6 +1220,25 @@ async function runWithConcurrency<T>(
 }
 
 /**
+ * A route's `revalidate` literal as the manifest records it: a positive
+ * number or `false` (cached until explicitly revalidated). `0` means never
+ * cached (rendered every request), so there is nothing to revalidate: `null`,
+ * as for a non-literal expression.
+ */
+function manifestRevalidate(literal: string | undefined): number | false | null {
+  if (literal === undefined) return null
+  try {
+    const parsed: unknown = JSON.parse(literal)
+    if ((typeof parsed === 'number' && parsed > 0) || parsed === false) return parsed
+
+    return null
+  } catch {
+    // A non-literal expression cannot be parsed at build time.
+    return null
+  }
+}
+
+/**
  * PR I — build the revalidate manifest from scanned FileRoutes + the
  * list of paths that successfully rendered.
  *
@@ -1283,16 +1302,7 @@ export function buildRevalidateManifest(
   const candidates: Candidate[] = []
   for (const route of fileRoutes) {
     if (route.isLayout || route.isError || route.isLoading || route.isNotFound) continue
-    const literal = route.exports?.revalidateLiteral
-    let revalidate: number | false | null = null
-    if (literal !== undefined) {
-      try {
-        const parsed = JSON.parse(literal)
-        if (typeof parsed === 'number' || parsed === false) revalidate = parsed as number | false
-      } catch {
-        // skip — non-literal expressions can't be parsed at build time
-      }
-    }
+    const revalidate = manifestRevalidate(route.exports?.revalidateLiteral)
     const segs = pathSegmentsOf(route.urlPath)
     const staticSegs = segs.filter((s) => !s.includes(':') && !s.includes('*')).length
     candidates.push({

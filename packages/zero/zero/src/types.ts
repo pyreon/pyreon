@@ -65,25 +65,38 @@ export interface ISRConfig {
    * Revalidation interval in seconds — the RUNTIME stale-while-revalidate
    * TTL applied by `createISRHandler` to every ISR-served route.
    *
-   * NOT the same knob as a route file's `export const revalidate` — that
-   * export feeds the BUILD-TIME platform manifest (`_pyreon-revalidate.json`,
-   * consumed by `Adapter.revalidate()` for platform-driven rebuild-on-stale)
-   * and does not change this runtime TTL. The two layers coexist; same name
-   * because both mean "how stale may this page get", different enforcement
-   * points.
+   * A route file's `export const revalidate` overrides it for that route at
+   * runtime (`N` seconds; `0` = never cached, rendered every request;
+   * `false` = cached until explicitly revalidated, never stale), and also
+   * feeds the BUILD-TIME platform manifest (`_pyreon-revalidate.json`, read
+   * by the Vercel revalidate handler; `0` is left out of it, nothing to
+   * revalidate).
    */
   revalidate: number
   /**
-   * How long (seconds) a CDN may keep serving a page AFTER its shared window
-   * ended while it revalidates (`stale-while-revalidate` on the page's
-   * `Cache-Control`). Default `0`: a CDN copy is never older than the
-   * revalidation window. Under zero's `createServer`, a page the cache serves
-   * fresh (or stores) to a request without credentials is
-   * `public, max-age=0, s-maxage=<time left of its window>` plus this; a page
-   * that signs server islands is capped so the CDN copy ends before half the
-   * signatures' lifetime is gone. Never shared under a `cacheKey` function.
+   * OPT-IN: let shared caches (a CDN, a reverse proxy) keep the pages this
+   * cache serves. Off by default: every page leaves as `private, no-cache`
+   * and only the in-process cache stores it.
+   *
+   * A CDN copy is served WITHOUT running app or route middleware. Zero
+   * refuses the permission whenever it can see a gate decided the response
+   * (route middleware ran, the request carried `Cookie` / `Authorization`,
+   * the request is per-visitor, the response sets a cookie or varies on one,
+   * the app set its own cache header, or a `cacheKey` function keys the
+   * page), but it cannot see app-wide middleware that gates or personalises
+   * by anything else (an IP list, an API-key header, a geo or proxy header):
+   * never turn this on for such an app unless those paths set their own
+   * `Cache-Control`.
+   *
+   * When granted: `public, max-age=0, s-maxage=<time left of the window>`
+   * (+ `stale-while-revalidate`), so a CDN copy is at most
+   * `revalidate + staleWhileRevalidate` seconds old; on-demand
+   * `revalidateTag` / `revalidateNow` do not reach the CDN.
    */
-  sharedStaleWhileRevalidate?: number
+  sharedCache?: {
+    /** Extra seconds a CDN may serve a page past its window while revalidating. Default `0`. */
+    staleWhileRevalidate?: number
+  }
   /**
    * Maximum number of distinct URL paths to keep in the in-memory cache.
    * Oldest-first LRU eviction once the cap is reached. Default: `1000`.
@@ -1090,7 +1103,8 @@ export interface Adapter {
    *
    * Per-route `revalidate` metadata flows from `export const revalidate
    * = 60` in route files into a `dist/_pyreon-revalidate.json` manifest
-   * the adapter reads at deploy time. Adapters use that manifest to
+   * the adapter reads at deploy time (the same export also sets the route's
+   * runtime ISR window, `meta.revalidate`). Adapters use that manifest to
    * configure platform ISR (Vercel `output/config.json`, Cloudflare
    * Cache API rules, Netlify revalidation headers).
    */

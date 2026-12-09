@@ -53,7 +53,7 @@
  */
 
 import { term } from '@pyreon/ansi'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
@@ -84,6 +84,7 @@ import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryP
 import { serializeServerConfig } from './server-config'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
 import type { ZeroConfig } from './types'
+import { sharedCacheMiddlewareWarning } from './shared-cache-gate'
 
 /**
  * Filename for the synthetic entry materialized at the project root.
@@ -337,6 +338,12 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         }
       }
 
+      // `isr.sharedCache` + app-wide middleware cannot be proven safe (a CDN
+      // answers without running it): say what to check at build time too.
+      if (sharedCacheMiddlewareRisk(userConfig, userEntryExists ? readFileSync(userEntryPath, 'utf-8') : undefined)) {
+        console.warn(sharedCacheMiddlewareWarning())
+      }
+
       // Per-route deploy metadata (`export const runtime` / `schedule`).
       // Read + validated BEFORE any bundle is built, and checked against
       // what the adapter can deploy — an app that declares an edge route or
@@ -542,4 +549,16 @@ export const _internal = {
   SSR_ENTRY_FILENAME,
   SSR_OUTPUT_FILENAME,
   SSR_OUT_SUBDIR,
+}
+
+/**
+ * Build-time: `isr.sharedCache` is on and app-wide middleware is configured
+ * (`zero({ middleware })`, or a `middleware` option in `src/entry-server.ts`).
+ * A source check, not an evaluation: it errs towards warning.
+ */
+export function sharedCacheMiddlewareRisk(config: ZeroConfig, entrySource: string | undefined): boolean {
+  if (config.isr?.sharedCache === undefined) return false
+  if (config.middleware?.length) return true
+
+  return entrySource !== undefined && /\bmiddleware\s*[:,}]/.test(entrySource)
 }

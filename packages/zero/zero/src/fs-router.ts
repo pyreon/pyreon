@@ -784,14 +784,15 @@ export function generateRouteModuleFromRoutes(
   }
 
   /**
-   * A numeric `export const revalidate = N` as `meta.revalidate`, so the
-   * runtime ISR cache uses the route's own window (and the CDN window
-   * follows it) instead of only the app's `isr.revalidate`. Same merge as
-   * `addHydrateMeta`; a non-number (`false`, computed) is not inlined.
+   * `export const revalidate = N | false` as `meta.revalidate`, so the
+   * runtime ISR cache uses the route's own window instead of only the app's
+   * `isr.revalidate`: `N` seconds (`0` = never cached), `false` = cached
+   * until explicitly revalidated. Same merge as `addHydrateMeta`; a computed
+   * value is not inlined (the lint rule `revalidate-not-pure-literal` flags it).
    */
   function addRevalidateMeta(exp: RouteFileExports, props: string[], prefix: string): void {
     const literal = exp.revalidateLiteral?.trim()
-    if (literal === undefined || !/^\d+(?:\.\d+)?$/.test(literal)) return
+    if (literal === undefined || !/^(?:\d+(?:\.\d+)?|false)$/.test(literal)) return
     const part = `revalidate: ${literal}`
     const at = props.findIndex((p) => p.startsWith(`${prefix}meta: { `))
     if (at === -1) props.push(`${prefix}meta: { ${part} }`)

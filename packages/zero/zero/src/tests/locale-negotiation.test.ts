@@ -212,8 +212,8 @@ describe('ISR: a cached root is never served in the wrong locale', () => {
     expect([german.status, german.headers.get('location'), german.headers.get('x-isr-cache')]).toEqual([302, '/de/', null])
   })
 
-  it('a prefixed ISR page keeps the shared ISR policy', async () => {
-    const s = server(base, { mode: 'isr', isr: { revalidate: 60 } })
+  it('a prefixed ISR page keeps the ISR policy (shared only with isr.sharedCache)', async () => {
+    const s = server(base, { mode: 'isr', isr: { revalidate: 60, sharedCache: {} } })
     await get(s, '/de')
     const hit = await get(s, '/de')
     expect([hit.headers.get('x-isr-cache'), hit.headers.get('cache-control')]).toEqual(['HIT', SHARED_60])

@@ -14,7 +14,8 @@ import { createPipelineGate } from './isr-gate'
 import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipeline'
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
-import { _grantSharedCache, registerPageCacheDecision, withPageCacheControl } from './page-cache-control'
+import { registerPageCacheDecision, withPageCacheControl } from './page-cache-control'
+import { sharedCacheMiddlewareWarning } from './shared-cache-gate'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
@@ -142,6 +143,7 @@ export function mergeServerConfig(
   if (built.isr || own.isr)
     merged.isr = { ...built.isr, ...own.isr } as NonNullable<ZeroConfig['isr']>
   if (built.ssr || own.ssr) merged.ssr = { ...built.ssr, ...own.ssr }
+
   return merged
 }
 
@@ -268,6 +270,7 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   // The legacy `notFoundComponent` (no `_404` route) answers LAST in the chain:
   // after middleware, API routes and endpoints, only for a page request that
   // matches no route (#5067 review).
+  warnSharedCacheWithAppMiddleware(config, options.middleware)
   const notFound = legacyNotFoundMiddleware(options)
   const gate = createPipelineGate(notFound ? [...allMiddleware, notFound] : allMiddleware, options.onError)
 
@@ -405,6 +408,27 @@ export function createServer(options: CreateServerOptions): (req: Request) => Pr
   return _setCacheFront(withPipelineOptions(_withHandlerScope(withResponseHooks(handler)), options), front)
 }
 
+let warnedSharedCacheMiddleware = false
+
+/**
+ * `isr.sharedCache` lets a CDN answer without running middleware. Route
+ * middleware and credentials are seen per request, app-wide middleware that
+ * gates by anything else is not: say what to check, once per process (in
+ * production too: it is a live configuration risk).
+ */
+export function warnSharedCacheWithAppMiddleware(config: ZeroConfig, middleware: Middleware[] | undefined): void {
+  if (warnedSharedCacheMiddleware || config.isr?.sharedCache === undefined) return
+  if (!middleware?.length && !config.middleware?.length) return
+  warnedSharedCacheMiddleware = true
+  // oxlint-disable-next-line no-console
+  console.warn(sharedCacheMiddlewareWarning())
+}
+
+/** @internal Test reset. */
+export function _resetSharedCacheMiddlewareWarning(): void {
+  warnedSharedCacheMiddleware = false
+}
+
 /**
  * The legacy `notFoundComponent` fallback (no `_404` route in the tree) as the
  * LAST middleware of the chain: a GET/HEAD page request that matches no route
@@ -474,6 +498,7 @@ function withPipelineOptions(
     ...(options.actions !== undefined ? { actions: options.actions } : {}),
     ...(options.serverIslands ? { serverIslands: options.serverIslands } : {}),
   }
+
   return tagged
 }
 
@@ -563,23 +588,19 @@ export function wirePerRouteModes(
         .replace('<!--pyreon-scripts-->', '')
     : undefined
 
-  // The shell is the same for every visitor: page-cache-control lets shared
-  // caches store it (revalidated on use) when nothing per-visitor joined it.
-  const spaShellResponse = (req: Request): Response => {
-    _grantSharedCache(req, { kind: 'shell' })
-
-    return new Response(spaShell, {
+  const spaShellResponse = (): Response =>
+    new Response(spaShell, {
       status: 200,
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     })
-  }
   // The CSR shell is a response too: the app and route middleware (redirects,
   // security headers) run before it is served.
   const serveSpaShell: RequestHandler = gate
-    ? gate.wrap(async (req) => spaShellResponse(req))
-    : async (req) => spaShellResponse(req)
+    ? gate.wrap(async () => spaShellResponse())
+    : async () => spaShellResponse()
 
   const basePrefix = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
+
   return async (req: Request) => {
     const url = new URL(req.url)
     if (isEndpoint?.(url.pathname)) return baseHandler(req)
@@ -595,6 +616,7 @@ export function wirePerRouteModes(
     const mode = resolveRenderModeForPath(routes, routePath, appMode, config.routeRules)
     if (mode === 'spa' && spaShell !== undefined && req.method === 'GET') return serveSpaShell(req)
     if (mode === 'isr' && isrHandler) return isrHandler(req)
+
     return baseHandler(req)
   }
 }
@@ -618,6 +640,7 @@ export function wireRenderMode(
         gate,
       )
       if (!isEndpoint) return isr
+
       return (req) => (isEndpoint(new URL(req.url).pathname) ? baseHandler(req) : isr(req))
     }
     case 'ssr':
@@ -642,12 +665,12 @@ export function wireRenderMode(
  * `isr.revalidate` applies). Resolved on the base-stripped path, like the
  * render mode.
  */
-function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL) => number | undefined) | undefined {
+function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL) => number | false | undefined) | undefined {
   // No record declares one (most apps): no per-request route resolution.
   const declares = (records: RouteRecord[]): boolean =>
     records.some(
       (r) =>
-        typeof (r as { meta?: { revalidate?: unknown } }).meta?.revalidate === 'number' ||
+        isRouteRevalidate((r as { meta?: { revalidate?: unknown } }).meta?.revalidate) ||
         declares(((r as { children?: RouteRecord[] }).children ?? []) as RouteRecord[]),
     )
   if (!declares(routes)) return undefined
@@ -662,11 +685,16 @@ function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL)
     const matched = resolveRoute(path, routes)?.matched ?? []
     for (let i = matched.length - 1; i >= 0; i--) {
       const value = (matched[i] as { meta?: { revalidate?: unknown } }).meta?.revalidate
-      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
+      if (isRouteRevalidate(value)) return value
     }
 
     return undefined
   }
+}
+
+/** A route's `revalidate`: seconds (`0` = never cached) or `false` (cached until explicitly revalidated). */
+function isRouteRevalidate(value: unknown): value is number | false {
+  return value === false || (typeof value === 'number' && Number.isFinite(value) && value >= 0)
 }
 
 /**
@@ -687,16 +715,19 @@ function routeTreeHasNotFound(routes: RouteRecord[]): boolean {
       return true
     }
   }
+
   return false
 }
 
 /** Lazy cache of flattened patterns — only computed if legacy fallback fires. */
 const _routePatternsCache = new WeakMap<RouteRecord[], string[]>()
+
 function routePatternsCache(routes: RouteRecord[]): string[] {
   const cached = _routePatternsCache.get(routes)
   if (cached) return cached
   const out = flattenRoutePatterns(routes)
   _routePatternsCache.set(routes, out)
+
   return out
 }
 
@@ -710,5 +741,6 @@ function flattenRoutePatterns(routes: RouteRecord[], prefix = ''): string[] {
       patterns.push(...flattenRoutePatterns(route.children as RouteRecord[], fullPath))
     }
   }
+
   return patterns
 }

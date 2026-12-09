@@ -13,8 +13,11 @@
  * nothing (found by scanning the sources for the hook as a method, a
  * property, a shorthand or a quoted key, so a new plugin cannot be missed),
  * names a build hook it does not have, or names a runtime path production
- * does not share. What it cannot see: a hook assembled from a computed
- * non-literal key, and whether the counterpart produces the same result.
+ * does not share. A `configurePreviewServer` hook (`vite preview`) counts
+ * too and is covered by the same declaration. Other hooks of an
+ * `apply: 'serve'` plugin are dev-only by construction and need none. What it
+ * cannot see: a hook assembled from a computed non-literal key, and whether
+ * the counterpart produces the same result.
  */
 import type { Plugin } from 'vite'
 

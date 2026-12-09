@@ -1,41 +1,44 @@
 /**
  * Who decides a page's `Cache-Control` (#5083): ONE function,
- * {@link decidePageCacheControl}, on the FINAL response of a page request,
- * right before the handler scope's per-visitor exit (`_privateResponse`,
- * #5067), which still runs last.
+ * {@link decidePageCacheControl}, on the FINAL HTML response of a page
+ * request, right before the handler scope's per-visitor exit
+ * (`_privateResponse`, #5067), which still runs last.
  *
- * A shared cache (a CDN, a reverse proxy) keys by URL (+ `Vary`). A page may
- * be shared only when nothing about the visitor can be in it, and the only
- * pages zero can vouch for are those its ISR cache serves to everyone. So the
- * answer is `public, max-age=0, s-maxage=<remaining>` only when ALL hold:
+ * DEFAULT: every page is `private, no-cache` (unless the app set its own
+ * header). The in-process ISR cache still stores and serves it: this label is
+ * applied after the store decision, on the way out.
  *
- * 1. the ISR cache served the page fresh, or stored it, for THIS request (a
- *    "grant", recorded by the ISR handler; a STALE answer gets none);
- * 2. that cache's key is URL-derived (no `cacheKey` function: a CDN cannot
- *    keep apart what a key function keeps apart);
- * 3. the request carries no `Cookie` / `Authorization`: the headers its
- *    middleware added to the response cannot be proven visitor-independent;
- * 4. the request is not per-visitor (`ctx.locals` carrying visitor data);
- * 5. the final response has no `Set-Cookie` and no `Vary` on `Cookie`,
- *    `Authorization` or `*`;
- * 6. the app set no `Cache-Control` of its own (the app's header wins).
+ * A shared cache (a CDN) sits IN FRONT of the gates: it answers later
+ * visitors without running app or route middleware. The framework cannot
+ * know what app-wide middleware decided per request (an IP list, an API key,
+ * a geo or proxy header), so handing pages to shared caches is OPT-IN:
+ * `isr: { sharedCache: {...} }`. Only then does the ISR cache record a
+ * "grant" (a page it served fresh or stored, under a URL-derived key), and
+ * only then is the answer `public, max-age=0, s-maxage=<time left>`, when
+ * ALL also hold:
  *
- * Every other page response (SSR, a refused or per-visitor render, STALE, an
- * error, a 404, a middleware redirect) is `private, no-cache`. The SPA shell
- * (identical for everyone) is `no-cache` under the same conditions 3-6: it
- * names the deploy's hashed entry and has no validator, so a shared copy must
- * be revalidated rather than kept. The site root negotiated by
- * `zero({ i18n })` is always private with `Vary: Accept-Language, Cookie`.
+ * - no route middleware ran and no `Cookie` / `Authorization` came with the
+ *   request (`gateOrCredentialsDecided`, the predicate the OG image and
+ *   server-island endpoints use too);
+ * - the request is not per-visitor (`ctx.locals` carrying visitor data);
+ * - the final response has no `Set-Cookie` and no `Vary` on `Cookie`,
+ *   `Authorization` or `*`;
+ * - the app set no `Cache-Control`, `CDN-Cache-Control` or
+ *   `Surrogate-Control` of its own.
+ *
+ * The site root negotiated by `zero({ i18n })` is always private with
+ * `Vary: Accept-Language, Cookie`. Non-HTML responses (a feed, a stream) are
+ * left as they are.
  *
  * It is a response hook so it sees the final response: after the ISR cache
  * applied this request's middleware headers to a HIT, and at the OUTERMOST
  * entry, so a cache wrapped around `createServer` stores the render
- * unlabelled (a `private` set inside would make it refuse every page, a
- * `public` would lift its credential guard), and a background revalidation,
- * whose hooks never run, stores it unlabelled too.
+ * unlabelled, and a background revalidation, whose hooks never run, stores it
+ * unlabelled too.
  */
 import { _privateHeaders, _requestPerVisitor } from '@pyreon/runtime-server/internal'
 import { onResponse } from './response-hooks'
+import { gateOrCredentialsDecided } from './shared-cache-gate'
 
 /** `Cache-Control` of a page no shared cache may store. */
 export const SERVER_RENDERED_CACHE_CONTROL = 'private, no-cache'
@@ -44,7 +47,7 @@ export const SERVER_RENDERED_CACHE_CONTROL = 'private, no-cache'
 export const LOCALE_VARY = 'Accept-Language, Cookie'
 
 /** What a cache vouched for, per request. Seconds. */
-export type SharedGrant = { kind: 'isr'; maxAge: number; swr: number } | { kind: 'shell' }
+export type SharedGrant = { maxAge: number; swr: number }
 
 /** Registry-keyed so every bundled copy of zero shares them (the dev SSR graph, a server bundle). */
 function registry<T extends object>(key: string, make: () => T): T {
@@ -72,7 +75,7 @@ export interface SharedWindowInput {
   ttl: number
   /** The entry's age (s). */
   age: number
-  /** Configured `sharedStaleWhileRevalidate` (s). */
+  /** Configured `isr.sharedCache.staleWhileRevalidate` (s). */
   swr: number
   /** `x-pyreon-island-expires` of the entry (epoch ms), when it signs server islands. */
   islandExpiresAt?: number
@@ -89,7 +92,8 @@ export interface SharedWindowInput {
  * there. `null` when nothing is left.
  */
 export function sharedWindow(input: SharedWindowInput): { maxAge: number; swr: number } | null {
-  let maxAge = Math.floor(input.ttl) - Math.floor(input.age)
+  // Clamped to [0, ttl]: a negative age (a store shared across instances whose clocks differ) never extends it.
+  let maxAge = Math.min(Math.floor(input.ttl), Math.floor(input.ttl) - Math.floor(input.age))
   let swr = Math.max(0, Math.floor(input.swr))
   const { islandExpiresAt, storedAt } = input
   if (islandExpiresAt !== undefined && islandExpiresAt > 0 && storedAt !== undefined) {
@@ -103,12 +107,8 @@ export function sharedWindow(input: SharedWindowInput): { maxAge: number; swr: n
   return { maxAge, swr }
 }
 
-function hasCredentials(req: Request): boolean {
-  return req.headers.has('cookie') || req.headers.has('authorization')
-}
-
-function variesPerVisitor(res: Response): boolean {
-  const vary = res.headers.get('vary')
+function variesPerVisitor(headers: Headers): boolean {
+  const vary = headers.get('vary')
   if (vary === null) return false
 
   return vary
@@ -117,40 +117,67 @@ function variesPerVisitor(res: Response): boolean {
     .some((t) => t === 'cookie' || t === 'authorization' || t === '*')
 }
 
-/** The ONE decision (see the module comment). Returns `res` (headers set in place) or a copy when they are immutable. */
-export function decidePageCacheControl(res: Response, req: Request): Response {
-  const headers = new Headers(res.headers)
-  if (negotiated().has(req)) {
-    _privateHeaders(headers, 'locale')
-    const have = new Set((headers.get('vary') ?? '').split(',').map((t) => t.trim().toLowerCase()))
-    const missing = LOCALE_VARY.split(', ').filter((name) => !have.has(name.toLowerCase()))
-    const vary = headers.get('vary')
-    if (missing.length > 0) headers.set('vary', vary ? `${vary}, ${missing.join(', ')}` : missing.join(', '))
-
-    return withHeaders(res, headers)
-  }
-  if (headers.has('cache-control')) return res
-  const grant = grants().get(req)
-  const shareable =
-    grant !== undefined &&
-    !hasCredentials(req) &&
-    !_requestPerVisitor() &&
-    !headers.has('set-cookie') &&
-    !variesPerVisitor(res)
-  if (shareable && grant.kind === 'isr') {
-    const swr = grant.swr > 0 ? `, stale-while-revalidate=${grant.swr}` : ''
-    headers.set('cache-control', `public, max-age=0, s-maxage=${grant.maxAge}${swr}`)
-  } else if (shareable) {
-    headers.set('cache-control', 'no-cache')
-  } else {
-    headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
-  }
-
-  return withHeaders(res, headers)
+/** The app said something to caches itself: browsers / any cache, or a CDN (RFC 9213 / vendor headers). */
+function appDecided(headers: Headers): boolean {
+  return headers.has('cache-control') || headers.has('cdn-cache-control') || headers.has('surrogate-control')
 }
 
-function withHeaders(res: Response, headers: Headers): Response {
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+function isHtml(headers: Headers): boolean {
+  const type = headers.get('content-type')
+
+  return type !== null && type.trimStart().toLowerCase().startsWith('text/html')
+}
+
+/**
+ * The ONE decision (see the module comment). HTML only: a feed, a file or a
+ * stream answered on a page path keeps what it had. Headers are set in
+ * place, so a held body (an event stream) is never re-wrapped; a copy is
+ * made only when they are immutable.
+ */
+export function decidePageCacheControl(res: Response, req: Request): Response {
+  if (!isHtml(res.headers)) return res
+
+  return withHeaders(res, (headers) => {
+    if (negotiated().has(req)) {
+      if (!headers.has('cache-control')) headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
+      _privateHeaders(headers, 'locale')
+      const vary = headers.get('vary')
+      const have = new Set((vary ?? '').split(',').map((t) => t.trim().toLowerCase()))
+      const missing = LOCALE_VARY.split(', ').filter((name) => !have.has(name.toLowerCase()))
+      if (missing.length > 0) headers.set('vary', vary ? `${vary}, ${missing.join(', ')}` : missing.join(', '))
+
+      return
+    }
+    if (headers.has('cache-control')) return
+    const grant = grants().get(req)
+    const shareable =
+      grant !== undefined &&
+      !gateOrCredentialsDecided(req) &&
+      !_requestPerVisitor() &&
+      !headers.has('set-cookie') &&
+      !variesPerVisitor(headers) &&
+      !appDecided(headers)
+    if (shareable) {
+      const swr = grant.swr > 0 ? `, stale-while-revalidate=${grant.swr}` : ''
+      headers.set('cache-control', `public, max-age=0, s-maxage=${grant.maxAge}${swr}`)
+    } else {
+      headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
+    }
+  })
+}
+
+/** Apply `change` to `res`'s headers in place, or to a copy when they are immutable (a `Response.redirect`, a proxied `fetch`). */
+function withHeaders(res: Response, change: (headers: Headers) => void): Response {
+  try {
+    change(res.headers)
+
+    return res
+  } catch {
+    const headers = new Headers(res.headers)
+    change(headers)
+
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  }
 }
 
 type RequestHandler = (req: Request) => Promise<Response>

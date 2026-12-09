@@ -489,7 +489,7 @@ export const getStaticPaths = () => [{ params: { id: '1' } }, { params: { id: '2
 export default function Post({ params }) { /* … */ }
 ```
 
-`revalidate` is a **build-time-only** concern — it never reaches the runtime router. At build, the SSG plugin scans for `export const revalidate = <number|false>` literals, matches each route's URL pattern against the rendered paths (static → exact, dynamic/catch-all → regex, **most-specific route wins** when a path matches more than one), and writes `dist/_pyreon-revalidate.json`:
+`revalidate` drives two things. At runtime, under a server mode, it is the route's ISR window (`0` = never cached, `false` = cached until explicitly revalidated; see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime)). At build, the SSG plugin scans for `export const revalidate = <number|false>` literals, matches each route's URL pattern against the rendered paths (static → exact, dynamic/catch-all → regex, **most-specific route wins** when a path matches more than one), and writes `dist/_pyreon-revalidate.json`:
 
 ```json
 { "revalidate": { "/posts/1": 60, "/posts/2": 60, "/about": 3600 } }
@@ -677,7 +677,7 @@ See **[Zero → ZeroConfig Options](/docs/zero#zeroconfig-options)** for the ful
 | `cssMode`         | `'inline' \| 'asset'`                                        | `'inline'` | Styler CSS inlined per page vs one shared hashed file — see [Critical CSS](#critical-css-cssmode) |
 | `earlyHints`      | `boolean`                                                   | off      | Per-path `Link:` modulepreload entries in `_headers` (HTTP 103) |
 
-Top-level `i18n` (`I18nRoutingConfig`) drives per-locale route duplication; per-route `export const renderMode` overrides the app mode; per-route `export const revalidate` drives the build-time ISR manifest.
+Top-level `i18n` (`I18nRoutingConfig`) drives per-locale route duplication; per-route `export const renderMode` overrides the app mode; per-route `export const revalidate` drives the build-time ISR manifest and, in server modes, the route's runtime ISR window.
 
 ### `GetStaticPaths` shape
 
