@@ -31,6 +31,18 @@
  * pragmatic-drag-and-drop's registration is observable as the
  * `data-drop-target-for-element` / `draggable` attributes it sets).
  *
+ * THE SORTABLE ROWS HOLD ALL K ITEMS LIVE. Both arms attach K items, flush, and
+ * only then detach K (`SortableRun`). Until the 2026-12 fairness audit the
+ * Pyreon arm attached and detached each item inside one loop pass, so it never
+ * had more than one item registered while dnd-kit held K: the "K = 400" row
+ * compared one live item with four hundred, and the arm was not in the gate.
+ * The gate now runs the SAME `SortableRun` objects the timed op uses, at the
+ * measured K, and requires K live items at the peak and none after the detach,
+ * for both libraries.
+ *
+ * NOT MEASURED: raw `@atlaskit/pragmatic-drag-and-drop` (the engine Pyreon
+ * wraps) and `@dnd-kit/react` as arms; a real pointer drag in a browser.
+ *
  * ⚠ happy-dom is a JavaScript DOM, not a browser: relative work is meaningful,
  * absolute times are not.
  */
@@ -64,11 +76,40 @@ const el = () => {
 type Batch = (k: number) => Promise<void>
 type Kind = 'draggable' | 'droppable' | 'monitor' | 'sortable'
 
-function pyreonBatch(kind: Kind): Batch {
-  if (kind === 'sortable') {
-    const items = [{ id: 'x' }]
-    return async (k) => {
-      const e = effect(() => {
+/**
+ * One sortable list's life: attach K items, hold them, detach them. The timed op
+ * and the correctness gate both drive these, so the gate checks the code that is
+ * timed.
+ */
+interface SortableRun {
+  /** Register K items. Registration may complete on a microtask: flush before `live()`. */
+  attach(k: number): void
+  /** Items the library currently holds registered. */
+  live(): number
+  /** Unregister every item attached by the last `attach`. */
+  detach(): void
+}
+
+const SORTABLE_ITEMS = new Map<number, { id: string }[]>()
+const sortableItems = (k: number): { id: string }[] => {
+  let items = SORTABLE_ITEMS.get(k)
+  if (!items) {
+    items = Array.from({ length: k }, (_, i) => ({ id: `k${i}` }))
+    SORTABLE_ITEMS.set(k, items)
+  }
+  return items
+}
+
+function pyreonSortable(): SortableRun {
+  let nodes: HTMLElement[] = []
+  let refs: ((node: HTMLElement | null) => void)[] = []
+  let scope: { dispose(): void } | null = null
+  return {
+    attach(k) {
+      const items = sortableItems(k)
+      nodes = []
+      refs = []
+      scope = effect(() => {
         const { itemRef, activeId } = useSortable({
           items: () => items,
           by: (it) => it.id,
@@ -78,15 +119,58 @@ function pyreonBatch(kind: Kind): Batch {
           const node = el()
           const ref = itemRef(`k${i}`)
           ref(node)
-          ref(null)
-          node.remove()
+          nodes.push(node)
+          refs.push(ref)
         }
         sink += activeId() === null ? 1 : 0
       })
-      await flush()
-      e.dispose()
-    }
+    },
+    // pragmatic-drag-and-drop marks a registered drag source `draggable="true"` and removes it on cleanup.
+    live: () => nodes.filter((n) => n.getAttribute('draggable') === 'true').length,
+    detach() {
+      for (let i = 0; i < refs.length; i++) {
+        refs[i]!(null)
+        nodes[i]!.remove()
+      }
+      scope?.dispose()
+      scope = null
+    },
   }
+}
+
+function dndKitSortable(manager: InstanceType<typeof DragDropManager>): SortableRun {
+  let teardown: (() => void)[] = []
+  return {
+    attach(k) {
+      teardown = []
+      for (let i = 0; i < k; i++) {
+        const node = el()
+        const s = new Sortable({ id: `k${i}`, index: i, element: node }, manager)
+        sink += s.isDragging ? 1 : 0
+        teardown.push(() => {
+          s.destroy()
+          node.remove()
+        })
+      }
+    },
+    live: () => [...manager.registry.draggables].length,
+    detach() {
+      for (const t of teardown) t()
+      teardown = []
+    },
+  }
+}
+
+function sortableBatch(run: SortableRun): Batch {
+  return async (k) => {
+    run.attach(k)
+    await flush()
+    run.detach()
+  }
+}
+
+function pyreonBatch(kind: Kind): Batch {
+  if (kind === 'sortable') return sortableBatch(pyreonSortable())
   return async (k) => {
     const disposers: (() => void)[] = []
     for (let i = 0; i < k; i++) {
@@ -119,6 +203,7 @@ function pyreonBatch(kind: Kind): Batch {
 }
 
 function dndKitBatch(kind: Kind, manager: InstanceType<typeof DragDropManager>): Batch {
+  if (kind === 'sortable') return sortableBatch(dndKitSortable(manager))
   return async (k) => {
     const teardown: (() => void)[] = []
     for (let i = 0; i < k; i++) {
@@ -136,18 +221,11 @@ function dndKitBatch(kind: Kind, manager: InstanceType<typeof DragDropManager>):
           d.destroy()
           node.remove()
         })
-      } else if (kind === 'droppable') {
+      } else {
         const d = new Droppable({ id: `z${i}`, element: node, accept: 'card', data: { zone: i } }, manager)
         sink += d.isDropTarget ? 1 : 0
         teardown.push(() => {
           d.destroy()
-          node.remove()
-        })
-      } else {
-        const s = new Sortable({ id: `k${i}`, index: i, element: node }, manager)
-        sink += s.isDragging ? 1 : 0
-        teardown.push(() => {
-          s.destroy()
           node.remove()
         })
       }
@@ -184,11 +262,11 @@ await runRivalBench<Id>({
     'monitor mount+unmount (K=50)': makeOp('monitor', 50),
     'sortable item mount+unmount (K=50)': {
       ...makeOp('sortable', 50),
-      note: 'Pyreon: one useSortable, K item refs attached then detached; dnd-kit: K Sortable instances registered (after the microtask) then destroyed',
+      note: 'both arms attach K items, flush, then detach K (K live at the peak, gated). Pyreon: one useSortable with K item refs; dnd-kit: K Sortable instances',
     },
     'sortable item mount+unmount (K=400)': {
       ...makeOp('sortable', 400),
-      note: 'scaling row: dnd-kit per-element registration cost grows with K under happy-dom (25 → 400 elements ≈ 50× per element in a probe); not yet checked in a browser',
+      note: 'scaling row, K live items in both arms. happy-dom only: per-element cost that grows with K has not been checked in a browser',
     },
   },
   gate: async () => {
@@ -219,6 +297,27 @@ await runRivalBench<Id>({
       const [ar, ap] = count()
       if (ar !== 0 || ap !== 0) throw new Error(`[correctness] dnd-kit ${kind}: ${ar}/${ap} left after destroy`)
       for (const node of nodes) node.remove()
+    }
+    // Sortable, both libraries, through the SAME run objects the timed op uses
+    // and at the measured sizes: K items live at the peak, none after detach.
+    // This is what fails an arm that registers one item at a time.
+    for (const k of [50, 400]) {
+      const runs: [string, SortableRun][] = [
+        ['Pyreon', pyreonSortable()],
+        ['dnd-kit', dndKitSortable(new DragDropManager())],
+      ]
+      for (const [name, run] of runs) {
+        run.attach(k)
+        await flush()
+        const peak = run.live()
+        if (peak !== k)
+          throw new Error(
+            `[correctness] ${name} sortable (K=${k}): ${peak} items live at the peak, expected ${k}. The arm is not holding the list the row names.`,
+          )
+        run.detach()
+        const left = run.live()
+        if (left !== 0) throw new Error(`[correctness] ${name} sortable (K=${k}): ${left} items still live after detach`)
+      }
     }
     // Pyreon: pragmatic-drag-and-drop marks registered elements; check they
     // appear after the flush and are gone after dispose.
