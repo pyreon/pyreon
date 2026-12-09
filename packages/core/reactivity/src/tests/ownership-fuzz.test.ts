@@ -576,16 +576,7 @@ function run(seed: number): Result {
               for (const s of op.sets) sigs[s.s]!.set(s.v)
               if (op.readMid !== null) glitch('mid', op.readMid, rd(op.readMid))
             }
-            // Half the windows go through `_openBatch`/`_closeBatch` (store's
-            // `patch()`): the flush it closes must keep every oracle.
-            if (op.pair) {
-              _openBatch()
-              try {
-                body()
-              } finally {
-                _closeBatch()
-              }
-            } else batch(body)
+            inWindow(op.pair, body)
             break
           }
           case 'effect': {
@@ -653,6 +644,21 @@ function run(seed: number): Result {
   })
 
   return { violations, ops: prog.ops.length, childRuns }
+}
+
+/**
+ * Half the fuzz's batch windows go through `_openBatch`/`_closeBatch`
+ * (`@pyreon/store`'s `patch()`): the flush that pair closes must keep every
+ * oracle, as `batch()`'s does.
+ */
+function inWindow(pair: boolean, body: () => void): void {
+  if (!pair) return batch(body)
+  _openBatch()
+  try {
+    body()
+  } finally {
+    _closeBatch()
+  }
 }
 
 describe('ownership fuzz — an owner runs before what it owns', () => {
