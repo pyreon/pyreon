@@ -255,6 +255,21 @@ export function closeInlineBatch(): void {
 }
 
 /**
+ * @internal `batch(fn)` without the closure, for a caller whose batched body is
+ * plain code: `_openBatch(); try { body } finally { _closeBatch() }` is EXACTLY
+ * `batch(() => body)` — the same depth counter, ONE flush when the outermost
+ * window closes, the depth restored when the body throws, and a nested window
+ * (or a nested `batch()`) only flushes with the outermost. Any core that
+ * implements `batch` provides this pair as batch's own prologue and epilogue.
+ * Consumer: `@pyreon/store`'s object-form `patch()`. Contract locked by
+ * `tests/open-close-batch.test.ts`.
+ */
+export const _openBatch: () => void = openInlineBatch
+
+/** @internal Pair of {@link _openBatch}. */
+export const _closeBatch: () => void = closeInlineBatch
+
+/**
  * Empty a drain queue, skipping the store when it is already empty.
  *
  * `arr.length = 0` is a slow store on BOTH engines even when it changes

@@ -60,6 +60,8 @@ import {
   type Signal,
 } from '@pyreon/reactivity'
 import {
+  _closeBatch,
+  _openBatch,
   _resumeSoleSubscriber,
   _resumeSubscriber,
   _suspendSoleSubscriber,
@@ -887,13 +889,15 @@ class SetupStore<T extends Record<string, unknown>> {
   _scope: EffectScope
   _raw: T
 
-  // Signal fields, parallel arrays by index. Every hot path (`getState`,
+  // Signal fields, ONE flat array of stride 3: field i is
+  // `[key, signal, initial]` at `_fields[3*i .. 3*i+2]`, where `initial` is the
+  // creation-time value `reset()` restores. Every hot path (`getState`,
   // change-detection, `patch`, `reset`) reaches a field's signal by INDEX
   // instead of a dynamic `raw[key]` lookup on the mixed signals+actions object.
-  // `_initialVals` is the creation-time snapshot `reset()` restores.
-  _signalKeys: string[] = []
-  _signalObjs: SignalLike[] = []
-  _initialVals: unknown[] = []
+  // One array instead of three parallel ones: measured -360 B per two-field
+  // store on V8 (each `[]` reserves 16+ slots on its first push) and -7..-8%
+  // store creation. Internal only: never handed to user code.
+  _fields: unknown[] = []
 
   // Fields declared with `declare` below are LAZY and ABSENT until first use:
   // a store that is created and read but never subscribed, patched or given a
@@ -923,8 +927,8 @@ class SetupStore<T extends Record<string, unknown>> {
   // Lazy change-detection subscriptions. The per-signal subscribers exist
   // ONLY to feed `_notifyDirect` → store-level `subscribe()` callbacks. They
   // are attached only while ≥1 store subscriber exists, so a no-subscriber
-  // store's writes stay on the fast unsubscribed path. Parallel to
-  // `_signalKeys`: `_signalUnsubs[i]` disposes field i's detector,
+  // store's writes stay on the fast unsubscribed path. Indexed by FIELD index
+  // (see `_fields`): `_signalUnsubs[i]` disposes field i's detector,
   // `_detectors[i]` is that detector (kept so the with-subscriber `patch()` can
   // detach it during its own writes), `_prevValues[i]` the last-seen value.
   declare _signalUnsubs: (() => void)[] | null | undefined
@@ -939,13 +943,11 @@ class SetupStore<T extends Record<string, unknown>> {
   _actionListeners: Set<OnActionCallback> | null = null
   declare _pluginCleanups: (() => void)[] | null | undefined
 
-  // Cached batch callbacks for `patch` — zero per-call closure allocation; the
-  // argument and event buffer are handed across through these slots.
-  _patchArg: Record<string, unknown> | ((state: Record<string, any>) => void) | null = null
-  declare _applyPatchFn: (() => void) | null | undefined
+  // Functional-form `patch` argument: the field signals by key (built once).
+  // `_detachEvents` is the with-subscriber patch's event buffer while its write
+  // loop runs (see `_patch`).
   declare _signalMap: Record<string, unknown> | null | undefined
   declare _detachEvents: MutationInfo['events'] | null | undefined
-  declare _detachApplyFn: (() => void) | null | undefined
 
   // The public methods: own properties bound to this store (see the class comment).
   patch: StoreApi<T>['patch']
@@ -977,9 +979,7 @@ class SetupStore<T extends Record<string, unknown>> {
     for (const key of Object.keys(raw)) {
       const val = raw[key]
       if (isSignalLike(val)) {
-        this._signalKeys.push(key)
-        this._signalObjs.push(val)
-        this._initialVals.push(val.peek())
+        this._fields.push(key, val, val.peek())
         userStore[key] = val
       } else if (typeof val === 'function') {
         if (typeof (val as unknown as Record<string, unknown>).dispose === 'function') {
@@ -1027,19 +1027,18 @@ class SetupStore<T extends Record<string, unknown>> {
   _getKeyIndex(): Map<string, number> {
     if (this._keyIndex == null) {
       const keyIndex = new Map<string, number>()
-      const sk = this._signalKeys
-      for (let i = 0; i < sk.length; i++) keyIndex.set(sk[i] as string, i)
+      const f = this._fields
+      for (let i = 0, j = 0; i < f.length; i += 3, j++) keyIndex.set(f[i] as string, j)
       this._keyIndex = keyIndex
     }
     return this._keyIndex
   }
 
   _getState(): Record<string, unknown> {
-    const sk = this._signalKeys
-    const so = this._signalObjs
+    const f = this._fields
     const state: Record<string, unknown> = {}
-    for (let i = 0; i < sk.length; i++) {
-      state[sk[i] as string] = (so[i] as SignalLike).peek()
+    for (let i = 0; i < f.length; i += 3) {
+      state[f[i] as string] = (f[i + 1] as SignalLike).peek()
     }
     return state
   }
@@ -1051,7 +1050,7 @@ class SetupStore<T extends Record<string, unknown>> {
       // oxlint-disable-next-line no-console
       console.warn(
         `[Pyreon] patch("${this.id}"): key "${key}" is not a signal field — ignored. ` +
-          `Patchable fields: [${this._signalKeys.join(', ')}]. Computeds/actions are not ` +
+          `Patchable fields: [${this._fields.filter((_, i) => i % 3 === 0).join(', ')}]. Computeds/actions are not ` +
           `patchable; use the functional form patch(s => …) for direct signal access.`,
       )
     }
@@ -1103,11 +1102,10 @@ class SetupStore<T extends Record<string, unknown>> {
     const uns = this._signalUnsubs
     const dets = this._detectors as (() => void)[]
     const prevs = this._prevValues as unknown[]
-    const sk = this._signalKeys
-    const so = this._signalObjs
-    for (let i = 0; i < sk.length; i++) {
-      const key = sk[i] as string
-      const sig = so[i] as SignalLike
+    const f = this._fields
+    for (let i = 0, n = f.length / 3; i < n; i++) {
+      const key = f[3 * i] as string
+      const sig = f[3 * i + 1] as SignalLike
       const idx = i
       prevs[idx] = sig.peek()
       const detector = () => {
@@ -1178,37 +1176,33 @@ class SetupStore<T extends Record<string, unknown>> {
     }
   }
 
-  _ensureApply(): () => void {
-    if (this._applyPatchFn == null) {
-      this._applyPatchFn = () => {
-        const arg = this._patchArg as
-          | Record<string, unknown>
-          | ((state: Record<string, any>) => void)
-        if (typeof arg === 'function') {
-          if (this._signalMap == null) {
-            const signalMap: Record<string, unknown> = {}
-            for (const key of this._signalKeys) {
-              signalMap[key] = this._raw[key]
-            }
-            this._signalMap = signalMap
-          }
-          arg(this._signalMap as Record<string, any>)
+  // The patch write loop (functional form, or object form with no subscriber).
+  // Runs inside `_patch`'s batch window.
+  _applyLoop(arg: Record<string, unknown> | ((state: Record<string, any>) => void)): void {
+    if (typeof arg === 'function') {
+      if (this._signalMap == null) {
+        const signalMap: Record<string, unknown> = {}
+        const f = this._fields
+        for (let i = 0; i < f.length; i += 3) {
+          const key = f[i] as string
+          signalMap[key] = this._raw[key]
+        }
+        this._signalMap = signalMap
+      }
+      arg(this._signalMap as Record<string, any>)
+    } else {
+      const kidx = this._getKeyIndex()
+      const f = this._fields
+      for (const key of Object.keys(arg)) {
+        const idx = kidx.get(key)
+        if (idx !== undefined) {
+          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.patchKey')
+          ;(f[3 * idx + 1] as SignalLike).set(arg[key])
         } else {
-          const kidx = this._getKeyIndex()
-          const so = this._signalObjs
-          for (const key of Object.keys(arg)) {
-            const idx = kidx.get(key)
-            if (idx !== undefined) {
-              if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.patchKey')
-              ;(so[idx] as SignalLike).set(arg[key])
-            } else {
-              this._warnUnknownPatchKey(key)
-            }
-          }
+          this._warnUnknownPatchKey(key)
         }
       }
     }
-    return this._applyPatchFn
   }
 
   // The with-subscriber object-form write loop. Each patched field's detector
@@ -1217,44 +1211,41 @@ class SetupStore<T extends Record<string, unknown>> {
   // a `finally` — a throwing write or getter can never leave a detector
   // detached. The patched value is read BEFORE suspending, so a throwing
   // getter on the patch object leaves the detector attached.
-  _ensureDetachApply(): () => void {
-    if (this._detachApplyFn == null) {
-      this._detachApplyFn = () => {
-        const arg = this._patchArg as Record<string, unknown>
-        const events = this._detachEvents as MutationInfo['events']
-        const kidx = this._getKeyIndex()
-        const so = this._signalObjs
-        const dets = this._detectors as (() => void)[]
-        const prevs = this._prevValues as unknown[]
-        const epoch0 = this._detectorEpoch
-        for (const key of Object.keys(arg)) {
-          const idx = kidx.get(key)
-          if (idx === undefined) {
-            this._warnUnknownPatchKey(key)
-            continue
-          }
-          const newValue = arg[key]
-          const sig = so[idx] as SignalLike
-          const det = dets[idx] as () => void
-          const rsig = sig as unknown as Signal<unknown>
-          const saved = this._detectorEpoch === epoch0 ? _suspendSoleSubscriber(rsig) : null
-          if (saved === null) _suspendSubscriber(rsig, det)
-          const oldValue = sig.peek()
-          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.patchKey')
-          try {
-            sig.set(newValue)
-          } finally {
-            if (saved !== null) _resumeSoleSubscriber(rsig, saved, det)
-            else _resumeSubscriber(rsig, det)
-          }
-          if (!Object.is(oldValue, newValue)) {
-            events.push({ key, newValue, oldValue })
-            prevs[idx] = newValue
-          }
-        }
+  _detachLoop(arg: Record<string, unknown>): void {
+    const kidx = this._getKeyIndex()
+    const f = this._fields
+    const dets = this._detectors as (() => void)[]
+    const prevs = this._prevValues as unknown[]
+    const epoch0 = this._detectorEpoch
+    for (const key of Object.keys(arg)) {
+      const idx = kidx.get(key)
+      if (idx === undefined) {
+        this._warnUnknownPatchKey(key)
+        continue
+      }
+      const newValue = arg[key]
+      const sig = f[3 * idx + 1] as SignalLike
+      const det = dets[idx] as () => void
+      const rsig = sig as unknown as Signal<unknown>
+      const saved = this._detectorEpoch === epoch0 ? _suspendSoleSubscriber(rsig) : null
+      if (saved === null) _suspendSubscriber(rsig, det)
+      const oldValue = sig.peek()
+      if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('store.patchKey')
+      try {
+        sig.set(newValue)
+      } finally {
+        if (saved !== null) _resumeSoleSubscriber(rsig, saved, det)
+        else _resumeSubscriber(rsig, det)
+      }
+      if (!Object.is(oldValue, newValue)) {
+        const ev = { key, newValue, oldValue }
+        // `[ev]`, not `[]` + push: V8 reserves 16 slots on the first push.
+        const evs = this._detachEvents
+        if (evs == null) this._detachEvents = [ev]
+        else evs.push(ev)
+        prevs[idx] = newValue
       }
     }
-    return this._detachApplyFn
   }
 
   _patch(partialOrFn: Record<string, unknown> | ((state: Record<string, any>) => void)): void {
@@ -1268,19 +1259,34 @@ class SetupStore<T extends Record<string, unknown>> {
     // during the drain buffer into `_patchEvents` (see `_notifyDirect`) and are
     // merged into this patch's single emit.
     if (hasSubs && typeof partialOrFn !== 'function') {
-      const events: MutationInfo['events'] = []
       this._patchInProgress = true
       this._patchDepth++
-      this._patchArg = partialOrFn
-      this._detachEvents = events
-      // Exception safety: the flag reset, slot resets, event merge and emit all
-      // run in a `finally`, so a raw listener throwing past the batch queue
-      // cannot wedge `_patchInProgress` or drop the notification.
+      // The loop collects into `_detachEvents`; a patch nested inside the loop
+      // itself (a getter on the patch object) saves and restores the outer one.
+      const outerEvents = this._detachEvents
+      this._detachEvents = null
+      let events: MutationInfo['events'] = EMPTY_EVENTS
+      // The write loop runs in a batch window opened inline (`_openBatch` /
+      // `_closeBatch` ≡ `batch(fn)` without the closure). Exception safety: the
+      // loop's events are taken in the inner `finally` (writes that landed before
+      // a throw are still reported), the window closes (depth restored, one
+      // flush) in the middle one, and the flag reset, event merge and emit run in
+      // the outer one, so a raw listener throwing past the batch queue cannot
+      // wedge `_patchInProgress` or drop the notification.
       try {
-        batch(this._ensureDetachApply())
+        _openBatch()
+        try {
+          try {
+            this._detachLoop(partialOrFn)
+          } finally {
+            const evs = this._detachEvents
+            if (evs != null) events = evs
+            this._detachEvents = outerEvents
+          }
+        } finally {
+          _closeBatch()
+        }
       } finally {
-        this._patchArg = null
-        this._detachEvents = null
         // Decrement FIRST (and clear the flag before the emit) so a throwing
         // subscriber in the emit cannot wedge either.
         this._patchDepth--
@@ -1315,14 +1321,17 @@ class SetupStore<T extends Record<string, unknown>> {
       this._patchDepth++
     }
 
-    this._patchArg = partialOrFn
     // Exception safety (functional form): a throwing patch body — or a raw
     // subscriber firing during the drain — must not leave `_patchInProgress`
     // wedged nor drop the notification for writes that DID land.
     try {
-      batch(this._ensureApply())
+      _openBatch()
+      try {
+        this._applyLoop(partialOrFn)
+      } finally {
+        _closeBatch()
+      }
     } finally {
-      this._patchArg = null
       if (hasSubs) {
         this._patchDepth--
         if (this._patchDepth === 0) {
@@ -1368,21 +1377,19 @@ class SetupStore<T extends Record<string, unknown>> {
   }
 
   _reset(): void {
-    const sk = this._signalKeys
-    const iv = this._initialVals
+    const f = this._fields
     // With subscribers, route through the object-form `patch` so a multi-field
     // reset emits ONE mutation (type 'patch') carrying every changed field.
     const subscribers = this._subscribers
     if (subscribers !== null && subscribers.size > 0) {
       const initial: Record<string, unknown> = {}
-      for (let i = 0; i < sk.length; i++) initial[sk[i] as string] = iv[i]
+      for (let i = 0; i < f.length; i += 3) initial[f[i] as string] = f[i + 2]
       this._patch(initial)
       return
     }
-    const so = this._signalObjs
     batch(() => {
-      for (let i = 0; i < sk.length; i++) {
-        ;(so[i] as SignalLike).set(iv[i])
+      for (let i = 0; i < f.length; i += 3) {
+        ;(f[i + 1] as SignalLike).set(f[i + 2])
       }
     })
   }
