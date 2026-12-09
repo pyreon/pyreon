@@ -1375,16 +1375,16 @@ function LoginForm() {
   return (
     <form onSubmit={form.handleSubmit} class="login-form">
       <div class="field">
-        <label for="email">Email</label>
-        <input id="email" type="email" {...form.register('email')} />
+        <label {...form.labelProps('email')}>Email</label>
+        <input type="email" {...form.register('email')} />
         {form.fields.email.touched() && form.fields.email.error() && (
           <span class="error">{form.fields.email.error()}</span>
         )}
       </div>
 
       <div class="field">
-        <label for="password">Password</label>
-        <input id="password" type="password" {...form.register('password')} />
+        <label {...form.labelProps('password')}>Password</label>
+        <input type="password" {...form.register('password')} />
         {form.fields.password.touched() && form.fields.password.error() && (
           <span class="error">{form.fields.password.error()}</span>
         )}

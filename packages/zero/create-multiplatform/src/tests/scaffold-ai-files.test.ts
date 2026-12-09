@@ -48,6 +48,21 @@ describe('buildScaffold — AI agent files', () => {
     },
   )
 
+  it('an unset package manager is npm (npx ships with Node; bunx needs bun)', () => {
+    expect(JSON.parse(get('.mcp.json')).mcpServers.pyreon.command).toBe('npx')
+  })
+
+  it('yarn 1 gets --silent so its banner stays off the MCP stdout; yarn 2+ does not', () => {
+    const mcp = (version: string) =>
+      JSON.parse(
+        buildScaffold({ name: 'my-app', packageManager: 'yarn', packageManagerVersion: version }).find(
+          (f) => f.path === '.mcp.json',
+        )?.content ?? '{}',
+      ).mcpServers.pyreon.args
+    expect(mcp('1.22.22')).toEqual(['--silent', 'run', 'pyreon-mcp'])
+    expect(mcp('4.5.1')).toEqual(['run', 'pyreon-mcp'])
+  })
+
   it('names only pyreon-native subcommands the scaffold scripts also use or the CLI documents', () => {
     expect(get('AGENTS.md')).toContain('npx pyreon-native check --source=src')
     // `check` is the CLI's own verb; `build:ios` runs `pyreon-native build` (through `pyreon_native`).

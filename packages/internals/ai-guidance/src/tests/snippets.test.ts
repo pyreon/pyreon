@@ -53,9 +53,24 @@ describe('guidance snippets', () => {
     expect(detectorCodes(code)).toEqual([])
   })
 
-  it.each(wrongs)('rule %i: the wrong snippet parses and trips the detector it names', (_i, wrong) => {
+  it.each(wrongs)('rule %i: the wrong snippet parses, shows a line of itself, and trips the detector it names', (_i, wrong) => {
     expect(syntaxErrors(wrong.code)).toEqual([])
-    expect(detectorCodes(wrong.code)).toContain(wrong.detector)
+    expect(wrong.code).toContain(wrong.shown)
+    if (wrong.detector === null) {
+      // A KNOWN GAP, not a pass: `validate` does not catch this mistake yet
+      // (the guidance covers it in prose). When a detector starts catching
+      // it, this fails — set `detector` to its code.
+      expect(detectorCodes(wrong.code)).toEqual([])
+    } else {
+      expect(detectorCodes(wrong.code)).toContain(wrong.detector)
+    }
+  })
+
+  it('pins the known detector gaps by name', () => {
+    expect(wrongs.filter(([, w]) => w.detector === null).map(([, w]) => w.shown)).toEqual([
+      'const v = count()',
+      "import { island } from '@pyreon/server'",
+    ])
   })
 
   it('every rendered fence (mistake commented out) parses and passes the detectors', () => {

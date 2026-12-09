@@ -1,6 +1,7 @@
 import {
   CORE_RULES,
   detectPackageManager,
+  detectPackageManagerAgent,
   mcpJson,
   mcpServerCommand,
   type PackageManager,
@@ -13,13 +14,31 @@ import {
 } from '../index'
 
 describe('package manager', () => {
-  it('reads the agent name from npm_config_user_agent and falls back to bun', () => {
+  it('reads the agent name from npm_config_user_agent; unknown is npm unless running on bun', () => {
     expect(detectPackageManager('pnpm/9.12.0 npm/? node/v22.11.0 darwin arm64')).toBe('pnpm')
     expect(detectPackageManager('npm/10.9.0 node/v22.11.0 darwin arm64 workspaces/false')).toBe('npm')
     expect(detectPackageManager('yarn/1.22.22 npm/? node/v22.11.0 darwin arm64')).toBe('yarn')
     expect(detectPackageManager('bun/1.3.0 npm/? node/v24.3.0 darwin arm64')).toBe('bun')
-    expect(detectPackageManager('deno/2.0.0')).toBe('bun')
-    expect(detectPackageManager(undefined)).toBe('bun')
+    // `npx` ships with every Node install; `bunx` only exists where bun does.
+    expect(detectPackageManager('deno/2.0.0')).toBe('npm')
+    expect(detectPackageManager(undefined)).toBe('npm')
+    expect(detectPackageManager(undefined, true)).toBe('bun')
+  })
+
+  it('keeps the version, because yarn 1 and yarn 2+ need different commands', () => {
+    expect(detectPackageManagerAgent('yarn/1.22.22 npm/? node/v22.11.0 darwin arm64')).toEqual({
+      name: 'yarn',
+      version: '1.22.22',
+    })
+    expect(detectPackageManagerAgent(undefined)).toEqual({ name: 'npm', version: undefined })
+  })
+
+  // Yarn 1 prints `yarn run v1.22.22`, `$ pyreon-mcp` and `Done in …` on
+  // STDOUT — the MCP JSON-RPC channel — unless run with `--silent`.
+  it('silences yarn 1 (and an unknown yarn), not yarn 2+', () => {
+    expect(mcpServerCommand('yarn', '1.22.22').args).toEqual(['--silent', 'run', 'pyreon-mcp'])
+    expect(mcpServerCommand('yarn').args).toEqual(['--silent', 'run', 'pyreon-mcp'])
+    expect(mcpServerCommand('yarn', '4.5.0').args).toEqual(['run', 'pyreon-mcp'])
   })
 
   it('runs scripts with `<pm> run`', () => {
@@ -33,7 +52,7 @@ describe('package manager', () => {
       ['bun', 'bunx', ['@pyreon/mcp']],
       ['npm', 'npx', ['@pyreon/mcp']],
       ['pnpm', 'pnpm', ['exec', 'pyreon-mcp']],
-      ['yarn', 'yarn', ['run', 'pyreon-mcp']],
+      ['yarn', 'yarn', ['--silent', 'run', 'pyreon-mcp']],
     ]
     for (const [pm, command, args] of cases) {
       expect(mcpServerCommand(pm)).toEqual({ command, args })
@@ -57,7 +76,7 @@ describe('rendered guidance', () => {
     const all = [renderCoreRules(), renderWebAppRules(), renderToolsSection()].join('\n')
     expect(all).not.toMatch(/children as function/i)
     expect(all).not.toMatch(/preserve across reload/i)
-    expect(all).toContain('module-level `signal()`s only')
+    expect(all).toContain('Signals in `.ts` modules and state created inside a component reset')
     expect(all).toContain('the one place children are a function')
   })
 
@@ -68,6 +87,11 @@ describe('rendered guidance', () => {
     expect(all).toContain('`useLoaderData()` returns an **accessor**')
     expect(all).toContain('@pyreon/core/plain') // Plain Mode
     expect(all).toContain('`validate`') // the MCP tools
+  })
+
+  it('leaves out a rule that imports from a package the project does not install', () => {
+    expect(renderWebAppRules(new Set(['@pyreon/hooks']))).toContain('@pyreon/hooks')
+    expect(renderWebAppRules(new Set())).not.toContain('@pyreon/hooks')
   })
 
   it('keeps the MCP instructions short: one line per short rule plus framing', () => {

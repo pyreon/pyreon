@@ -382,15 +382,15 @@ describe('scaffold — output file-set snapshots', () => {
       expect(claude).toContain('signal()')
       expect(claude).toContain('not React')
       expect(claude).toContain('useState')
-      expect(claude).toContain('bun run doctor')
+      expect(claude).toContain('npm run doctor')
 
       // Every tool's file gets the same body, commands included.
       const cursor = await readFile(join(dir, '.cursor/rules/pyreon.md'), 'utf8')
       expect(cursor).toContain('signal()')
-      expect(cursor).toContain('bun run doctor')
+      expect(cursor).toContain('npm run doctor')
 
       const mcp = JSON.parse(await readFile(join(dir, '.mcp.json'), 'utf8'))
-      expect(mcp.mcpServers.pyreon.command).toBe('bunx')
+      expect(mcp.mcpServers.pyreon.command).toBe('npx')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

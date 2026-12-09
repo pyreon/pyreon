@@ -114,9 +114,12 @@ export interface ScaffoldOptions {
   scheme?: string
   /**
    * The package manager the scaffolder ran through (`npm_config_user_agent`).
-   * `.mcp.json` and the commands in AGENTS.md use it. Default bun.
+   * `.mcp.json` and the commands in AGENTS.md use it. Default npm (`npx`
+   * ships with Node).
    */
   packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn' | undefined
+  /** Its version: yarn 1 needs `--silent` to keep its banner off the MCP server's stdout. */
+  packageManagerVersion?: string | undefined
 }
 
 /**
@@ -1873,10 +1876,10 @@ setup.
   // they cannot drift; only the native-specific sections live here. CLAUDE.md
   // imports AGENTS.md (`@AGENTS.md`) instead of a second copy. Static text:
   // nothing here may name a command the scaffold does not define.
-  const pm = opts.packageManager ?? 'bun'
+  const pm = opts.packageManager ?? 'npm'
   add('AGENTS.md', agentInstructions(name, pm))
   add('CLAUDE.md', '# CLAUDE.md\n\n@AGENTS.md\n')
-  add('.mcp.json', mcpJson(pm))
+  add('.mcp.json', mcpJson(pm, opts.packageManagerVersion))
 
   return files
 }

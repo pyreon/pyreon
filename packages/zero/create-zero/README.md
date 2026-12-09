@@ -111,7 +111,7 @@ Multi-select for the AI rule files you want generated. Every file carries the sa
 
 | Option | File | Default |
 |---|---|---|
-| `mcp` | `.mcp.json` (adds `@pyreon/mcp` as a devDependency, started with the package manager you ran: `bunx`, `npx`, `pnpm exec` or `yarn run`) | ✓ |
+| `mcp` | `.mcp.json` (adds `@pyreon/mcp` as a devDependency, started with the package manager you ran: `bunx`, `npx`, `pnpm exec` or `yarn run`, with `--silent` on yarn 1; `npx` when the package manager is unknown) | ✓ |
 | `claude` | `CLAUDE.md` (a one-line `@AGENTS.md` import when `agents` is selected too) | ✓ |
 | `cursor` | `.cursor/rules/pyreon.md` | — |
 | `copilot` | `.github/copilot-instructions.md` | — |

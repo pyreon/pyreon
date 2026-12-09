@@ -53,10 +53,15 @@ async function scaffoldWith(overrides: Partial<ProjectConfig>): Promise<(path: s
 describe('create-zero AI instruction files', () => {
   it('every instruction file carries the shared rules verbatim (no second copy to drift)', async () => {
     const read = await scaffoldWith({})
+    const pkg = JSON.parse(read('package.json')) as {
+      dependencies: Record<string, string>
+      devDependencies: Record<string, string>
+    }
+    const installed = new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.devDependencies)])
     for (const file of ['AGENTS.md', '.cursor/rules/pyreon.md', '.github/copilot-instructions.md']) {
       const body = read(file)
       expect(body, file).toContain(renderCoreRules())
-      expect(body, file).toContain(renderWebAppRules())
+      expect(body, file).toContain(renderWebAppRules(installed))
       expect(body, file).toContain(renderToolsSection())
       expect(body, file).not.toContain('{{')
     }
@@ -86,6 +91,24 @@ describe('create-zero AI instruction files', () => {
       }
     },
   )
+
+  // The guidance told every project to import from `@pyreon/hooks`, which only
+  // the `hooks` feature installs.
+  it('names @pyreon/hooks only when the project installs it', async () => {
+    expect((await scaffoldWith({ features: [] }))('AGENTS.md')).not.toContain('@pyreon/hooks')
+    expect((await scaffoldWith({ features: ['hooks'] }))('AGENTS.md')).toContain('@pyreon/hooks')
+  })
+
+  it('records the yarn version: yarn 1 gets --silent, yarn 2+ does not', async () => {
+    const one = await scaffoldWith({ packageManager: 'yarn', packageManagerVersion: '1.22.22' })
+    expect(JSON.parse(one('.mcp.json')).mcpServers.pyreon.args).toEqual(['--silent', 'run', 'pyreon-mcp'])
+    const four = await scaffoldWith({ packageManager: 'yarn', packageManagerVersion: '4.5.1' })
+    expect(JSON.parse(four('.mcp.json')).mcpServers.pyreon.args).toEqual(['run', 'pyreon-mcp'])
+  })
+
+  it('an unset package manager is npm (npx ships with Node; bunx needs bun)', async () => {
+    expect(JSON.parse((await scaffoldWith({}))('.mcp.json')).mcpServers.pyreon.command).toBe('npx')
+  })
 
   it('the monorepo template always names bun (its root scripts need it)', async () => {
     const read = await scaffoldWith({ template: 'monorepo', packageManager: 'npm' })

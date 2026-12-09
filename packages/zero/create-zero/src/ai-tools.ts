@@ -22,6 +22,7 @@ import {
   renderWebAppRules,
   runScript,
 } from '@pyreon/ai-guidance'
+import { generatePackageJson } from './generators/package-json'
 import { copyOverlay } from './template-engine'
 import type { ProjectConfig } from './templates'
 
@@ -29,16 +30,27 @@ const SHARED_AI_ROOT = resolve(import.meta.dirname, '..', 'templates', '_shared'
 
 /**
  * The package manager the generated files name. The monorepo branch passes
- * `bun` for its web app (its root scripts call `bun run --filter`).
+ * `bun` for its web app (its root scripts call `bun run --filter`). Unset is
+ * npm: `npx` ships with every Node install, `bunx` only where bun does.
  */
 export function effectivePackageManager(config: ProjectConfig): PackageManager {
-  return config.packageManager ?? 'bun'
+  return config.packageManager ?? 'npm'
+}
+
+/** The dependency names the generated package.json declares (rules that import from a package need it installed). */
+function installedPackages(config: ProjectConfig): Set<string> {
+  const pkg = JSON.parse(generatePackageJson(config)) as {
+    dependencies?: Record<string, string>
+    devDependencies?: Record<string, string>
+  }
+
+  return new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})])
 }
 
 /** The body every instruction file shares: rules, MCP tools (when `.mcp.json` is scaffolded), commands. */
 export function renderPrinciples(config: ProjectConfig): string {
   const pm = effectivePackageManager(config)
-  const sections = [renderCoreRules(), renderWebAppRules()]
+  const sections = [renderCoreRules(), renderWebAppRules(installedPackages(config))]
   if (config.aiTools.includes('mcp')) sections.push(renderToolsSection())
   sections.push(`## Commands
 
@@ -53,7 +65,7 @@ export async function applyAiTools(config: ProjectConfig): Promise<void> {
   const principles = renderPrinciples(config)
   for (const tool of config.aiTools) {
     if (tool === 'mcp') {
-      await writeFile(join(config.targetDir, '.mcp.json'), mcpJson(effectivePackageManager(config)))
+      await writeFile(join(config.targetDir, '.mcp.json'), mcpJson(effectivePackageManager(config), config.packageManagerVersion))
       continue
     }
     if (tool === 'claude' && config.aiTools.includes('agents')) {

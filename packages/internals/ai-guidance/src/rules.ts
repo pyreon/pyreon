@@ -7,8 +7,9 @@
  * `example` is correct code and `wrong` is the mistake it replaces. Both are
  * checked by `src/tests/snippets.test.ts`: every example must parse and pass the
  * MCP `validate` detectors clean, and every `wrong` snippet must trip the
- * detector it names — so a rule cannot teach code the framework's own
- * checker rejects, and a "wrong" example cannot be one the checker misses.
+ * detector it names — or, where no detector catches it yet, be marked
+ * `detector: null`, which the test pins as an open gap (it fails the day a
+ * detector starts catching it, so the mark is updated with the real code).
  */
 
 export interface GuidanceRule {
@@ -21,12 +22,17 @@ export interface GuidanceRule {
   readonly short?: string
   /** Correct TSX. Must parse and pass `detectPyreonPatterns` + `detectReactPatterns` clean. */
   readonly example?: string
-  /** The mistake `example` replaces, shown commented out. */
+  /** The mistake `example` replaces. */
   readonly wrong?: {
+    /** A complete snippet the detectors run on. */
     readonly code: string
-    /** The `validate` detector code that must flag `code`. */
-    readonly detector: string
+    /** The line(s) of `code` that differ, shown commented out above the example. */
+    readonly shown: string
+    /** The `validate` detector code that flags `code`, or `null` when none does yet. */
+    readonly detector: string | null
   }
+  /** Render only when the project installs this package (the rule imports from it). */
+  readonly requires?: string
 }
 
 /** Rules that hold in every Pyreon project: web, native, SPA or SSR. */
@@ -48,6 +54,7 @@ count.update((n) => n + 1)`,
 
 const count = signal(0)
 count(5)`,
+      shown: 'count(5)',
       detector: 'signal-write-as-call',
     },
   },
@@ -79,6 +86,7 @@ export function Profile() {
 
   return <h1>Profile</h1>
 }`,
+      shown: 'if (loading()) return <p>Loading…</p>',
       detector: 'static-early-return-conditional',
     },
   },
@@ -92,7 +100,31 @@ export function Profile() {
       code: `export function Greeting({ name }: { name: string }) {
   return <p>Hello {name}</p>
 }`,
+      shown: 'export function Greeting({ name }: { name: string }) {',
       detector: 'props-destructured',
+    },
+  },
+  {
+    text: 'Reading a signal into a local captures it once: after `const v = count()`, `{v}` never updates. Read `count()` where the value is used.',
+    example: `import { signal } from '@pyreon/reactivity'
+
+export function Counter() {
+  const count = signal(0)
+
+  return <p>{count()}</p>
+}`,
+    wrong: {
+      code: `import { signal } from '@pyreon/reactivity'
+
+export function Counter() {
+  const count = signal(0)
+  const v = count()
+
+  return <p>{v}</p>
+}`,
+      shown: 'const v = count()',
+      // Not caught by `validate` yet — the open gap this rule covers by prose.
+      detector: null,
     },
   },
   {
@@ -133,11 +165,12 @@ export function TodoList() {
     </ul>
   )
 }`,
+      shown: 'key={(t) => t.id}',
       detector: 'for-with-key',
     },
   },
   {
-    text: 'Context: `useContext` of a `createContext(defaultValue)` context returns the value itself; for a value that changes (theme, locale, user) use `createReactiveContext(defaultValue)`, whose `useContext` returns an accessor `() => T`.',
+    text: 'Context: a provider component calls `provide(Ctx, value)` in its setup, before it returns its children; there is no `<Ctx.Provider>`. `useContext` of a `createContext(defaultValue)` context returns the value itself; for a value that changes (theme, locale, user) use `createReactiveContext(defaultValue)`, provide an accessor, and `useContext` returns `() => T`.',
   },
   {
     text: 'Plain Mode: a file that imports from `@pyreon/core/plain` writes state as ordinary variables — `let count = state(0)`, `count++`, `count = 0`, `{count}` in JSX, `derived(count * 2)` — and the compiler turns them into signals. Inside such a file never call `count()` or `count.set()`; in every other file the rules above apply.',
@@ -174,10 +207,21 @@ export default function Post() {
     text: 'A missing record is `throw notFound()` (from `@pyreon/router`): it renders the nearest `_404.tsx` with HTTP 404. `throw new Error(…)` is reported as a server error instead.',
   },
   {
-    text: 'Use `useEventListener` / `useClickOutside` from `@pyreon/hooks` instead of `addEventListener`: the hook removes the listener when the component unmounts.',
+    text: 'Import `island` from `@pyreon/server/client` in code that reaches the browser. The `@pyreon/server` barrel pulls server-only code into the client bundle.',
+    example: `import { island } from '@pyreon/server/client'`,
+    wrong: {
+      code: `import { island } from '@pyreon/server'`,
+      shown: `import { island } from '@pyreon/server'`,
+      // Not caught by `validate` yet.
+      detector: null,
+    },
   },
   {
-    text: 'Hot reload keeps the value of module-level `signal()`s only. State created inside a component resets when its module is edited.',
+    text: 'Use `useEventListener` / `useClickOutside` from `@pyreon/hooks` instead of `addEventListener`: the hook removes the listener when the component unmounts.',
+    requires: '@pyreon/hooks',
+  },
+  {
+    text: 'Hot reload keeps the value of top-level `const` / `let x = signal(…)` declarations in `.tsx` / `.jsx` files. Signals in `.ts` modules and state created inside a component reset when their module is edited.',
   },
 ]
 
@@ -187,7 +231,7 @@ export default function Post() {
  * the guidance cannot point at a tool that does not exist.
  */
 export const GUIDED_TOOLS: ReadonlyArray<{ readonly name: string; readonly use: string }> = [
-  { name: 'validate', use: 'run it on every component you write or change, before you finish; it catches the mistakes above' },
+  { name: 'validate', use: 'run it on every component you write or change, before you finish; it catches most of the mistakes above' },
   { name: 'get_api', use: 'the real signature, an example and the common mistakes of any `@pyreon/*` export; look it up instead of guessing' },
   { name: 'explain_reactivity', use: 'which expressions in a snippet are live and which are read once' },
   { name: 'diagnose', use: 'a runtime error or stack trace, explained with its fix' },

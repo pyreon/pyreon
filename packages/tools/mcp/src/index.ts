@@ -87,6 +87,7 @@ import {
   parseAntiPatterns,
 } from './anti-patterns'
 import { API_REFERENCE } from './api-reference'
+import { buildApiLookup } from './api-lookup'
 import { buildErrorDossier, parseErrorReport } from './explain-error'
 import { explainReactivity } from './explain-reactivity'
 import {
@@ -141,6 +142,8 @@ export function createServer(): McpServer {
   let cachedContext: ProjectContext | null = null
   let contextCwd = process.cwd()
 
+  const apiLookup = buildApiLookup(API_REFERENCE)
+
   function getContext(): ProjectContext {
     if (!cachedContext || contextCwd !== process.cwd()) {
       contextCwd = process.cwd()
@@ -154,14 +157,12 @@ export function createServer(): McpServer {
   // written for an assistant choosing WHICH tool to call, and kept short —
   // `tools/list` is paid on every session (`token-budget.test.ts`).
   // `tool-descriptions.test.ts` fails if a tool or an input lacks one.
-  const READ_ONLY = { readOnlyHint: true, idempotentHint: true, openWorldHint: false } as const
-  const SNIPPET = (what: string) =>
-    z.string().describe(`${what} (TS/TSX/JS/JSX). One surrounding markdown fence is stripped.`)
+  // `idempotentHint` is left out: it only means something for a tool that is
+  // NOT read-only (MCP spec), and costs tokens on every tool.
+  const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const
+  const SNIPPET = (what: string) => z.string().describe(`${what}; a wrapping markdown fence is stripped.`)
   const SNIPPET_FILENAME = (fallback: string) =>
-    z
-      .string()
-      .optional()
-      .describe(`File name: its extension picks the parser; some detectors are path-sensitive. Default ${fallback}.`)
+    z.string().optional().describe(`Its file name; picks the parser. Default ${fallback}.`)
 
   // ═══════════════════════════════════════════════════════════════════════════════
   // Tool: get_api
@@ -180,14 +181,10 @@ export function createServer(): McpServer {
     annotations: READ_ONLY,
   },
   async ({ package: pkg, symbol }) => {
-    const key = `${pkg}/${symbol}`
-    const entry = API_REFERENCE[key]
+    const found = apiLookup.find(pkg, symbol)
 
-    if (!entry) {
-      const allKeys = Object.keys(API_REFERENCE)
-      const suggestions = allKeys
-        .filter((k) => k.toLowerCase().includes(symbol.toLowerCase()))
-        .slice(0, 5)
+    if (!found) {
+      const suggestions = apiLookup.suggest(pkg, symbol)
 
       return textResult(
         `Symbol '${symbol}' not found in @pyreon/${pkg}.\n\n${
@@ -198,8 +195,13 @@ export function createServer(): McpServer {
       )
     }
 
+    const entry = found.entry
+    // A combined entry (`router/notFound / NotFoundBoundary`) is titled with
+    // everything it documents, so the reader knows why the others appear.
+    const title = found.key.slice(found.key.indexOf('/') + 1)
+
     return textResult(
-      `## @pyreon/${pkg} — ${symbol}\n\n**Signature:**\n\`\`\`typescript\n${entry.signature}\n\`\`\`\n\n**Usage:**\n\`\`\`typescript\n${entry.example}\n\`\`\`\n\n${entry.notes ? `**Notes:** ${entry.notes}\n\n` : ''}${entry.mistakes ? `**Common mistakes:**\n${entry.mistakes}\n` : ''}`,
+      `## @pyreon/${pkg} — ${title}\n\n**Signature:**\n\`\`\`typescript\n${entry.signature}\n\`\`\`\n\n**Usage:**\n\`\`\`typescript\n${entry.example}\n\`\`\`\n\n${entry.notes ? `**Notes:** ${entry.notes}\n\n` : ''}${entry.mistakes ? `**Common mistakes:**\n${entry.mistakes}\n` : ''}`,
     )
   },
 )
@@ -213,7 +215,7 @@ server.registerTool(
   {
     title: 'Check Pyreon code for mistakes',
     description:
-      'Static check of a snippet for Pyreon misuse (destructured props, early returns that never re-run, sig(v) used as a write, <For> without by, …), React habits (useState, className, …) and, when it imports @pyreon/primitives, native-build hazards. Run it on every component you write or change before finishing. Returns each issue with line, column and a fix, or a pass; it does not type-check.',
+      'Static check for Pyreon misuse (destructured props, early returns, sig(v) as a write, <For> without by, …), React habits and, with @pyreon/primitives imports, native-build hazards. Run it on every component you write or change. Returns issues with line and fix, or a pass; no type-check.',
     inputSchema: { code: SNIPPET('Code to check'), filename: SNIPPET_FILENAME('snippet.tsx') },
     annotations: READ_ONLY,
   },
@@ -425,24 +427,24 @@ server.registerTool(
       "Matches an error message or stack against Pyreon's error catalog and returns the cause and fix; with the failing component's source it also runs the static detectors on it. For a full ErrorContext report with a reactive trace, explain_error gives a richer dossier.",
     annotations: READ_ONLY,
     inputSchema: {
-    error: z.string().describe('The error message or stack trace.'),
-    componentSource: z
-      .string()
-      .optional()
-      .describe('Source of the failing component; enables the static detectors.'),
-    filename: z.string().optional().describe('File name of componentSource, for path-sensitive detectors.'),
-    reactiveTrace: z
-      .array(
-        z.object({
-          name: z.string().optional(),
-          prev: z.string(),
-          next: z.string(),
-          timestamp: z.number(),
-        }),
-      )
-      .optional()
-      .describe('ErrorContext.reactiveTrace from @pyreon/core: the signal writes that led up to the error.'),
-    phase: z.string().optional().describe('Lifecycle phase: setup, render, mount, unmount or effect.'),
+      error: z.string().describe('The error message or stack trace.'),
+      componentSource: z
+        .string()
+        .optional()
+        .describe('Source of the failing component; enables the static detectors.'),
+      filename: z.string().optional().describe('File name of componentSource, for path-sensitive detectors.'),
+      reactiveTrace: z
+        .array(
+          z.object({
+            name: z.string().optional(),
+            prev: z.string(),
+            next: z.string(),
+            timestamp: z.number(),
+          }),
+        )
+        .optional()
+        .describe('ErrorContext.reactiveTrace from @pyreon/core: the signal writes that led up to the error.'),
+      phase: z.string().optional().describe('Lifecycle phase: setup, render, mount, unmount or effect.'),
     },
   },
   async ({ error, componentSource, filename, reactiveTrace, phase }) => {
@@ -486,19 +488,19 @@ server.registerTool(
       'From a full error report (JSON of a @pyreon/core ErrorContext, captured in dev with registerErrorHandler): the signal writes that led to the error, heuristic findings, detector hits on the component source and matching anti-pattern entries. For a bare message, diagnose is enough.',
     annotations: READ_ONLY,
     inputSchema: {
-    /**
-     * JSON of an `ErrorContext`-shaped report. Minimal shape:
-     * `{ "error": "msg" | { message, name, stack }, "phase"?,
-     *    "component"?, "props"?, "reactiveTrace"?: [{name,prev,next,timestamp}] }`.
-     * The `reactiveTrace` is the high-signal field — capture it via
-     * `registerErrorHandler(ctx => …)` in dev (it is `undefined` in prod
-     * by design).
-     */
-    report: z
-      .string()
-      .describe('JSON with at least `error` (a string or {message, name, stack}); optional phase, component, props, reactiveTrace.'),
-    /** Optional raw source of the failing component — enables static anti-pattern detection. */
-    componentSource: z.string().optional().describe('Source of the failing component; enables the static detectors.'),
+      /**
+       * JSON of an `ErrorContext`-shaped report. Minimal shape:
+       * `{ "error": "msg" | { message, name, stack }, "phase"?,
+       *    "component"?, "props"?, "reactiveTrace"?: [{name,prev,next,timestamp}] }`.
+       * The `reactiveTrace` is the high-signal field — capture it via
+       * `registerErrorHandler(ctx => …)` in dev (it is `undefined` in prod
+       * by design).
+       */
+      report: z
+        .string()
+        .describe('JSON with at least `error` (a string or {message, name, stack}); optional phase, component, props, reactiveTrace.'),
+      /** Optional raw source of the failing component — enables static anti-pattern detection. */
+      componentSource: z.string().optional().describe('Source of the failing component; enables the static detectors.'),
     },
   },
   async ({ report, componentSource }) => {
@@ -910,10 +912,10 @@ server.registerTool(
         'The component catalog `atlas scan` generated for this project: every component with its props, tags and scenarios. Use it before using or changing a design-system component; when the catalog is missing it says how to generate it.',
       annotations: READ_ONLY,
       inputSchema: {
-      tag: z
-        .string()
-        .optional()
-        .describe('Only components carrying this tag. Omit for the whole catalog.'),
+        tag: z
+          .string()
+          .optional()
+          .describe('Only components carrying this tag. Omit for the whole catalog.'),
       },
     },
     async ({ tag }) => {
@@ -971,12 +973,12 @@ server.registerTool(
         "The workspace graph `loom scan` wrote (loom-report.json): its shape, cycles, findings and blast-radius ranking, or one package's dependents and dependencies. Use it before changing a shared package.",
       annotations: READ_ONLY,
       inputSchema: {
-      package: z
-        .string()
-        .optional()
-        .describe(
-          'A workspace package name. Omit for the whole-fabric overview (shape, cycles, gating findings, blast-radius ranking).',
-        ),
+        package: z
+          .string()
+          .optional()
+          .describe(
+            'A workspace package name. Omit for the whole-fabric overview (shape, cycles, gating findings, blast-radius ranking).',
+          ),
       },
     },
     async ({ package: pkgName }) => {
@@ -1018,11 +1020,11 @@ server.registerTool(
         'Every operation and model of the API client `lathe generate` wrote (its api-surface.json), with the generated symbols to call. Use it instead of guessing hook or function names.',
       annotations: READ_ONLY,
       inputSchema: {
-      search: z.string().optional().describe('Only operations whose id, path or summary contains this. Omit for everything.'),
-      path: z
-        .string()
-        .optional()
-        .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
+        search: z.string().optional().describe('Only operations whose id, path or summary contains this. Omit for everything.'),
+        path: z
+          .string()
+          .optional()
+          .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
       },
     },
     async ({ search, path }) => {
@@ -1041,11 +1043,11 @@ server.registerTool(
       description: "One generated operation's typed signature, the models it uses and example calls.",
       annotations: READ_ONLY,
       inputSchema: {
-      operation: z.string().describe('The generated operation name (the endpoint export), e.g. `getPetById`.'),
-      path: z
-        .string()
-        .optional()
-        .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
+        operation: z.string().describe('The generated operation name (the endpoint export), e.g. `getPetById`.'),
+        path: z
+          .string()
+          .optional()
+          .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
       },
     },
     async ({ operation, path }) => {
@@ -1063,13 +1065,13 @@ server.registerTool(
         'The client-contract diff between two API specs or generated surfaces, breaking changes first, with what to check in calling code. Reads files or git revisions; changes nothing.',
       annotations: READ_ONLY,
       inputSchema: {
-      before: z
-        .string()
-        .describe('The BEFORE side: a spec, an api-surface.json, or `<git-rev>:<path>` (e.g. `main:openapi.yaml`).'),
-      after: z
-        .string()
-        .optional()
-        .describe('The AFTER side, same forms. Omit to use the generated client found under the current directory.'),
+        before: z
+          .string()
+          .describe('The BEFORE side: a spec, an api-surface.json, or `<git-rev>:<path>` (e.g. `main:openapi.yaml`).'),
+        after: z
+          .string()
+          .optional()
+          .describe('The AFTER side, same forms. Omit to use the generated client found under the current directory.'),
       },
     },
     async ({ before, after }) => {
@@ -1153,31 +1155,31 @@ server.registerTool(
         'The anti-pattern catalog: a compact index by default, or the full text of one category or one entry. Use it for the background of something validate flagged, or before working in an unfamiliar area.',
       annotations: READ_ONLY,
       inputSchema: {
-      // Derived from ANTI_PATTERN_CATEGORIES (the same map `parseAntiPatterns`
-      // uses) rather than hand-listed — a hand-listed enum drifted silently:
-      // it shipped with only 8 of the 15 real categories (missing islands,
-      // ssr, ssg, bundling, build, ci, best-practices, library-api), so
-      // `{ category: 'islands' }` failed zod validation for the catalog's
-      // entire lifetime. See patterns-server.test.ts "accepts EVERY real
-      // category (zod enum parity with ANTI_PATTERN_CATEGORIES)".
-      category: z
-        .enum([...ANTI_PATTERN_CATEGORIES, 'all'])
-        .optional()
-        .describe('Full bodies for one category. Omit for the compact index.'),
-      name: z
-        .string()
-        .optional()
-        .describe('Full body of the entry whose title contains this (case-insensitive).'),
-      full: z
-        .boolean()
-        .optional()
-        .describe('Entire catalog (many tens of thousands of tokens). Default is the compact index.'),
-      page: z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe('Index page (240 entries each). Default 1; the footer names the next.'),
+        // Derived from ANTI_PATTERN_CATEGORIES (the same map `parseAntiPatterns`
+        // uses) rather than hand-listed — a hand-listed enum drifted silently:
+        // it shipped with only 8 of the 15 real categories (missing islands,
+        // ssr, ssg, bundling, build, ci, best-practices, library-api), so
+        // `{ category: 'islands' }` failed zod validation for the catalog's
+        // entire lifetime. See patterns-server.test.ts "accepts EVERY real
+        // category (zod enum parity with ANTI_PATTERN_CATEGORIES)".
+        category: z
+          .enum([...ANTI_PATTERN_CATEGORIES, 'all'])
+          .optional()
+          .describe('Full bodies for one category. Omit for the compact index.'),
+        name: z
+          .string()
+          .optional()
+          .describe('Full body of the entry whose title contains this (case-insensitive).'),
+        full: z
+          .boolean()
+          .optional()
+          .describe('Entire catalog (many tens of thousands of tokens). Default is the compact index.'),
+        page: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Index page (240 entries each). Default 1; the footer names the next.'),
       },
     },
     async ({ category, name, full, page }) => {
@@ -1240,24 +1242,24 @@ server.registerTool(
         'Release notes of one @pyreon/* package, newest first, or the list of packages with a changelog. Use it to check whether a behaviour changed between versions.',
       annotations: READ_ONLY,
       inputSchema: {
-      package: z
-        .string()
-        .optional()
-        .describe('Package name (e.g. "query"). Omit to list all.'),
-      limit: z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe('Maximum number of substantive versions to return. Default 5.'),
-      includeDependencyUpdates: z
-        .boolean()
-        .optional()
-        .describe('Include `Updated dependencies` bullets. Default false (usually noise).'),
-      since: z
-        .string()
-        .optional()
-        .describe('Only versions strictly newer than this (e.g. "0.12.0").'),
+        package: z
+          .string()
+          .optional()
+          .describe('Package name (e.g. "query"). Omit to list all.'),
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Maximum number of substantive versions to return. Default 5.'),
+        includeDependencyUpdates: z
+          .boolean()
+          .optional()
+          .describe('Include `Updated dependencies` bullets. Default false (usually noise).'),
+        since: z
+          .string()
+          .optional()
+          .describe('Only versions strictly newer than this (e.g. "0.12.0").'),
       },
     },
     async ({ package: pkg, limit, includeDependencyUpdates, since }) => {
@@ -1296,16 +1298,16 @@ server.registerTool(
         'Scans *.test.ts(x) files under ./packages for hand-built mock vnodes ({ type, props, children }) used instead of the real h()/JSX path, grouped by risk. Such tests can pass while the real render path is broken.',
       annotations: READ_ONLY,
       inputSchema: {
-      minRisk: z
-        .enum(['high', 'medium', 'low'])
-        .optional()
-        .describe('Minimum risk to surface. Default "medium".'),
-      limit: z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe('Maximum entries to show per risk group. Default 20.'),
+        minRisk: z
+          .enum(['high', 'medium', 'low'])
+          .optional()
+          .describe('Minimum risk to surface. Default "medium".'),
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Maximum entries to show per risk group. Default 20.'),
       },
     },
     async ({ minRisk, limit }) => {

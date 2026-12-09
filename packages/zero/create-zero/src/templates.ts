@@ -48,6 +48,12 @@ export interface ProjectConfig {
    * bun; the monorepo template always uses bun.
    */
   packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn' | undefined
+  /**
+   * That package manager's version (from `npm_config_user_agent`). It picks
+   * the MCP command: yarn 1 needs `--silent` to keep its banner off the
+   * server's stdout, yarn 2+ has no such flag.
+   */
+  packageManagerVersion?: string | undefined
   /** Framework compat mode — configures vite plugin for React/Vue/Solid/Preact migration */
   compat: 'none' | 'react' | 'vue' | 'solid' | 'preact'
   /** Include @pyreon/lint with recommended preset */

@@ -24,8 +24,40 @@ async function connect(): Promise<{ client: Client; close: () => Promise<void> }
   }
 }
 
+// Every current tool only reads (the project, git, the bundled docs) and
+// answers in text. `idempotentHint` is meaningless for read-only tools (MCP
+// spec) and left out to save tokens.
+const READS = { readOnlyHint: true, openWorldHint: false }
+
+const EXPECTED_ANNOTATIONS: Record<string, unknown> = {
+  get_api: READS,
+  validate: READS,
+  explain_reactivity: READS,
+  migrate_react: READS,
+  migrate_pyreon: READS,
+  diagnose: READS,
+  explain_error: READS,
+  get_routes: READS,
+  get_components: READS,
+  get_content_collection: READS,
+  get_content_entry: READS,
+  get_browser_smoke_status: READS,
+  get_atlas_catalog: READS,
+  get_atlas_component: READS,
+  get_dependency_fabric: READS,
+  get_api_client: READS,
+  get_api_operation: READS,
+  explain_api_diff: READS,
+  get_pattern: READS,
+  get_anti_patterns: READS,
+  get_changelog: READS,
+  audit_test_environment: READS,
+  audit_islands: READS,
+  mcp_overview: READS,
+}
+
 describe('MCP tool descriptions', () => {
-  it('every tool has a title, a description and read-only annotations', async () => {
+  it('every tool has a title, a description and its expected annotations', async () => {
     const { client, close } = await connect()
     try {
       const { tools } = await client.listTools()
@@ -33,11 +65,11 @@ describe('MCP tool descriptions', () => {
       const missing = tools.filter((t) => !t.description || t.description.trim().length < 40).map((t) => t.name)
       expect(missing, 'tools without a real description').toEqual([])
       expect(tools.filter((t) => !t.title).map((t) => t.name), 'tools without a title').toEqual([])
-      // Every tool only reads and answers in text; the annotation lets a
-      // client run it without asking first.
-      for (const t of tools) {
-        expect(t.annotations, t.name).toMatchObject({ readOnlyHint: true, idempotentHint: true, openWorldHint: false })
-      }
+      // Annotations tell a client whether it may run a tool without asking.
+      // Per tool, written out: a future tool that writes must not inherit
+      // `readOnlyHint: true` by copy-paste, and a tool missing here fails.
+      const actual = Object.fromEntries(tools.map((t) => [t.name, t.annotations]))
+      expect(actual).toEqual(EXPECTED_ANNOTATIONS)
     } finally {
       await close()
     }

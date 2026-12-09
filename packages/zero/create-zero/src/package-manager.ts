@@ -5,17 +5,22 @@
  *
  * The next-steps note used to print `bun install` / `bun run dev` even for
  * `npm create @pyreon/zero`, telling an npm user to install a tool they had
- * not chosen. An unknown or missing agent (the bin run directly) keeps bun,
- * the toolchain the templates are written for.
+ * not chosen. An unknown or missing agent (Deno, the bin run directly) is
+ * npm — `npx` ships with Node — unless this process runs on Bun.
  */
 
-import { detectPackageManager as detect } from '@pyreon/ai-guidance'
+import { detectPackageManagerAgent } from '@pyreon/ai-guidance'
 
 export type PackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn'
 
 /** Shared with `create-multiplatform` through `@pyreon/ai-guidance`. */
 export function detectPackageManager(userAgent: string | undefined): PackageManager {
-  return detect(userAgent)
+  return detectAgent(userAgent).name
+}
+
+/** The package manager and its version; the version picks yarn 1's `--silent` MCP command. */
+export function detectAgent(userAgent: string | undefined): { name: PackageManager; version: string | undefined } {
+  return detectPackageManagerAgent(userAgent, process.versions.bun !== undefined)
 }
 
 /**

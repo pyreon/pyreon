@@ -27,7 +27,7 @@ import {
   wrap,
   WRAP_WIDTH,
 } from '@pyreon/ansi'
-import { detectPackageManager } from '@pyreon/ai-guidance'
+import { detectPackageManagerAgent } from '@pyreon/ai-guidance'
 import { OWN_VERSION } from './own-version'
 import { buildScaffold, validateScheme } from './scaffold'
 
@@ -99,6 +99,7 @@ export function suggestKebab(input: string): string {
   s = s.replace(/-+/g, '-')
   s = s.replace(/-+$/, '')
   s = s.slice(0, 50) // truncate to max length
+
   return s.length > 0 ? s : 'my-app'
 }
 
@@ -171,6 +172,7 @@ export function parseArgs(argv: string[]): CliArgs {
   if (name === undefined || name.length === 0) {
     throw new Error(USAGE)
   }
+
   return { name, dir: dir ?? name, ...(scheme !== undefined ? { scheme } : {}) }
 }
 
@@ -179,15 +181,21 @@ export async function writeScaffold(
   name: string,
   targetDir: string,
   scheme?: string,
-  packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn',
+  packageManager?: { name: 'bun' | 'npm' | 'pnpm' | 'yarn'; version: string | undefined },
 ): Promise<string[]> {
-  const files = buildScaffold({ name, ...(scheme !== undefined ? { scheme } : {}), packageManager })
+  const files = buildScaffold({
+    name,
+    ...(scheme !== undefined ? { scheme } : {}),
+    packageManager: packageManager?.name,
+    packageManagerVersion: packageManager?.version,
+  })
   const root = resolve(targetDir)
   for (const f of files) {
     const full = join(root, f.path)
     await mkdir(dirname(full), { recursive: true })
     await writeFile(full, f.content, 'utf8')
   }
+
   return files.map((f) => f.path)
 }
 
@@ -230,6 +238,7 @@ export function formatSummary(s: ScaffoldSummary, style?: OutputStyle): string {
     [t.dim('next'), `cd ${s.dir} && npm install && npm run dev`],
     [t.dim('native'), `npm run build:ios (Xcode) ${b} npm run build:android (Android SDK)`],
   ])
+
   return [
     headline(t),
     '',
@@ -253,6 +262,7 @@ export function formatError(err: unknown, style?: OutputStyle): string {
   const message = err instanceof Error ? err.message : String(err)
   const prefix = `${t.err(t.sym('err'))} ${t.err('error:')} `
   const lines = wrap(message, width, width - visibleWidth(prefix), '  ')
+
   return [headline(t), `${prefix}${lines[0] ?? ''}`, ...lines.slice(1)].join('\n')
 }
 
@@ -281,7 +291,7 @@ export async function main(argv: string[], style?: OutputStyle): Promise<void> {
     name,
     dir,
     scheme,
-    detectPackageManager(process.env.npm_config_user_agent),
+    detectPackageManagerAgent(process.env.npm_config_user_agent, process.versions.bun !== undefined),
   )
   // The native toolchain (@pyreon/native-cli, the Swift/Kotlin runtimes and
   // routers) publishes to npm alongside this scaffolder — same fixed release

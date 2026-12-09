@@ -250,5 +250,6 @@ function generateMonorepoRootPackageJson(config: ProjectConfig): string {
       typecheck: "bun run --filter='*' typecheck",
     },
   }
+
   return `${JSON.stringify(pkg, null, 2)}\n`
 }

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as p from './ui'
 import type { CliArgs } from './args'
-import { detectPackageManager } from './package-manager'
+import { detectAgent } from './package-manager'
 import {
   type AdapterId,
   type AiToolId,
@@ -335,6 +335,8 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
     typedRoutes = value
   }
 
+  const agent = detectAgent(process.env.npm_config_user_agent)
+
   return {
     name,
     targetDir,
@@ -345,7 +347,8 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
     packageStrategy,
     integrations,
     aiTools,
-    packageManager: detectPackageManager(process.env.npm_config_user_agent),
+    packageManager: agent.name,
+    packageManagerVersion: agent.version,
     compat,
     lint,
     typedRoutes,
@@ -422,6 +425,7 @@ export async function resolveFeatures(
     p.cancel('Cancelled.')
     process.exit(0)
   }
+
   return applyWithWithout(value as string[], args)
 }
 
@@ -448,9 +452,11 @@ export function buildGroupedFeatureOptions(): Record<
             `but missing from FEATURES — fix the drift in templates.ts.`,
         )
       }
+
       return { value: key, label: def.label }
     })
   }
+
   return grouped
 }
 
@@ -458,5 +464,6 @@ function applyWithWithout(base: string[], args: CliArgs): string[] {
   const set = new Set(base)
   for (const feat of args.withFeatures) set.add(feat)
   for (const feat of args.withoutFeatures) set.delete(feat)
+
   return [...set]
 }

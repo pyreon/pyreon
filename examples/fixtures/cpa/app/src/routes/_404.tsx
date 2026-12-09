@@ -4,7 +4,10 @@ import { Link } from '@pyreon/zero/link'
 // Rendered inside the layout, with HTTP 404, for a URL no route matches and
 // for a loader that calls `throw notFound()` (see `posts/[id].tsx`).
 export default function NotFoundPage() {
-  useHead({ title: 'Page not found — Zero' })
+  useHead({
+    title: 'Page not found — Zero',
+    meta: [{ name: 'robots', content: 'noindex' }],
+  })
 
   return (
     <div class="error-page">

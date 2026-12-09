@@ -43,6 +43,7 @@ export interface CliArgs {
 }
 
 const TEMPLATE_VALUES: TemplateId[] = ['app', 'blog', 'dashboard', 'monorepo']
+
 const ADAPTER_VALUES: AdapterId[] = [
   'vercel',
   'cloudflare',
@@ -51,6 +52,7 @@ const ADAPTER_VALUES: AdapterId[] = [
   'bun',
   'static',
 ]
+
 const MODE_VALUES: RenderMode[] = ['ssr-stream', 'ssr-string', 'ssg', 'spa', 'isr']
 const INTEGRATION_VALUES: IntegrationId[] = ['supabase', 'email']
 const AI_VALUES: AiToolId[] = ['mcp', 'claude', 'cursor', 'copilot', 'agents']
@@ -97,6 +99,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
         const next = argv[i + 1]
         if (next === undefined || next.startsWith('--')) return undefined
         i++
+
         return next
       }
 
@@ -233,6 +236,7 @@ function parseEnumCsv<T extends string>(
       )
     }
   }
+
   return parts as T[]
 }
 
@@ -247,6 +251,7 @@ function pickEnum<T extends string>(
       `Invalid value "${raw}" for ${flag}. Expected one of: ${allowed.join(', ')}.`,
     )
   }
+
   return raw as T
 }
 
