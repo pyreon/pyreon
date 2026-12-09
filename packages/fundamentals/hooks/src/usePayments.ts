@@ -204,13 +204,24 @@ interface PaymentSignals {
   error: Signal<string | null>
 }
 
-const TOKEN_NAMES = { purchase: 'PyreonPurchase', restore: 'PyreonRestore', products: 'PyreonProductsLoad' }
+/** The token each result method takes: the warning names what the METHOD expected, whatever was passed. */
+const TOKEN_OF = {
+  purchaseSucceeded: 'PyreonPurchase',
+  purchaseFailed: 'PyreonPurchase',
+  restored: 'PyreonRestore',
+  restoreFailed: 'PyreonRestore',
+  productsLoaded: 'PyreonProductsLoad',
+  productsFailed: 'PyreonProductsLoad',
+} as const
 
-/** Whether `owner` issued `token`; warns (in development) about one it did not. A forged object is unknown. */
-function issuedBy(owner: object, token: Token, method: string): boolean {
+/**
+ * Whether `owner` issued `token`; warns (in development) about one it did not. Anything else (another
+ * container's token, a forged object, `null`) is unknown, and is never read.
+ */
+function issuedBy(owner: object, token: Token, method: keyof typeof TOKEN_OF): boolean {
   if (token instanceof PaymentToken && token.issuedBy(owner)) return true
   if (process.env.NODE_ENV !== 'production') {
-    const name = TOKEN_NAMES[(token as { kind?: keyof typeof TOKEN_NAMES }).kind ?? 'purchase']
+    const name = TOKEN_OF[method]
     console.warn(
       `[Pyreon] usePayments.${method}: this ${name} was not issued by this container (it came from another usePayments() or was built by hand), so the result was ignored. Report a result with the token your action was handed.`,
     )
@@ -235,7 +246,7 @@ function createTransitions({ products, owned, purchasing, error }: PaymentSignal
   let failures = 0
   const restoreBegan = new WeakMap<PyreonRestore, number>()
 
-  const known = (token: Token, method: string): boolean => issuedBy(self, token, method)
+  const known = (token: Token, method: keyof typeof TOKEN_OF): boolean => issuedBy(self, token, method)
   const record = (failure: string, owner: ErrorOwner): void => {
     failures += 1
     errorOwner = owner

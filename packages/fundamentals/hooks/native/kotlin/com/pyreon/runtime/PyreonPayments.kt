@@ -119,7 +119,8 @@ public class PyreonPayments {
     private var latestRestore: PyreonRestore? = null
     private var latestLoad: PyreonProductsLoad? = null
 
-    /** Where an unknown token is reported (stderr, which Android logs; the tests capture it). */
+    /** Where an unknown token is reported: stderr, which Android logs as `System.err`, in every build (this
+     * runtime file cannot see the app's `BuildConfig.DEBUG`, as in PyreonPermissions); the tests capture it. */
     internal var warn: (String) -> Unit = { System.err.println(it) }
 
     /** Who reported the current [error]: a [PyreonPurchase], [CATALOG], or [OTHER]. */

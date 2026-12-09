@@ -209,8 +209,12 @@ public final class PyreonPayments {
     @ObservationIgnored private var current: PyreonPurchase?
     @ObservationIgnored private var latestRestore: PyreonRestore?
     @ObservationIgnored private var latestLoad: PyreonProductsLoad?
-    /// Where an unknown token is reported (a debug log line; the tests capture it).
-    @ObservationIgnored var warn: (String) -> Void = { print($0) }
+    /// Where an unknown token is reported: a log line in debug builds, nothing in release (the tests capture it).
+    @ObservationIgnored var warn: (String) -> Void = { message in
+        #if DEBUG
+        print(message)
+        #endif
+    }
     @ObservationIgnored private var errorOwner: ErrorOwner?
     /// Bumped by every recorded failure; a restore remembers the value it began with.
     @ObservationIgnored private var failures = 0

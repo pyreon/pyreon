@@ -373,6 +373,27 @@ describe('usePayments — the web half of PyreonPayments', () => {
       }
     })
 
+    it.each([
+      ['undefined', 'purchaseFailed', 'PyreonPurchase', (pay: ReturnType<typeof usePayments>) => pay.purchaseFailed(undefined as unknown as PyreonPurchase, 'x')],
+      ['null', 'purchaseSucceeded', 'PyreonPurchase', (pay: ReturnType<typeof usePayments>) => pay.purchaseSucceeded(null as unknown as PyreonPurchase)],
+      ['an array', 'restored', 'PyreonRestore', (pay: ReturnType<typeof usePayments>) => pay.restored(['pro'] as unknown as PyreonRestore, ['pro'])],
+      ['a forged object', 'productsFailed', 'PyreonProductsLoad', (pay: ReturnType<typeof usePayments>) =>
+        pay.productsFailed({ kind: 'purchase', productId: 'pro' } as unknown as Parameters<typeof pay.productsFailed>[0], 'x')],
+    ] as const)('%s passed to %s: one warning naming the method and its token, no throw, nothing written', (_what, method, token, call) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const { pay } = held()
+        pay.purchase('team')
+        expect(() => call(pay)).not.toThrow()
+        expect(state(pay)).toEqual({ owned: [], purchasing: 'team', error: null })
+        expect(pay.products).toEqual([])
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(String(warn.mock.calls[0]![0])).toContain(`[Pyreon] usePayments.${method}: this ${token} was not issued`)
+      } finally {
+        warn.mockRestore()
+      }
+    })
+
     it('a stale token this container issued is ignored silently', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {

@@ -126,8 +126,9 @@ final class StoreKitPaymentsTests: XCTestCase {
         fresh.connectStore([pro, coins], store: store)
         try await waitFor("ownership restored from the store at connect", fresh) { fresh.owns(pro) }
         try await waitFor("the connect-time entitlement read", fresh) { store.finishedEntitlementReads == 1 }
-        // A user restore reads StoreKit's entitlements again: the store itself still reports the purchase, and
-        // the completed restore leaves the container owning it with no error.
+        // A user restore reads StoreKit's entitlements again. The container already owns the product from the
+        // connect-time read, so this checks that the restore's own read returned the purchase, and that the
+        // completed restore leaves ownership in place with no error — not that the restore granted it.
         fresh.restore()
         try await waitFor("restore() to finish", fresh) { store.finishedEntitlementReads == 2 }
         XCTAssertEqual(store.lastEntitlements, [pro], "the restore's entitlement read did not return the purchase")
