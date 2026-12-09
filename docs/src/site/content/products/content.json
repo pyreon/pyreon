@@ -46,8 +46,7 @@
    },
    {
     "title": "Merge today, publish on Monday",
-    "text": "Name a date field with `publishDate` and a post dated in the future stays out of lists, search and feeds until that day; add `unpublished: 'omit'` and it is not even bundled. pyreon.dev/blog schedules its posts this way.",
-    "status": "next release"
+    "text": "Name a date field with `publishDate` and a post dated in the future stays out of lists, search and feeds until that day; add `unpublished: 'omit'` and it is not even bundled. pyreon.dev/blog schedules its posts this way."
    }
   ]
  },
@@ -112,13 +111,11 @@
    },
    {
     "name": "Sitemap, RSS and llms.txt",
-    "text": "from one `seo` option; the RSS feed can carry full articles for dev.to imports",
-    "status": "next release"
+    "text": "from one `seo` option; the RSS feed can carry full articles for dev.to imports"
    },
    {
     "name": "Drafts and scheduled entries",
-    "text": "`publishDate` plus `unpublished: 'omit'` keep future posts out of the bundle; `PYREON_CONTENT_NOW` builds the site as it will look on a later date",
-    "status": "next release"
+    "text": "`publishDate` plus `unpublished: 'omit'` keep future posts out of the bundle; `PYREON_CONTENT_NOW` builds the site as it will look on a later date"
    }
   ]
  },
@@ -136,7 +133,7 @@
     ]
    },
    {
-    "name": "query (isPublished: next release)",
+    "name": "query",
     "items": [
      "getCollection",
      "getEntry",
@@ -200,11 +197,11 @@
   },
   {
    "title": "Pick the right draft mode",
-   "text": "By default an unpublished entry is left out of lists, search and feeds but still bundled, for preview on SSR sites. On a static site set `unpublished: 'omit'` (shipping in the next release) so a draft's text never reaches a public chunk."
+   "text": "By default an unpublished entry is left out of lists, search and feeds but still bundled, for preview on SSR sites. On a static site set `unpublished: 'omit'` so a draft's text never reaches a public chunk."
   },
   {
    "title": "Scheduled means next build",
-   "text": "Scheduling lands in the next release. A static site decides what is published when it builds, so a post dated Monday appears with the first deploy on or after Monday. pyreon.dev runs a daily deploy for that reason."
+   "text": "A static site decides what is published when it builds, so a post dated Monday appears with the first deploy on or after Monday. pyreon.dev runs a daily deploy for that reason."
   }
  ],
  "related": [
@@ -256,7 +253,6 @@
  "recipes": [
   {
    "title": "A blog that publishes on schedule",
-   "status": "next release",
    "text": "Date a post in the future, merge it now. Production builds leave it out of the bundle, the RSS feed, the sitemap and search until its day, and the feed carries whole articles for readers and dev.to imports.",
    "code": "// content.config.ts\nimport { defineConfig, defineCollection } from '@pyreon/zero-content'\nimport { z } from 'zod'\n\nexport default defineConfig({\n  collections: {\n    blog: defineCollection({\n      type: 'pages',\n      schema: z.object({\n        title: z.string(),\n        description: z.string(),\n        date: z.date(),\n        tags: z.array(z.string()).default([]),\n        draft: z.boolean().optional(),\n      }),\n      publishDate: 'date',  // dated in the future = unpublished until that day\n      unpublished: 'omit',  // and not bundled at all in production\n    }),\n  },\n})\n\n// vite.config.ts\nimport pyreon from '@pyreon/vite-plugin'\nimport zero from '@pyreon/zero/server'\nimport content from '@pyreon/zero-content/plugin'\n\nexport default {\n  plugins: [\n    content({\n      seo: {\n        baseUrl: 'https://example.com',\n        sitemap: true,\n        rss: { collection: 'blog', title: 'My blog', path: 'blog/rss.xml', content: 'full' },\n        llms: { title: 'My site' },\n      },\n    }),\n    pyreon(),\n    zero(),\n  ],\n}\n\n// Preview launch day: PYREON_CONTENT_NOW=2026-12-01 vite build"
   },
@@ -277,7 +273,7 @@
   },
   {
    "q": "Can a draft leak?",
-   "a": "`getCollection` skips `draft: true` entries in production. In the next release the search index, sitemap, RSS and llms.txt leave them out too, and with `unpublished: 'omit'` the draft is not bundled at all, which is what a static site wants."
+   "a": "`getCollection` skips `draft: true` entries in production. The search index, sitemap, RSS and llms.txt leave them out too, and with `unpublished: 'omit'` the draft is not bundled at all, which is what a static site wants."
   },
   {
    "q": "Does search need a server or a third-party service?",

@@ -25,7 +25,7 @@
    },
    {
     "key": "iOS and Android",
-    "value": "{dot:warn}hosted in a WebView<small>Next release, experimental. Same TipTap and CodeMirror inside.</small>"
+    "value": "{dot:warn}hosted in a WebView<small>Experimental. Same TipTap and CodeMirror inside.</small>"
    }
   ]
  },
@@ -63,8 +63,7 @@
    },
    {
     "title": "The same editors in your native app",
-    "text": "`<CodeWebView>` and `<RichTextWebView>` lower to a native WebView hosting the same CodeMirror and TipTap, and `pyreon-native assets` builds the page for you. A round trip both ways is covered by the iOS and Android device tests.",
-    "status": "next release"
+    "text": "`<CodeWebView>` and `<RichTextWebView>` lower to a native WebView hosting the same CodeMirror and TipTap, and `pyreon-native assets` builds the page for you. A round trip both ways is covered by the iOS and Android device tests."
    }
   ]
  },
@@ -262,8 +261,7 @@
   {
    "title": "The same editors in a native screen",
    "text": "Two hosted editors in one component. `pyreon-native assets` builds the pages from the CodeMirror and TipTap your app has installed.",
-   "code": "import { signal } from '@pyreon/reactivity'\nimport { CodeWebView } from '@pyreon/code/webview'\nimport { RichTextWebView } from '@pyreon/rich-text/webview'\n\nconst code = signal('let total = 0')\nconst note = signal('<p>Hello from the same source</p>')\nconst failure = signal('')\n\nconst Editors = () => (\n  <>\n    <CodeWebView\n      state={() => ({ value: code(), language: 'typescript', readOnly: false })}\n      onChange={(v) => code.set(v)}\n      onError={(m) => failure.set(m)}\n    />\n    <RichTextWebView\n      state={() => ({ content: note(), editable: true })}\n      onChange={(text) => note.set(text)}\n      onError={(m) => failure.set(m)}\n      grow\n    />\n  </>\n)",
-   "status": "next release"
+   "code": "import { signal } from '@pyreon/reactivity'\nimport { CodeWebView } from '@pyreon/code/webview'\nimport { RichTextWebView } from '@pyreon/rich-text/webview'\n\nconst code = signal('let total = 0')\nconst note = signal('<p>Hello from the same source</p>')\nconst failure = signal('')\n\nconst Editors = () => (\n  <>\n    <CodeWebView\n      state={() => ({ value: code(), language: 'typescript', readOnly: false })}\n      onChange={(v) => code.set(v)}\n      onError={(m) => failure.set(m)}\n    />\n    <RichTextWebView\n      state={() => ({ content: note(), editable: true })}\n      onChange={(text) => note.set(text)}\n      onError={(m) => failure.set(m)}\n      grow\n    />\n  </>\n)"
   }
  ],
  "faq": [
@@ -285,7 +283,7 @@
   },
   {
    "q": "What changes on iOS and Android?",
-   "a": "The editor runs in a native WebView, and `<RichTextWebView>`'s `onChange` receives the TipTap JSON as a string (a native handler cannot hold the object). On the web, `JSON.parse` it if you want the object. This lands in the next release and native targets are experimental."
+   "a": "The editor runs in a native WebView, and `<RichTextWebView>`'s `onChange` receives the TipTap JSON as a string (a native handler cannot hold the object). On the web, `JSON.parse` it if you want the object. Native targets are experimental."
   }
  ],
  "end": {

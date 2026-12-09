@@ -25,7 +25,7 @@
    },
    {
     "key": "mini entry",
-    "value": "5.2 KB gz for a 4-field schema<small>Next release, author-measured; 13.8 KB through the main entry.</small>"
+    "value": "5.2 KB gz for a 4-field schema<small>Author-measured; 13.8 KB through the main entry.</small>"
    }
   ]
  },
@@ -115,8 +115,7 @@
    },
    {
     "name": "Shared native schemas",
-    "text": "A declared `s.object({...})` compiles to a native struct on iOS and Android, and its `parse` returns the same `{ ok, value, issues }` there. Experimental.",
-    "status": "next release"
+    "text": "A declared `s.object({...})` compiles to a native struct on iOS and Android, and its `parse` returns the same `{ ok, value, issues }` there. Experimental."
    }
   ]
  },
@@ -196,7 +195,7 @@
     ]
    },
    {
-    "name": "next release · @pyreon/validate/jit",
+    "name": "@pyreon/validate/jit",
     "items": [
      "enableJit"
     ]
@@ -377,7 +376,7 @@
    "title": "Same functional style, same tree-shaking, from `/mini`.",
    "before": "import * as v from 'valibot'\n\nconst User = v.object({\n  name: v.pipe(v.string(), v.minLength(1)),\n  email: v.pipe(v.string(), v.email()),\n  age: v.optional(v.pipe(v.number(), v.integer(), v.minValue(18))),\n})\ntype User = v.InferOutput<typeof User>\n\nconst r = v.safeParse(User, input)\nif (r.success) save(r.output)\nelse show(r.issues)",
    "after": "import { email, integer, minLength, minValue, number, object, optional, pipe, string, type Infer } from '@pyreon/validate/mini'\n\nconst User = object({\n  name: pipe(string(), minLength(1)),\n  email: pipe(string(), email()),\n  age: optional(pipe(number(), integer(), minValue(18))),\n})\ntype User = Infer<typeof User>\n\nconst r = User.parse(input)\nif (r.ok) save(r.value)\nelse show(r.issues)",
-   "note": "From the next release `@pyreon/validate/mini` ships without the runtime JIT; call `enableJit()` from `@pyreon/validate/jit` once if you want its speed back."
+   "note": "`@pyreon/validate/mini` ships without the runtime JIT; call `enableJit()` from `@pyreon/validate/jit` once if you want its speed back."
   }
  ],
  "recipes": [

@@ -11,7 +11,7 @@
     {
       "n": 1,
       "title": "Install the compat layer",
-      "text": "The React layer plus the Pyreon runtime it sits on. The Vite plugin needs Vite 8. On the published packages `vite dev` renders a blank page (the compat JSX runtime ships no `jsxDEV`); `vite build` works, and the fix is on main for the next release.",
+      "text": "The React layer plus the Pyreon runtime it sits on. The Vite plugin needs Vite 8.",
       "file": null,
       "code": "npm install @pyreon/react-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom\nnpm install -D @pyreon/vite-plugin"
     },

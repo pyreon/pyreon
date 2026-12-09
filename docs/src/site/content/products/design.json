@@ -114,8 +114,7 @@
    },
    {
     "name": "More of it on native:",
-    "text": "several dynamic dimensions, nested style ternaries, pressed styles and `<List>` lower to iOS and Android",
-    "status": "next release"
+    "text": "several dynamic dimensions, nested style ternaries, pressed styles and `<List>` lower to iOS and Android"
    }
   ]
  },
@@ -382,7 +381,7 @@
    "path": "docs/src/content/docs/multiplatform.md capability matrix, \"Styling & design system\" row"
   },
   {
-   "claim": "Next release: several dynamic dimensions + nested ternaries (#4055), <List> lowers (#4081), active/pressed styles lower (#4095), all after 0.53.0",
+   "claim": "Shipped: several dynamic dimensions + nested ternaries (#4055), <List> lowers (#4081), active/pressed styles lower (#4095), all after 0.53.0 and in 0.56.0",
    "path": "git log @pyreon/kinetic@0.53.0..HEAD -- packages/ui-system"
   },
   {

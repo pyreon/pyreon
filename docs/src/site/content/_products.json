@@ -122,7 +122,7 @@
    "package": "@pyreon/primitives",
    "group": "build",
    "href": "/products/primitives",
-   "pitch": "Components from `<Stack>` and `<Field>` to `<Toggle>` and `<Modal>` (22 in the next release) that render DOM on the web and real SwiftUI and Jetpack Compose views on phones (native: experimental)."
+   "pitch": "22 components, from `<Stack>` and `<Field>` to `<Toggle>` and `<Modal>`, that render DOM on the web and real SwiftUI and Jetpack Compose views on phones (native: experimental)."
   },
   {
    "id": "design",

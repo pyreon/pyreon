@@ -227,15 +227,14 @@
   }
  },
  "whatsNew": {
-  "title": "What's new on main",
-  "text": "Merged since the last release and shipping in the next one. Until it publishes, `npm create @pyreon/zero@latest` installs the current release without these.",
+  "title": "What's new",
+  "text": "Recently released: `npm create @pyreon/zero@latest` installs all of it.",
   "items": [
    {
     "area": "Native",
     "title": "`effect()` runs on iOS and Android",
     "text": "Runs when the view appears and again when a signal it reads changes, cleanup included. Before, it was dropped with a warning.",
     "href": "/docs/multiplatform",
-    "status": "next release",
     "source": "facts.md \"What shipped since 5 Nov\" (#4134); multiplatform.md"
    },
    {
@@ -243,7 +242,6 @@
     "title": "More plain TypeScript compiles natively",
     "text": "Timers, `Date`, `enum`s, module-scope signals, `throw` / `try` / `catch`, `JSON.parse` and a schema's `.parse()` now lower to Swift and Kotlin.",
     "href": "/docs/multiplatform",
-    "status": "next release",
     "source": "facts.md (#4136, #4154, #4146, #4155, #4100, #4101, #4102); multiplatform.md"
    },
    {
@@ -251,7 +249,6 @@
     "title": "`<Select>` and date and time fields",
     "text": "One choice with each platform's own picker, and `<Field kind=\"date\" | \"time\" | \"datetime\">` with `min` / `max` on web, iOS and Android.",
     "href": "/docs/primitives",
-    "status": "next release",
     "source": "facts.md (#4056, #4057); primitives.md"
    },
    {
@@ -259,7 +256,6 @@
     "title": "Eight more hooks lower to iOS and Android",
     "text": "`useDocumentVisibility`, `usePrevious`, `useUpdateEffect`, `useReducedMotion`, `useKeyboard`, `useInfiniteQuery`, `useLatest` and colour-scheme `useMediaQuery`.",
     "href": "/docs/reference/hooks",
-    "status": "next release",
     "source": "facts.md (#4149, #4158, #4165, #4166, #4167, #4168, #4171); reference/hooks.md"
    },
    {
@@ -267,7 +263,6 @@
     "title": "`queryOptions()`: declare a query once",
     "text": "Reuse it in hooks and in the client; the key carries the data type, so `getQueryData(opts.queryKey)` is typed without a generic.",
     "href": "/docs/query#reusable-query-options-queryoptions",
-    "status": "next release",
     "source": "facts.md (#4188); query.md \"Reusable query options\""
    },
    {
@@ -275,7 +270,6 @@
     "title": "`mode: 'auto'` prerenders the routes it infers as SSG",
     "text": "Even in a build that also has SSR routes. One resolver now answers \"what mode does this page get\" everywhere. `auto` stays experimental.",
     "href": "/docs/guides/ssr-ssg-isr",
-    "status": "next release",
     "source": "facts.md (#4138); zero.md"
    },
    {
@@ -283,7 +277,6 @@
     "title": "One copy of each head tag after hydration",
     "text": "Server-rendered pages no longer end up with two of every `<meta>`, `<link>` and JSON-LD tag. Also: `createUniqueId()` ids now match between server and client.",
     "href": "/docs/head",
-    "status": "next release",
     "source": "facts.md (#4161, #4160); head.md"
    },
    {
@@ -291,7 +284,6 @@
     "title": "`@pyreon/validate/mini`",
     "text": "Ships without the runtime JIT: a 4-field object schema is 5.2 KB gzip through `mini` vs 13.8 KB through the main entry (author-measured). `enableJit()` brings the JIT back.",
     "href": "/docs/validate#mini-entry-pyreonvalidatemini",
-    "status": "next release",
     "source": "facts.md (#4193); validate.md \"Mini entry\""
    },
    {
@@ -299,7 +291,6 @@
     "title": "Scheduled entries",
     "text": "`publishDate` plus `unpublished: 'omit'` keeps future-dated posts out of a production build; they appear with the first build on or after their date. It is how pyreon.dev/blog publishes.",
     "href": "/docs/zero-content#drafts-and-scheduled-entries",
-    "status": "next release",
     "source": "facts.md \"Blog\"; zero-content.md \"Drafts and scheduled entries\""
    },
    {
@@ -307,7 +298,6 @@
     "title": "Heads-up: `subscribe` changed shape",
     "text": "The state is now `mutation.state`, built on first read; the second `state` argument is gone. Update `subscribe((mutation, state) => …)` callbacks when you upgrade.",
     "href": "/docs/store",
-    "status": "next release",
     "kind": "breaking",
     "source": "facts.md (#4222); store.md"
    }

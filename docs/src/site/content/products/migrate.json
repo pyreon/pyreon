@@ -205,10 +205,6 @@
   {
    "title": "The codemod is a first pass",
    "text": "migrate_react rewrites imports, hook declarations and attributes. Setter calls and reads of the old state stay as written, and a `useRef` becomes a signal, so its `.current` uses need rewriting too. TypeScript flags the dangling setters and arithmetic on a signal; `pyreon check` flags a signal left uncalled in a template string."
-  },
-  {
-   "title": "Dev server needs the next release",
-   "text": "The published compat packages ship no `jsxDEV`, so `vite dev` renders a blank page; `vite build` is unaffected. The fix is on main and lands in the next release."
   }
  ],
  "comingFrom": [
@@ -252,8 +248,7 @@
   {
    "title": "Run a React app on Pyreon",
    "text": "Swap the React Vite plugin for Pyreon's. Imports from react and react-dom resolve to the compat layer; for TypeScript, map `react` to the compat package in `paths`, as `examples/compat/react/tsconfig.json` does.",
-   "code": "// vite.config.ts\nimport pyreon from '@pyreon/vite-plugin'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  // replaces @vitejs/plugin-react: react, react-dom, react-dom/client\n  // and the JSX runtime now resolve to @pyreon/react-compat\n  plugins: [pyreon({ compat: 'react' })],\n})",
-   "status": "next release"
+   "code": "// vite.config.ts\nimport pyreon from '@pyreon/vite-plugin'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  // replaces @vitejs/plugin-react: react, react-dom, react-dom/client\n  // and the JSX runtime now resolve to @pyreon/react-compat\n  plugins: [pyreon({ compat: 'react' })],\n})"
   },
   {
    "title": "List what's left to rewrite",
@@ -403,8 +398,8 @@
    "path": "e2e-configs/compat-layers.config.ts projects react/preact/vue/solid/svelte-compat"
   },
   {
-   "claim": "Vite recipe marked next release",
-   "path": "published @pyreon/react-compat@0.53.0 lib/jsx-runtime.js exports only Fragment, jsx, jsxs (no jsxDEV), so vite dev renders a blank page (pyreon/pyreon#4284); a build from main exports jsxDEV"
+   "claim": "Vite recipe: the dev server works on the published compat packages",
+   "path": "published @pyreon/react-compat@0.56.0 lib/jsx-dev-runtime.js exports jsxDEV (fixed by pyreon/pyreon#4284; 0.53.0 shipped none, so vite dev rendered a blank page)"
   },
   {
    "claim": "no compat rows in the benchmark record",

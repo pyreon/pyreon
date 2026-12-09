@@ -136,8 +136,7 @@
    },
    {
     "name": "Detached at mount",
-    "text": "A scroll element inserted after mount (a `<Show>`, a portal) gets its observers re-attached instead of rendering zero rows.",
-    "status": "next release"
+    "text": "A scroll element inserted after mount (a `<Show>`, a portal) gets its observers re-attached instead of rendering zero rows."
    },
    {
     "name": "Core utilities re-exported",

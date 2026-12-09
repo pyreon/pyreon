@@ -128,8 +128,7 @@
    },
    {
     "name": "Big series:",
-    "text": "M4 decimation before every stroke, `maxPoints` thins with LTTB. The engine's marks (`line`, `bars`) also take a `Float64Array` or `number[]` column, a plain `number[]` used without a copy, and `density=\"device\"` trades detail for speed.",
-    "status": "next release"
+    "text": "M4 decimation before every stroke, `maxPoints` thins with LTTB. The engine's marks (`line`, `bars`) also take a `Float64Array` or `number[]` column, a plain `number[]` used without a copy, and `density=\"device\"` trades detail for speed."
    },
    {
     "name": "SVG on the server:",
@@ -535,7 +534,7 @@
    "path": "docs/src/content/docs/charts.md \"Native\" and \"Big data\"; packages/fundamentals/charts/README.md \"Native geometry\""
   },
   {
-   "claim": "Column marks (Float64Array / number[], zero-copy) and density prop are unreleased (status next release); the main-entry <Chart> grammar shipped in 0.53.0",
+   "claim": "Column marks (Float64Array / number[], zero-copy) and the density prop are in the published @pyreon/charts@0.56.0 types; the main-entry <Chart> grammar shipped in 0.53.0",
    "path": ".changeset/charts-columnar-marks.md; git diff @pyreon/charts@0.53.0 HEAD -- packages/fundamentals/charts/src/index.ts (no change)"
   },
   {
