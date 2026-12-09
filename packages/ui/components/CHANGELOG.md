@@ -1,5 +1,19 @@
 # @pyreon/ui-components
 
+## 0.51.6
+
+### Patch Changes
+
+- Updated dependencies [[`8bf9d50`](https://github.com/pyreon/pyreon/commit/8bf9d5031cfc09e0469ddb519db10a683b38b552), [`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca)]:
+  - @pyreon/core@0.57.0
+  - @pyreon/reactivity@0.57.0
+  - @pyreon/coolgrid@0.57.0
+  - @pyreon/elements@0.57.0
+  - @pyreon/ui-primitives@0.51.6
+  - @pyreon/rocketstyle@0.57.0
+  - @pyreon/unistyle@0.57.0
+  - @pyreon/ui-theme@0.50.7
+
 ## 0.51.5
 
 ### Patch Changes

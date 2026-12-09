@@ -1,5 +1,18 @@
 # @pyreon/store
 
+## 0.57.0
+
+### Patch Changes
+
+- [#5090](https://github.com/pyreon/pyreon/pull/5090) [`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/store`: object-form `patch()` writes its fields inside a batch window opened inline instead of through `batch(closure)`, allocates its events array on the first changed field, and a store keeps its per-field data in one array instead of three. Performance only; what a subscriber receives is unchanged. Measured on V8: `patch` with a subscriber about 14% faster, without one about 10% faster, store creation about 7% faster, and about 360 B less memory per two-field store. JavaScriptCore: no measurable change.
+
+  `@pyreon/reactivity`: `@pyreon/reactivity/internal` exports `_openBatch` / `_closeBatch`, `batch(fn)` split into its opening and closing halves (internal API).
+
+- Updated dependencies [[`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07), [`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca)]:
+  - @pyreon/native-compiler@0.57.0
+  - @pyreon/reactivity@0.57.0
+  - @pyreon/validation@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes

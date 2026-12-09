@@ -1,5 +1,13 @@
 # @pyreon/machine
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07), [`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca)]:
+  - @pyreon/native-compiler@0.57.0
+  - @pyreon/reactivity@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @pyreon/attrs
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`8bf9d50`](https://github.com/pyreon/pyreon/commit/8bf9d5031cfc09e0469ddb519db10a683b38b552), [`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07)]:
+  - @pyreon/core@0.57.0
+  - @pyreon/native-compiler@0.57.0
+  - @pyreon/ui-core@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes

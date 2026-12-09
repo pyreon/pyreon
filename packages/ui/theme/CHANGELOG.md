@@ -1,5 +1,13 @@
 # @pyreon/ui-theme
 
+## 0.50.7
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/rocketstyle@0.57.0
+  - @pyreon/unistyle@0.57.0
+
 ## 0.50.6
 
 ### Patch Changes

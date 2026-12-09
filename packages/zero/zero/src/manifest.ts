@@ -613,7 +613,7 @@ if (import.meta.env.DEV) void unregisterServiceWorkers()`,
       name: 'i18nRouting',
       kind: 'function',
       stability: 'deprecated',
-      deprecated: { since: 'next', replacement: 'zero({ i18n })', removeIn: '1.0.0' },
+      deprecated: { since: '0.57.0', replacement: 'zero({ i18n })', removeIn: '1.0.0' },
       signature:
         'function i18nRouting(config: I18nRoutingConfig): Plugin // deprecated, server-only',
       summary:

@@ -1,5 +1,14 @@
 # @pyreon/command
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`8bf9d50`](https://github.com/pyreon/pyreon/commit/8bf9d5031cfc09e0469ddb519db10a683b38b552), [`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca)]:
+  - @pyreon/core@0.57.0
+  - @pyreon/reactivity@0.57.0
+  - @pyreon/hotkeys@0.57.0
+
 ## 0.56.0
 
 ### Minor Changes
