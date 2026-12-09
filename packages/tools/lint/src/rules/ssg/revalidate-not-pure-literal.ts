@@ -1,69 +1,59 @@
 /**
  * M3.5 — `pyreon/revalidate-not-pure-literal`.
  *
- * `export const revalidate = X` where X isn't a numeric literal or
- * `false`. PR I's `extractLiteralExport` skips non-literal expressions
- * silently — the build-time ISR manifest (`_pyreon-revalidate.json`)
- * omits the entry, platform-driven ISR is silently unconfigured for
- * that route. The user thinks ISR is wired but production stays stale
- * forever.
+ * A route's `revalidate` export must be a value known WITHOUT running the
+ * module: a number literal of seconds >= 0 or `false`. `@pyreon/zero` reads it
+ * at route scan (it sets the route's runtime ISR window and the build-time
+ * manifest), and anything else is a build error naming the route. This rule
+ * reports the same thing earlier, in the editor, with the same reader and the
+ * same wording (`readRevalidateExport` / `revalidateExportProblem` from
+ * `@pyreon/compiler`), so lint and build cannot disagree: `86_400`,
+ * `3_600 as const`, `0x3c`, `60.` and `const revalidate = 60; export {
+ * revalidate }` are all fine; `export let`, a re-export, a reference, a
+ * string, `true` or a negative number are reported.
  *
  * The rule scopes to route files (anything under `src/routes/`) — the
- * `revalidate` convention only has meaning there. Module-level
- * `const revalidate = X` in unrelated files is fine.
+ * `revalidate` convention only has meaning there.
  */
+import { readRevalidateExport, revalidateExportProblem } from '@pyreon/compiler/fs-route-convention'
 import type { Rule, VisitorCallbacks } from '../../types'
-import { getSpan } from '../../utils/ast'
 
 const ROUTES_PATH_RE = /[/\\]routes[/\\]/
-
-function isLiteralOk(node: any): boolean {
-  if (!node) return false
-  // `60`, `3600`, etc.
-  if (node.type === 'Literal' && typeof node.value === 'number') return true
-  if (node.type === 'NumericLiteral' && typeof node.value === 'number') return true
-  // `false` (oxc emits `Literal` for booleans too; some shapes emit
-  // `BooleanLiteral`). Accept both.
-  if (node.type === 'Literal' && node.value === false) return true
-  if (node.type === 'BooleanLiteral' && node.value === false) return true
-  return false
-}
 
 export const revalidateNotPureLiteral: Rule = {
   meta: {
     id: 'pyreon/revalidate-not-pure-literal',
     category: 'ssg',
     description:
-      '`export const revalidate = X` must be a numeric literal or `false` — non-literal forms are silently dropped from the build-time ISR manifest (PR I limitation).',
+      'A route\'s `revalidate` export must be a number literal of seconds >= 0 or `false`, declared `const` in the route file — anything else is a build error (zero reads it without running the module).',
     severity: 'error',
     fixable: false,
   },
   create(context) {
     const filePath = context.getFilePath()
-    // Only scope to route files. The `revalidate` convention is fs-router-
-    // specific; module-level `const revalidate = X` in unrelated files is
-    // a different code path.
     if (!ROUTES_PATH_RE.test(filePath)) return {}
 
     const callbacks: VisitorCallbacks = {
-      ExportNamedDeclaration(node: any) {
-        const decl = node.declaration
-        if (!decl || decl.type !== 'VariableDeclaration') return
-        for (const declarator of decl.declarations ?? []) {
-          if (declarator.type !== 'VariableDeclarator') continue
-          const id = declarator.id
-          if (id?.type !== 'Identifier' || id.name !== 'revalidate') continue
-          const init = declarator.init
-          if (!init) continue
-          if (isLiteralOk(init)) continue
-          context.report({
-            message:
-              '`export const revalidate` must be a numeric literal (e.g. `60`, `3600`) or `false` — non-literal expressions (variable references, math, function calls, template literals) are silently dropped from the build-time ISR manifest. Inline the value: `export const revalidate = 60`.',
-            span: getSpan(init),
-          })
-        }
+      Program(node: any) {
+        const result = readRevalidateExport(node)
+        if (result === undefined || result.status === 'value') return
+        const span = revalidateSpan(node) ?? { start: node.start ?? 0, end: node.end ?? 0 }
+        context.report({ message: revalidateExportProblem(result), span })
       },
     }
+
     return callbacks
   },
+}
+
+/** The span of the statement that exports `revalidate` (declaration or export list). */
+function revalidateSpan(program: any): { start: number; end: number } | undefined {
+  for (const stmt of program.body ?? []) {
+    if (stmt.type !== 'ExportNamedDeclaration') continue
+    const declares = stmt.declaration?.declarations?.some((d: any) => d.id?.type === 'Identifier' && d.id.name === 'revalidate')
+    const lists = (stmt.specifiers ?? []).some((sp: any) => (sp.exported?.name ?? sp.exported?.value) === 'revalidate')
+    if (declares || lists) return { start: stmt.start, end: stmt.end }
+  }
+
+  return undefined
 }

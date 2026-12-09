@@ -58,7 +58,7 @@ final class FieldArrayUITests: XCTestCase {
             "typing into row 1 did not reach the array (\(app.staticTexts["fa-values"].firstMatch.label))")
 
         // An appended row is an input too.
-        app.buttons["fa-add"].tap()
+        app.buttons["fa-add"].tapWhenReady()
         XCTAssertTrue(waitForLabel(app, "fa-count", "Rows: 3"), "add did not append a row")
         type(app, row: 2, "gamma")
         XCTAssertTrue(
@@ -66,11 +66,11 @@ final class FieldArrayUITests: XCTestCase {
             "typing into the appended row did not reach the array (\(app.staticTexts["fa-values"].firstMatch.label))")
 
         // Remove the first row: the survivors keep their own text.
-        app.buttons["fa-remove-first"].tap()
+        app.buttons["fa-remove-first"].tapWhenReady()
         XCTAssertTrue(
             waitForLabel(app, "fa-values", "Values: betaX,gamma"),
             "remove-first left \(app.staticTexts["fa-values"].firstMatch.label)")
-        XCTAssertFalse(app.textFields["fa-row-0"].firstMatch.exists, "the removed row's input is still rendered")
+        XCTAssertTrue(app.textFields["fa-row-0"].firstMatch.waitForNonExistence(timeout: 10), "the removed row's input is still rendered")
         XCTAssertEqual(app.textFields["fa-row-1"].firstMatch.value as? String, "betaX", "row 1's input lost its text")
         XCTAssertEqual(app.textFields["fa-row-2"].firstMatch.value as? String, "gamma", "row 2's input lost its text")
 

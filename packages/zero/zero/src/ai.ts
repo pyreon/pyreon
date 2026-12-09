@@ -24,6 +24,7 @@
 import type { Plugin } from 'vite'
 import { parseFileRoutes } from './fs-router'
 import { generateAiPluginManifest, generateOpenApiSpec, parseApiFiles } from './ai-manifests'
+import { declareDevParity } from './dev-parity'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -394,7 +395,9 @@ export function inferJsonLd(options: InferJsonLdOptions): Record<string, unknown
  * - `/.well-known/ai-plugin.json` — OpenAI plugin manifest
  * - `/.well-known/openapi.yaml` — minimal OpenAPI spec from API routes
  *
- * In dev, serves these files via middleware.
+ * - `/.well-known/openapi.json` — the same spec as JSON
+ *
+ * In dev, serves the same files (one list, `aiFiles`) via middleware.
  *
  * @example
  * ```ts
@@ -421,90 +424,87 @@ export function aiPlugin(config: AiPluginConfig): Plugin {
   let routeFiles: string[] = []
   let apiFiles: string[] = []
 
-  return {
-    name: 'pyreon-zero-ai',
-    enforce: 'post',
+  return declareDevParity(
+    {
+      name: 'pyreon-zero-ai',
+      enforce: 'post',
 
-    configResolved(resolvedConfig) {
-      root = resolvedConfig.root
-      isBuild = resolvedConfig.command === 'build'
-    },
+      configResolved(resolvedConfig) {
+        root = resolvedConfig.root
+        isBuild = resolvedConfig.command === 'build'
+      },
 
-    async buildStart() {
-      // Scan for route and API files
-      try {
-        const { join } = await import('node:path')
+      async buildStart() {
+        // Scan for route and API files
+        try {
+          const { join } = await import('node:path')
 
-        const routesDir = join(root, config.routesDir ?? 'src/routes')
-        const apiDir = join(root, config.apiDir ?? 'src/api')
+          const routesDir = join(root, config.routesDir ?? 'src/routes')
+          const apiDir = join(root, config.apiDir ?? 'src/api')
 
-        routeFiles = await scanDir(routesDir, routesDir)
-        apiFiles = await scanDir(apiDir, apiDir)
-      } catch {
-        // Directories may not exist
-      }
-    },
-
-    configureServer(server) {
-      server.middlewares.use(async (req, res, next) => {
-        const url = req.url ?? ''
-
-        if (url === '/llms.txt') {
-          res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-          res.end(generateLlmsTxt(routeFiles, apiFiles, config))
-          return
+          routeFiles = await scanDir(routesDir, routesDir)
+          apiFiles = await scanDir(apiDir, apiDir)
+        } catch {
+          // Directories may not exist
         }
+      },
 
-        if (url === '/llms-full.txt') {
-          res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-          res.end(generateLlmsFullTxt(routeFiles, apiFiles, config))
-          return
+      // Dev serves exactly the files a build emits: one list, so a URL that
+      // answers in dev cannot 404 in production (`openapi.yaml` was served
+      // in dev and never emitted, #5086).
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const pathname = (req.url ?? '').split('?')[0]!
+          const file = aiFiles(routeFiles, apiFiles, config).find((f) => `/${f.fileName}` === pathname)
+          if (!file) return next()
+          res.setHeader('Content-Type', file.contentType)
+          res.end(file.source)
+        })
+      },
+
+      async generateBundle() {
+        if (!isBuild) return
+        for (const file of aiFiles(routeFiles, apiFiles, config)) {
+          this.emitFile({ type: 'asset', fileName: file.fileName, source: file.source })
         }
-
-        if (url === '/.well-known/ai-plugin.json') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify(generateAiPluginManifest(config), null, 2))
-          return
-        }
-
-        if (url === '/.well-known/openapi.yaml' || url === '/.well-known/openapi.json') {
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify(generateOpenApiSpec(apiFiles, config), null, 2))
-          return
-        }
-
-        next()
-      })
+      },
     },
+    { build: 'generateBundle' },
+  )
+}
 
-    async generateBundle() {
-      if (!isBuild) return
+/** One file `aiPlugin` serves in dev and emits at build. */
+interface AiFile {
+  /** Path under the site root, no leading slash. */
+  fileName: string
+  contentType: string
+  source: string
+}
 
-      this.emitFile({
-        type: 'asset',
-        fileName: 'llms.txt',
-        source: generateLlmsTxt(routeFiles, apiFiles, config),
-      })
+/**
+ * Every file `aiPlugin` publishes, for dev and build alike. The OpenAPI spec
+ * is published twice: as `openapi.json`, and as `openapi.yaml` with the SAME
+ * JSON text (a JSON document is valid YAML 1.2), for tools that look for the
+ * YAML name.
+ */
+function aiFiles(routeFiles: string[], apiFiles: string[], config: AiPluginConfig): AiFile[] {
+  const openApi = JSON.stringify(generateOpenApiSpec(apiFiles, config), null, 2)
 
-      this.emitFile({
-        type: 'asset',
-        fileName: 'llms-full.txt',
-        source: generateLlmsFullTxt(routeFiles, apiFiles, config),
-      })
-
-      this.emitFile({
-        type: 'asset',
-        fileName: '.well-known/ai-plugin.json',
-        source: JSON.stringify(generateAiPluginManifest(config), null, 2),
-      })
-
-      this.emitFile({
-        type: 'asset',
-        fileName: '.well-known/openapi.json',
-        source: JSON.stringify(generateOpenApiSpec(apiFiles, config), null, 2),
-      })
+  return [
+    { fileName: 'llms.txt', contentType: 'text/plain; charset=utf-8', source: generateLlmsTxt(routeFiles, apiFiles, config) },
+    {
+      fileName: 'llms-full.txt',
+      contentType: 'text/plain; charset=utf-8',
+      source: generateLlmsFullTxt(routeFiles, apiFiles, config),
     },
-  }
+    {
+      fileName: '.well-known/ai-plugin.json',
+      contentType: 'application/json',
+      source: JSON.stringify(generateAiPluginManifest(config), null, 2),
+    },
+    { fileName: '.well-known/openapi.json', contentType: 'application/json', source: openApi },
+    { fileName: '.well-known/openapi.yaml', contentType: 'application/yaml', source: openApi },
+  ]
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

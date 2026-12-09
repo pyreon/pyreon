@@ -29,6 +29,24 @@ The Vercel/Netlify/Cloudflare adapters carved out `/favicon.*`, `/robots.txt`, `
 
 ---
 
+### Granting shared-cache permission by default, or anywhere but on the FINAL response
+
+A shared cache (a CDN) sits IN FRONT of the gates and answers later visitors without running app or route middleware, and the framework cannot know what app-wide middleware decided per request (an IP list, an API key, a geo or proxy header, an A/B redirect). Contract: every page is `private, no-cache` by default (applied on the way out, AFTER the in-process ISR store decision, so it never turns ISR off; a generic middleware default of `no-cache` did); shared permission is opt-in (`isr.sharedCache`) and refused whenever a gate ran or could have read the visitor: one predicate, `gateOrCredentialsDecided` (`shared-cache-gate.ts`: route middleware ran, or Cookie/Authorization), shared by ISR pages, the OG image endpoint and server-island fragments, plus per-visitor locals, Set-Cookie, Vary on Cookie/Authorization/*, an app Cache-Control/CDN-Cache-Control/Surrogate-Control, or a `cacheKey` function. The decision is ONE function (`decidePageCacheControl`), a response hook on the final HTML response at the outermost entry (`createServer` registers it from its handler and its cache front), setting headers IN PLACE (a copy releases a held body). Likewise a `public` set by MIDDLEWARE must never lift the in-process cache's credential guard: only the page knows its content. Locked by `page-cache-policy.test.ts` (default and opt-in × three topologies), `page-cache-streams.test.ts`, `shared-cache-opt-in.test.ts`, `scaffold-isr-cache.test.ts`, `integration/isr-locale-build.test.ts`.
+
+---
+
+### A Vite `configureServer` hook doing request work production never does
+
+It runs only under `vite dev`. `i18nRouting()` negotiated the root locale there (production served everyone the default page) and `aiPlugin()` served `/.well-known/openapi.yaml` without ever emitting it (#5086). Request behaviour goes into the shared pipeline (`createRequestPipeline`, which dev and `createServer` both run; the locale step is `locale-negotiation.ts`), and a served file comes from ONE list the dev middleware and the build hook both read (`aiFiles`). Every zero plugin with the hook declares its counterpart (`declareDevParity`, `dev-parity.ts`: a build hook it must have, a `pipeline.ts` export both its module and `entry-server.ts` call, or `devOnly` with the reason); `tests/dev-parity.test.ts` finds hooks by scanning the sources (method, property, shorthand, quoted key) and fails an undeclared one (zero-content: `_dev-parity.test.ts`). It cannot see a key built from a non-literal expression.
+
+---
+
+### A per-visitor answer shared under the URL alone
+
+The locale redirect and the root page it negotiates depend on the visitor's cookie and `Accept-Language`, so a CDN storing either would pin one visitor's locale for everyone. The redirect is `private, no-store` + `Vary: Accept-Language, Cookie`; the negotiation marks the root request (`_markLocaleNegotiated`) and the final-response decision makes it private with that `Vary`, also on an ISR HIT, while the in-process store (after the negotiation) may keep the root for the visitors who stay there. Never put `Vary: Cookie` in `ctx.headers` for this: ISR refuses a `Vary: Cookie` render under the default key. Negotiate from the REQUEST's url, never `ctx.url` (an endpoint may present its target page there).
+
+---
+
 ### ISR cacheability that checks only response signals
 
 A loader that reads the request's `Cookie`/`Authorization` can return a plain `200` with no `Set-Cookie`/`Vary`, and a URL-keyed shared cache then serves one user's page to the next visitor. `isCacheable(res, req)` in `packages/zero/zero/src/isr.ts` refuses to cache a credentialed request under the default or `'path-only'` key unless the response sends whole-token `Cache-Control: public`; an explicit `cacheKey` function opts out. The revalidate path passes the original request too, so a credentialed background re-render cannot overwrite a public entry. The refusal warning fires once per handler in production as well. Locked by `packages/zero/zero/src/tests/isr.test.ts` (request-credential fail-safe specs).
@@ -129,9 +147,9 @@ Without an enumerator, `[id].tsx` produces no `dist/` file and production 404s. 
 
 ---
 
-### `export const revalidate = TTL` (non-literal) dropped from the ISR manifest
+### A route `revalidate` the build cannot read without running the module
 
-`extractLiteralExport` captures only a numeric literal or `false`; identifiers, arithmetic and calls are dropped and adapter `revalidate()` returns `regenerated: false`. Inline the literal (`export const revalidate = 60`). Caught by `pyreon/revalidate-not-pure-literal` (error) and `pyreon doctor --only ssg-audit`.
+`export const revalidate = TTL`, arithmetic, a string, `export let`, a re-export. The value sets the route's runtime ISR window and the build manifest, so it is read from the AST at route scan by ONE reader, `readRevalidateExport` (`@pyreon/compiler` `fs-route-convention.ts`), which the lint rule `pyreon/revalidate-not-pure-literal` uses too (they cannot disagree): the number a literal DENOTES (`86_400`, `0x3c`, `3_600 as const`) or `false`, also through `const revalidate = 60; export { revalidate }`. Anything else is a `[Pyreon]` build error naming the route and saying what to write. Never match source text with a regex for this: it rejected valid literals the lint rule accepted.
 
 ---
 

@@ -37,11 +37,11 @@ final class SpringUITests: XCTestCase {
         let bouncy = app.staticTexts["bouncy-box"].firstMatch
         XCTAssertTrue(spring.waitToExist(timeout: 5) && bouncy.exists, "the spring boxes did not render")
 
-        app.buttons["spring-toggle"].tap()
+        app.buttons["spring-toggle"].tapWhenReady()
         XCTAssertTrue(spring.waitForNonExistence(timeout: 15), "the critically damped spring box never left")
         XCTAssertTrue(bouncy.waitForNonExistence(timeout: 15), "the bouncy spring box never left")
 
-        app.buttons["spring-toggle"].tap()
+        app.buttons["spring-toggle"].tapWhenReady()
         XCTAssertTrue(spring.waitToExist(timeout: 15), "the critically damped spring box did not come back")
         XCTAssertTrue(bouncy.waitToExist(timeout: 15), "the bouncy spring box did not come back")
         app.terminate()

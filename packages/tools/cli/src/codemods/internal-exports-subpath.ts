@@ -92,11 +92,9 @@ export const EXPORT_MOVES: readonly ExportMove[] = [
   { from: '@pyreon/server', to: '@pyreon/server/internal', names: ['_resetServerIslands'] },
   { from: '@pyreon/form/devtools', to: '@pyreon/form/internal', names: ['_resetDevtools'] },
   { from: '@pyreon/zero', to: '@pyreon/zero/internal', names: ['_registerI18nConfig'] },
-  {
-    from: '@pyreon/zero/i18n-routing',
-    to: '@pyreon/zero/internal',
-    names: ['_registerI18nConfig', '_setLocaleStoreReader'],
-  },
+  // `_setLocaleStoreReader` is gone (#5086: no per-request locale store), so
+  // the codemod no longer moves it to an import that would not resolve.
+  { from: '@pyreon/zero/i18n-routing', to: '@pyreon/zero/internal', names: ['_registerI18nConfig'] },
   { from: '@pyreon/zero/theme', to: '@pyreon/zero/internal', names: ['_resetInitThemeForTests'] },
   { from: '@pyreon/zero/rate-limit', to: '@pyreon/zero/internal', names: ['_resetRateLimitWarning'] },
   {

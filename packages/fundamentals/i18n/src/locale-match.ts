@@ -354,8 +354,8 @@ const inBrowserWorker = (): boolean => typeof (globalThis as { importScripts?: u
  * development), even though Node, Bun and Deno define a `navigator`: its list
  * is the server's own locale, and choosing the rendered locale from it would
  * differ from the hydrating client. For SSR, carry the locale in the URL
- * (`@pyreon/zero`'s `i18nRouting`, which negotiates `Accept-Language` on the
- * server with this same matcher).
+ * (`@pyreon/zero`'s `zero({ i18n })`, which negotiates the locale cookie and
+ * `Accept-Language` on the server with this same matcher).
  *
  * @example
  * const i18n = createI18n({ locale: matchLocale(preferredLocales(), ['en', 'cs'], 'en'), messages })
@@ -367,7 +367,7 @@ export function preferredLocales(): string[] {
       console.warn(
         '[Pyreon] preferredLocales() has no user preference on the server and returns []. ' +
           'A locale chosen from it renders the default on the server while the hydrating client picks the user\'s own: a hydration mismatch. ' +
-          "For SSR and SSG, pick the locale on the server from the request (@pyreon/zero's i18nRouting negotiates Accept-Language with the same matchLocale and carries it in the URL) " +
+          "For SSR and SSG, pick the locale on the server from the request (@pyreon/zero's zero({ i18n }) negotiates Accept-Language with the same matchLocale and carries it in the URL) " +
           'and start the client from the server\'s choice (useLocale()), not from preferredLocales(). preferredLocales() is for client-only (SPA) and native starts.',
       )
     }

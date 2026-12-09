@@ -56,7 +56,9 @@ function app(island: ComponentFn = () => h('b', null, `cart ${String(useIslandLo
   return createServer({
     routes,
     middleware: [cart],
-    config: { mode: 'isr', isr: { revalidate: 60 } },
+    // sharedCache: the shell must stay shareable (not per-visitor) for a
+    // visitor whose middleware put data in islandLocals only.
+    config: { mode: 'isr', isr: { revalidate: 60, sharedCache: {} } },
     serverIslands: { secret: SECRET },
   })
 }

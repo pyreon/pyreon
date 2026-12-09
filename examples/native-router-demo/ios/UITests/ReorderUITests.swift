@@ -68,24 +68,24 @@ final class ReorderUITests: XCTestCase {
 
     func test_keyedReorderKeepsEachRowsStateWithItsRow() throws {
         assertRendered(["Alpha", "Bravo", "Charlie", "Delta"])
-        app.buttons["Mark Bravo"].tap()
+        app.buttons["Mark Bravo"].tapWhenReady()
         XCTAssertTrue(app.staticTexts["Bravo marked"].firstMatch.waitToExist(timeout: 5), "marking Bravo did not render")
         assertMarked(["Bravo"], after: "marking Bravo")
 
         // Move: Bravo goes from slot 1 to slot 0; position identity would leave the mark on Charlie.
-        app.buttons["Move first"].tap()
+        app.buttons["Move first"].tapWhenReady()
         assertRendered(["Bravo", "Charlie", "Delta", "Alpha"])
         assertMarked(["Bravo"], after: "move first")
 
         // Sort: Bravo goes to slot 2.
-        app.buttons["Sort desc"].tap()
+        app.buttons["Sort desc"].tapWhenReady()
         assertRendered(["Delta", "Charlie", "Bravo", "Alpha"])
         assertMarked(["Bravo"], after: "sort desc")
 
         // Swap: Delta (slot 0) and Alpha (slot 3) trade places.
-        app.buttons["Mark Delta"].tap()
+        app.buttons["Mark Delta"].tapWhenReady()
         XCTAssertTrue(app.staticTexts["Delta marked"].firstMatch.waitToExist(timeout: 5), "marking Delta did not render")
-        app.buttons["Swap ends"].tap()
+        app.buttons["Swap ends"].tapWhenReady()
         assertRendered(["Alpha", "Charlie", "Bravo", "Delta"])
         assertMarked(["Bravo", "Delta"], after: "swap ends")
     }
@@ -94,14 +94,14 @@ final class ReorderUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Item 0"].firstMatch.waitToExist(timeout: 10), "Item 0 missing before the reverse")
         XCTAssertFalse(app.staticTexts["Item 9999"].firstMatch.exists, "Item 9999 exists before the reverse — the list is not lazy")
         let started = Date()
-        app.buttons["Reverse big"].tap()
+        app.buttons["Reverse big"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Item 9999"].firstMatch.waitToExist(timeout: 10),
             "Item 9999 did not reach the top within 10 s of reversing 10,000 rows"
         )
         print("[ReorderUITests] 10k reverse settled in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-        XCTAssertFalse(
-            app.staticTexts["Item 0"].firstMatch.exists,
+        XCTAssertTrue(
+            app.staticTexts["Item 0"].firstMatch.waitForNonExistence(timeout: 10),
             "Item 0 is still on screen after reversing 10,000 rows — the old head did not leave the top"
         )
         XCTAssertTrue(app.staticTexts["Item 9998"].firstMatch.exists, "Item 9998 is not next to the new head")
