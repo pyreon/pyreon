@@ -23,7 +23,9 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { isrCacheControl, SERVER_RENDERED_CACHE_CONTROL } from '../page-cache-control'
+import { SERVER_RENDERED_CACHE_CONTROL } from '../page-cache-control'
+
+const SHARED_60 = 'public, max-age=0, s-maxage=60'
 
 const REPO = resolve(import.meta.dirname, '../../../../..')
 const TEMPLATE = join(REPO, 'packages/zero/create-zero/templates/_shared/src/entry-server.ts')
@@ -112,8 +114,8 @@ async function expectIsrHit(handler: (req: Request) => Promise<Response>, path: 
     [firstState, [second.headers.get('x-isr-cache'), second.headers.get('cache-control')]],
     `first and second GET ${path}`,
   ).toEqual([
-    ['MISS', isrCacheControl(60)],
-    ['HIT', isrCacheControl(60)],
+    ['MISS', SHARED_60],
+    ['HIT', SHARED_60],
   ])
 }
 

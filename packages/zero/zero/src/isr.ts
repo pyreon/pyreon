@@ -2,7 +2,8 @@ import { SizedMap } from '@pyreon/sized-map'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
-import { islandSignaturesExpiring } from './server-island-token'
+import { ISLAND_EXPIRES_HEADER, islandSignaturesExpiring } from './server-island-token'
+import { _grantSharedCache, sharedWindow } from './page-cache-control'
 import { claimResponseHooks } from './response-hooks'
 import { _detachedRunner, _openHandlerScope, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
@@ -310,18 +311,26 @@ export function _createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
   front: CacheFront | undefined,
-  sharedCacheControl?: string,
+  ttlFor?: (url: URL) => number | undefined,
 ): ISRHandler {
-  // zero's `createServer` passes the page cache policy of an ISR route
-  // (`isrCacheControl`): every response this cache serves or stores (HIT,
-  // STALE, MISS) is shared-cacheable for the revalidation window, so a CDN
-  // in front caches it too. A `Cache-Control` the render or the middleware
-  // set wins. A BYPASS (a per-visitor or non-cacheable render) never gets it.
-  const shareable = (headers: Record<string, string>): Record<string, string> => {
-    if (sharedCacheControl === undefined) return headers
-    for (const name in headers) if (name.toLowerCase() === 'cache-control') return headers
-
-    return { ...headers, 'cache-control': sharedCacheControl }
+  // The window of `url`: a route's own `export const revalidate` (zero's
+  // `createServer` resolves it, `ttlFor`), else `config.revalidate`. Seconds.
+  const ttlOf = (url: URL): number => ttlFor?.(url) ?? config.revalidate
+  // What this cache vouches for, per request, for zero's page cache policy
+  // (`page-cache-control.ts` decides on the final response): a page it
+  // served fresh or stored, for the time left of its window. Never under a
+  // `cacheKey` FUNCTION: a CDN keys by URL and cannot keep apart what the
+  // function keeps apart.
+  const grant = (req: Request, ttl: number, storedAt: number, headers: Record<string, string> | undefined): void => {
+    if (typeof config.cacheKey === 'function') return
+    const islandExpires = Number(headers?.[ISLAND_EXPIRES_HEADER] ?? 0)
+    const window = sharedWindow({
+      ttl,
+      age: (Date.now() - storedAt) / 1000,
+      swr: config.sharedStaleWhileRevalidate ?? 0,
+      ...(islandExpires > 0 ? { islandExpiresAt: islandExpires, storedAt } : {}),
+    })
+    if (window !== null) _grantSharedCache(req, { kind: 'isr', maxAge: window.maxAge, swr: window.swr })
   }
   // Pluggable backing store. Default keeps the prior in-memory LRU
   // behaviour byte-identical (same `maxEntries` default, same Map +
@@ -333,7 +342,6 @@ export function _createISRHandler(
         config.maxEntries !== undefined ? { maxEntries: config.maxEntries } : {},
       )
   const revalidating = new Set<string>()
-  const revalidateMs = config.revalidate * 1000
   // Background revalidation runs in the async context of THIS call (server
   // start), never in the triggering visitor's: a revalidation started from a
   // request otherwise inherits every AsyncLocalStorage store of it (its
@@ -788,12 +796,16 @@ export function _createISRHandler(
     // is re-rendered instead of served: its visitors' fragment requests would
     // otherwise be refused once the signatures expire (an ISR entry can be
     // served stale for as long as nobody revalidates it).
+    const ttl = ttlOf(url)
+    const ttlMs = ttl * 1000
     if (entry && !islandSignaturesExpiring(entry.headers, entry.timestamp)) {
       const age = Date.now() - entry.timestamp
 
-      if (age > revalidateMs) {
+      if (age > ttlMs) {
         // Stale — serve cached but revalidate in background
         runDetached(() => revalidate(url, req))
+      } else {
+        grant(req, ttl, entry.timestamp, entry.headers)
       }
 
       return new Response(entry.html, {
@@ -802,8 +814,8 @@ export function _createISRHandler(
           // The STORED content type wins; the default only covers entries a
           // custom store saved without one.
           'content-type': 'text/html; charset=utf-8',
-          ...shareable(entry.headers),
-          'x-isr-cache': age > revalidateMs ? 'STALE' : 'HIT',
+          ...entry.headers,
+          'x-isr-cache': age > ttlMs ? 'STALE' : 'HIT',
           'x-isr-age': String(Math.round(age / 1000)),
         },
       })
@@ -827,9 +839,10 @@ export function _createISRHandler(
       if (pending) {
         const shared = await pending
         if (shared) {
+          grant(req, ttl, shared.storedAt, shared.headers)
           return new Response(shared.html, {
             status: 200,
-            headers: { ...shareable(shared.headers), 'x-isr-cache': 'MISS' },
+            headers: { ...shared.headers, 'x-isr-cache': 'MISS' },
           })
         }
         // Leader's render was not shareable — render our own.
@@ -874,7 +887,7 @@ export function _createISRHandler(
     return renderMiss(req, url, key)
   }
 
-  type MissSnapshot = { html: string; headers: Record<string, string> }
+  type MissSnapshot = { html: string; headers: Record<string, string>; storedAt: number }
   const inflight = new Map<string, Promise<MissSnapshot | null>>()
 
   async function renderMiss(
@@ -967,15 +980,17 @@ export function _createISRHandler(
     // request's middleware set: those belong to this visitor, and the gate
     // applies each later request's own on top of a cached response (#5012).
     const stored = storedHeaders(res, req, front)
+    const storedAt = Date.now()
     if (_ticketCurrent(ticket)) {
-      await store.set(key, { html, headers: stored, timestamp: Date.now() })
+      await store.set(key, { html, headers: stored, timestamp: storedAt })
       await recordTags(key, req)
+      grant(req, ttlOf(new URL(req.url)), storedAt, stored)
     }
-    onCached?.({ html, headers: stored })
+    onCached?.({ html, headers: stored, storedAt })
 
     return new Response(html, {
       status: 200,
-      headers: { ...shareable(headers), 'x-isr-cache': 'MISS' },
+      headers: { ...headers, 'x-isr-cache': 'MISS' },
     })
   }
 

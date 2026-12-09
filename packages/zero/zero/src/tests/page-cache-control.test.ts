@@ -1,44 +1,49 @@
 import { describe, expect, it } from 'vitest'
-import { isrCacheControl, SERVER_RENDERED_CACHE_CONTROL, withPageCacheControl } from '../page-cache-control'
+import { _grantSharedCache, decidePageCacheControl, SERVER_RENDERED_CACHE_CONTROL, withPageCacheControl } from '../page-cache-control'
 import { withResponseHooks } from '../response-hooks'
 
-describe('isrCacheControl', () => {
-  it('shares the page with CDNs for the revalidation window, never with browsers', () => {
-    expect(isrCacheControl(60)).toBe('public, max-age=0, s-maxage=60, stale-while-revalidate=60')
-    expect(isrCacheControl(12.7)).toBe('public, max-age=0, s-maxage=12, stale-while-revalidate=12')
-    expect(isrCacheControl(-5)).toBe('public, max-age=0, s-maxage=0, stale-while-revalidate=0')
+const html = (headers: Record<string, string> = {}) =>
+  new Response('<p>x</p>', { headers: { 'content-type': 'text/html; charset=utf-8', ...headers } })
+
+describe('decidePageCacheControl', () => {
+  it('shares only what a cache vouched for', () => {
+    const req = new Request('http://x/news')
+    _grantSharedCache(req, { kind: 'isr', maxAge: 30, swr: 0 })
+    expect(decidePageCacheControl(html(), req).headers.get('cache-control')).toBe('public, max-age=0, s-maxage=30')
+    expect(decidePageCacheControl(html(), new Request('http://x/news')).headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
   })
 
-  it('falls back to the default 60 s window for a non-number', () => {
-    expect(isrCacheControl(Number.NaN)).toBe(isrCacheControl(60))
-    expect(isrCacheControl(undefined as unknown as number)).toBe(isrCacheControl(60))
+  it('never shares a response with Set-Cookie or Vary: Cookie / Authorization / *', () => {
+    for (const extra of [{ 'set-cookie': 'a=1' }, { vary: 'Cookie' }, { vary: 'Accept-Encoding, authorization' }, { vary: '*' }]) {
+      const req = new Request('http://x/news')
+      _grantSharedCache(req, { kind: 'isr', maxAge: 30, swr: 0 })
+      expect(decidePageCacheControl(html(extra), req).headers.get('cache-control'), JSON.stringify(extra)).toBe(SERVER_RENDERED_CACHE_CONTROL)
+    }
+  })
+
+  it('never shares for a request with credentials', () => {
+    for (const h of [{ cookie: 'a=1' }, { authorization: 'Bearer x' }]) {
+      const req = new Request('http://x/news', { headers: h })
+      _grantSharedCache(req, { kind: 'isr', maxAge: 30, swr: 0 })
+      expect(decidePageCacheControl(html(), req).headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
+    }
   })
 })
 
 describe('withPageCacheControl', () => {
-  const html = (headers: Record<string, string> = {}) =>
-    new Response('<p>x</p>', { headers: { 'content-type': 'text/html; charset=utf-8', ...headers } })
-  // The label is a response hook: it runs at the outermost entry that claims the hooks.
+  // The decision is a response hook: it runs at the outermost entry that claims the hooks.
   const wrap = (res: () => Response) =>
     withResponseHooks(withPageCacheControl(async () => res(), (p) => p.startsWith('/_pyreon/')))
 
-  it('makes an HTML page without a Cache-Control private', async () => {
-    const res = await wrap(html)(new Request('http://x/about'))
-    expect(res.headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
+  it('makes a page without a Cache-Control private, and keeps one the app set', async () => {
+    expect((await wrap(html)(new Request('http://x/about'))).headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
+    const own = await wrap(() => html({ 'cache-control': 'public, s-maxage=9' }))(new Request('http://x/about'))
+    expect(own.headers.get('cache-control')).toBe('public, s-maxage=9')
   })
 
-  it('keeps a Cache-Control the app or the ISR cache set', async () => {
-    const res = await wrap(() => html({ 'cache-control': 'public, s-maxage=9' }))(new Request('http://x/about'))
-    expect(res.headers.get('cache-control')).toBe('public, s-maxage=9')
-  })
-
-  it('leaves a page a cache served or stored to that cache (an outer createISRHandler labels its own)', async () => {
-    for (const state of ['HIT', 'MISS', 'STALE']) {
-      const res = await wrap(() => html({ 'x-isr-cache': state }))(new Request('http://x/about'))
-      expect(res.headers.get('cache-control'), state).toBeNull()
-    }
-    const bypass = await wrap(() => html({ 'x-isr-cache': 'BYPASS' }))(new Request('http://x/about'))
-    expect(bypass.headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
+  it('leaves endpoints and non-GET/HEAD requests alone', async () => {
+    expect((await wrap(html)(new Request('http://x/_pyreon/data'))).headers.get('cache-control')).toBeNull()
+    expect((await wrap(html)(new Request('http://x/about', { method: 'POST' }))).headers.get('cache-control')).toBeNull()
   })
 
   it('labels nothing when no outer entry runs the hooks (a cache rendering for itself)', async () => {
@@ -46,21 +51,8 @@ describe('withPageCacheControl', () => {
     expect(res.headers.get('cache-control')).toBeNull()
   })
 
-  it('leaves endpoints, non-HTML responses and non-GET/HEAD requests alone', async () => {
-    expect((await wrap(html)(new Request('http://x/_pyreon/data'))).headers.get('cache-control')).toBeNull()
-    const json = await wrap(() => Response.json({}))(new Request('http://x/about'))
-    expect(json.headers.get('cache-control')).toBeNull()
-    const post = await wrap(html)(new Request('http://x/about', { method: 'POST' }))
-    expect(post.headers.get('cache-control')).toBeNull()
-  })
-
-  it('copies a response whose headers are immutable', async () => {
-    const immutable = async () => {
-      const r = await fetch('data:text/html,<p>x</p>')
-      return r
-    }
-    const res = await withResponseHooks(withPageCacheControl(immutable, () => false))(new Request('http://x/'))
-    expect(res.headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
-    expect(await res.text()).toBe('<p>x</p>')
+  it('labels a response whose headers are immutable', async () => {
+    const res = await withResponseHooks(withPageCacheControl(async () => Response.redirect('http://x/a', 302), () => false))(new Request('http://x/'))
+    expect([res.status, res.headers.get('cache-control'), res.headers.get('location')]).toEqual([302, SERVER_RENDERED_CACHE_CONTROL, 'http://x/a'])
   })
 })

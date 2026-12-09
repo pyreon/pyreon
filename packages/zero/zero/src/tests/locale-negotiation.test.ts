@@ -27,7 +27,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createServer } from '../entry-server'
 import type { I18nRoutingConfig } from '../i18n-routing'
 import { LOCALE_VARY, negotiateRootLocale } from '../locale-negotiation'
-import { isrCacheControl } from '../page-cache-control'
+
+const SHARED_60 = 'public, max-age=0, s-maxage=60'
 
 const base: I18nRoutingConfig = { locales: ['en', 'de', 'fr'], defaultLocale: 'en' }
 
@@ -91,12 +92,36 @@ describe('only the ROOT is ever redirected', () => {
     expect(res.status, path).not.toBe(302)
   })
 
-  it('does not redirect a POST, or a prefetch', async () => {
+  it('does not redirect a POST', async () => {
     const s = server(base)
     expect((await get(s, '/', { 'accept-language': 'de' }, 'POST')).status).not.toBe(302)
-    // A speculative request must not decide a navigation.
-    expect((await get(s, '/', { 'accept-language': 'de', 'sec-purpose': 'prefetch' })).status).toBe(200)
-    expect((await get(s, '/', { 'accept-language': 'de', purpose: 'prefetch' })).status).toBe(200)
+  })
+
+  it('DOES redirect a prefetch (review #5): an un-redirected prefetch of / would be reused by the navigation', async () => {
+    // `<Link>` prefetches documents (`Sec-Purpose: prefetch`); the browser
+    // follows the redirect with the same cookie and Accept-Language.
+    const s = server(base)
+    for (const headers of [{ 'sec-purpose': 'prefetch' }, { purpose: 'prefetch' }]) {
+      const res = await get(s, '/', { 'accept-language': 'de', ...headers })
+      expect([res.status, res.headers.get('location')]).toEqual([302, '/de/'])
+    }
+  })
+
+  it('#5092-proof: only the REQUEST url is negotiated, never a page an endpoint presents as ctx.url', async () => {
+    // Whatever the data endpoint's gate shows as `ctx.url` (#5092 shows the
+    // target page), a data request for `/` is never answered with a redirect.
+    // Simulated here with an app middleware that presents the target page as
+    // `ctx.url` before the locale step, as #5092's gate phase does.
+    g.__ZERO_SERVER_CONFIG__ = { mode: 'ssr', ssr: { mode: 'string' }, i18n: base }
+    const asTargetPage = (ctx: { url: URL }) => {
+      const target = ctx.url.pathname === '/_pyreon/data' ? ctx.url.searchParams.get('path') : null
+      if (target !== null) ctx.url = new URL(target, ctx.url)
+    }
+    const s = createServer({ routes, middleware: [asTargetPage] })
+    for (const path of ['/_pyreon/data?path=/', '/_pyreon/data?path=%2F']) {
+      const res = await get(s, path, { 'accept-language': 'de' })
+      expect([res.status === 302, res.headers.get('location')], path).toEqual([false, null])
+    }
   })
 
   it('does not redirect when detection is off', async () => {
@@ -191,6 +216,6 @@ describe('ISR: a cached root is never served in the wrong locale', () => {
     const s = server(base, { mode: 'isr', isr: { revalidate: 60 } })
     await get(s, '/de')
     const hit = await get(s, '/de')
-    expect([hit.headers.get('x-isr-cache'), hit.headers.get('cache-control')]).toEqual(['HIT', isrCacheControl(60)])
+    expect([hit.headers.get('x-isr-cache'), hit.headers.get('cache-control')]).toEqual(['HIT', SHARED_60])
   })
 })

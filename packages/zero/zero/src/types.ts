@@ -74,6 +74,17 @@ export interface ISRConfig {
    */
   revalidate: number
   /**
+   * How long (seconds) a CDN may keep serving a page AFTER its shared window
+   * ended while it revalidates (`stale-while-revalidate` on the page's
+   * `Cache-Control`). Default `0`: a CDN copy is never older than the
+   * revalidation window. Under zero's `createServer`, a page the cache serves
+   * fresh (or stores) to a request without credentials is
+   * `public, max-age=0, s-maxage=<time left of its window>` plus this; a page
+   * that signs server islands is capped so the CDN copy ends before half the
+   * signatures' lifetime is gone. Never shared under a `cacheKey` function.
+   */
+  sharedStaleWhileRevalidate?: number
+  /**
    * Maximum number of distinct URL paths to keep in the in-memory cache.
    * Oldest-first LRU eviction once the cap is reached. Default: `1000`.
    * Set higher for SSG-heavy sites, lower for routes with unbounded URL

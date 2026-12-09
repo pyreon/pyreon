@@ -22,9 +22,10 @@ import pyreon from '@pyreon/vite-plugin'
 import { build } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { aiPlugin } from '../../ai'
-import { isrCacheControl } from '../../page-cache-control'
 import { zeroPlugin } from '../../vite-plugin'
 import { testCacheDir } from '../vite-test-cache'
+
+const SHARED_60 = 'public, max-age=0, s-maxage=60'
 
 const TEMPLATE = resolve(import.meta.dirname, '../../../../create-zero/templates/_shared/src/entry-server.ts')
 // A PRIVATE copy: zero materializes its build entries inside the root, and
@@ -79,8 +80,8 @@ describe('built ISR app from the create-zero template', () => {
       [first.status, first.headers.get('x-isr-cache'), first.headers.get('cache-control')],
       [second.status, second.headers.get('x-isr-cache'), second.headers.get('cache-control')],
     ]).toEqual([
-      [200, 'MISS', isrCacheControl(60)],
-      [200, 'HIT', isrCacheControl(60)],
+      [200, 'MISS', SHARED_60],
+      [200, 'HIT', SHARED_60],
     ])
     // The template's own middleware still runs on the HIT.
     expect(second.headers.get('x-content-type-options')).toBe('nosniff')
@@ -110,7 +111,7 @@ describe('built ISR app from the create-zero template', () => {
   it('#5086: the locale pages render, and cache with the shared ISR policy', async () => {
     await get('/de/about')
     const hit = await get('/de/about')
-    expect([hit.status, hit.headers.get('x-isr-cache'), hit.headers.get('cache-control')]).toEqual([200, 'HIT', isrCacheControl(60)])
+    expect([hit.status, hit.headers.get('x-isr-cache'), hit.headers.get('cache-control')]).toEqual([200, 'HIT', SHARED_60])
   })
 
   it('#5086 class: aiPlugin emits every file its dev middleware serves, openapi.yaml included', () => {

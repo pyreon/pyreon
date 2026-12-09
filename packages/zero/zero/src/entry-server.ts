@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { ComponentFn } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
+import { resolveRoute } from '@pyreon/router'
 import type { ClientStartPreload, Middleware, ServerErrorHandler } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
 import type { CreateActionMiddlewareOptions } from './actions-core'
@@ -13,7 +14,7 @@ import { createPipelineGate } from './isr-gate'
 import { createRequestPipeline, matchPattern, trimTrailingSlashes } from './pipeline'
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
-import { isrCacheControl, withPageCacheControl } from './page-cache-control'
+import { _grantSharedCache, registerPageCacheDecision, withPageCacheControl } from './page-cache-control'
 import type { ServerIslandSignatureOptions } from './server-island-token'
 import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
@@ -436,8 +437,14 @@ function serverCacheFront(gate: PipelineGate, isEndpoint: (pathname: string) => 
     wrap: (cached) => {
       const fronted = gate.wrap(cached)
 
-      return (req) =>
-        (req.method !== 'GET' && req.method !== 'HEAD') || isEndpoint(new URL(req.url).pathname) ? handler(req) : fronted(req)
+      return (req) => {
+        if ((req.method !== 'GET' && req.method !== 'HEAD') || isEndpoint(new URL(req.url).pathname)) return handler(req)
+        // The outer cache may answer without calling this server (a HIT):
+        // the page cache decision is registered here too.
+        registerPageCacheDecision(req, isEndpoint)
+
+        return fronted(req)
+      }
     },
     middlewareHeaders: (req) => gate.middlewareHeaders(req),
   }
@@ -526,7 +533,7 @@ export function wirePerRouteModes(
 ): RequestHandler {
   const entries = collectRouteModes(routes, appMode, config.routeRules)
   const divergent = entries.some((e) => e.declared && e.mode !== appMode)
-  if (!divergent) return wireRenderMode(appMode, baseHandler, config, isEndpoint, gate)
+  if (!divergent) return wireRenderMode(appMode, baseHandler, config, isEndpoint, { ...(gate ? { gate } : {}), routes })
 
   const needsIsr = appMode === 'isr' || entries.some((e) => e.declared && e.mode === 'isr')
   // The cached handler must produce BUFFERED responses (the SWR cache
@@ -539,11 +546,7 @@ export function wirePerRouteModes(
   // gates as a render); without a gate (tests, custom embeddings) the cache
   // wraps a handler that runs its own middleware, as before.
   const isrHandler = needsIsr
-    ? gateCache((front) => {
-        const isrConfig = config.isr ?? { revalidate: 60 }
-
-        return _createISRHandler(isrBase, isrConfig, front, isrCacheControl(isrConfig.revalidate))
-      }, gate)
+    ? gateCache((front) => _createISRHandler(isrBase, config.isr ?? { revalidate: 60 }, front, routeRevalidate(routes, config)), gate)
     : null
   // CSR shell for 'spa' routes: the built template with the injection
   // placeholders blanked. `startClient` sees no SSR content and takes the
@@ -560,16 +563,21 @@ export function wirePerRouteModes(
         .replace('<!--pyreon-scripts-->', '')
     : undefined
 
-  const spaShellResponse = (): Response =>
-    new Response(spaShell, {
+  // The shell is the same for every visitor: page-cache-control lets shared
+  // caches store it (revalidated on use) when nothing per-visitor joined it.
+  const spaShellResponse = (req: Request): Response => {
+    _grantSharedCache(req, { kind: 'shell' })
+
+    return new Response(spaShell, {
       status: 200,
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     })
+  }
   // The CSR shell is a response too: the app and route middleware (redirects,
   // security headers) run before it is served.
   const serveSpaShell: RequestHandler = gate
-    ? gate.wrap(async () => spaShellResponse())
-    : async () => spaShellResponse()
+    ? gate.wrap(async (req) => spaShellResponse(req))
+    : async (req) => spaShellResponse(req)
 
   const basePrefix = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
   return async (req: Request) => {
@@ -596,8 +604,9 @@ export function wireRenderMode(
   baseHandler: RequestHandler,
   config: ZeroConfig,
   isEndpoint?: (pathname: string) => boolean,
-  gate?: PipelineGate,
+  wiring: { gate?: PipelineGate; routes?: RouteRecord[] } = {},
 ): RequestHandler {
+  const { gate, routes } = wiring
   switch (mode) {
     case 'isr': {
       // PR-S5: default `revalidate: 60` if the user enabled ISR but
@@ -605,7 +614,7 @@ export function wireRenderMode(
       // SSR (which is what the pre-PR-S5 code did).
       const isrConfig = config.isr ?? { revalidate: 60 }
       const isr = gateCache(
-        (front) => _createISRHandler(baseHandler, isrConfig, front, isrCacheControl(isrConfig.revalidate)),
+        (front) => _createISRHandler(baseHandler, isrConfig, front, routes && routeRevalidate(routes, config)),
         gate,
       )
       if (!isEndpoint) return isr
@@ -623,6 +632,40 @@ export function wireRenderMode(
       void _unreachable
       return baseHandler
     }
+  }
+}
+
+/**
+ * A route's own revalidation window: the `revalidate` literal of the deepest
+ * matched record that declares one (`meta.revalidate`, inlined by the route
+ * generator from `export const revalidate = N`), else `undefined` (the app's
+ * `isr.revalidate` applies). Resolved on the base-stripped path, like the
+ * render mode.
+ */
+function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL) => number | undefined) | undefined {
+  // No record declares one (most apps): no per-request route resolution.
+  const declares = (records: RouteRecord[]): boolean =>
+    records.some(
+      (r) =>
+        typeof (r as { meta?: { revalidate?: unknown } }).meta?.revalidate === 'number' ||
+        declares(((r as { children?: RouteRecord[] }).children ?? []) as RouteRecord[]),
+    )
+  if (!declares(routes)) return undefined
+  const basePrefix = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
+
+  return (url) => {
+    let path = url.pathname
+    if (basePrefix) {
+      if (path === basePrefix) path = '/'
+      else if (path.startsWith(`${basePrefix}/`)) path = path.slice(basePrefix.length)
+    }
+    const matched = resolveRoute(path, routes)?.matched ?? []
+    for (let i = matched.length - 1; i >= 0; i--) {
+      const value = (matched[i] as { meta?: { revalidate?: unknown } }).meta?.revalidate
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
+    }
+
+    return undefined
   }
 }
 

@@ -783,6 +783,21 @@ export function generateRouteModuleFromRoutes(
     else props[at] = (props[at] as string).replace(/ \}$/, `, ${part} }`)
   }
 
+  /**
+   * A numeric `export const revalidate = N` as `meta.revalidate`, so the
+   * runtime ISR cache uses the route's own window (and the CDN window
+   * follows it) instead of only the app's `isr.revalidate`. Same merge as
+   * `addHydrateMeta`; a non-number (`false`, computed) is not inlined.
+   */
+  function addRevalidateMeta(exp: RouteFileExports, props: string[], prefix: string): void {
+    const literal = exp.revalidateLiteral?.trim()
+    if (literal === undefined || !/^\d+(?:\.\d+)?$/.test(literal)) return
+    const part = `revalidate: ${literal}`
+    const at = props.findIndex((p) => p.startsWith(`${prefix}meta: { `))
+    if (at === -1) props.push(`${prefix}meta: { ${part} }`)
+    else props[at] = (props[at] as string).replace(/ \}$/, `, ${part} }`)
+  }
+
   function generatePageRoute(
     page: FileRoute,
     indent: string,
@@ -975,6 +990,7 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, `${indent}  `)
+    addRevalidateMeta(exp, props, `${indent}  `)
 
     if (notFoundName) {
       props.push(`${indent}  notFoundComponent: ${notFoundName}`)
@@ -1049,6 +1065,7 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, indent)
+    addRevalidateMeta(exp, props, indent)
 
     if (errorName) {
       props.push(`${indent}errorComponent: ${errorName}`)

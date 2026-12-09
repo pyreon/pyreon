@@ -10,8 +10,11 @@
  *
  * So every zero plugin with a `configureServer` hook declares its production
  * counterpart, and `tests/dev-parity.test.ts` fails a plugin that declares
- * nothing (found by scanning the sources, so a new plugin cannot be missed),
- * or names a build hook it does not have.
+ * nothing (found by scanning the sources for the hook as a method, a
+ * property, a shorthand or a quoted key, so a new plugin cannot be missed),
+ * names a build hook it does not have, or names a runtime path production
+ * does not share. What it cannot see: a hook assembled from a computed
+ * non-literal key, and whether the counterpart produces the same result.
  */
 import type { Plugin } from 'vite'
 
@@ -21,7 +24,12 @@ export const DEV_PARITY: unique symbol = Symbol.for('pyreon.zero.devParity') as 
 export type DevParity =
   /** Production gets the same result from this build hook of the same plugin (files emitted, sources generated). */
   | { readonly build: 'buildStart' | 'generateBundle' | 'writeBundle' | 'closeBundle' }
-  /** Production runs the same code at request time: name the shared runtime path. */
+  /**
+   * Production runs the same code at request time: the name of a function
+   * exported by `pipeline.ts` that both this plugin's module and
+   * `entry-server.ts` call (the test checks the export and both references;
+   * it cannot see that every dev request reaches the call).
+   */
   | { readonly runtime: string }
   /** The hook only serves development (HMR, dev TLS, watching): say why nothing in production needs it. */
   | { readonly devOnly: string }

@@ -19,32 +19,32 @@
  *   served at the root itself: the default locale under
  *   `prefix-except-default`, which therefore cannot loop. Under `prefix` every
  *   locale is prefixed, so the root always redirects;
- * - never redirects a prefetch (`Sec-Purpose` / `Purpose: prefetch`): a
- *   speculative request must not decide a navigation.
+ * - redirects a prefetch too (`<Link>` prefetches documents): the browser
+ *   follows the redirect with the same cookie and `Accept-Language`, and an
+ *   un-redirected prefetch would be reused by the navigation.
  *
  * Every answer for the root varies by visitor, so none may be stored by a
  * shared cache under the URL alone (a CDN would pin the first visitor's
  * locale for everyone): the redirect is `private, no-store` with
  * `Vary: Accept-Language, Cookie`, and the root page served without a
  * redirect leaves the server with no shared-cache permission and the same
- * `Vary` (a response hook, so it applies to an ISR HIT too and never reaches
- * the ISR store: the in-process cache sits AFTER this step, so it may keep the
- * default page for the visitors who are not redirected).
+ * `Vary` (decided on the final response by `page-cache-control.ts`, so it
+ * applies to an ISR HIT too and never reaches the ISR store: the in-process
+ * cache sits AFTER this step, so it may keep the default page for the
+ * visitors who are not redirected).
  *
  * Crawlers are not special-cased: a request with no cookie and no
  * `Accept-Language` (how most crawlers fetch) gets the default locale, which
  * under `prefix-except-default` means no redirect. Every locale stays
  * crawlable at its own prefixed URL, which hreflang links point to.
  */
-import { _privateHeaders } from '@pyreon/runtime-server/internal'
 import type { Middleware } from '@pyreon/server'
 import { matchLocale } from './i18n-locale-guards'
 import type { I18nRoutingConfig } from './i18n-routing'
 import { detectLocaleFromHeader } from './i18n-routing'
-import { onResponse } from './response-hooks'
+import { _markLocaleNegotiated, LOCALE_VARY } from './page-cache-control'
 
-/** What the root answer varies by. */
-export const LOCALE_VARY = 'Accept-Language, Cookie'
+export { LOCALE_VARY } from './page-cache-control'
 
 /**
  * The locale a visitor at the root should be sent to, or `null` when the root
@@ -74,40 +74,34 @@ export function createLocaleMiddleware(i18n: I18nRoutingConfig | undefined, pref
   return (ctx) => {
     const method = ctx.req.method
     if (method !== 'GET' && method !== 'HEAD') return undefined
-    const pathname = ctx.url.pathname
-    if (pathname !== `${prefix}/` && !(prefix !== '' && pathname === prefix)) return undefined
+    // The REQUEST's own URL, never `ctx.url`: an endpoint can present its
+    // target page there (a data request for `/` is gated as `/`), and only a
+    // document request for the root is negotiated.
+    const url = new URL(ctx.req.url)
+    if (url.pathname !== `${prefix}/` && !(prefix !== '' && url.pathname === prefix)) return undefined
 
+    // A prefetch is negotiated too: it follows the same-origin redirect with
+    // the same cookie and Accept-Language, and an un-redirected prefetch of
+    // `/` would be reused by the navigation (the wrong locale for minutes).
     const headers = ctx.req.headers
-    const purpose = `${headers.get('sec-purpose') ?? ''} ${headers.get('purpose') ?? ''}`.toLowerCase()
-    const target = purpose.includes('prefetch') ? null : negotiateRootLocale(headers.get('cookie'), headers.get('accept-language'), i18n)
+    const target = negotiateRootLocale(headers.get('cookie'), headers.get('accept-language'), i18n)
     if (target !== null) {
       return new Response(null, {
         status: 302,
         headers: {
-          Location: `${prefix}/${target}/${ctx.url.search}`,
+          Location: `${prefix}/${target}/${url.search}`,
           Vary: LOCALE_VARY,
           'Cache-Control': 'private, no-store',
         },
       })
     }
     // Served here, to the visitors negotiation keeps at the root: no shared
-    // cache may answer the root for anyone else.
-    onResponse(ctx, keepRootPrivate)
+    // cache may answer the root for anyone else (decided on the final
+    // response, `page-cache-control.ts`).
+    _markLocaleNegotiated(ctx.req)
 
     return undefined
   }
-}
-
-/** The root page as it leaves the server: no shared-cache permission, varying by what negotiation read. */
-function keepRootPrivate(response: Response): Response {
-  const headers = new Headers(response.headers)
-  _privateHeaders(headers, 'locale')
-  const vary = headers.get('vary')
-  const have = new Set((vary ?? '').split(',').map((t) => t.trim().toLowerCase()))
-  const missing = LOCALE_VARY.split(', ').filter((name) => !have.has(name.toLowerCase()))
-  if (missing.length > 0) headers.set('vary', vary ? `${vary}, ${missing.join(', ')}` : missing.join(', '))
-
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
 /**

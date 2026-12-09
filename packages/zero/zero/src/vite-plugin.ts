@@ -1105,7 +1105,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// (`createRequestPipeline`, which `createServer` runs too) and the page
 	// render: nothing there is dev-only.
 	declareDevParity(mainPlugin, {
-		runtime: "createRequestPipeline (pipeline.ts), the chain createServer runs in production",
+		runtime: "createRequestPipeline",
 	});
 
 	// Each render mode auto-wires its build-time companion plugin:

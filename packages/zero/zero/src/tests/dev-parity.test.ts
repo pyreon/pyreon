@@ -22,6 +22,7 @@ import { faviconPlugin } from '../favicon'
 import { https } from '../https'
 import { iconsPlugin } from '../icons-plugin'
 import { ogImagePlugin } from '../og-image'
+import * as pipeline from '../pipeline'
 import { zeroPlugin } from '../vite-plugin'
 
 const SRC = join(import.meta.dirname, '..')
@@ -36,8 +37,60 @@ const FACTORIES: Record<string, () => PluginOption> = {
   'vite-plugin.ts': () => zeroPlugin({ mode: 'ssr' }),
 }
 
-/** A `configureServer` hook DEFINITION (method or property), not a mention in a comment. */
-const HOOK = /^\s*(?:async\s+)?configureServer\s*[(:]/gm
+/**
+ * The `configureServer` key in code: a method, a property, a shorthand
+ * (`{ configureServer }`) or a quoted / computed-literal key — never a member
+ * access (`plugin.configureServer`). Comments are stripped first. A key built
+ * from a non-literal expression is not seen.
+ */
+const HOOK = /(?<![.\w$])['"`]?configureServer['"`]?(?![\w$])/g
+
+function stripComments(source: string): string {
+  // A small scanner: strings and template literals are kept (a glob like
+  // '**/*.md' is not a comment opener), line and block comments are dropped.
+  let out = ''
+  let i = 0
+  while (i < source.length) {
+    const c = source[i]!
+    const next = source[i + 1]
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1
+      while (j < source.length && source[j] !== c) j += source[j] === '\\' ? 2 : 1
+      out += source.slice(i, j + 1)
+      i = j + 1
+    } else if (c === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+    } else if (c === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end === -1 ? source.length : end + 2
+    } else {
+      out += c
+      i++
+    }
+  }
+
+  return out
+}
+
+describe('the hook scan', () => {
+  it.each([
+    ['method', 'configureServer(server) {}'],
+    ['async method', 'async configureServer(server) {}'],
+    ['property', 'configureServer: (server) => {}'],
+    ['shorthand', 'const p = { name, configureServer }'],
+    ['quoted key', "{ 'configureServer': fn }"],
+    ['computed literal key', "{ ['configureServer']: fn }"],
+  ])('sees a %s', (_kind, code) => {
+    expect(stripComments(code).match(HOOK)?.length).toBe(1)
+  })
+
+  it.each([
+    ['a comment', '// runs in configureServer\n/* configureServer */'],
+    ['a member access', 'plugin.configureServer?.(server)'],
+  ])('ignores %s', (_kind, code) => {
+    expect(stripComments(code).match(HOOK)).toBeNull()
+  })
+})
 
 function sources(dir: string): string[] {
   const out: string[] = []
@@ -63,7 +116,7 @@ function flatten(option: PluginOption): Plugin[] {
 const definitions = new Map<string, number>()
 
 for (const file of sources(SRC)) {
-  const count = readFileSync(file, 'utf-8').match(HOOK)?.length ?? 0
+  const count = stripComments(readFileSync(file, 'utf-8')).match(HOOK)?.length ?? 0
   if (count > 0) definitions.set(relative(SRC, file), count)
 }
 
@@ -83,6 +136,14 @@ describe('every zero plugin with a dev-server hook declares its production count
         expect(typeof plugin[parity.build], `${plugin.name} names ${parity.build} but has no such hook`).not.toBe('undefined')
       }
       if (parity && 'devOnly' in parity) expect(parity.devOnly.length).toBeGreaterThan(20)
+      if (parity && 'runtime' in parity) {
+        // A real shared path: exported by the pipeline module, called by this
+        // plugin's module AND by the production server entry.
+        expect(typeof (pipeline as Record<string, unknown>)[parity.runtime], `pipeline.ts exports ${parity.runtime}`).toBe('function')
+        const call = new RegExp(`\\b${parity.runtime}\\(`)
+        expect(stripComments(readFileSync(join(SRC, file), 'utf-8')), `${file} calls ${parity.runtime}`).toMatch(call)
+        expect(stripComments(readFileSync(join(SRC, 'entry-server.ts'), 'utf-8')), `entry-server.ts calls ${parity.runtime}`).toMatch(call)
+      }
     }
   })
 })
