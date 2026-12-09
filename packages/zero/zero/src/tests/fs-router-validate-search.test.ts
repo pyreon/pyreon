@@ -105,8 +105,6 @@ const pageOnly = Heavy
 export const validateSearch = (raw: Record<string, string>): Search =>
   schema.parse({ page: limit(Number(raw.page)) })
 
-console.log('page module side effect')
-
 export default function Page() {
   return h(Heavy, { data: pageOnly })
 }
@@ -122,6 +120,75 @@ export default function Page() {
         'export { validateSearch }',
         '',
       ].join('\n'),
+    )
+  })
+
+  // Review of #5092: a statement the validator depends on must never be
+  // dropped silently. Kept: any top-level statement that reads or mutates a
+  // kept binding (transitively). Refused (a build error naming it): a statement
+  // or side-effect import the analysis cannot connect to the validator but
+  // cannot prove irrelevant either.
+  it('keeps a bare call that configures a kept import (extendZodWithOpenApi(z))', () => {
+    const out = split(`import { z } from 'zod'
+import { extendZodWithOpenApi } from 'zod-openapi'
+extendZodWithOpenApi(z)
+const Search = z.object({ page: z.coerce.number().openapi({ example: 1 }) })
+export const validateSearch = (raw) => Search.parse(raw)
+export default function Page() { return null }`)
+    expect(out).toContain("import { extendZodWithOpenApi } from 'zod-openapi'")
+    expect(out).toContain('extendZodWithOpenApi(z)')
+    expect(out.indexOf('extendZodWithOpenApi(z)')).toBeLessThan(out.indexOf('const Search'))
+  })
+
+  it('keeps statements that mutate a kept binding, so the split copy validates like the page module', async () => {
+    const source = `const allowed = ['asc']
+if (globalThis.__never__) allowed.push('desc')
+allowed.push('relevance')
+export const validateSearch = (raw) => ({ sort: allowed.includes(raw.sort) ? raw.sort : 'asc' })
+export default function Page() { return null }`
+    const out = split(source)
+    expect(out).toContain("allowed.push('relevance')")
+    expect(out).toContain('if (globalThis.__never__)')
+    const mod = await importGenerated('split-mutation', out)
+    expect((mod.validateSearch as (r: Record<string, string>) => unknown)({ sort: 'relevance' })).toEqual({
+      sort: 'relevance',
+    })
+  })
+
+  it('a property KEY named like a top-level declaration does not keep it (or its imports)', () => {
+    const out = split(`import { HeavyChart } from 'heavy-chart-lib'
+import './page.css'
+function page() { return HeavyChart }
+const cfg = { limit: 5 }
+export const validateSearch = (raw) => ({ page: Number(raw.page ?? 1), max: cfg.limit })
+export default page`)
+    expect(out).not.toContain('heavy-chart-lib')
+    expect(out).not.toContain('function page')
+    expect(out).toContain('const cfg')
+  })
+
+  it('a top-level statement it cannot connect to the validator is a build error naming it', () => {
+    expect(() =>
+      split(`initAnalytics()
+export const validateSearch = (raw) => raw
+export default () => null`),
+    ).toThrow(/\[Pyreon\] \/r\/page\.tsx: .*initAnalytics\(\).*own module/s)
+  })
+
+  it('a side-effect import other than a stylesheet is a build error; a stylesheet is dropped', () => {
+    expect(() =>
+      split(`import 'zod-openapi/extend'
+export const validateSearch = (raw) => raw
+export default () => null`),
+    ).toThrow(/zod-openapi\/extend/)
+    expect(split(`import './page.module.css'\nexport const validateSearch = (raw) => raw`)).toBe(
+      'const validateSearch = (raw) => raw\nexport { validateSearch }\n',
+    )
+  })
+
+  it('a re-export from its own module ignores the rest of the page entirely', () => {
+    expect(split("import './side-effect'\ninitAnalytics()\nexport { validateSearch } from './search-params'\nexport default () => null")).toBe(
+      "export { validateSearch } from './search-params'\n",
     )
   })
 

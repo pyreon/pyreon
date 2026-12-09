@@ -168,6 +168,7 @@ export type RouteComponent = ComponentFn | LazyComponent
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
 export type NavigationGuardResult = boolean | string | undefined
+
 export type NavigationGuard = (
   to: ResolvedRoute,
   from: ResolvedRoute,
@@ -377,10 +378,12 @@ export interface RouteRecord<TPath extends string = string> {
   /**
    * Cache key function for loader data. Returns a string key derived from
    * route params/query. When the key matches cached data, the loader is
-   * skipped (cache hit). Default: path + params + the search — the query
-   * with its parameters sorted, or the validated search when the route (or
-   * a parent) declares `validateSearch`, so parameters it drops do not
-   * refetch. It also decides when `RouterView` remounts the page: a
+   * skipped (cache hit). Default: path + params + the values of the query
+   * parameters the loader READ on its last run (`ctx.query` records them;
+   * enumerating it counts as reading all of them), so a loader that reads no
+   * parameter is not re-run by a query-only navigation and unrelated
+   * parameters (`utm_source`) do not refetch. Read the query through
+   * `ctx.query` (not `location`), or set a `loaderKey`. It also decides when `RouterView` remounts the page: a
    * different `loaderKey` remounts it, while under the default key a
    * query-only navigation keeps the page mounted and the new data arrives
    * through `useLoaderData()`.
@@ -806,12 +809,12 @@ export interface RouterInstance extends Router {
    */
   _loaderDataKeys: Map<RouteRecord, string>
   /**
-   * The loader CACHE key of `record` for `route`: its `loaderKey`, else path +
-   * params + the search (the validated search when the chain declares
-   * `validateSearch`; #5089). RouterView shows stored data only while it was
-   * loaded for this key.
+   * The exact data identity of `record` for `route`: path + params + the whole
+   * sorted query (not the cache key, which covers only the parameters the
+   * loader read; #5089). RouterView shows stored data only while it was loaded
+   * for the route on screen.
    */
-  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query' | 'search' | 'matched'>) => string
+  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
   /**
    * The key RouterView remounts a page on: its `loaderKey`, else path + params
    * — never the search, so a query-only navigation keeps the page mounted and
@@ -872,11 +875,7 @@ export interface RouterInstance extends Router {
    * of double-fetching (pre-fix prefetch called `record.loader()` raw,
    * bypassing `_loaderCache` and `_loaderInflight` entirely).
    */
-  _executeLoader(
-    record: RouteRecord,
-    ctx: LoaderContext,
-    route: Pick<ResolvedRoute, 'params' | 'query' | 'search' | 'matched'>,
-  ): Promise<unknown>
+  _executeLoader(record: RouteRecord, ctx: LoaderContext, route: Pick<ResolvedRoute, 'params' | 'query'>): Promise<unknown>
   /**
    * In-flight loader dedup: cacheKey → { promise, signal }.
    * Tracking the signal lets dedup skip an in-flight entry whose signal is

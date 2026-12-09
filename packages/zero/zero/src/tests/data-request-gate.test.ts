@@ -16,6 +16,10 @@
 import type { Middleware } from '@pyreon/server'
 import { describe, expect, it } from 'vitest'
 import { dataUrl, get, makeServer, ORIGIN } from './data-request-gate.fixture'
+import { dataRequestOf, requestUrl } from '../data-request'
+import { loggerMiddleware } from '../logger'
+import { rateLimitMiddleware } from '../rate-limit'
+import { seoMiddleware } from '../seo'
 
 describe('a gate redirect answering a data request becomes the { redirect } envelope', () => {
   it('requireUser({ redirectTo }) on a _layout: 200 JSON, private no-store, next= the page', async () => {
@@ -70,6 +74,19 @@ describe('a gate redirect answering a data request becomes the { redirect } enve
     }
     const res = await get(makeServer([fromRawRequest]), dataUrl('/open'))
     expect(await res.json()).toEqual({ redirect: { to: '/login?next=%2Fopen', status: 302 } })
+  })
+
+  it('rewriting next= leaves the rest of the query byte-for-byte (no %20 → + re-encoding)', async () => {
+    const withExtras: Middleware = (ctx) => {
+      if (ctx.url.pathname !== '/open') return undefined
+      const raw = new URL(ctx.req.url)
+      return new Response(null, {
+        status: 302,
+        headers: { location: `/login?q=a%20b&next=${encodeURIComponent(raw.pathname + raw.search)}&r=%7E` },
+      })
+    }
+    const res = await get(makeServer([withExtras]), dataUrl('/open'))
+    expect(await res.json()).toEqual({ redirect: { to: '/login?q=a%20b&next=%2Fopen&r=%7E', status: 302 } })
   })
 
   it('a redirect to the endpoint URL itself on another scheme (http→https) becomes its page', async () => {
@@ -191,5 +208,70 @@ describe('HEAD on a data request', () => {
     const res = await get(makeServer(), dataUrl('/open'), { method: 'POST' })
     expect(res.status).toBe(405)
     expect(res.headers.get('allow')).toBe('GET, HEAD')
+  })
+})
+
+// Review of #5092: the gates see the page URL on a data request, so a
+// middleware that targets ENDPOINTS by path must still see the endpoint. Each
+// first-party middleware that matches by path is checked here; user code
+// asks `dataRequestOf(ctx)` / `requestUrl(ctx)` (`@pyreon/zero/server`).
+describe('path-matching middleware on a data request', () => {
+  it('dataRequestOf(ctx) says it is one, with the endpoint URL and the page; requestUrl(ctx) is the endpoint URL', async () => {
+    const seen: unknown[] = []
+    const probe: Middleware = (ctx) => {
+      const info = dataRequestOf(ctx)
+      seen.push({ info: info && { endpoint: info.endpointUrl.href, page: info.page.href }, request: requestUrl(ctx).href })
+    }
+    const server = makeServer([probe])
+    await get(server, dataUrl('/open?x=1'))
+    await get(server, '/open?x=1')
+    expect(seen).toEqual([
+      { info: { endpoint: `${ORIGIN}${dataUrl('/open?x=1')}`, page: `${ORIGIN}/open?x=1` }, request: `${ORIGIN}${dataUrl('/open?x=1')}` },
+      { info: null, request: `${ORIGIN}/open?x=1` },
+    ])
+  })
+
+  it("rateLimitMiddleware({ include: ['/_pyreon/*'] }) still limits data requests", async () => {
+    const server = makeServer([rateLimitMiddleware({ max: 1, include: ['/_pyreon/*'] })])
+    expect((await get(server, dataUrl('/open'))).status).toBe(200)
+    const limited = await get(server, dataUrl('/open'))
+    expect(limited.status).toBe(429)
+    expect(await limited.json()).toEqual({ document: true })
+  })
+
+  it("rateLimitMiddleware({ include: ['/admin/*'] }) also limits the data of /admin pages", async () => {
+    const server = makeServer([rateLimitMiddleware({ max: 1, include: ['/admin/*'] })])
+    await get(server, dataUrl('/admin/report'))
+    expect((await get(server, dataUrl('/admin/report'))).status).toBe(429)
+    expect((await get(server, dataUrl('/open'))).status).toBe(200)
+  })
+
+  it("rateLimitMiddleware({ exclude: ['/_pyreon/*'] }) leaves data requests alone", async () => {
+    const server = makeServer([rateLimitMiddleware({ max: 1, exclude: ['/_pyreon/*'] })])
+    await get(server, dataUrl('/open'))
+    expect((await get(server, dataUrl('/open'))).status).toBe(200)
+  })
+
+  it('loggerMiddleware logs the URL the request was sent to', async () => {
+    const lines: string[] = []
+    const server = makeServer([
+      loggerMiddleware({
+        format: (e) => {
+          lines.push(e.path)
+          return null
+        },
+      }),
+    ])
+    await get(server, dataUrl('/open?x=1'))
+    expect(lines).toEqual([dataUrl('/open?x=1')])
+  })
+
+  it('an endpoint middleware answers only its own URL, never a data request for that path', async () => {
+    const server = makeServer([seoMiddleware({ robots: { rules: [{ userAgent: '*', allow: '/' }] } } as never)])
+    expect((await get(server, '/robots.txt')).status).toBe(200)
+    const data = await get(server, dataUrl('/robots.txt'))
+    expect(data.headers.get('content-type')).toBe('application/json')
+    // The data endpoint answered (no route matches), not the robots endpoint.
+    expect(await data.json()).toEqual({ data: {} })
   })
 })

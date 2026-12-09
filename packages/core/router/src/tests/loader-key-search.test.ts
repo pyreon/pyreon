@@ -1,18 +1,21 @@
-// The default loader cache key includes the search (query string). It used to
-// be `path + params` only, so a query-only navigation (`?page=1` → `?page=2`)
-// was served the cached result of `?page=1` for the loader's `gcTime`: the
-// URL said page 2 and the page showed page 1's rows. A route that declares
-// `validateSearch` keys on the VALIDATED search, so parameters the validator
-// drops (`utm_source`) do not refetch. An explicit `loaderKey` still decides
-// alone. The page stays mounted across a query-only navigation (#4814): the
-// new data arrives in place through `useLoaderData()`.
+// The default loader cache key covers the query parameters the loader READ
+// (#5089). It used to be `path + params` only, so a query-only navigation
+// (`?page=1` → `?page=2`) was served page 1's data for the loader's `gcTime`.
+// Keying on the whole search instead (the first fix) re-ran every LAYOUT
+// loader on every search keystroke and, with validated values serialised,
+// collided `Set`/`Map` values. So each loader receives a query that records
+// what it reads; the entry is keyed on those parameters' raw values. A loader
+// that reads nothing is never re-run by the query, `utm_*` noise busts nothing,
+// and raw strings cannot collide. An explicit `loaderKey` still decides alone.
+// The page stays mounted across a query-only navigation (#4814).
 import { h, onMount } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
+import { hydrateLoaderData, prefetchLoaderData, serializeLoaderData } from '../loader'
 import { RouterProvider, RouterView, useLoaderData } from '../index'
 import { createRouter, setActiveRouter } from '../router'
-import type { RouteRecord, Router, RouterInstance } from '../types'
+import type { LoaderContext, RouteRecord, Router, RouterInstance } from '../types'
 
 const settle = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -31,7 +34,7 @@ interface Probe {
   shown: string[]
 }
 
-/** A `/list` route whose loader echoes the query; the page records what it shows. */
+/** A `/list` page whose loader reads `query.page`; the page records what it shows. */
 function listRoute(probe: Probe, extra: Partial<RouteRecord> = {}): RouteRecord {
   const Page = () => {
     const data = useLoaderData<{ page: string }>()
@@ -57,9 +60,11 @@ function listRoute(probe: Probe, extra: Partial<RouteRecord> = {}): RouteRecord 
   }
 }
 
-function start(routes: RouteRecord[], url: string): HTMLElement {
+const home: RouteRecord = { path: '/', component: () => h('p', null, 'home') }
+
+function start(routes: RouteRecord[], url: string, maxCacheSize?: number): HTMLElement {
   window.history.replaceState(null, '', url)
-  router = createRouter({ mode: 'history', routes })
+  router = createRouter({ mode: 'history', routes, ...(maxCacheSize ? { maxCacheSize } : {}) })
   const el = document.createElement('div')
   document.body.appendChild(el)
   mount(h(RouterProvider, { router }, h(RouterView, null)), el)
@@ -67,10 +72,12 @@ function start(routes: RouteRecord[], url: string): HTMLElement {
   return el
 }
 
-describe('default loader key includes the search', () => {
-  it('a query-only navigation runs the loader for the new query and shows its data', async () => {
+const cache = (): RouterInstance['_loaderCache'] => (router as RouterInstance)._loaderCache
+
+describe('the default loader key is the query parameters the loader read', () => {
+  it('a query-only navigation that changes a READ parameter runs the loader and shows its data', async () => {
     const probe: Probe = { runs: [], mounts: 0, shown: [] }
-    const el = start([{ path: '/', component: () => h('p', null, 'home') }, listRoute(probe)], '/')
+    const el = start([home, listRoute(probe)], '/')
     await router!.push('/list?page=1')
     await settle()
     await router!.push('/list?page=2')
@@ -89,72 +96,163 @@ describe('default loader key includes the search', () => {
     expect(probe.shown.at(-1)).toBe('1')
   })
 
-  it('the order of query parameters does not change the key', async () => {
+  it('a parameter the loader never read (utm_*) does not refetch, in any order', async () => {
     const probe: Probe = { runs: [], mounts: 0, shown: [] }
-    start([{ path: '/', component: () => h('p', null, 'home') }, listRoute(probe)], '/')
+    start([home, listRoute(probe)], '/')
+    await router!.push('/list?page=3')
+    await router!.push('/list?utm_source=newsletter&page=3')
     await router!.push('/list?page=3&sort=asc')
-    await router!.push('/list?sort=asc&page=3')
     await settle()
     expect(probe.runs).toEqual(['3'])
   })
 
-  it('with validateSearch, the key is the VALIDATED search: dropped parameters do not refetch', async () => {
-    const probe: Probe = { runs: [], mounts: 0, shown: [] }
-    const route = listRoute(probe, {
-      validateSearch: (raw: Record<string, string>) => ({ page: raw.page ?? '1' }),
-    })
-    start([{ path: '/', component: () => h('p', null, 'home') }, route], '/')
-    await router!.push('/list?page=1')
-    await router!.push('/list?page=1&utm_source=newsletter')
-    await settle()
-    expect(probe.runs).toEqual(['1'])
-
-    await router!.push('/list?page=2&utm_source=newsletter')
-    await settle()
-    expect(probe.runs).toEqual(['1', '2'])
-    expect(probe.shown.at(-1)).toBe('2')
-  })
-
-  it('a validateSearch on a parent layout keys its child loaders too (leaf-to-root resolution)', async () => {
-    const probe: Probe = { runs: [], mounts: 0, shown: [] }
-    const leaf = listRoute(probe)
+  it('a layout loader that never reads the query is not re-run by the child page’s search', async () => {
+    let layoutRuns = 0
+    const pageRuns: string[] = []
     const routes: RouteRecord[] = [
-      { path: '/', component: () => h('p', null, 'home') },
+      home,
       {
-        path: '/list',
+        path: '/app',
         component: () => h('section', null, h(RouterView, null)),
-        validateSearch: (raw: Record<string, string>) => ({ page: raw.page ?? '1' }),
-        children: [{ ...leaf, path: '/list' }],
+        loader: async () => {
+          layoutRuns++
+          return { session: 'S' }
+        },
+        children: [
+          {
+            path: 'search',
+            component: () => h('p', null, 'results'),
+            loader: async ({ query }) => {
+              pageRuns.push(query.q ?? '')
+              return { q: query.q }
+            },
+          },
+        ],
       },
     ]
     start(routes, '/')
-    await router!.push('/list?page=1')
-    await router!.push('/list?page=1&utm_source=x')
-    await router!.push('/list?page=4')
+    await router!.push('/app/search')
+    for (const q of ['a', 'ab', 'abc', 'abcd']) await router!.replace(`/app/search?q=${q}`)
     await settle()
-    expect(probe.runs).toEqual(['1', '4'])
+    expect(layoutRuns).toBe(1)
+    expect(pageRuns).toEqual(['', 'a', 'ab', 'abc', 'abcd'])
+    expect(cache().size).toBe(6)
+  })
+
+  it('validated values are never serialised: a Set-valued search cannot collide', async () => {
+    const seen: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/tags',
+        component: () => h('p', null, 'tags'),
+        validateSearch: (raw: Record<string, string>) => ({ tags: new Set((raw.tags ?? '').split(',')) }),
+        loader: async ({ query }) => {
+          seen.push(query.tags ?? '')
+          return query.tags
+        },
+      } as RouteRecord,
+    ]
+    start(routes, '/')
+    await router!.push('/tags?tags=a')
+    await router!.push('/tags?tags=b')
+    await settle()
+    expect(seen).toEqual(['a', 'b'])
+    expect((router as RouterInstance)._loaderData.get(routes[1]!)).toBe('b')
+  })
+
+  it('a read after an await is recorded', async () => {
+    const seen: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/late',
+        component: () => h('p', null, 'late'),
+        loader: async ({ query }: LoaderContext) => {
+          await settle(1)
+          seen.push(query.page ?? '')
+          return query.page
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/late?page=1')
+    await router!.push('/late?page=2')
+    await settle()
+    expect(seen).toEqual(['1', '2'])
+  })
+
+  it('enumerating the query (spread, Object.keys, JSON) depends on the whole search', async () => {
+    const seen: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/all',
+        component: () => h('p', null, 'all'),
+        loader: async ({ query }) => {
+          const copy = { ...query }
+          seen.push(JSON.stringify(copy))
+          return copy
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/all?a=1')
+    await router!.push('/all?a=1&utm_source=x')
+    await router!.push('/all?utm_source=x&a=1')
+    await settle()
+    expect(seen).toEqual(['{"a":"1"}', '{"a":"1","utm_source":"x"}'])
   })
 
   it('an explicit loaderKey is the override: a key that ignores the query keeps serving the cache', async () => {
     const probe: Probe = { runs: [], mounts: 0, shown: [] }
-    start(
-      [{ path: '/', component: () => h('p', null, 'home') }, listRoute(probe, { loaderKey: () => 'list' })],
-      '/',
-    )
+    start([home, listRoute(probe, { loaderKey: () => 'list' })], '/')
     await router!.push('/list?page=1')
     await router!.push('/list?page=2')
     await settle()
     expect(probe.runs).toEqual(['1'])
   })
 
-  it('a query-less URL keeps the key it always had (path + params)', async () => {
+  it('the key format: path + params, then the read parameters (absent ones too), sorted', async () => {
     const probe: Probe = { runs: [], mounts: 0, shown: [] }
-    start([{ path: '/', component: () => h('p', null, 'home') }, listRoute(probe)], '/')
+    start([home, listRoute(probe)], '/')
     await router!.push('/list')
+    await router!.push('/list?page=2&x=1')
     await settle()
-    expect([...(router as RouterInstance)._loaderCache.keys()]).toEqual(['/list:{}'])
-    await router!.push('/list?b=2&a=1')
+    expect([...cache().keys()]).toEqual(['/list:{}?page', '/list:{}?page=2'])
+  })
+
+  it('the cache stays bounded by maxCacheSize', async () => {
+    const probe: Probe = { runs: [], mounts: 0, shown: [] }
+    start([home, listRoute(probe)], '/', 3)
+    for (let i = 1; i <= 10; i++) await router!.push(`/list?page=${i}`)
     await settle()
-    expect([...(router as RouterInstance)._loaderCache.keys()]).toEqual(['/list:{}', '/list:{}?a=1&b=2'])
+    expect(probe.runs).toHaveLength(10)
+    expect(cache().size).toBeLessThanOrEqual(3)
+  })
+})
+
+describe('hydration: the server-loaded data is the data of the URL on screen', () => {
+  it('the stored data key equals the key of the hydrated route, so the page shows it and keeps it', async () => {
+    const probe: Probe = { runs: [], mounts: 0, shown: [] }
+    // Server: a request router loads `/list?page=4&utm_source=x`.
+    const server = createRouter({ routes: [home, listRoute(probe)], url: '/list?page=4&utm_source=x' })
+    await prefetchLoaderData(server as RouterInstance, '/list?page=4&utm_source=x')
+    const blob = serializeLoaderData(server as RouterInstance)
+    server.destroy()
+
+    probe.runs.length = 0
+    const routes = [home, listRoute(probe)]
+    window.history.replaceState(null, '', '/list?page=4&utm_source=x')
+    router = createRouter({ mode: 'history', routes })
+    hydrateLoaderData(router as RouterInstance, blob)
+    const r = router as RouterInstance
+    expect(r._loaderDataKeys.get(routes[1]!)).toBe(r._loaderKeyOf(routes[1]!, r.currentRoute()))
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+    await settle()
+    expect(el.querySelector('p')?.textContent).toBe('4')
+    expect(probe.runs).toEqual([])
   })
 })

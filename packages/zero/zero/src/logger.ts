@@ -17,6 +17,7 @@
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
 
@@ -199,12 +200,15 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
 
   return (ctx: MiddlewareContext) => {
     // Skip internal paths
-    if (skip.some((p) => ctx.url.pathname.startsWith(p))) return
+    // The URL the request was sent to: a client navigation's data request
+    // shows middleware its page in `ctx.url`, but it is logged as what it is.
+    const sent = requestUrl(ctx)
+    if (skip.some((p) => sent.pathname.startsWith(p))) return
 
     const start = performance.now()
     const entry: LogEntry = {
       method: ctx.req.method ?? 'GET',
-      path: ctx.path,
+      path: sent.pathname + sent.search,
       status: 0,
       duration: 0,
       timestamp: new Date(),

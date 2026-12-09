@@ -447,6 +447,9 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   const notFound = serialized[LOADER_NOT_FOUND_KEY] === true && router._loaderNotFound !== undefined
   if (notFound) router._loaderNotFound.set(router.currentRoute().path)
   const route = notFound ? router.currentRoute() : router._resolve(router.currentRoute().path)
+  // The data was loaded for the URL on screen, query included: store it under
+  // that identity, or RouterView would hold it back as another URL's data.
+  const shown = { params: route.params, query: router.currentRoute().query }
   // Mirror serializeLoaderData's collision-aware keys: first record at a
   // path reads the bare key, subsequent same-path records read
   // `path#<occurrence>` (falling back to the bare key for blobs written by
@@ -458,9 +461,9 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
     seen.set(record.path, n + 1)
     const key = n === 0 ? record.path : `${record.path}#${n}`
     if (Object.hasOwn(serialized, key)) {
-      setLoaderData(router, record, route, serialized[key])
+      setLoaderData(router, record, shown, serialized[key])
     } else if (n > 0 && Object.hasOwn(serialized, record.path)) {
-      setLoaderData(router, record, route, serialized[record.path])
+      setLoaderData(router, record, shown, serialized[record.path])
     }
   }
 

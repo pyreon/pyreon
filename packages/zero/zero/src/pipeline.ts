@@ -19,6 +19,7 @@ import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import type { CreateActionMiddlewareOptions } from './actions-core'
 import { _actionDeclaringRoute, _isKnownAction, createActionMiddleware, resolveActionOptions } from './actions-core'
 import { ACTION_QUERY_PARAM } from './form'
+import { _markDataRequest } from './data-request'
 import { ROUTE_GATE_TAG } from './route-gate'
 import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
@@ -171,7 +172,9 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
  *   (`if (pathname.startsWith('/admin'))`) — is computed against the page,
  *   never against the internal endpoint URL. `ctx.req.url` stays the
  *   endpoint's URL, so a middleware can still tell the two apart. The real
- *   URL is restored before the endpoint runs.
+ *   URL is restored before the endpoint runs. `dataRequestOf(ctx)` /
+ *   `requestUrl(ctx)` (`data-request.ts`) tell a middleware that targets
+ *   endpoints by path that this is one.
  * - Whatever a gate answers is not loader data, and the router `fetch`es this
  *   request (a raw 302 is followed to an HTML page). So the answer becomes the
  *   JSON envelope the client router understands (`dataRequestAnswer`): a
@@ -197,6 +200,7 @@ function createGatePhase(gates: readonly Middleware[], config: ZeroConfig): Midd
     const page = dataRequestPage(ctx, config, base)
     if (page === null) return runGates(ctx)
     const { url, path } = ctx
+    _markDataRequest(ctx, { endpointUrl: url, page })
     ctx.url = page
     ctx.path = page.pathname + page.search
     let answer: Response | undefined
@@ -240,6 +244,7 @@ export function pageMethodResponse(method: string): Response | undefined {
       headers: { Allow: 'GET, HEAD, OPTIONS' },
     })
   }
+
   return new Response(null, {
     status: 405,
     headers: { Allow: 'GET, HEAD, OPTIONS' },
@@ -268,6 +273,7 @@ export async function runRequestPipeline(
         const result = await mw(ctx)
         if (result instanceof Response) return _holdEventStream(result, ctx.req)
       }
+
       return undefined
     })
   } catch (err) {
@@ -297,6 +303,7 @@ export function stripBase(pathname: string, config: ZeroConfig): string {
   const base = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
   if (!base) return pathname
   if (pathname === base) return '/'
+
   return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
 }
 
@@ -351,6 +358,7 @@ export function routeTargetPath(url: URL, config: ZeroConfig): string {
     const ogPage = pagePathFromOgEndpoint(pathname)
     if (ogPage !== null) pathname = ogPage
   }
+
   return pathname
 }
 
@@ -361,6 +369,7 @@ function stripLocale(pathname: string, config: ZeroConfig): string {
     const hit = locales.find((l) => l.toLowerCase() === first.toLowerCase())
     if (hit) pathname = pathname.slice(first.length + 1) || '/'
   }
+
   return pathname
 }
 
@@ -375,6 +384,7 @@ function requestedActionId(ctx: MiddlewareContext, config: ZeroConfig): string |
   const pathname = stripBase(ctx.url.pathname, config)
   if (pathname.startsWith(ACTION_ENDPOINT_PREFIX)) return pathname.slice(ACTION_ENDPOINT_PREFIX.length)
   if (ctx.req.method !== 'POST') return null
+
   return ctx.url.searchParams.get(ACTION_QUERY_PARAM)
 }
 
@@ -418,6 +428,7 @@ export function createRouteMiddlewareDispatcher(
         const result = await fn(ctx)
         if (result) return result
       }
+
       return undefined
     }
     // Gate as page `target` (router path, locale kept) / `pathname` (locale stripped).
@@ -443,6 +454,7 @@ export function createRouteMiddlewareDispatcher(
           if (res) return res
         }
       }
+
       return undefined
     }
 
@@ -461,12 +473,15 @@ export function createRouteMiddlewareDispatcher(
               '`.server.ts` sibling) whose middleware should gate it.',
           )
         }
+
         return stripBase(ctx.url.pathname, config).startsWith(ACTION_ENDPOINT_PREFIX)
           ? Response.json({ error: 'Forbidden' }, { status: 403 })
           : new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
       }
+
       return gate(declaring, declaring)
     }
+
     return undefined
   }
 }
@@ -511,3 +526,5 @@ export function matchPattern(pattern: string, path: string): boolean {
 }
 
 export { readCarriedActionState } from './form-actions-server'
+export type { DataRequestInfo } from './data-request'
+export { dataRequestOf, requestUrl } from './data-request'

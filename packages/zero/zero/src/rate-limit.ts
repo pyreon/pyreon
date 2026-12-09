@@ -1,5 +1,6 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { sharedBucketWarning } from './rate-limit-state'
+import { requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
@@ -125,9 +126,12 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     // Check include/exclude patterns
     // Pathname only: `ctx.path` carries the query string, so an exact rule
     // like `include: ['/login']` was dodged by requesting `/login?a=1`.
-    const pathname = ctx.url.pathname
-    if (include && !include.some((p) => matchSimpleGlob(p, pathname))) return
-    if (exclude?.some((p) => matchSimpleGlob(p, pathname))) return
+    // A client navigation's data request is a request for its page AND for
+    // the data endpoint: a rule on either path applies (#5084).
+    const pathnames = requestPathnames(ctx)
+    const hits = (patterns: string[]): boolean => patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, n)))
+    if (include && !hits(include)) return
+    if (exclude && hits(exclude)) return
 
     const key = keyFn(ctx)
     const now = Date.now()
@@ -194,6 +198,7 @@ function makeDefaultKeyFn(trustProxy: boolean | number): (ctx: MiddlewareContext
           'pass `keyFn` to key on something you control (a session/user id).',
       )
     }
+
     return SHARED_BUCKET_KEY
   }
 }
@@ -203,5 +208,6 @@ function matchSimpleGlob(pattern: string, path: string): boolean {
   if (pattern.endsWith('/*')) {
     return path.startsWith(pattern.slice(0, -1))
   }
+
   return pattern === path
 }

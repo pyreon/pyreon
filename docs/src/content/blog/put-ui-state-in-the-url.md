@@ -173,9 +173,9 @@ function pageFrom(query: Record<string, string>): number {
   return Number.isInteger(page) && page > 0 ? page : 1
 }
 
-// The router's default loader key includes the whole query string. This key
-// narrows it to what the loader reads, so `?page=2&utm_source=x` reuses the
-// cached `?page=2`.
+// The router's default loader key already covers the query parameters the
+// loader reads. This explicit key says "the parsed page number" instead, so
+// `?page=02` and `?page=2` share one entry.
 export const loaderKey = ({ query }: Pick<LoaderContext, 'query'>) => `products:${pageFrom(query)}`
 
 export async function loader({ query, signal }: LoaderContext) {
@@ -185,7 +185,7 @@ export async function loader({ query, signal }: LoaderContext) {
 }
 ```
 
-Without `loaderKey`, the default key (path, params and the sorted query string) still runs the loader again for `?page=2`; it just cannot tell that `utm_source` does not change the data.
+Without `loaderKey`, the default key (path, params and the parameters the loader read) still runs the loader again for `?page=2`, and `utm_source` never refetches.
 
 Which render mode a route needs in the first place: [SSR vs SSG vs ISR vs SPA](https://pyreon.dev/blog/ssr-vs-ssg-vs-isr-vs-spa). Fetching with signals in the key: [How to use TanStack Query with signals](https://pyreon.dev/blog/tanstack-query-with-signals).
 

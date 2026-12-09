@@ -72,6 +72,7 @@ export function dataEndpointTarget(url: URL): string | null {
   // A trailing slash is kept (it is part of what the client asked for).
   const canonical =
     segments.length === 0 ? '/' : `/${segments.join('/')}${pathname.endsWith('/') ? '/' : ''}`
+
   return canonical + query
 }
 
@@ -80,6 +81,7 @@ export function dataEndpointTargetPathname(url: URL): string | null {
   const target = dataEndpointTarget(url)
   if (target === null) return null
   const q = target.indexOf('?')
+
   return q === -1 ? target : target.slice(0, q)
 }
 
@@ -124,8 +126,9 @@ const ENVELOPE_REPLACED_HEADERS = [
  *   address bar. A non-http(s) target is not followed.
  * - Anything else (401, 403, 404, 429, a maintenance page) →
  *   `{ document: true }`: the client loads the page as a document and the
- *   visitor sees the same answer a full page load gets. A loop cannot start:
- *   a document load is not a data request. An error status (4xx/5xx) is
+ *   visitor sees the same answer a full page load gets. The router never
+ *   document-loads the URL already on screen (a cold start or a revalidate
+ *   would reload forever); it shows the reason in the route error boundary. An error status (4xx/5xx) is
  *   KEPT, so logs, metrics and "the data endpoint refuses this visitor" stay
  *   true at the HTTP layer; the client reads the envelope before the status.
  *
@@ -167,9 +170,29 @@ function redirectTarget(location: string, page: URL, base: string): string | nul
   if (own === undefined) return null
   if (own !== null) url = own
   // `next=<the data URL>` (a middleware that read `ctx.req.url`) → the page.
-  for (const [key, value] of [...url.searchParams]) {
+  // Only that pair is rewritten; the rest of the query keeps its encoding.
+  url.search = rewriteDataUrlParams(url.search, page, base)
+  if (url.origin !== page.origin) return url.href
+  const inBase = base === '' || url.pathname === base || url.pathname.startsWith(`${base}/`)
+  if (!inBase) return url.href
+  const path = base === '' ? url.pathname : url.pathname.slice(base.length) || '/'
+
+  return path + url.search + url.hash
+}
+
+/** `search` with each parameter whose value is a data-endpoint URL replaced by its page; other pairs untouched. */
+function rewriteDataUrlParams(search: string, page: URL, base: string): string {
+  if (search.length <= 1) return search
+  const pairs = search.slice(1).split('&')
+  let changed = false
+  for (let i = 0; i < pairs.length; i++) {
+    const pair = pairs[i] as string
+    const eq = pair.indexOf('=')
+    if (eq === -1) continue
+    let value: string
     let ref: URL
     try {
+      value = decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' '))
       ref = new URL(value, page)
     } catch {
       continue
@@ -178,17 +201,12 @@ function redirectTarget(location: string, page: URL, base: string): string | nul
     const served = dataUrlPage(ref, base)
     if (served === null) continue
     const replacement = served === undefined ? page : served
-    url.searchParams.set(
-      key,
-      /^https?:/i.test(value) ? replacement.href : replacement.pathname + replacement.search,
-    )
+    const text = /^https?:/i.test(value) ? replacement.href : replacement.pathname + replacement.search
+    pairs[i] = `${pair.slice(0, eq)}=${encodeURIComponent(text)}`
+    changed = true
   }
-  if (url.origin !== page.origin) return url.href
-  const inBase = base === '' || url.pathname === base || url.pathname.startsWith(`${base}/`)
-  if (!inBase) return url.href
-  const path = base === '' ? url.pathname : url.pathname.slice(base.length) || '/'
 
-  return path + url.search + url.hash
+  return changed ? `?${pairs.join('&')}` : search
 }
 
 /**
@@ -267,6 +285,7 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     // named path, function/symbol drops, `</script>` escaping). The keys
     // are matched-chain indices (numbers stringify cleanly).
     const body = `{"data":${stringifyLoaderData(result.data)}}`
+
     return new Response(body, {
       status: 200,
       headers: {

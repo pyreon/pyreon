@@ -12,7 +12,7 @@ import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
 export function setLoaderData(
   router: RouterInstance,
   record: RouteRecord,
-  route: Pick<ResolvedRoute, 'params' | 'query' | 'search' | 'matched'>,
+  route: Pick<ResolvedRoute, 'params' | 'query'>,
   value: unknown,
 ): void {
   router._loaderData.set(record, value)

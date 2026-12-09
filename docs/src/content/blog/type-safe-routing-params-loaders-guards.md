@@ -167,7 +167,7 @@ Four decisions in it carry over to any router.
 
 **Symptom:** you click "Next page", the URL and the page number change, and the list shows the same posts.
 
-The router served a cached result whose key did not include the query. Pyreon's router caches loader results for five minutes by default, keyed by path, params and the search: with `validateSearch` (as above) the validated `{ page, sort }`, so `?page=2` runs the loader again while `?page=2&utm_source=x` reuses the cached page 2; without it, the whole query string. Older Pyreon versions keyed on path and params only, and a `loaderKey` that includes what the loader reads was required. (`gcTime: 0` turns the cache off for a route instead.)
+The router served a cached result whose key did not include the query. Pyreon's router caches loader results for five minutes by default, keyed by path, params and the query parameters the loader reads (`page` and `sort` above, through `parsePostsSearch(query)`), so `?page=2` runs the loader again while `?page=2&utm_source=x` reuses the cached page 2. Older Pyreon versions keyed on path and params only, and a `loaderKey` that includes what the loader reads was required. (`gcTime: 0` turns the cache off for a route instead.)
 
 In any framework that caches route data, find out its cache key before a loader reads the query.
 
@@ -242,7 +242,7 @@ On a server render this is an HTTP redirect before any HTML is written.
 - [ ] Every param is parsed in the loader, and a bad value throws `notFound()`.
 - [ ] Pages read loader data as `LoaderData<typeof loader>`, never a hand-written type.
 - [ ] Search params go through one parser, shared by the route and its loader.
-- [ ] A loader's cache key covers what it reads from the query (`validateSearch`, or a `loaderKey`).
+- [ ] A loader reads the query through `ctx.query` (or has a `loaderKey`), so its cache key covers what it reads.
 - [ ] Path strings live in one place; `useRoute<'…'>()` is treated as a claim.
 - [ ] Routes are registered, so a misspelled link fails to compile.
 - [ ] Protected data is gated in a server loader; guards only shape navigation.

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
+import { requestUrl } from './data-request'
 import { join, resolve } from 'node:path'
 import { escapeJsonForScript } from '@pyreon/core'
 import type { Middleware } from '@pyreon/server'
@@ -186,6 +187,7 @@ export function generateSitemap(
         .split('/')
         .pop()
         ?.replace(/\.\w+$/, '')
+
       return name === undefined || !NON_PAGE_ROUTE_FILES.has(name)
     })
     .map((f) => {
@@ -202,6 +204,7 @@ export function generateSitemap(
       path = path.replace(/\([\w-]+\)\//g, '')
 
       if (!path.startsWith('/')) path = `/${path}`
+
       return path
     })
     .filter((p): p is string => p !== null)
@@ -233,6 +236,7 @@ export function generateSitemap(
       const key = e.path.length > 1 && e.path.endsWith('/') ? e.path.slice(0, -1) : e.path
       if (!byPath.has(key)) byPath.set(key, e)
     }
+
     return [...byPath.values()]
   })()
 
@@ -299,6 +303,7 @@ function renderClusterEntry(
     }
   }
   lines.push('  </url>')
+
   return lines.join('\n')
 }
 
@@ -414,6 +419,7 @@ export function jsonLd(data: Record<string, unknown>): string {
     '@context': 'https://schema.org',
     ...data,
   }
+
   return `<script type="application/ld+json">${escapeJsonForScript(JSON.stringify(ld))}</script>`
 }
 
@@ -611,19 +617,19 @@ export function seoPlugin(config: SeoPluginConfig = {}): Plugin {
  */
 export function seoMiddleware(config: SeoPluginConfig = {}): Middleware {
   return async (ctx) => {
-    if (ctx.url.pathname === '/robots.txt' && config.robots) {
+    if (requestUrl(ctx).pathname === '/robots.txt' && config.robots) {
       return new Response(generateRobots(config.robots), {
         headers: { 'Content-Type': 'text/plain' },
       })
     }
 
-    if (ctx.url.pathname === '/rss.xml' && config.rss) {
+    if (requestUrl(ctx).pathname === '/rss.xml' && config.rss) {
       return new Response(generateRssFeed(config.rss), {
         headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' },
       })
     }
 
-    if (ctx.url.pathname === '/sitemap.xml' && config.sitemap) {
+    if (requestUrl(ctx).pathname === '/sitemap.xml' && config.sitemap) {
       try {
         const { scanRouteFiles } = await import('./fs-router')
         const routesDir = `${process.cwd()}/src/routes`

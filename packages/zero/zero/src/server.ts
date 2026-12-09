@@ -159,6 +159,10 @@ export {
 
 export type { RequireUserOptions, Session, SessionOptions } from './session'
 export { getSession, requireUser, sessionMiddleware, useSession } from './session'
+// A client navigation's data request: middleware sees its PAGE in `ctx.url`;
+// these tell it apart and give the URL it was sent to (#5084).
+export type { DataRequestInfo } from './data-request'
+export { dataRequestOf, requestUrl } from './data-request'
 
 // ─── Preview / draft mode ───────────────────────────────────────────────────
 

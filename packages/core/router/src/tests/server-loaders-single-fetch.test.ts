@@ -498,3 +498,82 @@ describe('fetchServerLoaderData — a page answer becomes a document load', () =
     }
   })
 })
+
+// Review of #5092: the document-load funnel. A document load of the URL already
+// on screen (the zero client's cold start replaying the current URL, a
+// revalidate) would reload forever; a path that is not a plain same-origin
+// path (`//host`, `/\host`) must never become a cross-origin `location.assign`.
+describe('fetchServerLoaderData — the document-load funnel refuses loops and other origins', () => {
+  const routes: RouteRecord[] = [
+    { path: '/', component: Page },
+    { path: '/dash', component: Page, hasServerLoader: true },
+    { path: '/:a/:b', component: Page, hasServerLoader: true },
+  ]
+
+  function observeAssign(): { calls: string[]; restore: () => void } {
+    const calls: string[] = []
+    const spy = vi.spyOn(window.location, 'assign').mockImplementation((url: string | URL) => {
+      calls.push(String(url))
+    })
+
+    return { calls, restore: () => spy.mockRestore() }
+  }
+
+  const html = (): Response => new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } })
+  const refused = (): Response => json({ document: true }, 401)
+
+  async function at(url: string, base: string | undefined, run: (r: RouterInstance) => Promise<unknown>, answer: () => Response) {
+    // Joined to the origin as a string: `//evil.example/x` is a same-origin PATH here.
+    window.history.replaceState(null, '', `${window.location.origin}${url}`)
+    const router = createRouter({ routes, mode: 'history', ...(base ? { base } : {}) }) as RouterInstance
+    const a = observeAssign()
+    const f = stubFetch(answer)
+    try {
+      const outcome = await run(router).then(
+        (r) => r,
+        (e: unknown) => `threw: ${String(e)}`,
+      )
+
+      return { outcome, assigned: a.calls }
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  }
+
+  test('a cold start replaying the current URL never reloads it (an SPA fallback in front of the endpoint)', async () => {
+    const res = await at('/dash?tab=1', undefined, (r) => r.replace('/dash?tab=1'), html)
+    expect(res.assigned).toEqual([])
+    expect(res.outcome).toMatch(/already on screen/)
+  })
+
+  test('a revalidate of the page on screen answered { document: true } fails into the boundary, no reload', async () => {
+    const res = await at('/dash', undefined, (r) => r.revalidate(), refused)
+    expect(res.assigned).toEqual([])
+    expect(res.outcome).toMatch(/already on screen/)
+  })
+
+  for (const [label, url, base] of [
+    ['//host', '//evil.example/x', undefined],
+    ['/\\host', '/%5Cevil.example/x', undefined],
+    ['//host under a base', '/app//evil.example/x', '/app'],
+  ] as const) {
+    test(`a ${label} path never becomes a document load of another origin`, async () => {
+      const res = await at(url, base, (r) => r.revalidate(), refused)
+      expect(res.assigned.filter((u) => new URL(u).origin !== window.location.origin)).toEqual([])
+    })
+  }
+
+  test('an encoded authority (%2F%2Fhost) stays a same-origin path', async () => {
+    const res = await at('/', undefined, (r) => r.push('/%2F%2Fevil.example/x'), refused)
+    expect(res.assigned).toHaveLength(1)
+    expect(new URL(res.assigned[0]!).origin).toBe(window.location.origin)
+  })
+
+  test('the hash survives a document load', async () => {
+    const res = await at('/', undefined, (r) => r.push('/dash#billing'), refused)
+    expect(res.assigned).toEqual([`${window.location.origin}/dash#billing`])
+  })
+})

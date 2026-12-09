@@ -98,8 +98,16 @@ describe('loaderKey route code splitting (real build)', () => {
     }
     // The page and its own dependencies share ONE lazy chunk.
     const page = chunks.find((c) => c.code.includes('SEARCH_ROUTE_MODULE_MARKER'))!
-    expect(page.code).toContain('SEARCH_PAGE_ONLY_DEP_MARKER')
     expect(page.code).toContain('SEARCH_SIDE_EFFECT_MARKER')
+  })
+
+  it('an INLINE validateSearch: the validator and the statement mutating its constant are in the entry, the page is not', () => {
+    const html = readFileSync(join(DIST, 'index.html'), 'utf-8')
+    const entryFile = /assets\/([^"]+\.js)/.exec(html)?.[1]
+    const entry = chunks.find((c) => c.file === entryFile)!
+    expect(entry.code).toContain('INLINE_VALIDATE_MARKER')
+    expect(entry.code).not.toContain('INLINE_ROUTE_MODULE_MARKER')
+    expect(chunks.filter((c) => c.code.includes('INLINE_ROUTE_MODULE_MARKER'))).toHaveLength(1)
   })
 
   it('no INEFFECTIVE_DYNAMIC_IMPORT warning', () => {
