@@ -62,7 +62,7 @@ The target directory must not already exist and be non-empty — a `.git`-only d
 
 Scaffolded scripts, beyond `dev` / `build:ios` / `build:android`: `build` (`vite build`), `preview` (Vite preview), `lint` (`pyreon-lint .`, including the opt-in `portable` `@pyreon/lint` rule group scoped to `src/App.tsx` — it flags a shared-source construct PMTC can't lower to native, before a build tries and fails), `release:keystore` (generates a self-signed Android release keystore if absent), `release:android` (ensures the keystore, then produces a signed, R8-minified release APK via `gradle assembleRelease`), and `e2e:ios` / `e2e:android` (build, install and launch with `pyreon-native dev --target=<ios|android> --once`, then run the Maestro flows in `.maestro/`).
 
-The project also ships `AGENTS.md`, `CLAUDE.md` and `.mcp.json`: instructions for AI coding assistants (the commands above, the native-subset rules, where the capability matrix lives) and the Pyreon MCP server registration, matching what `create-zero` scaffolds for web apps.
+The project also ships `AGENTS.md`, `CLAUDE.md` and `.mcp.json` for AI coding assistants. `AGENTS.md` has the commands above, the Pyreon rules (the same text `create-zero` ships and the MCP server sends), the native-subset rules, and where the capability matrix lives. `CLAUDE.md` is a one-line `@AGENTS.md` import. `.mcp.json` starts the project's own `@pyreon/mcp` (a dev dependency) with the package manager you ran the scaffolder with.
 
 ## Deep links
 

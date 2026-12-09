@@ -18,7 +18,11 @@ export default createServer({
     loggerMiddleware({ format: (e) => (devLog.push({ path: e.path, status: e.status }), null) }),
     (ctx) => {
       ctx.headers.set('x-entry-mw', '1')
-      ctx.locals.user = 'alice'
+      ctx.headers.set('cache-control', 'public, s-maxage=60')
+      // Visitor data only for a signed-in visitor: their page is per-visitor
+      // in dev as in production (#5067).
+      const user = ctx.req.headers.get('x-user')
+      if (user) ctx.locals.user = user
     },
     (ctx) => {
       if (ctx.url.pathname.startsWith('/_zero/actions/') && ctx.req.headers.get('x-block')) {

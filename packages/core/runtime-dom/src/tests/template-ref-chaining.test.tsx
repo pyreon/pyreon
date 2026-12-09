@@ -24,6 +24,7 @@ import { Fragment, h, _fuse, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 
 import { _tpl, _bindText, _bindDirect, _mountSlot, _textSlot, _setChild, _setChildAt } from '../template'
+import { _cond } from '../cond'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { _applyProps, _setAttr, _setClass, _setStyle, _setStyleOnce, mountChild, _bindProp} from '../index'
 
@@ -42,6 +43,7 @@ const RUNTIME_DEPS = {
   _setChild,
   _setChildAt,
   _mountSlot,
+  _cond,
   _textSlot,
   _rp,
   _fuse,

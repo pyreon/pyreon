@@ -223,7 +223,7 @@ const items = signal([{ id: 1, name: "a" }, { id: 2, name: "b" }])
 <KeepAlive active={boolean | (() => boolean)}>{children}</KeepAlive>
 ```
 
-Mount children ONCE and keep them alive when hidden — when `active` is false the children are CSS-hidden (`display: none`) but stay mounted, so their signals, effects, scroll position, and form inputs are PRESERVED. This is the opposite of conditional rendering (`<Show>`/ternary), which destroys and recreates component state on every toggle. `active` defaults to `true` (always visible). Use one KeepAlive per slot you want cached (e.g. one per route or tab).
+Mount children ONCE and keep them alive when hidden — when `active` is false the children are CSS-hidden (`display: none`) but stay mounted, so their signals, effects, scroll position, and form inputs are PRESERVED. This is the opposite of conditional rendering (`<Show>`/ternary), which destroys component state when its condition flips (a compiled `_cond` conditional keeps its branch while the truthiness holds; `<Show>` keeps only compiled-template children). `active` defaults to `true` (always visible). Use one KeepAlive per slot you want cached (e.g. one per route or tab).
 
 **Example**
 

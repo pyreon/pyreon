@@ -128,8 +128,8 @@ interface HandlerOptions {
 
 Every incoming request goes through these steps:
 
-1. **Middleware pipeline** — each middleware runs in order. Any middleware can short-circuit by returning a `Response` (for redirects, auth checks, etc.).
-2. **Router creation** — a per-request `createRouter` instance is created with the matched URL.
+1. **Middleware pipeline** — each middleware runs in order, in the request's **handler scope** (see [Middleware scope vs page scope](#middleware-scope-vs-page-scope)). Any middleware can short-circuit by returning a `Response` (for redirects, auth checks, etc.).
+2. **Router creation** — a per-request `createRouter` instance is created with the matched URL, inside the page render's own scope.
 3. **Preload** — `preloadRoute(router, path, request)` resolves the matched route's lazy components and runs its loaders, so the synchronous render produces the final page.
 4. **Render** — the app component tree is rendered to HTML (string or stream mode).
 5. **Head collection** — `@pyreon/head` collects title, meta, and link tags emitted during render.
@@ -292,7 +292,9 @@ const authMiddleware: Middleware = async (ctx) => {
   if (!token) {
     return new Response('Unauthorized', { status: 401 })
   }
-  ctx.locals.user = await verifyToken(token)
+  // Set only when there IS a user: a key with a value makes the page per-visitor.
+  const user = await verifyToken(token)
+  if (user) ctx.locals.user = user
 }
 ```
 
@@ -323,38 +325,88 @@ const trailingSlashMiddleware: Middleware = (ctx) => {
 
 ### Sharing data via locals
 
-`ctx.locals` is an untyped bag for passing data from middleware to components. The data is available for the lifetime of the request:
+`ctx.locals` passes data from middleware to later middleware and to the page. It is the ONLY way middleware data reaches the page (see the next section):
 
 ```ts
-const timingMiddleware: Middleware = (ctx) => {
-  ctx.locals.requestStart = performance.now()
-}
-
 const geoMiddleware: Middleware = (ctx) => {
-  ctx.locals.country = ctx.req.headers.get('CF-IPCountry') ?? 'unknown'
+  const country = ctx.req.headers.get('CF-IPCountry')
+  if (country) ctx.locals.country = country
 }
 ```
 
-On the component side, `useRequestLocals()` reads the locals during SSR:
+On the component (or loader) side, `useRequestLocals()` reads it during SSR. Type your keys by augmenting `RequestLocals`:
 
 ```tsx
 import { useRequestLocals } from '@pyreon/server'
 
+declare module '@pyreon/server' {
+  interface RequestLocals { country?: string; user?: { email: string } }
+}
+
 function Footer() {
-  const country = useRequestLocals().country as string
-  return <p>Served to {country}</p>
+  return <p>Served to {useRequestLocals().country ?? 'everyone'}</p>
 }
 ```
 
-### The client's real socket address — `REMOTE_ADDRESS`
+The page receives a **frozen snapshot** of `ctx.locals`, taken when its render starts:
 
-`ctx.locals.remoteAddress` is populated automatically — **if** the runtime adapter set it. `REMOTE_ADDRESS` is a `Symbol.for('pyreon.remoteAddress')` key: `createHandler` looks for it on the incoming `Request` object and, when present, copies its value into `ctx.locals.remoteAddress` before any middleware runs (so `rateLimitMiddleware` and request logging can key on it).
+- each own enumerable key is read once, then (a getter runs then; a non-enumerable property is not copied);
+- a key middleware adds later (an un-awaited continuation) never reaches the page;
+- writing to it throws (`[Pyreon] useRequestLocals() is read-only`).
+
+**Locals make the page per-visitor.** When the snapshot has any key whose value is not `undefined` or `null`, the request is per-visitor: every response it sends gets `Cache-Control: private` (added when absent; `public`, `s-maxage` and `proxy-revalidate` removed), loses every shared-cache header (`CDN-Cache-Control`, any `*-Cache-Control` such as `Vercel-CDN-Cache-Control` or `Akamai-Cache-Control`, `Surrogate-Control`, `Edge-Control`, `X-Accel-Expires`) and carries `x-pyreon-per-visitor: locals`; zero's ISR never serves it from the cache, never stores it and never shares its render. Framework keys with no visitor data (`cspNonce`, the island signing helper, zero's routing flags, an empty zero session) do not count.
+
+So **leave a key unset for anonymous visitors**. `ctx.locals.user = null` would also do (null counts as absent), but an anonymous visitor's page stays shared-cacheable only if every key is absent.
+
+Keep data only middleware needs out of `ctx.locals`: a timing start, a request id. A module-level `WeakMap` keyed by `ctx.req`, or zero's `getContext(ctx)`, holds it without reaching the page.
+
+### Middleware scope vs page scope
+
+Every request has two scopes (#5012):
+
+- **The handler scope.** `createHandler` (and zero's `createServer`) opens it before the first middleware. Middleware, API routes, server actions and response hooks run in it. Request-scoped state they use is per request: a `defineStore` store, a module-level `QueryClient`, `useCookie`, a state-tree hook, `provide()`, an `effect()` (disposed when the response is produced). Before 0.56 these ran outside any request scope and wrote to the process-wide instance every other visitor read.
+- **The page scope.** The page render (its loaders, components, `Suspense` boundaries) runs in its own, fresh scope: its own stores, query cache, context, ids and styles, exactly as before. **Nothing middleware put in its scope reaches the page.** A store middleware filled is a different store from the one the page reads.
+
+Data goes from middleware to the page only through `ctx.locals` (which makes the response per-visitor, above). A `renderToString` / `renderToStream` / `renderPage` called from middleware or an API route (an email, a preview) also starts from a fresh scope and sees none of the caller's state; pass what it needs as props.
+
+**The navbar recipe.** Middleware authenticates and puts the user in locals; the page's store seeds itself from locals, so it is created in the page scope and serialized to the browser as usual:
 
 ```ts
-import { REMOTE_ADDRESS } from '@pyreon/server'
+// middleware
+const auth: Middleware = async (ctx) => {
+  const user = await getUser(ctx.req.headers.get('cookie'))
+  if (user) ctx.locals.user = user // unset for anonymous visitors
+}
+
+// stores/session.ts
+export const useSession = defineStore('session', () => ({
+  user: signal(useRequestLocals().user ?? null),
+}))
+```
+
+**Process-wide counters do not belong in stores.** A rate limiter or a counter kept in a `defineStore` store in middleware now resets on every request. Keep process-wide state in a module-level `Map` (or an external store such as Redis), and public cached data in a `QueryClient` created with `shareAcrossRequests: true`.
+
+**Streamed bodies.** The handler scope ends when the handler returns its response. A `text/event-stream` answer keeps it open until the body ends. For any other streamed body that creates effects or reads request state while it is sent (NDJSON, a chunked download), return `holdUntilBodyEnds(response, ctx.req)`:
+
+```ts
+import { holdUntilBodyEnds } from '@pyreon/server'
+
+export const GET = ({ request }: { request: Request }) =>
+  holdUntilBodyEnds(new Response(ndjson(), { headers: { 'content-type': 'application/x-ndjson' } }), request)
+```
+
+### The client's real socket address — `remoteAddress(req)`
+
+A runtime adapter (zero's node and bun adapters, `zero dev`) publishes the client's socket address on the `Request` under `REMOTE_ADDRESS`, a `Symbol.for('pyreon.remoteAddress')` key. Read it with `remoteAddress(req)`. It is not in `ctx.locals` (it was before 0.56): every locals key reaches the page and would make every page per-visitor.
+
+```ts
+import { REMOTE_ADDRESS, remoteAddress } from '@pyreon/server'
 
 // In a runtime adapter's request-handling code, BEFORE calling the handler:
 ;(req as unknown as Record<symbol, unknown>)[REMOTE_ADDRESS] = socket.remoteAddress
+
+// In middleware:
+const ip = remoteAddress(ctx.req)
 ```
 
 It's a `Symbol.for` (global symbol registry) key rather than a plain field so an adapter's generated runner can set it without depending on / bundling `@pyreon/server` at all. Deliberately NOT read from a header (`X-Forwarded-For` etc.) — a header is spoofable by the client; this can only be set by code that holds the raw `Request` before the handler ever sees it (the actual TCP/TLS layer).

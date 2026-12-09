@@ -40,6 +40,7 @@ import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, preloadRoute, resolveRoute } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+import { _registerFrameworkLocal } from '@pyreon/server/internal'
 import type { Middleware } from '@pyreon/server'
 import {
   absoluteOgUrl,
@@ -96,6 +97,8 @@ export type OgImage<TData = unknown, TParams extends Record<string, string> = Re
  * @internal
  */
 export const ROUTE_MIDDLEWARE_RAN = 'zero:routeMiddlewareRan'
+// A routing flag, no visitor data: never makes a page per-visitor (#5012).
+_registerFrameworkLocal(ROUTE_MIDDLEWARE_RAN)
 
 /** Route-record field the generated route module sets (server graph only). */
 interface OgRecord {

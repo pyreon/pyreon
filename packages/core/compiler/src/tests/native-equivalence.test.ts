@@ -635,6 +635,57 @@ describe('JS syntax and optional native parity — export forms', () => {
   test('export const with signal', () => compare('export const view = <div>{count()}</div>'))
 })
 
+describe('JS syntax and optional native parity — compiled conditional branch (_cond)', () => {
+  // Every `_cond` encoding and fallback; exact emits are in cond-branch-emit.test.ts.
+  for (const src of [
+    `const App = (props) => <For each={props.rows} by={(r) => r.id}>{(row) => <tr><td>{row.done() ? <span class="d">done</span> : <em>todo</em>}</td></tr>}</For>`,
+    `const App = (props) => <For each={props.rows} by={(r) => r.id}>{(row) => <p><b/>{row.done() && <i>a</i>}</p>}</For>`,
+    `const App = (props) => <div>{props.n > 5 ? <i class={props.c}>a</i> : <Comp v={props.v}/>}</div>`,
+    `const App = (props) => <div>{props.on ? <>a<b/></> : "none"}{props.on ? 3 : undefined}</div>`,
+    `const App = (props) => <div>{props.on ? <input class="big"/> : <circle r="1"></circle>}</div>`,
+    `const App = (props) => <div>{props.on ? <button onClick={mk(props.x)}>b</button> : null}</div>`,
+    `const App = (props) => <div>{props.on ? <i {...props}>b</i> : null}{props.on ? a() : <b/>}{props.x || <b/>}</div>`,
+    `const App = (props) => <div>{props.on ? <i>a</i> : props.x ? <b>b</b> : null}</div>`,
+    `const App = (props) => <svg><g>{props.on ? <circle r="1"/> : null}</g></svg>`,
+    // the conservative eager rule (final review of #5041) and the async arrow form
+    `const App = (props) => <div>{props.on ? <span title={store.label}>{store.label}</span> : null}{props.on ? <L t={new B().x} u={a?.b} v={tag\`x\`} w={[...l]} k={'k' in s}/> : null}</div>`,
+    `const App = (props) => <div>{props.on ? <ui.Panel/> : null}{props.on ? <L t={\`a\${loc}\`} s={{ c: 'r', [k]: 1 }} f={() => s.x} n={-loc + 1}/> : null}</div>`,
+    `const App = (props) => <div>{async () => (props.on ? <i>a</i> : null)}{() => (props.on ? <i>a</i> : null)}</div>`,
+    // review 3: update / class expressions are dynamic in both backends; exported
+    // classes and class expressions are walked by both
+    `const App = (props) => <div>{props.on ? <b title={x++}>x</b> : null}{props.on ? <b title={class { static { v() } }}>x</b> : null}<i title={x++} data-c={class {}}>y</i></div>`,
+    `export class K { #p = 1; r() { return <div>{on() ? <b title={this.#p}>x</b> : null}</div> } }`,
+    `export default class { static s = <i title={k}>s</i>; r() { return <p title={k}>x</p> } }`,
+    `const KC = class { #q() {} static { this.t = <b title={k}>t</b> } r(on) { return <div>{on() && <i>{k}</i>}</div> } }`,
+  ]) {
+    it(src.slice(0, 80), () => compare(src))
+  }
+  it('known signals (bare and called tests)', () => {
+    compareWithSignals(`const App = () => <div>{on ? <i>a</i> : null}{on() && <b>b</b>}</div>`, ['on'])
+  })
+  // Parity audit of #5041. A signal-method reference as the test: the JS
+  // isDynamic cache, keyed by start offset, handed `sig` the conditional's
+  // verdict (now keyed by node identity in both backends).
+  it('a signal-method reference test (`sig.set`, `sig?.set`)', () => {
+    compareWithSignals(`const App = (props) => <div>{sig.set && <Comp v={props.v}/>}{sig?.set ? <i>a</i> : null}</div>`, ['sig'])
+  })
+  // A JSX spread child reads its expression (Rust used to miss it).
+  it('a spread child under a method-reference test', () => {
+    compareWithSignals(`const App = (props) => <div>{sig?.set ? <i>{...props.kids}</i> : null}{true ? <i>{...props.kids}</i> : null}</div>`, ['sig'])
+  })
+  // Rust panicked (a reversed splice range) when an auto-call insertion sat at
+  // the end of a preserved hole.
+  it('an auto-called signal at the end of a conditional hole (Rust panic)', () => {
+    for (const src of [
+      `const App = () => <div>{a?.() ? <b>s</b> : x}</div>`,
+      `const App = () => <div>{!on() ? <b>s</b> : x}</div>`,
+      `const App = () => <div>{on() ? <b>s</b> : x}</div>`,
+    ]) {
+      compareWithSignals(src, ['on', 'a', 'other', 'x'])
+    }
+  })
+})
+
 describe('JS syntax and optional native parity — control flow', () => {
   test('if statement before JSX', () =>
     compare(`
@@ -2830,20 +2881,21 @@ describe('`_mountSlot` sole-slot verdict (both backends)', () => {
   it('a sole accessor slot carries `, true`', () => {
     expect(
       both(`const A = () => <b>{() => (s() ? <>{() => t()}<input /></> : <i/>)}</b>`),
-    ).toContain('__p0, true)')
+      // A conditional with pure arms lowers to `_cond`, whose sole flag is `1`.
+    ).toMatch(/__p0, (true|1)\)/)
   })
   it('a `{null}` sibling makes the slot NOT sole (SSR marks it)', () => {
     const js = both(`const A = () => <main>{null}{() => (s() ? <input /> : <i/>)}</main>`)
     expect(js).toContain('__root, __p0)')
-    expect(js).not.toContain(', true)')
+    expect(js).not.toMatch(/, (true|1)\)/)
   })
   it('a fragment-wrapped slot is NOT sole', () => {
-    expect(both(`const A = () => <span><>{() => (s() ? <b/> : <i/>)}</></span>`)).not.toContain(
-      ', true)',
+    expect(both(`const A = () => <span><>{() => (s() ? <b/> : <i/>)}</></span>`)).not.toMatch(
+      /, (true|1)\)/,
     )
   })
   it('a slot with a static sibling before it is NOT sole', () => {
-    expect(both(`const A = () => <p><i/>{() => (s() ? <b/> : <u/>)}</p>`)).not.toContain(', true)')
+    expect(both(`const A = () => <p><i/>{() => (s() ? <b/> : <u/>)}</p>`)).not.toMatch(/, (true|1)\)/)
   })
   it('a wrapped `props.children` sole slot carries `, true`', () => {
     expect(both(`const C = (props) => <div class="c">{props.children}</div>`)).toContain(

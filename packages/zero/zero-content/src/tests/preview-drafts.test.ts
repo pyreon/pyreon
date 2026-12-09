@@ -22,11 +22,11 @@ describe('preview mode includes drafts in production (getCollection({ request })
     const enable = await createPreviewHandler({ secret: SECRET, token: 't'.repeat(32) })({
       req: new Request('https://x.test/api/preview?token=' + 't'.repeat(32)),
       url: new URL('https://x.test/api/preview?token=' + 't'.repeat(32)),
-      path: '/api/preview', headers: new Headers(), locals: {},
+      path: '/api/preview', headers: new Headers(), locals: {}, islandLocals: {},
     }) as Response
     const cookie = enable.headers.getSetCookie()[0]!.split(';')[0]!
     const req = new Request('https://x.test/blog', { headers: { cookie: valid ? cookie : `${cookie}x` } })
-    await previewMiddleware({ secret: SECRET })({ req, url: new URL(req.url), path: '/blog', headers: new Headers(), locals: {} })
+    await previewMiddleware({ secret: SECRET })({ req, url: new URL(req.url), path: '/blog', headers: new Headers(), locals: {}, islandLocals: {} })
     return req
   }
 

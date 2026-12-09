@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/create-zero",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Create a new Pyreon project — invoke as `create-pyreon-app` (canonical) or `create-zero` (alias)",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/zero/create-zero#readme",
@@ -34,6 +34,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@pyreon/ai-guidance": "workspace:*",
     "@pyreon/ansi": "workspace:*",
     "@pyreon/compiler": "workspace:*",
     "@pyreon/lint": "workspace:*",

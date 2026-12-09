@@ -1905,9 +1905,9 @@
      "href": "/docs/auth",
      "productId": "auth",
      "badge": {
-      "kind": "new",
-      "text": "next release",
-      "source": "00-brief/facts.md \"Version\" (@pyreon/auth is in release PR #3888, not on npm); `npm view @pyreon/auth` returned 404 on 2026-11-11"
+      "kind": "preview",
+      "text": "experimental",
+      "source": "docs/src/content/docs/auth.md (:::warning \"Experimental\"); stability-and-direction.md Experimental list; on npm since 0.54.0"
      }
     },
     {
@@ -3138,10 +3138,6 @@
     "productId": null,
     "package": "@pyreon/testing",
     "note": "Only the generated reference/testing.md; guides/testing.md covers testing apps but not the package API in prose."
-   },
-   {
-    "productId": "auth",
-    "note": "auth.md exists and reads as installable (npm install @pyreon/auth), but the package is not on npm yet: the page needs a next-release callout until it publishes."
    }
   ],
   "statusLabelConflicts": [

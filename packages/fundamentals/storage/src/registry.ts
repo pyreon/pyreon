@@ -1,4 +1,4 @@
-import { getCurrentScope, isServer, onScopeDispose } from '@pyreon/reactivity'
+import { getCurrentScope, onScopeDispose } from '@pyreon/reactivity'
 import type { StorageOptions, StorageSignal } from './types'
 
 // ─── Signal Registry ─────────────────────────────────────────────────────────
@@ -44,26 +44,35 @@ export interface RegistryEntry<T = unknown> {
 // concurrency case, and this cache sat ABOVE it and short-circuited the read —
 // the seam was correct and unreachable past request #1.
 //
-// So this mirrors `@pyreon/store`'s registry EXACTLY: a `getRegistry()`
-// indirection plus, under `isServer`, a `globalThis` setter that
-// @pyreon/runtime-server picks up lazily inside `runWithRequestContext` /
-// `renderToString` / `renderToStream`. Neither package imports the other.
+// So this mirrors `@pyreon/store`'s registry: a `getRegistry()` indirection
+// that asks @pyreon/runtime-server's `__PYREON_REQUEST_REGISTRY__` resolver for
+// the active request's map on EVERY access (load order does not matter), and
+// uses the process default outside a request. Neither package imports the
+// other.
 const _defaultRegistry = new Map<string, unknown>()
-let _registryProvider: () => Map<string, unknown> | undefined = () => _defaultRegistry
+
+// Default: the active server request's map, from the resolver
+// `@pyreon/runtime-server` publishes on `globalThis`, else (undefined) the
+// process default. Called only when the slot holds a FUNCTION: in a browser,
+// markup with `id="__PYREON_REQUEST_REGISTRY__"` makes that global resolve to
+// the element (named access on Window), and calling it threw on every access
+// (#5067 review M2; the #4765 class).
+let _registryProvider: () => Map<string, unknown> | undefined = () => {
+  const resolve: unknown = (globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }).__PYREON_REQUEST_REGISTRY__
+
+  return typeof resolve === 'function' ? (resolve as (n: string) => Map<string, unknown> | undefined)('storage') : undefined
+}
 
 /**
- * Override the storage registry provider.
- * Called by @pyreon/runtime-server to inject a per-request isolated registry so
- * cached storage/cookie signals never leak between concurrent SSR requests.
+ * Override the storage registry provider (an explicit, custom per-request
+ * registry). Not needed with @pyreon/runtime-server, which isolates the
+ * registry per request by itself.
  *
  * A provider returns `undefined` to mean "no request scope here — use the
- * process default". That is load-bearing, not a detail: an ALS-backed provider
- * is out of scope for every call that is not inside a render, and the obvious
- * spelling (`() => als.getStore() ?? new Map()`) fabricates a THROWAWAY map for
- * those calls, so a signal created outside a render would be dropped on the
- * next read — breaking the refcount contract `retainEntry`/`releaseWithOwner` rely
- * on. `undefined` keeps the pre-isolation behaviour exactly where isolation has
- * nothing to say.
+ * process default". That is load-bearing: the obvious spelling
+ * (`() => als.getStore() ?? new Map()`) fabricates a THROWAWAY map outside a
+ * request, so a signal created there would be dropped on the next read —
+ * breaking the refcount contract `retainEntry`/`releaseWithOwner` rely on.
  */
 export function setRegistryProvider(
   fn: () => Map<string, unknown> | undefined,
@@ -73,29 +82,6 @@ export function setRegistryProvider(
 
 function getRegistry(): Map<string, unknown> {
   return _registryProvider() ?? _defaultRegistry
-}
-
-/**
- * Publish the setter on a `globalThis` seam so the SSR renderer wires
- * per-request isolation WITHOUT anyone remembering to. Same shape and same
- * reason as `@pyreon/store`'s `__PYREON_STORE_SET_REGISTRY_PROVIDER__` and
- * styler's `__PYREON_STYLER_COLLECT__`: an opt-in hook that N call sites must
- * remember to wire is a silent-hole generator, so the safe behaviour is the
- * DEFAULT at the shared choke point. `@pyreon/server` and `@pyreon/zero` own
- * the server and neither depends on `@pyreon/storage`, so nobody upstream
- * COULD have opted in.
- *
- * Server-only: in a browser one process serves one user, so the module-level
- * registry is correct and this costs nothing.
- */
-if (isServer) {
-  ;(
-    globalThis as {
-      __PYREON_STORAGE_SET_REGISTRY_PROVIDER__?: (
-        fn: () => Map<string, unknown> | undefined,
-      ) => void
-    }
-  ).__PYREON_STORAGE_SET_REGISTRY_PROVIDER__ = setRegistryProvider
 }
 
 // The per-request map holds TWO kinds of value, under disjoint key prefixes:
@@ -132,6 +118,7 @@ export function getScopedMap<V>(namespace: string): Map<string, V> {
     scoped = new Map<string, V>()
     registry.set(key, scoped)
   }
+
   return scoped
 }
 
@@ -233,6 +220,7 @@ export function getEntriesByBackend(backend: string): RegistryEntry[] {
     const entry = value as RegistryEntry
     if (entry.backend === backend) entries.push(entry)
   }
+
   return entries
 }
 
@@ -255,6 +243,7 @@ function sameValue(a: unknown, b: unknown): boolean {
       return true
     }
   }
+
   return false
 }
 
@@ -274,6 +263,7 @@ function firstDifference(
     if (typeof a === 'function' && typeof b === 'function') continue
     if (!sameValue(a, b)) return `\`${name}\` option`
   }
+
   return null
 }
 

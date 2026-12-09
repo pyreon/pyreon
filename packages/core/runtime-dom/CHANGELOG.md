@@ -1,5 +1,16 @@
 # @pyreon/runtime-dom
 
+## 0.56.0
+
+### Patch Changes
+
+- [#5058](https://github.com/pyreon/pyreon/pull/5058) [`3f752c4`](https://github.com/pyreon/pyreon/commit/3f752c49f23555c01d6706046bbd5d4b5ab2ec88) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Reference fixes, no runtime change. `@pyreon/runtime-dom`'s API reference (and the MCP `get_api` tool) now documents `onHydrationMismatch`, the telemetry hook for hydration mismatches, which shipped in 0.52.0 without an entry. The `cspMiddleware` JSDoc example in `@pyreon/zero` imports it from `@pyreon/zero/csp`, the only entry that exports it, instead of `@pyreon/zero`.
+
+- [#4918](https://github.com/pyreon/pyreon/pull/4918) [`3c97260`](https://github.com/pyreon/pyreon/commit/3c97260287d95c3a372eefcbc8defd8c8c2ca4e8) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A reactive boundary (`<Show>`, `{() => …}`) allocates fewer objects. It no longer creates its own sentinel symbol or no-op cleanup closures, and no longer wraps its cleanup call in a closure. No behaviour change.
+- Updated dependencies [[`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`6065c87`](https://github.com/pyreon/pyreon/commit/6065c87a5b48a670205c6496655665ae7679e91c), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/reactivity@0.56.0
+  - @pyreon/core@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

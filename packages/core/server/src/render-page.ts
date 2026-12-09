@@ -47,7 +47,7 @@ import {
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
 import { runWithRequestContext } from '@pyreon/runtime-server'
-import { provideRequestLocals, useRequestLocals } from './middleware'
+import { provideRequestLocals } from './locals'
 
 /**
  * The router `renderPage` renders against: `createRouter(...)`'s instance or
@@ -201,14 +201,19 @@ export type RenderPageResult =
  * (loaders observe per-request context/store isolation). A preload
  * rejection that is not a `redirect()` rethrows to the caller's error
  * handling (handler → 500, SSG → `errors[]`, dev → Vite error overlay).
+ *
+ * `router` may be a function that creates it: it is then created inside the
+ * render's own request frame, so its computeds belong to the render (a server
+ * entry's handler frame ends before a page it renders may).
  */
 export async function renderPage(
   App: ComponentFn,
-  router: RenderablePageRouter,
+  routerOrFactory: RenderablePageRouter | (() => RenderablePageRouter),
   path: string,
   options: RenderPageOptions = {},
 ): Promise<RenderPageResult> {
   return runWithRequestContext(async () => {
+    const router = typeof routerOrFactory === 'function' ? routerOrFactory() : routerOrFactory
     if (options.locals) provideRequestLocals(options.locals)
 
     try {
@@ -244,7 +249,7 @@ export async function renderPage(
     // 'nonce-…'` policy admits them. Empty at SSG build / no-CSP → no attribute
     // (byte-identical to before). Sanitized to a bare token so it can never
     // break out of the attribute.
-    const rawNonce = useRequestLocals().cspNonce
+    const rawNonce = options.locals?.cspNonce
     const cspNonce
       = typeof rawNonce === 'string' && rawNonce ? rawNonce.replace(/["'<>\s]/g, '') : undefined
     const nonceAttr = cspNonce ? ` nonce="${cspNonce}"` : ''

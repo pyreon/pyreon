@@ -1,7 +1,5 @@
 # AGENTS.md
 
-A generic AI-agent instruction file picked up by Aider, Continue.dev, and various editor agents that read `AGENTS.md` at the project root.
-
-This is a Pyreon Zero project. Do not use React patterns (no useState / useEffect / className).
+This is a Pyreon Zero project: a signal-based, full-stack framework. It is not React — follow the rules below rather than React habits. Codex, Cursor, Copilot, Gemini, Aider and other agents read this file.
 
 {{principles}}

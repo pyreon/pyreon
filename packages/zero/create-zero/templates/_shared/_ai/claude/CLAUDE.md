@@ -1,5 +1,5 @@
-# Project
+# CLAUDE.md
 
-This project uses Pyreon Zero, a signal-based full-stack meta-framework. Do NOT use React patterns.
+This is a Pyreon Zero project: a signal-based, full-stack framework. It is not React — follow the rules below rather than React habits.
 
 {{principles}}

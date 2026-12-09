@@ -1,5 +1,16 @@
 # @pyreon/schedule
 
+## 0.56.0
+
+### Patch Changes
+
+- [#4999](https://github.com/pyreon/pyreon/pull/4999) [`ec49bc6`](https://github.com/pyreon/pyreon/commit/ec49bc6f0e3369dcbbe9866e50a2ece90ffd4be7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The API reference now says `openingWindows` and `SpecialHours` in `@pyreon/schedule`, and `openingWindows` from `@pyreon/schedule/fp`, were added in 0.55.0, the first release that has them. Before, it said 0.53.0, which was the default for every entry. The manifests of `@pyreon/calendar`, `@pyreon/money`, `@pyreon/schedule` and `@pyreon/upload` now let an entry set its own `since` instead of always getting the package default (0.53.0, the version each package was first published at). The entries added since 0.55.0 (`applyDocumentAttrs` and `prepareDocumentAttrs` in `@pyreon/head`, `CommandError` and `palette.retry` in `@pyreon/command`, `preferredLocales` and `matchLocale` in `@pyreon/i18n`) now carry `since: 'next'`, which the Version PR replaces with the version being released.
+
+- [#5057](https://github.com/pyreon/pyreon/pull/5057) [`2d84f6e`](https://github.com/pyreon/pyreon/commit/2d84f6ed47caad2135ea527a548012b22d2448e4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Expanding recurrence rules is 1.5× to 5× faster with the same occurrences. An n-th weekday of the month (`-1FR`, `2TU`) is computed from the month's first and last weekday instead of testing every day of the month; rules filtered by weekday alone no longer convert each candidate day to a calendar date; and occurrences are written as ISO strings from a two-digit table.
+- Updated dependencies [[`c871126`](https://github.com/pyreon/pyreon/commit/c8711268de71c4c32e8beb5f04307a22c1bb6dd6), [`a33c82d`](https://github.com/pyreon/pyreon/commit/a33c82dfbe3cff179ee4c252f50ead3a570ac4ab), [`35dd3c5`](https://github.com/pyreon/pyreon/commit/35dd3c59a4c1532b216dcf620af43a852e887bcb), [`6065c87`](https://github.com/pyreon/pyreon/commit/6065c87a5b48a670205c6496655665ae7679e91c), [`d23e1ea`](https://github.com/pyreon/pyreon/commit/d23e1ea735b56e7d266dcbbf90ccc331b0d415d9), [`381fe30`](https://github.com/pyreon/pyreon/commit/381fe3070225fcb81e42fcb90cf851bb8baecb55)]:
+  - @pyreon/time@0.56.0
+  - @pyreon/reactivity@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

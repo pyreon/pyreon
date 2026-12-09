@@ -9,3 +9,18 @@
  */
 export { _setStreamFlushBytes } from './stream-flush'
 export { _renderPosition, type RenderSlot } from './render-position'
+export {
+  _detachedRunner,
+  _holdEventStream,
+  _holdResponseBody,
+  _markPerVisitor,
+  _openHandlerScope,
+  _privateCacheControl,
+  _privateHeaders,
+  _privateResponse,
+  _releaseResponseBody,
+  _requestPerVisitor,
+  type HandlerScope,
+  PER_VISITOR_HEADER,
+  _withHandlerScope,
+} from './request-scope'
