@@ -262,10 +262,10 @@ describe('createApp — PR-S1 RouterProvider unwrap regression', () => {
   })
 })
 
-// Round 7 (#5084 follow-up): a production app heard nothing of a failed
-// navigation — the router's own report is dev-only and createApp passed no
-// onError. zero now wires a default that logs in production, unless the app
-// supplies its own.
+// A production app heard nothing of a failed navigation (the router's own
+// report is dev-only and createApp passed no onError), and a throwing loader
+// was silent in development too. zero wires a default that logs every
+// failure kind in every environment, unless the app supplies its own.
 describe('createApp — navigation errors reach a reporter', () => {
   const failing = (): RouteRecord[] => [
     { path: '/', component: () => null },
@@ -278,8 +278,9 @@ describe('createApp — navigation errors reach a reporter', () => {
     },
   ]
 
-  it('logs a failing loader in production through a constant format string', async () => {
-    vi.stubEnv('NODE_ENV', 'production')
+  for (const env of ['production', 'development', 'test'] as const) {
+  it(`logs a failing loader (NODE_ENV=${env}) through a constant format string`, async () => {
+    vi.stubEnv('NODE_ENV', env)
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const { router } = createApp({ routes: failing(), routerMode: 'hash', url: '/' })
@@ -294,6 +295,7 @@ describe('createApp — navigation errors reach a reporter', () => {
       vi.unstubAllEnvs()
     }
   })
+  }
 
   it('an app-supplied onError replaces the default', async () => {
     vi.stubEnv('NODE_ENV', 'production')

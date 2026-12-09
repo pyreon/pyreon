@@ -340,3 +340,49 @@ describe('a throwing Back/Forward traversal is reported', () => {
     }
   })
 })
+
+// Round 8: a Back/Forward step that throws is reported AND the URL is put
+// back where the app is, exactly as a refused traversal (a guard returning
+// false) does.
+describe('a throwing Back/Forward step restores the URL', () => {
+  for (const [label, step] of [
+    ['route middleware', 'middleware'],
+    ['beforeEnter', 'beforeEnter'],
+  ] as const) {
+    it(`${label} that throws: the route and the URL stay where the app is`, async () => {
+      let explode = false
+      const boom = (): never => {
+        throw new Error('step exploded')
+      }
+      const routes: RouteRecord[] = [
+        { path: '/', component: Noop },
+        {
+          path: '/t',
+          component: Noop,
+          ...(step === 'middleware'
+            ? { middleware: () => (explode ? boom() : undefined) }
+            : { beforeEnter: () => (explode ? boom() : true) }),
+        },
+        { path: '/other', component: Noop },
+      ]
+      window.history.replaceState(null, '', '/')
+      const router = createRouter({ routes, mode: 'history', onError: () => undefined })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await router.push('/t')
+        await router.push('/other')
+        explode = true
+        simulateBack('/t')
+        await flush(10)
+        expect(router.currentRoute().path).toBe('/other')
+        expect(window.location.pathname).toBe('/other')
+      } finally {
+        warn.mockRestore()
+        consoleError.mockRestore()
+        router.destroy()
+        window.history.replaceState(null, '', '/')
+      }
+    })
+  }
+})

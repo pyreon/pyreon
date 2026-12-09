@@ -771,12 +771,15 @@ function renderInitialFailure(route: ResolvedRoute, error: unknown): VNodeChild 
   for (let i = route.matched.length - 1; i >= 0; i--) {
     const ErrorComponent = route.matched[i]?.errorComponent
     if (ErrorComponent) {
-      return h(ErrorComponent as ComponentFn, {
-        error,
-        reset: () => {
+      // The same props as every other error path: the route props plus
+      // `error` and `reset` (here a reload: the route's code did not load).
+      const routeProps: RouteProps = { params: route.params, query: route.query, meta: route.meta }
+      return h(
+        ErrorComponent as ComponentFn,
+        withError(routeProps, error as Error, () => {
           if (isClient) window.location.reload()
-        },
-      })
+        }),
+      )
     }
   }
 

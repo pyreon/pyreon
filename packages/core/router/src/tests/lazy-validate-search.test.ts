@@ -308,6 +308,61 @@ describe('lazyValidateSearch', () => {
     }
   })
 
+  // Round 8: the error state belongs to the failed initial navigation only.
+  // The first route that commits replaces it (a no-match page, then home).
+  it('the error state clears on the first commit after it', async () => {
+    const { validator } = lazyValidator(1, FAILS_FOR_GOOD)
+    const routes: RouteRecord[] = [home, { path: '/s', component: () => h('p', null, 'SECRET'), validateSearch: validator }]
+    window.history.replaceState(null, '', '/s')
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
+    try {
+      router = createRouter({ routes, mode: 'history', onError: () => undefined })
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+      await pastRetries(router.isReady())
+      await vi.advanceTimersByTimeAsync(10)
+      expect(el.querySelector('[role="alert"]')).not.toBeNull()
+      await router.push('/nomatch')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(el.querySelector('[role="alert"]')).toBeNull()
+      await router.push('/')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(el.textContent).toBe('home')
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
+  it("the route's errorComponent gets the same props as every error page (params, query, error, reset)", async () => {
+    const { validator } = lazyValidator(1, FAILS_FOR_GOOD)
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/s',
+        component: () => h('p', null, 'SECRET'),
+        validateSearch: validator,
+        errorComponent: ((p: { query: Record<string, string>; reset: unknown }) =>
+          h('p', { class: 'mine' }, `page=${p.query.page} reset=${typeof p.reset}`)) as ComponentFn,
+      },
+    ]
+    window.history.replaceState(null, '', '/s?page=7')
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
+    try {
+      router = createRouter({ routes, mode: 'history', onError: () => undefined })
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+      await pastRetries(router.isReady())
+      await vi.advanceTimersByTimeAsync(10)
+      expect(el.querySelector('.mine')?.textContent).toBe('page=7 reset=function')
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
   // Round 7 (3): a stale chunk on the hydrating client reloads ONCE (no
   // report: the reload is the remedy); the reloaded document, still failing
   // within the window, reports exactly once instead of reloading again.

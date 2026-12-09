@@ -235,6 +235,14 @@ export function startClient(options: StartClientOptions) {
   //
   // Runs immediately AFTER the mount/hydrate, exactly as before — it is invoked
   // from `hydrateOrMount` so that ordering survives the pre-resolution await.
+  //
+  // The router treats this replay as the FIRST navigation of the document: on
+  // an SPA cold start it supersedes the router's own initial pipeline, and a
+  // failure before anything is on screen gets the initial navigation's
+  // handling (error state, one report, a stale chunk reloads once). After the
+  // initial navigation already failed (the hydration path ran it through
+  // `preloadComponents`), the router cancels the replay without a second
+  // attempt.
   const runInitialLoadersIfNeeded = (): void => {
     if (hasSSRLoaderData) return
     router.replace(currentPath).catch((err: unknown) => {

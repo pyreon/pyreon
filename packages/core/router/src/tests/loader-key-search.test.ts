@@ -484,6 +484,37 @@ describe('the default loader key is the query parameters the loader read', () =>
     expect(runs).toEqual(['run', 'run', 'run'])
   })
 
+  // Round 8: the scan must never turn a successful loader into a loader
+  // error. A Proxy whose traps throw is unproven: the whole query.
+  it('a Proxy in the data whose traps throw: the loader still succeeds, keyed on the whole query', async () => {
+    const runs: string[] = []
+    const hostile = new Proxy(
+      {},
+      {
+        ownKeys() {
+          throw new Error('trap exploded')
+        },
+      },
+    )
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/px',
+        component: () => h('p', null, 'px'),
+        loader: async () => {
+          runs.push('run')
+          return { hostile }
+        },
+      },
+    ]
+    start(routes, '/')
+    expect(await router!.push('/px?page=1')).toBe('committed')
+    expect((router as RouterInstance)._loaderData.get(routes[1]!)).toEqual(expect.objectContaining({ hostile }))
+    await router!.push('/px?page=2')
+    await settle()
+    expect(runs).toEqual(['run', 'run'])
+  })
+
   it('a view under a symbol key is found', async () => {
     const tag = Symbol('q')
     const runs: string[] = []

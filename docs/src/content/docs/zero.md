@@ -262,7 +262,7 @@ fs-router emits `_layout.tsx` as a **parent route**. Do **not** also pass it via
 
 `startClient({ routes, trailingSlash })` (and `createApp`) forward `trailingSlash: 'strip' | 'add' | 'ignore'` to the client router (default `'strip'`). An app that is deployed as SSG directories (`<route>/index.html`, the default `ssg.format`) to a plain static host can pass `'add'`, so the URL the router writes is the one the host serves without a redirect.
 
-`startClient({ routes, onError })` (and `startClientLazy`, `createApp`) forward `onError` to the router: it hears of a loader that throws, a route whose code did not load, and a Back/Forward step that threw. Without one, zero wires a default that logs `[Pyreon] Navigation to "<path>" failed:` with the error in production builds (the router reports these itself in development), so a failed navigation is never silent. Pass your own to send them to an error tracker; return `false` from it to cancel the navigation of a throwing loader.
+`startClient({ routes, onError })` (and `startClientLazy`, `createApp`) forward `onError` to the router: it hears of a loader that throws, a route whose code did not load, and a Back/Forward step that threw. Without one, zero wires a default that logs every one of them as `[Pyreon] Navigation to "<path>" failed:` with the error, through `console.error`, in development and production alike (in development the router may also print its own, more detailed message for route code that did not load). Pass your own to send them to an error tracker; return `false` from it to cancel the navigation of a throwing loader.
 
 ### Route Groups
 

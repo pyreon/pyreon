@@ -189,10 +189,17 @@ function scanLoaderResult(
   if (view !== null && data === view) return { data: { ...raw }, dependsOnAll: true }
   if (typeof data === 'function') return { data, dependsOnAll: true }
   if (data === null || typeof data !== 'object' || provenInert.has(data)) return { data, dependsOnAll: false }
-  const { dependsOnAll, frozen } = walkLoaderResult(data, view, raw)
-  if (!dependsOnAll && frozen) provenInert.set(data, true)
+  let walked: { dependsOnAll: boolean; frozen: boolean }
+  try {
+    walked = walkLoaderResult(data, view, raw)
+  } catch {
+    // A Proxy whose traps throw (or a revoked one): unproven, so the whole
+    // query — never a successful loader turned into a loader error.
+    return { data, dependsOnAll: true }
+  }
+  if (!walked.dependsOnAll && walked.frozen) provenInert.set(data, true)
 
-  return { data, dependsOnAll }
+  return { data, dependsOnAll: walked.dependsOnAll }
 }
 
 /** What one own property of scanned loader data is (see {@link scanLoaderResult}). */
@@ -274,8 +281,10 @@ function loadDocument(href: string, replace: boolean): void {
   if (w === undefined) return
   const loc = w.location
   if (href.split('#')[0] === loc.href.split('#')[0]) {
-    // Keep the fragment: put it on the current entry, then reload it.
-    if (href !== loc.href) w.history.replaceState(w.history.state, '', href)
+    // A target that names its OWN fragment puts it on the current entry
+    // first. One without (a Back/Forward target is path + search) keeps the
+    // fragment the browser already shows.
+    if (href.includes('#') && href !== loc.href) w.history.replaceState(w.history.state, '', href)
     loc.reload()
   } else if (replace) loc.replace(href)
   else loc.assign(href)
@@ -1154,9 +1163,32 @@ export function createRouter<TNames extends string = string>(
       // traversal does not undo the URL the load is going to.
       if (url.origin === window.location.origin) return applyRedirect(url.href, replace, depth + 1)
     }
+    // Nothing approved is on screen yet (the initial gate is shut, nothing
+    // committed): this navigation IS the first one — zero's cold-start replay
+    // of the URL on screen supersedes the router's own initial pipeline.
+    if (isClient && _commitCount === 0 && initialGate.peek()) {
+      firstNavigationFailed(error, path)
+      return 'cancelled'
+    }
     reportNavigationFailure(error, path)
 
     return 'cancelled'
+  }
+
+  /**
+   * The FIRST navigation failed before anything committed, whichever pipeline
+   * ran it (the router's initial pipeline, or a navigation that superseded it,
+   * such as zero's cold-start replay). One outcome for both: a stale chunk on
+   * the URL on screen reloads the document once (this tab, this URL, a
+   * minute); otherwise the app hears of it ONCE (`onError`, the dev console)
+   * and RouterView renders the error state instead of a blank page.
+   */
+  function firstNavigationFailed(error: unknown, path: string): void {
+    if (staleReloadStarted) return
+    if (isStaleChunk(error) && path === initialPath && reloadForStaleChunk(path)) return
+    if (initialError.peek() !== null) return
+    reportNavigationFailure(error, path)
+    initialError.set({ error })
   }
 
   /** A navigation (or the initial one) failed before its guards: tell the app. */
@@ -1316,7 +1348,12 @@ export function createRouter<TNames extends string = string>(
         },
         // A traversal's navigation that THROWS (a page answer it could not
         // load, a throwing step): reported, never an unhandled rejection.
-        (err: unknown) => reportNavigationFailure(err, target, 'traversal'),
+        (err: unknown) => {
+          // Nothing of the target committed: put the browser back where the
+          // app is, exactly as a refused traversal does.
+          if (currentPath.peek() !== target) onCancelled()
+          reportNavigationFailure(err, target, 'traversal')
+        },
       )
 
     return true
@@ -1655,7 +1692,12 @@ export function createRouter<TNames extends string = string>(
     // through the view itself or something that runs code (a function, a
     // getter, a Promise, a class instance — `ctx` itself carries a getter).
     // Found → the whole query; plain data keeps the narrow key.
-    const detached = scanLoaderResult(result, touched === null ? null : touched.query, loaderCtx.query)
+    // Server: skipped. The per-request router's cache is never read again
+    // (each request gets its own router), so the key is moot there and the
+    // scan would only add latency to every SSR request.
+    const detached = isClient
+      ? scanLoaderResult(result, touched === null ? null : touched.query, loaderCtx.query)
+      : { data: result, dependsOnAll: true }
     const key = cacheKeyAfterRun(record, route, detached.dependsOnAll ? 'all' : touched === null ? new Set<string>() : touched.done())
     // A read after the run (a getter over the view in the data, a closure over
     // `ctx`): the run depended on more than its key says — drop the entry,
@@ -1915,6 +1957,8 @@ export function createRouter<TNames extends string = string>(
       // screen is now one the pipeline approved.
       _commitCount++
       if (initialGate.peek()) initialGate.set(false)
+      // A route the pipeline approved replaces the initial failure's error state.
+      if (initialError.peek() !== null) initialError.set(null)
       // Publish the middleware chain's accumulated data BEFORE flipping the
       // path so any reactive reader waking up on the route change sees the
       // new navigation's data (empty when the chain had no middleware —
@@ -2218,6 +2262,13 @@ export function createRouter<TNames extends string = string>(
     // URL on screen), and the redirects that follow it.
     const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && redirectDepth === 0 && path === initialPath)
     if (coldStart) to._coldStart = true
+    // A cold-start replay of the URL on screen after the initial navigation
+    // already failed (reported, or a stale-chunk reload under way): one
+    // attempt chain and one report, never a second retry series.
+    if (coldStart && isClient && (staleReloadStarted || initialError.peek() !== null)) {
+      loadingSignal.update((n) => n - 1)
+      return 'cancelled'
+    }
     const from = currentRoute()
 
     const redirectTarget = resolveRedirect(to)
@@ -2456,10 +2507,7 @@ export function createRouter<TNames extends string = string>(
       // route; on the server it propagates (`preloadRoute` → an error
       // response).
       loadingSignal.update((n) => n - 1)
-      if (isClient && !staleReloadStarted) {
-        reportNavigationFailure(err, initialPath)
-        initialError.set({ error: err })
-      }
+      if (isClient) firstNavigationFailed(err, initialPath)
       throw err
     })
 

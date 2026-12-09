@@ -723,6 +723,36 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
   // target, so "the URL on screen" is the target itself. The refusal compares
   // against what the router SHOWS (its committed path): the traversal reaches
   // the document load, which reloads the URL on screen.
+  // Round 8: the Back/Forward target is path + search (no fragment). The
+  // reload must keep the fragment the browser shows, never replace the entry
+  // with a fragment-less URL first.
+  test('Back to an entry WITH a fragment reloads it with the fragment kept', async () => {
+    window.history.replaceState(null, '', '/')
+    const router = createRouter({ routes, mode: 'history' }) as RouterInstance
+    const a = observeAssign()
+    const reloads: string[] = []
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => void reloads.push(window.location.href))
+    let answer: () => Response = () => json({ data: {} })
+    const f = stubFetch(() => answer())
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await router.push('/docs?x=1#sec')
+      await router.push('/dash')
+      answer = refused
+      window.history.replaceState({ __pyreonIdx: 1 }, '', '/docs?x=1#sec')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      await vi.waitFor(() => expect(reloads).toEqual([`${window.location.origin}/docs?x=1#sec`]))
+      expect(a.calls).toEqual([])
+    } finally {
+      f.restore()
+      a.restore()
+      reload.mockRestore()
+      consoleError.mockRestore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
   test('Back to a server-loader page whose data answer is a page reloads it as a document', async () => {
     window.history.replaceState(null, '', '/')
     const router = createRouter({ routes, mode: 'history' }) as RouterInstance

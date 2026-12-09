@@ -54,24 +54,25 @@ export interface CreateAppOptions {
   /**
    * Navigation error hook, forwarded to `createRouter({ onError })`: a loader
    * that throws, a route whose code did not load, a Back/Forward step that
-   * threw. Default: {@link reportNavigationError}, which logs to the console
-   * in production (the router logs these itself in development). Pass your
-   * own to send them to an error tracker; return `false` to cancel the
+   * threw. Default: {@link reportNavigationError}, which logs every one of
+   * them with `console.error`, in development and production alike. Pass
+   * your own to send them to an error tracker; return `false` to cancel the
    * navigation of a throwing loader.
    */
   onError?: RouterOptions['onError'] | undefined
 }
 
 /**
- * zero's default navigation error hook. Without one a production app heard
- * nothing of a failed navigation: the router's own report is dev-only. A
- * constant format string, the path and the error as arguments.
+ * zero's default navigation error hook: every failure kind the router
+ * reports through `onError` (a throwing loader, route code that did not
+ * load, a throwing Back/Forward step) is logged, in every environment.
+ * Without it a production app heard nothing, and a throwing loader was
+ * silent in development too. A constant format string, the path and the
+ * error as arguments.
  */
 export function reportNavigationError(err: unknown, route: { path: string }): undefined {
-  if (process.env.NODE_ENV === 'production') {
-    // oxlint-disable-next-line no-console
-    console.error('[Pyreon] Navigation to "%s" failed:', route.path, err)
-  }
+  // oxlint-disable-next-line no-console
+  console.error('[Pyreon] Navigation to "%s" failed:', route.path, err)
 
   return undefined
 }
