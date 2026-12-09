@@ -654,7 +654,7 @@ describe('without queryReadKeys(): the whole query', () => {
 
 // Edges of the tracking view and the result scan.
 describe('queryReadKeys(): tracking edges', () => {
-  function route(loader: RouteRecord['loader']): RouteRecord[] {
+  function route(loader: NonNullable<RouteRecord['loader']>): RouteRecord[] {
     return [home, { path: '/e', component: () => h('p', null, 'e'), loader }]
   }
 
