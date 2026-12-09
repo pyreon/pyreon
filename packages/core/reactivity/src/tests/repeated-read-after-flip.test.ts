@@ -24,6 +24,7 @@ describe('repeated reads after a branch flip', () => {
         r += head() % 2 ? double() : inverse()
         peak = Math.max(peak, depCount(current))
       }
+
       return r
     })
     const seen: number[] = []

@@ -502,7 +502,7 @@ function shapeCase(section: string, P: ShapePrims): Case {
           const dispose = P.build(() => {
             for (const [inputs, outputs] of CREATE_SHAPES) {
               const sources = Array.from({ length: CREATE_GROUPS * inputs }, () => P.sig(1))
-              for (let g = 0; g < CREATE_GROUPS; g++)
+              for (let g = 0; g < CREATE_GROUPS; g++) {
                 for (let o = 0; o < outputs; o++) {
                   const c = P.comp(() => {
                     let t = 0
@@ -511,6 +511,7 @@ function shapeCase(section: string, P: ShapePrims): Case {
                   })
                   total += c()
                 }
+              }
             }
           })
           dispose()
