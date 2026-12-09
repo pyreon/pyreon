@@ -38,7 +38,7 @@
 import type { VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, getRedirectInfo, preloadRoute, resolveRoute } from '@pyreon/router'
+import { createRouter, getRedirectInfo, isNotFoundError, preloadRoute, resolveRoute } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { _registerFrameworkLocal } from '@pyreon/server/internal'
 import type { Middleware } from '@pyreon/server'
@@ -136,6 +136,8 @@ export async function renderRouteOgSvg(
       // A redirect (from a guard or a loader): an image endpoint does not
       // redirect; there is no card for this path.
       if (getRedirectInfo(err)) return null
+      // A guard's `notFound()`: no card (404 `no-store`), like the page.
+      if (isNotFoundError(err)) return null
       throw err
     }
     // No card (the endpoint answers 404 `no-store`) when the route's guards

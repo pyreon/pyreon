@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { isServer } from '@pyreon/reactivity'
 import { prefetchLoaderData, serializeLoaderData } from '../loader'
-import { notFound } from '../not-found'
+import { isNotFoundError, notFound } from '../not-found'
 import { getRedirectInfo, redirect } from '../redirect'
 import { preloadRoute, runServerLoaders } from '../server-loaders'
 import { createRouter } from '../router'
@@ -233,7 +233,7 @@ describe('runServerLoaders runs the guards first', () => {
   it('a cancelling guard is denied and runs no loader', async () => {
     const ran = { n: 0 }
     const router = createRouter({ routes: withGuard(() => false, ran), url: '/admin', mode: 'history' })
-    expect(await runServerLoaders(router, '/admin')).toEqual({ kind: 'denied' })
+    expect(await runServerLoaders(router, '/admin')).toEqual({ kind: 'denied', status: 403 })
     expect(ran.n).toBe(0)
   })
 
@@ -246,16 +246,20 @@ describe('runServerLoaders runs the guards first', () => {
     expect(ran.n).toBe(0)
   })
 
-  it('a throwing guard rejects and runs no loader', async () => {
+  it('a throwing guard answers guardError (decided where it was caught) and runs no loader', async () => {
     const warn = quietWarn()
     try {
       const ran = { n: 0 }
+      const outage = new Error('auth service down')
       const router = createRouter({
-        routes: withGuard(() => Promise.reject(new Error('auth service down')), ran),
+        routes: withGuard(() => Promise.reject(outage), ran),
         url: '/admin',
         mode: 'history',
       })
-      await expect(runServerLoaders(router, '/admin')).rejects.toThrow('auth service down')
+      expect(await runServerLoaders(router, '/admin')).toEqual({ kind: 'guardError', error: outage })
+      // The error object is not marked: a loader later throwing the same
+      // object is still a loader failure.
+      expect(Object.getOwnPropertySymbols(outage)).toEqual([])
       expect(ran.n).toBe(0)
     } finally {
       warn.mockRestore()
@@ -448,7 +452,7 @@ describe('runServerLoaders', () => {
       }, { n: 0 })
       for (let i = 0; i < 2; i++) {
         const router = createRouter({ routes, url: '/step2', mode: 'history' })
-        expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'denied' })
+        expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'denied', status: 403 })
       }
       const hits = warn.mock.calls.filter((c) => String(c[0]).includes('on a data request'))
       expect(hits).toHaveLength(1)
@@ -465,7 +469,7 @@ describe('runServerLoaders', () => {
     try {
       const path = '/step2?x=%c%o\n[INFO] forged\u0085\u2028\u2029'
       const router = createRouter({ routes: routesFor(() => false, { n: 0 }), url: path, mode: 'history' })
-      expect(await runServerLoaders(router, path)).toEqual({ kind: 'denied' })
+      expect(await runServerLoaders(router, path)).toEqual({ kind: 'denied', status: 403 })
       const hit = warn.mock.calls.find((c) => String(c[0]).includes('on a data request'))
       expect(String(hit?.[0])).not.toContain('%c')
       expect(hit?.[2]).toBe('/step2?x=%c%o?[INFO] forged???')
@@ -474,12 +478,12 @@ describe('runServerLoaders', () => {
     }
   })
 
-  it('a guard that throws notFound() answers unmatched (a server loader answers notFound)', async () => {
+  it("a guard's notFound() answers denied 404 (a server loader's answers notFound)", async () => {
     const warn = quietWarn()
     try {
       const ran = { n: 0 }
       const router = createRouter({ routes: routesFor(() => notFound(), ran), url: '/step2', mode: 'history' })
-      expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'unmatched' })
+      expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'denied', status: 404 })
       expect(ran.n).toBe(0)
     } finally {
       warn.mockRestore()
@@ -488,32 +492,31 @@ describe('runServerLoaders', () => {
 })
 
 describe('a guard that throws notFound() during SSR', () => {
-  it('puts the path in the not-found state (404) and runs no loader', async () => {
-    const warn = quietWarn()
-    try {
-      const ran = { n: 0 }
-      const router = createRouter({
-        routes: [
-          { path: '/', component: Page, notFoundComponent: Page, children: [] },
-          {
-            path: '/admin',
-            component: Page,
-            beforeEnter: () => notFound(),
-            loader: async () => {
-              ran.n++
-              return 1
-            },
+  it('preload rejects with it (hosts answer a bare 404) and runs no loader', async () => {
+    const ran = { n: 0 }
+    const router = createRouter({
+      routes: [
+        { path: '/', component: Page, notFoundComponent: Page, children: [] },
+        {
+          path: '/admin',
+          component: Page,
+          beforeEnter: () => notFound(),
+          loader: async () => {
+            ran.n++
+            return 1
           },
-        ],
-        url: '/admin',
-        mode: 'history',
-      })
-      await expect(preloadRoute(router, '/admin')).resolves.toBeUndefined()
-      expect(ran.n).toBe(0)
-      expect(router.currentRoute().isNotFound).toBe(true)
-      expect(gateOf(router)).toBe(false)
-    } finally {
-      warn.mockRestore()
-    }
+        },
+      ],
+      url: '/admin',
+      mode: 'history',
+    })
+    const err = await preloadRoute(router, '/admin').then(
+      () => null,
+      (e: unknown) => e,
+    )
+    expect(isNotFoundError(err)).toBe(true)
+    expect(ran.n).toBe(0)
+    expect(gateOf(router)).toBe(true)
+    expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual({})
   })
 })

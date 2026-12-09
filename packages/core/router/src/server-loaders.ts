@@ -28,14 +28,9 @@ import type { ResolvedRoute, RouteRecord, Router, RouterInstance } from './types
  */
 export async function preloadRoute(router: Router, path: string, request?: Request): Promise<void> {
   const r = router as unknown as RouterInstance
-  if (!(await r.preloadComponents(path))) {
-    // A guard's `notFound()`: the URL renders what an unmatched URL renders,
-    // so the loaders of THAT chain (the app's top-level layouts) run, as they
-    // do for an unmatched URL. A cancelled route runs none.
-    const current = r.currentRoute()
-    if (r._unmatchedPath.peek() === current.path) await runChainLoaders(r, current, request)
-    return
-  }
+  // A route the guards did not approve runs no loader. A guard's `notFound()`
+  // rejects here with it (hosts answer a bare 404), like any guard throw.
+  if (!(await r.preloadComponents(path))) return
   await runChainLoaders(r, r._resolve(path), request)
 }
 
@@ -105,25 +100,6 @@ export interface RunServerLoadersOptions {
   from?: string | undefined
 }
 
-/**
- * Registry key marking an error a GUARD or route middleware threw (not a
- * loader), so a data endpoint can name the failed step. Read it with
- * `(err as Record<symbol, unknown>)[Symbol.for('pyreon.router.guardFailure')] === true`.
- */
-const GUARD_FAILURE: unique symbol = Symbol.for('pyreon.router.guardFailure') as never
-
-/** `_approveInitial`, with a rejection that is not a redirect marked as a guard failure. */
-async function approveOrMark(r: RouterInstance, path: string, from: string | undefined): Promise<boolean> {
-  try {
-    return await r._approveInitial(path, from)
-  } catch (err) {
-    if (typeof err === 'object' && err !== null && getRedirectInfo(err) === null && Object.isExtensible(err)) {
-      Object.defineProperty(err, GUARD_FAILURE, { value: true, configurable: true })
-    }
-    throw err
-  }
-}
-
 /** Routes whose data-request denial was already reported in development (one warning per route). */
 const _warnedDataDenial = new WeakSet<RouteRecord>()
 
@@ -132,14 +108,18 @@ export type ServerLoadersResult =
   | { kind: 'data'; data: Record<number, unknown> }
   | { kind: 'redirect'; to: string; status: number }
   | { kind: 'notFound' }
-  /** The target's guards or route middleware cancelled the navigation: no loader ran. */
-  | { kind: 'denied' }
   /**
-   * A guard or route middleware threw `notFound()`: the client answers the
-   * URL as an unmatched one (its own navigation to the app's top-level
-   * not-found, with that chain's loaders). No loader of the target ran.
+   * The target's guards or route middleware did not approve it; no loader
+   * ran. `status` 403: a guard cancelled (`false`). `status` 404: a guard or
+   * route middleware threw `notFound()` (the endpoint answers a bare 404, not
+   * a not-found page).
    */
-  | { kind: 'unmatched' }
+  | { kind: 'denied'; status: 403 | 404 }
+  /**
+   * A guard or route middleware THREW (not `notFound()`, not `redirect()`);
+   * no loader ran. Distinct from a loader failure, which rejects.
+   */
+  | { kind: 'guardError'; error: unknown }
 
 /**
  * The single-fetch data endpoint's worker: run ONLY the matched chain's
@@ -151,9 +131,11 @@ export type ServerLoadersResult =
  *
  * The target's initial navigation (route `redirect`, route middleware,
  * `beforeEnter`, global guards) runs FIRST, exactly as for a server render:
- * create the router with `url: path`. A cancel answers `{ kind: 'denied' }`, a
- * guard redirect answers the redirect, and a throwing guard or middleware
- * rejects with its error; in all three no server loader runs. The endpoint is
+ * create the router with `url: path`. A cancel answers
+ * `{ kind: 'denied', status: 403 }`, a guard redirect answers the redirect, a
+ * guard's `notFound()` answers `{ kind: 'denied', status: 404 }`, and a
+ * guard or middleware that throws anything else answers
+ * `{ kind: 'guardError', error }`; in all four no server loader runs. The endpoint is
  * reachable directly, so a route's data must be gated by the same guards as
  * its page.
  *
@@ -161,12 +143,13 @@ export type ServerLoadersResult =
  * throws (its initial navigation is not `path`'s, so `path`'s guards would
  * not run). `options.from` is the route the client navigates from (see
  * {@link RunServerLoadersOptions}). A guard's `notFound()` answers
- * `{ kind: 'unmatched' }` (the URL is treated as one no route matches); a
- * server loader's answers `{ kind: 'notFound' }`.
+ * `{ kind: 'denied', status: 404 }` and a guard that throws anything else
+ * `{ kind: 'guardError', error }`; a server loader's `notFound()` answers
+ * `{ kind: 'notFound' }` and a server loader that throws rejects.
  *
  * Returns the data, a redirect descriptor when a guard redirected or a server
  * loader threw `redirect()`, `{ kind: 'notFound' }` when one threw
- * `notFound()`, or `{ kind: 'denied' }`. Server-only: `serverLoader` functions
+ * `notFound()`, `{ kind: 'denied', status }` or `{ kind: 'guardError' }`. Server-only: `serverLoader` functions
  * exist only in the SSR module graph.
  */
 export async function runServerLoaders(
@@ -191,14 +174,23 @@ export async function runServerLoaders(
   }
   const data: Record<number, unknown> = {}
   let notFoundThrown = false
+  // The guards' step. Its outcome is decided HERE, where it was caught: a
+  // throw from a guard or route middleware is never confused with a loader's.
+  let approved: boolean
   try {
-    if (!(await approveOrMark(r, path, options.from))) {
-      // A guard's `notFound()`: the URL is answered as unmatched.
-      if (r._unmatchedPath.peek() === resolved.path) return { kind: 'unmatched' }
-      if (process.env.NODE_ENV !== 'production') await warnDataDenial(r, resolved.matched.at(-1), path)
+    approved = await r._approveInitial(path, options.from)
+  } catch (err) {
+    const info = getRedirectInfo(err)
+    if (info) return { kind: 'redirect', to: info.url, status: info.status }
+    if (isNotFoundError(err)) return { kind: 'denied', status: 404 }
+    return { kind: 'guardError', error: err }
+  }
+  if (!approved) {
+    if (process.env.NODE_ENV !== 'production') await warnDataDenial(r, resolved.matched.at(-1), path)
 
-      return { kind: 'denied' }
-    }
+    return { kind: 'denied', status: 403 }
+  }
+  try {
     await Promise.all(
       resolved.matched.map(async (rec, i) => {
         if (typeof rec.serverLoader !== 'function') return

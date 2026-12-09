@@ -30,6 +30,7 @@ import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
   getRedirectInfo,
+  isNotFoundError,
   preloadRoute,
   safeRedirectLocation,
   type RouteRecord,
@@ -287,6 +288,21 @@ function renderFailedResponse(): Response {
   })
 }
 
+/**
+ * The answer to a page whose guard or route middleware threw `notFound()` on
+ * the initial navigation (a loader's `notFound()` renders the not-found page
+ * instead and never reaches here). Bare, like the 500: nothing of the app
+ * renders (no layout, no route component, no loader, no head, no loader
+ * blob), and never stored by a shared cache. Not an error: not logged, not
+ * reported to `onError`. A not-found PAGE comes from a loader's `notFound()`.
+ */
+function guardNotFoundResponse(): Response {
+  return new Response('Not Found', {
+    status: 404,
+    headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'private, no-store' },
+  })
+}
+
 export function createHandler(options: HandlerOptions): (req: Request) => Promise<Response> {
   const {
     App,
@@ -422,6 +438,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
               headers: { Location: safeRedirectLocation(info.url) },
             })
           }
+          if (isNotFoundError(err)) return guardNotFoundResponse()
           logServerError('SSR render failed', path, err)
           recordResponseError(req, err)
           callOnError(onError, err, req, 'render')
@@ -484,6 +501,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
 
       return new Response(fullHtml, { status: result.status, headers: ctx.headers })
     } catch (err) {
+      if (isNotFoundError(err)) return guardNotFoundResponse()
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       callOnError(onError, err, req, 'render')

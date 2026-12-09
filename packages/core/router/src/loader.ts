@@ -150,8 +150,6 @@ export async function prefetchLoaderData(
  * `notFound()`. Route paths always start with `/`, so it cannot collide.
  */
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
-/** Blob key: a guard's `notFound()` made the server render this URL as an unmatched one. */
-const UNMATCHED_KEY = '__pyreonUnmatched'
 
 /**
  * Serialize loader data to a JSON-safe plain object for embedding in SSR HTML.
@@ -186,9 +184,7 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
   // The server rendered the loader-not-found chain: tell the client so it
   // starts in the same state (otherwise it would resolve the real route and
   // the hydration would mismatch).
-  if (current.isNotFound === true && router._unmatchedPath?.peek() === current.path) {
-    result[UNMATCHED_KEY] = true
-  } else if (current.isNotFound === true && router._loaderNotFound?.peek() === current.path) {
+  if (current.isNotFound === true && router._loaderNotFound?.peek() === current.path) {
     result[LOADER_NOT_FOUND_KEY] = true
   }
   const seen = new Map<string, number>()
@@ -451,12 +447,9 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   if (!isObjectLiteral(serialized)) return false
   // Server rendered the loader-not-found chain → enter the same state BEFORE
   // resolving, so the walk below (and the first render) uses that chain.
-  // A guard's `notFound()`: the server rendered the URL as an unmatched one.
-  const unmatched = serialized[UNMATCHED_KEY] === true && router._unmatchedPath !== undefined
-  if (unmatched) router._unmatchedPath.set(router.currentRoute().path)
-  const notFound = !unmatched && serialized[LOADER_NOT_FOUND_KEY] === true && router._loaderNotFound !== undefined
+  const notFound = serialized[LOADER_NOT_FOUND_KEY] === true && router._loaderNotFound !== undefined
   if (notFound) router._loaderNotFound.set(router.currentRoute().path)
-  const route = notFound || unmatched ? router.currentRoute() : router._resolve(router.currentRoute().path)
+  const route = notFound ? router.currentRoute() : router._resolve(router.currentRoute().path)
   // Mirror serializeLoaderData's collision-aware keys: first record at a
   // path reads the bare key, subsequent same-path records read
   // `path#<occurrence>` (falling back to the bare key for blobs written by

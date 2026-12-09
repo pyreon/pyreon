@@ -113,12 +113,6 @@ export interface ResolvedRoute<
    * into the router's loader-not-found state for that path.
    */
   _loaderNotFound?: boolean | undefined
-  /**
-   * Internal: set on an in-flight navigation's `to` when a GUARD (or the data
-   * endpoint for a server guard) answered `notFound()`: `commitNavigation`
-   * puts its path in the unmatched state (the app's top-level not-found).
-   */
-  _unmatched?: boolean | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -128,8 +122,6 @@ export type InitialNavigationOutcome =
   /** `by` names what cancelled (a guard's function name, or route middleware) for dev warnings. */
   | { kind: 'cancel'; by?: string }
   | { kind: 'superseded' }
-  /** A guard or route middleware threw `notFound()`: the URL is answered as an unmatched one. */
-  | { kind: 'notFound' }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
 
@@ -852,9 +844,9 @@ export interface RouterInstance extends Router {
    * shared with `runServerLoaders`. `fromPath` (the data endpoint: the route
    * the client navigates from) becomes the guards' `from` when it resolves to
    * a route and the pipeline has not started; it is client-supplied and only
-   * advisory. On the server a guard's `notFound()` puts `path` in the
-   * not-found state and resolves `false`; a guard that navigated (`push()`)
-   * rejects with a redirect to that navigation's target.
+   * advisory. On the server a guard's `notFound()` rejects with it (hosts
+   * answer a bare 404); a guard that navigated (`push()`) rejects with a
+   * redirect to that navigation's target.
    */
   _approveInitial: (path: string, fromPath?: string) => Promise<boolean>
   /** Whether `path` is the router's initial path (the `url` it was created at), compared canonically. */
@@ -890,11 +882,6 @@ export interface RouterInstance extends Router {
    * navigation overwrites it.
    */
   _loaderNotFound: Signal<string | null>
-  /**
-   * The path a guard's (or route middleware's) `notFound()` answered: it
-   * resolves like a URL no route matches (`resolveUnmatched`).
-   */
-  _unmatchedPath: Signal<string | null>
   /** Key-based loader cache: cacheKey → { data, timestamp } */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**

@@ -21,8 +21,9 @@
  * middleware run BEFORE any server loader, as they do for the page itself
  * (`runServerLoaders`): the endpoint is reachable directly, so data the page
  * would not render is never answered here. A guard that cancels answers HTTP
- * 403 `{ "error": "navigation denied" }`; a guard redirect answers the redirect
- * envelope.
+ * 403 `{ "error": "navigation denied" }`; a guard that throws `notFound()`
+ * answers 404 `{ "error": "not found" }` (any client treats a non-2xx answer
+ * as a failed load); a guard redirect answers the redirect envelope.
  *
  * Loader or guard THROWS surface as HTTP 500 with a JSON error envelope and no
  * data — the client treats it like a failed loader (route error boundary),
@@ -127,6 +128,16 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
       // Created inside the render frame, never the handler's (#5012).
       const router = createRouter({ routes, mode: 'history', url: path })
       provideRequestLocals(ctx.locals)
+      /** An answer of this endpoint: JSON, never cacheable (per-request data). */
+      const json = (body: string, status = 200): Response =>
+        new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
+      /** A failure: logged (constant format string; the path is request text) and reported. */
+      const failed = (err: unknown, step: string): Response => {
+        // oxlint-disable-next-line no-console
+        console.error('[Pyreon] Data endpoint failed for %s (%s):', _logSafe(path), step, err)
+        ctx.reportError?.(err, 'render')
+        return json(JSON.stringify({ error: `${step} failed` }), 500)
+      }
       let result: ServerLoadersResult
       try {
         // Runs ONLY serverLoaders (not isomorphic loaders — those run
@@ -135,29 +146,19 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
         // review findings C + F).
         result = await runServerLoaders(router, path, ctx.req, { from: dataEndpointFrom(ctx.url) })
       } catch (err) {
-        // An operator signal in every environment, like a failed page render.
-        // A constant format string: the path comes from the request (`%o` or a
-        // newline in it must not shape the log line).
-        // oxlint-disable-next-line no-console
-        console.error('[Pyreon] Data endpoint failed for %s:', _logSafe(path), err)
-        ctx.reportError?.(err, 'render')
-        // Name the step that failed: the target's guards / route middleware,
-        // or a server loader.
-        const step =
-          typeof err === 'object' && err !== null && (err as Record<symbol, unknown>)[Symbol.for('pyreon.router.guardFailure')] === true
-            ? 'guard failed'
-            : 'loader failed'
-        return new Response(JSON.stringify({ error: step }), {
-          status: 500,
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-        })
+        // runServerLoaders reports a guard's failure as a result, so what
+        // reaches here failed after the guards: a server loader.
+        return failed(err, 'loader')
       }
-      // The target's guards or route middleware cancelled: no loader ran.
+      // The target's guards or route middleware threw.
+      if (result.kind === 'guardError') return failed(result.error, 'guard or middleware')
+      // The guards did not approve it: no loader ran. A guard's `notFound()`
+      // is a bare 404 (a client treats any non-2xx as a failed load), never a
+      // not-found page.
       if (result.kind === 'denied') {
-        return new Response('{"error":"navigation denied"}', {
-          status: 403,
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-        })
+        return result.status === 404
+          ? json('{"error":"not found"}', 404)
+          : json('{"error":"navigation denied"}', 403)
       }
       if (result.kind === 'redirect') {
         return new Response(
@@ -167,14 +168,6 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
       }
       // A server loader threw `notFound()` — the client router renders the
       // not-found page for this navigation (a payload, like a redirect).
-      // A guard threw `notFound()`: the client answers the URL as an
-      // unmatched one (its own not-found navigation). No data.
-      if (result.kind === 'unmatched') {
-        return new Response('{"notFound":"route"}', {
-          status: 200,
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-        })
-      }
       if (result.kind === 'notFound') {
         return new Response('{"notFound":true}', {
           status: 200,

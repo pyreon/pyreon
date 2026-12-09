@@ -169,7 +169,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
       expect(ran.n).toBe(2)
     })
 
-    it('a guard that throws notFound() answers { notFound: "route" } (the client then navigates as for an unmatched URL)', async () => {
+    it("a guard's notFound() answers a bare 404 JSON, no-store, without running the loader", async () => {
       const ran = { n: 0 }
       const res = await data(
         createServer({
@@ -180,8 +180,9 @@ describe('zero createServer — a throwing guard fails closed', () => {
           config: configs[0]![1],
         }),
       )
-      expect(res.status).toBe(200)
-      expect(await res.json()).toEqual({ notFound: 'route' })
+      expect(res.status).toBe(404)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(await res.json()).toEqual({ error: 'not found' })
       expect(ran.n).toBe(0)
     })
 
@@ -189,7 +190,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
       const res = await data(createServer({ routes: routes(throwing, { n: 0 }), config: configs[0]![1] }))
       expect(res.status).toBe(500)
       const call = errorSpy.mock.calls.find((c) => String(c[0]).includes('Data endpoint failed'))
-      expect(call?.[0]).toBe('[Pyreon] Data endpoint failed for %s:')
+      expect(call?.[0]).toBe('[Pyreon] Data endpoint failed for %s (%s):')
       expect(call?.[1]).toBe('/report')
     })
 
@@ -206,78 +207,80 @@ describe('zero createServer — a throwing guard fails closed', () => {
       expect(res.status).toBe(500)
       expect(res.headers.get('Cache-Control')).toBe('no-store')
       // The failed step is named: the guard, not a loader.
-      expect(await res.json()).toEqual({ error: 'guard failed' })
+      expect(await res.json()).toEqual({ error: 'guard or middleware failed' })
       expect(ran.n).toBe(0)
       expect(seen.map((s) => (s.error as Error).message)).toEqual(['auth service down'])
     })
   })
 
-  // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter) and
-  // `admin/_404.tsx` (→ notFoundComponent on the layout and every page under
-  // it). The layout's guard throwing notFound() denies the layout: the root
-  // not-found renders, never the admin chrome or its own not-found page.
-  // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter) and
-  // `admin/_404.tsx` (→ notFoundComponent on the layout and every page under
-  // it). A guard's notFound() answers the URL exactly like an unmatched one.
-  for (const which of ['admin _layout guard', 'child page guard'] as const) {
-    it(`${which} notFound(): the page answers exactly like an unmatched URL`, async () => {
-      const deny = () => routerMod.notFound()
-      const make = () => {
-        const counts = { adminImported: 0, rootLoader: 0 }
-        const RootLayout: ComponentFn = () => h('div', null, 'ROOT LAYOUT ', h(routerMod.RouterView, null))
-        const AdminNF: ComponentFn = () => h('p', null, 'ADMIN NOT FOUND')
+  // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter),
+  // `admin/_404.tsx`, a route group `(app)/_layout.tsx` + `(app)/_404.tsx`. A
+  // guard's notFound() answers a bare 404 in every render mode (ISR stores
+  // nothing), and the data endpoint a bare 404 JSON. Nothing of the app.
+  for (const [label, config] of configs) {
+    for (const which of ['group _layout guard', 'admin _layout guard', 'child page guard'] as const) {
+      it(`${label}: ${which} notFound(): bare 404, nothing of the app, never cached`, async () => {
+        const deny = () => routerMod.notFound()
+        const loaders: string[] = []
+        const load = (name: string) => async () => {
+          loaders.push(name)
+          return { secret: `${name}-LOADER-SECRET` }
+        }
+        const Marked = (name: string): ComponentFn => () => h('div', null, `${name}-MARKER `, h(routerMod.RouterView, null))
         const handler = createServer({
           routes: [
             {
               path: '/',
-              component: RootLayout,
-              notFoundComponent: () => h('p', null, 'ROOT NOT FOUND'),
-              loader: async () => {
-                counts.rootLoader++
-                return 1
-              },
+              component: Marked('ROOT'),
+              notFoundComponent: () => h('p', null, 'ROOT-NF-MARKER'),
+              loader: load('root'),
               children: [
                 {
-                  path: 'admin',
-                  component: routerMod.lazy(() => {
-                    counts.adminImported++
-                    return Promise.resolve({ default: () => h('div', null, 'ADMIN LAYOUT', h(routerMod.RouterView, null)) })
-                  }),
-                  notFoundComponent: AdminNF,
-                  ...(which === 'admin _layout guard' ? { beforeEnter: deny } : {}),
+                  path: '/',
+                  component: Marked('GROUP'),
+                  notFoundComponent: () => h('p', null, 'GROUP-NF-MARKER'),
+                  meta: { title: 'APP SECRET TITLE' },
+                  loader: load('group'),
+                  ...(which === 'group _layout guard' ? { beforeEnter: deny } : {}),
                   children: [
                     {
-                      path: 'users',
-                      component: Secret,
-                      notFoundComponent: AdminNF,
-                      ...(which === 'child page guard' ? { beforeEnter: deny } : {}),
+                      path: 'admin',
+                      component: routerMod.lazy(() => Promise.resolve({ default: Marked('ADMIN') })),
+                      notFoundComponent: () => h('p', null, 'ADMIN-NF-MARKER'),
+                      loader: load('admin'),
+                      ...(which === 'admin _layout guard' ? { beforeEnter: deny } : {}),
+                      children: [
+                        {
+                          path: 'users',
+                          component: Secret,
+                          notFoundComponent: () => h('p', null, 'ADMIN-NF-MARKER'),
+                          ...(which === 'child page guard' ? { beforeEnter: deny } : {}),
+                          serverLoader: load('users'),
+                          hasServerLoader: true,
+                        } as RouteRecord,
+                      ],
                     },
                   ],
                 },
               ],
             },
           ],
-          config: configs[0]![1],
+          config,
         })
-
-        return { handler, counts }
-      }
-      const view = (html: string) => {
-        const start = html.indexOf('<div data-pyreon-router-view>')
-        return html.slice(start, html.indexOf('<script', start))
-      }
-      const base = make()
-      const b = await base.handler(new Request('http://localhost/__definitely-not-a-route__'))
-      const g = make()
-      const res = await g.handler(new Request('http://localhost/admin/users'))
-      const body = view(await res.text())
-      expect(res.status).toBe(b.status)
-      expect(body).toBe(view(await b.text()))
-      expect(body).toContain('ROOT NOT FOUND')
-      expect(body).not.toContain('ADMIN')
-      expect(g.counts).toEqual(base.counts)
-      const data = await g.handler(new Request(`http://localhost/_pyreon/data?path=${encodeURIComponent('/admin/users')}`))
-      expect(await data.json()).toEqual({ notFound: 'route' })
-    })
+        for (let i = 0; i < 2; i++) {
+          const res = await handler(new Request('http://localhost/admin/users'))
+          const body = await res.text()
+          expect(res.status).toBe(404)
+          expect(body).toBe('Not Found')
+          expect(res.headers.get('Cache-Control')).toBe('private, no-store')
+          expect(res.headers.get('x-isr-cache')).not.toBe('HIT')
+          expect(body).not.toMatch(/MARKER|SECRET|TITLE/)
+        }
+        const data = await handler(new Request(`http://localhost/_pyreon/data?path=${encodeURIComponent('/admin/users')}`))
+        expect(data.status).toBe(404)
+        expect(await data.json()).toEqual({ error: 'not found' })
+        expect(loaders).toEqual([])
+      })
+    }
   }
 })

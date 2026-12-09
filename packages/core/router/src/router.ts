@@ -6,7 +6,6 @@ import {
   buildNameIndex,
   buildPath,
   resolveLoaderNotFound,
-  resolveUnmatched,
   resolveRoute,
   isInPlaceReplace,
   stringifyQuery,
@@ -825,15 +824,8 @@ export function createRouter<TNames extends string = string>(
   // all render the SAME chain. Written only by commitNavigation, preloadRoute,
   // prefetch, revalidate and hydrateLoaderData; the next commit overwrites it.
   const loaderNotFound = signal<string | null>(null)
-  // The path a GUARD's (or route middleware's) `notFound()` answered: it is
-  // treated exactly as a URL no route matches (`resolveUnmatched`, the app's
-  // top-level not-found chain). Distinct from `loaderNotFound`, where the
-  // route matched and its layouts stay. Written only by commitNavigation, the
-  // initial navigation and hydrateLoaderData; the next commit overwrites it.
-  const unmatchedPath = signal<string | null>(null)
   const currentRoute = computed<ResolvedRoute>(() => {
     const r = resolveRoute(currentPath(), routes)
-    if (unmatchedPath() === r.path) return resolveUnmatched(r, routes)
     const nf = loaderNotFound()
 
     return nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
@@ -1075,24 +1067,18 @@ export function createRouter<TNames extends string = string>(
     | { action: 'continue' }
     | { action: 'cancel' }
     | { action: 'redirect'; target: string }
-    /** A guard threw `notFound()`: the navigation commits into the not-found state above `to.matched[at]`. */
-    | { action: 'notFound' }
 
   async function evaluateGuard(
     guard: NavigationGuard,
     to: ResolvedRoute,
     from: ResolvedRoute,
     gen: number,
-    // False for a `beforeLeave` guard: a leave guard has no say over whether
-    // the target exists, so its `notFound()` cancels.
-    canNotFound: boolean,
   ): Promise<GuardOutcome> {
     let result: NavigationGuardResult
     try {
       result = await guard(to, from)
     } catch (err) {
       if (gen !== _navGen) return { action: 'cancel' }
-      if (isNotFoundError(err) && canNotFound) return { action: 'notFound' }
       if (process.env.NODE_ENV !== 'production') {
         // oxlint-disable-next-line no-console
         console.warn(`[Pyreon Router] Navigation guard threw an error — navigation cancelled:`, err)
@@ -1118,7 +1104,7 @@ export function createRouter<TNames extends string = string>(
       if (!raw) continue
       const routeGuards = Array.isArray(raw) ? raw : [raw]
       for (const guard of routeGuards) {
-        const outcome = await evaluateGuard(guard, to, from, gen, guardKey === 'beforeEnter')
+        const outcome = await evaluateGuard(guard, to, from, gen)
         if (outcome.action !== 'continue') return outcome
       }
     }
@@ -1133,7 +1119,7 @@ export function createRouter<TNames extends string = string>(
     gen: number,
   ): Promise<GuardOutcome> {
     for (const guard of globalGuards) {
-      const outcome = await evaluateGuard(guard, to, from, gen, true)
+      const outcome = await evaluateGuard(guard, to, from, gen)
       if (outcome.action !== 'continue') return outcome
     }
 
@@ -1481,15 +1467,13 @@ export function createRouter<TNames extends string = string>(
         // own matched record at that position.
         data?: Record<string, unknown>
         redirect?: { to: string; status?: number }
-        // A server loader threw `notFound()` (`true`), or a guard did and the
-        // URL is answered as unmatched (`'route'`).
-        notFound?: boolean | 'route'
+        // A server loader threw `notFound()`.
+        notFound?: boolean
       }
       if (gen !== _navGen) return { action: 'cancel' }
       if (payload.redirect) {
         return { action: 'redirect', target: payload.redirect.to }
       }
-      if (payload.notFound === 'route') return { action: 'notFound' }
       if (payload.notFound === true) {
         to._loaderNotFound = true
         return { action: 'continue' }
@@ -1546,22 +1530,17 @@ export function createRouter<TNames extends string = string>(
       // batch as the path so no reader sees the new path with a stale state.
       const nf = to._loaderNotFound === true ? to.path : null
       const nfChanged = nf !== loaderNotFound.peek()
-      // A guard's `notFound()`: the path is treated as unmatched.
-      const um = to._unmatched === true ? to.path : null
-      const umChanged = um !== unmatchedPath.peek()
       if (tabPlan !== null) {
         // The stacks, the active tab and the URL move as ONE step, so no reader
         // sees a stack whose top disagrees with the path.
         batch(() => {
           tabCtl!.commit(tabPlan, path)
           if (nfChanged) loaderNotFound.set(nf)
-          if (umChanged) unmatchedPath.set(um)
           currentPath.set(path)
         })
-      } else if (nfChanged || umChanged) {
+      } else if (nfChanged) {
         batch(() => {
           loaderNotFound.set(nf)
-          unmatchedPath.set(um)
           currentPath.set(path)
         })
       } else {
@@ -1863,10 +1842,6 @@ export function createRouter<TNames extends string = string>(
     }
 
     const guardOutcome = await runAllGuards(to, from, gen)
-    if (guardOutcome.action === 'notFound') {
-      // A guard's `notFound()`: this URL is answered as an unmatched one.
-      return commitUnmatched({ path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth })
-    }
     if (guardOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (guardOutcome.action === 'redirect') {
@@ -1881,11 +1856,6 @@ export function createRouter<TNames extends string = string>(
     router._abortController = ac
 
     const loaderOutcome = await runLoaders(to, gen, ac, from)
-    // The data endpoint answered "unmatched" (the server's guard threw
-    // `notFound()`): the same state a local guard's `notFound()` gives.
-    if (loaderOutcome.action === 'notFound') {
-      return commitUnmatched({ path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth })
-    }
     if (loaderOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (loaderOutcome.action === 'redirect') {
@@ -1895,44 +1865,6 @@ export function createRouter<TNames extends string = string>(
       return gen === _navGen ? 'cancelled' : 'superseded'
     }
 
-    await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
-    loadingSignal.update((n) => n - 1)
-
-    return 'committed'
-  }
-
-  /**
-   * Commit `path` as an UNMATCHED URL: what `push('/no-such-route')` does,
-   * the app's top-level not-found chain with ITS loaders run, while the URL
-   * stays `path`. Nothing of `to`'s guarded chain runs or renders. Expects the
-   * navigation's loading count to be held; releases it.
-   */
-  async function commitUnmatched(nav: {
-    path: string
-    replace: boolean
-    to: ResolvedRoute
-    from: ResolvedRoute
-    gen: number
-    fromBrowser: boolean
-    tabPlan: TabPlan | null
-    call: NavigateCall
-    redirectDepth: number
-  }): Promise<NavigationResult> {
-    const { path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth } = nav
-    const unmatched = resolveUnmatched(to, routes)
-    router._abortController?.abort()
-    const ac = new AbortController()
-    router._abortController = ac
-    const outcome = await runLoaders(unmatched, gen, ac, from)
-    if (outcome.action === 'redirect') {
-      loadingSignal.update((n) => n - 1)
-      return applyRedirect(outcome.target, replace, redirectDepth + 1)
-    }
-    if (outcome.action !== 'continue' && outcome.action !== 'notFound') {
-      loadingSignal.update((n) => n - 1)
-      return gen === _navGen ? 'cancelled' : 'superseded'
-    }
-    to._unmatched = true
     await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
     loadingSignal.update((n) => n - 1)
 
@@ -1994,10 +1926,9 @@ export function createRouter<TNames extends string = string>(
 
   /** Client: a throw cancels. Server: a throw fails the request (never renders the route). */
   function initialThrow(what: string, err: unknown): InitialNavigationOutcome {
-    // `notFound()` is flow control, not a failure: the URL is answered as an
-    // unmatched one (`unmatchedPath`), status 404.
-    if (isNotFoundError(err)) return { kind: 'notFound' }
-    if (process.env.NODE_ENV !== 'production') {
+    // A guard's `notFound()` on the server is a bare 404 (see `_approveInitial`);
+    // on the client it cancels, like any throw.
+    if (process.env.NODE_ENV !== 'production' && !(isNotFoundError(err) && !isClient)) {
       // oxlint-disable-next-line no-console
       console.warn(
         isClient
@@ -2075,13 +2006,6 @@ export function createRouter<TNames extends string = string>(
       loadingSignal.update((n) => n - 1)
       if (outcome.kind === 'continue') {
         initialGate.set(false)
-      } else if (outcome.kind === 'notFound') {
-        // What is approved to show is what an UNMATCHED URL shows (status 404
-        // on the server).
-        batch(() => {
-          unmatchedPath.set(to.path)
-          initialGate.set(false)
-        })
       } else if (outcome.kind === 'redirect' && isClient) {
         // The browser is AT the guarded URL — replace it, never push.
         await applyRedirect(outcome.target, true, 1)
@@ -2140,7 +2064,6 @@ export function createRouter<TNames extends string = string>(
     _navigationStartTime: Date.now(),
     _committedMiddlewareData: {},
     _loaderNotFound: loaderNotFound,
-    _unmatchedPath: unmatchedPath,
     _loaderCache: new SizedMap({ maxEntries: maxCacheSize }),
     _loaderInflight: new Map(),
     _executeLoader: (record, ctx) => executeLoader(record, ctx),
@@ -2169,9 +2092,6 @@ export function createRouter<TNames extends string = string>(
       }
       const outcome = await startInitialNavigation()
       if (outcome.kind === 'error') throw outcome.error
-      // A guard's `notFound()`: the path is in the not-found state (set when
-      // the pipeline settled); none of the guarded route's loaders run.
-      if (outcome.kind === 'notFound') return false
       if (!isClient) {
         if (outcome.kind === 'redirect') throwRedirect(outcome.target)
         // A guard navigated (`push()`) instead of returning a path: the
@@ -2256,19 +2176,12 @@ export function createRouter<TNames extends string = string>(
       // result is `false` so `preloadRoute` skips its loaders.
       const approved = await router._approveInitial(path)
       const resolved = resolveRoute(path, routes)
-      // A guard's `notFound()` (here, or on the server: the hydrated blob) puts
-      // the path in the UNMATCHED state: the chain that renders is the app's
-      // top-level not-found chain, so load THAT one (never the guarded one).
-      // Still `false` when the guards did not approve: no loader of the
-      // guarded route runs.
-      const unmatchedChain =
-        unmatchedPath.peek() === resolved.path && !initialGate.peek() ? currentRoute().matched : null
-      if (!approved && unmatchedChain === null) return false
+      if (!approved) return false
       // Load lazy components in parallel and populate the component cache so
       // the synchronous render pass finds ready components instead of kicking
       // off async imports (which would fall back to loadingComponent).
       await Promise.all(
-        (unmatchedChain ?? resolved.matched).map(async (record) => {
+        resolved.matched.map(async (record) => {
           if (componentCache.has(record)) return
           const raw = record.component
           if (!isLazy(raw)) {
@@ -2280,7 +2193,7 @@ export function createRouter<TNames extends string = string>(
           componentCache.set(record, comp)
         }),
       )
-      return approved && unmatchedChain === null
+      return true
     },
 
     async revalidate() {
@@ -2304,11 +2217,6 @@ export function createRouter<TNames extends string = string>(
       const outcome = await runLoaders(to, _navGen, ac)
       if (outcome.action === 'redirect') {
         await applyRedirect(outcome.target, true, 0)
-        return
-      }
-      // The server's guard now answers `notFound()`: the unmatched state.
-      if (outcome.action === 'notFound') {
-        unmatchedPath.set(to.path)
         return
       }
       if (outcome.action !== 'continue') return

@@ -112,7 +112,6 @@ export function parseQuery(qs: string): Record<string, string> {
       if (key && !DANGEROUS_QUERY_KEYS.has(key)) result[key] = val
     }
   }
-
   return result
 }
 
@@ -147,7 +146,6 @@ export function parseQueryMulti(qs: string): Record<string, string | string[]> {
       result[key] = [existing, val]
     }
   }
-
   return result
 }
 
@@ -156,7 +154,6 @@ export function stringifyQuery(query: Record<string, string>): string {
   for (const [k, v] of Object.entries(query)) {
     parts.push(v ? `${encodeURIComponent(k)}=${encodeURIComponent(v)}` : encodeURIComponent(k))
   }
-
   return parts.length ? `?${parts.join('&')}` : ''
 }
 
@@ -247,7 +244,6 @@ function compileSegment(raw: string): CompiledSegment {
   if (raw.startsWith(':')) {
     return { raw, isParam: true, isSplat: false, isOptional: false, paramName: raw.slice(1) }
   }
-
   return { raw, isParam: false, isSplat: false, isOptional: false, paramName: '' }
 }
 
@@ -295,7 +291,6 @@ function expandAliases(r: RouteRecord, c: CompiledRoute): CompiledRoute[] {
     const ac = compileRoute({ ...withoutAlias, path: aliasPath })
     ac.children = c.children
     ac.route = r
-
     return ac
   })
 }
@@ -314,7 +309,6 @@ function compileRoutes(routes: RouteRecord[]): CompiledRoute[] {
     compiled.push(...expandAliases(r, c))
   }
   _compiledCache.set(routes, compiled)
-
   return compiled
 }
 
@@ -410,7 +404,6 @@ function flattenOne(
     if (c.children && c.children.length > 0) {
       flattenWalk(result, c.children, parentSegments, chain, meta)
     }
-
     return
   }
 
@@ -490,7 +483,6 @@ interface NotFoundEntry {
   depth: number
   specificity: number
 }
-
 interface NotFoundTrieNode {
   layout: NotFoundEntry | null
   page: NotFoundEntry | null
@@ -563,7 +555,6 @@ function buildNotFoundTrie(routes: RouteRecord[]): NotFoundTrieNode {
     }
   }
   walk(routes, [], '')
-
   return root
 }
 
@@ -611,7 +602,6 @@ function findInTrie(
       }
     }
   }
-
   return { layout: bestLayout, page: bestPage }
 }
 
@@ -639,7 +629,6 @@ function buildBucketDispatch(bucket: FlattenedRoute[]): BucketDispatch | null {
     if (f.hasSplat || f.hasOptional) return null
     ;(exact[f.segmentCount] ??= []).push(f)
   }
-
   return { exact }
 }
 
@@ -758,7 +747,6 @@ function buildRouteIndex(routes: RouteRecord[]): RouteIndex {
     firstCharMask,
   }
   _indexCache.set(routes, index)
-
   return index
 }
 
@@ -783,7 +771,6 @@ function splitPath(path: string): string[] {
       segStart = i + 1
     }
   }
-
   return parts
 }
 
@@ -851,7 +838,6 @@ function scanCleanPath(path: string): number {
   }
   if (prevSlash && len > 1) return -1 // trailing slash
   _scanFirstSlash = firstSlash
-
   return count
 }
 
@@ -864,7 +850,6 @@ function scanCleanPath(path: string): number {
  * @internal
  */
 export const _scanCleanPathForTest = scanCleanPath
-
 /** @internal */
 export function _scanFirstSlashForTest(): number {
   return _scanFirstSlash
@@ -926,7 +911,6 @@ function matchFlattenedFast(
     }
     offset = end + 1
   }
-
   return params ?? {}
 }
 
@@ -962,7 +946,6 @@ function matchPatternSegment(
     params[pp.slice(1)] = safeDecodeURIComponent(pt)
     return 'continue'
   }
-
   return pp === pt ? 'continue' : 'fail'
 }
 
@@ -986,7 +969,6 @@ export function matchPath(pattern: string, path: string): Record<string, string>
   }
 
   if (pathParts.length > patternParts.length) return null
-
   return params
 }
 
@@ -1013,7 +995,6 @@ function captureSplat(pathParts: string[], from: number, pathLen: number): strin
     const decoded = p.indexOf('%') >= 0 ? safeDecodeURIComponent(p) : p
     result = result === '' ? decoded : `${result}/${decoded}`
   }
-
   return result
 }
 
@@ -1024,7 +1005,6 @@ function isSegmentCountCompatible(f: FlattenedRoute, pathLen: number): boolean {
   if (f.segmentCount === pathLen) return true
   if (f.hasSplat && pathLen >= f.segmentCount) return true
   if (f.hasOptional && pathLen >= f.minSegments && pathLen <= f.segmentCount) return true
-
   return false
 }
 
@@ -1069,7 +1049,6 @@ function matchFlattened(
       return null
     }
   }
-
   return params ?? {}
 }
 
@@ -1092,7 +1071,6 @@ function searchCandidates(
       return { params, matched: f.matchedChain, meta: f.meta, validateFn: f.validateFn }
     }
   }
-
   return null
 }
 
@@ -1238,7 +1216,6 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
         isNotFound: true,
       }
     }
-
     return { path: cleanPath, params: {}, query, hash, matched: [], meta: {}, search: {} }
   }
 
@@ -1401,35 +1378,9 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
  */
 export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute {
   const nfb = findNotFoundFallback(routes, route.path, buildRouteIndex(routes).notFoundTrie)
-
   return {
     path: route.path,
     params: route.params,
-    query: route.query,
-    hash: route.hash,
-    matched: nfb ?? [],
-    meta: nfb ? mergeMeta(nfb) : {},
-    search: {},
-    isNotFound: true,
-  }
-}
-
-/** A path no route matches: the probe for the app's top-level unmatched-URL chain. */
-const UNMATCHED_PROBE = '/__pyreon_unmatched__'
-
-/**
- * The state of a URL a GUARD (or route middleware) answered with
- * `notFound()`: exactly what an unmatched URL renders, the app's TOP-LEVEL
- * not-found chain (the not-found page inside the layouts of `/`), keeping the
- * URL's path, query and hash. Nothing of the guarded chain below the root
- * renders. A catch-all route is not used (it would receive a path that is not
- * the URL). `matched` is empty when the app has no top-level not-found page.
- */
-export function resolveUnmatched(route: ResolvedRoute, routes: RouteRecord[]): ResolvedRoute {
-  const nfb = findNotFoundFallback(routes, UNMATCHED_PROBE, buildRouteIndex(routes).notFoundTrie)
-  return {
-    path: route.path,
-    params: {},
     query: route.query,
     hash: route.hash,
     matched: nfb ?? [],
@@ -1488,7 +1439,6 @@ function findNotFoundFallback(
       path: SYNTHETIC_NOT_FOUND_PATH,
       component: layout.record.notFoundComponent as RouteComponent,
     }
-
     return [...layout.chain, syntheticLeaf]
   }
 
@@ -1517,7 +1467,6 @@ function findNotFoundFallback(
       path: SYNTHETIC_NOT_FOUND_PATH,
       component: page.record.notFoundComponent as RouteComponent,
     }
-
     return [syntheticChromeLayout, syntheticLeaf]
   }
 
@@ -1530,7 +1479,6 @@ function countSegments(path: string): number {
   for (let i = 0; i < path.length; i++) {
     if (path.charCodeAt(i) === 47 /* / */ && i + 1 < path.length) count++
   }
-
   return count
 }
 
@@ -1596,7 +1544,6 @@ export function buildPath(pattern: string, params: Record<string, string>): stri
     if (!val) return ''
     return `/${encodeURIComponent(val)}`
   })
-
   return built.replace(/:([^/]+)\*?/g, (match, key) => {
     const val = params[key] ?? ''
     // Splat params contain slashes — don't encode them
@@ -1614,7 +1561,6 @@ export function findRouteByName(name: string, routes: RouteRecord[]): RouteRecor
       if (found) return found
     }
   }
-
   return null
 }
 
@@ -1631,6 +1577,5 @@ export function buildNameIndex(routes: RouteRecord[]): Map<string, RouteRecord> 
     }
   }
   walk(routes)
-
   return index
 }

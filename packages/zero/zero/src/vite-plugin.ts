@@ -1955,6 +1955,16 @@ async function renderSsr(
 			},
 		);
 	} catch (err) {
+		// A guard's `notFound()` on the initial navigation: a bare 404, as in
+		// production (`createHandler`). The brand is realm-shared, so the dev
+		// SSR graph's router and this module agree without an import.
+		if (
+			typeof err === "object" &&
+			err !== null &&
+			(err as Record<symbol, unknown>)[Symbol.for("pyreon.notFound")] === true
+		) {
+			return { kind: "html", html: "Not Found", status: 404 };
+		}
 		if (typeof err === "object" && err !== null) {
 			let route: string | undefined;
 			try {

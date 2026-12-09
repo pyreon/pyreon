@@ -157,10 +157,10 @@ const html = await renderToString(h(RouterProvider, { router }, h(App, null)))
 ### `runServerLoaders` `function`
 
 ```ts
-runServerLoaders(router: Router, path: string, request?: Request, options?: { from?: string }): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied' } | { kind: 'unmatched' }>
+runServerLoaders(router: Router, path: string, request?: Request, options?: { from?: string }): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied'; status: 403 | 404 } | { kind: 'guardError'; error: unknown }>
 ```
 
-The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`): a cancel returns `{ kind: 'denied' }`, a guard redirect returns the redirect descriptor, a guard's `notFound()` returns `{ kind: 'unmatched' }` (zero answers `{ notFound: 'route' }` and the client treats the URL as unmatched), and a throwing guard or middleware rejects — in all four no server loader runs, because the endpoint is reachable directly. A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
+The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`): a cancel returns `{ kind: 'denied', status: 403 }`, a guard redirect returns the redirect descriptor, a guard's `notFound()` returns `{ kind: 'denied', status: 404 }` (zero answers a bare 404), and a guard or middleware that throws anything else returns `{ kind: 'guardError', error }` — in all four no server loader runs, because the endpoint is reachable directly. A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
 
 **Example**
 
@@ -168,7 +168,7 @@ The single-fetch data endpoint's worker (server-only — `serverLoader` function
 // zero's /_pyreon/data endpoint does exactly this:
 const result = await runServerLoaders(router, '/dash', ctx.req)
 if (result.kind === 'redirect') return jsonRedirect(result)
-if (result.kind === 'denied') return json({ error: 'navigation denied' }, 403)
+if (result.kind === 'denied') return json({ error: result.status === 404 ? 'not found' : 'navigation denied' }, result.status)
 return json({ data: result.data }) // keyed by matched-chain index
 ```
 
@@ -176,7 +176,7 @@ return json({ data: result.data }) // keyed by matched-chain index
 
 - Calling it client-side — `serverLoader` is undefined in the client graph; the client router does the single FETCH instead
 - Expecting isomorphic `loader`s to run here — deliberately excluded (double-fire prevention); they run on the client during navigation
-- Handling only `data` / `redirect` / `notFound` — `{ kind: 'denied' }` (the guards cancelled) must answer without data (zero answers HTTP 403)
+- Handling only `data` / `redirect` / `notFound` — `{ kind: 'denied', status }` (the guards cancelled: 403, or a guard threw `notFound()`: 404) and `{ kind: 'guardError' }` must answer without data
 
 ---
 
@@ -825,7 +825,7 @@ const page = () => search().page
 notFound(message?: string) => never · NotFoundBoundary(props: { fallback: ComponentFn | VNodeChild; children?: VNodeChild }) => VNodeChild
 ```
 
-The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a GUARD or route middleware it means 'this route does not exist for you': the URL is answered exactly as one no route matches (the app's top-level not-found inside the layouts of `/`, with their loaders, 404), the data endpoint answers `{ notFound: 'route' }`, and nothing of the guarded chain renders. Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary`, which wraps the core `ErrorBoundary` wraps the core `ErrorBoundary`: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). It RE-THROWS any non-notFound error so real errors still propagate to an outer error boundary.
+The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a GUARD or route middleware on the server it answers a bare 404 (nothing of the app renders; the data endpoint answers 404 too); on the client it cancels the navigation. To show a not-found PAGE, throw it from the route's loader. Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary`, which wraps the core `ErrorBoundary` wraps the core `ErrorBoundary`: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). It RE-THROWS any non-notFound error so real errors still propagate to an outer error boundary.
 
 **Example**
 
