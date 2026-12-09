@@ -255,7 +255,8 @@ describe('stream mode writes useHead() into <head> (#5011)', () => {
     const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: '/entry.js' })
     const res = await handler(new Request('http://x/'))
     const html = await res.text()
-    const logged = error.mock.calls.map((c) => String(c[0]))
+    // The handler logs with a constant format string: read the whole call.
+    const logged = error.mock.calls.map((c) => c.map(String).join(' '))
     error.mockRestore()
     expect(res.status).toBe(200)
     expect(html.startsWith('<!DOCTYPE html><html><head><title>Static</title></head><body><div id="app">')).toBe(true)

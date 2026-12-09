@@ -119,8 +119,11 @@ export interface ResolvedRoute<
 export type InitialNavigationOutcome =
   | { kind: 'continue' }
   | { kind: 'redirect'; target: string }
-  | { kind: 'cancel' }
+  /** `by` names what cancelled (a guard's function name, or route middleware) for dev warnings. */
+  | { kind: 'cancel'; by?: string }
   | { kind: 'superseded' }
+  /** Server only: a guard or route middleware threw. The route is never rendered. */
+  | { kind: 'error'; error: unknown }
 
 // ─── Lazy component ───────────────────────────────────────────────────────────
 
@@ -168,6 +171,20 @@ export type RouteComponent = ComponentFn | LazyComponent
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
 export type NavigationGuardResult = boolean | string | undefined
+/**
+ * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
+ * to allow, `false` to cancel, or a path to redirect.
+ *
+ * It runs on the SERVER too: for a deep link's render and for the data
+ * request of every client navigation to a route with a `serverLoader`. Its
+ * server answer gates both, so a guard that can only decide in the browser
+ * returns `true` there (`isServer || …`) and the data is protected by the
+ * loader or route middleware; a throw on the server answers 500.
+ *
+ * On a data request `from` is the route the client says it navigates from
+ * (START when absent or unresolvable). It is client-supplied: use it for
+ * navigation UX only, never for an access decision.
+ */
 export type NavigationGuard = (
   to: ResolvedRoute,
   from: ResolvedRoute,
@@ -687,6 +704,8 @@ export interface Router<TNames extends string = string> {
    * the initial navigation's guards run first: a route they cancel or
    * redirect is not loaded and the result is `false` (on the server a guard
    * redirect rejects with that `redirect()`, which hosts turn into HTTP 30x).
+   * On the server, a guard or route middleware that THROWS rejects with that
+   * error: hosts answer their error path (500) and never render the route.
    *
    * Never runs loaders. A server render that also needs loader data calls
    * `preloadRoute(router, path, request)`; the single-fetch data endpoint
@@ -817,6 +836,21 @@ export interface RouterInstance extends Router {
    * initial path, or on the microtask after `createRouter`, whichever is first.
    */
   _startInitialNavigation: () => Promise<InitialNavigationOutcome>
+  /**
+   * Whether the initial navigation approved `path`. `true` when `path` is not
+   * the router's initial path (nothing to gate). On the server a guard
+   * redirect rejects with that `redirect()` and a throwing guard or route
+   * middleware rejects with its error. The gating half of `preloadComponents`,
+   * shared with `runServerLoaders`. `fromPath` (the data endpoint: the route
+   * the client navigates from) becomes the guards' `from` when it resolves to
+   * a route and the pipeline has not started; it is client-supplied and only
+   * advisory. On the server a guard's `notFound()` rejects with it (hosts
+   * answer a bare 404); a guard that navigated (`push()`) rejects with a
+   * redirect to that navigation's target.
+   */
+  _approveInitial: (path: string, fromPath?: string) => Promise<boolean>
+  /** Whether `path` is the router's initial path (the `url` it was created at), compared canonically. */
+  _isInitialPath: (path: string) => boolean
   /**
    * `true` while the initial navigation's guards are pending, or after they
    * cancelled / redirected it on the server. `RouterView` renders nothing

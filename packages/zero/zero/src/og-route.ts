@@ -39,7 +39,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { gateOrCredentialsDecided, ROUTE_MIDDLEWARE_RAN } from './shared-cache-gate'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, preloadRoute, resolveRoute } from '@pyreon/router'
+import { createRouter, getRedirectInfo, isNotFoundError, preloadRoute, resolveRoute } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { _registerFrameworkLocal } from '@pyreon/server/internal'
 import type { Middleware } from '@pyreon/server'
@@ -123,8 +123,23 @@ export async function renderRouteOgSvg(
       // not exported from @pyreon/router's entry; the SSG entry reads the
       // same field.
       _loaderData: Map<RouteRecord, unknown>
+      _initialGate: () => boolean
     }
-    await preloadRoute(router, path, request)
+    try {
+      await preloadRoute(router, path, request)
+    } catch (err) {
+      // A redirect (from a guard or a loader): an image endpoint does not
+      // redirect; there is no card for this path.
+      if (getRedirectInfo(err)) return null
+      // A guard's `notFound()`: no card (404 `no-store`), like the page.
+      if (isNotFoundError(err)) return null
+      throw err
+    }
+    // No card (the endpoint answers 404 `no-store`) when the route's guards
+    // did not approve it (the page renders nothing) or the path is in the
+    // not-found state (a guard's or a loader's `notFound()`).
+    if (router._initialGate() || router.currentRoute().isNotFound === true) return null
+
     return renderOgSvgFromLoaded(routes, path, router._loaderData)
   })
 }
@@ -151,6 +166,7 @@ export async function renderOgSvgFromLoaded(
     )
   }
   const markup = await renderToString(h(og, { path, params: resolved.params, data: loaderData.get(leaf) }))
+
   return normalizeSvg(markup, path)
 }
 
@@ -197,6 +213,7 @@ export function createOgImageMiddleware(
   const width = config.width ?? OG_DEFAULT_WIDTH
   const height = config.height ?? OG_DEFAULT_HEIGHT
   const ttl = config.revalidate ?? 3600
+
   return async (ctx) => {
     const pagePath = pagePathFromOgEndpoint(ctx.url.pathname)
     if (pagePath === null) return
@@ -204,12 +221,13 @@ export function createOgImageMiddleware(
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
     }
     const svg = await renderRouteOgSvg(routes, pagePath, ctx.req)
-    if (svg === null) return new Response('Not Found', { status: 404 })
+    if (svg === null) return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } })
     const png = await rasterizeOgSvg(svg, width, height)
     // A shared cache sits AFTER the origin's gates: a `public` image rendered
     // for a request the page's middleware admitted (or from a loader that read
     // the caller's credentials) would be replayed by the CDN to everyone.
     const personal = gateOrCredentialsDecided(ctx.req, ctx.locals)
+
     return new Response(ctx.req.method === 'HEAD' ? null : new Uint8Array(png), {
       status: 200,
       headers: {
@@ -229,6 +247,7 @@ function anyRouteHasOg(routes: readonly RouteRecord[]): boolean {
     if (typeof (r as RouteRecord & OgRecord).og === 'function') return true
     if (r.children && anyRouteHasOg(r.children)) return true
   }
+
   return false
 }
 
@@ -255,6 +274,7 @@ export function withRouteOgMeta(
   const height = config.height ?? OG_DEFAULT_HEIGHT
   if (!anyRouteHasOg(routes)) return handler
   const siteUrl = config.siteUrl
+
   return async (req) => {
     const res = await handler(req)
     if (!res.body || !(res.headers.get('content-type') ?? '').includes('text/html')) return res
@@ -265,6 +285,7 @@ export function withRouteOgMeta(
     const tags = ogMetaTags(href, width, height)
     const headers = new Headers(res.headers)
     headers.delete('content-length')
+
     return new Response(res.body.pipeThrough(headInjector(tags)), {
       status: res.status,
       statusText: res.statusText,
@@ -278,6 +299,7 @@ function headInjector(tags: string): TransformStream<Uint8Array, Uint8Array> {
   const encoder = new TextEncoder()
   let pending = ''
   let done = false
+
   return new TransformStream({
     transform(chunk, controller) {
       if (done) {

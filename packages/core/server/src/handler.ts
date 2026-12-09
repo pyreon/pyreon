@@ -30,6 +30,7 @@ import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
   getRedirectInfo,
+  isNotFoundError,
   preloadRoute,
   safeRedirectLocation,
   type RouteRecord,
@@ -64,6 +65,7 @@ import type { Middleware, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { provideRequestLocals } from './locals'
 import { recordResponseError, withResponseHooks } from './response-hooks'
+import { _logSafe } from './log-safe'
 
 
 export interface HandlerOptions {
@@ -266,8 +268,39 @@ export function holdUntilBodyEnds(response: Response, request?: Request): Respon
  * only ever sees a generic body.
  */
 function logServerError(what: string, path: string, err: unknown): void {
+  // A constant format string: `path` comes from the request, so a `%o` or a
+  // newline in it must not shape the log line.
   // oxlint-disable-next-line no-console
-  console.error(`[Pyreon] ${what}${path ? ` for ${path}` : ''}:`, err)
+  console.error('[Pyreon] %s%s:', what, path ? ` for ${_logSafe(path)}` : '', err)
+}
+
+/**
+ * The answer to a page whose render failed: before any of the page went out (a
+ * loader, a guard or route middleware that threw on the initial navigation,
+ * the render itself). A generic body, never the route's content, and never
+ * stored by a shared cache: the failure may be one visitor's (an auth service
+ * timing out) and must not be served to the next.
+ */
+function renderFailedResponse(): Response {
+  return new Response('Internal Server Error', {
+    status: 500,
+    headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' },
+  })
+}
+
+/**
+ * The answer to a page whose guard or route middleware threw `notFound()` on
+ * the initial navigation (a loader's `notFound()` renders the not-found page
+ * instead and never reaches here). Bare, like the 500: nothing of the app
+ * renders (no layout, no route component, no loader, no head, no loader
+ * blob), and never stored by a shared cache. Not an error: not logged, not
+ * reported to `onError`. A not-found PAGE comes from a loader's `notFound()`.
+ */
+function guardNotFoundResponse(): Response {
+  return new Response('Not Found', {
+    status: 404,
+    headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'private, no-store' },
+  })
 }
 
 export function createHandler(options: HandlerOptions): (req: Request) => Promise<Response> {
@@ -346,7 +379,11 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     const appPath = stripHandlerBase(path, base)
     // Created inside the render's own frame (never the handler's), so its
     // computeds are owned by the render: a streamed page outlives the handler.
-    const newRouter = () => createRouter({ routes, mode: 'history', url: appPath, ...(base ? { base } : {}) })
+    // The router strips `base` from `url` itself: hand it the base-ful path,
+    // never `appPath` (stripping twice turned `/app/app/admin` into `/admin`,
+    // so the router rendered a route whose guards `preloadRoute` never ran).
+    const newRouter = () =>
+      createRouter({ routes, mode: 'history', url: base ? base + appPath : appPath, ...(base ? { base } : {}) })
 
     if (mode === 'stream') {
       // Streaming keeps its own pipeline — renderToStream's shell flush +
@@ -361,7 +398,14 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           // render (see renderPage's docstring for the empty-page failure mode
           // `prefetchLoaderData` alone caused). Forward the request so loaders
           // can read cookies and `throw redirect()` BEFORE the layout renders.
-          await preloadRoute(router, appPath, req)
+          try {
+            await preloadRoute(router, appPath, req)
+          } catch (err) {
+            // Caught in the PRELOAD step, as in `renderPage`: a guard's or
+            // route middleware's `notFound()` is a bare 404.
+            if (isNotFoundError(err)) return guardNotFoundResponse()
+            throw err
+          }
 
           const app = h(RouterProvider, { router }, h(App, null))
           // Pass through `req.signal` so an upstream abort (client disconnect,
@@ -405,10 +449,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           recordResponseError(req, err)
           callOnError(onError, err, req, 'render')
 
-          return new Response('Internal Server Error', {
-            status: 500,
-            headers: { 'Content-Type': 'text/plain' },
-          })
+          return renderFailedResponse()
         }
       })
     }
@@ -425,6 +466,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
         locals: ctx.locals,
       })
 
+      if (result.kind === 'guardNotFound') return guardNotFoundResponse()
       if (result.kind === 'redirect') {
         return new Response(null, {
           status: result.status,
@@ -469,10 +511,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       callOnError(onError, err, req, 'render')
-      return new Response('Internal Server Error', {
-        status: 500,
-        headers: { 'Content-Type': 'text/plain' },
-      })
+      return renderFailedResponse()
     }
   })
 

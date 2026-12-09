@@ -206,8 +206,9 @@ describe.each(TOPOLOGIES)('OPT-IN (isr.sharedCache) — %s', (_name, make) => {
   it('a 404 page is private; a non-HTML error answer is left alone', async () => {
     const s = make({ sharedCache: {}, revalidate: 60 })
     const err = await get(s, '/boom')
-    // The render error answers text/plain: not a page, left as it is.
-    expect([err.status, err.headers.get('content-type')?.startsWith('text/html'), err.headers.get('cache-control')]).toEqual([500, false, null])
+    // The render error answers text/plain: not a page, left as it is (the
+    // handler's own `no-store`, #5106: a failed render is never cached).
+    expect([err.status, err.headers.get('content-type')?.startsWith('text/html'), err.headers.get('cache-control')]).toEqual([500, false, 'no-store'])
     const nf = await get(s, '/nope')
     expect([nf.status, nf.headers.get('cache-control')]).toEqual([404, PRIVATE])
   })

@@ -158,7 +158,7 @@ describe('runServerLoaders — what the data endpoint runs', () => {
         },
       },
     ]
-    const router = makeRouter(routes, '/u/7')
+    const router = makeRouter(routes, '/u/7?tab=posts')
     const request = new Request('https://example.test/u/7?tab=posts')
     await runServerLoaders(router, '/u/7?tab=posts', request)
 
@@ -256,6 +256,8 @@ describe('fetchServerLoaderData — the client half', () => {
     const f = stubFetch(() => json({}, 503))
     try {
       await expect(router.push('/x')).rejects.toThrow(/HTTP 503/)
+      // ...without leaving the loading count stuck (#5106 review).
+      expect(router.loading()).toBe(false)
     } finally {
       f.restore()
     }
