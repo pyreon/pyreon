@@ -14,6 +14,7 @@ import { signal } from '../signal'
 type Runner = (body: () => void) => void
 
 const viaBatch: Runner = (body) => batch(body)
+
 const viaPair: Runner = (body) => {
   _openBatch()
   try {
@@ -40,6 +41,7 @@ function trace(run: Runner, body: (a: ReturnType<typeof signal<number>>, b: Retu
   // depth is back to 0 (a leaked window would defer it forever).
   a.set(100)
   stop.dispose()
+
   return log
 }
 
@@ -94,6 +96,7 @@ describe('_openBatch / _closeBatch ≡ batch(fn)', () => {
       log.push('closed')
       e1.dispose()
       e2.dispose()
+
       return log
     }
     expect(run(viaPair)).toEqual(run(viaBatch))

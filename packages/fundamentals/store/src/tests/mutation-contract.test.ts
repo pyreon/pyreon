@@ -19,6 +19,7 @@ function record(api: ReturnType<typeof make>): MutationInfo[] {
   api.subscribe((m) => {
     got.push(m)
   })
+
   return got
 }
 
