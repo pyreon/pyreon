@@ -287,8 +287,8 @@ describe('zero createServer — a throwing guard fails closed', () => {
   // Review round 6: a server guard's denial on a CLIENT navigation (through the
   // real data endpoint) cancels the navigation cleanly, as a client guard
   // returning false does: the promise resolves 'cancelled', loading() is false
-  // and the next navigation works. A 5xx is handled like a failing local
-  // loader (onError decides), never a rejected push with a stuck loading count.
+  // and the next navigation works. A 5xx fails the navigation as on main (the
+  // target never commits), without leaving loading() stuck.
   describe('a client navigation whose server guard denies', () => {
     afterEach(() => vi.unstubAllGlobals())
 
@@ -331,21 +331,36 @@ describe('zero createServer — a throwing guard fails closed', () => {
       })
     }
 
-    it('a server guard that throws (500): the navigation settles, loading false, onError decides', async () => {
-      const seen: unknown[] = []
-      const router = routerMod.createRouter({
-        routes: wire(throwing),
-        mode: 'memory',
-        url: '/',
-        onError: (err) => {
-          seen.push(err)
-          return false
-        },
+    for (const withOnError of [false, true]) {
+      it(`a server guard that throws (500): push rejects, the route never commits, loading false (onError=${withOnError})`, async () => {
+        let rendered = 0
+        const routes = wire(throwing).map((r) =>
+          r.path === '/admin'
+            ? {
+                ...r,
+                component: () => {
+                  rendered++
+                  return null
+                },
+              }
+            : r,
+        ) as RouteRecord[]
+        const seen: unknown[] = []
+        const router = routerMod.createRouter({
+          routes,
+          mode: 'memory',
+          url: '/',
+          ...(withOnError ? { onError: (err: unknown) => void seen.push(err) } : {}),
+        })
+        await expect(router.push('/admin')).rejects.toThrow(/HTTP 500/)
+        expect(router.currentRoute().path).toBe('/')
+        expect(rendered).toBe(0)
+        expect(router.loading()).toBe(false)
+        // As on main, a failed data request is not routed through onError.
+        expect(seen).toEqual([])
+        expect(await router.push('/ok')).toBe('committed')
+        expect(router.loading()).toBe(false)
       })
-      expect(await router.push('/admin')).toBe('cancelled')
-      expect(router.loading()).toBe(false)
-      expect(String(seen[0])).toContain('HTTP 500')
-      expect(await router.push('/ok')).toBe('committed')
-    })
+    }
   })
 })

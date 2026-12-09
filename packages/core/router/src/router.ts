@@ -1495,20 +1495,11 @@ export function createRouter<TNames extends string = string>(
 
       return { action: 'continue' }
     } catch (err) {
-      if (ac.signal.aborted || gen !== _navGen) return { action: 'cancel' }
-      // A failed data request (5xx, network). With an `onError` hook it is
-      // handled like a failing local loader (`processLoaderResult`): the hook
-      // decides (`false` cancels), otherwise the route commits without that
-      // data. Without one the navigation rejects naming the status (it must
-      // not render blank as if the data were empty); `navigate` releases its
-      // loading count first.
-      if (router._onError) {
-        const cancel = router._onError(err, to)
-        if (cancel === false) return { action: 'cancel' }
-        for (const r of records) setLoaderData(router, r, to, undefined)
-
-        return { action: 'continue' }
-      }
+      if (ac.signal.aborted) return { action: 'cancel' }
+      // A failed data request (5xx, network) FAILS the navigation: the target
+      // is never committed (the server may have answered "a guard or
+      // middleware failed", so committing its UI would be the client mirror
+      // of a fail-open guard). `navigate` releases its loading count first.
       throw err
     }
   }

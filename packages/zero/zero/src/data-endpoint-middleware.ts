@@ -27,8 +27,8 @@
  * redirect answers the redirect envelope.
  *
  * Loader or guard THROWS surface as HTTP 500 with a JSON error envelope and no
- * data; on the client it goes to the router's `onError` like a failing local
- * loader, and without one the navigation rejects naming the status. The error is logged and reported to
+ * data; on the client the navigation fails (`push()` rejects naming the
+ * status) and the target never commits. The error is logged and reported to
  * `onError`. Every answer carries `Cache-Control: no-store`.
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
