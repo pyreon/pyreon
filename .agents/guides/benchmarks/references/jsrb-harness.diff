@@ -1,0 +1,148 @@
+diff --git a/package.json b/package.json
+index 4cb620d..ae57bbe 100644
+--- a/package.json
++++ b/package.json
+@@ -22,6 +22,7 @@
+     "@legendapp/state": "2.1.15",
+     "@pravosleva/reactive-engine": "3.0.0",
+     "@preact/signals-core": "1.14.5",
++    "@pyreon/reactivity": "file:../pkgs/pyreon-reactivity-main-4a152d7b.tgz",
+     "@solidjs/signals": "2.0.0-rc.22",
+     "@tldraw/state": "5.6.0",
+     "@vue/reactivity": "^3.5.45",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index e921bbe..b819426 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -190,6 +190,9 @@ importers:
+       '@preact/signals-core':
+         specifier: 1.14.5
+         version: 1.14.5
++      '@pyreon/reactivity':
++        specifier: file:../pkgs/pyreon-reactivity-main-4a152d7b.tgz
++        version: file:../pkgs/pyreon-reactivity-main-4a152d7b.tgz
+       '@solidjs/signals':
+         specifier: 2.0.0-rc.22
+         version: 2.0.0-rc.22
+@@ -404,6 +407,16 @@ packages:
+   '@preact/signals-core@1.14.5':
+     resolution: {integrity: sha512-vcRv7Ityz5JVmeiVqIluLFzT/PDS/AlhHUpw3/aUWqcVUs6bDGIPXE/6RSC4evBNWYvnniozg5Syfj33al3gkg==}
+ 
++  '@pyreon/reactivity@file:../pkgs/pyreon-reactivity-main-4a152d7b.tgz':
++    resolution: {integrity: sha512-1vq97Z4h/5vr0bEezBnd93CIB7PZmThM4wg7MXqqgRPs4hI1L497qrlKJcJKFkwHXtVAMZIRGDtbgefBCxBQHQ==, tarball: file:../pkgs/pyreon-reactivity-main-4a152d7b.tgz}
++    version: 0.56.0
++    engines: {node: '>=22'}
++    peerDependencies:
++      '@pyreon/native-compiler': ^0.56.0
++    peerDependenciesMeta:
++      '@pyreon/native-compiler':
++        optional: true
++
+   '@rolldown/binding-android-arm-eabi@1.2.19':
+     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+@@ -1307,6 +1320,8 @@ snapshots:
+ 
+   '@preact/signals-core@1.14.5': {}
+ 
++  '@pyreon/reactivity@file:../pkgs/pyreon-reactivity-main-4a152d7b.tgz': {}
++
+   '@rolldown/binding-android-arm-eabi@1.2.19':
+     optional: true
+ 
+diff --git a/src/config.ts b/src/config.ts
+index 78365f2..7670614 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -17,6 +17,7 @@ import { vueReactivityFramework } from "./frameworks/vueReactivity";
+ import { svelteFramework } from "./frameworks/svelte";
+ import { tansuFramework } from "./frameworks/tansu";
+ import { reactiveEngineFramework } from "./frameworks/reactiveEngine";
++import { pyreonFramework } from "./frameworks/pyreon";
+ 
+ export const frameworkInfo: FrameworkInfo[] = [
+   { framework: reactiveEngineFramework, testPullCounts: true },
+@@ -36,6 +37,7 @@ export const frameworkInfo: FrameworkInfo[] = [
+   { framework: usignalFramework, testPullCounts: true },
+   { framework: vueReactivityFramework, testPullCounts: true },
+   { framework: mobxFramework, testPullCounts: false },
++  { framework: pyreonFramework, testPullCounts: true },
+ ];
+ 
+ export const perfTests: TestConfig[] = [
+diff --git a/src/frameworks/pyreon.ts b/src/frameworks/pyreon.ts
+new file mode 100644
+index 0000000..b6bbda6
+--- /dev/null
++++ b/src/frameworks/pyreon.ts
+@@ -0,0 +1,38 @@
++import { retain } from "../util/cleanup";
++import { ReactiveFramework } from "../util/reactiveFramework";
++import {
++  batch,
++  computed,
++  effect,
++  effectScope,
++  signal,
++} from "@pyreon/reactivity";
++
++// Public API only, written as the @pyreon/reactivity README shows it:
++// signals and computeds are callable getters, writes go through `.set()`,
++// `batch()` groups writes, and an `effectScope()` owns the effects created
++// inside it so `scope.stop()` disposes them.
++export const pyreonFramework: ReactiveFramework = {
++  name: "Pyreon",
++  signal: (initialValue) => {
++    const s = signal(initialValue);
++    return {
++      read: s,
++      write: (v) => s.set(v),
++    };
++  },
++  computed: (fn) => {
++    return {
++      read: computed(fn),
++    };
++  },
++  effect: (fn) => {
++    effect(fn);
++  },
++  withBatch: (fn) => batch(fn),
++  withBuild: (fn) => {
++    const scope = effectScope();
++    retain(() => scope.stop());
++    return scope.runInScope(fn);
++  },
++};
+diff --git a/src/index.ts b/src/index.ts
+index 3bf59ec..fd315c1 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -52,7 +52,14 @@ function select<T extends string>(
+ }
+ function packageVersion(name: string): string {
+   const require = createRequire(import.meta.url);
+-  let directory = dirname(require.resolve(name));
++  let entry: string;
++  try {
++    entry = require.resolve(name);
++  } catch {
++    // ESM-only packages (no "require"/"default" export condition) are not CJS-resolvable.
++    entry = fileURLToPath(import.meta.resolve(name));
++  }
++  let directory = dirname(entry);
+   while (true) {
+     try {
+       const pkg = JSON.parse(
+diff --git a/src/registry.ts b/src/registry.ts
+index e9abef5..9372df9 100644
+--- a/src/registry.ts
++++ b/src/registry.ts
+@@ -16,6 +16,7 @@ export const registry = {
+   tldraw: ["@tldraw/state", "@tldraw/state"],
+   usignal: ["uSignal", "usignal"],
+   vue: ["@vue/reactivity", "@vue/reactivity"],
++  pyreon: ["Pyreon", "@pyreon/reactivity"],
+   reactiveEngine: [
+     "@pravosleva/reactive-engine",
+     "@pravosleva/reactive-engine",

@@ -3,6 +3,7 @@ import { _isStructuralChild } from '@pyreon/core/internal'
 import { getContextOwner } from '@pyreon/reactivity'
 import {
   _noopDispose,
+  _owner,
   _rdCloseBindingFrame,
   _rdLabelBinding,
   _rdLabelDirect,
@@ -625,8 +626,16 @@ export function _bindDirect(
   receiver?: object,
 ): () => void {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.bindDirect')
-  // Fast path: source has .direct() (signal or computed)
-  if (source.direct) {
+  // Fast path: source has .direct() (signal or computed) — unless something
+  // owns this binding (a boundary, a list row: `_owner() !== null`). The
+  // updater evaluates code on the value (`(v) => _setText(t, v.toFixed(2))`),
+  // and a direct updater runs in the direct tier, BEFORE the boundary that
+  // owns it: `<Show when={() => n() !== null}>{n().toFixed(2)}</Show>` threw
+  // on `n.set(null)`. An owned one is a tracked render binding instead, which
+  // the flush runs after its owner (and not at all once the owner disposed
+  // it). `_bindText` stays direct: it writes the source's own value and runs
+  // no expression, so an early run cannot see its owner's torn-down state.
+  if (source.direct && _owner() === null) {
     // Dev: the initial write runs inside a binding-label frame so the compiled
     // updater's DOM setter (`(v) => _setAttr(el, "aria-busy", v)`) names the
     // binding, then the node `direct()` registered is labelled (`dom` when no

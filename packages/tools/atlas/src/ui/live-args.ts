@@ -26,6 +26,7 @@
 import {
   computed,
   type Computed,
+  effect,
   getCurrentScope,
   setCurrentScope,
   untrack,
@@ -98,21 +99,32 @@ export function createLiveArgs(read: () => Record<string, unknown>): LiveArgs {
   const cell = (key: string): Computed<unknown> => {
     let c = cells.get(key)
     if (!c) {
-      c = detached(() =>
-        computed(() => read()[key], {
-          // Eager and value-gated (see `sameArg`). A gate that answers "not
-          // equal" is a real edit, so it is also where `changed` learns of it.
-          equals: (prev, next) => {
-            const same = sameArg(prev, next)
-            if (!same) changed.add(key)
-            return same
-          },
-        }),
-      )
+      // Value-gated (see `sameArg`), and lazy like every computed: it
+      // evaluates only when read.
+      c = detached(() => computed(() => read()[key], { equals: sameArg }))
       cells.set(key, c)
     }
     return c
   }
+
+  // `changed` comes from the values themselves, not from a cell's gate: a key
+  // a component read ONCE (captured at setup, the bug class Atlas reports) has
+  // a cell nobody reads again, so its gate never runs, yet its control did
+  // change. An effect diffs each new set of values against the previous one,
+  // for every key that has a cell. Detached and untracked, so neither the
+  // scope nor the run that created the store adopts it; `dispose` stops it.
+  let prevVals: Record<string, unknown> | null = null
+  const watch = detached(() =>
+    untrack(() =>
+      effect(() => {
+        const next = read()
+        if (prevVals !== null) {
+          for (const key of cells.keys()) if (!sameArg(prevVals[key], next[key])) changed.add(key)
+        }
+        prevVals = next
+      }),
+    ),
+  )
 
   return {
     props(keys) {
@@ -147,6 +159,8 @@ export function createLiveArgs(read: () => Record<string, unknown>): LiveArgs {
     changed: () => changed,
     cells: () => cells,
     dispose() {
+      watch.dispose()
+      prevVals = null
       for (const c of cells.values()) c.dispose()
       cells.clear()
       changed.clear()

@@ -219,7 +219,8 @@ export function _cond(
   }
 
   return () => {
-    e.dispose()
+    // `_effectOwned` returns its disposer.
+    e()
     // Disposes the arm's bindings and LEAVES its nodes, which leave with the
     // template (see the teardown note above): the same for an arm a client
     // mount built and one hydration adopted, whose removers otherwise detach.

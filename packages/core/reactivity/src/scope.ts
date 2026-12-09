@@ -1,13 +1,37 @@
-import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
+import { _enterCleanupFrame, _exitCleanupFrame } from './effect'
+import { _report, _runWithOwner, _t, type Owned } from './graph'
 import { _rdSetOwnerReader } from './reactive-devtools'
+
+/**
+ * What a scope holds: a graph node (an effect handle or a computed's node,
+ * told apart by its `_f` flags — `_dispose()`), a `{ dispose }` handle, or a
+ * BARE disposer function.
+ */
+type ScopeEntry = { dispose(): void } | { _f: number; _dispose(): void } | (() => void)
+
+function disposeEntry(e: ScopeEntry): void {
+  // A function first: the flush keeps a queue flag (`_f`) on a listener or
+  // direct updater it queued, so `_f` alone does not mean "graph node".
+  if (typeof e === 'function') e()
+  else if ((e as { _f?: number })._f !== undefined) (e as { _dispose(): void })._dispose()
+  else (e as { dispose(): void }).dispose()
+}
+
 export class EffectScope {
-  // A registered effect, or a BARE disposer function: render bindings register
+  // Short names for the fields only this class touches: property names do not
+  // minify, and a scope is on every page that mounts a component.
+  //
+  // `fx`: what the scope disposes on `stop()`. A registered node (an effect
+  // handle, a computed) or a BARE disposer function: render bindings register
   // their dispose function directly instead of wrapping it in `{ dispose }`
-  // (one 16 B object per binding, kept for the binding's lifetime).
-  private _effects: ({ dispose(): void } | (() => void))[] | null = null
+  // (one 16 B object per binding, kept for the binding's lifetime), and a
+  // computed registers ITSELF.
+  private _fx: ScopeEntry[] | null = null
   private _active = true
-  private _updateHooks: (() => void)[] | null = null
-  private _updatePending = false
+  /** `uh`: the `onUpdate` hooks, run after an effect of this scope re-ran. */
+  private _uh: (() => void)[] | null = null
+  /** `up`: an `onUpdate` flush is already queued (one microtask per burst). */
+  private _up = false
 
   // ─── Context ownership ──────────────────────────────────────────────────
   // A scope doubles as the component's CONTEXT OWNER: `provide()` writes into
@@ -53,7 +77,7 @@ export class EffectScope {
    * actually registered (see `@pyreon/runtime-dom`'s `<For>` rows).
    */
   _isEmpty(): boolean {
-    return this._effects === null
+    return this._fx === null
   }
 
   /**
@@ -62,25 +86,24 @@ export class EffectScope {
    * context owner, and nobody was handed it through `getCurrentScope()`.
    */
   _isDroppable(): boolean {
-    return this._effects === null && this._updateHooks === null && !this._pinned
+    return this._fx === null && this._uh === null && !this._pinned
   }
 
   /** Register an effect/computed to be disposed when this scope stops. */
-  add(e: { dispose(): void } | (() => void)): void {
+  add(e: ScopeEntry): void {
     if (!this._active) {
       if (process.env.NODE_ENV !== 'production' && _stoppedAddHook !== null) _stoppedAddHook(this)
       // A stopped scope never disposes anything again, so dropping the
       // registration left it live with no owner — e.g. an effect whose FIRST
       // run stopped its own scope (registration happens after that run).
       // Release it now instead.
-      if (typeof e === 'function') e()
-      else e.dispose()
+      disposeEntry(e)
       return
     }
     // `[e]`, not `[]` + push: V8's first push reserves 16 slots, which a
     // scope holding one or two disposers would carry for its lifetime.
-    if (this._effects === null) this._effects = [e]
-    else this._effects.push(e)
+    if (this._fx === null) this._fx = [e]
+    else this._fx.push(e)
   }
 
   /**
@@ -111,12 +134,12 @@ export class EffectScope {
   addUpdateHook(fn: () => void): void {
     // Mirror `add()`'s behavior: silently no-op when scope is stopped.
     // Without this, hooks pushed after `stop()` would leak into a freshly-
-    // allocated `_updateHooks` array and never fire (because `notifyEffectRan`
+    // allocated `_uh` array and never fire (because `notifyEffectRan`
     // checks `_active` first), giving the caller no feedback that the
     // registration was futile.
     if (!this._active) return
-    if (this._updateHooks === null) this._updateHooks = []
-    this._updateHooks.push(fn)
+    if (this._uh === null) this._uh = []
+    this._uh.push(fn)
   }
 
   /**
@@ -124,12 +147,12 @@ export class EffectScope {
    * Schedules onUpdate hooks via microtask so all synchronous effects settle first.
    */
   notifyEffectRan(): void {
-    if (!this._active || !this._updateHooks || this._updateHooks.length === 0 || this._updatePending) return
-    this._updatePending = true
+    if (!this._active || !this._uh || this._uh.length === 0 || this._up) return
+    this._up = true
     queueMicrotask(() => {
-      this._updatePending = false
-      if (!this._active || !this._updateHooks) return
-      for (const fn of this._updateHooks) {
+      this._up = false
+      if (!this._active || !this._uh) return
+      for (const fn of this._uh) {
         try {
           fn()
         } catch (err) {
@@ -142,23 +165,22 @@ export class EffectScope {
   /** Dispose all tracked effects. */
   stop(): void {
     if (!this._active) return
-    if (this._effects) {
+    if (this._fx) {
       // A registered cleanup is user code (an `onCleanup` in `onMount`, a
       // `runInScope` callback's): one that throws is reported like any effect
       // error and never stops the rest of the scope's teardown — nor the
       // component unmount around it, which left a `<For>` row on screen.
-      for (const e of this._effects) {
+      for (const e of this._fx) {
         try {
-          if (typeof e === 'function') e()
-          else e.dispose()
+          disposeEntry(e)
         } catch (err) {
-          _errorHandler(err)
+          _report(err)
         }
       }
     }
-    this._effects = null
-    this._updateHooks = null
-    this._updatePending = false
+    this._fx = null
+    this._uh = null
+    this._up = false
     // Release the owner-chain + context references so a disposed scope doesn't
     // retain its parent chain (and the parent's `_contexts` Map) when a
     // descendant outlives it. A stopped scope is never walked as a context
@@ -386,6 +408,18 @@ export function setContextOwner(owner: EffectScope | null): EffectScope | null {
   const prev = _sc.o
   _sc.o = owner
   return prev
+}
+
+/**
+ * @internal Capture where a mount stands now, for a continuation that mounts
+ * after it (an async component's resolved subtree, a lazily hydrated one):
+ * the context owner AND the run that owns what is created here (see
+ * OWNERSHIP in graph.ts). The returned function runs `fn` back inside both.
+ */
+export function _resumeOwners(): <T>(fn: () => T) => T {
+  const owner = _sc.o
+  const run = (_t.e ?? _t.u) as Owned | null
+  return (fn) => runWithContextOwner(owner, () => _runWithOwner(run, fn))
 }
 
 /** Run `fn` with `owner` as the current context owner, then restore. */

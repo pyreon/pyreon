@@ -118,7 +118,7 @@ describe('effect — snapshot capture/restore path (effect.ts run ternary true s
     let restored = 0
     setSnapshotCapture({
       capture: () => ({ token: 1 }),
-      restore: (_snap, fn) => {
+      restore: (_sn, fn) => {
         restored++
         return fn()
       },

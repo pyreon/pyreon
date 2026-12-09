@@ -6,7 +6,7 @@
  * it. A notification for an unchanged value would count as an update in
  * Reactive coverage that never happened.
  */
-import { effect, getCurrentScope, effectScope, setCurrentScope, signal } from '@pyreon/reactivity'
+import { effect, getCurrentScope, effectScope, setCurrentScope, signal, untrack } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import { createLiveArgs, detached, sameArg } from '../live-args'
 
@@ -136,5 +136,44 @@ describe('detached', () => {
     ).toThrow('x')
     expect(getCurrentScope()).toBe(scope)
     setCurrentScope(null)
+  })
+})
+
+describe('createLiveArgs — changed keys', () => {
+  // A component that read a prop ONCE at setup (outside any binding) is the
+  // bug class Atlas reports: its control changes and nothing re-runs. Before,
+  // `changed` was filled by the cell's `equals` gate, which never runs for a
+  // cell nobody reads again (computeds are lazy, `equals` included), so the
+  // captured key was missing and Atlas gave the wrong advice.
+  it('reports a key read once, untracked, whose control then changed', () => {
+    const values = signal<Record<string, unknown>>({ label: 'a', size: 1 })
+    const live = createLiveArgs(() => values())
+    const props = live.props(['label', 'size'])
+    const captured = untrack(() => props.label)
+    const seen: unknown[] = []
+    const e = effect(() => {
+      seen.push(props.size)
+    })
+    values.set({ label: 'b', size: 2 })
+    expect(captured).toBe('a')
+    expect(seen).toEqual([1, 2])
+    expect([...live.changed()].sort()).toEqual(['label', 'size'])
+    e.dispose()
+    live.dispose()
+  })
+
+  it('stops reading the values once disposed', () => {
+    const values = signal<Record<string, unknown>>({ a: 1 })
+    let reads = 0
+    const live = createLiveArgs(() => {
+      reads++
+      return values()
+    })
+    live.cell('a')
+    values.set({ a: 2 })
+    const before = reads
+    live.dispose()
+    values.set({ a: 3 })
+    expect(reads).toBe(before)
   })
 })

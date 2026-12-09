@@ -27,7 +27,7 @@
  * nodes. The last closed frame's record is dropped when the next frame opens.
  *
  * Import-free at runtime, like `reactive-devtools.ts`: that module installs the
- * liveness check (it owns the graph records) and `tracking.ts` installs the
+ * liveness check (it owns the graph records) and `graph.ts` installs the
  * tracking frame.
  */
 import type { ReactiveBindingKind } from './reactive-devtools'
@@ -139,21 +139,24 @@ interface FrameWrites {
   /** Parallel to `els`: what the first write to that node was, and its key. */
   kinds: ReactiveBindingKind[]
   keys: (string | undefined)[]
-  /** How many of the owner's collected reads earlier writes already claimed. */
+  /** How many of the owner's dependency edges earlier writes already claimed. */
   cut: number
 }
 
 // One entry per open label frame: what it wrote (allocated on its first write)
 // and the run of the tracked binding it brackets (`null` for an untracked one).
 // Popped strictly LIFO with the label frame (see the header).
-const _frames: { w: FrameWrites | null; owner: object | null }[] = []
+// `r`: ids the owner read since its previous write (see `_rdNoteRead`), at
+// most `MAX_FRAME_READS` distinct ones, emptied at each write.
+const MAX_FRAME_READS = 256
+const _frames: { w: FrameWrites | null; owner: object | null; r: number[] | null }[] = []
 // What the most recently closed frame wrote, consumed by the registration that
 // follows the close.
 let _last: FrameWrites | null = null
 
 /** Mirror a label frame opening around `owner`'s first run. */
 export function openWrites(owner: object | null): void {
-  _frames.push({ w: null, owner })
+  _frames.push({ w: null, owner, r: null })
   _last = null
 }
 
@@ -168,30 +171,85 @@ export function dropLast(): void {
   _last = null
 }
 
-// The tracking frame (`tracking.ts`'s `_t`), installed by that module in dev.
-// Read only inside an open label frame, to split a combined `_bind`'s reads by
-// the node they feed.
-let _trackFrame: { e: unknown; d: unknown[] | null } | null = null
+// The tracking frame (`graph.ts`'s `_t`), installed by that module in dev. Read
+// only inside an open label frame, to split a combined `_bind`'s reads by the
+// node they feed. `e` is the running subscriber; its reads so far are its
+// dependency edges from `_dh` up to the cursor `_dt` (a first run only
+// appends, so that prefix is exactly what it read, in order).
+interface TrackedLink {
+  dep: unknown
+  nd: TrackedLink | null
+}
 
-/** @internal — install the tracking frame reader. Called once by `tracking.ts` in dev. */
-export function _rdSetTrackFrame(frame: { e: unknown; d: unknown[] | null }): void {
+interface TrackedSub {
+  _dh: TrackedLink | null
+  _dt: TrackedLink | null
+}
+
+let _trackFrame: { e: unknown } | null = null
+
+/** @internal — install the tracking frame reader. Called once by `graph.ts` in dev. */
+export function _rdSetTrackFrame(frame: { e: unknown }): void {
   _trackFrame = frame
 }
 
 /**
- * The source ids `owner` read since the previous write, or `null` when the
- * frame is untracked or the current tracking frame is not its owner.
+ * @internal — a tracked read of `dep` by `sub` (dev only): the development
+ * read of a signal and of a computed report every read here. The graph keeps
+ * ONE edge per source, so a source a combined `_bind` read for an earlier node
+ * and reads again for a later one adds no edge the second time; without this
+ * report it would be missing from the later node's reads. Reported from the
+ * dev-only read functions, never from `link`: a dead `NODE_ENV` branch there
+ * measured +18% on an effect re-run when the build only replaces the
+ * expression (see `no-dev-branch-in-hot-read.test.ts`).
  */
-function readsSinceLastWrite(w: FrameWrites, owner: object | null): number[] | null {
+export function _rdNoteRead(dep: object, sub: object): void {
+  const n = _frames.length
+  if (n === 0) return
+  const frame = _frames[n - 1] as (typeof _frames)[number]
+  if (frame.owner !== sub) return
+  const id = (dep as { __pxRdId?: number }).__pxRdId
+  if (id === undefined) return
+  const r = frame.r
+  if (r === null) frame.r = [id]
+  else if (r.length < MAX_FRAME_READS && !r.includes(id)) r.push(id)
+}
+
+/**
+ * The source ids `owner` read since the previous write, or `null` when the
+ * frame is untracked or the current tracking frame is not its owner: the
+ * dependency edges its run added since then, plus the sources it read again
+ * (`_rdNoteRead`).
+ */
+function readsSinceLastWrite(
+  w: FrameWrites,
+  frame: { owner: object | null; r: number[] | null },
+): number[] | null {
+  const owner = frame.owner
   const t = _trackFrame
-  if (owner === null || t === null || t.e !== owner || t.d === null) return null
-  const deps = t.d
+  if (owner === null || t === null || t.e !== owner) return null
+  const sub = owner as TrackedSub
+  const tail = sub._dt
   const ids: number[] = []
-  for (let j = w.cut; j < deps.length; j++) {
-    const id = (deps[j] as { __pxRdId?: number } | null)?.__pxRdId
-    if (id !== undefined && !ids.includes(id)) ids.push(id)
+  let j = 0
+  if (tail !== null) {
+    for (let l = sub._dh; l !== null; l = l.nd, j++) {
+      if (j >= w.cut) {
+        const id = (l.dep as { __pxRdId?: number } | null)?.__pxRdId
+        if (id !== undefined && !ids.includes(id)) ids.push(id)
+      }
+      if (l === tail) {
+        j++
+        break
+      }
+    }
   }
-  w.cut = deps.length
+  w.cut = j
+  const again = frame.r
+  if (again !== null) {
+    frame.r = null
+    for (const id of again) if (!ids.includes(id)) ids.push(id)
+  }
 
   return ids
 }
@@ -217,7 +275,7 @@ export function noteWrite(el: object, kind: ReactiveBindingKind, key: string | u
   if (frame.owner !== null && _trackFrame?.e !== frame.owner) return
   let w = frame.w
   if (w === null) w = frame.w = { els: [], segs: [], kinds: [], keys: [], cut: 0 }
-  const seg = readsSinceLastWrite(w, frame.owner)
+  const seg = readsSinceLastWrite(w, frame)
   const at = w.els.lastIndexOf(el)
   if (at !== -1) {
     // The same node written again (two setters, or an accessor resolved inside

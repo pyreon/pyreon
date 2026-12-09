@@ -1086,9 +1086,12 @@ class SetupStore<T extends Record<string, unknown>> {
       this._patchEvents.push({ key, newValue, oldValue })
       return
     }
+    // Defensive: a detector is removed with the last subscriber, and a queued
+    // one removed mid-flush no longer runs, so this is normally non-empty.
     const subscribers = this._subscribers
-    if (subscribers === null || subscribers.size === 0) return
-    this._emitToSubscribers(new Mutation(this, 'direct', [{ key, newValue, oldValue }]))
+    if (subscribers !== null && subscribers.size !== 0) {
+      this._emitToSubscribers(new Mutation(this, 'direct', [{ key, newValue, oldValue }]))
+    }
   }
 
   _activateSignalSubs(): void {

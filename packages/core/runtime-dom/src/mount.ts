@@ -54,6 +54,7 @@ import {
   _captureRun,
   _frameReads,
   _releaseRun,
+  _resumeOwners,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { guardTeardown, releaseRef } from './teardown'
@@ -783,7 +784,9 @@ function mountComponent(
     useContext(SuspenseBoundaryContext)?.register(output)
     // The owner the resolved subtree mounts under: this scope if the setup
     // provided before its first await, the parent's otherwise.
-    const asyncOwner = getContextOwner()
+    // And the run that owns what it mounts (the boundary it sits in), so the
+    // flush still runs that boundary before the resolved subtree's bindings.
+    const resume = _resumeOwners()
     const placeholder = document.createComment('async')
     parent.insertBefore(placeholder, anchor)
     let resolvedCleanup: Cleanup = noop
@@ -811,9 +814,7 @@ function mountComponent(
             //    SYNCHRONOUSLY — taking `placeholder` out of `liveParent` halfway
             //    through this mount (`insertBefore` NotFoundError, empty page).
             batch(() => {
-              resolvedCleanup = runWithContextOwner(asyncOwner, () =>
-                mountChild(resolved as VNodeChild, liveParent, placeholder),
-              )
+              resolvedCleanup = resume(() => mountChild(resolved as VNodeChild, liveParent, placeholder))
             })
           }
         } catch (err) {
@@ -821,7 +822,7 @@ function mountComponent(
           // owner chain, and this microtask runs outside it.
           const handled =
             propagateError(err, hooks) ||
-            runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
+            resume(() => dispatchToErrorBoundary(err))
           if (!handled && process.env.NODE_ENV !== 'production') {
             console.error(`[Pyreon] <${componentName}> threw during async render:`, err)
           }
@@ -831,7 +832,7 @@ function mountComponent(
         if (cancelled) return
         const handled =
           propagateError(err, hooks) ||
-          runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
+          resume(() => dispatchToErrorBoundary(err))
         if (!handled && process.env.NODE_ENV !== 'production') {
           console.error(`[Pyreon] <${componentName}> async render rejected:`, err)
         }

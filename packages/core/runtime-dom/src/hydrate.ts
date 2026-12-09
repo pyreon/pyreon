@@ -39,7 +39,6 @@ import {
   getContextOwner,
   type RunCapture,
   type SubscriberHost,
-  runWithContextOwner,
   setContextOwner,
   setCurrentScope,
 } from '@pyreon/reactivity'
@@ -54,6 +53,7 @@ import {
   _abortOwnerFrame,
   _closeOwnerFrame,
   _openOwnerFrame,
+  _resumeOwners,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { suspenseAttachOf } from './suspense-boundary'
@@ -2073,7 +2073,9 @@ function hydrateDeferredLazy(
   anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
-  const owner = getContextOwner()
+  // The context owner and the run that own the lazy subtree (see mount.ts's
+  // async continuation).
+  const resume = _resumeOwners()
   let cancelled = false
   let inner: Cleanup | null = null
   settled.then(() => {
@@ -2081,7 +2083,7 @@ function hydrateDeferredLazy(
     if (cancelled || parent === null) return
     const prev = setHydrating(true)
     try {
-      runWithContextOwner(owner, () => {
+      resume(() => {
         ;[inner] = hydrateComponent(vnode, open, parent, anchor, `${path}:lazy`)
       })
     } finally {
@@ -2311,7 +2313,8 @@ function hydrateComponent(
   try {
     if (output instanceof Promise) {
       // See `mountComponent`: this scope if the setup provided, else the parent's.
-      const asyncOwner = getContextOwner()
+      // And the run that owns the resolved subtree (see mount.ts).
+      const resume = _resumeOwners()
       // Async component hydration. SSR wraps the awaited output in `<!--$pas-->` /
       // `<!--$pae-->` sentinels, so we find the matching end marker (depth-tracked
       // for nesting), snapshot the bounded DOM range, advance the parent's sibling
@@ -2376,7 +2379,7 @@ function hydrateComponent(
             //    eagerly instead of adopting at its cursor.
             const prev = setHydrating(true)
             try {
-              const [childCleanup] = runWithContextOwner(asyncOwner, () =>
+              const [childCleanup] = resume(() =>
                 hydrateChild(resolved as VNodeChild, rangeStart, parent, endMarker, `${path}:async`),
               )
               resolvedCleanup = childCleanup
@@ -2385,7 +2388,7 @@ function hydrateComponent(
               releaseDeferral()
             }
           } catch (err) {
-            const handled = runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
+            const handled = resume(() => dispatchToErrorBoundary(err))
             if (!handled && process.env.NODE_ENV !== 'production') {
               console.error(
                 `[Pyreon] <${componentName}> threw during async hydration:`,
@@ -2397,7 +2400,7 @@ function hydrateComponent(
         .catch((err) => {
           releaseDeferral()
           if (cancelled) return
-          const handled = runWithContextOwner(asyncOwner, () => dispatchToErrorBoundary(err))
+          const handled = resume(() => dispatchToErrorBoundary(err))
           if (!handled && process.env.NODE_ENV !== 'production') {
             console.error(
               `[Pyreon] <${componentName}> async hydration rejected:`,

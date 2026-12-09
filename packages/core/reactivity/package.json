@@ -59,6 +59,7 @@
   },
   "scripts": {
     "build": "vl_rolldown_build",
+    "check:link-map": "node scripts/link-map.mjs",
     "dev": "vl_rolldown_build-watch",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
