@@ -319,6 +319,7 @@ describe("review round 3 of #5102: a guard's notFound() never renders the denyin
         ],
       },
     ]
+
     return { routes, counts }
   }
   const deny = (): never => notFound()

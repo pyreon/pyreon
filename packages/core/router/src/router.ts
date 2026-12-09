@@ -1421,6 +1421,22 @@ export function createRouter<TNames extends string = string>(
     return { action: 'continue' }
   }
 
+  /** The `from` a later data request for `to` sends (see `dataRequestFrom`); a commit of the location on screen keeps it. */
+  function rememberCommittedFrom(to: ResolvedRoute, from: ResolvedRoute): void {
+    if (withQuery(from) !== withQuery(to)) committedFrom = from.matched.length > 0 ? from : null
+  }
+
+  type NotFoundCeiling = { path: string; index: number } | null
+
+  /** The not-found ceiling a commit of `to` writes (a guard's `notFound()`), or null. */
+  function ceilingOf(to: ResolvedRoute, nf: string | null): NotFoundCeiling {
+    return nf !== null && to._notFoundCeiling !== undefined ? { path: nf, index: to._notFoundCeiling } : null
+  }
+
+  function sameCeiling(a: NotFoundCeiling, b: NotFoundCeiling): boolean {
+    return a?.path === b?.path && a?.index === b?.index
+  }
+
   /** Path + query of a resolved route (`route.path` is the pathname only). */
   function withQuery(r: ResolvedRoute): string {
     const qs = Object.entries(r.query)
@@ -1532,7 +1548,7 @@ export function createRouter<TNames extends string = string>(
       // The `from` a later data request for this route sends (see
       // `dataRequestFrom`). A commit of the location already on screen keeps
       // the one that brought it there.
-      if (withQuery(from) !== withQuery(to)) committedFrom = from.matched.length > 0 ? from : null
+      rememberCommittedFrom(to, from)
       if (initialGate.peek()) initialGate.set(false)
       // Publish the middleware chain's accumulated data BEFORE flipping the
       // path so any reactive reader waking up on the route change sees the
@@ -1545,10 +1561,8 @@ export function createRouter<TNames extends string = string>(
       const nf = to._loaderNotFound === true ? to.path : null
       const nfChanged = nf !== loaderNotFound.peek()
       // A guard's `notFound()` carries the index of the denying record.
-      const ceiling =
-        nf !== null && to._notFoundCeiling !== undefined ? { path: nf, index: to._notFoundCeiling } : null
-      const prevCeiling = notFoundCeiling.peek()
-      const ceilingChanged = ceiling?.path !== prevCeiling?.path || ceiling?.index !== prevCeiling?.index
+      const ceiling = ceilingOf(to, nf)
+      const ceilingChanged = !sameCeiling(ceiling, notFoundCeiling.peek())
       if (tabPlan !== null) {
         // The stacks, the active tab and the URL move as ONE step, so no reader
         // sees a stack whose top disagrees with the path.
