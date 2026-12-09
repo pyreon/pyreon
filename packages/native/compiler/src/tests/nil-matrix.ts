@@ -420,6 +420,7 @@ export function judge(m: Matrix, warningsOf: (fn: Fn) => readonly string[], out:
       warned++
       for (const code of new Set(excusing.map((t) => t.code))) codes[code] = (codes[code] ?? 0) + 1
       if (out[i] !== web) warnedDiffering.push(`${cell.label}: web=${web} native=${out[i]} (${excusing.map((t) => `${t.code}: ${t.subject}`).join(', ')})`)
+
       return
     }
     if (out[i] !== web) silent.push(`${cell.label}: web=${web} native=${out[i]}`)

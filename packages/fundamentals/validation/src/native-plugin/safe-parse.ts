@@ -69,6 +69,7 @@ function typeOf(e: ExprIR, ctx: EmitContext): TypeIR {
         if (u.kind === 'identifier') return params.get(u.name) ?? { kind: 'unknown' }
         return u.kind === 'literal' || u.kind === 'template' ? ctx.inferType(u) : { kind: 'unknown' }
       }
+
       return writtenType(helper.literal, inHelper, ctx, helper.returnType)
     }
   }
@@ -89,6 +90,7 @@ function writtenType(literal: ObjectExpr, valueType: (v: ExprIR) => TypeIR, ctx:
     if (u.kind === 'literal' && u.value === null) return { kind: u.undefined === true ? 'undefined' : 'null' }
     // A nested literal is constructed as the struct its field declares (not one resolved again in this scope).
     if (isLiteralObject(u)) return writtenType(u, valueType, ctx, declared.find((f) => f.name === name)?.type)
+
     return valueType(u)
   }
   const omitted = declared.filter((f) => !literal.fields.some((w) => w.name === f.name))
@@ -359,7 +361,14 @@ function kotlinNils(spec: NilSpec): string {
  * Warn, once per property, that a typed value's property is both optional and nullable (see the matrix header), where
  * that can change the verdict: the schema has the field, and its absent key and `null` parse differently.
  */
-function warnEither(spec: NilSpec | undefined, subject: string, site: Site, path: string, ctx: EmitContext, skip?: ReadonlySet<string>): void {
+/** Where a typed value's nils are read: the value as written (`subject`), its path in the argument, the keys a later field replaces. */
+interface Reading {
+  readonly subject: string
+  readonly path: string
+  readonly skip?: ReadonlySet<string> | undefined
+}
+
+function warnEither(spec: NilSpec | undefined, { subject, path, skip }: Reading, site: Site, ctx: EmitContext): void {
   for (const own of spec?.either ?? []) {
     // A property a later field of the literal replaces (`{ ...p, f: v }`) never reaches the schema.
     if (skip?.has(own.split('.')[0]!) === true) continue
@@ -622,6 +631,7 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', s
     const parts = spreadParts(e)
     warnSpreadOrder(parts, ctx, site, path)
     const lowered = parts.map((p) => ('fields' in p ? swiftDynamicValue(p.fields, ctx, site, path) : swiftSpreadValue(p.spread, p.overridden, ctx, site, path)))
+
     return `pyreonSchemaSpread([${lowered.join(', ')}])`
   }
   if (isLiteralObject(e)) {
@@ -649,7 +659,7 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', s
   const type = typeOf(e, ctx)
   if (swiftNeedsConversion(type) || isOptionalEncodable(type)) {
     const spec = nilSpec(type, ctx)
-    warnEither(spec, labelOf(e), site, path, ctx, skip)
+    warnEither(spec, { subject: labelOf(e), path, skip }, site, ctx)
     return `pyreonSchemaValue(${ctx.expr(e)}${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''})`
   }
 
@@ -746,7 +756,7 @@ function swiftOptionalValue(e: ExprIR, type: TypeIR, ctx: EmitContext, site: Sit
   if (type.kind === 'unknown') return `pyreonSchemaOptional(${ctx.expr(e)})`
   if (!swiftNeedsConversion(valueTypeOf(type))) return `(${ctx.expr(e)}).map { $0 as Any }`
   const spec = nilSpec(type, ctx)
-  warnEither(spec, labelOf(e), site, path, ctx)
+  warnEither(spec, { subject: labelOf(e), path }, site, ctx)
 
   return `(${ctx.expr(e)}).map { pyreonSchemaValue($0${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''}) }`
 }
@@ -801,7 +811,7 @@ function swiftSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
   const type = typeOf(e, ctx)
   if (type.kind === 'unknown') warnUnknownInput(e, site, ctx)
   const spec = nilSpec(type, ctx)
-  warnEither(spec, labelOf(e), site, '', ctx)
+  warnEither(spec, { subject: labelOf(e), path: '' }, site, ctx)
 
   return `pyreonSchemaInput(${ctx.expr(e)}${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''})`
 }
@@ -814,7 +824,7 @@ function swiftOptionalInput(e: ExprIR, ctx: EmitContext, site: Site): string {
     return `pyreonSchemaOptional(${ctx.expr(e)}).map { $0 as? [String: Any] ?? [:] }`
   }
   const spec = nilSpec(type, ctx)
-  warnEither(spec, labelOf(e), site, '', ctx)
+  warnEither(spec, { subject: labelOf(e), path: '' }, site, ctx)
 
   return `(${ctx.expr(e)}).map { pyreonSchemaInput($0${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''}) }`
 }
@@ -838,6 +848,7 @@ function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', 
     const parts = spreadParts(e)
     warnSpreadOrder(parts, ctx, site, path)
     const lowered = parts.map((p) => ('fields' in p ? kotlinDynamicValue(p.fields, ctx, site, path) : kotlinSpreadValue(p.spread, p.overridden, ctx, site, path)))
+
     return `pyreonSchemaSpread(${lowered.join(', ')})`
   }
   if (isLiteralObject(e)) {
@@ -860,11 +871,11 @@ function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', 
   const type = typeOf(e, ctx)
   const spec = nilSpec(type, ctx)
   if (schemaInputNeedsConversion(type)) {
-    warnEither(spec, labelOf(e), site, path, ctx, skip)
+    warnEither(spec, { subject: labelOf(e), path, skip }, site, ctx)
     return `pyreonSchemaValue(${ctx.expr(e)}${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''})`
   }
   if (hasRules(spec)) {
-    warnEither(spec, labelOf(e), site, path, ctx, skip)
+    warnEither(spec, { subject: labelOf(e), path, skip }, site, ctx)
     return `${kotlinNils(spec)}.apply(${ctx.expr(e)})`
   }
 
@@ -898,10 +909,10 @@ function kotlinField(f: LiteralField, ctx: EmitContext, site: Site, path: string
   const spec = nilSpec(f.type, ctx)
   if (!schemaInputNeedsConversion(valueTypeOf(f.type))) {
     if (!hasRules(spec)) return ctx.expr(f.value)
-    warnEither(spec, labelOf(f.value), site, path, ctx)
+    warnEither(spec, { subject: labelOf(f.value), path }, site, ctx)
     return `(${ctx.expr(f.value)})?.let { ${kotlinNils(spec)}.apply(it) }`
   }
-  warnEither(spec, labelOf(f.value), site, path, ctx)
+  warnEither(spec, { subject: labelOf(f.value), path }, site, ctx)
 
   return `(${ctx.expr(f.value)})?.let { pyreonSchemaValue(it${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''}) }`
 }
@@ -919,7 +930,7 @@ function kotlinForm(form: Structural, { operand, optional }: Operands, ctx: Emit
 function kotlinOptionalValue(e: ExprIR, ctx: EmitContext, site: Site, path: string): string {
   const type = typeOf(e, ctx)
   const spec = nilSpec(type, ctx)
-  warnEither(spec, labelOf(e), site, path, ctx)
+  warnEither(spec, { subject: labelOf(e), path }, site, ctx)
   if (!schemaInputNeedsConversion(valueTypeOf(type))) return hasRules(spec) ? `(${ctx.expr(e)})?.let { ${kotlinNils(spec)}.apply(it) }` : `(${ctx.expr(e)})`
 
   return `(${ctx.expr(e)})?.let { pyreonSchemaValue(it${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''}) }`
@@ -946,7 +957,7 @@ function kotlinSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
   const type = typeOf(e, ctx)
   if (type.kind === 'unknown') warnUnknownInput(e, site, ctx)
   const spec = nilSpec(type, ctx)
-  warnEither(spec, labelOf(e), site, '', ctx)
+  warnEither(spec, { subject: labelOf(e), path: '' }, site, ctx)
 
   return `pyreonSchemaInput(${ctx.expr(e)}${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''})`
 }
@@ -959,7 +970,7 @@ function kotlinOptionalInput(e: ExprIR, ctx: EmitContext, site: Site): string {
     return `(${ctx.expr(e)})?.let { pyreonSchemaObjectOf(it) }`
   }
   const spec = nilSpec(type, ctx)
-  warnEither(spec, labelOf(e), site, '', ctx)
+  warnEither(spec, { subject: labelOf(e), path: '' }, site, ctx)
 
   return `(${ctx.expr(e)})?.let { pyreonSchemaInput(it${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''}) }`
 }
@@ -999,12 +1010,14 @@ export const safeParseExpr: ExprEmitter = {
     const schema = `PyreonZodSchema_${schemaNameOf(e)}`
     const arg = e.args[0]!
     if (!inputMayBeNil(arg, ctx)) return `${schema}.safeParseResult(${swiftSchemaInput(arg, ctx, siteOf(e))})`
+
     return `((${swiftOptionalSchemaInput(arg, ctx, siteOf(e))}).map { ${schema}.safeParseResult($0) } ?? PyreonParseResult(success: false, data: nil))`
   },
   kotlin: (e, ctx) => {
     const schema = `PyreonZodSchema_${schemaNameOf(e)}`
     const arg = e.args[0]!
     if (!inputMayBeNil(arg, ctx)) return `${schema}.safeParseResult(${kotlinSchemaInput(arg, ctx, siteOf(e))})`
+
     return `((${kotlinOptionalSchemaInput(arg, ctx, siteOf(e))})?.let { ${schema}.safeParseResult(it) } ?: PyreonParseResult<${schema}>(false, null))`
   },
   typing: {

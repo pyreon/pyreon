@@ -38,6 +38,14 @@ import { orderPlugins, selectDiscovered } from './service-registry'
 import type { TargetLanguage, TransformResult, ExprIR, ComponentIR, TypeIR } from './types'
 import { carrySourceLocations } from './source-location'
 
+/** `structuredClone`, keeping the parsed source positions of the nodes it copies (see `source-location.ts`). */
+function cloneWithLocations<T>(value: T): T {
+  const copy = structuredClone(value)
+  carrySourceLocations(value, copy)
+
+  return copy
+}
+
 export { BUILT_IN_PLUGINS }
 
 // Built-in plugins' passes run on the live IR (they are the compiler's own,
@@ -552,17 +560,14 @@ export function createCompiler<Target extends string = never>(
           pass(module, context(`plugin "${plugin.name}"`))
         } else {
           module = invoke(`plugin "${plugin.name}"`, phase, () => {
-            const owned = structuredClone(module)
-            carrySourceLocations(module, owned)
+            const owned = cloneWithLocations(module)
             const result = pass(owned, context(`plugin "${plugin.name}"`))
             assertSync(result)
             const next = result === undefined ? owned : result
             assertModule(next)
             // A plugin may return cached/shared data. The emitter must not
             // mutate it, nor retain it as the next compilation's input.
-            const copy = structuredClone(next)
-            carrySourceLocations(next, copy)
-            return copy
+            return cloneWithLocations(next)
           })
         }
       }
