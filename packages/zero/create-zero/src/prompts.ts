@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as p from './ui'
 import type { CliArgs } from './args'
+import { detectPackageManager } from './package-manager'
 import {
   type AdapterId,
   type AiToolId,
@@ -14,6 +15,13 @@ import {
   TEMPLATES,
   type TemplateId,
 } from './templates'
+
+/**
+ * `AGENTS.md` is on by default: Codex, Cursor, Copilot, Gemini and Aider read
+ * it, while `CLAUDE.md` alone reached only Claude Code. With both selected,
+ * `CLAUDE.md` imports `AGENTS.md`, so the default ships one copy of the rules.
+ */
+const DEFAULT_AI_TOOLS: readonly AiToolId[] = ['mcp', 'claude', 'agents']
 
 const ADAPTER_LABELS: Record<AdapterId, { label: string; hint: string }> = {
   vercel: { label: 'Vercel', hint: 'serverless / edge — vercel.json + one-click deploy badge' },
@@ -245,7 +253,7 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
   if (args.ai !== undefined) {
     aiTools = args.ai
   } else if (yes) {
-    aiTools = ['mcp', 'claude']
+    aiTools = [...DEFAULT_AI_TOOLS]
   } else {
     const value = await p.multiselect({
       message: 'AI tooling (space to toggle, enter to confirm)',
@@ -254,9 +262,9 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
         { value: 'claude', label: 'CLAUDE.md', hint: 'Claude Code project rules' },
         { value: 'cursor', label: 'Cursor rules', hint: '.cursor/rules/pyreon.md' },
         { value: 'copilot', label: 'GitHub Copilot', hint: '.github/copilot-instructions.md' },
-        { value: 'agents', label: 'AGENTS.md', hint: 'Aider, Continue, editor agents' },
+        { value: 'agents', label: 'AGENTS.md', hint: 'Codex, Cursor, Copilot, Gemini, Aider' },
       ],
-      initialValues: ['mcp', 'claude'],
+      initialValues: [...DEFAULT_AI_TOOLS],
       required: false,
     })
     if (p.isCancel(value)) {
@@ -337,6 +345,7 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
     packageStrategy,
     integrations,
     aiTools,
+    packageManager: detectPackageManager(process.env.npm_config_user_agent),
     compat,
     lint,
     typedRoutes,

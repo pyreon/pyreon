@@ -60,7 +60,7 @@ Project configs register it for the common tools: `.mcp.json` (Claude Code; appr
 - `packages/ui-system/` (11): ui-core, styler, unistyle, elements, attrs, rocketstyle, coolgrid, kinetic, kinetic-presets, connector-document, document-primitives
 - `packages/zero/` (6): zero, zero-cli, create-zero, create-multiplatform, meta, zero-content
 - `packages/native/` (6): native-compiler, native-cli, and the Swift/Kotlin runtime and router packages. The four runtime/router packages ship SOURCE (consumed by SwiftPM and Gradle from `node_modules`).
-- `packages/internals/` (private): test-utils, manifest, perf-harness, ansi, vitest-config, playwright-config, tsconfig
+- `packages/internals/` (private): test-utils, manifest, perf-harness, ansi, ai-guidance, vitest-config, playwright-config, tsconfig
 - `packages/ui/` (private): ui-theme, ui-components, ui-primitives
 
 Plus `docs/` (the docs site, built on `@pyreon/zero` — 254 doc pages covering all packages) and `examples/`.

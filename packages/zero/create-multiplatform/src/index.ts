@@ -27,6 +27,7 @@ import {
   wrap,
   WRAP_WIDTH,
 } from '@pyreon/ansi'
+import { detectPackageManager } from '@pyreon/ai-guidance'
 import { OWN_VERSION } from './own-version'
 import { buildScaffold, validateScheme } from './scaffold'
 
@@ -178,8 +179,9 @@ export async function writeScaffold(
   name: string,
   targetDir: string,
   scheme?: string,
+  packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn',
 ): Promise<string[]> {
-  const files = buildScaffold({ name, ...(scheme !== undefined ? { scheme } : {}) })
+  const files = buildScaffold({ name, ...(scheme !== undefined ? { scheme } : {}), packageManager })
   const root = resolve(targetDir)
   for (const f of files) {
     const full = join(root, f.path)
@@ -275,7 +277,12 @@ export async function main(argv: string[], style?: OutputStyle): Promise<void> {
   validateTargetDir(dir)
   // buildScaffold validates the scheme too; doing it here fails BEFORE any file is written.
   if (scheme !== undefined) validateScheme(scheme)
-  const written = await writeScaffold(name, dir, scheme)
+  const written = await writeScaffold(
+    name,
+    dir,
+    scheme,
+    detectPackageManager(process.env.npm_config_user_agent),
+  )
   // The native toolchain (@pyreon/native-cli, the Swift/Kotlin runtimes and
   // routers) publishes to npm alongside this scaffolder — same fixed release
   // group — so `npm install` resolves every declared dependency. The

@@ -144,6 +144,9 @@ async function scaffoldMonorepo(config: ProjectConfig): Promise<void> {
     ...config,
     template: 'app',
     targetDir: webTargetDir,
+    // The monorepo's root scripts call `bun run --filter`, so the web app's
+    // AI files (`.mcp.json`, the commands) name bun whichever tool created it.
+    packageManager: 'bun',
   }
   await scaffoldFlat(webConfig)
 

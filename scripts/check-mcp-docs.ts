@@ -2,7 +2,7 @@
 /**
  * check-mcp-docs — assert the MCP tool surface agrees across its three
  * descriptions:
- *   1. the tools the server actually registers (`server.tool('<name>'` in
+ *   1. the tools the server actually registers (`server.registerTool('<name>'` in
  *      `packages/tools/mcp/src/index.ts`),
  *   2. the tool entries in `packages/tools/mcp/src/manifest.ts` (which drive
  *      `mcp_overview`, the generated API reference and the counted claim), and
@@ -61,9 +61,9 @@ interface CheckResult {
   orphaned: string[]
 }
 
-/** Tool names passed to `server.tool('<name>', …)`, in source order. */
+/** Tool names passed to `server.registerTool('<name>', …)`, in source order. */
 function parseRegisteredTools(source: string): string[] {
-  return [...source.matchAll(/server\.tool\(\s*['"]([a-z_][a-z0-9_]*)['"]/g)].map((m) => m[1]!)
+  return [...source.matchAll(/server\.registerTool\(\s*['"]([a-z_][a-z0-9_]*)['"]/g)].map((m) => m[1]!)
 }
 
 /** Both directions of the server ⇄ manifest comparison, sorted. */
@@ -85,7 +85,7 @@ function readRegisteredTools(): string[] {
   }
   const names = parseRegisteredTools(readFileSync(SERVER_PATH, 'utf8'))
   if (names.length === 0) {
-    throw new Error('[check-mcp-docs] no server.tool(...) registrations parsed — regex drifted')
+    throw new Error('[check-mcp-docs] no server.registerTool(...) registrations parsed — regex drifted')
   }
   return names
 }

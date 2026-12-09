@@ -13,6 +13,8 @@ description: Model Context Protocol server that gives AI coding assistants deep 
 
 The server runs as a subprocess over **stdio transport**, so any MCP-compatible client can connect by spawning it. It exposes **24 tools** spanning discovery, API lookup, static validation, React migration, error diagnosis, project introspection, content-collection navigation, project-wide audits, workspace / component-catalog verification (`loom` / `atlas`), and the generated API client (`lathe`). It is read-only and deterministic — every tool returns **text only**; nothing mutates your files and no LLM is embedded in the server itself.
 
+Every tool carries a description written for an assistant choosing which tool to call, a description for each input, and read-only annotations, so a client can run it without asking first. At connect time the server also sends `instructions`: the core rules (components run once, never destructure props, write signals with `.set()`, no early returns, `<For by>`) and which tool to reach for first. A project scaffolded by `create-zero` or `create-multiplatform` gets the same rules, from the same source, in its `AGENTS.md` / `CLAUDE.md`, and a `.mcp.json` that starts the server with the package manager it was created with.
+
 ## Installation
 
 :::code-group
@@ -141,7 +143,7 @@ Pick the tool that matches what you're trying to do — or call [`mcp_overview`]
 
 ## Tools reference
 
-The server registers **24 tools**. The table below is the complete surface — every tool, its parameters, and what it returns; it is hand-maintained (this page isn't code-generated), but `scripts/check-mcp-docs.ts` (CI-gated) cross-checks the THREE surfaces that must agree — the `server.tool(...)` registrations in `src/index.ts`, the tool entries in `src/manifest.ts` (which drive `mcp_overview()` and the entry count below), and this page's `### <name>` sections — and fails the build if any tool is missing from any of them.
+The server registers **24 tools**. The table below is the complete surface — every tool, its parameters, and what it returns; it is hand-maintained (this page isn't code-generated), but `scripts/check-mcp-docs.ts` (CI-gated) cross-checks the THREE surfaces that must agree — the `server.registerTool(...)` registrations in `src/index.ts`, the tool entries in `src/manifest.ts` (which drive `mcp_overview()` and the entry count below), and this page's `### <name>` sections — and fails the build if any tool is missing from any of them.
 
 | Tool | Parameters | Returns |
 | ---- | ---------- | ------- |

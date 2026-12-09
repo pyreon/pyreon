@@ -32,25 +32,21 @@ export default function NewPostPage() {
 
       <form onSubmit={(e: Event) => form.handleSubmit(e)}>
         <div class="form-field">
-          <label for="title">Title</label>
-          <input
-            id="title"
-            {...(form.register('title') as any)}
-          />
+          <label {...form.labelProps('title')}>Title</label>
+          <input {...form.register('title')} />
         </div>
         <div class="form-field">
-          <label for="body">Body</label>
+          <label {...form.labelProps('body')}>Body</label>
           <textarea
-            id="body"
             rows={6}
-            {...(form.register('body') as any)}
+            {...form.register('body')}
           />
         </div>
         <div class="form-field">
           <label class="checkbox-label">
             <input
               type="checkbox"
-              {...(form.register('published', { type: 'checkbox' }) as any)}
+              {...form.register('published', { type: 'checkbox' })}
             />
             Published
           </label>

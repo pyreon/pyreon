@@ -9,13 +9,13 @@
  * the toolchain the templates are written for.
  */
 
+import { detectPackageManager as detect } from '@pyreon/ai-guidance'
+
 export type PackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn'
 
-const KNOWN: ReadonlySet<string> = new Set<PackageManager>(['bun', 'npm', 'pnpm', 'yarn'])
-
+/** Shared with `create-multiplatform` through `@pyreon/ai-guidance`. */
 export function detectPackageManager(userAgent: string | undefined): PackageManager {
-  const name = userAgent?.trim().split(/\s+/)[0]?.split('/')[0] ?? ''
-  return KNOWN.has(name) ? (name as PackageManager) : 'bun'
+  return detect(userAgent)
 }
 
 /**

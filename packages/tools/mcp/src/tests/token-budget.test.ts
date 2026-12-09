@@ -73,10 +73,15 @@ describe('MCP token budgets', () => {
       const max = Math.max(...perTool)
 
       expect(tools.length, 'sanity: tools are actually registered').toBeGreaterThan(10)
-      // measured ~85 avg across 18 tools; cap ≈ 25% headroom
-      expect(avg, `avg tokens/tool too high (${Math.round(avg)})`).toBeLessThan(110)
-      // measured max ~190; a 280-token prose description fails this
-      expect(max, `one tool's schema is bloated (${max} tokens)`).toBeLessThan(250)
+      // Raised deliberately when every tool got a description, a title, a
+      // description per input and read-only annotations: before that the 24
+      // tools reached clients as bare names (~85 tokens/tool) and assistants
+      // guessed which to call. Measured after: avg ~181, max ~323 (`diagnose`,
+      // whose nested reactiveTrace schema is most of it), total ~4,350.
+      // Caps ≈ 15% headroom — a tool description is 1–3 sentences and one
+      // line per input; tighten the prose rather than raise these.
+      expect(avg, `avg tokens/tool too high (${Math.round(avg)})`).toBeLessThan(210)
+      expect(max, `one tool's schema is bloated (${max} tokens)`).toBeLessThan(370)
     })
   })
 

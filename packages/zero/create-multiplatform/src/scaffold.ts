@@ -14,6 +14,7 @@
 // PMTC-compilable canonical-primitive code. Full device builds are the
 // `native-device` CI gate's job (a separate, infra-gated arc).
 
+import { mcpJson, renderCoreRules, renderToolsSection, runScript } from '@pyreon/ai-guidance'
 import { PYREON_DEP_RANGE } from './own-version'
 
 /** The width of the oxfmt preset the scaffold ships (`@pyreon/lint/oxfmt`). */
@@ -111,6 +112,11 @@ export interface ScaffoldOptions {
   name: string
   /** The URL scheme the app is opened by (`myapp` → `myapp://item/42`). Defaults to the project's identifier. */
   scheme?: string
+  /**
+   * The package manager the scaffolder ran through (`npm_config_user_agent`).
+   * `.mcp.json` and the commands in AGENTS.md use it. Default bun.
+   */
+  packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn' | undefined
 }
 
 /**
@@ -754,6 +760,9 @@ __pyreon-zero-ssr-entry*.js
         // Sorted by name, as the formatter sorts package.json dependency maps.
         devDependencies: {
           '@pyreon/lint': PYREON_DEP_RANGE,
+          // Started by `.mcp.json` for the project's AI assistant — the local
+          // install keeps the server's API reference on the app's version.
+          '@pyreon/mcp': PYREON_DEP_RANGE,
           '@pyreon/native-cli': PYREON_DEP_RANGE,
           // Native runtimes — installed into node_modules so the iOS
           // SPM project (project.yml `packages:`) and the Android Gradle
@@ -1858,48 +1867,50 @@ setup.
 `,
   )
 
-  // ── AI-agent instructions — parity with `create-zero`'s AI overlays ──────
-  // Same file for AGENTS.md (Aider, Continue, editor agents) and CLAUDE.md
-  // (Claude Code); `.mcp.json` registers the Pyreon MCP server (API reference,
-  // `validate`, `diagnose`) with MCP-aware assistants. Static text: nothing
-  // here may name a command the scaffold does not actually define.
-  add('AGENTS.md', agentInstructions(name))
-  add('CLAUDE.md', agentInstructions(name))
-  add(
-    '.mcp.json',
-    jsonFile({ mcpServers: { pyreon: { command: 'bunx', args: ['@pyreon/mcp'] } } }),
-  )
+  // ── AI-agent instructions ─────────────────────────────────────────────────
+  // The Pyreon rules and the MCP tool list come from `@pyreon/ai-guidance`,
+  // the source `create-zero` and the MCP server's instructions also render, so
+  // they cannot drift; only the native-specific sections live here. CLAUDE.md
+  // imports AGENTS.md (`@AGENTS.md`) instead of a second copy. Static text:
+  // nothing here may name a command the scaffold does not define.
+  const pm = opts.packageManager ?? 'bun'
+  add('AGENTS.md', agentInstructions(name, pm))
+  add('CLAUDE.md', '# CLAUDE.md\n\n@AGENTS.md\n')
+  add('.mcp.json', mcpJson(pm))
 
   return files
 }
 
-function agentInstructions(name: string): string {
+function agentInstructions(name: string, pm: 'bun' | 'npm' | 'pnpm' | 'yarn'): string {
+  const run = (script: string) => `\`${runScript(pm, script)}\``
+
   return `# ${name}
 
-A Pyreon multi-platform project: **one source (\`src/App.tsx\`) renders on web, iOS (SwiftUI) and Android (Jetpack Compose).** The native targets are compiled from your TypeScript by PMTC — there is no JavaScript engine on the device. Do not use React patterns (\`useState\`, \`useEffect\`, \`className\`, \`onClick\` on primitives).
+A Pyreon multi-platform project: **one source (\`src/App.tsx\`) renders on web, iOS (SwiftUI) and Android (Jetpack Compose).** The native targets are compiled from your TypeScript by PMTC — there is no JavaScript engine on the device. It is not React — follow the rules below rather than React habits. Codex, Cursor, Copilot, Gemini, Aider and other agents read this file.
 
 ## Commands
 
-- \`bun run dev\` — the web build (fast loop, hot reload).
+- ${run('dev')} — the web build (fast loop, hot reload).
 - \`npx pyreon-native check --source=src\` — report every construct the native compiler cannot lower, each as a named warning. Run it after editing shared source.
-- \`bun run build:ios\` / \`bun run build:android\` — compile \`src\` to Swift / Kotlin and build the native project.
+- ${run('build:ios')} / ${run('build:android')} — compile \`src\` to Swift / Kotlin and build the native project.
 - \`npx pyreon-native dev --target=ios\` (or \`android\`) — watch \`src\`, rebuild, reinstall and relaunch on the running simulator/emulator. A rebuild loop, not hot reload.
-- \`bun run e2e:ios\` / \`bun run e2e:android\` — build and launch on the device, then run the Maestro flows in \`.maestro/\`. Give elements a \`data-testid\` and select them with \`id:\`.
-- \`bun run lint\` — oxlint and the Pyreon lint rules, with the \`readable\` preset. \`bun run fix\` formats and applies every autofix (blank lines between declarations, before a return, between component sections).
+- ${run('e2e:ios')} / ${run('e2e:android')} — build and launch on the device, then run the Maestro flows in \`.maestro/\`. Give elements a \`data-testid\` and select them with \`id:\`.
+- ${run('lint')} — oxlint and the Pyreon lint rules, with the \`readable\` preset. ${run('fix')} formats and applies every autofix (blank lines between declarations, before a return, between component sections).
 
-## Rules that matter
+${renderCoreRules()}
 
-- **Components run once.** State is \`signal()\`, derived values are \`computed()\`; read with \`count()\`, write with \`count.set(v)\` / \`count.update(fn)\`. Never destructure \`props\` (it captures once) — read \`props.x\`.
-- **Use \`@pyreon/primitives\` in shared source:** \`<Stack>\`, \`<Inline>\`, \`<Layer>\`, \`<Scroll>\`, \`<Text>\`, \`<Heading>\`, \`<Image>\`, \`<Button>\`, \`<Press>\`, \`<Field>\`, \`<Toggle>\`, \`<Modal>\`, \`<Link>\`, … One event name per concept: \`onPress\`.
+## Native rules
+
+- **Use \`@pyreon/primitives\` in shared source:** \`<Stack>\`, \`<Inline>\`, \`<Layer>\`, \`<Scroll>\`, \`<Text>\`, \`<Heading>\`, \`<Image>\`, \`<Button>\`, \`<Press>\`, \`<Field>\`, \`<Toggle>\`, \`<Modal>\`, \`<Link>\`, … One event name per concept: \`onPress\` (not \`onClick\`).
 - **The native compiler accepts a narrow, declarative subset.** Anything outside it produces a _named warning_ from \`pyreon-native check\` and does not run on the device. Fix warnings by name; do not silence them.
 - **Device features come from hooks the compiler recognizes** (for example \`useStorage\`, \`useFetch\`, \`useGeolocation\`, \`usePush\`, \`useAuth\`). For anything else, \`useNativeModule('Name')\` calls a Swift/Kotlin class you write in \`ios/\` and \`android/\` — see README.md.
-- **Lists:** \`<For each={items} by={(item) => item.id}>\` — the prop is \`by\`, not \`key\`.
 - **Native routing** is an explicit \`createRouter({ routes: [...] })\` array (no file-based routing on native).
+
+${renderToolsSection()}
 
 ## Docs
 
 - Multi-platform status and the device-proven capability matrix: https://pyreon.dev/docs/multiplatform
 - Which libraries run on native: https://pyreon.dev/docs/multiplatform-libraries
-- With the Pyreon MCP server (\`.mcp.json\`), use \`get_api\`, \`validate\` and \`diagnose\` instead of guessing APIs.
 `
 }

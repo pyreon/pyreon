@@ -107,15 +107,15 @@ The `dashboard` template preselects both. The email integration is the canonical
 
 ## AI tooling
 
-Multi-select for the AI rule files you want generated. All five share a canonical "Pyreon principles" body so guidance stays consistent across tools.
+Multi-select for the AI rule files you want generated. Every file carries the same Pyreon rules — the ones `create-multiplatform` scaffolds and the `@pyreon/mcp` server sends as its instructions — plus, with `mcp` selected, which MCP tools to use.
 
 | Option | File | Default |
 |---|---|---|
-| `mcp` | `.mcp.json` | ✓ |
-| `claude` | `CLAUDE.md` | ✓ |
+| `mcp` | `.mcp.json` (adds `@pyreon/mcp` as a devDependency, started with the package manager you ran: `bunx`, `npx`, `pnpm exec` or `yarn run`) | ✓ |
+| `claude` | `CLAUDE.md` (a one-line `@AGENTS.md` import when `agents` is selected too) | ✓ |
 | `cursor` | `.cursor/rules/pyreon.md` | — |
 | `copilot` | `.github/copilot-instructions.md` | — |
-| `agents` | `AGENTS.md` | — |
+| `agents` | `AGENTS.md`, read by Codex, Cursor, Copilot, Gemini, Aider and others | ✓ |
 
 ## Compat mode
 
