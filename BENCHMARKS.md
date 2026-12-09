@@ -457,7 +457,7 @@ The average row prints no CI, so 50 and 200 routes are reported as ties with rad
 
 **Styler** vs Emotion / goober / styled-components — *overnight run, `d47fa5a2f`*: cold insert 3.38× / 3.59×; warm dedup 6.34× / 3.81×; dynamic resolve 5.26× / 2.17×; SSR collect 3.56× / 3.99× / 2.30× (styled-components includes a React render pass). Pyreon fastest on all four.
 
-**Validate — multi-schema megamorphic workload** vs zod / valibot / arktype — *final pass, `779a82f01`, one run*: Pyreon fastest on **all 12 cells**. The cell zod used to win, invalid scalar string, now reads Pyreon 34.9 [31.8–44.0] ns vs valibot 44.7 [44.1–49.8] (1.28×) and zod 48.7 (1.40×); the CIs are disjoint from valibot's by 0.1 ns, in one run, so treat that cell as the weakest of the twelve.
+**Validate — multi-schema megamorphic workload** vs zod 4.6.7 / valibot 1.6.0 / arktype 3.0.5 (all interpreted) — *re-measured 2026-12-09, `b218dfa532`, bun 1.4.5, **two runs** (load 2.8 → 3.8 and 2.7 → 4.7; run 2 ended above the load ceiling of 4)*. This replaces the 2026-11-05 result of "all 12 cells", which was one run against arktype 2 with a bench that read only the verdict of a failed parse. arktype 3 and zod build their issue list lazily, so the old invalid-input cells timed no error construction for them; every arm now reads its issues. Result: Pyreon is fastest with disjoint CIs in **both runs on 8 of 12 cells**: string valid (1.25× / 1.29× vs valibot), int valid (2.09× / 2.10× vs arktype), int invalid (1.91× / 2.09× vs valibot), 5-field object valid (1.52× / 1.55× vs arktype) and invalid (1.68× / 1.70× vs valibot), nested object invalid (2.05× / 2.04× vs valibot), discriminated union valid (1.30× / 1.50× vs arktype) and invalid (2.47× / 2.71× vs valibot). 🤝 in both runs on 2: string invalid (59.5 [45.7–63.0] vs valibot 57.3 [55.6–60.8] ns; 54.6 [49.9–56.4] vs 60.6 [56.3–66.0]) and array of 20 objects valid (528.6 [485.9–587.2] vs arktype 466.6 [460.1–498.0]; 520.9 [490.0–583.3] vs 458.2 [455.1–513.5]), where arktype has the lower median both times. Split on 2, not claimed: nested object valid (🤝 in run 1, 1.18× in run 2) and array of 20 objects invalid (🤝 in run 1; **arktype 1.15×** in run 2: 1,054.6 [1,028.2–1,135.8] vs 916.8 [909.9–944.1] ns). No cell is lost in both runs. Limits: the CI here is a bootstrap over pooled windows from three processes per library, which is narrower than a cluster bootstrap over processes; compiled rivals (zod's compiled mode, Sury, typia, TypeBox) are not in this bench (they are in the protocol bench below); JavaScriptCore only.
 
 **Validate — 10-library protocol bench** — *final pass, `779a82f01`, one run*: the same six cells are lost as before. Parse axis: **zod compiled mode (`zod-c`) wins** email valid (24 vs 29 ns), int valid (3 vs 5 ns) and array-of-20 valid (107 vs 119 ns); **arktype wins** object.user valid (35 vs 43 ns; it returns the input aliased, no clone). Check axis: email valid (typia 21 / arktype 22 vs 27 ns) and email invalid (arktype 19 vs 22 ns). Pyreon wins or ties the other 18 cells, including every invalid-input parse.
 
@@ -527,7 +527,7 @@ The `run` column says which run each row comes from. Final-pass rows are one run
 
 ## 12. Per-op verdict summary
 
-"Fastest rival" = the fastest non-Pyreon ranked arm. **Win** = Pyreon's CI disjoint and ahead in every run measured; "one run" marks a cell measured once. "N" = 2026-11-26 fair-fixture re-measurement (`28d24b6ed`), "M" = 2026-11-25 re-measurement (`dfbdecfc7`), "R" = 2026-11-24 refresh (`fcccee261`), "F" = 2026-11-05 final pass (`779a82f01`), "O" = 2026-11-05 overnight run (`d47fa5a2f`).
+"Fastest rival" = the fastest non-Pyreon ranked arm. **Win** = Pyreon's CI disjoint and ahead in every run measured; A cell measured once is never a win: it reads "ahead … ; one run, not a verdict" (relabelled 2026-12-09; these rows read "win (one run)" before). "N" = 2026-11-26 fair-fixture re-measurement (`28d24b6ed`), "M" = 2026-11-25 re-measurement (`dfbdecfc7`), "R" = 2026-11-24 refresh (`fcccee261`), "F" = 2026-11-05 final pass (`779a82f01`), "O" = 2026-11-05 overnight run (`d47fa5a2f`).
 
 | suite · op | run | verdict | fastest rival |
 | --- | --- | --- | --- |
@@ -541,10 +541,10 @@ The `run` column says which run each row comes from. Final-pass rows are one run
 | row · create 10,000 | N ×2 | split: win (1.02×) in run 1, 🤝 in run 2 — not claimed | Vue 3 |
 | row · append 1k→10k | M ×2 | 🤝 tie (N: win 1.02–1.03× in both runs, held back) | Octane |
 | row · clear rows, batch cycle | N ×2, M ×2 | sessions disagree: 🤝 (N, and R) / **loss** 1.02× (M) — not claimed either way | Octane |
-| crossover · select (100–20k) | F ×1 | **win** 1.86–2.04× (one run) | Octane |
-| crossover · partial update (100–20k) | F ×1 | **win** 1.05–1.12× vs Octane; tie with Solid at 1k (one run) | Octane / Solid |
+| crossover · select (100–20k) | F ×1 | ahead 1.86–2.04×; one run, not a verdict | Octane |
+| crossover · partial update (100–20k) | F ×1 | ahead 1.05–1.12× vs Octane; tie with Solid at 1k; one run, not a verdict | Octane / Solid |
 | crossover · swap 100 / 1,000 | F ×1 | **loss** 1.12× / 1.10× (one run; K-dependent) | Octane |
-| crossover · swap 5k–20k | F ×1 | **win** 1.03–1.11× (one run) | Octane |
+| crossover · swap 5k–20k | F ×1 | ahead 1.03–1.11×; one run, not a verdict | Octane |
 | dbmon | F ×2 | 🤝 tie | Octane / Svelte |
 | deep-tree mount | N ×2 | 🤝 tie (Solid 2.0 1.10–1.11× and React 1.13–1.14× slower) | Solid 1.9 |
 | deep-tree retained heap | N ×2 | **loss** 1.72× to Solid 1.9; below Solid 2.0 (0.87×) (no CI) | Solid 1.9 |
@@ -561,12 +561,12 @@ The `run` column says which run each row comes from. Final-pass rows are one run
 | maplist `.map()`: clear | N ×2 | **win** 1.09–1.10× | Vue 3 |
 | maplist `.map()`: update, toggle (+ batch), swap | N ×2 | 🤝 tie | Solid 1.9 / Solid 2.0 |
 | maplist `.map()`: remove | N ×2 | split: **loss** (1.02×) in run 1, 🤝 in run 2 — not claimed | Solid 2.0 |
-| flow (6 ops) | F ×1 | **win** all six, 1.17–210× (one run) | React Flow 12 |
+| flow (6 ops) | F ×1 | ahead all six, 1.17–210×; one run, not a verdict | React Flow 12 |
 | table Chromium: mount | F ×2 | 🤝 in run 1, win (1.03×) in run 2 | react-table (memo rows) |
 | table Chromium: update one cell | F ×2 | 🤝 in run 1, win (1.03×) in run 2 | react-table |
 | table Chromium: replace / sort / unmount | F ×2 | **win** 1.11–1.18× / 1.09–1.10× / 1.42–1.45× | react-table |
-| virtual Chromium (4 ops) | F ×1 | **win** all four, 1.04–3.25× (one run) | react-virtual |
-| charts vs ECharts (4 ops) | F ×1 | **win** all four, 2.5–8.7× (one run) | ECharts 6 |
+| virtual Chromium (4 ops) | F ×1 | ahead all four, 1.04–3.25×; one run, not a verdict | react-virtual |
+| charts vs ECharts (4 ops) | F ×1 | ahead all four, 2.5–8.7×; one run, not a verdict | ECharts 6 |
 | charts-libs · mount 1k | F ×2 | 🤝 tie | uPlot |
 | charts-libs · mount 10k | F ×2 | **loss** 1.17–1.20× (rows); loss / tie (columns) | uPlot |
 | charts-libs · mount 100k | F ×2 | 🤝 tie (both arms) | uPlot |
@@ -574,11 +574,11 @@ The `run` column says which run each row comes from. Final-pass rows are one run
 | charts-libs · update 10k / 100k, bars 1k | F ×2 | **win** 1.44–2.23× | uPlot / Chart.js |
 | hydration 1,000 rows: total | F ×2 | 🤝 in run 1; Vue 1.01× in run 2 | Vue 3 |
 | hydration 1,000 rows: walk | F ×2 | 🤝 tie | Vue 3 |
-| hydration app page | F ×1 | **win** 1.03× (one run) | React 19 |
-| compiled SSR 10 / 100 / 1,000 rows | O ×1 | **win** 1.21× / 1.35× / 1.14× (one run) | Svelte / Vue / Vue |
-| `renderToString` (4 scenarios) | O ×1 | **win** 1.64–4.68× (one run) | Solid |
-| TodoMVC (3 ops) | O ×1 | **win** 1.99–3.14× (one run; add-100 varies day to day) | React 19 |
-| form-bench (4 ops) | O ×1 | **win** all four (one run) | Solid modular-forms |
+| hydration app page | F ×1 | ahead 1.03×; one run, not a verdict | React 19 |
+| compiled SSR 10 / 100 / 1,000 rows | O ×1 | ahead 1.21× / 1.35× / 1.14×; one run, not a verdict | Svelte / Vue / Vue |
+| `renderToString` (4 scenarios) | O ×1 | ahead 1.64–4.68×; one run, not a verdict | Solid |
+| TodoMVC (3 ops) | O ×1 | ahead 1.99–3.14× (add-100 varies day to day); one run, not a verdict | React 19 |
+| form-bench (4 ops) | O ×1 | ahead all four; one run, not a verdict | Solid modular-forms |
 | form-bench heap | O ×1 | **loss** (2.42 vs 2.33 MB) | Solid modular-forms |
 | row-board heap | N ×2 | level (Pyreon 3.16 vs Preact 3.15 MB, 0.01 MB resolution, no CI) | Preact |
 | bundle (same app) | R | **loss** 2.41× | Solid |
@@ -588,9 +588,9 @@ The `run` column says which run each row comes from. Final-pass rows are one run
 | reactivity JSC: create / chain | F ×2 | **loss** about 5× / 1.15–1.21× | Preact |
 | router 10 routes | F ×1 | **loss** 1.91× (average, no CI) | Hono |
 | router 50 / 200 routes | F ×1 | 🤝 tie (average, no CI) | radix3 |
-| head (3 sizes) | O ×1 | **win** 1.22–1.50× | Unhead |
-| styler (4 ops) | O ×1 | **win** all four | goober / Emotion |
-| validate megamorphic | F ×1 | **win** 12/12 (one run; invalid string by a 0.1 ns CI margin) | valibot / arktype |
+| head (3 sizes) | O ×1 | ahead 1.22–1.50×; one run, not a verdict | Unhead |
+| styler (4 ops) | O ×1 | ahead all four; one run, not a verdict | goober / Emotion |
+| validate megamorphic | F ×2 (2026-12-09) | **win** on 8 of 12 cells in both runs; 🤝 on 2 (string invalid, array-of-20 valid); split on 2 (nested valid 🤝 / 1.18×; array-of-20 invalid 🤝 / **loss** 1.15×) | valibot / arktype |
 | validate protocol | F ×1 | wins/ties 18 of 24 cells; **loss** on 6: parse — zod-c email/int/array-of-20 valid, arktype object.user valid; check — email valid (typia/arktype), email invalid (arktype) | zod-c / arktype / typia |
 
 ## 13. Where Pyreon is not outright fastest (collected)
@@ -606,7 +606,7 @@ Items 1–4 are from the 2026-11-26 fair-fixture re-measurement (with the 2026-1
 7. **Hydration of a keyed table** — tied with Vue on the walk; on the total, tied in run 1 and Vue 1.01× ahead in run 2.
 8. **Signal creation** (about 5× vs Preact, both engines); deep unobserved chains (1.42–1.43× V8, 1.15–1.21× JSC); wide fan-out on V8 (1.03–1.04×).
 9. **Bundle size** — 18.5 KB vs Solid 7.7 KB, Preact 10.1 KB, Svelte 16.1 KB (2026-11-24).
-10. **Router at 10 routes** (Hono 1.91×) and per-row static, nested-static, dynamic, nested-dynamic and splat matches at every size; **validate protocol**: six cells (zod-c, arktype, typia).
+10. **Router at 10 routes** (Hono 1.91×) and per-row static, nested-static, dynamic, nested-dynamic and splat matches at every size; **validate protocol**: six cells (zod-c, arktype, typia). **Validate megamorphic** (2026-12-09, two runs): arktype has the lower median on both array-of-20 cells (a tie in three of the four measurements, 1.15× ahead on invalid input in run 2).
 11. **Store setup** (28.9× vs Zustand) and **store read** (1.7×, single-digit ns), **storage read** (1.5×, single-digit ns), **url-state integer parse** (1.1×), **form-bench heap** (Solid lighter), **table under happy-dom** (mount at 1,000 rows, single-cell update vs memoized rows at 1,000, sort vs memoized rows at 100), **virtual mount under happy-dom**.
 12. **Other ties and splits that are not wins:** table mount and single-cell update in Chromium (a win in one run each), dbmon, router at 50/200 routes, http client creation, store patch with a subscriber, rx `pipe` / `sortBy` (no CI).
 13. **Unbundled Node** — any process importing `lib/` without a bundler pays a live `process.env` read per dev gate (about 145 ns each on V8, overnight measurement).
