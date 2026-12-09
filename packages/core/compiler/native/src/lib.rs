@@ -5373,6 +5373,11 @@ impl<'a, 'c, 'p> Visit<'a> for GenericWalk<'c, 'p> {
     fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
         walk_block_stmts(&it.body, self.ctx);
     }
+    // A `namespace` / `module` body is a lexical scope (JS: `TSModuleBlock`
+    // in `scopeBindingNames`).
+    fn visit_ts_module_block(&mut self, it: &TSModuleBlock<'a>) {
+        walk_block_stmts(&it.body, self.ctx);
+    }
     fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
         walk_catch_clause(it, self.ctx);
     }

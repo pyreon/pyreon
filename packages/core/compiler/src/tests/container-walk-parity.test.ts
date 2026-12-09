@@ -471,19 +471,118 @@ describe('JSX in every syntactic container — both backends lower it, byte-iden
 })
 
 /**
+ * Signal registrations are lexically scoped. A `const s = signal()` declared
+ * inside a container is auto-called there and NOT after it: a same-named
+ * reference after the container lowers exactly as if no signal existed (the JS
+ * walk once kept a `namespace` body's registration alive for the rest of the
+ * module). `@S@` declares, `@IN@` uses inside.
+ */
+const SCOPE_CONTAINERS: (Container & { callback?: true })[] = [
+  { name: 'block', src: '{ @S@; @IN@ }' },
+  { name: 'labeled block', src: 'l: { @S@; @IN@ }' },
+  { name: 'if block', src: 'if (c) { @S@; @IN@ }' },
+  { name: 'function body', src: 'function f() { @S@; @IN@ }' },
+  { name: 'component body', src: 'function Inner() { @S@; return <p>{s}</p> }' },
+  { name: 'arrow body', src: 'const f = () => { @S@; @IN@ }' },
+  { name: 'callback body', src: 'xs.forEach(() => { @S@; @IN@ })', callback: true },
+  { name: 'class method body', src: 'class K { m() { @S@; @IN@ } }' },
+  { name: 'class static block', src: 'class K { static { @S@; @IN@ } }' },
+  { name: 'object method body', src: 'const o = { m() { @S@; @IN@ } }' },
+  { name: 'switch case', src: 'switch (k) { case 1: @S@; @IN@ }' },
+  { name: 'for head', src: 'for (const s = signal(0); ; ) { @IN@; break }' },
+  { name: 'for body', src: 'for (;;) { @S@; @IN@; break }' },
+  { name: 'for-of body', src: 'for (const q of xs) { @S@; @IN@ }' },
+  { name: 'while body', src: 'while (c) { @S@; @IN@ }' },
+  { name: 'try block', src: 'try { @S@; @IN@ } catch {}' },
+  { name: 'catch body', src: 'try {} catch { @S@; @IN@ }' },
+  { name: 'finally body', src: 'try {} finally { @S@; @IN@ }' },
+  { name: 'namespace body', src: 'namespace N { @S@; @IN@ }', moduleOnly: true },
+  { name: 'exported namespace body', src: 'export namespace N { @S@; @IN@ }', moduleOnly: true },
+  { name: 'nested namespace body', src: 'namespace A.B { @S@; @IN@ }', moduleOnly: true },
+  { name: 'module body', src: 'module M { @S@; @IN@ }', moduleOnly: true },
+]
+
+function scopeSource(c: string, position: 'module' | 'component body'): string {
+  const body = c.replace('@S@', 'const s = signal(0)').replace('@IN@', 'g(<p>{s}</p>)')
+  const out = '/*<O*/<div>{s}</div>/*O>*/'
+  if (position === 'module') return `import { signal } from '@pyreon/reactivity';
+${body}
+export const Out = () => ${out}
+`
+
+  return `import { signal } from '@pyreon/reactivity';
+export function Host() {
+${body}
+return ${out}
+}
+`
+}
+
+const outerLowering = (code: string): string => /\/\*<O\*\/([\s\S]*?)\/\*O>\*\//.exec(code)?.[1] ?? `<markers lost>\n${code}`
+
+describe('signal registrations end with their container — both backends', () => {
+  for (const position of ['module', 'component body'] as const) {
+    describe(position, () => {
+      for (const c of SCOPE_CONTAINERS) {
+        if (c.moduleOnly && position !== 'module') continue
+        it(c.name, () => {
+          for (const ssr of [false, true]) {
+            const src = scopeSource(c.src, position)
+            const js = transformJSX_JS(src, 'c.tsx', { ssr }).code
+            if (nativeTransform) expect(nativeTransform(src, 'c.tsx', ssr, null).code, `ssr=${ssr}`).toBe(js)
+            // The outer `{s}` lowers as with no signal declared at all.
+            const none = transformJSX_JS(scopeSource('', position), 'c.tsx', { ssr }).code
+            expect(outerLowering(js), `ssr=${ssr}`).toBe(outerLowering(none))
+            // Inside, it is the signal (a callback body tracks no signals).
+            if (!c.callback) expect(js, `ssr=${ssr}`).toContain(ssr ? '{() => s()}' : '_bindText(s, ')
+          }
+        })
+      }
+    })
+  }
+})
+
+/**
  * The Plain Mode PRE-PASS (plain.ts / plain.rs) walks with its own enumerated
  * container list, separate from the JSX walk. On these containers the two
  * pre-passes disagree about rewriting a read (`count` → `count()`); left for a
- * decision because it is a Plain Mode semantics question, not a JSX-lowering
- * one. Fixing a divergence fails this test until its entry is removed.
+ * follow-up because it is a Plain Mode semantics question, not a JSX-lowering
+ * one. Each entry pins a minimal reproduction and BOTH outputs. By the
+ * dialect's first law ("a read is a read: mentioning a binding yields its
+ * VALUE, everywhere") the side that leaves `count` bare is the wrong one.
+ * Fixing a divergence fails this test until its entry is removed.
  */
-const KNOWN_PREPASS_DIVERGENCE = [
-  // JS pre-pass leaves the read bare, Rust rewrites it.
-  'class TS parameter property default',
-  'export function', // `export function C(a = <p>{count}</p>)`
-  // Rust pre-pass leaves the read bare, JS rewrites it.
-  'class accessor computed key',
-  'private in',
+const PREPASS_HEADER = `import { signal } from '@pyreon/reactivity'\n\nconst count = signal(0);\n`
+
+const KNOWN_PREPASS_DIVERGENCE: { container: string; wrong: 'JS' | 'Rust'; input: string; js: string; rust: string }[] = [
+  {
+    container: 'class TS parameter property default',
+    wrong: 'JS',
+    input: 'class K { constructor(public a = <p>{count}</p>) {} }',
+    js: 'class K { constructor(public a = <p>{count}</p>) {} }',
+    rust: 'class K { constructor(public a = <p>{count()}</p>) {} }',
+  },
+  {
+    container: 'export function',
+    wrong: 'JS',
+    input: 'export function C(a = <p>{count}</p>) { return a }',
+    js: 'export function C(a = <p>{count}</p>) { return a }',
+    rust: 'export function C(a = <p>{count()}</p>) { return a }',
+  },
+  {
+    container: 'class accessor computed key',
+    wrong: 'Rust',
+    input: 'class K { accessor [g(count)] = 1 }',
+    js: 'class K { accessor [g(count())] = 1 }',
+    rust: 'class K { accessor [g(count)] = 1 }',
+  },
+  {
+    container: 'private in',
+    wrong: 'Rust',
+    input: 'class K { #p; static t(o) { return #p in g(count) } }',
+    js: 'class K { #p; static t(o) { return #p in g(count()) } }',
+    rust: 'class K { #p; static t(o) { return #p in g(count) } }',
+  },
 ]
 
 describe('Plain Mode pre-pass — native ≡ JS per container', () => {
@@ -499,8 +598,16 @@ describe('Plain Mode pre-pass — native ≡ JS per container', () => {
         }
       }
     }
-    expect([...diverging].sort()).toEqual([...KNOWN_PREPASS_DIVERGENCE].sort())
+    expect([...diverging].sort()).toEqual(KNOWN_PREPASS_DIVERGENCE.map((d) => d.container).sort())
   })
+
+  for (const d of KNOWN_PREPASS_DIVERGENCE) {
+    it(`reproduction: ${d.container} (${d.wrong} leaves the read bare)`, () => {
+      const src = `'use plain';\nimport { state } from '@pyreon/core/plain';\nlet count = state(0);\n${d.input}`
+      expect(prepass(src)).toBe(PREPASS_HEADER + d.js)
+      if (nativePlain) expect(nativePlain(src, 'c.tsx', null)?.code).toBe(PREPASS_HEADER + d.rust)
+    })
+  }
 })
 
 describe('container matrix completeness', () => {
