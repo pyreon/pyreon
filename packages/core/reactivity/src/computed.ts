@@ -25,6 +25,7 @@ import {
   settleUnread,
   unconfirmed,
   unlinkAllDeps,
+  _disposerOf,
   _report,
 } from './graph'
 import { _rdNoteRead } from './binding-targets'
@@ -378,8 +379,6 @@ interface ComputedFn<T> {
  * `instanceof Function === true` (consumers across the ecosystem discriminate
  * reactive values that way).
  */
-const _cDisposers = /* @__PURE__ */ new WeakMap<ComputedNode, () => void>()
-
 const ComputedProto = {
   direct(this: ComputedFn<unknown>, updater: () => void): () => void {
     // Dev: instrumented wrapper — see `_directFn` in signal.ts.
@@ -400,16 +399,8 @@ const ComputedProto = {
    * evaluated, evaluates once, untracked).
    */
   get dispose(): () => void {
-    // Made on first read and kept, so `c.dispose === c.dispose` (see
-    // `_disposers` in effect.ts for why this is not a field).
-    const n = (this as unknown as ComputedFn<unknown>)._n
-    let d = _cDisposers.get(n)
-    if (d === undefined) {
-      d = () => n._dispose()
-      _cDisposers.set(n, d)
-    }
-
-    return d
+    // Made on first read and kept, so `c.dispose === c.dispose` (`_disposerOf`).
+    return _disposerOf((this as unknown as ComputedFn<unknown>)._n)
   },
   get _v() {
     // Getters can't declare a `this` param (TS2784); narrow inline.

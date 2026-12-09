@@ -165,7 +165,7 @@ function notifyDirectTier(d1: (() => void) | null, d: Set<() => void> | null, su
   // Like the flush, the direct entry runs with no tracking frame: a write made
   // while a computed evaluates must not link the entry's reads to it.
   const prevSub = _t.e
-  if (prevSub !== null) _t.e = null
+  _t.e = null
   try {
     // Mark BEFORE the sole direct entry runs: it may read a computed below
     // this signal (which must resolve fresh), and if it throws, the window's
@@ -173,7 +173,7 @@ function notifyDirectTier(d1: (() => void) | null, d: Set<() => void> | null, su
     if (subs !== null) propagate(subs)
     d1()
   } finally {
-    if (prevSub !== null) _t.e = prevSub
+    _t.e = prevSub
     endBatch()
   }
 }

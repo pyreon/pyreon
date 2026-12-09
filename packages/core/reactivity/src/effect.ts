@@ -19,6 +19,7 @@ import {
   type WatcherNode,
   _b,
   _cx,
+  _disposerOf,
   _ownerStamp,
   _report,
   _t,
@@ -176,13 +177,6 @@ export function _exitCleanupFrame(token: CleanupFrameToken): (() => void)[] | nu
 // no-nested-effects case allocates nothing.
 const LAZY_INNER: unknown[] = []
 
-/**
- * The disposer an effect handle's `dispose` returns, made on first read and
- * kept, so `e.dispose === e.dispose` (a handler removed by identity, an
- * `onCleanup(e.dispose)` compared later). A WeakMap, not a field: most handles
- * never read `dispose`, and a field would cost every effect 8 B.
- */
-const _disposers = /* @__PURE__ */ new WeakMap<EffectNode, () => void>()
 
 // Inner-effect collector state lives on `_t` (graph.ts) so `runUntracked` can
 // suspend it in lock-step with `_t.e`.
@@ -306,40 +300,38 @@ class EffectNode implements WatcherNode, Effect {
   /** `td` (tear down): dispose the inner effects, then run the cleanups, in registration order. */
   _td(): void {
     // Teardown is not part of any run: a cleanup's reads (and an inner
-    // effect's) must not link to whatever run disposed this effect.
+    // effect's) must not link to whatever run disposed this effect. Nothing
+    // here throws (each cleanup's error is reported), so no `finally`.
     const prevSub = _t.e
-    if (prevSub !== null) _t.e = null
-    try {
-      const inner = this._in
-      if (inner !== null) {
-        this._in = null
-        // Inner entries are EffectNodes (only `effect()` registers into a run's
-        // window), and `_dispose` reports its cleanups' errors itself.
-        for (const ie of inner) (ie as EffectNode)._dispose()
-      }
-      const cleanups = this._onc
-      if (cleanups !== null) {
-        this._onc = null
-        for (const c of cleanups) {
-          try {
-            c()
-          } catch (err) {
-            _errorHandler(err)
-          }
-        }
-      }
-      const cleanup = this._ret
-      if (cleanup !== undefined) {
-        this._ret = undefined
+    _t.e = null
+    const inner = this._in
+    if (inner !== null) {
+      this._in = null
+      // Inner entries are EffectNodes (only `effect()` registers into a run's
+      // window), and `_dispose` reports its cleanups' errors itself.
+      for (const ie of inner) (ie as EffectNode)._dispose()
+    }
+    const cleanups = this._onc
+    if (cleanups !== null) {
+      this._onc = null
+      for (const c of cleanups) {
         try {
-          cleanup()
+          c()
         } catch (err) {
           _errorHandler(err)
         }
       }
-    } finally {
-      if (prevSub !== null) _t.e = prevSub
     }
+    const cleanup = this._ret
+    if (cleanup !== undefined) {
+      this._ret = undefined
+      try {
+        cleanup()
+      } catch (err) {
+        _errorHandler(err)
+      }
+    }
+    _t.e = prevSub
   }
 
   _dispose(): void {
@@ -357,13 +349,7 @@ class EffectNode implements WatcherNode, Effect {
    * `const stop = effect(…).dispose`). Framework code calls `_dispose()`.
    */
   get dispose(): () => void {
-    let d = _disposers.get(this)
-    if (d === undefined) {
-      d = () => this._dispose()
-      _disposers.set(this, d)
-    }
-
-    return d
+    return _disposerOf(this)
   }
 
   /** Assigning `handle.dispose` (as on the old plain-object handle) shadows it. */

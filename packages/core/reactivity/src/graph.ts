@@ -106,20 +106,15 @@ export const F_HAS_DIRECT = 2048
 
 const F_MARKED = F_DIRTY | F_PENDING
 
-/**
- * OWNER DEPTH lives in `_f` above the flag bits: 0 for a watcher created
- * outside any run, its creator's depth + 1 for one created during a run (an
- * effect's inner effect, a boundary's child bindings — runtime-dom mounts
- * those inside `runUntracked`, which keeps the hidden run in `_t.u`). The flush
- * uses it to run an owner before what it owns (see `drainFrom`). No field: a
- * watcher stays the size it was.
+/*
+ * OWNER DEPTH lives in `_f` from bit 12 up (`f & -4096`; one level is 4096):
+ * 0 for a watcher created outside any run, its creator's depth + 1 for one
+ * created during a run (an effect's inner effect, a boundary's child bindings
+ * — runtime-dom mounts those inside `runUntracked`, which keeps the hidden run
+ * in `_t.u`). The flush uses it to run an owner before what it owns (see
+ * `drainFrom`). No field: a watcher stays the size it was. The literals are
+ * spelled out because a named constant costs bytes in every bundle.
  */
-const D_SHIFT = 12
-const D_ONE = 1 << D_SHIFT
-/** The depth bits of `_f` (flags sit below `D_ONE`). */
-const D_MASK = -D_ONE
-/** Depths stop growing here (bits 12–28), far beyond any real nesting. */
-const D_MAX = 0x1ffff << D_SHIFT
 
 // ─── Shapes ─────────────────────────────────────────────────────────────────
 
@@ -545,6 +540,7 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
   // cursor, exact when computed (`scanned` = the queue length then).
   let minD = 0
   let scanned = 0
+  // (depth bits: `f & -4096`, see "OWNER DEPTH" above)
   try {
     if (!headOk && h !== null) {
       settleDropped(h)
@@ -562,14 +558,14 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
           // direct updaters) have no depth and keep their place. `minD` is a
           // lower bound of the depths queued past the cursor, exact as of
           // `scanned`, so a flush with no inversion scans its queue once.
-          const own = f & D_MASK
+          const own = f & -4096
           if (own !== 0 && (minD < own || scanned < q.length)) {
-            let m = D_MAX + D_ONE
+            let m = 1 << 30
             let j = i + 1
             for (; j < q.length; j++) {
               const x = q[j] as QueueEntry
               if (typeof x === 'function') continue
-              const d = x._f & D_MASK
+              const d = x._f & -4096
               if ((x._f & F_QUEUED) !== 0 && d < own) break
               if (d < m) m = d
             }
@@ -602,7 +598,7 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
       } catch (e) {
         // `q[i]` threw from its own run (it settled its own marks there) and
         // stays a member of the pass; the flush goes on after it.
-        if (failed) _report(e)
+        if (failed) _errorHandler(e)
         else {
           failed = true
           err = e
@@ -716,11 +712,8 @@ export function settleFirstRun(node: WatcherNode): void {
     // reads to whatever enclosing run created it.
     const prevSub = _t.e
     _t.e = null
-    try {
-      node.run()
-    } finally {
-      _t.e = prevSub
-    }
+    node.run()
+    _t.e = prevSub
   }
 }
 
@@ -736,26 +729,40 @@ export function endBatch(): void {
 
 /** The depth bits a watcher created right now gets: its creating run's + 1. */
 export function _ownerStamp(): number {
-  const p = _t.e !== null ? _t.e : _t.u
-  if (p === null) return 0
-  const d = p._f & D_MASK
-  return d >= D_MAX ? D_MAX : d + D_ONE
+  const p = _t.e ?? _t.u
+
+  return p === null ? 0 : (p._f & -4096) + 4096
 }
 
 /**
  * Report an error to the error handler with no tracking frame open: a handler
  * that reads a signal (an error-state signal, a logger's config) must not link
  * that read to the run that failed or to whoever read the failing computed.
+ * (A handler that throws leaves the frame null; its error leaves that run.)
  */
 export function _report(err: unknown): void {
   const prev = _t.e
-  if (prev === null) return _errorHandler(err)
   _t.e = null
-  try {
-    _errorHandler(err)
-  } finally {
-    _t.e = prev
+  _errorHandler(err)
+  _t.e = prev
+}
+
+/** The disposer a handle's `dispose` returns: made on first read and kept, so `h.dispose === h.dispose`. */
+const _dsp = /* @__PURE__ */ new WeakMap<object, () => void>()
+
+/**
+ * @internal `dispose` for an effect handle or a computed: stable per node. A
+ * WeakMap, not a field — most handles never read `dispose`, and a field would
+ * cost every node 8 B.
+ */
+export function _disposerOf(n: { _dispose(): void }): () => void {
+  let d = _dsp.get(n)
+  if (d === undefined) {
+    d = () => n._dispose()
+    _dsp.set(n, d)
   }
+
+  return d
 }
 
 /** Read signals without subscribing AND prevent auto-registration of new
