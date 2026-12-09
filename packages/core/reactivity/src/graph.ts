@@ -484,7 +484,14 @@ function dispatch(e: QueueEntry): void {
 function settleDropped(e: QueueEntry): void {
   if (typeof e !== 'function') {
     const n = e
-    if ((n._f & F_DISPOSED) === 0) settleUnread(n._dh)
+    if ((n._f & F_DISPOSED) === 0) {
+      settleUnread(n._dh)
+      // A marked computed (queued for its direct tier) is a value others
+      // read: bring it up to date. Dropping its marks instead left the value
+      // cached before the dropped writes, returned by every later read
+      // (ownership fuzz seed 353).
+      if ((n._f & (F_COMPUTED | F_MARKED)) > F_COMPUTED) _cx.r(n as ComputedNode)
+    }
     n._f &= ~(F_MARKED | F_QUEUED | F_RAN | F_DIRECT_STALE)
   } else (e as QueuedFn)._f = 0
 }

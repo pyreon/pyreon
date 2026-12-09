@@ -48,6 +48,7 @@ import {
   signal,
   untrack,
 } from '../index'
+import { _closeBatch, _openBatch } from '../internal'
 import { computed } from '../computed'
 import { _bind } from '../effect'
 import { _b, _q, _t, runUntracked } from '../graph'
@@ -118,7 +119,7 @@ interface ESpec {
 type Op =
   | { o: 'set'; s: number; v: number }
   | { o: 'trigger'; s: number }
-  | { o: 'batch'; sets: { s: number; v: number }[]; readMid: number | null }
+  | { o: 'batch'; sets: { s: number; v: number }[]; readMid: number | null; pair: boolean }
   | { o: 'effect'; spec: ESpec }
   | { o: 'boundary'; spec: Boundary }
   | { o: 'disposeE'; e: number }
@@ -185,7 +186,7 @@ function gen(seed: number): Program {
     else if (p < 0.46) {
       const sets: { s: number; v: number }[] = []
       for (let j = 1 + ri(3); j > 0; j--) sets.push({ s: ri(S), v: ri(4) })
-      ops.push({ o: 'batch', sets, readMid: r() < 0.4 ? S + ri(C) : null })
+      ops.push({ o: 'batch', sets, readMid: r() < 0.4 ? S + ri(C) : null, pair: r() < 0.5 })
     } else if (p < 0.56 || nE === 0) {
       const kind = r() < 0.25 ? 'render' : 'effect'
       ops.push({
@@ -570,12 +571,23 @@ function run(seed: number): Result {
           case 'trigger':
             sigs[op.s]!.trigger()
             break
-          case 'batch':
-            batch(() => {
+          case 'batch': {
+            const body = (): void => {
               for (const s of op.sets) sigs[s.s]!.set(s.v)
               if (op.readMid !== null) glitch('mid', op.readMid, rd(op.readMid))
-            })
+            }
+            // Half the windows go through `_openBatch`/`_closeBatch` (store's
+            // `patch()`): the flush it closes must keep every oracle.
+            if (op.pair) {
+              _openBatch()
+              try {
+                body()
+              } finally {
+                _closeBatch()
+              }
+            } else batch(body)
             break
+          }
           case 'effect': {
             const idx = handles.length
             handles.push(() => {})

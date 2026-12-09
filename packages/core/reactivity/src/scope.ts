@@ -376,11 +376,7 @@ export function _hasRequestOwnerReader(): boolean {
  * else the active server request's scope (see `_setRequestOwnerReader`).
  */
 export function _ownerScope(): EffectScope | null {
-  const s = _sc.s
-  if (s !== null) return s
-  const r = _sc.r
-
-  return r === null ? null : (r() ?? null)
+  return _sc.s ?? _sc.r?.() ?? null
 }
 
 // Dev only: the reactive devtools record which scope created each node (a

@@ -37,3 +37,5 @@ Upgrade: nothing to change for documented API. Internal fields changed (`_s1`/`_
 `@pyreon/runtime-dom`: its reactive ranges and keyed lists dispose their boundary effect through the disposer `_effectOwned` now returns (internal), so clearing a list allocates nothing per row for it. Code that never creates a `computed()` no longer ships the computed evaluation code.
 
 A computed that re-reads a source after a branch flipped (`head() % 2 ? a() : b()` in a loop) keeps one edge per source during the run instead of adding one per read. In production builds, a module that creates computeds keeps one internal computed and signal alive, so a graph built after a full teardown does not lose V8's optimized code (2x on rebuild-heavy workloads).
+
+Fixed: when a flush hits the 32-pass limit (an effect ping-pong), a computed with `direct()` updaters that was still queued kept the value from before the dropped writes, and later reads returned it; it is now brought up to date. `_openBatch`/`_closeBatch` (`@pyreon/reactivity/internal`, used by `@pyreon/store`'s `patch()`) are `batch`'s own prologue and epilogue on this core.

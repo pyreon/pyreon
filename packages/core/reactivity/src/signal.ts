@@ -405,9 +405,8 @@ function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
   // whose notifications count as fires (see `_rdDirect`). Folds away in prod.
   if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)
   _addDirect(this, updater)
-  const self = this
 
-  return () => _removeDirect(self, updater)
+  return () => _removeDirect(this, updater)
 }
 
 /**
@@ -419,11 +418,7 @@ export function _subscriberCount(s: { _sh: Link | null; _d1?: (() => void) | nul
   // Distinct subscribers: a node can hold two edges to one source (see `link`).
   const seen = new Set<unknown>()
   for (let l = s._sh; l !== null; l = l.ns) seen.add(l.sub)
-  let n = seen.size
-  if (s._d1 != null) n++
-  if (s._d != null) n += s._d.size
-
-  return n
+  return seen.size + (s._d1 != null ? 1 : 0) + (s._d?.size ?? 0)
 }
 
 function _debug(this: SignalFn<unknown>): SignalDebugInfo<unknown> {
