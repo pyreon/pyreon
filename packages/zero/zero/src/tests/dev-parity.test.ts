@@ -61,6 +61,7 @@ function flatten(option: PluginOption): Plugin[] {
 }
 
 const definitions = new Map<string, number>()
+
 for (const file of sources(SRC)) {
   const count = readFileSync(file, 'utf-8').match(HOOK)?.length ?? 0
   if (count > 0) definitions.set(relative(SRC, file), count)

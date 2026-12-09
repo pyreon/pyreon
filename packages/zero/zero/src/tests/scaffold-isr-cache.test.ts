@@ -34,6 +34,7 @@ const VITE_CONFIG_GEN = join(REPO, 'packages/zero/create-zero/src/generators/vit
 // transformed like any test source; removed when the file ends.
 const OUT = join(import.meta.dirname, `.tmp-scaffold-entries-${process.pid}`)
 mkdirSync(OUT, { recursive: true })
+
 writeFileSync(
   join(OUT, 'virtual.ts'),
   `import { h } from '@pyreon/core'
@@ -52,6 +53,7 @@ afterAll(() => {
 })
 
 const g = globalThis as { __ZERO_SERVER_CONFIG__?: unknown }
+
 afterEach(() => {
   delete g.__ZERO_SERVER_CONFIG__
 })
@@ -86,6 +88,7 @@ const ENTRIES: Entry[] = [
 ]
 
 let seq = 0
+
 /** Write `entry` with its virtual imports pointed at the stand-in, then import its default handler under `built`. */
 async function load(entry: Entry, built: Record<string, unknown>): Promise<(req: Request) => Promise<Response>> {
   const src = entry.source().replace(/from ['"]virtual:zero\/(routes|route-middleware|api-routes)['"]/g, "from './virtual'")

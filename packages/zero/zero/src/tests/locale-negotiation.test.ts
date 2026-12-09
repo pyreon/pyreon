@@ -32,6 +32,7 @@ import { isrCacheControl } from '../page-cache-control'
 const base: I18nRoutingConfig = { locales: ['en', 'de', 'fr'], defaultLocale: 'en' }
 
 const g = globalThis as { __ZERO_SERVER_CONFIG__?: unknown }
+
 afterEach(() => {
   delete g.__ZERO_SERVER_CONFIG__
 })
@@ -42,6 +43,7 @@ const routes: RouteRecord[] = [
   { path: '/about', component: () => h('p', null, 'about en') },
   { path: '/de', component: () => h('p', null, 'home de') },
   { path: '/fr', component: () => h('p', null, 'home fr') },
+  { path: '*', component: () => h('p', null, 'not found') },
 ]
 
 /** The production handler, with the built config a `zero({ i18n, ... })` build injects. */

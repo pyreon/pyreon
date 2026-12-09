@@ -111,7 +111,7 @@ export default function PostPage() { /* component body */ }
 | [`useServiceWorkerUpdate`](#useserviceworkerupdate-hook) | hook | Reactive "a new version is waiting" state over `registerServiceWorker()`: `updateReady()` flips once a new worker… |
 | [`useInstallPrompt`](#useinstallprompt-hook) | hook | Install-prompt state for an installable PWA (Chromium: Chrome, Edge, Samsung Internet). |
 | [`unregisterServiceWorkers`](#unregisterserviceworkers-function) | function | Unregisters every service worker of the origin and deletes this app's caches (names starting with `cacheName`, default… |
-| [`i18nRouting`](#i18nrouting-function) | function | DEPRECATED no-op (#5086). |
+| [`i18nRouting`](#i18nrouting-function-deprecated) | function | DEPRECATED no-op (#5086). |
 | [`useLocale / setLocale`](#uselocale-setlocale-function) | function | The app-facing locale read/write pair. |
 | [`buildLocalePath / extractLocaleFromPath`](#buildlocalepath-extractlocalefrompath-function) | function | The pure URL-shape helpers behind `expandRoutesForLocales`/`setLocale`/`useLocale` — exported standalone for building… |
 | [`createLocaleContext`](#createlocalecontext-function) | function | Builds a richer `LocaleContext` object (`{ locale, locales, defaultLocale, localePath(path, locale?) }`) —… |
@@ -894,7 +894,9 @@ if (import.meta.env.DEV) void unregisterServiceWorkers()
 
 ---
 
-### `i18nRouting` `function`
+### `i18nRouting` `function` — **⚠ deprecated**
+
+> **Deprecated** — use `zero({ i18n })` instead.
 
 ```ts
 function i18nRouting(config: I18nRoutingConfig): Plugin // deprecated, server-only
