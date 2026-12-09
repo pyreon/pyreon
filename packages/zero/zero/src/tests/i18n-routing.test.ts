@@ -8,9 +8,7 @@ import {
   expandRoutesForLocales,
   extractLocaleFromPath,
 } from '../i18n-routing'
-// `i18nRouting` + `_parseCookiesForTesting` moved to the server-only plugin
-// module (it holds the `node:async_hooks` ALS dynamic import).
-import { _parseCookiesForTesting } from '../i18n-routing-plugin'
+import { parseCookies as _parseCookiesForTesting } from '../locale-negotiation'
 import type { FileRoute } from '../types'
 import { validateLocale } from '../internal'
 
@@ -197,265 +195,20 @@ describe('useLocale', () => {
   })
 })
 
-// ─── PR-S7: per-request locale ALS — concurrent SSR isolation ──────────────
-//
-// Bug class: Pattern A (module-global state in server context). Pre-fix the
-// dev middleware set the module-level `localeSignal` per request — two
-// concurrent SSR requests with different locales would race the writes and
-// the later-arriving render would see the wrong locale. Fix: per-request
-// `AsyncLocalStorage` store. The module signal becomes the CSR contract +
-// a best-effort fallback; server reads always go through ALS.
-
-describe('PR-S7: useLocale per-request isolation', () => {
-  it('concurrent renders with different locales do NOT cross-contaminate', async () => {
-    const { useLocale } = await import('../i18n-routing')
-    const { _runWithLocale } = await import('../i18n-routing-als')
-
-    // Two concurrent "requests" — each runs in its own ALS context with a
-    // different locale. The fact that one starts before the other finishes
-    // exercises the race: pre-PR-S7 the module signal would carry the last
-    // writer's value and both `useLocale()` calls would read 'cs' (the
-    // last set), defeating the per-request isolation.
-    const promiseDE = _runWithLocale('de', async () => {
-      // Give the other request a chance to start
-      await new Promise((r) => setTimeout(r, 5))
-      const locale = useLocale()
-      // Another await to span the second request's locale write
-      await new Promise((r) => setTimeout(r, 5))
-      const locale2 = useLocale()
-      return { first: locale, second: locale2 }
-    })
-
-    const promiseCS = _runWithLocale('cs', async () => {
-      await new Promise((r) => setTimeout(r, 2))
-      const locale = useLocale()
-      await new Promise((r) => setTimeout(r, 5))
-      const locale2 = useLocale()
-      return { first: locale, second: locale2 }
-    })
-
-    const [resultDE, resultCS] = await Promise.all([promiseDE, promiseCS])
-
-    // Each request's useLocale() returned ITS OWN locale on every call —
-    // ALS propagates through awaits so the locale snapshot stays stable
-    // for the duration of the request, regardless of what other concurrent
-    // requests are doing.
-    expect(resultDE.first).toBe('de')
-    expect(resultDE.second).toBe('de')
-    expect(resultCS.first).toBe('cs')
-    expect(resultCS.second).toBe('cs')
-  })
-
-  it('useLocale outside ALS context falls back to module signal', async () => {
-    const { useLocale, localeSignal } = await import('../i18n-routing')
-
-    // Bare call (no ALS context) → reads module signal
-    expect(useLocale()).toBe(localeSignal())
-
-    // Module signal write is visible
-    localeSignal.set('xx')
-    expect(useLocale()).toBe('xx')
-
-    // Cleanup for downstream tests
-    localeSignal.set('en')
-  })
-
-  it('useLocale inside ALS context ignores subsequent module-signal writes', async () => {
-    const { useLocale, localeSignal } = await import('../i18n-routing')
-    const { _runWithLocale } = await import('../i18n-routing-als')
-
-    const result = await _runWithLocale('de', async () => {
-      // Simulate a parallel request stomping the module signal
-      localeSignal.set('xx')
-      // Our ALS-scoped useLocale still returns 'de'
-      return useLocale()
-    })
-
-    expect(result).toBe('de')
-
-    // Cleanup
-    localeSignal.set('en')
-  })
-
-  it('setLocale inside ALS context updates the per-request store', async () => {
-    const { useLocale, setLocale } = await import('../i18n-routing')
-    const { _runWithLocale } = await import('../i18n-routing-als')
-
-    const config = { locales: ['en', 'de', 'cs'], defaultLocale: 'en' }
-    const result = await _runWithLocale('en', async () => {
-      const before = useLocale()
-      setLocale('de', config)
-      const after = useLocale()
-      return { before, after }
-    })
-
-    expect(result.before).toBe('en')
-    expect(result.after).toBe('de')
-  })
-})
-
-describe('i18nRouting plugin', () => {
-  it('returns a Vite plugin with correct name', async () => {
+describe('i18nRouting plugin (deprecated, #5086)', () => {
+  it('installs no request hook and says to move its options to zero({ i18n })', async () => {
     const { i18nRouting: routing } = await import('../i18n-routing-plugin')
     const plugin = routing({ locales: ['en', 'de'], defaultLocale: 'en' }) as Plugin
     expect(plugin.name).toBe('pyreon-zero-i18n-routing')
-  })
-})
-
-// ─── Audit #1 follow-up: the middleware must NOT write to localeSignal ─────
-//
-// PR-S7's first cut closed the IN-ALS race via `_runInLocaleStore`, but
-// left a "best effort" `localeSignal.set(locale)` in the middleware so
-// DEFERRED readers (effects scheduled inside a request but resolving
-// after the ALS unwinds, post-render hooks, island serialization that
-// outlives `runWithRequestContext`) could fall back to the module signal.
-// That fallback is racy by construction — two concurrent requests with
-// different locales race on the same module-global, and "last writer
-// wins" for any deferred reader regardless of WHICH request scheduled
-// the deferred work.
-//
-// Audit #1 (post v0.25.1 framework audit) identified this as a real
-// surviving race. Fix: drop the module-signal write entirely. The ALS
-// store is the authoritative SSR source. Deferred fallback callers now
-// see the signal's CSR-set value (or initial default) — predictable +
-// race-free, vs the previous "fresh but cross-request-contaminated".
-
-describe('Audit #1: i18nRouting middleware does NOT write to module localeSignal', () => {
-  // Build a tiny Connect-style server stub that records the middleware
-  // registered via `server.middlewares.use(...)` so we can invoke it
-  // directly without booting Vite.
-  type Mid = (
-    req: { url?: string; headers: Record<string, string | undefined> },
-    res: { writeHead: (s: number, h: Record<string, string>) => void; end: () => void },
-    next: () => void,
-  ) => void
-  function makeStubServer(): { server: unknown; getMid: () => Mid } {
-    let registered: Mid | null = null
-    const server = {
-      middlewares: {
-        use(mid: Mid) {
-          registered = mid
-        },
-      },
-    }
-    return {
-      server,
-      getMid: () => {
-        if (!registered) throw new Error('middleware was not registered')
-        return registered
-      },
-    }
-  }
-  function invoke(mid: Mid, url: string): Promise<void> {
-    return new Promise((resolve) => {
-      const req = { url, headers: {} }
-      const res = {
-        writeHead: () => {},
-        end: () => resolve(),
-      }
-      mid(req, res, () => resolve())
-    })
-  }
-
-  it('a single request through the middleware leaves localeSignal at its prior value', async () => {
-    const { i18nRouting: routing } = await import('../i18n-routing-plugin')
-    const { localeSignal } = await import('../i18n-routing')
-    const plugin = routing({ locales: ['en', 'de', 'cs'], defaultLocale: 'en' }) as Plugin
-    // Reset the module signal to a known sentinel that the request locale
-    // would otherwise overwrite. Using 'xx' instead of 'en' so the test
-    // catches both "wrote the request locale" AND "wrote the default
-    // locale" regressions.
-    localeSignal.set('xx')
-    const { server, getMid } = makeStubServer()
-    // configureServer is `async` in the source — await it.
-    await (plugin.configureServer as (s: unknown) => Promise<void> | void)?.call(plugin, server)
-    await invoke(getMid(), '/de/about')
-    expect(localeSignal()).toBe('xx')
-    localeSignal.set('en') // cleanup for downstream tests
-  })
-
-  it('concurrent middleware invocations with different locales leave localeSignal unchanged', async () => {
-    const { i18nRouting: routing } = await import('../i18n-routing-plugin')
-    const { localeSignal } = await import('../i18n-routing')
-    const plugin = routing({ locales: ['en', 'de', 'cs'], defaultLocale: 'en' }) as Plugin
-    localeSignal.set('xx')
-    const { server, getMid } = makeStubServer()
-    await (plugin.configureServer as (s: unknown) => Promise<void> | void)?.call(plugin, server)
-    const mid = getMid()
-    // Two concurrent requests with different locales — pre-fix EACH would
-    // write the module signal, racing on the same module-global. Post-fix
-    // NEITHER writes, so the sentinel survives both invocations.
-    await Promise.all([invoke(mid, '/de/about'), invoke(mid, '/cs/about')])
-    expect(localeSignal()).toBe('xx')
-    localeSignal.set('en') // cleanup
-  })
-
-  it('concurrent requests STILL get correct per-request locale via the ALS store (regression — fix must not break PR-S7)', async () => {
-    const { i18nRouting: routing } = await import('../i18n-routing-plugin')
-    const { useLocale, localeSignal } = await import('../i18n-routing')
-    const plugin = routing({ locales: ['en', 'de', 'cs'], defaultLocale: 'en' }) as Plugin
-    localeSignal.set('xx')
-    const { server, getMid } = makeStubServer()
-    await (plugin.configureServer as (s: unknown) => Promise<void> | void)?.call(plugin, server)
-    const mid = getMid()
-    // Capture useLocale() FROM INSIDE each request's middleware-wrapped
-    // chain, which runs inside the per-request ALS store. The captured
-    // values must reflect each request's URL locale, NOT the other
-    // request's locale (race) AND NOT the module-signal sentinel 'xx'.
-    const captured: { req: string; got: string }[] = []
-    const captureMid =
-      (label: string) =>
-      (req: { url?: string; headers: Record<string, string | undefined> }, res: unknown, next: () => void) => {
-        captured.push({ req: label, got: useLocale() })
-        next()
-      }
-    const runAndCapture = (url: string, label: string): Promise<void> =>
-      new Promise((resolve) => {
-        const req = { url, headers: {} }
-        const res = {
-          writeHead: () => {},
-          end: () => resolve(),
-        }
-        // The i18n middleware chains to next() inside the ALS store; we
-        // pass a "next" that itself invokes our capture middleware so the
-        // useLocale() read happens IN the ALS scope.
-        mid(req, res, () => {
-          captureMid(label)(req, res, () => resolve())
-        })
-      })
-    await Promise.all([
-      runAndCapture('/de/about', 'de-req'),
-      runAndCapture('/cs/about', 'cs-req'),
-    ])
-    // Each request observed its own locale; no contamination.
-    const de = captured.find((c) => c.req === 'de-req')
-    const cs = captured.find((c) => c.req === 'cs-req')
-    expect(de?.got).toBe('de')
-    expect(cs?.got).toBe('cs')
-    // Module signal stayed at the sentinel — proves the in-ALS reads
-    // went through the per-request store, not the module signal.
-    expect(localeSignal()).toBe('xx')
-    localeSignal.set('en') // cleanup
-  })
-})
-
-describe('i18n dev middleware — dotted page URLs', () => {
-  it.each(['/de/v1.2/notes', '/de/search?q=1.5'])('%s still gets its locale', async (url) => {
-    const { i18nRouting: routing } = await import('../i18n-routing-plugin')
-    const { useLocale } = await import('../i18n-routing')
-    const plugin = routing({ locales: ['en', 'de'], defaultLocale: 'en' }) as Plugin
-    type Mid = (req: unknown, res: unknown, next: () => void) => void
-    let mid: Mid | undefined
-    const server = { middlewares: { use: (m: Mid) => { mid = m } } }
-    await (plugin.configureServer as (s: unknown) => Promise<void> | void)?.call(plugin, server)
-    let got: string | undefined
-    await new Promise<void>((resolve) => {
-      mid!({ url, headers: {} }, { writeHead: () => {}, end: () => resolve() }, () => {
-        got = useLocale()
-        resolve()
-      })
-    })
-    expect(got).toBe('de')
+    // The locale step lives in the shared request pipeline now: a dev-only
+    // middleware here is how production lost it.
+    expect(plugin.configureServer).toBeUndefined()
+    const warnings: string[] = []
+    const resolved = { logger: { warn: (m: string) => warnings.push(m) } }
+    ;(plugin.configResolved as (c: unknown) => void)(resolved)
+    ;(plugin.configResolved as (c: unknown) => void)(resolved)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('zero({ i18n })')
   })
 })
 
@@ -882,7 +635,7 @@ describe('expandRoutesForLocales — validation guards (PR L2)', () => {
 // Fix: split on FIRST `=` only via `indexOf('=') + slice`. Matches the
 // working pattern in packages/core/router/src/match.ts:51-59 (`parseQuery`).
 //
-// Bisect-verify: revert i18n-routing.ts:parseCookies to the old destructure
+// Bisect-verify: revert locale-negotiation.ts:parseCookies to the old destructure
 // shape → these tests fail (each value-with-`=` test asserts the FULL value
 // survived; the broken parser returns a truncated value).
 describe('PR-S3: parseCookies — values containing `=` are preserved end-to-end', () => {
@@ -937,6 +690,12 @@ describe('PR-S3: parseCookies — values containing `=` are preserved end-to-end
   it('returns empty object for missing header', () => {
     expect(_parseCookiesForTesting(undefined)).toEqual({})
     expect(_parseCookiesForTesting('')).toEqual({})
+  })
+
+  it('skips a value that is not valid percent-encoding instead of throwing', () => {
+    // The parser reads an untrusted header on every root request: a
+    // malformed escape must cost that cookie, never the request.
+    expect(_parseCookiesForTesting('locale=%E0%A4%A; other=ok')).toEqual({ other: 'ok' })
   })
 
   // Security: cookie NAMES are client-controlled, so a `Cookie: __proto__=…`

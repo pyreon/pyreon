@@ -36,6 +36,7 @@
  * SSG sub-build and the SSR bundle) — the client bundle never imports it.
  */
 import type { VNodeChild } from '@pyreon/core'
+import { gateOrCredentialsDecided, ROUTE_MIDDLEWARE_RAN } from './shared-cache-gate'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, preloadRoute, resolveRoute } from '@pyreon/router'
@@ -90,13 +91,7 @@ export type OgImage<TData = unknown, TParams extends Record<string, string> = Re
   ctx: OgContext<TData, TParams>,
 ) => VNodeChild
 
-/**
- * `ctx.locals` flag the route-middleware dispatcher (`pipeline.ts`) sets when
- * any route middleware matched the request's routing path — for the OG
- * endpoint, the target page's.
- * @internal
- */
-export const ROUTE_MIDDLEWARE_RAN = 'zero:routeMiddlewareRan'
+export { ROUTE_MIDDLEWARE_RAN } from './shared-cache-gate'
 // A routing flag, no visitor data: never makes a page per-visitor (#5012).
 _registerFrameworkLocal(ROUTE_MIDDLEWARE_RAN)
 
@@ -214,10 +209,7 @@ export function createOgImageMiddleware(
     // A shared cache sits AFTER the origin's gates: a `public` image rendered
     // for a request the page's middleware admitted (or from a loader that read
     // the caller's credentials) would be replayed by the CDN to everyone.
-    const personal =
-      ctx.locals[ROUTE_MIDDLEWARE_RAN] === true ||
-      ctx.req.headers.has('cookie') ||
-      ctx.req.headers.has('authorization')
+    const personal = gateOrCredentialsDecided(ctx.req, ctx.locals)
     return new Response(ctx.req.method === 'HEAD' ? null : new Uint8Array(png), {
       status: 200,
       headers: {

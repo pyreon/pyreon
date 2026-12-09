@@ -33,7 +33,7 @@ import {
   SERVER_ISLAND_MINT,
 } from '@pyreon/server'
 import type { RouteRecord } from '@pyreon/router'
-import { ROUTE_MIDDLEWARE_RAN } from './og-route'
+import { gateOrCredentialsDecided } from './shared-cache-gate'
 import type { IslandSigner } from './server-island-token'
 import { createIslandMint, createIslandSigner } from './server-island-token'
 import { isIslandName } from '@pyreon/server/paths'
@@ -151,12 +151,7 @@ export function createServerIslandMiddleware(
         // credentials) let through must not be replayed by a shared cache to
         // a visitor those gates would refuse — the island's own `cache`
         // applies only to ungated, anonymous fragments.
-        'Cache-Control':
-          ctx.locals[ROUTE_MIDDLEWARE_RAN] === true
-          || ctx.req.headers.has('cookie')
-          || ctx.req.headers.has('authorization')
-            ? 'private, no-store'
-            : result.cacheControl,
+        'Cache-Control': gateOrCredentialsDecided(ctx.req, ctx.locals) ? 'private, no-store' : result.cacheControl,
       },
     })
   }
