@@ -14,6 +14,7 @@ async function connect(): Promise<{ client: Client; close: () => Promise<void> }
   await server.connect(st)
   const client = new Client({ name: 'descriptions', version: '0.0.0' })
   await client.connect(ct)
+
   return {
     client,
     close: async () => {

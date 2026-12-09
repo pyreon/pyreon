@@ -23,6 +23,7 @@ import { scaffold } from '../scaffold'
 import type { ProjectConfig } from '../templates'
 
 const dirs: string[] = []
+
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -45,6 +46,7 @@ async function scaffoldWith(overrides: Partial<ProjectConfig>): Promise<(path: s
     typedRoutes: false,
     ...overrides,
   })
+
   return (path) => readFileSync(join(dir, path), 'utf8')
 }
 

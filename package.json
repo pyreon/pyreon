@@ -337,6 +337,24 @@
         "dep": "@pyreon/ansi",
         "code": "prod-import-of-dev-dep",
         "reason": "Same as @pyreon/cli: private workspace package (the shared CLI theme), inlined at build, absent from the published output as an import."
+      },
+      {
+        "pkg": "@pyreon/create-zero",
+        "dep": "@pyreon/ai-guidance",
+        "code": "prod-import-of-dev-dep",
+        "reason": "Same as @pyreon/ansi: @pyreon/ai-guidance is a PRIVATE workspace package (the one source of the AI guidance), inlined at build, absent from the published output as an import."
+      },
+      {
+        "pkg": "@pyreon/create-multiplatform",
+        "dep": "@pyreon/ai-guidance",
+        "code": "prod-import-of-dev-dep",
+        "reason": "Same as @pyreon/ansi: @pyreon/ai-guidance is a PRIVATE workspace package (the one source of the AI guidance), inlined at build, absent from the published output as an import."
+      },
+      {
+        "pkg": "@pyreon/mcp",
+        "dep": "@pyreon/ai-guidance",
+        "code": "prod-import-of-dev-dep",
+        "reason": "Same as @pyreon/ansi: @pyreon/ai-guidance is a PRIVATE workspace package (the one source of the AI guidance), inlined at build, absent from the published output as an import."
       }
     ]
   }

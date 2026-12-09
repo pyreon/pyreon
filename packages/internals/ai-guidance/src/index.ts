@@ -87,6 +87,7 @@ export function renderRule(rule: GuidanceRule, index: number): string {
   const indented = ['```tsx', ...body.split('\n'), '```']
     .map((line) => (line.length > 0 ? `   ${line}` : ''))
     .join('\n')
+
   return `${head}\n\n${indented}`
 }
 
@@ -130,6 +131,7 @@ export function renderMcpInstructions(): string {
   const rules = [...CORE_RULES, ...WEB_APP_RULES]
     .flatMap((r) => (r.short === undefined ? [] : [`- ${r.short}`]))
     .join('\n')
+
   return `Pyreon is a signal-based UI framework, not React. Components run once: the body is setup, and only signal reads inside JSX, computed(), effect() or an accessor () => … are live.
 ${rules}
 Call validate on any Pyreon code you write or edit before finishing, get_api before using an @pyreon/* API you are unsure of, diagnose for a runtime error, and mcp_overview to see every tool.`

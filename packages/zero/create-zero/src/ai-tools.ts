@@ -45,6 +45,7 @@ export function renderPrinciples(config: ProjectConfig): string {
 - \`${runScript(pm, 'dev')}\` — dev server with hot reload
 - \`${runScript(pm, 'build')}\` / \`${runScript(pm, 'preview')}\` — production build, and serving it
 - \`${runScript(pm, 'doctor')}\` — project-wide check for React patterns, Pyreon misuse and config problems`)
+
   return sections.join('\n\n')
 }
 
