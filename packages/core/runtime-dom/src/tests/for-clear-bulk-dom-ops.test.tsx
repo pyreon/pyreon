@@ -50,6 +50,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mountChild, _bindProp} from '../index'
 import { _dispose2 } from '../dispose-helpers'
 import { _bindDirect, _bindText, _mountSlot, _textSlot, _setChild, _setChildAt, _tpl } from '../template'
+import { _cond } from '../cond'
 
 // ─── Counter sink (mirrors for-clear-replace-fast.test.tsx) ──────────────────
 const g = globalThis as { __pyreon_count__?: ((name: string, n?: number) => void) | undefined }
@@ -85,6 +86,7 @@ const RUNTIME_DEPS = {
   _bindDirect,
   _dispose2,
   _mountSlot,
+  _cond,
   _textSlot,
   _setChild,
   _setChildAt,

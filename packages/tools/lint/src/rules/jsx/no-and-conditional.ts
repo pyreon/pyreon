@@ -6,10 +6,10 @@ export const noAndConditional: Rule = {
     id: 'pyreon/no-and-conditional',
     category: 'jsx',
     description:
-      'Style preference for <Show> over `&&` with JSX. Opt-in — NOT a correctness rule: the compiler lowers `{cond && <el/>}` and `<Show>` to the SAME reactive `_mountSlot(() => …)` accessor, so they mount, swap, and unmount identically. `<Show>` adds `fallback`/`keyed` and a well-tested reactive boundary, but bare `&&` is fully valid conditional rendering.',
-    // Opt-in: `&&`-with-JSX is not a bug (the compiler makes it byte-equivalent
-    // to `<Show>`), so this must not gate CI on correct code — it was promoted
-    // to `error` under `strict`/`lib`, firing on every valid conditional.
+      'Style preference for <Show> over `&&` with JSX. Opt-in — NOT a correctness rule. Both render reactively, but they are not the same boundary: a compiled `{cond && <el/>}` whose branch makes no read the compiler can see while built lowers to `_cond`, which keeps the mounted branch (components included) while the truthiness holds; `<Show>` keeps only compiled-template children and rebuilds a component child on every re-run. `<Show>` adds `fallback`, but bare `&&` is fully valid conditional rendering.',
+    // Opt-in: `&&`-with-JSX is not a bug, so this must not gate CI on correct
+    // code — it was promoted to `error` under `strict`/`lib`, firing on every
+    // valid conditional.
     optIn: true,
     severity: 'warn',
     fixable: false,
@@ -28,7 +28,7 @@ export const noAndConditional: Rule = {
         if (!isLogicalAndWithJSX(node)) return
         context.report({
           message:
-            '`&&` with JSX renders reactively (the compiler lowers it to the same `_mountSlot` accessor as `<Show>`). Style preference: `<Show when={…}>` reads more clearly and offers `fallback`/`keyed` — but bare `&&` is fully valid.',
+            '`&&` with JSX renders reactively (the compiler lowers it to `_cond`, which keeps the branch while the truthiness holds, or to `_mountSlot`). Style preference: `<Show when={…}>` reads more clearly and offers `fallback` — but bare `&&` is fully valid.',
           span: getSpan(node),
         })
       },

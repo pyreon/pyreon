@@ -24,7 +24,7 @@ import {
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  _applyProps, _bindDirect, _bindText, _bindProp, _mountSlot, _textSlot, _setChild, _setChildAt, _mountChild,
+  _applyProps, _bindDirect, _bindText, _bindProp, _mountSlot, _cond, _textSlot, _setChild, _setChildAt, _mountChild,
   _setHtml, _setAttr, _setClass, _setStyle, _setStyleOnce, _tpl, hydrateRoot, mount,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
@@ -35,7 +35,7 @@ afterEach(() => {
 })
 
 const RUNTIME_DEPS = {
-  _tpl, _dispose2, _dispose3, _dispose4, _disposeN, _bind, _bindText, _bindProp, _bindDirect, _applyProps, _setStyle, _setStyleOnce, _setAttr, _setClass, _mountSlot, _textSlot,
+  _tpl, _dispose2, _dispose3, _dispose4, _disposeN, _bind, _bindText, _bindProp, _bindDirect, _applyProps, _setStyle, _setStyleOnce, _setAttr, _setClass, _mountSlot, _cond, _textSlot,
   _setChild, _setChildAt, _mountChild, _setHtml, bindPolymorphicText, h, Fragment, For, Show, _lc, _rp, _rpd, _fuse,
   _wrapSpread, signal,
   _ssr, _ssrChildren, _ssrItem, _ssrForKeyed, _esc, _escSole, _ssrAttr, _ssrAttrGen, _ssrAttrUrl,
@@ -196,7 +196,8 @@ describe('text fusion — what does NOT fuse', () => {
   it('a `children` read, an in-file JSX helper call, and inline JSX all stay mount slots', () => {
     expect(emit(`function C(props){ return <p>a {props.children} b</p> }`)).toContain('_mountSlot(')
     expect(emit(`const cell = (v) => <b>{v}</b>; const n = signal(1); const v = <p>a {cell(n())} b</p>`)).toContain('_mountSlot(')
-    expect(emit(`const n = signal(true); const v = <p>a {n() && <i/>} b</p>`)).toContain('_mountSlot(')
+    // A conditional with pure branches is the _cond slot (still a slot, never fused).
+    expect(emit(`const n = signal(true); const v = <p>a {n() && <i/>} b</p>`)).toContain('_cond(')
     for (const src of [
       `function C(props){ return <p>a {props.children} b</p> }`,
       `const n = signal(true); const v = <p>a {n() && <i/>} b</p>`,
