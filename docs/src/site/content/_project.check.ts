@@ -227,64 +227,54 @@ export const checked = {
    },
    {
     "kind": "list",
-    "title": "New on main, shipping in the next release",
-    "text": "Merged and unreleased. Each item is on `main` today and goes out with the next release.",
+    "title": "Recently released",
+    "text": "Each item is in the packages on npm: `npm create @pyreon/zero@latest` installs it.",
     "items": [
      {
       "title": "More TypeScript compiles to iOS and Android",
-      "text": "`effect()` in a component body, timers, `Date`, TypeScript enums, module-scope signals, `throw` / `try` / `catch`, `JSON.parse` and a `@pyreon/validate` schema's `.parse(x)` now lower to SwiftUI and Compose. The native targets remain experimental.",
-      "status": "next release"
+      "text": "`effect()` in a component body, timers, `Date`, TypeScript enums, module-scope signals, `throw` / `try` / `catch`, `JSON.parse` and a `@pyreon/validate` schema's `.parse(x)` now lower to SwiftUI and Compose. The native targets remain experimental."
      },
      {
       "title": "`<Select>` and date/time `<Field>`",
-      "text": "`<Select>` uses each platform's own picker; `<Field kind=\"date\" | \"time\" | \"datetime\">` with `min` / `max` opens the native date and time pickers.",
-      "status": "next release"
+      "text": "`<Select>` uses each platform's own picker; `<Field kind=\"date\" | \"time\" | \"datetime\">` with `min` / `max` opens the native date and time pickers."
      },
      {
       "title": "More hooks on native",
-      "text": "`useDocumentVisibility`, `usePrevious`, `useUpdateEffect`, `useReducedMotion`, `useKeyboard`, `useInfiniteQuery`, `useLatest` and a colour-scheme `useMediaQuery`.",
-      "status": "next release"
+      "text": "`useDocumentVisibility`, `usePrevious`, `useUpdateEffect`, `useReducedMotion`, `useKeyboard`, `useInfiniteQuery`, `useLatest` and a colour-scheme `useMediaQuery`."
      },
      {
       "title": "`queryOptions` in `@pyreon/query`",
-      "text": "`queryOptions`, `infiniteQueryOptions` and `mutationOptions`: declare a query once, reuse it in hooks and the client, and `client.getQueryData(opts.queryKey)` is typed without a generic.",
-      "status": "next release"
+      "text": "`queryOptions`, `infiniteQueryOptions` and `mutationOptions`: declare a query once, reuse it in hooks and the client, and `client.getQueryData(opts.queryKey)` is typed without a generic."
      },
      {
       "title": "Head tags no longer duplicate on hydration",
-      "text": "A server-rendered page keeps exactly one copy of each `<meta>`, `<link>` and JSON-LD tag.",
-      "status": "next release"
+      "text": "A server-rendered page keeps exactly one copy of each `<meta>`, `<link>` and JSON-LD tag."
      },
      {
       "title": "`mode: 'auto'` prerenders inferred-SSG routes",
-      "text": "In a build that also has SSR routes, pages inferred as SSG are now prerendered. `mode: 'auto'` stays experimental.",
-      "status": "next release"
+      "text": "In a build that also has SSR routes, pages inferred as SSG are now prerendered. `mode: 'auto'` stays experimental."
      },
      {
       "title": "Hydration-stable `createUniqueId()`",
-      "text": "Ids in server HTML now match the hydrated component's (a per-request counter on the server, one namespace per island).",
-      "status": "next release"
+      "text": "Ids in server HTML now match the hydrated component's (a per-request counter on the server, one namespace per island)."
      },
      {
       "title": "`@pyreon/validate/mini`",
-      "text": "Ships without the runtime JIT: a 4-field object schema is 5.2 KB gzip through `mini` against 13.8 KB through the main entry (author-measured). `enableJit()` from `@pyreon/validate/jit` restores the JIT.",
-      "status": "next release"
+      "text": "Ships without the runtime JIT: a 4-field object schema is 5.2 KB gzip through `mini` against 13.8 KB through the main entry (author-measured). `enableJit()` from `@pyreon/validate/jit` restores the JIT."
      },
      {
       "title": "Scheduled content in `@pyreon/zero-content`",
-      "text": "`publishDate: 'date'` plus `unpublished: 'omit'` keeps future-dated entries out of a production build until their date; `PYREON_CONTENT_NOW=<date>` previews the site as it will look then.",
-      "status": "next release"
+      "text": "`publishDate: 'date'` plus `unpublished: 'omit'` keeps future-dated entries out of a production build until their date; `PYREON_CONTENT_NOW=<date>` previews the site as it will look then."
      },
      {
       "title": "Security fixes",
-      "text": "`@pyreon/zero` takes the request origin from `Host` for its server-action origin check, and no longer serves build internals; `@pyreon/mcp` and `@pyreon/lathe` validate tool arguments before they reach `git` or the filesystem; native `<WebView>` scopes its bridge to the loaded page's origin.",
-      "status": "next release"
+      "text": "`@pyreon/zero` takes the request origin from `Host` for its server-action origin check, and no longer serves build internals; `@pyreon/mcp` and `@pyreon/lathe` validate tool arguments before they reach `git` or the filesystem; native `<WebView>` scopes its bridge to the loaded page's origin."
      }
     ]
    },
    {
     "kind": "note",
-    "text": "Breaking change in the next release: `@pyreon/store`'s `subscribe` callback now receives the state as `mutation.state`, and the old second `state` argument is gone. Update `subscribe((mutation, state) => …)` to read `mutation.state`.",
+    "text": "Breaking change: `@pyreon/store`'s `subscribe` callback now receives the state as `mutation.state`, and the old second `state` argument is gone. Update `subscribe((mutation, state) => …)` to read `mutation.state`.",
     "href": "/docs/store"
    }
   ],
@@ -321,7 +311,7 @@ export const checked = {
     "path": "00-brief/facts.md; docs/src/content/docs/cli.md"
    },
    {
-    "claim": "Unreleased highlights (#4134, #4136, #4154, #4146, #4155, #4100–#4102, #4056, #4057, hooks, #4188, #4161, #4138, #4160, #4193, zero-content scheduling, #4209, #4211, #4215, #4222)",
+    "claim": "Recently released highlights (#4134, #4136, #4154, #4146, #4155, #4100–#4102, #4056, #4057, hooks, #4188, #4161, #4138, #4160, #4193, zero-content scheduling, #4209, #4211, #4215, #4222)",
     "path": "00-brief/facts.md \"What shipped since 5 Nov\" (checked against origin/main 2655fa3b4)"
    },
    {

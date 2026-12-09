@@ -164,8 +164,8 @@
             "id": "auth",
             "name": "Auth",
             "href": "/products/auth",
-            "sub": "Sign-in everywhere (next release)",
-            "badge": "next release"
+            "sub": "Sign-in everywhere",
+            "badge": "experimental"
           },
           {
             "id": "reactivity",

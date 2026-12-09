@@ -87,8 +87,7 @@
    },
    {
     "name": "`subscribe((mutation) => …)`",
-    "text": "events per field, plus a `state` snapshot built only if you read it.",
-    "status": "next release"
+    "text": "events per field, plus a `state` snapshot built only if you read it."
    },
    {
     "name": "`onAction()`",
@@ -100,8 +99,7 @@
    },
    {
     "name": "`defineSchemaStore`",
-    "text": "`set`, `patch`, `deepPatch` and `update` validated by Zod, Valibot, ArkType or `s`, with types inferred from the schema.",
-    "status": "next release"
+    "text": "`set`, `patch`, `deepPatch` and `update` validated by Zod, Valibot, ArkType or `s`, with types inferred from the schema."
    },
    {
     "name": "Plugins",
@@ -132,7 +130,7 @@
     ]
    },
    {
-    "name": "next release",
+    "name": "schema stores",
     "items": [
      "defineSchemaStore"
     ]
@@ -247,14 +245,12 @@
   {
    "title": "Undo and an action log",
    "text": "`subscribe` records snapshots, `onAction` logs each call with its arguments. Undo is a `patch` with the previous snapshot.",
-   "code": "import { defineStore, signal } from '@pyreon/store'\n\nconst useDoc = defineStore('doc', () => {\n  const title = signal('Untitled')\n  const body = signal('')\n  const rename = (t: string) => title.set(t)\n  return { title, body, rename }\n})\n\nconst doc = useDoc()\nconst history: Record<string, unknown>[] = []\n\n// one argument: the mutation. Its state snapshot is built only if you read it.\ndoc.subscribe((mutation) => {\n  history.push(mutation.state)\n})\n// every action, with its arguments and result: for logging, analytics, undo\ndoc.onAction(({ name, args, after }) => {\n  after(() => console.log(`${name}(${JSON.stringify(args)})`))\n})\n\ndoc.store.rename('Launch plan') // logs: rename([\"Launch plan\"])\ndoc.patch({ body: 'Ship on Monday' })\n\nconst undo = () => {\n  history.pop()\n  doc.patch(history.at(-1) ?? { title: 'Untitled', body: '' })\n  history.pop() // drop the snapshot the undo itself produced\n}\nundo()\nconsole.log(doc.store.title(), JSON.stringify(doc.store.body())) // 'Launch plan' ''",
-   "status": "next release"
+   "code": "import { defineStore, signal } from '@pyreon/store'\n\nconst useDoc = defineStore('doc', () => {\n  const title = signal('Untitled')\n  const body = signal('')\n  const rename = (t: string) => title.set(t)\n  return { title, body, rename }\n})\n\nconst doc = useDoc()\nconst history: Record<string, unknown>[] = []\n\n// one argument: the mutation. Its state snapshot is built only if you read it.\ndoc.subscribe((mutation) => {\n  history.push(mutation.state)\n})\n// every action, with its arguments and result: for logging, analytics, undo\ndoc.onAction(({ name, args, after }) => {\n  after(() => console.log(`${name}(${JSON.stringify(args)})`))\n})\n\ndoc.store.rename('Launch plan') // logs: rename([\"Launch plan\"])\ndoc.patch({ body: 'Ship on Monday' })\n\nconst undo = () => {\n  history.pop()\n  doc.patch(history.at(-1) ?? { title: 'Untitled', body: '' })\n  history.pop() // drop the snapshot the undo itself produced\n}\nundo()\nconsole.log(doc.store.title(), JSON.stringify(doc.store.body())) // 'Launch plan' ''"
   },
   {
    "title": "Settings that can't hold an invalid value",
    "text": "A schema store validates every object `patch` and types the fields from the schema.",
-   "code": "import { defineSchemaStore } from '@pyreon/store'\nimport { z } from 'zod'\n\nconst useSettings = defineSchemaStore('settings', {\n  schema: z.object({\n    theme: z.enum(['light', 'dark', 'system']),\n    fontSize: z.number().int().min(10).max(32),\n  }),\n  initial: { theme: 'system', fontSize: 14 },\n})\n\nconst settings = useSettings()\nsettings.patch({ fontSize: 18 }) // validated, typed from the schema\n\ntry {\n  settings.patch({ fontSize: 99 }) // rejected: the store keeps 18\n} catch (e) {\n  console.log((e as Error).message)\n}\nconsole.log(settings.store.fontSize()) // 18",
-   "status": "next release"
+   "code": "import { defineSchemaStore } from '@pyreon/store'\nimport { z } from 'zod'\n\nconst useSettings = defineSchemaStore('settings', {\n  schema: z.object({\n    theme: z.enum(['light', 'dark', 'system']),\n    fontSize: z.number().int().min(10).max(32),\n  }),\n  initial: { theme: 'system', fontSize: 14 },\n})\n\nconst settings = useSettings()\nsettings.patch({ fontSize: 18 }) // validated, typed from the schema\n\ntry {\n  settings.patch({ fontSize: 99 }) // rejected: the store keeps 18\n} catch (e) {\n  console.log((e as Error).message)\n}\nconsole.log(settings.store.fontSize()) // 18"
   }
  ],
  "faq": [

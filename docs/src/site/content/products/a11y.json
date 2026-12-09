@@ -46,8 +46,7 @@
    },
    {
     "title": "The same call on the phone",
-    "text": "Compiled for iOS (native targets are experimental), `announce()` becomes a VoiceOver announcement; on Android the compiler hosts polite and assertive live regions for TalkBack. Politeness carries over on both (iOS 17 and later).",
-    "status": "next release"
+    "text": "Compiled for iOS (native targets are experimental), `announce()` becomes a VoiceOver announcement; on Android the compiler hosts polite and assertive live regions for TalkBack. Politeness carries over on both (iOS 17 and later)."
    }
   ]
  },

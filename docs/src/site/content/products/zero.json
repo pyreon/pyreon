@@ -94,8 +94,7 @@
    },
    {
     "name": "Schema-validated actions:",
-    "text": "`defineAction(schema, handler)` with any Standard Schema",
-    "status": "next release"
+    "text": "`defineAction(schema, handler)` with any Standard Schema"
    },
    {
     "name": "ISR with tag invalidation:",
@@ -195,7 +194,7 @@
   },
   {
    "title": "More than one server needs shared state",
-   "text": "The default ISR store is in memory and `createFsStore` is for a single box. Behind a load balancer, plug in a shared store (Redis, KV). From the next release, server-island fragments are signed: set the same `PYREON_ISLAND_SECRET` on every instance."
+   "text": "The default ISR store is in memory and `createFsStore` is for a single box. Behind a load balancer, plug in a shared store (Redis, KV). Server-island fragments are signed: set the same `PYREON_ISLAND_SECRET` on every instance."
   },
   {
    "title": "Big static builds multiply",
@@ -357,7 +356,6 @@
   {
    "title": "A server action that validates its input",
    "text": "Pass any Standard Schema (Zod, Valibot, ArkType or `@pyreon/validate`) before the handler. Bad input never reaches it: the action answers 422 with messages per field, and the handler receives typed, parsed data.",
-   "status": "next release",
    "code": "// src/routes/posts/new.tsx\nimport { s } from '@pyreon/validate'\nimport { defineAction, Form, useSubmission } from '@pyreon/zero/actions'\nimport { db } from '../../server/db'\n\nexport const action = defineAction(\n  s.object({ title: s.string().min(3), tags: s.array(s.string()) }),\n  async (input) => db.posts.insert(input), // input: { title: string; tags: string[] }\n)\n\nexport default function NewPost() {\n  const sub = useSubmission(action)\n  const titleError = () => {\n    const r = sub.result()\n    return r && 'fields' in r ? (r.fields.title?.join(', ') ?? '') : ''\n  }\n  return (\n    <Form action={action}>\n      <input name=\"title\" />\n      <p>{titleError}</p>\n      <input name=\"tags\" value=\"news\" />\n      <input name=\"tags\" value=\"release\" />\n      <button>Publish</button>\n    </Form>\n  )\n}"
   }
  ],

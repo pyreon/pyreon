@@ -219,7 +219,7 @@
   },
   {
    "title": "On native, the declaration crosses",
-   "text": "With a literal field map, iOS and Android get a Codable struct and `initialValues`. An inline `z.object` of scalars, with on-device `safeParse`, follows in the next release. The generated hooks stay web. Native targets are experimental."
+   "text": "With a literal field map, iOS and Android get a Codable struct and `initialValues`. So does an inline `z.object` of scalars, with on-device `safeParse`. The generated hooks stay web. Native targets are experimental."
   }
  ],
  "faq": [
