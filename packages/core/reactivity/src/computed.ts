@@ -392,7 +392,7 @@ const ComputedProto = {
     return () => {
       _removeDirect(n, updater)
       // The last updater left: marking stops queueing the node (it is lazy again).
-      if (n._d1 === null && (n._d === null || n._d.size === 0)) n._f &= ~F_HAS_DIRECT
+      if (n._d1 === null && !n._d?.size) n._f &= ~F_HAS_DIRECT
     }
   },
   /**
