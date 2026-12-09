@@ -275,13 +275,9 @@ function unlinkSub(l: Link): void {
  */
 export function link(dep: Source, sub: Subscriber): void {
   const prev = sub._dt
-  const next = prev !== null ? prev.nd : sub._dh
-  if (next !== null && next.dep === dep) {
-    sub._dt = next
-    return
-  }
   // The same source read again right after itself (`a(); a()`): one edge.
   if (prev !== null && prev.dep === dep) return
+  const next = prev !== null ? prev.nd : sub._dh
   // A source whose newest edge comes from `sub` may have been read earlier in
   // this run (`a(); b(); a()`): then it keeps its one edge. With nothing
   // unconfirmed left, every edge `sub` holds was read by this run; with an
@@ -292,6 +288,10 @@ export function link(dep: Source, sub: Subscriber): void {
   // kairo/unstable: 3x slower than the pre-graph core, mostly GC).
   const last = dep._sl
   if (next !== null) {
+    if (next.dep === dep) {
+      sub._dt = next
+      return
+    }
     if (last !== null && last.sub === sub && isConfirmed(last, sub)) return
   } else if (last !== null && last.sub === sub) return
   // A new source, a reorder or a branch flip: insert the edge at the cursor.
