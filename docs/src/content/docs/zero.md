@@ -429,9 +429,16 @@ export const revalidate = 60
 // Loader cache controls
 export const loaderKey = ({ params }) => `user-${params.id}`
 export const gcTime = 0 // disable loader caching for auth-gated routes
+
+// Typed search params: what `useValidatedSearch()` returns (a `_layout`'s
+// applies to every page under it). Without a `loaderKey`, the loader cache
+// keys on this validated object, so `?utm_source=…` does not refetch.
+export const validateSearch = (raw) => ({ tab: raw.tab === 'posts' ? 'posts' : 'about' })
 ```
 
 `getStaticPaths`, `revalidate`, `loaderKey`, and `gcTime` are documented in depth in the **[SSG reference](/docs/ssg)** (the first two) and **[router docs](/docs/router)** (the last two).
+
+**`validateSearch` and code splitting.** The router calls `validateSearch` while it matches a URL, before a lazily loaded page can arrive, so the generated routes module imports it statically. It imports it from a split module (`<route>?zero-route-export=validateSearch`) that holds only `validateSearch` and the top-level declarations and imports it uses: the page component, its other imports and its side-effect imports (`import './page.css'`) stay in the page's own chunk. Keep `validateSearch` small and pure; whatever it imports lands in the entry chunk. It is evaluated in that module and again in the page module, so it must not rely on module state shared with the page.
 
 **Route files are checked when the routes module loads.** A `_layout` that exports only `default` (layouts are read from the named `layout` export) or a `loader` whose value is not a function fails with a `[Pyreon] Invalid route file(s)` error naming the file; a route file with no default export (often a colocated helper) logs a warning naming it. A page's own `export function error()` is its error component with or without a `_error.tsx` in the directory (the directory file is the fallback).
 
@@ -1719,7 +1726,14 @@ With `mode: 'isr'`, only HTML page renders are cached. API routes and the framew
 
 **Server-island fragments are gated as their page.** `/_pyreon/fragment/<name>` carries the signed pathname of the page that rendered its marker, so that page's route middleware runs for it, and the endpoint refuses (`403`) any name, page or props the server did not sign. See [Server Islands](#server-islands).
 
-**App-wide middleware that gates by path** must match the page a request serves, not the raw URL: compare against `routingPathname(ctx.url, config)` from `@pyreon/zero/pipeline`, which maps the data, OG and server-island fragment endpoints to their page and strips `base` and the locale prefix.
+**A client navigation's data request is a request for its page.** On `GET`/`HEAD /_pyreon/data?path=<page>`, app-wide and route middleware see the PAGE's URL in `ctx.url` and `ctx.path` (`base` + the normalised target), exactly what a full page load of that page shows them, so `requireUser`'s `next=`, a locale or trailing-slash redirect, and a rule like `if (ctx.url.pathname.startsWith('/admin'))` all work on client navigations too. `ctx.req.url` is still the endpoint URL if you need to tell the two apart. Whatever a middleware answers is turned into the JSON the client router reads, never sent raw (a `fetch` would follow a 302 to an HTML page):
+
+- a redirect (`301`/`302`/`303`/`307`/`308`) → `{ redirect: { to, status } }`, HTTP 200. A target on this origin under `base` becomes a client navigation; any other target (another origin, a path outside `base`) loads as a document. A target that names the data endpoint itself, or a query parameter holding one, is rewritten to the page; a non-`http(s)` target is not followed.
+- anything else (`401`, `403`, `429`, a maintenance page) → `{ document: true }` with the middleware's error status kept: the client loads the page as a document, so the visitor sees the same answer a full page load gets, not the route error boundary.
+
+The envelope is `Cache-Control: private, no-store` and keeps the middleware's other headers, `Set-Cookie` included. A full page load (no JavaScript) still gets the middleware's own `302` or `401`. There are no `unauthorized()` / `forbidden()` loader helpers yet: answer `401`/`403` from middleware, and a server loader that must refuse can throw `redirect()` or `notFound()`.
+
+**App-wide middleware that gates by path** must match the page a request serves, not the raw URL: compare against `routingPathname(ctx.url, config)` from `@pyreon/zero/pipeline`, which maps the OG and server-island fragment endpoints to their page (the data endpoint already shows middleware its page URL) and strips `base` and the locale prefix.
 
 ### startClient
 
@@ -2094,7 +2108,9 @@ export const loader = async ({ request }) => {
 await getSession(ctx).set('userId', user.id)
 
 // A protected layout (route middleware):
-export const middleware = requireUser({ redirectTo: '/login' }) // 302 to /login?next=…; omit → 401
+export const middleware = requireUser({ redirectTo: '/login' }) // 302 to /login?next=<page>; omit → 401
+// A client navigation into the layout gets the same: a client redirect to
+// /login?next=<page>, or (401) a document load of the page.
 ```
 
 - The whole session lives in one HMAC-SHA256-signed cookie (Web Crypto — Node, Bun, Deno and Cloudflare workerd). Each secret must be ≥ 32 characters; `secret[0]` signs and every entry verifies, so you rotate by prepending the new one.

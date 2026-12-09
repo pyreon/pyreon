@@ -78,6 +78,30 @@ describe('loaderKey route code splitting (real build)', () => {
     expect(holders[0]!.file).not.toBe(entryFile)
   })
 
+  // #5085: `validateSearch` is read while MATCHING, before a lazy chunk can
+  // load, so it is imported statically — through the split module
+  // (`<route>?zero-route-export=validateSearch`), which carries only it and
+  // what it references. A plain static import of the route would have put the
+  // whole page module in the entry chunk.
+  it('validateSearch and what it references are in the entry; the page and its own imports are not', () => {
+    const html = readFileSync(join(DIST, 'index.html'), 'utf-8')
+    const entryFile = /assets\/([^"]+\.js)/.exec(html)?.[1]
+    const entry = chunks.find((c) => c.file === entryFile)!
+    expect(entry).toBeTruthy()
+    for (const marker of ['VALIDATE_SEARCH_MARKER', 'SEARCH_SCHEMA_MARKER']) {
+      expect(entry.code, marker).toContain(marker)
+    }
+    for (const marker of ['SEARCH_ROUTE_MODULE_MARKER', 'SEARCH_PAGE_ONLY_DEP_MARKER', 'SEARCH_SIDE_EFFECT_MARKER']) {
+      expect(entry.code, marker).not.toContain(marker)
+      const holders = chunks.filter((c) => c.code.includes(marker)).map((c) => c.file)
+      expect(holders, marker).toHaveLength(1)
+    }
+    // The page and its own dependencies share ONE lazy chunk.
+    const page = chunks.find((c) => c.code.includes('SEARCH_ROUTE_MODULE_MARKER'))!
+    expect(page.code).toContain('SEARCH_PAGE_ONLY_DEP_MARKER')
+    expect(page.code).toContain('SEARCH_SIDE_EFFECT_MARKER')
+  })
+
   it('no INEFFECTIVE_DYNAMIC_IMPORT warning', () => {
     expect(warnings.join('\n')).not.toContain('INEFFECTIVE_DYNAMIC_IMPORT')
   })

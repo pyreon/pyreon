@@ -304,7 +304,9 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       // re-emits a loader-bearing parent layout when its data changes.
       const hasLoader = Boolean(rec.loader || rec.serverLoader || rec.hasServerLoader)
       const loaderData = hasLoader ? router._loaderData.get(rec) : undefined
-      const loaderKey = hasLoader ? router._loaderKeyOf(rec, route) : undefined
+      // The MOUNT key, not the cache key: the search is not part of it, so a
+      // query-only navigation keeps the page and its data arrives in place.
+      const loaderKey = hasLoader ? router._loaderMountKeyOf(rec, route) : undefined
       const base = { rec, route, loaderData, loaderKey }
       if (router._erroredChunks.has(rec)) return { ...base, comp: null, errored: true }
       const cached = router._componentCache.get(rec)

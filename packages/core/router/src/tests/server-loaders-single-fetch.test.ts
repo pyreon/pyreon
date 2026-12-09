@@ -18,6 +18,7 @@
  * data on the right route, a stale response overwriting a newer one, a
  * redirect that never happens. The happy path was never the risk.
  */
+import { vi } from 'vitest'
 import { runServerLoaders } from '../server-loaders'
 import { createRouter } from '../router'
 import { redirect } from '../redirect'
@@ -368,6 +369,129 @@ describe('fetchServerLoaderData — the client half', () => {
       await expect(first).resolves.toBeDefined()
     } finally {
       f.restore()
+    }
+  })
+})
+
+// ─── a data request answered with a page (#5084) ─────────────────────────────
+//
+// Something in front of the endpoint can answer the data request with a page:
+// a gate's raw 302 that `fetch` FOLLOWS to the target's HTML, a proxy's login
+// page, an SPA fallback, or zero's own `{ document: true }` envelope for a
+// refusing gate (401/403). The router used to `res.json()` an HTML body
+// (`SyntaxError: Unexpected token '<'`) or throw "HTTP 401" into the route
+// error boundary. It now loads the page as a DOCUMENT — what a full page load
+// shows. (Real `fetch` redirect-following and a real document load are covered
+// by the `ssr-node` e2e; here `location.assign` is observed.)
+describe('fetchServerLoaderData — a page answer becomes a document load', () => {
+  const routes: RouteRecord[] = [
+    { path: '/', component: Page },
+    { path: '/dash', component: Page, hasServerLoader: true },
+  ]
+
+  function historyRouter(base?: string): RouterInstance {
+    window.history.replaceState(null, '', base ? `${base}/` : '/')
+    return createRouter({ routes, mode: 'history', ...(base ? { base } : {}) }) as RouterInstance
+  }
+
+  function observeAssign(): { calls: string[]; restore: () => void } {
+    const calls: string[] = []
+    const spy = vi.spyOn(window.location, 'assign').mockImplementation((url: string | URL) => {
+      calls.push(String(url))
+    })
+    return { calls, restore: () => spy.mockRestore() }
+  }
+
+  const html = (status = 200): Response =>
+    new Response('<!DOCTYPE html><p>Sign in</p>', { status, headers: { 'content-type': 'text/html' } })
+
+  test('an HTML answer (a followed redirect, a proxy page) loads the page as a document', async () => {
+    const router = historyRouter()
+    const a = observeAssign()
+    const f = stubFetch(() => html())
+    try {
+      expect(await router.push('/dash?tab=1')).toBe('committed')
+      expect(a.calls).toEqual([`${window.location.origin}/dash?tab=1`])
+      expect(router._loaderData.size, 'no data written from a page answer').toBe(0)
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+    }
+  })
+
+  test('a JSON answer that fetch reached through a redirect is not trusted as loader data', async () => {
+    const router = historyRouter()
+    const a = observeAssign()
+    const f = stubFetch(() => {
+      const res = json({ data: { 0: 'FROM_ANOTHER_URL' } })
+      Object.defineProperty(res, 'redirected', { value: true })
+      return res
+    })
+    try {
+      await router.push('/dash')
+      expect(a.calls).toEqual([`${window.location.origin}/dash`])
+      expect(router._loaderData.size).toBe(0)
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+    }
+  })
+
+  test('a { document: true } envelope with the gate status (401) loads the page, never the error boundary', async () => {
+    const router = historyRouter('/app')
+    const a = observeAssign()
+    const f = stubFetch(() => json({ document: true }, 401))
+    try {
+      expect(await router.push('/dash')).toBe('committed')
+      // The DOCUMENT url carries the router base.
+      expect(a.calls).toEqual([`${window.location.origin}/app/dash`])
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+    }
+  })
+
+  test('an error status WITHOUT the envelope still fails the navigation (loader failure, 5xx)', async () => {
+    const router = historyRouter()
+    const a = observeAssign()
+    const f = stubFetch(() => json({ error: 'loader failed' }, 500))
+    try {
+      await expect(router.push('/dash')).rejects.toThrow(/HTTP 500/)
+      expect(a.calls).toEqual([])
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+    }
+  })
+
+  test('a redirect envelope to another origin is a document load of that URL', async () => {
+    const router = historyRouter()
+    const a = observeAssign()
+    const f = stubFetch(() => json({ redirect: { to: 'https://auth.example.com/login?return=%2Fdash', status: 302 } }))
+    try {
+      await router.push('/dash')
+      expect(a.calls).toEqual(['https://auth.example.com/login?return=%2Fdash'])
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+    }
+  })
+
+  test('a hash-mode router cannot load a route as a document: it fails with the reason, never loops', async () => {
+    const router = makeRouter(routes, '/')
+    const a = observeAssign()
+    const f = stubFetch(() => json({ document: true }, 403))
+    try {
+      await expect(router.push('/dash')).rejects.toThrow(/cannot load a route as a document/)
+      expect(a.calls).toEqual([])
+    } finally {
+      f.restore()
+      a.restore()
     }
   })
 })

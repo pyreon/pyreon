@@ -138,11 +138,6 @@ const router = createRouter({
           component: PostsPage,
           validateSearch: parsePostsSearch,
           loader: postsLoader,
-          // The default cache key is path + params; this loader also reads the query.
-          loaderKey: ({ query }) => {
-            const { page, sort } = parsePostsSearch(query)
-            return `posts:${page}:${sort}`
-          },
         },
         { path: 'posts/:id', component: PostPage, loader: postLoader },
       ],
@@ -172,7 +167,7 @@ Four decisions in it carry over to any router.
 
 **Symptom:** you click "Next page", the URL and the page number change, and the list shows the same posts.
 
-Pyreon's router caches loader results by route path and params, for five minutes by default. A query-only navigation from `?page=1` to `?page=2` has the same path and params, so the router serves the cached page 1. Any loader that reads `query` needs a `loaderKey` that includes what it reads, as above. A new key runs the loader again and remounts the page. (`gcTime: 0` turns the cache off for a route instead.)
+The router served a cached result whose key did not include the query. Pyreon's router caches loader results for five minutes by default, keyed by path, params and the search: with `validateSearch` (as above) the validated `{ page, sort }`, so `?page=2` runs the loader again while `?page=2&utm_source=x` reuses the cached page 2; without it, the whole query string. Older Pyreon versions keyed on path and params only, and a `loaderKey` that includes what the loader reads was required. (`gcTime: 0` turns the cache off for a route instead.)
 
 In any framework that caches route data, find out its cache key before a loader reads the query.
 
@@ -247,7 +242,7 @@ On a server render this is an HTTP redirect before any HTML is written.
 - [ ] Every param is parsed in the loader, and a bad value throws `notFound()`.
 - [ ] Pages read loader data as `LoaderData<typeof loader>`, never a hand-written type.
 - [ ] Search params go through one parser, shared by the route and its loader.
-- [ ] A loader that reads the query has a `loaderKey` that includes it.
+- [ ] A loader's cache key covers what it reads from the query (`validateSearch`, or a `loaderKey`).
 - [ ] Path strings live in one place; `useRoute<'…'>()` is treated as a claim.
 - [ ] Routes are registered, so a misspelled link fails to compile.
 - [ ] Protected data is gated in a server loader; guards only shape navigation.

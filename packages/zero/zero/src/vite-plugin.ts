@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { generateActionManifest, isActionSourceFile, mayDefineActions } from './action-manifest'
 import { transformServerActions } from './actions-transform'
+import { parseRouteExportId, routeExportModule } from './route-export-split'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
@@ -535,6 +536,14 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 
 		async load(id, loadOptions) {
 			if (id === DEV_OVERLAY_RESOLVED_ID) return devOverlayModuleSource();
+			// A route export the router needs before the page chunk loads
+			// (`validateSearch`), split out of the route module so the page keeps
+			// its own chunk (#5085; see `route-export-split.ts`). Vite derives the
+			// module's file from the id, so editing the route invalidates it.
+			const split = parseRouteExportId(id);
+			if (split !== null) {
+				return routeExportModule(await readFile(split.file, "utf-8"), split.file, split.name);
+			}
 			if (id === RESOLVED_VIRTUAL_ROUTES_ID) return loadRoutesModule(loadOptions?.ssr === true);
 
 			if (id === RESOLVED_VIRTUAL_MIDDLEWARE_ID) {

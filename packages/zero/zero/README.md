@@ -90,7 +90,7 @@ export default function Layout(props) {
 | `src/routes/(group)/x.tsx` | `/x` — group prefix is stripped from the URL                      |
 | `src/routes/api/*.ts`      | API routes — `export function GET / POST / PUT / DELETE / …`      |
 
-Each route file may also export `loader`, `meta`, `middleware`, `guard`, `getStaticPaths`, `revalidate`, `renderMode`, and `hydrate`.
+Each route file may also export `loader`, `meta`, `middleware`, `guard`, `getStaticPaths`, `revalidate`, `renderMode`, `hydrate` and `validateSearch` (what `useValidatedSearch()` returns; imported through a split module that carries only it and what it references, so the page keeps its own chunk).
 
 ## Rendering modes
 
@@ -227,6 +227,8 @@ const handler = compose(
   compressionMiddleware(),
 )
 ```
+
+On a client navigation's data request (`/_pyreon/data?path=<page>`), middleware sees the page's URL in `ctx.url` (`ctx.req.url` stays the endpoint URL), and whatever it answers reaches the router as JSON: a redirect becomes a client navigation (or a document load for another origin or a path outside `base`), anything else (`401`, `403`, `429`) a document load of the page, with its status kept. A full page load still gets the middleware's own response.
 
 `compressionMiddleware()` compresses every response `createServer` returns (SSR pages, streamed chunk by chunk, API routes, server-sent events, ISR hits) with the best of `br` / `zstd` / `gzip` the client accepts, adds `Vary: Accept-Encoding`, and skips `HEAD`, bodiless and already-encoded responses, `Cache-Control: no-transform`, 206s, non-text types and bodies under `threshold` (1 KiB). It stands down on Vercel, Netlify, Cloudflare and Deno, whose platforms compress. Use `filter` to skip responses that reflect a secret (CSRF token, session-bound value) next to attacker-controlled input (BREACH). The node and bun adapters can also precompress the client build (`nodeAdapter({ precompress: true })`, opt-in: `.br` / `.gz` siblings, larger output, longer build). Up to 0.55.0 the middleware compressed nothing.
 

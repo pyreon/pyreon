@@ -41,6 +41,24 @@ Path-keyed middleware is only a gate if it matches the SAME normalised target th
 
 ---
 
+### A gate that answers a CLIENT router's fetch as if it were a page load (#5084)
+
+Every client navigation to a server-loader route is a `fetch` of `/_pyreon/data?path=<page>`, and the page's gates run on it. A gate's raw `302` is FOLLOWED by `fetch` (the router got the login page's HTML and `res.json()` threw `Unexpected token '<'`), a `401` surfaced as "data endpoint returned HTTP 401" in the route error boundary while a full page load showed the gate's page, and `requireUser`'s `next=` was built from `ctx.url` = the endpoint URL (`/login?next=/_pyreon/data?path=%2Fdash`). Also a hole: an app middleware gating `if (ctx.url.pathname.startsWith('/admin'))` never ran for `/admin`'s data. Fix at the layer where the class collapses — the pipeline's gate phase, not each gate: on a data request every gate sees the PAGE url (`ctx.req.url` stays the raw one), and ANY answer is translated once (`dataRequestAnswer`: redirect → `{ redirect }` envelope with a page-relative target, else `{ document: true }` keeping the error status). The client half never parses a redirected or non-JSON answer as data (a proxy or SPA fallback in front of the endpoint) and loads the page as a document instead. Rule: an endpoint the client router `fetch`es must never answer with something `fetch` follows or a page body; anything that is not data becomes an envelope the router turns into a navigation. Locked by `zero/src/tests/data-request-gate{,-client}.test.ts`, `router/src/tests/server-loaders-single-fetch.test.ts` and the `ssr-node` e2e (real `fetch` and a real document load).
+
+---
+
+### A cache key that leaves out an input the cached function reads (#5089)
+
+The router's default loader key was `path + params`, but loaders read `query`, so `?page=1` → `?page=2` served page 1 for `gcTime`. The default key now includes the search (sorted; the VALIDATED search when the chain has `validateSearch`). Separate the two jobs a key had: the CACHE key (what the data depends on) and the MOUNT key RouterView remounts on (`loaderKey`, else path + params) — putting the query in the mount key would remount a search page per keystroke (#4814). Test: `router/src/tests/loader-key-search.test.ts`.
+
+---
+
+### A route export the router reads synchronously, imported lazily or eagerly whole (#5085)
+
+`validateSearch` runs while matching, before a lazy page chunk loads, so it cannot be a `then()` thunk like `loader`; a static `import { validateSearch } from '<route>'` would put the whole page module in the entry chunk (a module lives in one chunk). Import it through a split module (`<route>?zero-route-export=validateSearch`, `route-export-split.ts`) holding only the export and what it references. The B3 shape it fixed: the manifest advertised the export, fs-router never collected it, `useValidatedSearch()` was `{}` — compare every advertised export with what the generator emits.
+
+---
+
 ### An endpoint that returns route-derived output without the route's gate
 
 Any handler that runs a route's loaders, renders its layout, or runs an action declared by it must first run the middleware of every route record whose code it will run, as the requester. Gating by "the URL the request names" misses two shapes zero shipped: (1) server actions — `/_zero/actions/<id>` matches no page, and `POST /<public page>?_action=<id>` ran the public page's gate and then an action declared on `/admin` (ids are deterministic and ship in the client JS); (2) the router's not-found chain — `/admin/<unknown>` with an `admin/_404` renders `[...ancestor layouts, <404 leaf>]`, so the `/admin` layout's loader ran (its data in the 404 HTML and via `/_pyreon/data`) while `admin/_layout`'s middleware listed only page patterns. Fix shape: gate from what the ROUTER resolves (layout records carry a symbol tag, `route-gate.ts`, that names their middleware entry; the dispatcher runs every tagged entry on `resolveRoute(target).matched`), and gate an action as its DECLARING page (build-time id → page map from the action manifest, `_registerActionRoutes`); an action with no determinable route is refused (403), never run ungated. Copy symbol-keyed tags explicitly through any `for…in` record copy (the generated `clean()` dropped it in dev). Reference: `packages/zero/zero/src/{pipeline,route-gate,fs-router,actions-core}.ts`; locked by `tests/gate-actions-and-not-found.test.ts`, `tests/integration/dev-pipeline.test.ts` and the `ssr-node` e2e.

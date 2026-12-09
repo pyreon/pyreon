@@ -45,6 +45,36 @@ import {
  */
 const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
 
+/** What a loader key is computed from (a resolved route). */
+type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query' | 'search' | 'matched'>
+
+/**
+ * The search part of a default loader cache key (#5089), `''` when empty. With
+ * a `validateSearch` in the matched chain: the validated object, entries in
+ * key order (a parameter it drops does not change the key; a value JSON
+ * cannot encode falls back to the raw query). Otherwise the raw query with
+ * its parameters sorted, so `?a=1&b=2` and `?b=2&a=1` are one entry.
+ */
+function searchKey(route: LoaderKeySource): string {
+  if (route.search !== undefined && route.matched.some((r) => r.validateSearch !== undefined)) {
+    const search = route.search
+    const keys = Object.keys(search).sort()
+    if (keys.length === 0) return ''
+    try {
+      return JSON.stringify(keys.map((k) => [k, search[k]]))
+    } catch {
+      // A BigInt or a cycle: key on the raw query below instead.
+    }
+  }
+  const keys = Object.keys(route.query).sort()
+  let out = ''
+  for (const k of keys) {
+    out += `${out === '' ? '' : '&'}${encodeURIComponent(k)}=${encodeURIComponent(route.query[k] as string)}`
+  }
+
+  return out
+}
+
 /**
  * What a commit does besides moving the route. An explicit option wins;
  * otherwise an in-place replace (same page, only the query moved) neither
@@ -1192,17 +1222,32 @@ export function createRouter<TNames extends string = string>(
     return runGlobalGuards(guards, to, from, gen)
   }
 
-  /** Default cache key: path + serialized params */
-  function defaultLoaderKey(
-    record: RouteRecord,
-    ctx: Pick<LoaderContext, 'params' | 'query'>,
-  ): string {
-    return `${record.path}:${JSON.stringify(ctx.params)}`
+  /**
+   * The loader CACHE key of `record` for `route` (#5089): its `loaderKey`, else
+   * path + params + the search. The search is what the loader can read, so a
+   * query-only navigation (`?page=1` → `?page=2`) is a different entry — the
+   * key used to stop at the params and served page 1's data for page 2. A
+   * route whose chain declares `validateSearch` keys on the VALIDATED search,
+   * so a parameter the validator drops (`utm_source`) does not refetch.
+   */
+  function getCacheKey(record: RouteRecord, route: LoaderKeySource): string {
+    if (record.loaderKey) return record.loaderKey({ params: route.params, query: route.query })
+    const search = searchKey(route)
+    const key = `${record.path}:${JSON.stringify(route.params)}`
+
+    return search === '' ? key : `${key}?${search}`
   }
 
-  /** Get cache key for a route record + context. */
-  function getCacheKey(record: RouteRecord, ctx: Pick<LoaderContext, 'params' | 'query'>): string {
-    return record.loaderKey ? record.loaderKey(ctx) : defaultLoaderKey(record, ctx)
+  /**
+   * The key that decides whether `RouterView` keeps a page mounted (#4814): its
+   * `loaderKey`, else path + params. Deliberately WITHOUT the search: a
+   * query-only navigation (a search box, a filter) keeps the page and its
+   * focus, and the new data arrives in place through `useLoaderData()`.
+   */
+  function getMountKey(record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>): string {
+    if (record.loaderKey) return record.loaderKey({ params: route.params, query: route.query })
+
+    return `${record.path}:${JSON.stringify(route.params)}`
   }
 
   /** Check if a cached entry is still fresh (not expired by gcTime). */
@@ -1229,11 +1274,11 @@ export function createRouter<TNames extends string = string>(
    * 2. In-flight for same key → dedup (return existing promise)
    * 3. Otherwise → run loader, cache result, clean up in-flight
    */
-  function executeLoader(record: RouteRecord, loaderCtx: LoaderContext): Promise<unknown> {
+  function executeLoader(record: RouteRecord, loaderCtx: LoaderContext, route: LoaderKeySource): Promise<unknown> {
     if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return Promise.resolve(undefined)
     if (!record.loader) return Promise.resolve(undefined)
 
-    const key = getCacheKey(record, loaderCtx)
+    const key = getCacheKey(record, route)
 
     // 1. Cache hit — skip for SWR routes (they always revalidate via the SWR path)
     if (!record.staleWhileRevalidate) {
@@ -1291,7 +1336,7 @@ export function createRouter<TNames extends string = string>(
     ac: AbortController,
   ): Promise<GuardOutcome> {
     const loaderCtx: LoaderContext = { params: to.params, query: to.query, signal: ac.signal }
-    const results = await Promise.allSettled(records.map((r) => executeLoader(r, loaderCtx)))
+    const results = await Promise.allSettled(records.map((r) => executeLoader(r, loaderCtx, to)))
     if (gen !== _navGen) return { action: 'cancel' }
     for (let i = 0; i < records.length; i++) {
       const result = results[i]
@@ -1317,7 +1362,7 @@ export function createRouter<TNames extends string = string>(
           if (!ac.signal.aborted) {
             setLoaderData(router, r, to, data)
             // Update cache with fresh data
-            const key = getCacheKey(r, loaderCtx)
+            const key = getCacheKey(r, to)
             loaderCacheSet(key, data)
             // Bump loadingSignal to trigger reactive re-render with fresh data
             loadingSignal.update((n) => n + 1)
@@ -1398,6 +1443,25 @@ export function createRouter<TNames extends string = string>(
    * `{ redirect: { to, status } }` when a server loader threw `redirect()`,
    * which becomes a client-side navigation here.
    */
+  /**
+   * Leave the client pipeline: load `target` (a router path + query) as a
+   * DOCUMENT, through `applyRedirect`'s external branch. Only a history-mode
+   * router can — its paths are server URLs. A hash or memory router would
+   * load the same document again and loop, so it fails the navigation with
+   * the reason instead.
+   */
+  function documentNavigation(target: string): GuardOutcome {
+    if (mode !== 'history' || !isClient) {
+      throw new Error(
+        `[Pyreon Router] The server answered the data request for "${target}" with a page instead of loader data ` +
+          `(a middleware redirect, a 401/403, or a proxy in front of the data endpoint), and only a full page load can ` +
+          `show it. A "${mode}"-mode router cannot load a route as a document: use mode: 'history' with server loaders.`,
+      )
+    }
+
+    return { action: 'redirect', target: new URL(`${base}${target}`, window.location.href).href }
+  }
+
   async function fetchServerLoaderData(
     records: RouteRecord[],
     to: ResolvedRoute,
@@ -1415,10 +1479,14 @@ export function createRouter<TNames extends string = string>(
         { signal: ac.signal, headers: { Accept: 'application/json' } },
       )
       if (gen !== _navGen) return { action: 'cancel' }
-      if (!res.ok) {
-        throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
+      // Not the endpoint's JSON: something in front of it answered the data
+      // request with a page (a redirect `fetch` followed to an HTML page, a
+      // proxy's login page, an SPA fallback). Never `res.json()` it — load the
+      // page as a document, which shows what a full page load shows (#5084).
+      if (res.redirected || !(res.headers.get('content-type') ?? '').includes('json')) {
+        return documentNavigation(target)
       }
-      const payload = (await res.json()) as {
+      let payload: {
         // Phase 5 — data keyed by MATCHED-CHAIN INDEX (not record.path; a
         // layout + index share a path and path-keying collided — review
         // finding C). The endpoint resolves the same path -> same chain ->
@@ -1428,8 +1496,24 @@ export function createRouter<TNames extends string = string>(
         redirect?: { to: string; status?: number }
         // A server loader threw `notFound()`.
         notFound?: boolean
+        // Server middleware answered the data request with something other
+        // than a redirect (a 401/403 gate, a 429, a maintenance page): load
+        // the page as a document so the user sees that answer, the same as a
+        // full page load shows it.
+        document?: boolean
+      }
+      try {
+        payload = ((await res.json()) ?? {}) as typeof payload
+      } catch (err) {
+        if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
+        throw err
       }
       if (gen !== _navGen) return { action: 'cancel' }
+      // Read before the status: a refusing gate's envelope keeps its 401/403.
+      if (payload.document === true) return documentNavigation(target)
+      if (!res.ok) {
+        throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
+      }
       if (payload.redirect) {
         return { action: 'redirect', target: payload.redirect.to }
       }
@@ -2005,8 +2089,9 @@ export function createRouter<TNames extends string = string>(
     _loaderNotFound: loaderNotFound,
     _loaderCache: new SizedMap({ maxEntries: maxCacheSize }),
     _loaderInflight: new Map(),
-    _executeLoader: (record, ctx) => executeLoader(record, ctx),
+    _executeLoader: (record, ctx, route) => executeLoader(record, ctx, route),
     _loaderKeyOf: (record, route) => getCacheKey(record, route),
+    _loaderMountKeyOf: (record, route) => getMountKey(record, route),
     _startInitialNavigation: startInitialNavigation,
     _initialGate: () => initialGate(),
 
@@ -2108,12 +2193,11 @@ export function createRouter<TNames extends string = string>(
       // Re-run the CURRENT chain's loaders in place (see Router.revalidate).
       const to = currentRoute()
       if (to.matched.length === 0) return
-      const ctx = { params: to.params, query: to.query }
       // Drop the chain's cached entries so executeLoader re-runs instead of
       // serving the cache we're trying to refresh.
       for (const r of to.matched) {
         if (r.loader) {
-          const key = getCacheKey(r, ctx)
+          const key = getCacheKey(r, to)
           router._loaderCache.delete(key)
           router._loaderInflight.delete(key)
         }

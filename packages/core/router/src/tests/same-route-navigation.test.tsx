@@ -656,8 +656,10 @@ describe('round-2 review: the loader accessor (#4814)', () => {
       mode: 'history',
       routes: [
         { path: '/', component: () => h('p', null, 'h') },
-        // Same data object unless `revalidate()` bumps it.
-        { path: '/d', component: Page, loader: async () => ({ v: version }) },
+        // Same data object unless `revalidate()` bumps it. The loader does not
+        // read the query and says so with a `loaderKey`: under the default key
+        // a query-only navigation is a new cache entry and runs it (#5089).
+        { path: '/d', component: Page, loader: async () => ({ v: version }), loaderKey: () => 'd' },
       ],
     })
     mountRouter(router)

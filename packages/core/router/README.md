@@ -182,7 +182,7 @@ router.push({ name: 'typo' }) // ❌ TypeScript error
 }
 ```
 
-Loaders run before the route renders. In-flight calls for the same `loaderKey` dedupe; cached results are served until `gcTime` expires. `router.invalidateLoader(key?)` clears entries. `<RouterLink prefetch>` (hover/viewport) routes through the SAME cache + in-flight dedup, so a prefetch and the click that follows share ONE loader run.
+Loaders run before the route renders. In-flight calls for the same `loaderKey` dedupe; cached results are served until `gcTime` expires. Without a `loaderKey`, the key is path + params + the search: the query with its parameters sorted, or the validated search when the route declares `validateSearch` (so `utm_*` and other dropped parameters do not refetch). A query-only navigation keeps the page mounted and delivers the new data through `useLoaderData()`. `router.invalidateLoader(key?)` clears entries. `<RouterLink prefetch>` (hover/viewport) routes through the SAME cache + in-flight dedup, so a prefetch and the click that follows share ONE loader run.
 
 Read loader data in the component. `useLoaderData()` returns an accessor: read `data()` in JSX, an `effect` or a `computed`. The page stays mounted when the data changes under the same loader key (a `revalidate()`, an SWR refresh, a server loader re-run on a query-only navigation), and the accessor follows it; a value read once in the body does not.
 
@@ -196,7 +196,7 @@ const data = useLoaderData<{ name: string }>()
 ### Server loaders + single-fetch
 
 - **`serverLoader`** on a `RouteRecord` is a server-only data loader — present as a real function ONLY in the SSR module graph (zero's `.server.ts` sibling convention); it never ships to the client. A record must not have both `loader` and `serverLoader`.
-- **`hasServerLoader`** is the serializable marker client builds carry instead — it triggers ONE fetch to the data endpoint for the whole matched chain on client navigations (single-fetch).
+- **`hasServerLoader`** is the serializable marker client builds carry instead — it triggers ONE fetch to the data endpoint for the whole matched chain on client navigations (single-fetch). The endpoint answers JSON: `{ data }`, `{ redirect: { to, status } }` (a client navigation; an absolute URL on another origin loads as a document), `{ notFound: true }`, or `{ document: true }` (zero: a gate refused the request, 401/403). A `{ document: true }` envelope, a non-JSON answer or a fetch that followed a redirect is never parsed as data: a history-mode router loads the page as a document, so the visitor sees what a full page load shows.
 - **`runServerLoaders(router, path, request?)`** runs only the matched chain's serverLoaders, keyed by matched-chain index; returns `{ kind: 'data', data }`, `{ kind: 'redirect', to, status }` or `{ kind: 'notFound' }`. Server-side use — it's what the data endpoint's worker calls.
 
 ### Preloading for SSR

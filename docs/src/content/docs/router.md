@@ -309,7 +309,7 @@ interface RouteRecord<TPath extends string = string> {
 | `serverLoader` | `RouteLoaderFn` | Server-only data loader — present as a real function ONLY in the SSR module graph (zero's `.server.ts` sibling convention); never ships to the client. A record must not have both `loader` and `serverLoader` |
 | `hasServerLoader` | `boolean` | Serializable marker on client builds that this record has a server loader — triggers the single-fetch to the data endpoint on client navigations |
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
-| `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: `path + JSON.stringify(params)` |
+| `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the search (the query with its parameters sorted, or the validated search when the route declares `validateSearch`) |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
 | `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
@@ -679,7 +679,8 @@ const routes = [
 ]
 ```
 
-- **`loaderKey`** — derives the cache key from `params` / `query`. Two navigations producing the same key resolve from cache without re-running the loader. Default: `path + JSON.stringify(params)`.
+- **`loaderKey`** — derives the cache key from `params` / `query`. Two navigations producing the same key resolve from cache without re-running the loader. Default: path + params + the search. The search is the query with its parameters sorted, so `?a=1&b=2` and `?b=2&a=1` share an entry; when the route (or a parent) declares `validateSearch`, it is the VALIDATED search, so a parameter the validator drops (`utm_source`) does not refetch. Write a `loaderKey` when the loader reads less than the URL carries and you want those navigations served from the cache.
+- **Cache keys for `invalidateLoader`**: the default key is `<record path>:<JSON params>`, plus `?<search>` when the search is not empty (`/search:{}?q=a`). Prefer your own `loaderKey` (or a predicate) when you invalidate by key.
 - **`gcTime`** — milliseconds to keep a cached entry before it is garbage-collected. Default `300000` (5 minutes). Set to `0` to disable caching for the route.
 - **In-flight dedup** — two concurrent navigations to the same key share a single loader promise. Aborted in-flight entries are skipped so a fresh navigation never inherits a cancelled fetch.
 - **SWR bypass** — `staleWhileRevalidate: true` routes always re-run the loader for revalidation; the cache only seeds the immediate stale render.
@@ -1626,7 +1627,7 @@ loader: ({ request }) => {
 - **Cancellation:** When a new navigation starts, the previous navigation's AbortController is aborted. Loaders that check `signal.aborted` or pass `signal` to `fetch()` will be cancelled.
 - **Error handling:** If a loader throws and the route has an `errorComponent`, it is rendered instead of the route component. If no `errorComponent` is defined, the route component renders with `undefined` data.
 - **Data cleanup:** Loader data for routes no longer in the matched stack is pruned after each navigation.
-- **Remounting:** the page is remounted when its matched route, its params or its loader key (`loaderKey`, else path + params) change. A query- or hash-only navigation keeps it mounted. Data that changes under the same key (`router.revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) reaches the page in place: `useLoaderData()` returns an accessor, so read `data()` inside JSX, an `effect` or a `computed`. A value read once in the component body does not update.
+- **Remounting:** the page is remounted when its matched route, its params or its explicit `loaderKey` change (without one: path + params; the default CACHE key's search part does not remount). A query- or hash-only navigation keeps it mounted and, under the default key, re-runs the loader for the new query. Data that changes while the page stays mounted (a query-only navigation, `router.revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) reaches the page in place: `useLoaderData()` returns an accessor, so read `data()` inside JSX, an `effect` or a `computed`. A value read once in the component body does not update.
 
 ```tsx
 // A search page that keeps its input focused while its server loader re-runs per keystroke
@@ -1657,9 +1658,12 @@ const routes = [
   {
     path: "/search",
     component: SearchResults,
-    // The default loader key is path + params and ignores the query, so without this
-    // `/search?q=b` would be served the cached result of `/search?q=a`.
-    loaderKey: ({ query }) => `search:${query.q ?? ""}`,
+    // The default loader key includes the search, so `/search?q=b` runs the
+    // loader again instead of serving the cached `/search?q=a`. The page stays
+    // mounted and its new data arrives through `useLoaderData()`.
+    // `validateSearch` narrows the key to what the loader uses: `?q=a&utm_source=x`
+    // is served from the `?q=a` entry.
+    validateSearch: (raw) => ({ q: raw.q ?? "" }),
     loader: async ({ query, signal }) => {
       const res = await fetch(`/api/search?q=${encodeURIComponent(query.q ?? "")}`, { signal })
       return res.json()

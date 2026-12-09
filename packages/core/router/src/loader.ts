@@ -49,8 +49,10 @@ function isLoaderDataCell(value: unknown): value is LoaderDataCell {
  * remounted when the data changes under the same loader key (a
  * `router.revalidate()`, a `staleWhileRevalidate` refresh, a `gcTime: 0`
  * loader, a server loader re-run on a query-only navigation), so inputs keep
- * their focus and local state survives. A different key (`loaderKey`, else
- * path + params) is a different resource and remounts the page.
+ * their focus and local state survives (a query-only navigation re-runs the
+ * loader under the default key and delivers its data the same way). A
+ * different `loaderKey`, else path + params, is a different resource and
+ * remounts the page.
  *
  * Must be called inside a route component rendered by <RouterView />.
  *
@@ -119,12 +121,16 @@ export async function prefetchLoaderData(
         // to the caller exactly as before.
         let data: unknown
         try {
-          data = await router._executeLoader(r, {
-            params: route.params,
-            query: route.query,
-            signal: ac.signal,
-            ...(request ? { request } : {}),
-          })
+          data = await router._executeLoader(
+            r,
+            {
+              params: route.params,
+              query: route.query,
+              signal: ac.signal,
+              ...(request ? { request } : {}),
+            },
+            route,
+          )
         } catch (err) {
           // `notFound()` → the path's not-found state (see `preloadRoute`),
           // not a rejection. A navigation's commit overwrites it.

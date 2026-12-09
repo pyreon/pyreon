@@ -5,6 +5,8 @@ import {
 } from '@pyreon/compiler/fs-route-convention'
 import { readFileSync } from 'node:fs'
 import { parseSync } from 'oxc-parser'
+import type { RouteSplitExport } from './route-export-split'
+import { ROUTE_EXPORT_QUERY } from './route-export-split'
 import { join } from 'node:path'
 import type { FileRoute, RenderMode, RouteFileExports } from './types'
 import { jsStringLiteral } from './codegen-literal'
@@ -93,6 +95,7 @@ const ROUTE_EXPORT_NAMES = [
   'getStaticPaths',
   'revalidate',
   'og',
+  'validateSearch',
 ] as const
 
 type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
@@ -207,6 +210,7 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
     hasGetStaticPaths: found.has('getStaticPaths'),
     hasRevalidate: found.has('revalidate'),
     hasOg: found.has('og'),
+    hasValidateSearch: found.has('validateSearch'),
     readsRequestAuth: READS_REQUEST_AUTH_RE.test(source),
     ...(metaLiteral !== undefined ? { metaLiteral } : {}),
     ...(renderModeLiteral !== undefined ? { renderModeLiteral } : {}),
@@ -700,6 +704,22 @@ export function generateRouteModuleFromRoutes(
     return name
   }
 
+  /**
+   * A static import of ONE export of a lazily loaded route, through its split
+   * module (`<file>?zero-route-export=<name>`, served by zero's plugin from
+   * `routeExportModule`): only that export and the declarations and imports it
+   * references, so the page component and the rest of its graph stay in the
+   * route's own chunk. For exports the router needs SYNCHRONOUSLY before the
+   * page loads (`validateSearch`, read while matching).
+   */
+  function nextSplitExport(filePath: string, exportName: RouteSplitExport): string {
+    const name = `_s${importCounter++}`
+    const fullPath = `${routesDir}/${filePath}?${ROUTE_EXPORT_QUERY}=${exportName}`
+    imports.push(`import { ${exportName} as ${name} } from ${jsStringLiteral(fullPath)}`)
+
+    return name
+  }
+
   function nextLazy(
     filePath: string,
     loadingName?: string,
@@ -794,12 +814,16 @@ export function generateRouteModuleFromRoutes(
     const props: string[] = [`${indent}  path: ${JSON.stringify(page.urlPath)}`]
     const hasMeta = hasAnyMetaExport(exp)
     warnNonLiteralRenderMode(page.filePath, exp)
+    // The route module's namespace when this record imports it STATICALLY
+    // anyway (static mode, or the non-literal-meta fallback).
+    let eagerMod: string | undefined
 
     if (useStaticOnly) {
       // SSG / static mode: bundle everything synchronously, no lazy().
       if (hasMeta) {
         // Single namespace import covers component AND metadata.
         const mod = nextModuleImport(page.filePath)
+        eagerMod = mod
         props.push(`${indent}  component: ${mod}.default`)
         if (exp.hasLoader) props.push(`${indent}  loader: ${mod}.loader`)
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
@@ -945,6 +969,7 @@ export function generateRouteModuleFromRoutes(
         // computed values, references to other declarations). Fall
         // back to the pessimistic single-namespace-import shape.
         const mod = nextModuleImport(page.filePath)
+        eagerMod = mod
         props.push(`${indent}  component: ${mod}.default`)
         if (exp.hasLoader) props.push(`${indent}  loader: ${mod}.loader`)
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
@@ -975,6 +1000,19 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, `${indent}  `)
+
+    // `validateSearch` (#5085): the router calls it while MATCHING, before any
+    // lazy chunk loads, so it is a static reference — from the namespace this
+    // record already imports eagerly, else through the split module so the
+    // page keeps its own chunk.
+    if (exp.hasValidateSearch) {
+      const ref = eagerMod
+        ? `${eagerMod}.validateSearch`
+        : useStaticOnly
+          ? nextImport(page.filePath, 'validateSearch')
+          : nextSplitExport(page.filePath, 'validateSearch')
+      props.push(`${indent}  validateSearch: ${ref}`)
+    }
 
     if (notFoundName) {
       props.push(`${indent}  notFoundComponent: ${notFoundName}`)
@@ -1049,6 +1087,13 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, indent)
+
+    // A layout module is imported statically, so its `validateSearch` (which
+    // the router applies to every child, leaf-to-root) is a plain reference.
+    if (exp.hasValidateSearch) {
+      const ref = layoutMod ? `${layoutMod}.validateSearch` : nextImport(layout.filePath, 'validateSearch')
+      props.push(`${indent}validateSearch: ${ref}`)
+    }
 
     if (errorName) {
       props.push(`${indent}errorComponent: ${errorName}`)

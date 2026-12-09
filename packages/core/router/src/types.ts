@@ -377,7 +377,13 @@ export interface RouteRecord<TPath extends string = string> {
   /**
    * Cache key function for loader data. Returns a string key derived from
    * route params/query. When the key matches cached data, the loader is
-   * skipped (cache hit). Default: `path + JSON.stringify(params)`.
+   * skipped (cache hit). Default: path + params + the search — the query
+   * with its parameters sorted, or the validated search when the route (or
+   * a parent) declares `validateSearch`, so parameters it drops do not
+   * refetch. It also decides when `RouterView` remounts the page: a
+   * different `loaderKey` remounts it, while under the default key a
+   * query-only navigation keeps the page mounted and the new data arrives
+   * through `useLoaderData()`.
    *
    * @example
    * ```ts
@@ -800,12 +806,19 @@ export interface RouterInstance extends Router {
    */
   _loaderDataKeys: Map<RouteRecord, string>
   /**
-   * The loader cache key of `record` for `route` (its `loaderKey`, else path +
-   * params). RouterView remounts a page when this changes: a different key is
-   * a different resource. Data that changes under the same key is delivered
-   * in place (#4814).
+   * The loader CACHE key of `record` for `route`: its `loaderKey`, else path +
+   * params + the search (the validated search when the chain declares
+   * `validateSearch`; #5089). RouterView shows stored data only while it was
+   * loaded for this key.
    */
-  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
+  _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query' | 'search' | 'matched'>) => string
+  /**
+   * The key RouterView remounts a page on: its `loaderKey`, else path + params
+   * — never the search, so a query-only navigation keeps the page mounted and
+   * its new data arrives in place (#4814). A different key is a different
+   * resource.
+   */
+  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
   /** AbortController for the in-flight loader batch — aborted when a newer navigation starts */
   _abortController: AbortController | null
   /** Registered navigation blockers */
@@ -859,7 +872,11 @@ export interface RouterInstance extends Router {
    * of double-fetching (pre-fix prefetch called `record.loader()` raw,
    * bypassing `_loaderCache` and `_loaderInflight` entirely).
    */
-  _executeLoader(record: RouteRecord, ctx: LoaderContext): Promise<unknown>
+  _executeLoader(
+    record: RouteRecord,
+    ctx: LoaderContext,
+    route: Pick<ResolvedRoute, 'params' | 'query' | 'search' | 'matched'>,
+  ): Promise<unknown>
   /**
    * In-flight loader dedup: cacheKey → { promise, signal }.
    * Tracking the signal lets dedup skip an in-flight entry whose signal is
