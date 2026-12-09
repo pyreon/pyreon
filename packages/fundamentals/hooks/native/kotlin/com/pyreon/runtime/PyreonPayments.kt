@@ -64,6 +64,19 @@ public class PyreonPaymentsStoreUnavailable(productIds: List<String>) :
  * Reactive purchase-state container — the Compose half of `usePayments`.
  * Exposes [products] / [ownedProductIds] / [purchasing] / [error] as Compose
  * `MutableState` (read `.value`).
+ *
+ * Who may write [error] and [purchasing] (the stale-completion rule, the same
+ * on web, iOS and Android): store work is asynchronous, so a result can arrive
+ * after the user has moved on, and each result writes only the state that is
+ * still its own.
+ *  - [error] holds the latest failure. A result clears it only when no failure
+ *    was recorded after its operation began. A purchase begins at [purchase] /
+ *    [purchaseStarted] (which clear [error] then); a restore begins at
+ *    [restore]. Results no user action started (the catalog, [restored] with
+ *    no [restore] waiting) never clear [error].
+ *  - [purchasing] belongs to the latest purchase: [purchaseSucceeded] for
+ *    another product (a transaction completed elsewhere) leaves it alone.
+ *  - [ownedProductIds] only grows, so ownership applies whenever it arrives.
  */
 public class PyreonPayments {
     /** The available products (loaded from the store). */
@@ -75,18 +88,25 @@ public class PyreonPayments {
     /** The product id currently being purchased, or null when idle. */
     public val purchasing: MutableState<String?> = mutableStateOf(null)
 
-    /** Most recent failure, or null on success / before first action. */
+    /** Most recent failure, or null before the first one and after a later
+     * operation succeeded (see the stale-completion rule above). */
     public val error: MutableState<Throwable?> = mutableStateOf(null)
+
+    /** Bumped by every recorded failure: a result compares it with the value when its operation began. */
+    private var failures = 0
+
+    /** [failures] when the latest [restore] began; null when no restore is waiting. */
+    private var restoreBegan: Int? = null
 
     /** Convenience: does the user own [productId]? */
     public fun owns(productId: String): Boolean = ownedProductIds.value.contains(productId)
 
     // MARK: - Pure state-machine transitions
 
-    /** Record the loaded product catalog. */
+    /** Record the loaded product catalog. Leaves [error] alone: no user action
+     * started the load, so a failure next to it is not its to clear. */
     public fun productsLoaded(products: List<PyreonProduct>) {
         this.products.value = products
-        this.error.value = null
     }
 
     /** Enter the purchasing state for [productId] (clear prior error). */
@@ -95,22 +115,30 @@ public class PyreonPayments {
         error.value = null
     }
 
-    /** Complete a purchase: add to owned, clear [purchasing]. */
+    /** Complete a purchase: add to owned; clear [purchasing] when it names this product. */
     public fun purchaseSucceeded(productId: String) {
         ownedProductIds.value = ownedProductIds.value + productId
-        purchasing.value = null
+        if (purchasing.value == productId) purchasing.value = null
     }
 
     /** Fail a purchase: set [error], clear [purchasing]. Ownership unchanged. */
     public fun purchaseFailed(failure: Throwable) {
-        error.value = failure
+        record(failure)
         purchasing.value = null
     }
 
-    /** Apply a restore: union the restored ids into owned, clear [error]. */
+    /** Apply a restore: union the restored ids into owned. Clears [error] only
+     * when it completes a [restore] and no failure was recorded since that
+     * restore began. */
     public fun restored(productIds: List<String>) {
         ownedProductIds.value = ownedProductIds.value + productIds
-        error.value = null
+        if (restoreBegan != null && restoreBegan == failures) error.value = null
+        restoreBegan = null
+    }
+
+    private fun record(failure: Throwable) {
+        failures++
+        error.value = failure
     }
 
     // MARK: - Injected store-action edge
@@ -132,7 +160,9 @@ public class PyreonPayments {
 
     /** Trigger a restore via the injected actions. No-op if not connected. */
     public fun restore() {
-        actions?.restore?.invoke()
+        val a = actions ?: return
+        restoreBegan = failures
+        a.restore()
     }
 
     /**
@@ -146,7 +176,7 @@ public class PyreonPayments {
      */
     public fun connectStore(productIds: List<String>) {
         if (actions != null) return
-        error.value = PyreonPaymentsStoreUnavailable(productIds)
+        record(PyreonPaymentsStoreUnavailable(productIds))
     }
 
     private var actions: PyreonPaymentActions? = null

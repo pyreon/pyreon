@@ -34,9 +34,22 @@
 //   - `purchase(id)` is a TOTAL no-op when not connected — it does not even
 //     enter the purchasing state (native: `guard let actions else { return }`
 //     BEFORE `purchaseStarted`).
-//   - `purchaseSucceeded` clears `purchasing` but deliberately does NOT clear
-//     `error` (only `productsLoaded` / `purchaseStarted` / `restored` do).
+//   - `purchaseSucceeded` clears `purchasing` only when it names that product
+//     (a purchase completed elsewhere must not end the one in progress), and
+//     deliberately does NOT clear `error`.
 //   - `purchaseFailed` clears `purchasing`; ownership is unchanged.
+//
+// WHO MAY WRITE `error` AND `purchasing` (the stale-completion rule, #5080):
+// store work is asynchronous, so a result can arrive after the user has moved
+// on, and each result writes only the state that is still its own.
+//   - `error` holds the latest failure. A result clears it only when no
+//     failure was recorded after its operation began. A purchase begins at
+//     `purchase(id)` / `purchaseStarted(id)` (which clear `error` then); a
+//     restore begins at `restore()`. Results no user action started (the
+//     catalog, `restored(ids)` with no `restore()` waiting, the iOS
+//     connect-time entitlements) never clear `error`.
+//   - `purchasing` belongs to the latest purchase.
+//   - `ownedProductIds` only grows, so ownership applies whenever it arrives.
 //   - `connect` is idempotent — a second call while connected is a no-op.
 //   - `price` is a pre-formatted STRING (the store formats per storefront);
 //     carrying a number here would diverge from what native can render.
@@ -65,19 +78,26 @@ export interface UsePaymentsResult {
   readonly ownedProductIds: ReadonlySet<string>
   /** The product id currently being purchased, or `null` when idle. */
   readonly purchasing: string | null
-  /** Most recent failure, or `null` on success / before first action. */
+  /**
+   * Most recent failure, or `null` before the first one and after a later operation succeeded. A result
+   * clears it only when no failure was recorded after its operation began, so a slow restore or catalog
+   * never wipes the failure of a purchase made meanwhile.
+   */
   readonly error: string | null
   /** Convenience: does the user own `productId`? */
   owns(productId: string): boolean
-  /** Record the loaded product catalog (clears `error`). */
+  /** Record the loaded product catalog. Leaves `error` alone: no user action started the load. */
   productsLoaded(products: PyreonProduct[]): void
   /** Enter the purchasing state for `productId` (clears `error`). */
   purchaseStarted(productId: string): void
-  /** Complete a purchase: add to owned, clear `purchasing`. */
+  /** Complete a purchase: add to owned; clear `purchasing` when it names this product. */
   purchaseSucceeded(productId: string): void
   /** Fail a purchase: set `error`, clear `purchasing`. Ownership unchanged. */
   purchaseFailed(failure: string): void
-  /** Apply a restore: union the ids into owned, clear `error`. */
+  /**
+   * Apply a restore: union the ids into owned. Clears `error` only when it completes a `restore()` and no
+   * failure was recorded since that restore began.
+   */
   restored(productIds: readonly string[]): void
   /** Wire the app's store actions. Idempotent while connected. */
   connect(register: () => PyreonPaymentActions): void
@@ -86,7 +106,7 @@ export interface UsePaymentsResult {
    * state. A TOTAL no-op (no state change) when not connected.
    */
   purchase(productId: string): void
-  /** Trigger a restore via the injected actions. No-op when not connected. */
+  /** Trigger a restore via the injected actions (the restore begins here). No-op when not connected. */
   restore(): void
   /**
    * Connect the platform's own store for `productIds`: StoreKit 2 on iOS (products, purchase, restore, and
@@ -114,6 +134,15 @@ export function usePayments(): UsePaymentsResult {
   const error = signal<string | null>(null)
 
   let actions: PyreonPaymentActions | null = null
+  // Bumped by every recorded failure: a result compares it with the value when its operation began.
+  let failures = 0
+  // `failures` when the latest `restore()` began; null when no restore is waiting.
+  let restoreBegan: number | null = null
+
+  const record = (failure: string): void => {
+    failures += 1
+    error.set(failure)
+  }
 
   const purchaseStarted = (productId: string): void => {
     batch(() => {
@@ -139,29 +168,27 @@ export function usePayments(): UsePaymentsResult {
       return owned().has(productId)
     },
     productsLoaded(next) {
-      batch(() => {
-        products.set([...next])
-        error.set(null)
-      })
+      products.set([...next])
     },
     purchaseStarted,
     purchaseSucceeded(productId) {
       batch(() => {
         owned.set(new Set([...owned.peek(), productId]))
-        purchasing.set(null)
+        if (purchasing.peek() === productId) purchasing.set(null)
       })
     },
     purchaseFailed(failure) {
       batch(() => {
-        error.set(failure)
+        record(failure)
         purchasing.set(null)
       })
     },
     restored(productIds) {
       batch(() => {
         owned.set(new Set([...owned.peek(), ...productIds]))
-        error.set(null)
+        if (restoreBegan !== null && restoreBegan === failures) error.set(null)
       })
+      restoreBegan = null
     },
     connect(register) {
       if (actions !== null) return
@@ -173,7 +200,9 @@ export function usePayments(): UsePaymentsResult {
       actions.purchase(productId)
     },
     restore() {
-      actions?.restore()
+      if (actions === null) return
+      restoreBegan = failures
+      actions.restore()
     },
     connectStore(_productIds) {
       if (actions !== null) return
@@ -181,7 +210,7 @@ export function usePayments(): UsePaymentsResult {
         warnedNoWebStore = true
         console.warn(`[Pyreon] usePayments.${WEB_STORE_UNAVAILABLE}`)
       }
-      error.set(WEB_STORE_UNAVAILABLE)
+      record(WEB_STORE_UNAVAILABLE)
     },
   }
 }

@@ -109,6 +109,70 @@ fun testPayConnectStoreIsANamedLimitationOnAndroid() {
     check(pay.purchasing.value == null) { "purchase stays a no-op: nothing is connected" }
 }
 
+// The stale-completion rule (#5080), with an app's own store wired through connect(register) whose work the
+// test finishes in the order a slow store can. The same sequences run against the Swift container
+// (PyreonPaymentsTests.swift) and the web hook (usePayments.test.ts).
+
+/** A connected container whose restores wait until the test finishes them. */
+fun connectedWithHeldRestores(pay: PyreonPayments): MutableList<() -> Unit> {
+    val restores = mutableListOf<() -> Unit>()
+    pay.connect {
+        PyreonPaymentActions(purchase = {}, restore = { restores.add { pay.restored(listOf("coins")) } })
+    }
+    return restores
+}
+
+fun testPayRestoreKeepsAFailureRecordedAfterItBegan() {
+    val pay = PyreonPayments()
+    val restores = connectedWithHeldRestores(pay)
+    pay.restore()
+    pay.purchase("pro")
+    val declined = RuntimeException("declined")
+    pay.purchaseFailed(declined)
+    restores.removeAt(0)()
+    check(pay.owns("coins")) { "the restore's ownership applies" }
+    check(pay.error.value === declined) { "a restore that began before the failure cleared it: ${pay.error.value}" }
+}
+
+fun testPayRestoreClearsAFailureFromBeforeItBegan() {
+    val pay = PyreonPayments()
+    val restores = connectedWithHeldRestores(pay)
+    pay.purchase("pro")
+    pay.purchaseFailed(RuntimeException("cancelled"))
+    pay.restore()
+    restores.removeAt(0)()
+    check(pay.error.value == null) { "a restore the user started after a failure clears it" }
+}
+
+fun testPayBackgroundResultsNeverClearAFailure() {
+    val pay = PyreonPayments()
+    val cancelled = RuntimeException("cancelled")
+    pay.purchaseStarted("pro")
+    pay.purchaseFailed(cancelled)
+    pay.productsLoaded(listOf(PyreonProduct("pro", "Pro", "$4.99")))
+    check(pay.error.value === cancelled) { "productsLoaded cleared a failure no load caused" }
+    pay.restored(listOf("pro"))
+    check(pay.error.value === cancelled) { "restored(ids) with no restore() waiting cleared a failure" }
+    check(pay.owns("pro")) { "and still applied ownership" }
+}
+
+fun testPayTransactionForAnotherProductDoesNotEndThePurchase() {
+    val pay = PyreonPayments()
+    pay.purchaseStarted("coins")
+    pay.purchaseSucceeded("pro") // a purchase completed elsewhere, mid-purchase
+    check(pay.owns("pro")) { "the other product is owned" }
+    check(pay.purchasing.value == "coins") { "purchaseSucceeded of another product ended the purchase" }
+    pay.purchaseSucceeded("coins")
+    check(pay.purchasing.value == null) { "purchaseSucceeded of the purchasing product ends it" }
+}
+
+fun testPayConnectStoreFailureSurvivesABackgroundRestore() {
+    val pay = PyreonPayments()
+    pay.connectStore(listOf("pro"))
+    pay.restored(emptyList())
+    check(pay.error.value is PyreonPaymentsStoreUnavailable) { "a background restore wiped the connectStore error" }
+}
+
 fun main() {
     testPayConnectStoreIsANamedLimitationOnAndroid()
     testPayInitialState()
@@ -120,5 +184,10 @@ fun main() {
     testPayConnectIsIdempotent()
     testPayPurchaseBeforeConnectIsNoop()
     testPayReactiveFieldShapes()
+    testPayRestoreKeepsAFailureRecordedAfterItBegan()
+    testPayRestoreClearsAFailureFromBeforeItBegan()
+    testPayBackgroundResultsNeverClearAFailure()
+    testPayTransactionForAnotherProductDoesNotEndThePurchase()
+    testPayConnectStoreFailureSurvivesABackgroundRestore()
     println("[PyreonPaymentsTest] all smoke tests passed")
 }

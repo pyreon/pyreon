@@ -25,12 +25,12 @@ describe('usePayments — the web half of PyreonPayments', () => {
     expect(pay.owns('pro')).toBe(false)
   })
 
-  it('productsLoaded records the catalog and clears error', () => {
+  it('productsLoaded records the catalog and leaves error alone (no user action started the load)', () => {
     const pay = usePayments()
-    pay.purchaseFailed('old failure')
+    pay.purchaseFailed('purchase failure')
     pay.productsLoaded([pro, team])
     expect(pay.products.map((p) => p.id)).toEqual(['pro', 'team'])
-    expect(pay.error).toBeNull()
+    expect(pay.error).toBe('purchase failure')
   })
 
   it('the purchase lifecycle: started → succeeded adds ownership, clears purchasing', () => {
@@ -42,14 +42,16 @@ describe('usePayments — the web half of PyreonPayments', () => {
     expect(pay.owns('pro')).toBe(true)
   })
 
-  it('purchaseSucceeded does NOT clear error — only loaded/started/restored do', () => {
+  it('purchaseSucceeded does NOT clear error — only purchaseStarted and a completed restore() do', () => {
     // Mirrors the Swift container exactly: `purchaseSucceeded` touches only
     // ownership + purchasing. A prior unrelated failure stays visible until
     // a transition that is DOCUMENTED to clear it.
     const pay = usePayments()
+    pay.connect(() => ({ purchase() {}, restore() {} }))
     pay.purchaseFailed('unrelated earlier failure')
     pay.purchaseSucceeded('pro')
     expect(pay.error).toBe('unrelated earlier failure')
+    pay.restore()
     pay.restored([])
     expect(pay.error).toBeNull()
   })
@@ -65,14 +67,89 @@ describe('usePayments — the web half of PyreonPayments', () => {
     expect(pay.owns('team')).toBe(false)
   })
 
-  it('restored unions ids into owned and clears error', () => {
+  it('restored unions ids into owned and, completing a restore(), clears an earlier error', () => {
     const pay = usePayments()
+    pay.connect(() => ({ purchase() {}, restore() {} }))
     pay.purchaseSucceeded('pro')
     pay.purchaseFailed('stale')
+    pay.restore()
     pay.restored(['team', 'pro'])
     expect(pay.owns('pro')).toBe(true)
     expect(pay.owns('team')).toBe(true)
+    expect(pay.ownedProductIds.size).toBe(2)
     expect(pay.error).toBeNull()
+  })
+
+  // The stale-completion rule (#5080): store work is asynchronous, so each result writes only the state that
+  // is still its own. An app's store wired through connect() holds each operation open here, and the test
+  // finishes them in the order a slow store can. The same sequences run against the Swift container
+  // (PyreonPaymentsTests.swift) and the Kotlin one (PyreonPaymentsTest.kt).
+  describe('a late result never overwrites a newer one', () => {
+    const held = () => {
+      const pay = usePayments()
+      const restores: Array<() => void> = []
+      pay.connect(() => ({
+        purchase() {},
+        restore() {
+          restores.push(() => pay.restored(['team']))
+        },
+      }))
+
+      return { pay, restores }
+    }
+
+    it('a restore that began before a purchase failed does not clear that failure', () => {
+      const { pay, restores } = held()
+      pay.restore()
+      pay.purchase('pro')
+      pay.purchaseFailed('declined')
+      restores.shift()?.()
+      expect(pay.owns('team'), "the restore's ownership applies").toBe(true)
+      expect(pay.purchasing).toBeNull()
+      expect(pay.error).toBe('declined')
+    })
+
+    it('a restore the user started after a failure clears it', () => {
+      const { pay, restores } = held()
+      pay.purchase('pro')
+      pay.purchaseFailed('cancelled')
+      pay.restore()
+      restores.shift()?.()
+      expect(pay.error).toBeNull()
+    })
+
+    it('results no user action started (catalog, background restored) never clear a failure', () => {
+      const pay = usePayments()
+      pay.purchaseStarted('pro')
+      pay.purchaseFailed('unknown product')
+      pay.productsLoaded([pro])
+      expect(pay.error).toBe('unknown product')
+      pay.restored(['pro'])
+      expect(pay.error).toBe('unknown product')
+      expect(pay.owns('pro')).toBe(true)
+    })
+
+    it('purchaseSucceeded for another product does not end the purchase in progress', () => {
+      const pay = usePayments()
+      pay.purchaseStarted('team')
+      pay.purchaseSucceeded('pro') // a purchase completed elsewhere, mid-purchase
+      expect(pay.owns('pro')).toBe(true)
+      expect(pay.purchasing).toBe('team')
+      pay.purchaseSucceeded('team')
+      expect(pay.purchasing).toBeNull()
+    })
+
+    it('the connectStore error survives a background restore', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const pay = usePayments()
+        pay.connectStore(['pro'])
+        pay.restored([])
+        expect(pay.error).toBe(WEB_STORE_UNAVAILABLE)
+      } finally {
+        warn.mockRestore()
+      }
+    })
   })
 
   it('purchase() is a TOTAL no-op when not connected — not even purchasing flips', () => {

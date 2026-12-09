@@ -2339,6 +2339,8 @@ const payments = usePayments()
 
 `connectStore(productIds)` connects the platform store with no app code. On iOS it is StoreKit 2: products load in the order you pass them, `purchase(id)` runs `Product.purchase()` and finishes the verified transaction, ownership comes from the store's current entitlements (at connect and on `restore()`), and transaction updates are listened to while the container lives. Android has no Google Play Billing edge yet, because testing Billing needs a Play Console account: there `connectStore` sets `error` and the compiler warns. The web has no platform store, so `connectStore` sets `error` and warns once in development; use `connect(actions)` with your payment provider on those targets.
 
+Store results arrive late, so each one writes only the state that is still its own, the same on every target. `error` holds the latest failure, and a result clears it only when no failure was recorded after its operation began: starting a purchase clears it, a restore you started with `restore()` clears a failure from before it, and the catalog, `purchaseSucceeded` and entitlements no `restore()` asked for (the iOS connect-time read) never clear it. So a purchase that fails while the store is still loading or restoring keeps its error. `purchasing` is cleared only by the purchase it names. If you wire your own store, start user restores with `restore()` so the container knows when they began.
+
 ```tsx
 const pay = usePayments()
 <Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
