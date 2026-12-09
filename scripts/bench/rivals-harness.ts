@@ -29,7 +29,9 @@
  *  - Installed versions are read from each package.json at run time, never
  *    hard-coded.
  *
- * Verdict per op: Pyreon against the BEST ranking rival (lowest median).
+ * Verdict per op, printed twice: Pyreon against the BEST ranking rival (lowest median), and against the
+ * best of ALL other arms, non-ranking ones included. The summary never prints a bare `win` for an op where
+ * a non-ranking arm is ahead (`judgeOp`).
  * `ratio` = rival median ÷ Pyreon median (> 1 means Pyreon is faster). A win or
  * loss needs disjoint CI95s; overlap is a tie. One run is FIRST-PASS: a published
  * verdict needs two runs with disjoint CIs on a quiet machine.
@@ -120,7 +122,7 @@ const QUICK = process.argv.includes('--quick') || process.env.BENCH_QUICK === '1
 const ROUNDS = QUICK ? 1 : Number(process.env.BENCH_ROUNDS ?? 5)
 const now = (): number => Number(process.hrtime.bigint())
 
-interface Cell {
+export interface Cell {
   median: number
   ci: [number, number]
   processes: number
@@ -135,6 +137,59 @@ function fmt(n: number): string {
 }
 const fmtCell = (c: Cell): string => `${fmt(c.median)} [${fmt(c.ci[0])}–${fmt(c.ci[1])}]`
 const disjoint = (a: Cell, b: Cell): boolean => a.ci[1] < b.ci[0] || b.ci[1] < a.ci[0]
+
+export type Verdict = 'win' | 'tie' | 'loss'
+export interface Judged<I extends string> {
+  id: I
+  cell: Cell
+  /** Rival median ÷ Pyreon median: above 1 means Pyreon is faster. */
+  ratio: number
+  disjoint: boolean
+  verdict: Verdict
+}
+export interface OpJudgement<I extends string> {
+  /** Against the fastest RANKING rival. `null` when no ranking rival was measured. */
+  ranking: Judged<I> | null
+  /** Against the fastest of ALL other arms, non-ranking floors and diagnostics included. */
+  all: Judged<I> | null
+  /**
+   * What the summary may print. Never a bare `win` when an arm outside the ranking set is ahead: the
+   * ranking-only result is then spelled out with the all-arms result beside it.
+   */
+  summary: string
+}
+
+/**
+ * Judge one op twice: against the fastest ranking rival, and against the fastest of every other arm.
+ *
+ * A bench may mark an arm `ranking: false` when it does different work for the same result (a build-time
+ * styling floor, a native baseline). That exclusion is a statement about what is comparable, and it must
+ * not be able to hide a result: styler-floors once printed "win" for a row where every zero-runtime arm
+ * was 4.7–14.8× ahead of Pyreon. So the second judgement always covers all arms and the summary carries it.
+ */
+export function judgeOp<I extends string>(
+  pyreon: I,
+  cells: ReadonlyMap<I, Cell>,
+  isRanking: (id: I) => boolean,
+): OpJudgement<I> {
+  const p = cells.get(pyreon)
+  if (!p) return { ranking: null, all: null, summary: 'not measured' }
+  const others = [...cells.entries()].filter(([id]) => id !== pyreon).sort((x, y) => x[1].median - y[1].median)
+  const judge = (entry: [I, Cell] | undefined): Judged<I> | null => {
+    if (!entry) return null
+    const [id, cell] = entry
+    const ratio = cell.median / p.median
+    const dj = disjoint(p, cell)
+    return { id, cell, ratio, disjoint: dj, verdict: !dj ? 'tie' : ratio >= 1 ? 'win' : 'loss' }
+  }
+  const ranking = judge(others.find(([id]) => isRanking(id)))
+  const all = judge(others[0])
+  let summary: string
+  if (!ranking) summary = all ? `${all.verdict} vs all arms (no ranking rival)` : 'not measured'
+  else if (!all || all.id === ranking.id || all.verdict === ranking.verdict) summary = ranking.verdict
+  else summary = `${ranking.verdict} vs ranking rivals; ${all.verdict} vs all arms`
+  return { ranking, all, summary }
+}
 
 function banner(): string {
   const load = loadavg()
@@ -301,27 +356,29 @@ export async function runRivalBench<I extends string>(cfg: RivalBench<I>): Promi
     for (const [id, why] of Object.entries(spec.skip ?? {}) as [I, string][]) {
       console.log(`   ${label(id).padEnd(34)} ${'skipped'.padStart(26)}  ${why}`)
     }
-    const rivals = sorted.filter(
-      ([id]) => id !== cfg.pyreon && cfg.arms.find((a) => a.id === id)?.ranking !== false,
-    )
-    const best = rivals[0]
-    if (p && best) {
-      const [bid, bc] = best
-      const r = bc.median / p.median
-      const dj = disjoint(p, bc)
-      const verdict = !dj ? 'tie' : r >= 1 ? 'win' : 'loss'
-      console.log(`   verdict vs best rival (${label(bid)}): ${verdict} · ratio ${r.toFixed(2)}× · CI-disjoint ${dj ? 'yes' : 'no'}\n`)
+    const isRanking = (id: I): boolean => cfg.arms.find((a) => a.id === id)?.ranking !== false
+    const judged = judgeOp(cfg.pyreon, cells, isRanking)
+    const line = (j: Judged<I>): string =>
+      `${j.verdict} · ratio ${j.ratio.toFixed(2)}× · CI-disjoint ${j.disjoint ? 'yes' : 'no'}`
+    if (p && judged.ranking)
+      console.log(`   verdict vs best rival (${label(judged.ranking.id)}): ${line(judged.ranking)}`)
+    if (p && judged.all) {
+      const kind = isRanking(judged.all.id) ? '' : ', non-ranking'
+      console.log(`   verdict vs best of all arms (${label(judged.all.id)}${kind}): ${line(judged.all)}`)
+    }
+    console.log('')
+    if (p && (judged.ranking || judged.all)) {
+      const r = judged.ranking
+      const a = judged.all
       summary.push(
-        `| ${op} | ${fmtCell(p)} | ${label(bid)} | ${fmtCell(bc)} | ${r.toFixed(2)}× | ${dj ? 'yes' : 'no'} | ${verdict} |`,
+        `| ${op} | ${fmtCell(p)} | ${r ? label(r.id) : '—'} | ${r ? fmtCell(r.cell) : '—'} | ${r ? `${r.ratio.toFixed(2)}×` : '—'} | ${r ? (r.disjoint ? 'yes' : 'no') : '—'} | ${a ? `${label(a.id)} ${a.ratio.toFixed(2)}×` : '—'} | ${judged.summary} |`,
       )
-    } else {
-      console.log('')
     }
   }
 
   console.log(`summary (${cfg.unit ?? 'ns/op'}; ratio = best rival ÷ Pyreon, > 1 = Pyreon faster)`)
-  console.log('| op | Pyreon | best rival | rival | ratio | CI-disjoint | verdict |')
-  console.log('| --- | ---: | --- | ---: | ---: | :---: | --- |')
+  console.log('| op | Pyreon | best rival | rival | ratio | CI-disjoint | best of all arms | verdict |')
+  console.log('| --- | ---: | --- | ---: | ---: | :---: | --- | --- |')
   for (const line of summary) console.log(line)
   for (const f of cfg.footnotes ?? []) console.log(`\n${f}`)
   console.log(
