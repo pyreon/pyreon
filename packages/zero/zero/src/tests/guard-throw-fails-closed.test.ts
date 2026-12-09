@@ -259,6 +259,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
           ],
           config: configs[0]![1],
         })
+
         return { handler, counts }
       }
       const view = (html: string) => {

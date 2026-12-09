@@ -1865,7 +1865,7 @@ export function createRouter<TNames extends string = string>(
     const guardOutcome = await runAllGuards(to, from, gen)
     if (guardOutcome.action === 'notFound') {
       // A guard's `notFound()`: this URL is answered as an unmatched one.
-      return commitUnmatched(path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth)
+      return commitUnmatched({ path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth })
     }
     if (guardOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
@@ -1884,7 +1884,7 @@ export function createRouter<TNames extends string = string>(
     // The data endpoint answered "unmatched" (the server's guard threw
     // `notFound()`): the same state a local guard's `notFound()` gives.
     if (loaderOutcome.action === 'notFound') {
-      return commitUnmatched(path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth)
+      return commitUnmatched({ path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth })
     }
     if (loaderOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
@@ -1907,17 +1907,18 @@ export function createRouter<TNames extends string = string>(
    * stays `path`. Nothing of `to`'s guarded chain runs or renders. Expects the
    * navigation's loading count to be held; releases it.
    */
-  async function commitUnmatched(
-    path: string,
-    replace: boolean,
-    to: ResolvedRoute,
-    from: ResolvedRoute,
-    gen: number,
-    fromBrowser: boolean,
-    tabPlan: TabPlan | null,
-    call: NavigateCall,
-    redirectDepth: number,
-  ): Promise<NavigationResult> {
+  async function commitUnmatched(nav: {
+    path: string
+    replace: boolean
+    to: ResolvedRoute
+    from: ResolvedRoute
+    gen: number
+    fromBrowser: boolean
+    tabPlan: TabPlan | null
+    call: NavigateCall
+    redirectDepth: number
+  }): Promise<NavigationResult> {
+    const { path, replace, to, from, gen, fromBrowser, tabPlan, call, redirectDepth } = nav
     const unmatched = resolveUnmatched(to, routes)
     router._abortController?.abort()
     const ac = new AbortController()

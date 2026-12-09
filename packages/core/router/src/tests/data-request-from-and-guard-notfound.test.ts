@@ -154,6 +154,7 @@ describe("a guard's notFound() is answered on the client exactly like an unmatch
     const counts = { imported: 0, root: 0, guarded: 0 }
     const router = createRouter({ routes: tree({}, counts), mode: 'memory', url: '/home' })
     await router.push('/__definitely-not-a-route__')
+
     return { shape: shape(router), counts }
   }
 

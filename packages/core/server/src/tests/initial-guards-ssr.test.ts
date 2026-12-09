@@ -1,9 +1,8 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
-import type { RouteRecord } from '@pyreon/router'
+import type { NavigationGuard, RouteRecord } from '@pyreon/router'
 import { createRouter, lazy, notFound, RouterView, useLoaderData } from '@pyreon/router'
-import type { NavigationGuard } from '@pyreon/router'
 import { createHandler } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
 import { renderPage } from '../render-page'
@@ -333,6 +332,7 @@ describe("a guard's notFound() is answered exactly like an unmatched URL", () =>
         ],
       },
     ]
+
     return { routes, counts }
   }
   /** The rendered router view, without the URL-dependent parts. */
