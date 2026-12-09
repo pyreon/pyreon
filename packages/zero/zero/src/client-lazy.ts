@@ -28,7 +28,7 @@ export interface StartClientLazyOptions extends IslandsOnlyOptions {
   layout?: ComponentFn
   /** Trailing-slash policy for the client router (see `startClient`). */
   trailingSlash?: StartClientOptions['trailingSlash']
-  /** Navigation error hook (see `startClient`). Default: logged in production. */
+  /** Navigation error hook (see `startClient`). Default: every failure logged with `console.error`, in every environment. */
   onError?: StartClientOptions['onError']
 }
 

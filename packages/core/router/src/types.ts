@@ -1,4 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { LoaderKeys } from './query-read-keys'
 import type { ServerData } from './server-data'
 import type { RouterTabs } from './tabs'
 import type { LinkConfig } from './typed-routes'
@@ -619,6 +620,15 @@ export interface RouterOptions {
    * (zero's generated routes do).
    */
   serverData?: ServerData
+  /**
+   * How loader results are keyed when a route has no `loaderKey`.
+   * `queryReadKeys()` keys on the query parameters each loader reads (#5089),
+   * so a layout loader that reads none is not re-run by a child's search.
+   * Without it, on the WHOLE query (a loader re-runs on any query change).
+   * A separate value so an app without loaders does not bundle it; zero
+   * passes it for apps whose routes declare loaders.
+   */
+  loaderKeys?: LoaderKeys
   /**
    * Base path for the application. Used when deploying to a sub-path
    * (e.g. `"/app"` for `https://example.com/app/`).

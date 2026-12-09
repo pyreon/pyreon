@@ -87,7 +87,7 @@ describe('gen-docs — router snapshot', () => {
 
   it('renders @pyreon/router to MCP api-reference entries — one per api[] item', () => {
     const record = renderApiReferenceEntries(routerManifest)
-    expect(Object.keys(record).length).toBe(34)
+    expect(Object.keys(record).length).toBe(35)
     expect(Object.keys(record)).toContain('router/serverData')
     // #5085: the lazily loaded route validator.
     expect(Object.keys(record)).toContain('router/lazyValidateSearch')

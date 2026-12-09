@@ -2,7 +2,7 @@ import type { ComponentFn, Props } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head'
 import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
-import { createRouter, RouterView } from '@pyreon/router'
+import { createRouter, queryReadKeys, RouterView } from '@pyreon/router'
 
 // ─── App assembly ────────────────────────────────────────────────────────────
 
@@ -77,6 +77,11 @@ export function reportNavigationError(err: unknown, route: { path: string }): un
   return undefined
 }
 
+/** Does this record (or a descendant) have a client `loader` (one the router's cache keys)? */
+function hasClientLoader(r: RouteRecord): boolean {
+  return !!r.loader || (!!r.children && r.children.some(hasClientLoader))
+}
+
 /** Does this record (or a descendant) declare loader data? */
 function declaresLoader(r: RouteRecord): boolean {
   return (
@@ -130,6 +135,13 @@ export function createApp(options: CreateAppOptions) {
     ...(options.links ? { links: options.links } : {}),
     ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
     onError: options.onError ?? reportNavigationError,
+    // Loader results keyed on the query parameters each loader reads (#5089).
+    // With loaders compiled out (`__PYREON_ROUTER_LOADERS__` false) this
+    // folds away and the tracking is not bundled.
+    ...((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false &&
+    options.routes.some(hasClientLoader)
+      ? { loaderKeys: queryReadKeys() }
+      : {}),
     scrollBehavior: 'top',
   })
 

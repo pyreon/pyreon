@@ -48,7 +48,7 @@ export interface StartClientOptions extends IslandsOnlyOptions {
   layout?: ComponentFn
   /** Trailing-slash policy for the client router (see `CreateAppOptions.trailingSlash`). */
   trailingSlash?: 'strip' | 'add' | 'ignore'
-  /** Navigation error hook (see `CreateAppOptions.onError`). Default: logged in production. */
+  /** Navigation error hook (see `CreateAppOptions.onError`). Default: every failure logged with `console.error`, in every environment. */
   onError?: CreateAppOptions['onError']
 }
 

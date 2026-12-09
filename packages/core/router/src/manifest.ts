@@ -605,6 +605,20 @@ const app = (
       seeAlso: ['createRouter', 'runServerLoaders'],
     },
     {
+      name: 'queryReadKeys',
+      kind: 'function',
+      signature: 'queryReadKeys() => LoaderKeys',
+      summary:
+        "Keys loader cache entries on the query parameters each loader READS (#5089): each loader's `ctx.query` records the parameters it reads, and the entry is keyed on path + params + those parameters' raw values. A layout loader that reads none is never re-run by a child page's search, and a parameter no loader reads (`utm_source`) refetches nothing. Enumerating `ctx.query`, or returning data that could read it later (a function, a getter, the view itself, a Promise, Map, Set or class instance; found by one complete scan when the loader settles, skipped on the server), keys that run on the whole query. A separate VALUE like `serverData()`: pass it as `createRouter({ loaderKeys: queryReadKeys() })`. Without it, a loader without `loaderKey` is keyed on the WHOLE query (sound; it re-runs on any query change). zero passes it for apps whose routes have client loaders.",
+      example: `const router = createRouter({ routes, mode: 'history', loaderKeys: queryReadKeys() })`,
+      mistakes: [
+        'Expecting a layout loader not to re-run on a child page\'s search without `queryReadKeys()`: the default key is the whole query.',
+        'Reading the query through `location.search` instead of `ctx.query`: it is not tracked; read `ctx.query`, or give the route a `loaderKey`.',
+        'Returning a Proxy in loader data: it cannot be detected by the scan; return plain data or set a `loaderKey`.',
+      ],
+      seeAlso: ['createRouter', 'serverData'],
+    },
+    {
       name: 'lazyValidateSearch',
       kind: 'function',
       signature: 'lazyValidateSearch(load: () => Promise<SearchValidator>) => SearchValidator',

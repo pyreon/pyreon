@@ -13,6 +13,7 @@ import {
 import { setLoaderData } from './loader-data-store'
 import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import { encodeQueryKeys } from './query-keys'
+import type { LoaderKeying } from './query-read-keys'
 import type { ServerDataHost } from './server-data'
 import { isNotFoundError } from './not-found'
 import { classifyRedirectTarget, getRedirectInfo, redirect as throwRedirect } from './redirect'
@@ -53,222 +54,6 @@ const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
 
 /** What a loader key is computed from (a resolved route). */
 type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query'>
-
-/** The query parameters a loader read: their names, or `'all'` (it enumerated the query). */
-type QueryReads = ReadonlySet<string> | 'all'
-
-/** A loader's tracked view of `query` (see {@link trackQueryReads}). */
-interface QueryTracker {
-  query: Record<string, string>
-  /** Stop recording; what was read while the loader ran. */
-  done: () => QueryReads
-  /** Called on the first read through the view AFTER `done()` (the run's key no longer covers it). */
-  onLateRead: (fn: () => void) => void
-}
-
-/**
- * `query` as a loader sees it: a view that records which parameters it reads
- * until `done()` (the loader settled). A named read (`query.page`,
- * `'page' in query`, `Object.hasOwn(query, 'page')`) records that name — a
- * Proxy, because only a trap sees a read of an ABSENT parameter. Enumerating
- * it (spread, `Object.keys` / `entries`, `for…in`, `JSON.stringify`) means
- * the loader depends on the whole search (#5089). A read after `done()` (the
- * loader returned the view, or a getter over it) is reported through
- * `onLateRead`: the run's cache entry no longer describes what it depends on.
- * Like any Proxy it is not structured-cloneable; `{ ...query }` copies it.
- */
-function trackQueryReads(query: Record<string, string>): QueryTracker {
-  const read = new Set<string>()
-  let all = false
-  let open = true
-  let late: (() => void) | undefined
-  const note = (key: string | symbol): void => {
-    if (open) {
-      if (typeof key === 'string') read.add(key)
-    } else if (late !== undefined) {
-      const fn = late
-      late = undefined
-      fn()
-    }
-  }
-  const view = new Proxy(query, {
-    get(target, key, receiver) {
-      note(key)
-      return Reflect.get(target, key, receiver)
-    },
-    has(target, key) {
-      note(key)
-      return Reflect.has(target, key)
-    },
-    getOwnPropertyDescriptor(target, key) {
-      note(key)
-      return Reflect.getOwnPropertyDescriptor(target, key)
-    },
-    ownKeys(target) {
-      if (open) all = true
-      else note('')
-
-      return Reflect.ownKeys(target)
-    },
-  })
-
-  return {
-    query: view,
-    done: () => {
-      open = false
-      return all ? 'all' : read
-    },
-    onLateRead: (fn) => {
-      late = fn
-    },
-  }
-}
-
-/**
- * Prototypes whose instances run no code of the loader's: plain objects and
- * arrays, Date, RegExp, binary. Only EXACT prototypes count (a subclass can
- * add a getter on its prototype), and an instance's OWN keys are still
- * scanned (a Date can carry a function property). Fixed built-ins: bounded.
- */
-const SCANNABLE_PROTOTYPES: ReadonlySet<object> = new Set<object>([
-  Object.prototype,
-  Array.prototype,
-  Date.prototype,
-  RegExp.prototype,
-  ArrayBuffer.prototype,
-  DataView.prototype,
-  ...[
-    Int8Array,
-    Uint8Array,
-    Uint8ClampedArray,
-    Int16Array,
-    Uint16Array,
-    Int32Array,
-    Uint32Array,
-    Float32Array,
-    Float64Array,
-    BigInt64Array,
-    BigUint64Array,
-  ].map((c) => c.prototype as object),
-])
-
-/** How many own keys {@link scanLoaderResult} reads before it gives up (whole query). */
-const SCAN_KEYS = 1_000_000
-
-/**
- * Loader results proven, once, to hold nothing that runs code: DEEPLY FROZEN
- * trees only (a mutable object can change after the verdict). Weak: an
- * entry lives exactly as long as the result object it describes.
- */
-const provenInert = new WeakMap<object, true>()
-
-/**
- * Settle-time check of a loader's result (#5089): can it read the loader's
- * query LATER (a prefetched or cached result shown under another query)?
- * ONE scan for every loader that ran without a `loaderKey` — `view` is the
- * tracked query view when the loader read `ctx.query`, else `null`.
- *
- * A COMPLETE, cycle-safe walk of every own key (symbols and non-enumerable
- * ones included) through {@link SCANNABLE_PROTOTYPES} objects. The run
- * depends on the WHOLE query when the walk finds the view (replaced in place
- * by a plain copy where writable), a function, an accessor property, or an
- * object it cannot see into (a Promise or thenable, a Map, a Set, a class
- * instance), or when it passes {@link SCAN_KEYS} keys. Anything else is
- * proven not to: plain JSON-like data keeps the narrow key at the cost of
- * one linear pass, free on a repeat for a deeply frozen result.
- *
- * Limit: a Proxy in the data cannot be detected. It answers the walk through
- * its own traps, so it can pass for plain data and read the query later.
- * Return plain data, or give the route a `loaderKey`.
- */
-function scanLoaderResult(
-  data: unknown,
-  view: object | null,
-  raw: Record<string, string>,
-): { data: unknown; dependsOnAll: boolean } {
-  if (view !== null && data === view) return { data: { ...raw }, dependsOnAll: true }
-  if (typeof data === 'function') return { data, dependsOnAll: true }
-  if (data === null || typeof data !== 'object' || provenInert.has(data)) return { data, dependsOnAll: false }
-  let walked: { dependsOnAll: boolean; frozen: boolean }
-  try {
-    walked = walkLoaderResult(data, view, raw)
-  } catch {
-    // A Proxy whose traps throw (or a revoked one): unproven, so the whole
-    // query — never a successful loader turned into a loader error.
-    return { data, dependsOnAll: true }
-  }
-  if (!walked.dependsOnAll && walked.frozen) provenInert.set(data, true)
-
-  return { data, dependsOnAll: walked.dependsOnAll }
-}
-
-/** What one own property of scanned loader data is (see {@link scanLoaderResult}). */
-function propertyKind(desc: PropertyDescriptor, view: object | null): 'view' | 'runs' | 'object' | 'plain' {
-  const v = desc.value as unknown
-  if (view !== null && v === view) return 'view'
-  if (desc.get !== undefined || desc.set !== undefined || typeof v === 'function') return 'runs'
-
-  return v !== null && typeof v === 'object' ? 'object' : 'plain'
-}
-
-const isScannable = (node: object): boolean => {
-  const proto = Object.getPrototypeOf(node) as object | null
-
-  return proto === null || SCANNABLE_PROTOTYPES.has(proto)
-}
-
-/**
- * The walk of {@link scanLoaderResult}: every own key of every reachable
- * object, cycle-safe, replacing the view in place where writable. Also
- * reports whether every object it visited was frozen (the verdict cache).
- */
-function walkLoaderResult(
-  data: object,
-  view: object | null,
-  raw: Record<string, string>,
-): { dependsOnAll: boolean; frozen: boolean } {
-  let dependsOnAll = false
-  let frozen = true
-  let keys = SCAN_KEYS
-  const seen = new Set<object>([data])
-  const stack: object[] = [data]
-  while (stack.length > 0) {
-    const node = stack.pop()!
-    if (!isScannable(node)) return { dependsOnAll: true, frozen: false }
-    if (frozen && !Object.isFrozen(node)) frozen = false
-    for (const key of Reflect.ownKeys(node)) {
-      if (--keys < 0) return { dependsOnAll: true, frozen: false }
-      const desc = Object.getOwnPropertyDescriptor(node, key)
-      if (desc === undefined) continue
-      const kind = propertyKind(desc, view)
-      if (kind === 'view' && desc.writable) (node as Record<string | symbol, unknown>)[key] = { ...raw }
-      if (kind === 'view' || kind === 'runs') {
-        // Untouched: the first hit decides; touched: keep walking to detach every view.
-        if (view === null) return { dependsOnAll: true, frozen: false }
-        dependsOnAll = true
-      } else if (kind === 'object' && !seen.has(desc.value as object)) {
-        seen.add(desc.value as object)
-        stack.push(desc.value as object)
-      }
-    }
-  }
-
-  return { dependsOnAll, frozen }
-}
-
-/**
- * The search part of a cache key for a loader that read `reads`. A run that
- * enumerated the query is marked `#`: its entry is valid only for that exact
- * query, so it must never answer a lookup keyed on fewer parameters.
- */
-function readsKey(reads: QueryReads, query: Record<string, string>): string {
-  if (reads !== 'all') return encodeQueryKeys(reads, query)
-  const all = encodeQueryKeys(Object.keys(query), query)
-
-  // `#` cannot start an encoded parameter name (`encodeURIComponent` escapes
-  // it), so this cannot collide with a read set (`*` could: `?*a=1`).
-  return `#${all}`
-}
 
 /**
  * The router's ONE way to leave the SPA for a document load: `replace` keeps
@@ -1029,6 +814,23 @@ export function createRouter<TNames extends string = string>(
   // `_suppressBrowserNav` swallows so the pipeline doesn't run twice.
   let _histIdx = 0
   let _suppressBrowserNav = 0
+  let _suppressTimer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * Expect the popstate of our own restore `go()`. A `go()` that moves
+   * nowhere (past an end of the history, or a stack changed outside the
+   * router) fires none, and a counter waiting for it would swallow the
+   * user's NEXT real Back: the expectation lapses after a second. A restore
+   * popstate arriving later is harmless — it lands on the route on screen,
+   * which `traverse` ignores as an echo.
+   */
+  const expectRestorePop = (): void => {
+    _suppressBrowserNav++
+    if (_suppressTimer !== undefined) clearTimeout(_suppressTimer)
+    _suppressTimer = setTimeout(() => {
+      _suppressBrowserNav = 0
+      _suppressTimer = undefined
+    }, 1000)
+  }
 
   const readHistoryIdx = (): number | null => {
     if (!isClient) return null
@@ -1167,7 +969,7 @@ export function createRouter<TNames extends string = string>(
     // committed): this navigation IS the first one — zero's cold-start replay
     // of the URL on screen supersedes the router's own initial pipeline.
     if (isClient && _commitCount === 0 && initialGate.peek()) {
-      firstNavigationFailed(error, path)
+      firstNavigationFailed(error, path, coldStart)
       return 'cancelled'
     }
     reportNavigationFailure(error, path)
@@ -1176,17 +978,18 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * The FIRST navigation failed before anything committed, whichever pipeline
-   * ran it (the router's initial pipeline, or a navigation that superseded it,
-   * such as zero's cold-start replay). One outcome for both: a stale chunk on
-   * the URL on screen reloads the document once (this tab, this URL, a
-   * minute); otherwise the app hears of it ONCE (`onError`, the dev console)
-   * and RouterView renders the error state instead of a blank page.
+   * A navigation failed before anything committed, whichever pipeline ran it
+   * (the router's initial pipeline, or a navigation that superseded it, such
+   * as zero's cold-start replay). A stale chunk on the cold-start chain (the
+   * URL on screen, or the final target of its redirects) reloads the
+   * document once per path per minute; otherwise the app hears of it
+   * (`onError`, the dev console) and RouterView renders the error state for
+   * the LATEST such failure. Only the cold-start replay of an already failed
+   * initial navigation is deduped (cancelled in `navigate`).
    */
-  function firstNavigationFailed(error: unknown, path: string): void {
+  function firstNavigationFailed(error: unknown, path: string, coldStart: boolean): void {
     if (staleReloadStarted) return
-    if (isStaleChunk(error) && path === initialPath && reloadForStaleChunk(path)) return
-    if (initialError.peek() !== null) return
+    if (coldStart && isStaleChunk(error) && reloadForStaleChunk(path)) return
     reportNavigationFailure(error, path)
     initialError.set({ error })
   }
@@ -1298,6 +1101,10 @@ export function createRouter<TNames extends string = string>(
     if (_suppressBrowserNav > 0) {
       // Our own restore `go()` — sync the index bookkeeping, skip the pipeline.
       _suppressBrowserNav--
+      if (_suppressBrowserNav === 0 && _suppressTimer !== undefined) {
+        clearTimeout(_suppressTimer)
+        _suppressTimer = undefined
+      }
       if (poppedIdx !== null) _histIdx = poppedIdx
       return
     }
@@ -1312,7 +1119,7 @@ export function createRouter<TNames extends string = string>(
       _histIdx = prevIdx
       if (_navOwner !== router) return
       if (poppedIdx !== null && poppedIdx !== prevIdx) {
-        _suppressBrowserNav++
+        expectRestorePop()
         window.history.go(prevIdx - poppedIdx)
       } else {
         syncBrowserUrl(currentPath.peek(), true)
@@ -1337,7 +1144,12 @@ export function createRouter<TNames extends string = string>(
     if (sameTab && target === (_pendingBrowserTarget ?? currentPath.peek())) return false
     _pendingBrowserTarget = target
     _pendingBrowserTab = poppedTab?.tab ?? tabCtl?.active.peek()
-    void navigate(target, true, 0, { fromBrowser: true, ...(poppedTab ? { tabPlan: poppedTab } : {}) })
+    const traversal = navigate(target, true, 0, { fromBrowser: true, ...(poppedTab ? { tabPlan: poppedTab } : {}) })
+    // The navigation's generation (taken synchronously by `navigate`): a throw
+    // restores the browser only while no newer navigation owns it, the same
+    // rule that separates 'cancelled' from 'superseded'.
+    const gen = _navGen
+    void traversal
       .finally(() => {
         // Identity-guarded: a NEWER browser traversal may own the field now.
         if (_pendingBrowserTarget === target) _pendingBrowserTarget = null
@@ -1351,7 +1163,7 @@ export function createRouter<TNames extends string = string>(
         (err: unknown) => {
           // Nothing of the target committed: put the browser back where the
           // app is, exactly as a refused traversal does.
-          if (currentPath.peek() !== target) onCancelled()
+          if (gen === _navGen && currentPath.peek() !== target) onCancelled()
           reportNavigationFailure(err, target, 'traversal')
         },
       )
@@ -1601,39 +1413,21 @@ export function createRouter<TNames extends string = string>(
     return runGlobalGuards(guards, to, from, gen)
   }
 
-  /**
-   * The query parameters each record's loader read on its last run. Keyed by
-   * record (developer-declared, so bounded), weak so a dropped route tree
-   * frees its entries.
-   */
-  const queryReads = new WeakMap<RouteRecord, QueryReads>()
-
   const recordKey = (record: RouteRecord, route: LoaderKeySource): string =>
     `${record.path}:${JSON.stringify(route.params)}`
   const withSearch = (key: string, search: string): string => (search === '' ? key : `${key}?${search}`)
 
   /**
-   * The loader CACHE key of `record` for `route` (#5089): its `loaderKey`, else
-   * path + params + the values of the query parameters its loader READ on its
-   * last run (`trackQueryReads`); `null` before it has run, which misses. A
-   * loader that reads no parameter (a layout's session loader) is never re-run
-   * by a query-only navigation, unrelated parameters (`utm_source`) never
-   * refetch, and only raw strings are compared, so no two values collide. An
-   * entry stored under a different read set cannot answer: the key carries
-   * the parameter names.
+   * The loader CACHE key of `record` for `route`: its `loaderKey`, else the
+   * router's loader keying — `queryReadKeys()` keys on the query parameters
+   * the loader READ (#5089); without it, the whole query (path + params +
+   * every parameter): sound, and a loader re-runs on any query change.
+   * `null` misses (the read set is not known before the first run).
    */
   function cacheKeyOf(record: RouteRecord, route: LoaderKeySource): string | null {
     if (record.loaderKey) return record.loaderKey({ params: route.params, query: route.query })
-    const reads = queryReads.get(record)
 
-    return reads === undefined ? null : withSearch(recordKey(record, route), readsKey(reads, route.query))
-  }
-
-  /** Record what a run read; the key its result is cached under. */
-  function cacheKeyAfterRun(record: RouteRecord, route: LoaderKeySource, reads: QueryReads): string {
-    queryReads.set(record, reads)
-
-    return withSearch(recordKey(record, route), readsKey(reads, route.query))
+    return keying.keyOf(record, route)
   }
 
   /**
@@ -1646,12 +1440,25 @@ export function createRouter<TNames extends string = string>(
     return withSearch(recordKey(record, route), encodeQueryKeys(Object.keys(route.query), route.query))
   }
 
+  /**
+   * How loader results are keyed when a route has no `loaderKey`:
+   * `createRouter({ loaderKeys: queryReadKeys() })` keys on the parameters
+   * each loader read; without it, on the whole query.
+   */
+  const keying: LoaderKeying = opts.loaderKeys?._create({
+    base: recordKey,
+    drop: (key) => router._loaderCache.delete(key),
+  }) ?? {
+    keyOf: exactKeyOf,
+    run: async (record, ctx, route) => ({ data: await record.loader!(ctx), key: exactKeyOf(record, route) }),
+  }
+
   /** The in-flight dedup key: the explicit `loaderKey`, else the exact data identity. */
   function flightKeyOf(record: RouteRecord, route: LoaderKeySource): string {
     return record.loaderKey ? record.loaderKey({ params: route.params, query: route.query }) : exactKeyOf(record, route)
   }
 
-  /** A loader run with its query reads tracked (none under an explicit `loaderKey`). */
+  /** A loader run, keyed by `loaderKey`, else by the router's loader keying. */
   async function runLoaderTracked(
     record: RouteRecord,
     loaderCtx: LoaderContext,
@@ -1660,57 +1467,8 @@ export function createRouter<TNames extends string = string>(
     if (record.loaderKey) {
       return { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
     }
-    // `ctx.query` is an accessor: a loader that never reads it gets no view —
-    // nothing to track, and the narrow key (path + params) unless its DATA
-    // could read the query later (scanned below, like a touched run's).
-    // Spreading or destructuring the context reads it (conservative).
-    let tracker: QueryTracker | null = null
-    let late: (() => void) | null = null
-    const ctx = { ...loaderCtx }
-    Object.defineProperty(ctx, 'query', {
-      configurable: true,
-      enumerable: true,
-      get: () => {
-        if (tracker === null) {
-          // First read AFTER the run (through a closure over `ctx`): the
-          // entry no longer describes what it depends on.
-          if (late !== null) late()
-          tracker = trackQueryReads(loaderCtx.query)
-        }
 
-        return tracker.query
-      },
-    })
-    let result: unknown
-    try {
-      result = await record.loader!(ctx)
-    } finally {
-      ;(tracker as QueryTracker | null)?.done()
-    }
-    const touched = tracker as QueryTracker | null
-    // One scan for both cases: the data can reach `ctx.query` LATER only
-    // through the view itself or something that runs code (a function, a
-    // getter, a Promise, a class instance — `ctx` itself carries a getter).
-    // Found → the whole query; plain data keeps the narrow key.
-    // Server: skipped. The per-request router's cache is never read again
-    // (each request gets its own router), so the key is moot there and the
-    // scan would only add latency to every SSR request.
-    const detached = isClient
-      ? scanLoaderResult(result, touched === null ? null : touched.query, loaderCtx.query)
-      : { data: result, dependsOnAll: true }
-    const key = cacheKeyAfterRun(record, route, detached.dependsOnAll ? 'all' : touched === null ? new Set<string>() : touched.done())
-    // A read after the run (a getter over the view in the data, a closure over
-    // `ctx`): the run depended on more than its key says — drop the entry,
-    // and key this loader on the whole search from now on.
-    const invalidate = (): void => {
-      late = null
-      queryReads.set(record, 'all')
-      router._loaderCache.delete(key)
-    }
-    if (touched === null) late = invalidate
-    else touched.onLateRead(invalidate)
-
-    return { data: detached.data, key }
+    return keying.run(record, loaderCtx, route)
   }
 
   /**
@@ -1901,9 +1659,11 @@ export function createRouter<TNames extends string = string>(
       const client = opts.serverData ?? remote.find((r) => r.serverData !== undefined)?.serverData
       if (client === undefined) {
         throw new Error(
-          `[Pyreon Router] Route "${remote[0]!.path}" has a server loader (hasServerLoader), but this router has no ` +
-            'server-data client to fetch it. Pass createRouter({ serverData: serverData() }) (from @pyreon/router); ' +
-            "zero's generated routes do this for you.",
+          process.env.NODE_ENV !== 'production'
+            ? `[Pyreon Router] Route "${remote[0]!.path}" has a server loader (hasServerLoader), but this router has no ` +
+                'server-data client to fetch it. Pass createRouter({ serverData: serverData() }) (from @pyreon/router); ' +
+                "zero's generated routes do this for you."
+            : '[Pyreon Router] serverData() missing',
         )
       }
       const outcome = await client._fetch(hostForServerData(), remote, to, gen, ac)
@@ -2507,7 +2267,7 @@ export function createRouter<TNames extends string = string>(
       // route; on the server it propagates (`preloadRoute` → an error
       // response).
       loadingSignal.update((n) => n - 1)
-      if (isClient) firstNavigationFailed(err, initialPath)
+      if (isClient) firstNavigationFailed(err, initialPath, true)
       throw err
     })
 
@@ -2744,6 +2504,7 @@ export function createRouter<TNames extends string = string>(
     },
 
     destroy() {
+      if (_suppressTimer !== undefined) clearTimeout(_suppressTimer)
       if (_popstateHandler) window.removeEventListener('popstate', _popstateHandler)
       if (_hashchangeHandler) window.removeEventListener('hashchange', _hashchangeHandler)
       if (isClient && _prevScrollRestoration !== null) {

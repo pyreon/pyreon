@@ -124,6 +124,7 @@ const User = () => {
 | [`notFound / NotFoundBoundary`](#notfound-notfoundboundary-function) | function | The Next.js-style 404 pair. |
 | [`lazy`](#lazy-function) | function | Code-split a route component. |
 | [`serverData`](#serverdata-function) | function | The client side of server loaders (`hasServerLoader` records): on a client navigation it fetches the whole chain's data… |
+| [`queryReadKeys`](#queryreadkeys-function) | function | Keys loader cache entries on the query parameters each loader READS (#5089): each loader's `ctx.query` records the… |
 | [`lazyValidateSearch`](#lazyvalidatesearch-function) | function | A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). |
 | [`LoaderData`](#loaderdata-type) | type | Derive a route loader's RESOLVED data type from the loader function itself — pair with… |
 | [`getActiveRouter / setActiveRouter`](#getactiverouter-setactiverouter-function) | function | The module-level FALLBACK a hook resolves against when no `<RouterProvider>` context is above it. |
@@ -904,6 +905,30 @@ const router = createRouter({ routes, mode: 'history', serverData: serverData() 
 - A hand-written `hasServerLoader` route with no `serverData` client: the navigation fails with a message naming `serverData()`.
 
 **See also:** `createRouter` · `runServerLoaders`
+
+---
+
+### `queryReadKeys` `function`
+
+```ts
+queryReadKeys() => LoaderKeys
+```
+
+Keys loader cache entries on the query parameters each loader READS (#5089): each loader's `ctx.query` records the parameters it reads, and the entry is keyed on path + params + those parameters' raw values. A layout loader that reads none is never re-run by a child page's search, and a parameter no loader reads (`utm_source`) refetches nothing. Enumerating `ctx.query`, or returning data that could read it later (a function, a getter, the view itself, a Promise, Map, Set or class instance; found by one complete scan when the loader settles, skipped on the server), keys that run on the whole query. A separate VALUE like `serverData()`: pass it as `createRouter({ loaderKeys: queryReadKeys() })`. Without it, a loader without `loaderKey` is keyed on the WHOLE query (sound; it re-runs on any query change). zero passes it for apps whose routes have client loaders.
+
+**Example**
+
+```tsx
+const router = createRouter({ routes, mode: 'history', loaderKeys: queryReadKeys() })
+```
+
+**Common mistakes**
+
+- Expecting a layout loader not to re-run on a child page's search without `queryReadKeys()`: the default key is the whole query.
+- Reading the query through `location.search` instead of `ctx.query`: it is not tracked; read `ctx.query`, or give the route a `loaderKey`.
+- Returning a Proxy in loader data: it cannot be detected by the scan; return plain data or set a `loaderKey`.
+
+**See also:** `createRouter` · `serverData`
 
 ---
 

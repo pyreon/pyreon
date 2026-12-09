@@ -13,7 +13,7 @@ import { effect } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hydrateLoaderData, prefetchLoaderData, serializeLoaderData } from '../loader'
-import { RouterProvider, RouterView, useLoaderData } from '../index'
+import { queryReadKeys, RouterProvider, RouterView, useLoaderData } from '../index'
 import { createRouter, setActiveRouter } from '../router'
 import type { LoaderContext, RouteRecord, Router, RouterInstance } from '../types'
 
@@ -64,7 +64,7 @@ const home: RouteRecord = { path: '/', component: () => h('p', null, 'home') }
 
 function start(routes: RouteRecord[], url: string, maxCacheSize?: number): HTMLElement {
   window.history.replaceState(null, '', url)
-  router = createRouter({ mode: 'history', routes, ...(maxCacheSize ? { maxCacheSize } : {}) })
+  router = createRouter({ mode: 'history', routes, loaderKeys: queryReadKeys(), ...(maxCacheSize ? { maxCacheSize } : {}) })
   const el = document.createElement('div')
   document.body.appendChild(el)
   mount(h(RouterProvider, { router }, h(RouterView, null)), el)
@@ -609,7 +609,7 @@ describe('hydration: the server-loaded data is the data of the URL on screen', (
   it('the stored data key equals the key of the hydrated route, so the page shows it and keeps it', async () => {
     const probe: Probe = { runs: [], mounts: 0, shown: [] }
     // Server: a request router loads `/list?page=4&utm_source=x`.
-    const server = createRouter({ routes: [home, listRoute(probe)], url: '/list?page=4&utm_source=x' })
+    const server = createRouter({ routes: [home, listRoute(probe)], url: '/list?page=4&utm_source=x', loaderKeys: queryReadKeys() })
     await prefetchLoaderData(server as RouterInstance, '/list?page=4&utm_source=x')
     const blob = serializeLoaderData(server as RouterInstance)
     server.destroy()
@@ -617,7 +617,7 @@ describe('hydration: the server-loaded data is the data of the URL on screen', (
     probe.runs.length = 0
     const routes = [home, listRoute(probe)]
     window.history.replaceState(null, '', '/list?page=4&utm_source=x')
-    router = createRouter({ mode: 'history', routes })
+    router = createRouter({ mode: 'history', routes, loaderKeys: queryReadKeys() })
     hydrateLoaderData(router as RouterInstance, blob)
     const r = router as RouterInstance
     expect(r._loaderDataKeys.get(routes[1]!)).toBe(r._loaderKeyOf(routes[1]!, r.currentRoute()))
@@ -627,5 +627,27 @@ describe('hydration: the server-loaded data is the data of the URL on screen', (
     await settle()
     expect(el.querySelector('p')?.textContent).toBe('4')
     expect(probe.runs).toEqual([])
+  })
+})
+
+// Without `loaderKeys: queryReadKeys()` (a separate value, so an app without
+// loaders does not bundle the tracking), a loader without `loaderKey` is keyed
+// on the WHOLE query: sound — never another query's data — at the cost of a
+// re-run on any query change. Never the old path + params key.
+describe('without queryReadKeys(): the whole query', () => {
+  it('a query-only navigation re-runs the loader and shows that query\'s data', async () => {
+    const probe: Probe = { runs: [], mounts: 0, shown: [] }
+    window.history.replaceState(null, '', '/')
+    router = createRouter({ mode: 'history', routes: [home, listRoute(probe)] })
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+    await router.push('/list?page=1')
+    await router.push('/list?page=2')
+    await router.push('/list?page=2&utm_source=x')
+    await router.push('/list?page=2&utm_source=x')
+    await settle()
+    expect(probe.runs).toEqual(['1', '2', '2'])
+    expect(el.textContent).toBe('2')
   })
 })

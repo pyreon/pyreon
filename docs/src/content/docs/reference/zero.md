@@ -92,6 +92,7 @@ export default function PostPage() { /* component body */ }
 | [`expandRoutesForLocales`](#expandroutesforlocales-function) | function | Fans a flat route list into per-locale variants based on `I18nRoutingConfig`. |
 | [`hydrate`](#hydrate-constant) | constant | Per-route (cascading from `_layout`, leaf wins, like `renderMode`) choice of how the browser takes over the page. |
 | [`startClientLazy`](#startclientlazy-function) | function | The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). |
+| [`startClient`](#startclient-function) | function | The client entry of a zero app: builds the router and app (`createApp`), hydrates the server's loader data and markup… |
 | [`GetStaticPaths`](#getstaticpaths-type) | type | Per-route export type for dynamic-route enumeration at SSG build time (PR A of the SSG roadmap). |
 | [`Adapter`](#adapter-type) | type | Deployment adapter contract. |
 | [`createISRHandler`](#createisrhandler-function) | function | Runtime ISR — on-demand SSR caching with stale-while-revalidate. |
@@ -311,7 +312,7 @@ startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRo
 ### `startClientLazy` `function`
 
 ```ts
-startClientLazy(options: { routes: () => Promise<{ routes: RouteRecord[] }>; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader }): () => void // from @pyreon/zero/client-lazy
+startClientLazy(options: { routes: () => Promise<{ routes: RouteRecord[] }>; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader; trailingSlash?: 'strip' | 'add' | 'ignore'; onError?: (err: unknown, route: ResolvedRoute) => undefined | false }): () => void // from @pyreon/zero/client-lazy
 ```
 
 The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). On a page the server marked islands-only it hydrates the islands with the `islands` registry (wrapped in `islandRoot` when given; loaded with the first island) and starts nothing else; a marked page with no islands loads nothing at all. On any other page it loads the routes and the app with dynamic imports, then hydrates or mounts exactly as `startClient` does. Its own subpath so the router never enters the entry chunk. `startClient` takes the same `islands` / `islandRoot` options and honours islands-only pages too, but its static `routes` import keeps the app in the entry. SSG, SSR (string and streaming) and ISR pages all preload the app chunks on app pages and the islands runtime on islands-only pages with an island, so neither waits for the entry to discover them (the SSR post-step reads them from the client manifest and bakes them into the server bundle as `__ZERO_CLIENT_PRELOAD__`; an ISR cache entry keeps the set its page kind was rendered with). When EVERY page is islands-only, the production client build carries no app: the client routes module is empty and the app path compiles out (`__ZERO_APP_PAGES__`). With any islands-only page, `@pyreon/server/client` and the islands runtime are grouped into one `islands-runtime` chunk (what the entry itself needs stays in the entry); `island()` and the island prop encoder are an `island` chunk of their own, loaded only with an island that renders another `island()` in the browser, so hydration ships the decoder alone.
@@ -336,7 +337,37 @@ startClientLazy({
 - Passing `routes` as the array instead of a loader — the point is that the routes module loads only on pages that start the app
 - An `islandRoot` that renders an element around its children — the island no longer matches its server HTML. Render only providers
 
-**See also:** `hydrate` · `zero`
+**See also:** `hydrate` · `zero` · `startClient`
+
+---
+
+### `startClient` `function`
+
+```ts
+startClient(options: { routes: RouteRecord[]; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader; trailingSlash?: 'strip' | 'add' | 'ignore'; onError?: (err: unknown, route: ResolvedRoute) => undefined | false }): () => void // from @pyreon/zero/client
+```
+
+The client entry of a zero app: builds the router and app (`createApp`), hydrates the server's loader data and markup (or mounts on an SPA cold start, replaying the URL on screen to run its loaders), and honours islands-only pages. `trailingSlash` is forwarded to the client router. `onError` is forwarded to `createRouter({ onError })` and hears of a loader that throws, route code that did not load, and a Back/Forward step that threw; without it zero logs each one as `[Pyreon] Navigation to "<path>" failed:` through `console.error`, in development and production alike. A deep link whose route code fails to load shows the route's `errorComponent` (else a default alert) and is reported once; a stale chunk after a deploy reloads the page once. `createApp` takes the same `onError`.
+
+**Example**
+
+```tsx
+// src/entry-client.ts
+import { startClient } from '@pyreon/zero/client'
+import { routes } from 'virtual:zero/routes'
+
+startClient({
+  routes,
+  onError: (err, route) => errorTracker.capture(err, { path: route.path }),
+})
+```
+
+**Common mistakes**
+
+- Passing `layout` when fs-router already emits `_layout.tsx` as a parent route — the layout mounts twice (`createApp` ignores it with a dev warning)
+- Expecting `onError` to be silent by default — zero's default logs every navigation failure; pass your own to route them to a tracker instead
+
+**See also:** `startClientLazy` · `zero`
 
 ---
 

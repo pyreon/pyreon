@@ -317,3 +317,4 @@ describe('createApp — navigation errors reach a reporter', () => {
     }
   })
 })
+

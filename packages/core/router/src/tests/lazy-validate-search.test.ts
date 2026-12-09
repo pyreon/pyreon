@@ -363,6 +363,68 @@ describe('lazyValidateSearch', () => {
     }
   })
 
+  // Round 9: only the cold-start replay of an already failed initial
+  // navigation is deduped. A second, DIFFERENT failure before anything is on
+  // screen (the visitor clicks another broken route) is reported, and the
+  // error state shows the latest failure.
+  it('a second failure before anything is on screen is reported, and the error state shows it', async () => {
+    const a = lazyValidator(1, FAILS_FOR_GOOD)
+    const b = lazyValidator(1, FAILS_FOR_GOOD)
+    const routes: RouteRecord[] = [
+      home,
+      { path: '/a', component: () => h('p', null, 'A'), validateSearch: a.validator, errorComponent: ((p: { error: unknown }) => h('p', { class: 'err' }, `A: ${String(p.error)}`)) as ComponentFn },
+      { path: '/b', component: () => h('p', null, 'B'), validateSearch: b.validator },
+    ]
+    window.history.replaceState(null, '', '/a')
+    const errors: unknown[] = []
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
+    try {
+      router = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
+      await pastRetries(router.isReady())
+      expect(errors).toHaveLength(1)
+      expect(await pastRetries(router.push('/b'))).toBe('cancelled')
+      expect(errors).toHaveLength(2)
+      expect((router as RouterInstance)._initialError()?.error).toBe(errors[1])
+    } finally {
+      consoleSpy.mockRestore()
+    }
+  })
+
+  // Round 9: the stale-chunk reload rule covers the cold-start chain's final
+  // target too (a guard redirect from the URL on screen to a route whose
+  // chunk is gone), not only the URL on screen.
+  it('a stale chunk on the cold-start redirect target reloads once instead of showing the error state', async () => {
+    const stale = () => new TypeError('Failed to fetch dynamically imported module')
+    const state = { loads: 0 }
+    const validator = lazyValidateSearch(async () => {
+      state.loads++
+      await settle(1)
+      throw stale()
+    })
+    const routes: RouteRecord[] = [
+      home,
+      { path: '/old', component: () => h('p', null, 'OLD'), beforeEnter: () => '/s' },
+      { path: '/s', component: () => h('p', null, 'S'), validateSearch: validator },
+    ]
+    window.history.replaceState(null, '', '/old')
+    const reloads: string[] = []
+    const reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => void reloads.push('reload'))
+    const errors: unknown[] = []
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeTimers()
+    try {
+      router = createRouter({ routes, mode: 'history', onError: (e) => void errors.push(e) })
+      await pastRetries(router.isReady())
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(reloads).toEqual(['reload'])
+      expect(errors).toEqual([])
+    } finally {
+      reloadSpy.mockRestore()
+      consoleSpy.mockRestore()
+    }
+  })
+
   // Round 7 (3): a stale chunk on the hydrating client reloads ONCE (no
   // report: the reload is the remedy); the reloaded document, still failing
   // within the window, reports exactly once instead of reloading again.
