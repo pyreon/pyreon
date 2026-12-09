@@ -5280,13 +5280,15 @@ fn fn_param_names(params: &oxc_ast::ast::FormalParameters, out: &mut Vec<String>
     }
 }
 
-/// A function body: parameters shadow for the whole body, then the body is
-/// its own block scope.
+/// A function body: parameters shadow for the whole function (their own
+/// defaults included), the parameters are walked, then the body is its own
+/// block scope.
 fn walk_fn_body(params: &oxc_ast::ast::FormalParameters, stmts: &[Statement], ctx: &mut Ctx) {
     let mark = ctx.prop_derived_log.len();
     let mut names = Vec::new();
     fn_param_names(params, &mut names);
     pd_hide(ctx, &names);
+    walk_params(params, ctx);
     walk_block_stmts(stmts, ctx);
     pop_prop_derived_scope(ctx, mark);
 }
@@ -5323,45 +5325,129 @@ fn pop_prop_derived_scope(ctx: &mut Ctx, mark: usize) {
     }
 }
 
-/// Statement walker. Block-scoping frame: a bare `VariableDeclaration`
-/// registers into its ENCLOSING scope; every other statement (block, for-head,
-/// switch body, …) is itself a scope boundary for the registry.
-/// Walk a class body's methods, property initializers and static blocks for
-/// JSX: a class declaration, `export class` and `export default class` alike.
-fn walk_class_body(class: &Class, ctx: &mut Ctx) {
-    for element in &class.body.body {
-        match element {
-            ClassElement::MethodDefinition(method) => {
-                maybe_register_component_props_fn(&method.value, ctx);
-                let shadows = if !ctx.signal_vars.is_empty() {
-                    let s = find_shadowing_names(&method.value, ctx);
-                    for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-                    s
-                } else { vec![] };
-                let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
-                    let s = find_shadowing_jsx_fn_names(&method.value, ctx);
-                    for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
-                    s
-                } else { vec![] };
-                if let Some(body) = &method.value.body {
-                    walk_fn_body(&method.value.params, &body.statements, ctx);
-                }
-                for name in &shadows { ctx.shadowed_signals.remove(name); }
-                for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-            }
-            ClassElement::PropertyDefinition(prop) => {
-                if let Some(value) = &prop.value {
-                    walk_expression(value, ctx);
-                }
-            }
-            ClassElement::StaticBlock(block) => {
-                walk_block_stmts(&block.body, ctx);
-            }
-            _ => {}
+// ── The JSX walk: generic descent with semantic overrides ──────────────────
+//
+// The JS backend descends into EVERY child of every node (`walkNode` →
+// `forEachChildFast`, type-only keys excepted). The Rust walk used to list
+// the container kinds it entered, so a container it did not list (parameter
+// and binding-pattern defaults, TS namespace bodies, class decorators,
+// `extends` expressions, `accessor` fields, …) shipped its JSX untransformed.
+// Now every node is walked through `GenericWalk`, oxc's own exhaustive
+// traversal, and only the node kinds whose SEMANTICS the walk tracks are
+// overridden: scopes (blocks, functions, catch clauses, for-heads, switch
+// bodies), component / callback classification (functions, calls) and the JSX
+// itself. A node kind added upstream is descended into by default.
+
+/// oxc's exhaustive visitor, with every node kind the JSX walk gives meaning
+/// to routed back into the walk below. Type positions are skipped, as in the
+/// JS backend (`TYPE_ONLY_CHILD_KEYS`): a type is not a value read.
+struct GenericWalk<'c, 'p> {
+    ctx: &'c mut Ctx<'p>,
+}
+
+impl<'a, 'c, 'p> Visit<'a> for GenericWalk<'c, 'p> {
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        walk_expression(it, self.ctx);
+    }
+    fn visit_statement(&mut self, it: &Statement<'a>) {
+        walk_statement(it, self.ctx);
+    }
+    fn visit_function(&mut self, it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {
+        walk_function(it, self.ctx);
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        walk_arrow(it, self.ctx);
+    }
+    fn visit_class(&mut self, it: &Class<'a>) {
+        walk_class(it, self.ctx);
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        walk_call(it, self.ctx);
+    }
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        walk_var_decl(it, self.ctx);
+    }
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+        walk_block_stmts(&it.body, self.ctx);
+    }
+    fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+        walk_block_stmts(&it.body, self.ctx);
+    }
+    fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
+        walk_catch_clause(it, self.ctx);
+    }
+    fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+        handle_jsx_element(it, self.ctx);
+    }
+    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+        walk_fragment_expr(it, self.ctx);
+    }
+    // Type positions (the JS walk's `TYPE_ONLY_CHILD_KEYS`).
+    fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+    fn visit_ts_type_annotation(&mut self, _: &TSTypeAnnotation<'a>) {}
+    fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
+    fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
+    fn visit_ts_class_implements(&mut self, _: &TSClassImplements<'a>) {}
+}
+
+/// Walk every child of `stmt` generically (the overrides above still apply).
+fn walk_statement_children(stmt: &Statement, ctx: &mut Ctx) {
+    oxc_ast_visit::walk::walk_statement(&mut GenericWalk { ctx }, stmt);
+}
+
+/// A function's parameters: decorators, binding-pattern defaults and
+/// initializers (`({ icon = <b/> }) => …`, `(a = <b/>) => …`, TS parameter
+/// properties). Walked inside the function's scope, before its body — the JS
+/// walk's `params` key.
+fn walk_params(params: &FormalParameters, ctx: &mut Ctx) {
+    GenericWalk { ctx }.visit_formal_parameters(params);
+}
+
+/// A binding pattern's defaults and computed keys (`const { a = <b/> } = o`,
+/// `for (const [x = <b/>] of xs)`, `catch ({ e = <b/> })`).
+fn walk_binding_pattern(pattern: &BindingPattern, ctx: &mut Ctx) {
+    GenericWalk { ctx }.visit_binding_pattern(pattern);
+}
+
+/// A class, every part of it: decorators, the `extends` expression, and each
+/// element's decorators, key and value (methods, fields, `accessor` fields,
+/// static blocks). Methods reach `walk_function` through the visitor.
+fn walk_class(class: &Class, ctx: &mut Ctx) {
+    oxc_ast_visit::walk::walk_class(&mut GenericWalk { ctx }, class);
+}
+
+/// A variable declaration: register what it declares (signals, prop-derived
+/// consts, element-valued bindings), then walk each declarator's pattern
+/// (defaults) and initializer, in source order.
+fn walk_var_decl(decl: &VariableDeclaration, ctx: &mut Ctx) {
+    collect_prop_derived(decl, ctx);
+    for declarator in &decl.declarations {
+        walk_binding_pattern(&declarator.id, ctx);
+        if let Some(init) = &declarator.init {
+            set_fold_decl_name(declarator, init, ctx);
+            walk_expression(init, ctx);
+            ctx.fold_decl_name = None;
         }
     }
 }
 
+/// A catch clause: its parameter's names shadow for the clause, the pattern's
+/// defaults are walked in that scope, then the body block.
+fn walk_catch_clause(handler: &CatchClause, ctx: &mut Ctx) {
+    let mark = ctx.prop_derived_log.len();
+    if let Some(param) = &handler.param {
+        let mut names = Vec::new();
+        collect_pattern_names(&param.pattern, &mut names);
+        pd_hide(ctx, &names);
+        walk_binding_pattern(&param.pattern, ctx);
+    }
+    walk_block_stmts(&handler.body.body, ctx);
+    pop_prop_derived_scope(ctx, mark);
+}
+
+/// Statement walker. Block-scoping frame: a bare `VariableDeclaration`
+/// registers into its ENCLOSING scope; every other statement (block, for-head,
+/// switch body, …) is itself a scope boundary for the registry.
 fn walk_statement(stmt: &Statement, ctx: &mut Ctx) {
     let scoped = match stmt {
         Statement::VariableDeclaration(_) => false,
@@ -5381,56 +5467,7 @@ fn walk_statement(stmt: &Statement, ctx: &mut Ctx) {
 
 fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
     match stmt {
-        Statement::ExpressionStatement(expr_stmt) => {
-            walk_expression(&expr_stmt.expression, ctx);
-        }
-        Statement::VariableDeclaration(decl) => {
-            collect_prop_derived(decl, ctx);
-            for declarator in &decl.declarations {
-                if let Some(init) = &declarator.init {
-                    set_fold_decl_name(declarator, init, ctx);
-                    walk_expression(init, ctx);
-                    ctx.fold_decl_name = None;
-                }
-            }
-        }
-        Statement::FunctionDeclaration(func) => {
-            maybe_register_component_props_fn(func, ctx);
-            maybe_register_jsx_fn_decl(func, ctx);
-            let shadows = if !ctx.signal_vars.is_empty() {
-                let s = find_shadowing_names(func, ctx);
-                for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-                s
-            } else { vec![] };
-            let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
-                let s = find_shadowing_jsx_fn_names(func, ctx);
-                for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
-                s
-            } else { vec![] };
-            if let Some(body) = &func.body {
-                let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
-                walk_fn_body(&func.params, &body.statements, ctx);
-                ctx.callback_depth = outer_depth;
-            }
-            for name in &shadows { ctx.shadowed_signals.remove(name); }
-            for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-        }
-        Statement::ReturnStatement(ret) => {
-            if let Some(arg) = &ret.argument {
-                walk_expression(arg, ctx);
-            }
-        }
-        Statement::IfStatement(if_stmt) => {
-            walk_expression(&if_stmt.test, ctx);
-            walk_statement(&if_stmt.consequent, ctx);
-            if let Some(alt) = &if_stmt.alternate {
-                walk_statement(alt, ctx);
-            }
-        }
-        Statement::BlockStatement(block) => {
-            walk_block_stmts(&block.body, ctx);
-        }
-        Statement::ClassDeclaration(class) => walk_class_body(class, ctx),
+        // A for-head's declarations shadow for the whole loop (head included).
         Statement::ForStatement(for_stmt) => {
             if let Some(ForStatementInit::VariableDeclaration(d)) = &for_stmt.init {
                 let mut names = Vec::new();
@@ -5439,37 +5476,29 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
                 }
                 pd_hide(ctx, &names);
             }
-            if let Some(init) = &for_stmt.init {
-                match init {
-                    ForStatementInit::VariableDeclaration(decl) => {
-                        collect_prop_derived(decl, ctx);
-                        for declarator in &decl.declarations {
-                            if let Some(init) = &declarator.init {
-                                set_fold_decl_name(declarator, init, ctx);
-                                walk_expression(init, ctx);
-                                ctx.fold_decl_name = None;
-                            }
-                        }
-                    }
-                    _ => {
-                        if let Some(expr) = init.as_expression() {
-                            walk_expression(expr, ctx);
-                        }
-                    }
+            walk_statement_children(stmt, ctx);
+        }
+        Statement::ForInStatement(f) => {
+            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
+                let mut names = Vec::new();
+                for decl in &d.declarations {
+                    collect_pattern_names(&decl.id, &mut names);
                 }
+                pd_hide(ctx, &names);
             }
-            if let Some(test) = &for_stmt.test {
-                walk_expression(test, ctx);
-            }
-            if let Some(update) = &for_stmt.update {
-                walk_expression(update, ctx);
-            }
-            walk_statement(&for_stmt.body, ctx);
+            walk_statement_children(stmt, ctx);
         }
-        Statement::WhileStatement(w) => {
-            walk_expression(&w.test, ctx);
-            walk_statement(&w.body, ctx);
+        Statement::ForOfStatement(f) => {
+            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
+                let mut names = Vec::new();
+                for decl in &d.declarations {
+                    collect_pattern_names(&decl.id, &mut names);
+                }
+                pd_hide(ctx, &names);
+            }
+            walk_statement_children(stmt, ctx);
         }
+        // The case bodies' declarations shadow for the whole switch body.
         Statement::SwitchStatement(s) => {
             walk_expression(&s.discriminant, ctx);
             let mut names = Vec::new();
@@ -5486,129 +5515,10 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
                 }
             }
         }
-        Statement::TryStatement(t) => {
-            walk_block_stmts(&t.block.body, ctx);
-            if let Some(handler) = &t.handler {
-                let mark = ctx.prop_derived_log.len();
-                if let Some(param) = &handler.param {
-                    let mut names = Vec::new();
-                    collect_pattern_names(&param.pattern, &mut names);
-                    pd_hide(ctx, &names);
-                }
-                walk_block_stmts(&handler.body.body, ctx);
-                pop_prop_derived_scope(ctx, mark);
-            }
-            if let Some(finalizer) = &t.finalizer {
-                walk_block_stmts(&finalizer.body, ctx);
-            }
-        }
-        Statement::ExportDefaultDeclaration(exp) => {
-            match &exp.declaration {
-                ExportDefaultDeclarationKind::ClassDeclaration(class) => walk_class_body(class, ctx),
-                ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
-                    maybe_register_component_props_fn(func, ctx);
-                    maybe_register_jsx_fn_decl(func, ctx);
-                    let shadows = if !ctx.signal_vars.is_empty() {
-                        let s = find_shadowing_names(func, ctx);
-                        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-                        s
-                    } else { vec![] };
-                    let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
-                        let s = find_shadowing_jsx_fn_names(func, ctx);
-                        for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
-                        s
-                    } else { vec![] };
-                    if let Some(body) = &func.body {
-                        let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
-                        walk_fn_body(&func.params, &body.statements, ctx);
-                        ctx.callback_depth = outer_depth;
-                    }
-                    for name in &shadows { ctx.shadowed_signals.remove(name); }
-                    for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-                }
-                _ => {
-                    if let Some(expr) = exp.declaration.as_expression() {
-                        walk_expression(expr, ctx);
-                    }
-                }
-            }
-        }
-        Statement::ExportDeclaration(exp) => {
-            {
-                match &exp.declaration {
-                    Declaration::VariableDeclaration(vd) => {
-                        collect_prop_derived(vd, ctx);
-                        for declarator in &vd.declarations {
-                            if let Some(init) = &declarator.init {
-                                set_fold_decl_name(declarator, init, ctx);
-                                walk_expression(init, ctx);
-                                ctx.fold_decl_name = None;
-                            }
-                        }
-                    }
-                    Declaration::FunctionDeclaration(func) => {
-                        maybe_register_component_props_fn(func, ctx);
-                        maybe_register_jsx_fn_decl(func, ctx);
-                        let shadows = if !ctx.signal_vars.is_empty() {
-                            let s = find_shadowing_names(func, ctx);
-                            for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-                            s
-                        } else { vec![] };
-                        let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
-                            let s = find_shadowing_jsx_fn_names(func, ctx);
-                            for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
-                            s
-                        } else { vec![] };
-                        if let Some(body) = &func.body {
-                            let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
-                            walk_fn_body(&func.params, &body.statements, ctx);
-                            ctx.callback_depth = outer_depth;
-                        }
-                        for name in &shadows { ctx.shadowed_signals.remove(name); }
-                        for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-                    }
-                    Declaration::ClassDeclaration(class) => walk_class_body(class, ctx),
-                    _ => {}
-                }
-            }
-        }
-        Statement::ForInStatement(f) => {
-            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
-            }
-            walk_expression(&f.right, ctx);
-            walk_statement(&f.body, ctx);
-        }
-        Statement::ForOfStatement(f) => {
-            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
-            }
-            walk_expression(&f.right, ctx);
-            walk_statement(&f.body, ctx);
-        }
-        Statement::DoWhileStatement(d) => {
-            walk_statement(&d.body, ctx);
-            walk_expression(&d.test, ctx);
-        }
-        Statement::ThrowStatement(t) => {
-            walk_expression(&t.argument, ctx);
-        }
-        Statement::LabeledStatement(l) => {
-            walk_statement(&l.body, ctx);
-        }
-        Statement::WithStatement(w) => {
-            walk_expression(&w.object, ctx);
-            walk_statement(&w.body, ctx);
-        }
-        _ => {}
+        // Everything else — blocks, declarations (`export` forms included),
+        // classes, functions, `try`, TS namespaces and modules, `export =`, … —
+        // through the generic visitor and its overrides.
+        _ => walk_statement_children(stmt, ctx),
     }
 }
 
@@ -5623,242 +5533,171 @@ fn walk_expression(expr: &Expression, ctx: &mut Ctx) {
 
 fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
     match expr {
-        Expression::JSXElement(el) => {
-            handle_jsx_element(el, ctx);
-        }
-        Expression::ClassExpression(class) => walk_class_body(class, ctx),
-        Expression::JSXFragment(frag) => {
-            let old = ctx.parent_is_jsx;
-            let old_eager = ctx.parent_eager_mount;
-            // A fragment breaks the "direct parent is a component" relationship,
-            // as the JSX-child fragment arm of `walk_jsx_child` already says. An
-            // expression-position fragment (`{(r) => (<><dt/><dd/></>)}` under a
-            // `<For>` that is a component's sole child) inherited the outer
-            // component's flags, so each `<dt>` became `_lc(() => _tpl(…))`
-            // where JS `isSoleComponentChild` (parent is a fragment) says no.
-            let old_component = ctx.parent_is_component_jsx_element;
-            let old_sole_child = ctx.parent_component_has_sole_child;
-            ctx.parent_is_jsx = true;
-            ctx.parent_is_component_jsx_element = false;
-            ctx.parent_component_has_sole_child = false;
-            // A fragment parent is ALWAYS eager: its children are collected into
-            // the array a `jsx(Fragment, …)` / component call receives.
-            ctx.parent_eager_mount = true;
-            for child in &frag.children {
-                walk_jsx_child(child, ctx);
-            }
-            ctx.parent_is_jsx = old;
-            ctx.parent_is_component_jsx_element = old_component;
-            ctx.parent_component_has_sole_child = old_sole_child;
-            ctx.parent_eager_mount = old_eager;
-        }
-        Expression::ArrowFunctionExpression(arrow) => {
-            // Consume the JSX-child-callback flag: a `<For>{(row) => …}</For>`
-            // render callback's parameter is a runtime item, NOT reactive
-            // props. Also consume the call-argument flag: a `.map`/`.filter`/
-            // any-callback argument arrow's param is likewise a runtime item.
-            // Clear both immediately so nested arrows inside the body still
-            // register their own props (mirrors JS `maybeRegisterComponentProps`
-            // skips for JSX-child render callbacks AND CallExpression args).
-            let is_jsx_child_cb = ctx.in_jsx_child_callback;
-            let is_callback_arg = ctx.in_callback_argument;
-            ctx.in_jsx_child_callback = false;
-            ctx.in_callback_argument = false;
-            // A capitalized `const X = () => …` (read before the props arm takes it).
-            let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
-            if !is_jsx_child_cb && !is_callback_arg {
-                maybe_register_component_props_arrow(arrow, ctx);
-            }
-            let old = ctx.parent_is_jsx;
-            let old_eager = ctx.parent_eager_mount;
-            ctx.parent_is_jsx = false;
-            // An arrow BODY is a new statement/expression context: a JSX element
-            // there has an arbitrary AST parent (return statement, declarator),
-            // never a component's argument list. Mirrors the JS predicate
-            // returning false for any non-JSX parent.
-            ctx.parent_eager_mount = false;
-            // Track signal name shadowing for scope awareness
-            let shadows = if !ctx.signal_vars.is_empty() {
-                let s = find_shadowing_names_arrow(arrow, ctx);
-                for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-                s
-            } else { vec![] };
-            let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
-                let s = find_shadowing_jsx_fn_names_arrow(arrow, ctx);
-                for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
-                s
-            } else { vec![] };
-            let outer_depth = enter_component_body(is_component, ctx);
-            walk_arrow_body(arrow, ctx);
-            ctx.callback_depth = outer_depth;
-            for name in &shadows { ctx.shadowed_signals.remove(name); }
-            for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-            ctx.parent_is_jsx = old;
-            ctx.parent_eager_mount = old_eager;
-        }
-        Expression::FunctionExpression(func) => {
-            // Function-EXPRESSION components (`const C = function (props) { … }`)
-            // register reactive props exactly like the arrow arm — the JS backend
-            // treats them as components, so Rust must too (parity; pre-fix their
-            // props were baked STATIC). Honour the JSX-child-callback guard so a
-            // `<For>{function (row) { … }}</For>` render callback's param is NOT
-            // mistaken for reactive props. Also honour the call-argument guard
-            // (`arr.map(function (item) { … })`) for the same reason.
-            let is_jsx_child_cb = ctx.in_jsx_child_callback;
-            let is_callback_arg = ctx.in_callback_argument;
-            ctx.in_jsx_child_callback = false;
-            ctx.in_callback_argument = false;
-            // A capitalized `const X = function (…) {…}` (read before the props arm takes it).
-            let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
-            if !is_jsx_child_cb && !is_callback_arg {
-                maybe_register_component_props_fn(func, ctx);
-            }
-            let old = ctx.parent_is_jsx;
-            let old_eager = ctx.parent_eager_mount;
-            ctx.parent_is_jsx = false;
-            // See the arrow arm — a function BODY is a fresh statement context.
-            ctx.parent_eager_mount = false;
-            let shadows = if !ctx.signal_vars.is_empty() {
-                let s = find_shadowing_names(func, ctx);
-                for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-                s
-            } else { vec![] };
-            let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
-                let s = find_shadowing_jsx_fn_names(func, ctx);
-                for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
-                s
-            } else { vec![] };
-            if let Some(body) = &func.body {
-                let outer_depth = enter_component_body(is_component, ctx);
-                walk_fn_body(&func.params, &body.statements, ctx);
-                ctx.callback_depth = outer_depth;
-            }
-            for name in &shadows { ctx.shadowed_signals.remove(name); }
-            for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-            ctx.parent_is_jsx = old;
-            ctx.parent_eager_mount = old_eager;
-        }
-        Expression::CallExpression(call) => {
-            walk_expression(&call.callee, ctx);
-            walk_call_arguments(&call.arguments, ctx);
-        }
-        Expression::ConditionalExpression(cond) => {
-            walk_expression(&cond.test, ctx);
-            walk_expression(&cond.consequent, ctx);
-            walk_expression(&cond.alternate, ctx);
-        }
-        Expression::LogicalExpression(logical) => {
-            walk_expression(&logical.left, ctx);
-            walk_expression(&logical.right, ctx);
-        }
-        Expression::BinaryExpression(binary) => {
-            walk_expression(&binary.left, ctx);
-            walk_expression(&binary.right, ctx);
-        }
-        Expression::SequenceExpression(seq) => {
-            for expr in &seq.expressions {
-                walk_expression(expr, ctx);
-            }
-        }
-        Expression::ParenthesizedExpression(paren) => {
-            walk_expression(&paren.expression, ctx);
-        }
-        Expression::TemplateLiteral(tpl) => {
-            for expr in &tpl.expressions {
-                walk_expression(expr, ctx);
-            }
-        }
-        Expression::StaticMemberExpression(member) => {
-            walk_expression(&member.object, ctx);
-        }
-        Expression::ComputedMemberExpression(member) => {
-            walk_expression(&member.object, ctx);
-            walk_expression(&member.expression, ctx);
-        }
-        Expression::AssignmentExpression(a) => {
-            walk_expression(&a.right, ctx);
-        }
-        Expression::ObjectExpression(obj) => {
-            for prop in &obj.properties {
-                match prop {
-                    ObjectPropertyKind::ObjectProperty(p) => {
-                        walk_expression(&p.value, ctx);
-                    }
-                    ObjectPropertyKind::SpreadProperty(s) => {
-                        walk_expression(&s.argument, ctx);
-                    }
-                }
-            }
-        }
-        Expression::ArrayExpression(arr) => {
-            for el in &arr.elements {
-                match el {
-                    ArrayExpressionElement::SpreadElement(s) => {
-                        walk_expression(&s.argument, ctx);
-                    }
-                    _ => {
-                        if let Some(e) = el.as_expression() {
-                            walk_expression(e, ctx);
-                        }
-                    }
-                }
-            }
-        }
-        Expression::UnaryExpression(u) => walk_expression(&u.argument, ctx),
-        Expression::UpdateExpression(_) => {
-            // UpdateExpression argument is SimpleAssignmentTarget, not Expression.
-            // Nothing to walk for JSX transform purposes.
-        }
-        Expression::AwaitExpression(a) => walk_expression(&a.argument, ctx),
-        Expression::YieldExpression(y) => {
-            if let Some(arg) = &y.argument {
-                walk_expression(arg, ctx);
-            }
-        }
-        Expression::NewExpression(n) => {
-            walk_expression(&n.callee, ctx);
-            for arg in &n.arguments {
-                match arg {
-                    Argument::SpreadElement(s) => walk_expression(&s.argument, ctx),
-                    _ => {
-                        if let Some(e) = arg.as_expression() {
-                            walk_expression(e, ctx);
-                        }
-                    }
-                }
-            }
-        }
-        Expression::TaggedTemplateExpression(t) => {
-            walk_expression(&t.tag, ctx);
-            for expr in &t.quasi.expressions {
-                walk_expression(expr, ctx);
-            }
-        }
-        Expression::ChainExpression(c) => match &c.expression {
-            // An optional call (`rows()?.map((r) => …)`) is a call like any
-            // other: its function arguments are callbacks, not components. The
-            // JS backend's parent check sees the same CallExpression either
-            // way; this arm skipped the callback flags, so a `?.map` item param
-            // was registered as reactive props and its reads were wrapped.
-            ChainElement::CallExpression(call) => {
-                walk_expression(&call.callee, ctx);
-                walk_call_arguments(&call.arguments, ctx);
-            }
-            ChainElement::StaticMemberExpression(m) => walk_expression(&m.object, ctx),
-            ChainElement::ComputedMemberExpression(m) => {
-                walk_expression(&m.object, ctx);
-                walk_expression(&m.expression, ctx);
-            }
-            ChainElement::PrivateFieldExpression(p) => walk_expression(&p.object, ctx),
-            ChainElement::TSNonNullExpression(e) => walk_expression(&e.expression, ctx),
-        },
-        Expression::TSAsExpression(e) => walk_expression(&e.expression, ctx),
-        Expression::TSSatisfiesExpression(e) => walk_expression(&e.expression, ctx),
-        Expression::TSNonNullExpression(e) => walk_expression(&e.expression, ctx),
-        Expression::TSTypeAssertion(e) => walk_expression(&e.expression, ctx),
-        Expression::TSInstantiationExpression(e) => walk_expression(&e.expression, ctx),
-        _ => {}
+        Expression::JSXElement(el) => handle_jsx_element(el, ctx),
+        Expression::JSXFragment(frag) => walk_fragment_expr(frag, ctx),
+        Expression::ArrowFunctionExpression(arrow) => walk_arrow(arrow, ctx),
+        Expression::FunctionExpression(func) => walk_function_expr(func, ctx),
+        Expression::ClassExpression(class) => walk_class(class, ctx),
+        Expression::CallExpression(call) => walk_call(call, ctx),
+        // Every other expression, through the generic visitor: its children
+        // that need meaning (calls inside `?.` chains, functions, classes,
+        // JSX) come back through the overrides.
+        _ => oxc_ast_visit::walk::walk_expression(&mut GenericWalk { ctx }, expr),
     }
+}
+
+/// An expression-position fragment.
+fn walk_fragment_expr(frag: &JSXFragment, ctx: &mut Ctx) {
+    let old = ctx.parent_is_jsx;
+    let old_eager = ctx.parent_eager_mount;
+    // A fragment breaks the "direct parent is a component" relationship,
+    // as the JSX-child fragment arm of `walk_jsx_child` already says. An
+    // expression-position fragment (`{(r) => (<><dt/><dd/></>)}` under a
+    // `<For>` that is a component's sole child) inherited the outer
+    // component's flags, so each `<dt>` became `_lc(() => _tpl(…))`
+    // where JS `isSoleComponentChild` (parent is a fragment) says no.
+    let old_component = ctx.parent_is_component_jsx_element;
+    let old_sole_child = ctx.parent_component_has_sole_child;
+    ctx.parent_is_jsx = true;
+    ctx.parent_is_component_jsx_element = false;
+    ctx.parent_component_has_sole_child = false;
+    // A fragment parent is ALWAYS eager: its children are collected into
+    // the array a `jsx(Fragment, …)` / component call receives.
+    ctx.parent_eager_mount = true;
+    for child in &frag.children {
+        walk_jsx_child(child, ctx);
+    }
+    ctx.parent_is_jsx = old;
+    ctx.parent_is_component_jsx_element = old_component;
+    ctx.parent_component_has_sole_child = old_sole_child;
+    ctx.parent_eager_mount = old_eager;
+}
+
+/// A call: its callee, then its arguments as callbacks (see
+/// `walk_call_arguments`). Optional calls (`a?.(…)`) arrive here too.
+fn walk_call(call: &CallExpression, ctx: &mut Ctx) {
+    walk_expression(&call.callee, ctx);
+    walk_call_arguments(&call.arguments, ctx);
+}
+
+fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
+    // Consume the JSX-child-callback flag: a `<For>{(row) => …}</For>`
+    // render callback's parameter is a runtime item, NOT reactive
+    // props. Also consume the call-argument flag: a `.map`/`.filter`/
+    // any-callback argument arrow's param is likewise a runtime item.
+    // Clear both immediately so nested arrows inside the body still
+    // register their own props (mirrors JS `maybeRegisterComponentProps`
+    // skips for JSX-child render callbacks AND CallExpression args).
+    let is_jsx_child_cb = ctx.in_jsx_child_callback;
+    let is_callback_arg = ctx.in_callback_argument;
+    ctx.in_jsx_child_callback = false;
+    ctx.in_callback_argument = false;
+    // A capitalized `const X = () => …` (read before the props arm takes it).
+    let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
+    if !is_jsx_child_cb && !is_callback_arg {
+        maybe_register_component_props_arrow(arrow, ctx);
+    }
+    let old = ctx.parent_is_jsx;
+    let old_eager = ctx.parent_eager_mount;
+    ctx.parent_is_jsx = false;
+    // An arrow BODY is a new statement/expression context: a JSX element
+    // there has an arbitrary AST parent (return statement, declarator),
+    // never a component's argument list. Mirrors the JS predicate
+    // returning false for any non-JSX parent.
+    ctx.parent_eager_mount = false;
+    // Track signal name shadowing for scope awareness
+    let shadows = if !ctx.signal_vars.is_empty() {
+        let s = find_shadowing_names_arrow(arrow, ctx);
+        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
+        s
+    } else { vec![] };
+    let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
+        let s = find_shadowing_jsx_fn_names_arrow(arrow, ctx);
+        for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
+        s
+    } else { vec![] };
+    let outer_depth = enter_component_body(is_component, ctx);
+    walk_arrow_body(arrow, ctx);
+    ctx.callback_depth = outer_depth;
+    for name in &shadows { ctx.shadowed_signals.remove(name); }
+    for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
+    ctx.parent_is_jsx = old;
+    ctx.parent_eager_mount = old_eager;
+}
+
+/// Any `Function` node the walk reaches: a declaration (statement, `export`,
+/// `export default`, `declare function`) or an expression (a function
+/// expression, an object or class method's value).
+fn walk_function(func: &Function, ctx: &mut Ctx) {
+    match func.r#type {
+        FunctionType::FunctionDeclaration | FunctionType::TSDeclareFunction => {
+            walk_function_decl(func, ctx)
+        }
+        FunctionType::FunctionExpression | FunctionType::TSEmptyBodyFunctionExpression => {
+            walk_function_expr(func, ctx)
+        }
+    }
+}
+
+fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
+    maybe_register_component_props_fn(func, ctx);
+    maybe_register_jsx_fn_decl(func, ctx);
+    let shadows = if !ctx.signal_vars.is_empty() {
+        let s = find_shadowing_names(func, ctx);
+        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
+        s
+    } else { vec![] };
+    let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
+        let s = find_shadowing_jsx_fn_names(func, ctx);
+        for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
+        s
+    } else { vec![] };
+    let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
+    walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
+    ctx.callback_depth = outer_depth;
+    for name in &shadows { ctx.shadowed_signals.remove(name); }
+    for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
+}
+
+fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
+    // Function-EXPRESSION components (`const C = function (props) { … }`)
+    // register reactive props exactly like the arrow arm — the JS backend
+    // treats them as components, so Rust must too (parity; pre-fix their
+    // props were baked STATIC). Honour the JSX-child-callback guard so a
+    // `<For>{function (row) { … }}</For>` render callback's param is NOT
+    // mistaken for reactive props. Also honour the call-argument guard
+    // (`arr.map(function (item) { … })`) for the same reason.
+    let is_jsx_child_cb = ctx.in_jsx_child_callback;
+    let is_callback_arg = ctx.in_callback_argument;
+    ctx.in_jsx_child_callback = false;
+    ctx.in_callback_argument = false;
+    // A capitalized `const X = function (…) {…}` (read before the props arm takes it).
+    let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
+    if !is_jsx_child_cb && !is_callback_arg {
+        maybe_register_component_props_fn(func, ctx);
+    }
+    let old = ctx.parent_is_jsx;
+    let old_eager = ctx.parent_eager_mount;
+    ctx.parent_is_jsx = false;
+    // See the arrow arm — a function BODY is a fresh statement context.
+    ctx.parent_eager_mount = false;
+    let shadows = if !ctx.signal_vars.is_empty() {
+        let s = find_shadowing_names(func, ctx);
+        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
+        s
+    } else { vec![] };
+    let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
+        let s = find_shadowing_jsx_fn_names(func, ctx);
+        for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
+        s
+    } else { vec![] };
+    let outer_depth = enter_component_body(is_component, ctx);
+    walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
+    ctx.callback_depth = outer_depth;
+    for name in &shadows { ctx.shadowed_signals.remove(name); }
+    for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
+    ctx.parent_is_jsx = old;
+    ctx.parent_eager_mount = old_eager;
 }
 
 /// Walk a call's arguments, flagging each DIRECT function argument as a
@@ -5928,6 +5767,7 @@ fn walk_arrow_body(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
         let mut names = Vec::new();
         fn_param_names(&arrow.params, &mut names);
         pd_hide(ctx, &names);
+        walk_params(&arrow.params, ctx);
         walk_expression(e, ctx);
         pop_prop_derived_scope(ctx, mark);
         return;
