@@ -31,7 +31,7 @@ import {
 import { _rdNoteRead } from './binding-targets'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _ownerScope } from './scope'
-import { _addDirect, _removeDirect, signal } from './signal'
+import { _addDirect, _removeDirect } from './signal'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -517,19 +517,3 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
   _ownerScope()?.add(node)
   return read as unknown as Computed<T>
 }
-
-/**
- * Hidden-class anchor: one signal read by one computed, held by the tracking
- * frame for the module's lifetime. A signal and a computed are closures given a
- * prototype (`setPrototypeOf`) and then fields, and V8 holds the hidden classes
- * that produces only weakly. When every signal and computed of a graph is
- * disposed and collected, those classes die with them, and every optimized
- * function that embedded them (the read, `link`, `propagate`, the write and
- * computed refresh paths) deoptimizes and compiles again for the next graph.
- * Keeping one live instance of each, with an edge between them, keeps the
- * classes and their generalized field types. Without it, a fresh graph after
- * a full teardown ran 2x slower (js-reactivity-benchmark S
- * updateComputations1000to1: 4.2 ms vs 2.2 ms). Production only: in a
- * development build the reactive devtools would list it as an app node.
- */
-if (process.env.NODE_ENV === 'production') (_t.a = computed(signal(0)))()

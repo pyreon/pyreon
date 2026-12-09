@@ -199,8 +199,6 @@ interface TrackingFrame {
    * created in there is owned by, for its depth (`_ownerStamp`).
    */
   u: Subscriber | null
-  /** The hidden-class anchor computed.ts keeps alive (see the end of that file). */
-  a?: () => unknown
 }
 
 export const _t: TrackingFrame = { e: null, n: null, u: null }
