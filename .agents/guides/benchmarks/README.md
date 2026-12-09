@@ -155,6 +155,15 @@ The one implementation of the A/B protocol; do not hand-roll a queue script. `ru
 - `bench.ts` refuses a non-isolated page or a timer coarser than 20 µs and any arm that fails the gate, and its report prints `NOT PUBLISHABLE` for load above 4, a missing arm, lowered knobs, a non-default throttle, a dirty tree, the workspace pyreon source, or a retried probe.
 - A change to an arm follows its framework's docs (named in its `arm.json`), keeps `CONTRACT.md` and passes the gate; no arm-specific tuning, Pyreon included.
 
+### Third-party reactivity gate: js-reactivity-benchmark (manual)
+
+**Reactivity claims (signals, computeds, effects) cite this run first**; the in-repo `scripts/bench/core/reactivity.ts` is the author-written second source. A Pyreon reactivity PR that changes propagation, linking, computed evaluation or node layout runs it before merge, against its main parent, and its PR body carries the table: third-party first, every test where the PR is behind main or behind the best rival listed.
+
+- **Harness, pinned**: the `transitive-bullshit/js-reactivity-benchmark` fork at `b79242895c35307da995dd271d6f1b570472a826` (Vite SSR bundle, every framework × suite in a fresh worker process, min of 3 samples per test, forced `gc()` between samples). Apply `references/jsrb-harness.diff` and change nothing else: it registers the Pyreon adapter (`src/frameworks/pyreon.ts`: public API only, `effectScope()` as the build owner) and adds an ESM fallback to the harness's version lookup (Pyreon ships no `require` condition). Point `@pyreon/reactivity` at a `bun pm pack` tarball of each arm's built `lib/`, `pnpm build` once per arm and keep the `dist/` per arm.
+- **Run**: under the heavy lock (`HEAVY_TIMEOUT=900`; a full run is ~7 min), starting only at load1 < 4, `node --expose-gc dist-<main>/index.js` for the whole set (rivals and main in one run), then `dist-<pr>/index.js --framework pyreon`. Three runs; report the median of the three per-run values and the spread. Never run two arms concurrently.
+- **Read it right**: it times the S suite's update cases on a fresh graph after a full teardown and `gc()`, so it sees costs a warm in-process loop never does (V8 hidden classes dying with the last node, see the anti-pattern "Letting the last signal and computed die"). Its run order is fixed, so a test's JIT context includes every case before it; reproduce a regression in the same suite order before profiling it in isolation (`update1000to1` was 4 ms for BOTH main and the draft in isolation, 1.85 vs 4 ms in suite order).
+- The in-repo bench carries three of its shapes (`unstable`, `manyToOne`, `createComputed`) for fast iteration; they do not replace the run above.
+
 ### Fairness rules for competitor arms
 
 - Every arm builds row data with the same helper, outside the timed window.

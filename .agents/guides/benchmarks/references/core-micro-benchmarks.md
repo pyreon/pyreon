@@ -42,6 +42,7 @@ Standings are in `BENCHMARKS.md` §8. Pyreon leads effect propagation and batchi
 - **Wide fan-out** is engine-dependent: a loss on V8 (1.76× behind Preact) and a narrow lead on JSC (1.09×). Its sign is sensitive to machine load; check both engines before calling it a regression or a win.
 - Memory: signal 152 B, + computed 913 B, + effect 929 B. Effect-queue flags are created lazily, so idle effects stay lean.
 - Compiled apps use `_bindText` direct-subscriber bindings, not raw `effect()`, which is why DOM `partial update` wins while this bench's raw-effect rows are closer.
+- **js-reactivity-benchmark shapes** (`unstable`, `manyToOne`, `createComputed`, added 2026-12-09) run over one primitive adapter (`ShapePrims`) for Pyreon, Preact, alien-signals, Solid and Vue. First `--quick --runtime node` reading on the link-graph draft (2 processes, load 4–8, provisional): `unstable` Pyreon-bundled 22.2 µs vs Preact 19.6, alien 21.2, Vue 27.1; `manyToOne` Pyreon-bundled 52 µs, fastest (alien 80, Preact and Vue 128); `createComputed` Pyreon-bundled 27 µs vs Preact, alien and Vue ~12 µs. The creation gap is the callable's `setPrototypeOf` (the same cost as signal creation above) plus registering each computed with its scope, which those three do not do. The third-party run (README, "Third-party reactivity gate") is the source to quote.
 
 ### Process count and CI (2026-11-25)
 

@@ -142,6 +142,17 @@ const WIDTH = 100
 /** Depth of the computed chain behind the equality-cutoff gate in `cutoff`. */
 const CUTOFF_DEPTH = 10
 
+/** Sources behind the one computed in `manyToOne`. */
+const MANY = 1000
+/** Groups per shape in `createComputed`. */
+const CREATE_GROUPS = 25
+const CREATE_SHAPES = [
+  [1, 1],
+  [1, 4],
+  [4, 1],
+] as const
+const SHAPE_LIBS: Lib[] = ['pyreon', 'pyreonFolded', 'preact', 'alien', 'solid', 'vue']
+
 const SECTIONS: Section[] = [
   {
     id: 'crw',
@@ -191,6 +202,35 @@ const SECTIONS: Section[] = [
     label: `1→${WIDTH} effects`,
     libs: LIBS,
   },
+  // Shapes from the community js-reactivity-benchmark (the primary source for
+  // reactivity claims; see .agents/guides/benchmarks/README.md, "Third-party
+  // reactivity gate"). Written once over a small primitive adapter
+  // (`ShapePrims`); the rivals that jsrb also runs and that need no scheduler
+  // flush take part.
+  {
+    // kairo "unstable": a computed whose branch flips on every write and
+    // re-reads its sources 20 times per run.
+    id: 'unstable',
+    title: 'Unstable Dependencies (branch flips every write, 20 repeated reads, 100 updates)',
+    label: 'unstable deps',
+    libs: SHAPE_LIBS,
+  },
+  {
+    // S "updateComputations1000to1": one unobserved computed over 1000 signals.
+    id: 'manyToOne',
+    title: `Many-to-One (${MANY} signals → 1 unobserved computed, 10 updates)`,
+    label: `${MANY}→1 computed`,
+    libs: SHAPE_LIBS,
+  },
+  {
+    // S "createComputations" 1:1, 1:4 and 4:1, built and torn down per run, so
+    // the teardown → rebuild path (hidden classes dying with the last node) is
+    // inside the timed work.
+    id: 'createComputed',
+    title: `Create Computeds (1:1, 1:4, 4:1 × ${CREATE_GROUPS} groups, read once, torn down)`,
+    label: 'create computeds',
+    libs: SHAPE_LIBS,
+  },
   {
     id: 'store',
     title: 'Store Read + Write (Pyreon only)',
@@ -213,6 +253,7 @@ function expectEq(what: string, got: number, want: number): void {
 }
 
 async function buildCase(section: string, lib: Lib): Promise<Case> {
+  if (SHAPE_SECTIONS.has(section)) return shapeCase(section, await shapePrims(lib))
   if (lib === 'pyreon' || lib === 'pyreonFolded') {
     const base = lib === 'pyreon' ? resolve(ROOT, 'packages/core/reactivity/lib') : process.env[FOLDED_ENV]!
     const R = await import(pathToFileURL(resolve(base, 'index.js')).href)
@@ -302,6 +343,183 @@ interface SvelteRunes {
   derive: (fn: () => number) => { readonly value: number }
   root: (fn: () => void) => () => void
   watch: (fn: () => void) => void
+}
+
+// ─── js-reactivity-benchmark shapes over one primitive adapter ──────────────
+
+const SHAPE_SECTIONS = new Set(['unstable', 'manyToOne', 'createComputed'])
+
+interface ShapeSource {
+  r: () => number
+  w: (v: number) => void
+}
+/** The primitives the jsrb shapes need, in each library's documented API. */
+interface ShapePrims {
+  sig: (v: number) => ShapeSource
+  comp: (fn: () => number) => () => number
+  /** Runs `fn` in an owner the library can dispose; returns the disposer. */
+  build: (fn: () => void) => () => void
+}
+
+async function shapePrims(lib: Lib): Promise<ShapePrims> {
+  switch (lib) {
+    case 'pyreon':
+    case 'pyreonFolded': {
+      const base = lib === 'pyreon' ? resolve(ROOT, 'packages/core/reactivity/lib') : process.env[FOLDED_ENV]!
+      const R = await import(pathToFileURL(resolve(base, 'index.js')).href)
+      return {
+        sig: (v) => {
+          const s = R.signal(v)
+          return { r: s, w: (x) => s.set(x) }
+        },
+        comp: (fn) => R.computed(fn),
+        build: (fn) => {
+          const scope = R.effectScope()
+          scope.runInScope(fn)
+          return () => scope.stop()
+        },
+      }
+    }
+    case 'preact': {
+      const P = await import('@preact/signals-core')
+      return {
+        sig: (v) => {
+          const s = P.signal(v)
+          return { r: () => s.value, w: (x) => (s.value = x) }
+        },
+        comp: (fn) => {
+          const c = P.computed(fn)
+          return () => c.value
+        },
+        // No owner: an unobserved computed holds nothing once unreferenced.
+        build: (fn) => {
+          fn()
+          return () => {}
+        },
+      }
+    }
+    case 'alien': {
+      const A = await import('alien-signals')
+      return {
+        sig: (v) => {
+          const s = A.signal(v)
+          return { r: s, w: (x) => s(x) }
+        },
+        comp: (fn) => A.computed(fn),
+        build: (fn) => A.effectScope(fn),
+      }
+    }
+    case 'solid': {
+      // @ts-expect-error — deliberate deep import of Solid's BROWSER build (no types at this path).
+      const S = await import('solid-js/dist/solid.js')
+      return {
+        sig: (v) => {
+          const [get, set] = S.createSignal(v)
+          return { r: get, w: (x) => set(x) }
+        },
+        comp: (fn) => S.createMemo(fn),
+        build: (fn) =>
+          S.createRoot((dispose: () => void) => {
+            fn()
+            return dispose
+          }),
+      }
+    }
+    case 'vue': {
+      const V = await import('@vue/reactivity')
+      return {
+        sig: (v) => {
+          const s = V.shallowRef(v)
+          return { r: () => s.value, w: (x) => (s.value = x) }
+        },
+        comp: (fn) => {
+          const c = V.computed(fn)
+          return () => c.value
+        },
+        build: (fn) => {
+          const scope = V.effectScope()
+          scope.run(fn)
+          return () => scope.stop()
+        },
+      }
+    }
+  }
+  throw new Error(`[reactivity] no shape adapter for ${lib}`)
+}
+
+function shapeCase(section: string, P: ShapePrims): Case {
+  switch (section) {
+    case 'unstable': {
+      // Body from js-reactivity-benchmark kairo/unstable (pulled instead of
+      // observed by an effect, so no library needs a scheduler flush).
+      const head = P.sig(0)
+      const double = P.comp(() => head.r() * 2)
+      const inverse = P.comp(() => -head.r())
+      const current = P.comp(() => {
+        let result = 0
+        for (let i = 0; i < 20; i++) result += head.r() % 2 ? double() : inverse()
+        return result
+      })
+      let k = 0
+      return {
+        run: () => {
+          let ok = 0
+          for (let i = 0; i < 100; i++) {
+            const v = ++k
+            head.w(v)
+            if (current() === 20 * (v % 2 ? 2 * v : -v)) ok++
+          }
+          return ok
+        },
+        check: (v) => expectEq('unstable (correct reads of 100)', v, 100),
+      }
+    }
+    case 'manyToOne': {
+      const sources = Array.from({ length: MANY }, () => P.sig(1))
+      const sum = P.comp(() => {
+        let t = 0
+        for (let i = 0; i < MANY; i++) t += sources[i]!.r()
+        return t
+      })
+      sum()
+      let k = 1
+      return {
+        run: () => {
+          let ok = 0
+          for (let i = 0; i < 10; i++) {
+            sources[0]!.w(++k)
+            if (sum() === k + MANY - 1) ok++
+          }
+          return ok
+        },
+        check: (v) => expectEq('manyToOne (correct reads of 10)', v, 10),
+      }
+    }
+    case 'createComputed':
+      return {
+        run: () => {
+          let total = 0
+          const dispose = P.build(() => {
+            for (const [inputs, outputs] of CREATE_SHAPES) {
+              const sources = Array.from({ length: CREATE_GROUPS * inputs }, () => P.sig(1))
+              for (let g = 0; g < CREATE_GROUPS; g++)
+                for (let o = 0; o < outputs; o++) {
+                  const c = P.comp(() => {
+                    let t = 0
+                    for (let i = 0; i < inputs; i++) t += sources[g * inputs + i]!.r()
+                    return t
+                  })
+                  total += c()
+                }
+            }
+          })
+          dispose()
+          return total
+        },
+        check: (v) => expectEq('createComputed (sum of every computed)', v, CREATE_GROUPS * 9),
+      }
+  }
+  throw new Error(`unknown shape section ${section}`)
 }
 
 const SUM_0_99 = 4950
