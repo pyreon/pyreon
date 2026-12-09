@@ -32,25 +32,43 @@ export default function NewPostPage() {
 
       <form onSubmit={(e: Event) => form.handleSubmit(e)}>
         <div class="form-field">
-          <label for="title">Title</label>
-          <input
-            id="title"
-            {...(form.register('title') as any)}
-          />
+          <label {...form.labelProps('title')}>Title</label>
+          <input {...form.register('title')} />
+          <span
+            style="color: var(--c-danger); font-size: 0.85rem;"
+            {...form.errorProps('title')}
+          >
+            {() => {
+              // Read both signals every time, so a later error still repaints.
+              const error = form.fields.title.error()
+
+              return form.fields.title.touched() ? (error ?? '') : ''
+            }}
+          </span>
         </div>
         <div class="form-field">
-          <label for="body">Body</label>
+          <label {...form.labelProps('body')}>Body</label>
           <textarea
-            id="body"
             rows={6}
-            {...(form.register('body') as any)}
+            {...form.register('body')}
           />
+          <span
+            style="color: var(--c-danger); font-size: 0.85rem;"
+            {...form.errorProps('body')}
+          >
+            {() => {
+              // Read both signals every time, so a later error still repaints.
+              const error = form.fields.body.error()
+
+              return form.fields.body.touched() ? (error ?? '') : ''
+            }}
+          </span>
         </div>
         <div class="form-field">
           <label class="checkbox-label">
             <input
               type="checkbox"
-              {...(form.register('published', { type: 'checkbox' }) as any)}
+              {...form.register('published', { type: 'checkbox' })}
             />
             Published
           </label>

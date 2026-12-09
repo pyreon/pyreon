@@ -6,7 +6,7 @@ A [Pyreon Zero](https://pyreon.dev/docs/zero) blog — markdown posts, static si
 
 ```bash
 bun install
-bun run dev          # → http://localhost:3000
+bun run dev # → http://localhost:3000
 ```
 
 ## What's in this project
@@ -44,15 +44,17 @@ It appears in the listing, on its tag pages and in the RSS feed, and gets its ow
 
 ## Scripts
 
-| Command           | What it does                                                 |
-| ----------------- | ------------------------------------------------------------ |
-| `bun run dev`     | Dev server with HMR                                          |
-| `bun run build`   | Pre-render the index, every post and tag page → static HTML  |
-| `bun run preview` | Serve the production build locally                           |
-| `bun run doctor`  | Audit the project (lint + types + perf budgets)              |
-| `bun run lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset     |
-| `bun run format`  | Format with oxfmt (`oxfmt.config.ts`)                        |
-| `bun run fix`     | Format, then apply every lint autofix (blank lines, imports) |
+| Script    | What it does                                                 |
+| --------- | ------------------------------------------------------------ |
+| `dev`     | Dev server with HMR                                          |
+| `build`   | Pre-render the index, every post and tag page → static HTML  |
+| `preview` | Serve the production build locally                           |
+| `doctor`  | Audit the project (lint + types + perf budgets)              |
+| `lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset     |
+| `format`  | Format with oxfmt (`oxfmt.config.ts`)                        |
+| `fix`     | Format, then apply every lint autofix (blank lines, imports) |
+
+Run each with `bun run <script>`.
 
 ## Deploying
 

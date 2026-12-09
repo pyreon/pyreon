@@ -1165,25 +1165,54 @@ onMount(() => push.start((handlers) => {
       name: 'usePayments',
       kind: 'hook',
       signature:
-        '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsLoaded(p[]): void; purchaseStarted(id): void; purchaseSucceeded(id): void; purchaseFailed(err): void; restored(ids): void; connect(actions): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
+        '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsStarted(): PyreonProductsLoad; productsLoaded(load, products): void; productsFailed(load, failure: string): void; purchaseStarted(id): PyreonPurchase; purchaseSucceeded(purchase): void; purchaseFailed(purchase, failure: string): void; restoreStarted(): PyreonRestore; restored(restore, ids): void; restoreFailed(restore, failure: string): void; entitled(ids): void; connect(register: () => { purchase(purchase: PyreonPurchase): void; restore(restore: PyreonRestore): void }): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
       summary:
-        'In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` route through them after entering the purchasing state. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. `connectStore(productIds)` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (`Product.products(for:)` in the given order, `Product.purchase()` with verified transactions finished, ownership from `Transaction.currentEntitlements` at connect and on `restore()`, `Transaction.updates` for the container lifetime), proven on the iOS Simulator against a local `.storekit` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): `connectStore` sets `error` and the compiler warns. The web has no platform store: `connectStore` sets `error` and warns once in development.',
-      example: `// The platform store (StoreKit 2 on iOS):
-const pay = usePayments()
-<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Open the store</Button>
+        "In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Android, mirroring the native `PyreonPayments` container. The purchase MECHANISM (StoreKit/Play Billing natively; Stripe/Paddle/the Payment Request API on web) is async and app-orchestrated — `connect(() => actions)` hands the container your `{ purchase, restore }` implementations, and `purchase(id)`/`restore()` start the operation and hand it to them. `purchase(id)` is a TOTAL no-op when not connected — it does not even enter the purchasing state. `connect` is idempotent (a second call while already connected is a no-op). EVERY RESULT NAMES ITS OPERATION. Three operation kinds each start with a token: `purchaseStarted(id)` returns a `PyreonPurchase`, `restoreStarted()` a `PyreonRestore`, `productsStarted()` a `PyreonProductsLoad`. `purchase(id)`/`restore()` hand the token to your action, which reports with it: `purchaseSucceeded(p)`, `purchaseFailed(p, failure)`, `restored(r, ids)`, `restoreFailed(r, failure)`, `productsLoaded(l, products)`, `productsFailed(l, failure)`; ownership no user asked for (a purchase made elsewhere, launch-time entitlements) goes to `entitled(ids)`, which changes nothing else. ONE RULE FOR ALL THREE KINDS: a result of an operation that a newer operation of the same kind superseded is dropped, except the ownership a success grants (a fact). So `purchasing` belongs to the latest purchase; an older purchase's, restore's or catalog's late failure never writes `error`, and a superseded catalog never replaces a newer one. `error` is cleared only by a new purchase starting, by the latest restore when no failure was recorded AFTER it began, by the latest catalog when the error is a catalog failure, and by a purchase success for the same product as the failed purchase that reported it (Ask to Buy: pending, then the approval; or an earlier attempt that succeeded late). A token this container did not issue (another container's; on the web also a hand-built object, since the token types are nominal and cannot be constructed there) is ignored with a `[Pyreon] usePayments.<method>` warning — in development on the web, in debug builds on iOS, on stderr in every build on Android (the runtime cannot see `BuildConfig.DEBUG`); a stale token it did issue is ignored silently. `ownedProductIds` only grows, so a refund or an expired subscription stays owned until the container is recreated. Failures are strings on the web; the native runtimes take a message too (and their own `Error`/`Throwable`). `price` is a pre-formatted STRING (the store formats it per storefront) on every target. `connectStore(productIds)` connects the PLATFORM store with no app code: on iOS it is StoreKit 2 (`Product.products(for:)` in the given order, `Product.purchase()` with verified transactions finished, ownership from `Transaction.currentEntitlements` at connect and on `restore()`, `Transaction.updates` for the container lifetime, an approval completing the purchase StoreKit left pending), proven on the iOS Simulator against a local `.storekit` configuration. Android has no Google Play Billing edge yet (testing Billing needs a Play Console account): `connectStore` sets `error` and the compiler warns. The web has no platform store: `connectStore` sets `error` and warns once in development.",
+      example: `// Your own provider. Each action reports its result WITH the operation it was handed.
+// (Native: lowering this object literal to PyreonPaymentActions is tracked in #5105.)
+declare const store: {
+  buy(productId: string): Promise<void>
+  restorePurchases(): Promise<string[]>
+}
 
-// Your own provider (any target):
-onMount(() => pay.connect({
-  purchase: (id) => store.buy(id).then(() => pay.purchaseSucceeded(id)).catch((e) => pay.purchaseFailed(e)),
-  restore: () => store.restorePurchases().then((ids) => pay.restored(ids)),
-}))
-<Button disabled={() => pay.owns('pro')} onPress={() => pay.purchase('pro')}>Buy Pro — {product.price}</Button>`,
+function Paywall() {
+  const pay = usePayments()
+  onMount(() =>
+    pay.connect(() => ({
+      purchase: (p) =>
+        store.buy(p.productId).then(
+          () => pay.purchaseSucceeded(p),
+          (e: unknown) => pay.purchaseFailed(p, String(e)),
+        ),
+      restore: (r) =>
+        store.restorePurchases().then(
+          (ids) => pay.restored(r, ids),
+          (e: unknown) => pay.restoreFailed(r, String(e)),
+        ),
+    })),
+  )
+
+  return (
+    <div>
+      <button onClick={() => pay.purchase('pro')}>{pay.purchasing === 'pro' ? 'Buying…' : 'Buy Pro'}</button>
+      <button onClick={() => pay.restore()}>Restore purchases</button>
+      <p>{pay.owns('pro') ? 'Pro unlocked' : pay.error}</p>
+    </div>
+  )
+}
+
+// The platform store (StoreKit 2 on iOS) needs no actions: pay.connectStore(['pro', 'coins'])`,
       mistakes: [
-        'Calling `purchase(id)` before `connect(actions)` — it is a total no-op (does not even set `purchasing`) rather than an error, so a missing `connect()` call silently does nothing',
-        'Assuming `purchaseSucceeded` clears `error` — it does not; only `productsLoaded`/`purchaseStarted`/`restored` clear it',
+        'Calling `purchase(id)` before `connect(() => actions)` — it is a total no-op (does not even set `purchasing`) rather than an error, so a missing `connect()` call silently does nothing',
+        'Passing the actions object to `connect` — it takes a REGISTER function, `connect(() => ({ purchase, restore }))`, called once',
+        'Reporting a result without its operation — `purchaseSucceeded`/`purchaseFailed` take the `PyreonPurchase` your `purchase` action was handed, `restored`/`restoreFailed` the `PyreonRestore`, and `productsLoaded`/`productsFailed` the `PyreonProductsLoad` from `productsStarted()`; that is how a late result of a superseded operation is kept from ending a newer purchase or overwriting its error',
+        'Reporting with a token from another `usePayments()`, or (on the web) a hand-built object — the result is ignored with a warning; report with the token your action was handed. Shared source cannot construct a token on any target; native app code can reach the internal constructors (the runtime compiles into the app module), and such a token belongs to no container, so it is ignored the same way',
+        'Reporting a restore failure through `purchaseFailed` — use `restoreFailed(r, failure)`, which records the failure without touching a purchase in flight',
+        'Applying launch-time or elsewhere-made ownership with `restored` — use `entitled(ids)`; it only adds ownership, so it cannot clear the failure of a purchase made while it ran (#5080)',
+        'Expecting a refund or an expired subscription to drop ownership — `ownedProductIds` only grows; recreate the container to re-read entitlements',
         'Carrying `price` as a number and formatting it yourself — it is already a localized, pre-formatted string on every target; reformatting risks disagreeing with the storefront',
-        'Expecting `connectStore` to work on Android or the web — it is StoreKit 2 on iOS only; Android reports the missing Play Billing edge in `error` (and the compiler warns), the web reports that it has no platform store. Wire those targets through `connect(actions)`',
-        'Calling `connectStore` after `connect(actions)` (or the reverse) — both are idempotent connects, so the second one is a no-op',
+        'Expecting `connectStore` to work on Android or the web — it is StoreKit 2 on iOS only; Android reports the missing Play Billing edge in `error` (and the compiler warns), the web reports that it has no platform store. Wire those targets through `connect(() => actions)`',
+        'Calling `connectStore` after `connect(() => actions)` (or the reverse) — both are idempotent connects, so the second one is a no-op',
       ],
       seeAlso: ['useAuth', 'useSecureStorage', 'useBackgroundTasks'],
     },

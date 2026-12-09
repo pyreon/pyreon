@@ -1,20 +1,14 @@
 import { matchLocale as matchPreferredLocale } from '@pyreon/i18n/core'
 import { isClient } from '@pyreon/reactivity'
 import { getActiveRouter } from '@pyreon/router'
-import {
-  currentLocaleStore,
-  localeSignal,
-  registeredI18nConfig,
-} from './i18n-routing-state'
+import { localeSignal, registeredI18nConfig } from './i18n-routing-state'
 import type { FileRoute } from './types'
 import { matchLocale, validateLocale } from './i18n-locale-guards'
 
-// PR-S7: the per-request locale store bridge, the registered i18n config and
-// the module locale signal live in `i18n-routing-state.ts`, so the
-// `_`-prefixed setters the server-only ALS module and the generated routes
-// module call are not exports of this public entry (they are on
-// `@pyreon/zero/internal`). See that file for the full rationale.
-export type { LocaleStore } from './i18n-routing-state'
+// The registered i18n config and the module locale signal live in
+// `i18n-routing-state.ts`, so the `_`-prefixed setter the generated routes
+// module calls is not an export of this public entry (it is on
+// `@pyreon/zero/internal`).
 export { localeSignal } from './i18n-routing-state'
 
 // ─── Localized routing ─────────────────────────────────────────────────────
@@ -28,12 +22,11 @@ export { localeSignal } from './i18n-routing-state'
 //    load AND `ssg-plugin.ts`'s pre-render path expansion. Wired via the
 //    `i18n?: I18nRoutingConfig` field on `ZeroConfig`.
 //
-// 2. **Request-time locale detection** — the `i18nRouting()` Vite plugin
-//    below attaches a middleware that reads `Accept-Language` / cookies,
-//    sets the `localeSignal` for `useLocale()`, and redirects root
-//    requests to the detected locale. Independent from (1) — `i18nRouting()`
-//    only handles middleware; route duplication happens via
-//    `expandRoutesForLocales` regardless of whether this plugin is mounted.
+// 2. **Request-time locale negotiation** — `locale-negotiation.ts`, a step of
+//    the shared request pipeline (dev and production), redirects a visitor
+//    at the site root to the locale their cookie or `Accept-Language` asks
+//    for. Configured by the same `zero({ i18n })` (`detectLocale`,
+//    `cookieName`).
 //
 // Examples (with `locales: ["en","de","cs"]`, `defaultLocale: "en"`):
 // - `prefix-except-default` (default): `/about` (en, unprefixed) +
@@ -43,10 +36,9 @@ export { localeSignal } from './i18n-routing-state'
 //
 // Usage:
 //   // vite.config.ts
-//   import zero, { i18nRouting } from "@pyreon/zero/server"
-//   const i18n = { locales: ["en","de","cs"], defaultLocale: "en" }
+//   import zero from "@pyreon/zero/server"
 //   export default {
-//     plugins: [pyreon(), zero({ i18n }), i18nRouting(i18n)],
+//     plugins: [pyreon(), zero({ i18n: { locales: ["en","de","cs"], defaultLocale: "en" } })],
 //   }
 
 export interface I18nRoutingConfig {
@@ -394,11 +386,10 @@ export function createLocaleContext(
 /**
  * Read the current locale.
  *
- * Resolution order: the dev middleware's per-request store (`AsyncLocalStorage`);
- * then — when `zero({ i18n })` is configured — the locale prefix of the
- * CURRENT URL (the router's current route, else `location.pathname`), which
- * gives production SSR, SSG and the hydrating client the same answer; then the
- * module signal (no i18n config registered). Reactive on the client.
+ * With `zero({ i18n })` configured, the locale prefix of the CURRENT URL
+ * (the router's current route, else `location.pathname`), which gives dev
+ * and production SSR, SSG and the hydrating client the same answer; without
+ * it, the module signal. Reactive on the client.
  *
  * @example
  * ```tsx
@@ -406,8 +397,6 @@ export function createLocaleContext(
  * ```
  */
 export function useLocale(): string {
-  const perRequest = currentLocaleStore()
-  if (perRequest) return perRequest.get()
   // The URL is the source of truth once the i18n config is known (registered
   // by the generated routes module on BOTH server and client). Reading the
   // router's current route is tracked, so a reactive caller re-runs on a
@@ -453,10 +442,6 @@ export function setLocale(
   config: I18nRoutingConfig,
 ): void {
   const resolved = matchLocale(locale, config.locales) ?? locale
-  const perRequest = currentLocaleStore()
-  if (perRequest) {
-    perRequest.set(resolved)
-  }
   localeSignal.set(resolved)
 
   if (!isClient) return

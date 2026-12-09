@@ -464,9 +464,19 @@ function detectNonLiteralRevalidateExport(
         }
         for (const decl of node.declarationList.declarations) {
           if (!ts.isIdentifier(decl.name) || decl.name.text !== 'revalidate') continue
-          const init = decl.initializer
-          if (!init) continue
-          // Accept NumericLiteral and `false` keyword.
+          if (!decl.initializer) continue
+          // Accept a number literal and `false`, through `as const` /
+          // `satisfies` / `!` / `<T>` / parentheses (zero's reader unwraps them too).
+          let init: ts.Expression = decl.initializer
+          while (
+            ts.isAsExpression(init) ||
+            ts.isSatisfiesExpression(init) ||
+            ts.isParenthesizedExpression(init) ||
+            ts.isNonNullExpression(init) ||
+            ts.isTypeAssertionExpression(init)
+          ) {
+            init = init.expression
+          }
           if (ts.isNumericLiteral(init)) continue
           if (init.kind === ts.SyntaxKind.FalseKeyword) continue
           // Anything else is a non-literal that PR I's extractor skips.
@@ -474,9 +484,9 @@ function detectNonLiteralRevalidateExport(
             code: 'non-literal-revalidate-export',
             message:
               `\`export const revalidate\` must be a NUMERIC LITERAL (e.g. \`60\`, \`3600\`) or ` +
-              `\`false\` — non-literal expressions (variable references, math, function calls, ` +
-              `template literals) are silently dropped from the build-time ISR manifest (PR I's ` +
-              `extractLiteralExport limitation). Inline the value: \`export const revalidate = 60\`.`,
+              `\`false\` — anything else (a variable reference, math, a call, a string) is a build ` +
+              `error in @pyreon/zero, which reads the value without running the module. Inline ` +
+              `it: \`export const revalidate = 60\`.`,
             location: makeLocation(file, source, init, rootForRel),
           })
         }

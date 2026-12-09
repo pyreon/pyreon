@@ -294,7 +294,7 @@ final class PyreonCounterUITests: XCTestCase {
         // simulator: a logging probe saw Right Arrow and Space reach both the
         // node and the canvas, and never those two keys, through `onKeyPress`
         // or a keyboard shortcut. The Android suite drives Enter and Escape.
-        app.buttons["native-flow-clear-selection"].firstMatch.tap()
+        app.buttons["native-flow-clear-selection"].firstMatch.tapWhenReady()
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "0"), object: selectedNodeCount)], timeout: 5), .completed)
         keyboardNode.typeKey(.space, modifierFlags: [])
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "1"), object: selectedNodeCount)], timeout: 5), .completed, "Space on the focused node did not select it")
@@ -307,7 +307,7 @@ final class PyreonCounterUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2"), object: selectedNodeCount)], timeout: 5), .completed, "Cmd+A did not select every node")
         canvas.typeKey("z", modifierFlags: .command)
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", positionBeforeKey), object: startPosition)], timeout: 5), .completed, "Cmd+Z did not undo the keyboard move (label: \(startPosition.label), expected \(positionBeforeKey))")
-        app.buttons["native-flow-clear-selection"].firstMatch.tap()
+        app.buttons["native-flow-clear-selection"].firstMatch.tapWhenReady()
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "0"), object: selectedNodeCount)], timeout: 5), .completed)
         app.descendants(matching: .any)["Native Flow Start"].firstMatch.tap()
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "1"), object: selectedNodeCount)], timeout: 5), .completed)
@@ -478,8 +478,8 @@ final class PyreonCounterUITests: XCTestCase {
         XCTAssertTrue(animateZoom.waitToExist(timeout: 5))
         animateZoom.tap()
         XCTAssertTrue(waitForNumber(zoom, 50, timeout: 1), "reducedMotion: true did not make the 3s zoom animation land instantly (label: \(zoom.label))")
-        app.buttons["native-flow-allow-motion"].firstMatch.tap()
-        app.buttons["native-flow-animate-zoom-back"].firstMatch.tap()
+        app.buttons["native-flow-allow-motion"].firstMatch.tapWhenReady()
+        app.buttons["native-flow-animate-zoom-back"].firstMatch.tapWhenReady()
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         let midFlight = Double(zoom.label)
         XCTAssertNotEqual(midFlight, 100, "with reduced motion off the 3s zoom animation jumped straight to its target")
@@ -569,7 +569,7 @@ final class PyreonCounterUITests: XCTestCase {
             "expected an empty coordinate before start(); got \(label.label)"
         )
 
-        app.buttons["Locate"].tap()
+        app.buttons["Locate"].tapWhenReady()
         // An interruption monitor fires on the next interaction AFTER the alert
         // appears, so the Locate tap alone cannot dismiss it. This nudge is what
         // actually triggers the handler.
@@ -1766,12 +1766,12 @@ final class PyreonCounterUITests: XCTestCase {
                 + "selection failed (raw template or english would render instead)"
         )
         XCTAssertTrue(app.staticTexts["0 Stücke"].exists, "initial plural (_other for 0) missing")
-        app.buttons["Increment"].tap()
+        app.buttons["Increment"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["1 Stück"].waitToExist(timeout: 5),
             "_one form did not select at count == 1"
         )
-        app.buttons["Increment"].tap()
+        app.buttons["Increment"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["2 Stücke"].waitToExist(timeout: 5),
             "_other form did not re-select at count == 2"
@@ -1796,12 +1796,12 @@ final class PyreonCounterUITests: XCTestCase {
             app.staticTexts["0 pliku"].exists,
             "count == 0 fell back to _other instead of the Polish _many form"
         )
-        app.buttons["Increment"].tap()
+        app.buttons["Increment"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["1 plik"].waitToExist(timeout: 5),
             "_one form did not select at count == 1 in Polish"
         )
-        app.buttons["Increment"].tap()
+        app.buttons["Increment"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["2 pliki"].waitToExist(timeout: 5),
             "_few form did not select at count == 2 in Polish"
@@ -1825,7 +1825,7 @@ final class PyreonCounterUITests: XCTestCase {
         )
         XCTAssertEqual(app.staticTexts["i18n-locale"].label, "de", "initial locale is not the configured 'de'")
 
-        app.buttons["i18n-switch-en"].tap()
+        app.buttons["i18n-switch-en"].tapWhenReady()
 
         XCTAssertTrue(
             app.staticTexts["Greeting: Hello!"].waitToExist(timeout: 5),
@@ -1905,7 +1905,7 @@ final class PyreonCounterUITests: XCTestCase {
                 + "from the signal write"
         )
 
-        app.buttons["core-modal-close"].tap()
+        app.buttons["core-modal-close"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["core-modal-body"].waitForNonExistence(timeout: 5),
             "Sheet body still present after Close — the onClose path did not "

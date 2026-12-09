@@ -59,7 +59,7 @@ final class SyncRelayUITests: XCTestCase {
                 break
             }
         }
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         let nav = app.buttons["tasks-sync"].firstMatch
@@ -79,12 +79,12 @@ final class SyncRelayUITests: XCTestCase {
         waitFor("the relay's write to reach the device (\(title.label))") { title.label == "Title: from-relay" }
 
         // A local write reaches the peer.
-        app.buttons["sync-write"].firstMatch.tap()
+        app.buttons["sync-write"].firstMatch.tapWhenReady()
         waitFor("the device's own write (\(title.label))") { title.label == "Title: from-device" }
         try waitFor("the device's write to reach the relay") { try relay("/sync/get?key=relayTitle") == "from-device" }
 
         // After disconnect, a relay write no longer arrives.
-        app.buttons["sync-disconnect"].firstMatch.tap()
+        app.buttons["sync-disconnect"].firstMatch.tapWhenReady()
         try waitFor("the device to leave the relay") { try relay("/sync/clients") == "0" }
         XCTAssertEqual(try relay("/sync/set?key=relayTitle&value=after-disconnect"), "ok")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))

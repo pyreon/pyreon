@@ -372,7 +372,7 @@ The on-disk `dist/` layout stays **unprefixed** (`dist/about/index.html`, not `d
 
 ## i18n localized routes
 
-`zero({ i18n: { locales, defaultLocale, strategy } })` fans every route into per-locale variants **at build time** (`expandRoutesForLocales`). This is independent from the request-time `i18nRouting()` middleware — both can be used together.
+`zero({ i18n: { locales, defaultLocale, strategy } })` fans every route into per-locale variants **at build time** (`expandRoutesForLocales`). The same config also drives request-time locale negotiation at the site root in server modes (dev and production); a static deploy has no server, so `/` serves the default locale to everyone (see [Zero → i18n](/docs/zero#i18n)).
 
 ```ts title="zero.config.ts"
 import { defineConfig } from '@pyreon/zero/server'
@@ -489,7 +489,7 @@ export const getStaticPaths = () => [{ params: { id: '1' } }, { params: { id: '2
 export default function Post({ params }) { /* … */ }
 ```
 
-`revalidate` is a **build-time-only** concern — it never reaches the runtime router. At build, the SSG plugin scans for `export const revalidate = <number|false>` literals, matches each route's URL pattern against the rendered paths (static → exact, dynamic/catch-all → regex, **most-specific route wins** when a path matches more than one), and writes `dist/_pyreon-revalidate.json`:
+`revalidate` drives two things. At runtime, under a server mode, it is the route's ISR window (`0` = never cached, `false` = cached until explicitly revalidated; see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime)). At build, the SSG plugin scans for `export const revalidate = <number|false>` literals, matches each route's URL pattern against the rendered paths (static → exact, dynamic/catch-all → regex, **most-specific route wins** when a path matches more than one), and writes `dist/_pyreon-revalidate.json`:
 
 ```json
 { "revalidate": { "/posts/1": 60, "/posts/2": 60, "/about": 3600 } }
@@ -498,7 +498,7 @@ export default function Post({ params }) { /* … */ }
 All enumerated children of a dynamic route inherit the route's value. The manifest is **only** written when at least one route has a revalidate literal (absence is a meaningful signal to adapters: "no per-route ISR — use platform defaults"). It's atomically written (temp file + rename) so an interrupted build never leaves a half-written manifest.
 
 :::warning{title="revalidate must be a plain literal"}
-Only `export const revalidate = 60` / `export const revalidate = false` are captured. A variable reference (`export const revalidate = TTL`), arithmetic (`30 * 60`), or any non-literal expression can't be read at build time — the route is silently absent from the manifest. Inline the literal.
+`revalidate` must be a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c` all work) or `false`, declared `const` in the route file (`export const revalidate = 60`, or `const revalidate = 60; export { revalidate }`). A variable reference (`export const revalidate = TTL`), arithmetic (`30 * 60`), a string, `export let` or a re-export cannot be read without running the module, so it is a `[Pyreon]` build error naming the route and saying what to write; the `pyreon/revalidate-not-pure-literal` lint rule reports the same thing in the editor (one shared reader, so they agree).
 :::
 
 ### Adapter `revalidate(path)`
@@ -677,7 +677,7 @@ See **[Zero → ZeroConfig Options](/docs/zero#zeroconfig-options)** for the ful
 | `cssMode`         | `'inline' \| 'asset'`                                        | `'inline'` | Styler CSS inlined per page vs one shared hashed file — see [Critical CSS](#critical-css-cssmode) |
 | `earlyHints`      | `boolean`                                                   | off      | Per-path `Link:` modulepreload entries in `_headers` (HTTP 103) |
 
-Top-level `i18n` (`I18nRoutingConfig`) drives per-locale route duplication; per-route `export const renderMode` overrides the app mode; per-route `export const revalidate` drives the build-time ISR manifest.
+Top-level `i18n` (`I18nRoutingConfig`) drives per-locale route duplication; per-route `export const renderMode` overrides the app mode; per-route `export const revalidate` drives the build-time ISR manifest and, in server modes, the route's runtime ISR window.
 
 ### `GetStaticPaths` shape
 
@@ -694,8 +694,8 @@ type GetStaticPaths<TParams = Record<string, string>> = () =>
 | `locales`       | `string[]`                          | —                        | Required, validated                    |
 | `defaultLocale` | `string`                            | —                        | Required, validated                    |
 | `strategy`      | `'prefix' \| 'prefix-except-default'` | `'prefix-except-default'` | URL strategy                          |
-| `detectLocale`  | `boolean`                           | `true`                   | Request-time only (`i18nRouting()`)    |
-| `cookieName`    | `string`                            | `'locale'`               | Request-time only (`i18nRouting()`)    |
+| `detectLocale`  | `boolean`                           | `true`                   | Root locale redirect (server modes)    |
+| `cookieName`    | `string`                            | `'locale'`               | Root locale redirect (server modes)    |
 
 ## Diagnostics — `pyreon doctor --only ssg-audit`
 

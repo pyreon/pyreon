@@ -1375,19 +1375,29 @@ function LoginForm() {
   return (
     <form onSubmit={form.handleSubmit} class="login-form">
       <div class="field">
-        <label for="email">Email</label>
-        <input id="email" type="email" {...form.register('email')} />
-        {form.fields.email.touched() && form.fields.email.error() && (
-          <span class="error">{form.fields.email.error()}</span>
-        )}
+        <label {...form.labelProps('email')}>Email</label>
+        <input type="email" {...form.register('email')} />
+        <span class="error" {...form.errorProps('email')}>
+          {() => {
+            // Read both signals every time, so a later error still repaints.
+            const error = form.fields.email.error()
+
+            return form.fields.email.touched() ? (error ?? '') : ''
+          }}
+        </span>
       </div>
 
       <div class="field">
-        <label for="password">Password</label>
-        <input id="password" type="password" {...form.register('password')} />
-        {form.fields.password.touched() && form.fields.password.error() && (
-          <span class="error">{form.fields.password.error()}</span>
-        )}
+        <label {...form.labelProps('password')}>Password</label>
+        <input type="password" {...form.register('password')} />
+        <span class="error" {...form.errorProps('password')}>
+          {() => {
+            // Read both signals every time, so a later error still repaints.
+            const error = form.fields.password.error()
+
+            return form.fields.password.touched() ? (error ?? '') : ''
+          }}
+        </span>
       </div>
 
       <label class="checkbox-label">

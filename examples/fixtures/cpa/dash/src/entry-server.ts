@@ -1,4 +1,4 @@
-import { cacheMiddleware, securityHeaders, varyEncoding } from '@pyreon/zero/cache'
+import { securityHeaders, varyEncoding } from '@pyreon/zero/cache'
 import { createServer } from '@pyreon/zero/server'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
@@ -13,5 +13,8 @@ export default createServer({
   config: {
     ssr: { mode: 'stream' },
   },
-  middleware: [securityHeaders(), cacheMiddleware({ staleWhileRevalidate: 120 }), varyEncoding()],
+  // Pages leave as `private, no-cache` (ISR still caches them in process;
+  // letting a CDN keep them is the opt-in `isr.sharedCache`); the deploy
+  // adapter caches static assets. Both middleware only add headers.
+  middleware: [securityHeaders(), varyEncoding()],
 })

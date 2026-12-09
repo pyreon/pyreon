@@ -1082,22 +1082,16 @@ export default function PostsPage() {
       expect(result.revalidateLiteral).toBeUndefined()
     })
 
-    it('detects export { revalidate } re-export but does not capture the literal (no rhs to extract)', () => {
-      // The re-export form sets `hasRevalidate: true` but
-      // `revalidateLiteral` stays undefined because the literal lives
-      // in the original `const revalidate = N` declaration, not at
-      // the re-export site. The SSG plugin treats this as "no
-      // manifest entry" — the user gets `hasRevalidate: true` for
-      // any feature gating, but the manifest skips it. Documented as
-      // a limitation; users who want the manifest entry should
-      // export inline (`export const revalidate = 60`) rather than
-      // declare-then-export.
+    it('reads the export-list form `const revalidate = 60; export { revalidate }` (statically resolvable)', () => {
+      // The value is read from the AST by `readRevalidateExport`, which
+      // follows an export list to the top-level const that declares it, so
+      // the manifest and the runtime window both get it.
       const result = detectRouteExports(`
         const revalidate = 60
         export { revalidate }
       `)
       expect(result.hasRevalidate).toBe(true)
-      expect(result.revalidateLiteral).toBeUndefined()
+      expect(result.revalidateLiteral).toBe('60')
     })
 
     it('does not capture non-literal expressions (function calls, references)', () => {

@@ -140,3 +140,66 @@ export function Paywall() {
     })
   })
 })
+
+// Every payments result names its operation (#5080): shared source reports a result with the token its operation
+// returned, and a failure as a message (a string on the web; the native runtimes take it through an overload).
+// The object-literal form `pay.connect(() => ({ purchase, restore }))` does not lower yet (no contextual struct
+// for a service-method argument), tracked in #5105; this covers the transitions themselves.
+const TOKENS = `
+import { usePayments } from '@pyreon/hooks'
+export function Checkout() {
+  const pay = usePayments()
+  return (
+    <Stack>
+      <Text>Buying: {pay.purchasing ?? 'nothing'}</Text>
+      <Button onPress={() => {
+        const p = pay.purchaseStarted('gift')
+        if (p.productId === 'gift') pay.purchaseFailed(p, 'Gifts are not sold here.')
+        else pay.purchaseSucceeded(p)
+      }}>Buy</Button>
+      <Button onPress={() => {
+        const r = pay.restoreStarted()
+        pay.restored(r, ['pro'])
+      }}>Restore</Button>
+      <Button onPress={() => {
+        const l = pay.productsStarted()
+        pay.productsFailed(l, 'offline')
+      }}>Load</Button>
+    </Stack>
+  )
+}
+`
+
+describe('usePayments operation tokens native emit', () => {
+  it('Swift: tokens flow through as values, failures as messages', () => {
+    const r = transform(TOKENS, { target: 'swift' })
+    expect(r.code).toContain('let p = pay.purchaseStarted("gift")')
+    expect(r.code).toContain('pay.purchaseFailed(p, "Gifts are not sold here.")')
+    expect(r.code).toContain('pay.restored(r, ["pro"])')
+    expect(r.code).toContain('pay.productsFailed(l, "offline")')
+    expect(r.warnings).toEqual([])
+  })
+
+  it('Kotlin: tokens flow through as values, failures as messages', () => {
+    const r = transform(TOKENS, { target: 'kotlin' })
+    expect(r.code).toContain('val p = pay.purchaseStarted("gift")')
+    expect(r.code).toContain('pay.purchaseFailed(p, "Gifts are not sold here.")')
+    expect(r.code).toContain('pay.restored(r, listOf("pro"))')
+    expect(r.code).toContain('pay.productsFailed(l, "offline")')
+    expect(r.warnings).toEqual([])
+  })
+
+  describe.runIf(isSwiftcAvailable())('swiftc against stubs', () => {
+    it('typechecks', () => {
+      const v = validateSwiftWithStubs(transform(TOKENS, { target: 'swift' }).code)
+      expect(v.ok, v.ok ? '' : String(v.error)).toBe(true)
+    })
+  })
+
+  describe.runIf(isKotlincAvailable())('kotlinc against stubs', () => {
+    it('compiles', () => {
+      const v = validateKotlin(transform(TOKENS, { target: 'kotlin' }).code)
+      expect(v.ok, v.ok ? '' : String(v.error)).toBe(true)
+    })
+  })
+})

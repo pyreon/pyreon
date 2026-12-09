@@ -360,6 +360,28 @@ describe('native-gradle.sh', () => {
     )
   })
 
+  // A plugin MARKER that cannot be fetched is reported differently: Gradle words it in lower case inside the
+  // plugin-not-found message, so the pattern above missed it and #5096's Android job failed in 13 s with no retry
+  // (twice) while a main run in the same minute, on the same dependency cache, resolved the same plugin.
+  const PLUGIN_RESOLVE_FAILURE = [
+    "Build file '/w/examples/native-todomvc/android/build.gradle.kts' line: 13",
+    '* What went wrong:',
+    "Plugin [id: 'org.jetbrains.kotlin.plugin.serialization', version: '2.4.21', apply: false] was not found in any of the following sources:",
+    "- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.serialization:org.jetbrains.kotlin.plugin.serialization.gradle.plugin:2.4.21')",
+  ].join('\n')
+
+  it('retries a plugin artifact that could not be resolved', () => {
+    const r = runWithFakeGradle([PLUGIN_RESOLVE_FAILURE, 'BUILD SUCCESSFUL in 2s'], [1, 0])
+    expect(r).toMatchObject({ status: 0, calls: 2 })
+    expect(r.stdout).toContain('dependency download failed on attempt 1 of 3')
+  })
+
+  it('never retries a plugin that no repository has (no resolution failure named)', () => {
+    const missing = "Plugin [id: 'com.example.nope', version: '1.0'] was not found in any of the following sources:\n- Gradle Core Plugins (plugin is not in 'org.gradle' namespace)"
+    const r = runWithFakeGradle([missing], [1])
+    expect(r).toMatchObject({ status: 1, calls: 1 })
+  })
+
   it('never retries a compile error', () => {
     const r = runWithFakeGradle(["e: Foo.kt:3:1 Unresolved reference 'bar'.\n> Task :app:compileDebugKotlin FAILED"], [1])
     expect(r).toMatchObject({ status: 1, calls: 1 })

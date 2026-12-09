@@ -147,6 +147,8 @@ zero({ mode: 'isr', isr: { revalidate: 60, maxEntries: 1000 } })
 
 In-memory LRU SSR cache with TTL revalidation. **Default keys cache by `url.pathname + url.search`** — cookies / auth headers are still excluded, so for auth-gated pages supply `cacheKey: (req) => …` that varies on session cookie / user-id header to avoid serving one user's HTML to another.
 
+Every page leaves as `private, no-cache` by default; the in-process cache still stores and serves ISR pages (the label is applied after the store decision). Handing pages to a CDN is opt-in: `isr: { sharedCache: { staleWhileRevalidate?: number } }`. A CDN copy is served WITHOUT running app or route middleware, so zero refuses it whenever route middleware ran, the request carried Cookie/Authorization, it is per-visitor, the response sets or varies on a cookie, the app set its own cache header, or a `cacheKey` function keys the page; it cannot see app-wide middleware gating by an IP, API key or geo header (it warns when `sharedCache` meets app-wide middleware). Granted pages get `public, max-age=0, s-maxage=<time left>`; a CDN copy is at most `revalidate + staleWhileRevalidate` s old and `revalidateTag` does not reach it. `revalidate` (app-wide or a route's `export const revalidate`, which wins) has one meaning: `N` seconds, `0` = never cached, `false` = until revalidated. `cacheMiddleware` only applies explicit per-path `rules`.
+
 Tag-based invalidation + persistence: `isr.tagsForRequest(req) => string[]` records tags at cache-set time and `isrHandler.revalidateTag(tag)` drops every entry carrying the tag; `createFsStore(dir, { maxEntries })` (from `@pyreon/zero/server`) persists entries + their tags across restarts on single-box node/bun deploys (multi-instance still wants a Redis/KV `store`). Like the memory store it keeps at most `maxEntries` entries (default `1000`), evicting the least recently used first, and the cap holds across restarts. Every distinct query string is its own entry under the default key, so pages that ignore their query string should pass a `cacheKey` that keeps only the parameters they read.
 
 ## Built-in components
@@ -239,6 +241,8 @@ zero({
 ```
 
 Routes are duplicated per locale at build time. `prefix-except-default` keeps the default locale unprefixed (`/about`) and prefixes others (`/de/about`); `prefix` prefixes every locale including the default. Loader context + sitemap hreflang siblings + per-locale `_404.tsx` all compose automatically.
+
+The same config negotiates the locale at the site root, in `zero dev` and in the production server alike (one step of the shared request pipeline): a visitor landing on `/` is redirected (302) to `/<locale>/` when the `locale` cookie (`cookieName`; it wins) or `Accept-Language` picks a locale not served at the root. Only a GET/HEAD document request for the root is redirected (no deep links, assets or data requests; a prefetch of `/` is redirected like the navigation it stands for), the redirect is `private, no-store` with `Vary: Accept-Language, Cookie`, and the root page itself never gets shared-cache permission, so no CDN pins one visitor's locale; the in-process ISR cache sits after the negotiation. `detectLocale: false` turns it off. Static deploys have no server to negotiate: `/` serves the default locale. `i18nRouting()` is a deprecated no-op (up to 0.56 the redirect existed only in dev).
 
 ## Subpath exports (server-only)
 

@@ -149,7 +149,7 @@ describe('createISRHandler', () => {
       return new Promise<Response>(() => {})
     })
     const handler = createISRHandler(inner, {
-      revalidate: 0, // everything immediately stale
+      revalidate: 0.001, // stale after 1 ms (`0` means never cached)
       revalidateTimeoutMs: 30,
     })
 
@@ -323,7 +323,7 @@ describe('createISRHandler', () => {
         return htmlResponse(`v${n}`, { status: 200 })
       })
       const handler = createISRHandler(inner, {
-        revalidate: 0, // immediately stale
+        revalidate: 0.001, // stale after 1 ms (`0` means never cached)
         cacheKey: (req) => {
           const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
           return `${new URL(req.url).pathname}::${session}`
@@ -356,7 +356,7 @@ describe('createISRHandler', () => {
         return htmlResponse(`v${n}`, { status: 200 })
       })
       const handler = createISRHandler(inner, {
-        revalidate: 0,
+        revalidate: 0.001, // stale after 1 ms
         // PR-S6: `revalidateRequest` is documented to pair with an explicit
         // `cacheKey` (an auth-gated entry re-rendered against the triggering
         // user's cookies is the exact hazard it exists to scope). Under the
@@ -1265,15 +1265,14 @@ describe('PR-S6: request-credential-aware fail-safe default', () => {
     // re-render is per-user, so isCacheable(finalRes, originalReq) must refuse
     // to store it — the anon entry stays anon.
     const inner = personalizedHandler()
-    const handler = createISRHandler(inner, { revalidate: 0 /* immediately stale */ })
+    const handler = createISRHandler(inner, { revalidate: 0.001 /* stale after 1 ms; `0` means never cached */ })
 
     // Seed with an anon (cacheable) entry.
     const seed = await handler(new Request('http://x/feed'))
     expect(seed.headers.get('x-isr-cache')).toBe('MISS')
     expect(await seed.text()).toBe('<html>Welcome anon</html>')
 
-    // Let a real millisecond elapse so the entry reads as stale (revalidate:0
-    // means age must be strictly > 0 to be STALE, not merely == 0).
+    // Let real milliseconds elapse so the entry reads as stale.
     await new Promise((r) => setTimeout(r, 5))
 
     // Credentialed request: serves the stale ANON copy, kicks off a

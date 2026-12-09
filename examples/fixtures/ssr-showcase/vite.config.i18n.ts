@@ -10,7 +10,7 @@ import { defineConfig } from 'vite'
 // per-locale routing works end-to-end at runtime — not just at the
 // build-output level (`verify-modes ssr-showcase × ssg-i18n`).
 //
-// Strategy `prefix-except-default` is the i18nRouting() default —
+// Strategy `prefix-except-default` is the `zero({ i18n })` default —
 // default locale (`en`) keeps unprefixed URLs (`/about`), non-default
 // locales get explicit prefixes (`/de/about`, `/cs/about`). This is
 // the SEO-canonical shape for primary-locale apps.

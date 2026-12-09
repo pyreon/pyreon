@@ -416,6 +416,7 @@ export const COMPILER_ABI: Record<string, readonly string[]> = {
     '_bindProp',
     '_bindSpread',
     '_bindText',
+    '_cond',
     '_dispose2',
     '_dispose3',
     '_dispose4',

@@ -196,8 +196,9 @@ final class PyreonRouterDemoUITests: XCTestCase {
                 + "resolved no router from the environment, so router?.push "
                 + "silently no-oped"
         )
-        XCTAssertFalse(
-            app.otherElements["home-page"].firstMatch.exists,
+        // The push transition can still show Home when About appears: wait for it to leave.
+        XCTAssertTrue(
+            app.otherElements["home-page"].firstMatch.waitForNonExistence(timeout: 10),
             "Home page still present after Link navigation — the route did not "
                 + "actually swap"
         )
@@ -299,7 +300,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["Go to About"].tap()
+        app.buttons["Go to About"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["about-page"].firstMatch.waitToExist(timeout: 15),
             "About page did not render"
@@ -310,19 +311,19 @@ final class PyreonRouterDemoUITests: XCTestCase {
         XCTAssertEqual(count.label, "Tags: 1")
         XCTAssertTrue(app.staticTexts["tag: alpha"].exists, "initial row missing")
 
-        app.buttons["tag-add"].tap()
+        app.buttons["tag-add"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["tag: beta"].waitToExist(timeout: 10),
             "appended row did not render"
         )
         XCTAssertEqual(count.label, "Tags: 2")
 
-        app.buttons["tag-remove"].tap()
+        app.buttons["tag-remove"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Tags: 1"].waitToExist(timeout: 10),
             "count did not drop after remove-first"
         )
-        XCTAssertFalse(app.staticTexts["tag: alpha"].exists, "removed row still rendered")
+        XCTAssertTrue(app.staticTexts["tag: alpha"].waitForNonExistence(timeout: 10), "removed row still rendered")
         XCTAssertTrue(
             app.staticTexts["tag: beta"].exists,
             "SURVIVOR row vanished — stable keys did not hold across remove-first"
@@ -348,7 +349,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View motion"].tap()
+        app.buttons["View motion"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["motion-page"].firstMatch.waitToExist(timeout: 15),
             "Motion page did not render"
@@ -356,12 +357,12 @@ final class PyreonRouterDemoUITests: XCTestCase {
         let box = app.staticTexts["slow-box"]
         XCTAssertTrue(box.waitToExist(timeout: 10), "slow box missing pre-toggle")
 
-        app.buttons["motion-toggle"].tap()
+        app.buttons["motion-toggle"].tapWhenReady()
         XCTAssertTrue(
             box.waitForNonExistence(timeout: 6),
             "slow box never left after hide — the configured animation gate did not flip"
         )
-        app.buttons["motion-toggle"].tap()
+        app.buttons["motion-toggle"].tapWhenReady()
         XCTAssertTrue(
             box.waitToExist(timeout: 6),
             "slow box did not return after show — the configured animation gate is stuck"
@@ -379,7 +380,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
-        app.buttons["View presets"].tap()
+        app.buttons["View presets"].tapWhenReady()
         XCTAssertTrue(app.otherElements["presets-page"].firstMatch.waitToExist(timeout: 15), "Presets page did not render")
         XCTAssertEqual(app.staticTexts["reduced-motion"].label, "Reduced motion: false")
 
@@ -441,7 +442,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View styles"].tap()
+        app.buttons["View styles"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["styles-page"].firstMatch.waitToExist(timeout: 15),
             "Styles page did not render"
@@ -487,7 +488,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View user 42"].tap()
+        app.buttons["View user 42"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["user-page"].firstMatch.waitToExist(timeout: 15),
             "User page did not render"
@@ -497,7 +498,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             "ws-status missing — the WebSocket section did not render"
         )
 
-        app.buttons["ws-send"].tap()
+        app.buttons["ws-send"].tapWhenReady()
         if !app.staticTexts["Echo: echo:ping-42"].waitToExist(timeout: 10) {
             XCTFail(
                 "echo never rendered — live state: "
@@ -529,7 +530,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View http"].tap()
+        app.buttons["View http"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["http-page"].firstMatch.waitToExist(timeout: 15),
             "http page did not render"
@@ -595,7 +596,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.staticTexts["secure-value"].waitToExist(timeout: 30),
             "secure-value missing — the secure-storage section did not render"
         )
-        app.buttons["secure-save"].tap()
+        app.buttons["secure-save"].tapWhenReady()
         // The save handler reads BACK through the store, so this label proves
         // the same-process write→read round trip.
         if !app.staticTexts["Secret: s3cret"].waitToExist(timeout: 10) {
@@ -636,7 +637,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View motion"].tap()
+        app.buttons["View motion"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["motion-page"].firstMatch.waitToExist(timeout: 15),
             "Motion page did not render"
@@ -681,7 +682,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View motion"].tap()
+        app.buttons["View motion"].tapWhenReady()
         let zone = app.otherElements["gesture-zone"].firstMatch
         XCTAssertTrue(zone.waitToExist(timeout: 15), "gesture zone missing")
         XCTAssertTrue(app.staticTexts["Pan: none"].firstMatch.exists, "pan should start at none")
@@ -724,7 +725,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View big list"].tap()
+        app.buttons["View big list"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["biglist-page"].firstMatch.waitToExist(timeout: 15),
             "Big list page did not render"
@@ -766,7 +767,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View a11y"].tap()
+        app.buttons["View a11y"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["a11y-page"].firstMatch.waitToExist(timeout: 15),
             "A11y page did not render"
@@ -808,7 +809,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View media"].tap()
+        app.buttons["View media"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
             "Media page did not render"
@@ -854,7 +855,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View media"].tap()
+        app.buttons["View media"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
             "Media page did not render"
@@ -974,7 +975,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View anim"].tap()
+        app.buttons["View anim"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["anim-page"].firstMatch.waitToExist(timeout: 15),
             "Anim page did not render"
@@ -985,7 +986,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         XCTAssertTrue(slow.waitToExist(timeout: 10), "asymmetric slow-leave box missing")
         XCTAssertTrue(fast.waitToExist(timeout: 10), "asymmetric fast-leave box missing")
 
-        app.buttons["anim-toggle"].tap()
+        app.buttons["anim-toggle"].tapWhenReady()
         XCTAssertTrue(
             slow.waitForNonExistence(timeout: 15),
             "asymmetric slow-leave box never left — the .asymmetric transition did not drive the removal"
@@ -1010,7 +1011,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         // disclosed in the matrix as an open question rather than asserted
         // either way.
         Thread.sleep(forTimeInterval: 3.5)
-        app.buttons["anim-toggle"].tap()
+        app.buttons["anim-toggle"].tapWhenReady()
         XCTAssertTrue(
             slow.waitToExist(timeout: 15),
             "asymmetric slow-leave box never came back — the insertion side is broken"
@@ -1045,20 +1046,20 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View offline"].tap()
+        app.buttons["View offline"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["offline-page"].firstMatch.waitToExist(timeout: 15),
             "Offline page did not render"
         )
 
         // Known-empty start so the counts below are unambiguous.
-        app.buttons["clear-note"].tap()
+        app.buttons["clear-note"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Notes: 0"].waitToExist(timeout: 10),
             "Could not clear the store before the durability check"
         )
 
-        app.buttons["write-note"].tap()
+        app.buttons["write-note"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Notes: 1"].waitToExist(timeout: 10),
             "The write did not land in the database"
@@ -1069,7 +1070,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render after relaunch"
         )
-        app.buttons["View offline"].tap()
+        app.buttons["View offline"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["offline-page"].firstMatch.waitToExist(timeout: 15),
             "Offline page did not render after relaunch"
@@ -1085,7 +1086,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
 
         // Leave the store clean for whichever test runs next.
-        app.buttons["clear-note"].tap()
+        app.buttons["clear-note"].tapWhenReady()
         _ = app.staticTexts["Notes: 0"].waitToExist(timeout: 10)
     }
 
@@ -1152,7 +1153,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View styles"].tap()
+        app.buttons["View styles"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["styles-page"].firstMatch.waitToExist(timeout: 15),
             "Styles page did not render"
@@ -1206,7 +1207,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View styles"].tap()
+        app.buttons["View styles"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["styles-page"].firstMatch.waitToExist(timeout: 15),
             "Styles page did not render"
@@ -1244,7 +1245,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View media"].tap()
+        app.buttons["View media"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
             "Media page did not render"
@@ -1271,7 +1272,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View media"].tap()
+        app.buttons["View media"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["media-page"].firstMatch.waitToExist(timeout: 15),
             "Media page did not render"
@@ -1298,38 +1299,38 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["Go to About"].tap()
+        app.buttons["Go to About"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["about-page"].firstMatch.waitToExist(timeout: 15),
             "About page did not render"
         )
-        app.buttons["View lifecycle"].tap()
+        app.buttons["View lifecycle"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["lifecycle-page"].firstMatch.waitToExist(timeout: 15),
             "Lifecycle page did not render"
         )
-        app.buttons["View errors"].tap()
+        app.buttons["View errors"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["errors-page"].firstMatch.waitToExist(timeout: 15),
             "Errors page did not render"
         )
         XCTAssertTrue(app.staticTexts["Result: none"].waitToExist(timeout: 10))
 
-        app.buttons["Parse valid"].tap()
+        app.buttons["Parse valid"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Result: qty 3"].waitToExist(timeout: 10),
             "The non-throwing path did not render its value"
         )
         XCTAssertTrue(app.staticTexts["Finally: 1"].waitToExist(timeout: 10), "finally did not run on success")
 
-        app.buttons["Parse empty"].tap()
+        app.buttons["Parse empty"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Result: error: required"].waitToExist(timeout: 10),
             "The thrown error was not caught, or its message was lost"
         )
         XCTAssertTrue(app.staticTexts["Finally: 2"].waitToExist(timeout: 10), "finally did not run on failure")
 
-        app.buttons["Parse negative"].tap()
+        app.buttons["Parse negative"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Result: error: negative: -2"].waitToExist(timeout: 10),
             "A RangeError's interpolated message was not carried"
@@ -1339,12 +1340,12 @@ final class PyreonRouterDemoUITests: XCTestCase {
         // JSON.parse: a typed decode (the unknown `note` key ignored, as on the web) and a malformed input that
         // throws into the page's catch.
         XCTAssertTrue(app.staticTexts["JSON: none"].waitToExist(timeout: 10))
-        app.buttons["Decode order"].tap()
+        app.buttons["Decode order"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["JSON: A1 x2"].waitToExist(timeout: 10),
             "JSON.parse did not decode into the named type"
         )
-        app.buttons["Decode malformed"].tap()
+        app.buttons["Decode malformed"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["JSON: malformed"].waitToExist(timeout: 10),
             "A malformed JSON.parse was not caught"
@@ -1353,12 +1354,12 @@ final class PyreonRouterDemoUITests: XCTestCase {
         // A schema's .parse(x): the native struct's own parse, which throws on a constraint violation — caught, with
         // a message naming the field and rule.
         XCTAssertTrue(app.staticTexts["Schema: none"].waitToExist(timeout: 10))
-        app.buttons["Check order"].tap()
+        app.buttons["Check order"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Schema: ok B7"].waitToExist(timeout: 10),
             "A valid schema .parse(x) did not return the parsed value"
         )
-        app.buttons["Check empty SKU"].tap()
+        app.buttons["Check empty SKU"].tapWhenReady()
         XCTAssertTrue(
             app.staticTexts["Schema: rejected sku"].waitToExist(timeout: 10),
             "A failing schema .parse(x) did not return { ok: false, issues } naming the field"
@@ -1387,12 +1388,12 @@ final class PyreonRouterDemoUITests: XCTestCase {
         // size-class assertion read 0.0dp). The shared source is one file, so
         // the button lives where it costs no budget and both platforms
         // navigate the same way.
-        app.buttons["Go to About"].tap()
+        app.buttons["Go to About"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["about-page"].firstMatch.waitToExist(timeout: 15),
             "About page did not render"
         )
-        app.buttons["View lifecycle"].tap()
+        app.buttons["View lifecycle"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["lifecycle-page"].firstMatch.waitToExist(timeout: 15),
             "Lifecycle page did not render"
@@ -1442,7 +1443,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View styles"].tap()
+        app.buttons["View styles"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["styles-page"].firstMatch.waitToExist(timeout: 15),
             "Styles page did not render"
@@ -1482,7 +1483,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View styles"].tap()
+        app.buttons["View styles"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["styles-page"].firstMatch.waitToExist(timeout: 15),
             "Styles page did not render"
@@ -1535,7 +1536,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["View push"].tap()
+        app.buttons["View push"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["push-page"].firstMatch.waitToExist(timeout: 15),
             "Push page did not render"
@@ -1598,12 +1599,12 @@ final class PyreonRouterDemoUITests: XCTestCase {
             app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30),
             "Home page did not render"
         )
-        app.buttons["Go to About"].tap()
+        app.buttons["Go to About"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["about-page"].firstMatch.waitToExist(timeout: 15),
             "About page did not render"
         )
-        app.buttons["View loaded"].tap()
+        app.buttons["View loaded"].tapWhenReady()
         XCTAssertTrue(
             app.otherElements["loaded-page"].firstMatch.waitToExist(timeout: 15),
             "Loaded page did not render — did the route loader store its data?"
@@ -1626,7 +1627,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30))
-        app.buttons["home-to-navigation"].tap()
+        app.buttons["home-to-navigation"].tapWhenReady()
 
         XCTAssertTrue(
             app.staticTexts["nav-feed-title"].waitToExist(timeout: 15),
@@ -1686,7 +1687,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             "system back did not return to the Split sidebar"
         )
         // onBack cleared the selection, so the row can be picked again.
-        app.buttons["nav-mail-row-invoice"].tap()
+        app.buttons["nav-mail-row-invoice"].tapWhenReady()
         XCTAssertTrue(subject.waitToExist(timeout: 10))
         XCTAssertEqual(subject.label, "Subject: Invoice")
     }
@@ -1706,7 +1707,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30))
-        app.buttons["home-to-navigation"].tap()
+        app.buttons["home-to-navigation"].tapWhenReady()
         XCTAssertTrue(app.staticTexts["nav-feed-title"].waitToExist(timeout: 15), "Feed tab did not render")
 
         let window = app.windows.firstMatch.frame
@@ -1728,7 +1729,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
             "the Split panes are not side by side: list row \(welcome.frame), detail \(subject.frame)"
         )
 
-        app.buttons["nav-mail-row-invoice"].tap()
+        app.buttons["nav-mail-row-invoice"].tapWhenReady()
         let deadline = Date().addingTimeInterval(10)
         while subject.label != "Subject: Invoice" && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
@@ -1753,7 +1754,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         XCTAssertTrue(tabBar.waitToExist(timeout: 10), "no tab bar — <Tabs router> did not lower to a TabView")
 
         // Push inside Feed: the detail renders AND the tab bar is still on screen.
-        app.buttons["tabs-feed-open"].tap()
+        app.buttons["tabs-feed-open"].tapWhenReady()
         XCTAssertTrue(app.staticTexts["tabs-feed-post-title"].waitToExist(timeout: 15), "push inside the Feed tab did not render")
         XCTAssertTrue(
             tabBar.buttons["Me"].isHittable,
@@ -1763,7 +1764,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         // Switch to Me and push there.
         tabBar.buttons["Me"].tap()
         XCTAssertTrue(app.staticTexts["tabs-me-title"].waitToExist(timeout: 10), "Me tab root did not render")
-        app.buttons["tabs-me-open"].tap()
+        app.buttons["tabs-me-open"].tapWhenReady()
         XCTAssertTrue(app.staticTexts["tabs-me-settings-title"].waitToExist(timeout: 15), "push inside the Me tab did not render")
 
         // Back to Feed: its stack was kept — still on the post.
@@ -1824,7 +1825,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
 
         // onError 'load' for the unreachable page, and a retry through reloadKey.
         waitForLabel(app, "tabs-web-errors", "errors:1 load", "no onError for an unreachable page")
-        app.buttons["tabs-web-retry"].tap()
+        app.buttons["tabs-web-retry"].tapWhenReady()
         waitForLabel(app, "tabs-web-errors", "errors:2 load", "a new reloadKey did not load the page again")
 
         // Follow the page's link: one entry of history; not a new document for onLoad.
@@ -1843,7 +1844,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         XCTAssertEqual(label(app, "tabs-web-loads"), "loads:1", "going back in the page loaded a new document")
 
         // After the app swaps the page, its history starts again: nothing to go back to.
-        app.buttons["tabs-web-swap"].tap()
+        app.buttons["tabs-web-swap"].tapWhenReady()
         waitForLabel(app, "tabs-web-state", "at:page-two", "the swapped page never loaded")
         let backOnTwo = app.webViews.buttons["Back in page"].firstMatch
         XCTAssertTrue(backOnTwo.waitToExist(timeout: 20), "the swapped page's Back button is not in the web view")
@@ -1858,9 +1859,9 @@ final class PyreonRouterDemoUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchFresh()
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
-        app.buttons["Go to About"].tap()
+        app.buttons["Go to About"].tapWhenReady()
         XCTAssertTrue(app.otherElements["about-page"].firstMatch.waitToExist(timeout: 15), "About page did not render")
-        app.buttons["Try guarded"].tap()
+        app.buttons["Try guarded"].tapWhenReady()
         // The guard answers synchronously; give a blocked navigation every chance to (wrongly) render.
         XCTAssertFalse(
             app.otherElements["guarded-page"].firstMatch.waitToExist(timeout: 3),
@@ -1868,7 +1869,7 @@ final class PyreonRouterDemoUITests: XCTestCase {
         )
         XCTAssertTrue(app.otherElements["about-page"].firstMatch.exists, "A blocked navigation must leave the current page")
         // And the guard blocks only that path: an allowed navigation still goes through.
-        app.buttons["View loaded"].tap()
+        app.buttons["View loaded"].tapWhenReady()
         XCTAssertTrue(app.otherElements["loaded-page"].firstMatch.waitToExist(timeout: 15), "An allowed navigation was blocked")
     }
 }
