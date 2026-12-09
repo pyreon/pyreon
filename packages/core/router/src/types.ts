@@ -114,11 +114,11 @@ export interface ResolvedRoute<
    */
   _loaderNotFound?: boolean | undefined
   /**
-   * Internal: set with `_loaderNotFound` when a GUARD's `notFound()` produced
-   * it: the index in `matched` of the denying record. The not-found page is
-   * then chosen only among the records strictly above it.
+   * Internal: set on an in-flight navigation's `to` when a GUARD (or the data
+   * endpoint for a server guard) answered `notFound()`: `commitNavigation`
+   * puts its path in the unmatched state (the app's top-level not-found).
    */
-  _notFoundCeiling?: number | undefined
+  _unmatched?: boolean | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -128,11 +128,8 @@ export type InitialNavigationOutcome =
   /** `by` names what cancelled (a guard's function name, or route middleware) for dev warnings. */
   | { kind: 'cancel'; by?: string }
   | { kind: 'superseded' }
-  /**
-   * A guard or route middleware threw `notFound()`: the path renders the
-   * not-found chain ABOVE `matched[at]` (the denying record; 0 for a global guard).
-   */
-  | { kind: 'notFound'; at: number }
+  /** A guard or route middleware threw `notFound()`: the URL is answered as an unmatched one. */
+  | { kind: 'notFound' }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
 
@@ -893,6 +890,11 @@ export interface RouterInstance extends Router {
    * navigation overwrites it.
    */
   _loaderNotFound: Signal<string | null>
+  /**
+   * The path a guard's (or route middleware's) `notFound()` answered: it
+   * resolves like a URL no route matches (`resolveUnmatched`).
+   */
+  _unmatchedPath: Signal<string | null>
   /** Key-based loader cache: cacheKey → { data, timestamp } */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**

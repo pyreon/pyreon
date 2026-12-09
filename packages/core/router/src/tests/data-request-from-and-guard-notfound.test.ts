@@ -9,6 +9,10 @@
  *  - a guard's `notFound()` behaves like a loader's on the client too.
  */
 import { lazy } from '../types'
+import { h } from '@pyreon/core'
+import { mount } from '@pyreon/runtime-dom'
+import { RouterProvider, RouterView } from '../index'
+import { hydrateLoaderData } from '../loader'
 import { createRouter } from '../router'
 import { notFound } from '../not-found'
 import type { RouteRecord, RouterInstance } from '../types'
@@ -105,58 +109,151 @@ describe("a guard's notFound() on the client", () => {
   })
 })
 
-describe("a guard's notFound() denies its record on the client too", () => {
+describe("a guard's notFound() is answered on the client exactly like an unmatched URL", () => {
   const RootNF = () => null
   const AdminNF = () => null
-  function tree(adminGuard: (() => never) | undefined, imported: { n: number }): RouteRecord[] {
+  function tree(opts: { adminGuard?: boolean; childGuard?: boolean }, counts: { imported: number; root: number; guarded: number }): RouteRecord[] {
+    const deny = (): never => notFound()
     return [
       {
         path: '/',
         component: Page,
         notFoundComponent: RootNF,
+        loader: async () => {
+          counts.root++
+          return { user: 'alice' }
+        },
         children: [
           { path: 'home', component: Page },
           {
             path: 'admin',
             component: lazy(() => {
-              imported.n++
+              counts.imported++
               return Promise.resolve({ default: Page })
             }),
             notFoundComponent: AdminNF,
-            ...(adminGuard ? { beforeEnter: adminGuard } : {}),
-            children: [{ path: 'users', component: Page, notFoundComponent: AdminNF }],
+            meta: { title: 'ADMIN SECRET TITLE' },
+            ...(opts.adminGuard ? { beforeEnter: deny } : {}),
+            loader: async () => {
+              counts.guarded++
+              return 1
+            },
+            children: [{ path: 'users', component: Page, notFoundComponent: AdminNF, ...(opts.childGuard ? { beforeEnter: deny } : {}) }],
           },
         ],
       },
     ]
   }
-  const deny = (): never => notFound()
-  const leaf = (r: { currentRoute: () => { matched: RouteRecord[] } }) => r.currentRoute().matched.at(-1)?.component
-
-  it('a navigation renders the root not-found inside the root layout only', async () => {
-    const imported = { n: 0 }
-    const router = createRouter({ routes: tree(deny, imported), mode: 'memory', url: '/home' })
-    expect(await router.push('/admin/users')).toBe('committed')
-    expect(router.currentRoute().matched.map((r) => r.path)[0]).toBe('/')
-    expect(router.currentRoute().matched).toHaveLength(2)
-    expect(leaf(router)).toBe(RootNF)
-    expect(imported.n).toBe(0)
+  const shape = (r: { currentRoute: () => { matched: RouteRecord[]; isNotFound?: boolean; meta: unknown } }) => ({
+    chain: r.currentRoute().matched.map((m) => m.component),
+    isNotFound: r.currentRoute().isNotFound,
+    meta: r.currentRoute().meta,
   })
+
+  async function unmatchedBaseline() {
+    const counts = { imported: 0, root: 0, guarded: 0 }
+    const router = createRouter({ routes: tree({}, counts), mode: 'memory', url: '/home' })
+    await router.push('/__definitely-not-a-route__')
+    return { shape: shape(router), counts }
+  }
+
+  for (const [label, opts] of [
+    ['the admin layout guard', { adminGuard: true }],
+    ['a child guard under a passing admin layout', { childGuard: true }],
+  ] as const) {
+    it(`${label}: a navigation commits what an unmatched URL commits`, async () => {
+      const base = await unmatchedBaseline()
+      expect(base.shape.chain.at(-1)).toBe(RootNF)
+      const counts = { imported: 0, root: 0, guarded: 0 }
+      const router = createRouter({ routes: tree(opts, counts), mode: 'memory', url: '/home' })
+      expect(await router.push('/admin/users')).toBe('committed')
+      expect(router.currentRoute().path).toBe('/admin/users')
+      expect(shape(router)).toEqual(base.shape)
+      expect(counts).toEqual(base.counts)
+    })
+  }
 
   it('the initial navigation (hydration) does the same and loads no admin module', async () => {
-    const imported = { n: 0 }
-    const router = createRouter({ routes: tree(deny, imported), mode: 'memory', url: '/admin/users' })
+    const counts = { imported: 0, root: 0, guarded: 0 }
+    const router = createRouter({ routes: tree({ adminGuard: true }, counts), mode: 'memory', url: '/admin/users' })
     expect(await router.preloadComponents('/admin/users')).toBe(false)
-    expect(leaf(router)).toBe(RootNF)
-    expect(imported.n).toBe(0)
+    expect(router.currentRoute().matched.at(-1)?.component).toBe(RootNF)
+    expect(counts.imported).toBe(0)
   })
 
-  it('a global beforeEach notFound() leaves nothing of the target chain', async () => {
-    const imported = { n: 0 }
-    const router = createRouter({ routes: tree(undefined, imported), mode: 'memory', url: '/home', beforeEach: [(to) => (to.path === '/admin/users' ? deny() : true)] })
+  it('a global beforeEach notFound() commits what an unmatched URL commits', async () => {
+    const base = await unmatchedBaseline()
+    const counts = { imported: 0, root: 0, guarded: 0 }
+    const router = createRouter({
+      routes: tree({}, counts),
+      mode: 'memory',
+      url: '/home',
+      beforeEach: [(to) => (to.path === '/admin/users' ? notFound() : true)],
+    })
     expect(await router.push('/admin/users')).toBe('committed')
-    expect(router.currentRoute().isNotFound).toBe(true)
-    expect(router.currentRoute().matched).toEqual([])
+    expect(shape(router)).toEqual(base.shape)
+    expect(counts).toEqual(base.counts)
+  })
+
+  it('the data endpoint answering { notFound: "route" } (a SERVER guard) commits the unmatched state, the client guard passing', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ notFound: 'route' })))
+    const base = await unmatchedBaseline()
+    const counts = { imported: 0, root: 0, guarded: 0 }
+    const routes = tree({}, counts)
+    // The page has a server loader; its guard runs only on the server.
+    const users = routes[0]!.children![1]!.children![0]! as RouteRecord
+    users.hasServerLoader = true
+    const router = createRouter({ routes, mode: 'memory', url: '/home' })
+    expect(await router.push('/admin/users')).toBe('committed')
+    expect(router.currentRoute().path).toBe('/admin/users')
+    expect(shape(router)).toEqual(base.shape)
+    expect(counts.guarded).toBe(0)
+  })
+
+  it('a real mount after hydrating the unmatched marker shows the root not-found, never the admin layout', async () => {
+    const Root = () => h('div', null, 'ROOT LAYOUT ', h(RouterView, null))
+    const counts = { imported: 0 }
+    const routes: RouteRecord[] = [
+      {
+        path: '/',
+        component: Root,
+        notFoundComponent: () => h('p', null, 'ROOT NF'),
+        children: [
+          {
+            path: 'admin',
+            component: lazy(() => {
+              counts.imported++
+              return Promise.resolve({ default: () => h('div', null, 'ADMIN LAYOUT ', h(RouterView, null)) })
+            }),
+            notFoundComponent: () => h('p', null, 'ADMIN NF'),
+            children: [{ path: 'users', component: () => h('p', null, 'USERS') }],
+          },
+        ],
+      },
+    ]
+    const router = createRouter({ routes, mode: 'memory', url: '/admin/users' }) as unknown as RouterInstance
+    hydrateLoaderData(router, { __pyreonUnmatched: true })
+    await router.preloadComponents('/admin/users')
+    const el = document.createElement('div')
+    const dispose = mount(h(RouterProvider, { router: router as never }, h(RouterView, null)), el)
+    try {
+      expect(el.textContent).toContain('ROOT LAYOUT')
+      expect(el.textContent).toContain('ROOT NF')
+      expect(el.textContent).not.toContain('ADMIN')
+      expect(counts.imported).toBe(0)
+    } finally {
+      dispose()
+    }
+  })
+
+  it('hydrating a blob with the unmatched marker shows the unmatched chain, even when the client guard passes', async () => {
+    const counts = { imported: 0, root: 0, guarded: 0 }
+    const router = createRouter({ routes: tree({}, counts), mode: 'memory', url: '/admin/users' }) as unknown as RouterInstance
+    expect(hydrateLoaderData(router, { __pyreonUnmatched: true, '/': { user: 'alice' } })).toBe(true)
+    await router.preloadComponents('/admin/users')
+    expect(router.currentRoute().matched.at(-1)?.component).toBe(RootNF)
+    expect(router.currentRoute().meta).toEqual({})
+    expect(counts.imported).toBe(0)
   })
 
   it('a beforeLeave guard that throws notFound() cancels (it has no say over the target)', async () => {

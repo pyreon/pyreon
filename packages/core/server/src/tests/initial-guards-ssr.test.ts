@@ -3,6 +3,7 @@ import { h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, lazy, notFound, RouterView, useLoaderData } from '@pyreon/router'
+import type { NavigationGuard } from '@pyreon/router'
 import { createHandler } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
 import { renderPage } from '../render-page'
@@ -269,18 +270,25 @@ describe("review round 2 of #5102: a guard's notFound() under lazy layouts", () 
   })
 })
 
-// Review round 3: a guard's notFound() DENIES its record. The not-found page is
-// chosen only above it; the denying layout (chrome, own not-found page, lazy
-// module) never renders.
-describe("review round 3 of #5102: a guard's notFound() never renders the denying layout", () => {
-  const RootLayout: ComponentFn = () => h('div', { id: 'root' }, 'ROOT LAYOUT ', h(RouterView, null))
+// A guard's (or route middleware's) notFound() answers the URL exactly as an
+// UNMATCHED one: same status, same rendered chain (the app's top-level
+// not-found inside the root layout), same loaders run (the root layout's),
+// and nothing of the guarded chain. Each case is compared against the same
+// tree's answer for a URL no route matches.
+describe("a guard's notFound() is answered exactly like an unmatched URL", () => {
+  const RootLayout: ComponentFn = () => {
+    const data = useLoaderData<{ user: string }>()
+    return h('div', { id: 'root' }, 'ROOT LAYOUT user=', () => data()?.user ?? 'none', ' ', h(RouterView, null))
+  }
   const AdminLayout: ComponentFn = () => h('div', { id: 'admin' }, 'ADMIN LAYOUT ', h(RouterView, null))
   const RootNF: ComponentFn = () => h('p', null, 'ROOT NOT FOUND')
   const AdminNF: ComponentFn = () => h('p', null, 'ADMIN NOT FOUND')
+  const deny = (): never => notFound()
 
-  function tree(opts: { adminGuard?: () => never; childGuard?: () => never; lazyAdmin: boolean }) {
-    const counts = { adminImported: 0, loaders: 0 }
-    const adminComponent = opts.lazyAdmin
+  type Shape = { adminGuard?: boolean; childGuard?: boolean; adminMiddleware?: boolean; lazyAdmin: boolean }
+  function tree(shape: Shape) {
+    const counts = { adminImported: 0, rootLoader: 0, guardedLoaders: 0 }
+    const adminComponent = shape.lazyAdmin
       ? lazy(() => {
           counts.adminImported++
           return Promise.resolve({ default: AdminLayout })
@@ -291,16 +299,22 @@ describe("review round 3 of #5102: a guard's notFound() never renders the denyin
         path: '/',
         component: lazy(() => Promise.resolve({ default: RootLayout })),
         notFoundComponent: RootNF,
+        loader: async () => {
+          counts.rootLoader++
+          return { user: 'alice' }
+        },
         children: [
           {
             path: 'admin',
             component: adminComponent,
-            // zero's fs-router shape: `_layout.tsx` + `_404.tsx` put the
-            // not-found page on the layout AND on every page under it.
+            // zero's fs-router shape: `admin/_layout.tsx` + `admin/_404.tsx`
+            // put the not-found page on the layout AND every page under it.
             notFoundComponent: AdminNF,
-            ...(opts.adminGuard ? { beforeEnter: opts.adminGuard } : {}),
+            meta: { title: 'ADMIN SECRET TITLE' },
+            ...(shape.adminGuard ? { beforeEnter: deny } : {}),
+            ...(shape.adminMiddleware ? { middleware: deny } : {}),
             loader: async () => {
-              counts.loaders++
+              counts.guardedLoaders++
               return 1
             },
             children: [
@@ -308,9 +322,9 @@ describe("review round 3 of #5102: a guard's notFound() never renders the denyin
                 path: 'users',
                 component: Secret,
                 notFoundComponent: AdminNF,
-                ...(opts.childGuard ? { beforeEnter: opts.childGuard } : {}),
+                ...(shape.childGuard ? { beforeEnter: deny } : {}),
                 loader: async () => {
-                  counts.loaders++
+                  counts.guardedLoaders++
                   return 2
                 },
               },
@@ -319,25 +333,45 @@ describe("review round 3 of #5102: a guard's notFound() never renders the denyin
         ],
       },
     ]
-
     return { routes, counts }
   }
-  const deny = (): never => notFound()
+  /** The rendered router view, without the URL-dependent parts. */
+  const view = (html: string) => {
+    const start = html.indexOf('<div data-pyreon-router-view>')
+    return html.slice(start, html.indexOf('<script', start))
+  }
 
-  for (const lazyAdmin of [true, false]) {
-    for (const url of ['/admin/users', '/admin/nope']) {
-      test(`the admin layout's guard throws notFound(): root layout + root not-found only (${url}, lazy=${lazyAdmin})`, async () => {
+  async function baseline(mode: 'string' | 'stream', lazyAdmin: boolean) {
+    const { routes, counts } = tree({ lazyAdmin })
+    const res = await createHandler({ App, routes, mode })(new Request('http://localhost/__definitely-not-a-route__'))
+    return { status: res.status, body: view(await res.text()), counts }
+  }
+
+  const cases: Array<[string, Shape, string]> = [
+    ['the admin layout guard', { adminGuard: true, lazyAdmin: true }, '/admin/users'],
+    ['the admin layout guard (eager admin)', { adminGuard: true, lazyAdmin: false }, '/admin/users'],
+    ['the admin layout guard, an unmatched URL under it', { adminGuard: true, lazyAdmin: true }, '/admin/nope'],
+    ['a child guard under a passing admin layout', { childGuard: true, lazyAdmin: true }, '/admin/users'],
+    ['the admin layout route middleware', { adminMiddleware: true, lazyAdmin: true }, '/admin/users'],
+  ]
+  for (const mode of ['string', 'stream'] as const) {
+    for (const [label, shape, url] of cases) {
+      test(`${label} (${mode}): ${url} answers like an unmatched URL`, async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         try {
-          const { routes, counts } = tree({ adminGuard: deny, lazyAdmin })
-          const res = await createHandler({ App, routes })(new Request(`http://localhost${url}`))
-          const body = await res.text()
-          expect(res.status).toBe(404)
-          expect(body).toContain('ROOT LAYOUT')
-          expect(body).toContain('ROOT NOT FOUND')
+          const base = await baseline(mode, shape.lazyAdmin)
+          expect(base.status).toBe(404)
+          expect(base.body).toContain('ROOT LAYOUT user=')
+          expect(base.body).toContain('alice')
+          expect(base.body).toContain('ROOT NOT FOUND')
+          const { routes, counts } = tree(shape)
+          const res = await createHandler({ App, routes, mode })(new Request(`http://localhost${url}`))
+          const body = view(await res.text())
+          expect(res.status).toBe(base.status)
+          expect(body).toBe(base.body)
           expect(body).not.toContain('ADMIN')
           expect(body).not.toContain('TOP-SECRET')
-          expect(counts).toEqual({ adminImported: 0, loaders: 0 })
+          expect(counts).toEqual(base.counts)
         } finally {
           warn.mockRestore()
         }
@@ -345,29 +379,19 @@ describe("review round 3 of #5102: a guard's notFound() never renders the denyin
     }
   }
 
-  test("a child's guard throws notFound() under a passing admin layout: admin layout + admin not-found", async () => {
-    const { routes, counts } = tree({ childGuard: deny, lazyAdmin: true })
-    const res = await createHandler({ App, routes })(new Request('http://localhost/admin/users'))
-    const body = await res.text()
-    expect(res.status).toBe(404)
-    expect(body).toContain('ADMIN LAYOUT')
-    expect(body).toContain('ADMIN NOT FOUND')
-    expect(body).not.toContain('TOP-SECRET')
-    expect(counts.loaders).toBe(0)
-  })
-
-  test('a global beforeEach throwing notFound() renders nothing of the target chain (404)', async () => {
-    const { routes, counts } = tree({ lazyAdmin: true })
-    const result = await renderPage(
-      App,
-      () => createRouter({ routes, url: '/admin/users', mode: 'history', beforeEach: [deny] }),
-      '/admin/users',
-    )
-    expect(result.kind).toBe('html')
-    if (result.kind !== 'html') return
-    expect(result.status).toBe(404)
-    expect(result.appHtml).not.toContain('LAYOUT')
-    expect(result.appHtml).not.toContain('NOT FOUND')
-    expect(counts).toEqual({ adminImported: 0, loaders: 0 })
+  test('a global beforeEach notFound() (renderPage): the same chain, status and loaders as an unmatched URL', async () => {
+    const make = (url: string, beforeEach: NavigationGuard[]) => {
+      const { routes, counts } = tree({ lazyAdmin: true })
+      return { counts, page: renderPage(App, () => createRouter({ routes, url, mode: 'history', beforeEach }), url) }
+    }
+    const base = make('/__definitely-not-a-route__', [])
+    const guarded = make('/admin/users', [(to) => (to.path === '/admin/users' ? deny() : true)])
+    const [b, g] = [await base.page, await guarded.page]
+    if (b.kind !== 'html' || g.kind !== 'html') throw new Error('expected html')
+    expect(g.status).toBe(b.status)
+    expect(g.appHtml).toBe(b.appHtml)
+    expect(g.appHtml).toContain('ROOT NOT FOUND')
+    expect(guarded.counts).toEqual(base.counts)
+    expect(g.head).not.toContain('ADMIN SECRET TITLE')
   })
 })

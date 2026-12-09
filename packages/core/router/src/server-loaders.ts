@@ -2,7 +2,7 @@ import { setLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
-import type { RouteRecord, Router, RouterInstance } from './types'
+import type { ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
 
 // Server-side loader passes. They are free functions, not router methods, so a
 // client bundle that never calls them carries none of their code (a method on
@@ -28,8 +28,19 @@ import type { RouteRecord, Router, RouterInstance } from './types'
  */
 export async function preloadRoute(router: Router, path: string, request?: Request): Promise<void> {
   const r = router as unknown as RouterInstance
-  if (!(await r.preloadComponents(path))) return
-  const resolved = r._resolve(path)
+  if (!(await r.preloadComponents(path))) {
+    // A guard's `notFound()`: the URL renders what an unmatched URL renders,
+    // so the loaders of THAT chain (the app's top-level layouts) run, as they
+    // do for an unmatched URL. A cancelled route runs none.
+    const current = r.currentRoute()
+    if (r._unmatchedPath.peek() === current.path) await runChainLoaders(r, current, request)
+    return
+  }
+  await runChainLoaders(r, r._resolve(path), request)
+}
+
+/** Run `resolved.matched`'s loaders for a server render (see {@link preloadRoute}). */
+async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, request: Request | undefined): Promise<void> {
   // A LOCAL AbortController: this pass must not clobber
   // `router._abortController`, which belongs to the active navigation.
   const ac = new AbortController()
@@ -94,6 +105,25 @@ export interface RunServerLoadersOptions {
   from?: string | undefined
 }
 
+/**
+ * Registry key marking an error a GUARD or route middleware threw (not a
+ * loader), so a data endpoint can name the failed step. Read it with
+ * `(err as Record<symbol, unknown>)[Symbol.for('pyreon.router.guardFailure')] === true`.
+ */
+const GUARD_FAILURE: unique symbol = Symbol.for('pyreon.router.guardFailure') as never
+
+/** `_approveInitial`, with a rejection that is not a redirect marked as a guard failure. */
+async function approveOrMark(r: RouterInstance, path: string, from: string | undefined): Promise<boolean> {
+  try {
+    return await r._approveInitial(path, from)
+  } catch (err) {
+    if (typeof err === 'object' && err !== null && getRedirectInfo(err) === null && Object.isExtensible(err)) {
+      Object.defineProperty(err, GUARD_FAILURE, { value: true, configurable: true })
+    }
+    throw err
+  }
+}
+
 /** Routes whose data-request denial was already reported in development (one warning per route). */
 const _warnedDataDenial = new WeakSet<RouteRecord>()
 
@@ -104,6 +134,12 @@ export type ServerLoadersResult =
   | { kind: 'notFound' }
   /** The target's guards or route middleware cancelled the navigation: no loader ran. */
   | { kind: 'denied' }
+  /**
+   * A guard or route middleware threw `notFound()`: the client answers the
+   * URL as an unmatched one (its own navigation to the app's top-level
+   * not-found, with that chain's loaders). No loader of the target ran.
+   */
+  | { kind: 'unmatched' }
 
 /**
  * The single-fetch data endpoint's worker: run ONLY the matched chain's
@@ -125,7 +161,8 @@ export type ServerLoadersResult =
  * throws (its initial navigation is not `path`'s, so `path`'s guards would
  * not run). `options.from` is the route the client navigates from (see
  * {@link RunServerLoadersOptions}). A guard's `notFound()` answers
- * `{ kind: 'notFound' }`, like a server loader's.
+ * `{ kind: 'unmatched' }` (the URL is treated as one no route matches); a
+ * server loader's answers `{ kind: 'notFound' }`.
  *
  * Returns the data, a redirect descriptor when a guard redirected or a server
  * loader threw `redirect()`, `{ kind: 'notFound' }` when one threw
@@ -155,9 +192,9 @@ export async function runServerLoaders(
   const data: Record<number, unknown> = {}
   let notFoundThrown = false
   try {
-    if (!(await r._approveInitial(path, options.from))) {
-      // A guard's `notFound()`: the path is in the not-found state.
-      if (r._loaderNotFound.peek() === resolved.path) return { kind: 'notFound' }
+    if (!(await approveOrMark(r, path, options.from))) {
+      // A guard's `notFound()`: the URL is answered as unmatched.
+      if (r._unmatchedPath.peek() === resolved.path) return { kind: 'unmatched' }
       if (process.env.NODE_ENV !== 'production') await warnDataDenial(r, resolved.matched.at(-1), path)
 
       return { kind: 'denied' }

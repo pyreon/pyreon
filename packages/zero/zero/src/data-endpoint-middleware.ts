@@ -141,7 +141,13 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
         // oxlint-disable-next-line no-console
         console.error('[Pyreon] Data endpoint failed for %s:', _logSafe(path), err)
         ctx.reportError?.(err, 'render')
-        return new Response(JSON.stringify({ error: 'loader failed' }), {
+        // Name the step that failed: the target's guards / route middleware,
+        // or a server loader.
+        const step =
+          typeof err === 'object' && err !== null && (err as Record<symbol, unknown>)[Symbol.for('pyreon.router.guardFailure')] === true
+            ? 'guard failed'
+            : 'loader failed'
+        return new Response(JSON.stringify({ error: step }), {
           status: 500,
           headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
         })
@@ -161,6 +167,14 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
       }
       // A server loader threw `notFound()` — the client router renders the
       // not-found page for this navigation (a payload, like a redirect).
+      // A guard threw `notFound()`: the client answers the URL as an
+      // unmatched one (its own not-found navigation). No data.
+      if (result.kind === 'unmatched') {
+        return new Response('{"notFound":"route"}', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        })
+      }
       if (result.kind === 'notFound') {
         return new Response('{"notFound":true}', {
           status: 200,

@@ -169,7 +169,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
       expect(ran.n).toBe(2)
     })
 
-    it('a guard that throws notFound() answers { notFound: true }, like a server loader', async () => {
+    it('a guard that throws notFound() answers { notFound: "route" } (the client then navigates as for an unmatched URL)', async () => {
       const ran = { n: 0 }
       const res = await data(
         createServer({
@@ -181,7 +181,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
         }),
       )
       expect(res.status).toBe(200)
-      expect(await res.json()).toEqual({ notFound: true })
+      expect(await res.json()).toEqual({ notFound: 'route' })
       expect(ran.n).toBe(0)
     })
 
@@ -205,7 +205,8 @@ describe('zero createServer — a throwing guard fails closed', () => {
       )
       expect(res.status).toBe(500)
       expect(res.headers.get('Cache-Control')).toBe('no-store')
-      expect(await res.json()).toEqual({ error: 'loader failed' })
+      // The failed step is named: the guard, not a loader.
+      expect(await res.json()).toEqual({ error: 'guard failed' })
       expect(ran.n).toBe(0)
       expect(seen.map((s) => (s.error as Error).message)).toEqual(['auth service down'])
     })
@@ -215,37 +216,67 @@ describe('zero createServer — a throwing guard fails closed', () => {
   // `admin/_404.tsx` (→ notFoundComponent on the layout and every page under
   // it). The layout's guard throwing notFound() denies the layout: the root
   // not-found renders, never the admin chrome or its own not-found page.
-  it("an admin _layout guard's notFound() renders the root _404, not the admin layout", async () => {
-    let adminImported = 0
-    const RootLayout: ComponentFn = () => h('div', null, 'ROOT LAYOUT ', h(routerMod.RouterView, null))
-    const AdminNF: ComponentFn = () => h('p', null, 'ADMIN NOT FOUND')
-    const handler = createServer({
-      routes: [
-        {
-          path: '/',
-          component: RootLayout,
-          notFoundComponent: () => h('p', null, 'ROOT NOT FOUND'),
-          children: [
+  // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter) and
+  // `admin/_404.tsx` (→ notFoundComponent on the layout and every page under
+  // it). A guard's notFound() answers the URL exactly like an unmatched one.
+  for (const which of ['admin _layout guard', 'child page guard'] as const) {
+    it(`${which} notFound(): the page answers exactly like an unmatched URL`, async () => {
+      const deny = () => routerMod.notFound()
+      const make = () => {
+        const counts = { adminImported: 0, rootLoader: 0 }
+        const RootLayout: ComponentFn = () => h('div', null, 'ROOT LAYOUT ', h(routerMod.RouterView, null))
+        const AdminNF: ComponentFn = () => h('p', null, 'ADMIN NOT FOUND')
+        const handler = createServer({
+          routes: [
             {
-              path: 'admin',
-              component: routerMod.lazy(() => {
-                adminImported++
-                return Promise.resolve({ default: () => h('div', null, 'ADMIN LAYOUT') })
-              }),
-              notFoundComponent: AdminNF,
-              beforeEnter: () => routerMod.notFound(),
-              children: [{ path: 'users', component: Secret, notFoundComponent: AdminNF }],
+              path: '/',
+              component: RootLayout,
+              notFoundComponent: () => h('p', null, 'ROOT NOT FOUND'),
+              loader: async () => {
+                counts.rootLoader++
+                return 1
+              },
+              children: [
+                {
+                  path: 'admin',
+                  component: routerMod.lazy(() => {
+                    counts.adminImported++
+                    return Promise.resolve({ default: () => h('div', null, 'ADMIN LAYOUT', h(routerMod.RouterView, null)) })
+                  }),
+                  notFoundComponent: AdminNF,
+                  ...(which === 'admin _layout guard' ? { beforeEnter: deny } : {}),
+                  children: [
+                    {
+                      path: 'users',
+                      component: Secret,
+                      notFoundComponent: AdminNF,
+                      ...(which === 'child page guard' ? { beforeEnter: deny } : {}),
+                    },
+                  ],
+                },
+              ],
             },
           ],
-        },
-      ],
-      config: configs[0]![1],
+          config: configs[0]![1],
+        })
+        return { handler, counts }
+      }
+      const view = (html: string) => {
+        const start = html.indexOf('<div data-pyreon-router-view>')
+        return html.slice(start, html.indexOf('<script', start))
+      }
+      const base = make()
+      const b = await base.handler(new Request('http://localhost/__definitely-not-a-route__'))
+      const g = make()
+      const res = await g.handler(new Request('http://localhost/admin/users'))
+      const body = view(await res.text())
+      expect(res.status).toBe(b.status)
+      expect(body).toBe(view(await b.text()))
+      expect(body).toContain('ROOT NOT FOUND')
+      expect(body).not.toContain('ADMIN')
+      expect(g.counts).toEqual(base.counts)
+      const data = await g.handler(new Request(`http://localhost/_pyreon/data?path=${encodeURIComponent('/admin/users')}`))
+      expect(await data.json()).toEqual({ notFound: 'route' })
     })
-    const res = await handler(new Request('http://localhost/admin/users'))
-    const body = await res.text()
-    expect(res.status).toBe(404)
-    expect(body).toContain('ROOT NOT FOUND')
-    expect(body).not.toContain('ADMIN')
-    expect(adminImported).toBe(0)
-  })
+  }
 })

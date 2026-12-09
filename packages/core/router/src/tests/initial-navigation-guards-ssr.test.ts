@@ -474,12 +474,12 @@ describe('runServerLoaders', () => {
     }
   })
 
-  it('a guard that throws notFound() answers notFound, like a server loader', async () => {
+  it('a guard that throws notFound() answers unmatched (a server loader answers notFound)', async () => {
     const warn = quietWarn()
     try {
       const ran = { n: 0 }
       const router = createRouter({ routes: routesFor(() => notFound(), ran), url: '/step2', mode: 'history' })
-      expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'notFound' })
+      expect(await runServerLoaders(router, '/step2')).toEqual({ kind: 'unmatched' })
       expect(ran.n).toBe(0)
     } finally {
       warn.mockRestore()
