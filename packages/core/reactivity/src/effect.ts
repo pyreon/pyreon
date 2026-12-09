@@ -20,7 +20,8 @@ import {
   _b,
   _cx,
   _disposerOf,
-  _ownerStamp,
+  _owner,
+  type Owned,
   _report,
   _t,
   endBatch,
@@ -207,10 +208,13 @@ class EffectNode implements WatcherNode, Effect {
   declare _scope: EffectScope | null
   /** Context snapshot captured at creation, restored around re-runs. */
   declare _sn: unknown
+  /** The run this effect was created in (see OWNERSHIP in graph.ts). */
+  declare _o: Owned | null
 
   constructor(fn: () => (() => void) | void, scope: EffectScope | null, snap: unknown) {
-    // Owner depth (see `D_SHIFT` in graph.ts); no flags yet.
-    this._f = _ownerStamp()
+    this._f = 0
+    // The run this effect is created in owns it (see OWNERSHIP in graph.ts).
+    this._o = (_t.e ?? _t.u) as Owned | null
     this._fn = fn
     this._scope = scope
     this._sn = snap
@@ -450,7 +454,17 @@ function startEffect(
     node._x(true)
     if ((node._f & (F_QUEUED | F_DISPOSED)) === F_QUEUED) settleFirstRun(node)
   } finally {
-    endBatch()
+    // The flush closing the window threw (another queued entry threw):
+    // `effect()` throws before returning or registering the handle, so
+    // nothing could ever dispose the new effect: dispose it now, as a
+    // binding is.
+    try {
+      endBatch()
+    } catch (err) {
+      node._dispose()
+      // oxlint-disable-next-line no-unsafe-finally -- rethrows the flush's error after disposing; the try's own completion is a plain return
+      throw err
+    }
   }
   return node
 }
@@ -518,7 +532,14 @@ export function _captureRun<T>(fn: () => T, out: RunCapture): T {
  * @internal
  */
 export function _releaseRun(cap: RunCapture): void {
-  if (cap.inner !== null) for (const e of cap.inner) registerEffectHere(e, null)
+  if (cap.inner !== null) {
+    for (const e of cap.inner) {
+      // Created before its owner existed (a sampled first run): the run
+      // releasing it owns it.
+      ;(e as unknown as Owned)._o = _owner()
+      registerEffectHere(e, null)
+    }
+  }
   if (cap.cleanups !== null) for (const c of cap.cleanups) onCleanup(c)
   cap.inner = null
   cap.cleanups = null
@@ -606,10 +627,14 @@ class BindingNode implements WatcherNode {
   /** Context snapshot captured at creation, restored around re-runs. */
   declare _sn: unknown
 
+  /** The run this binding was created in (see OWNERSHIP in graph.ts). */
+  declare _o: Owned | null
+
   constructor(fn: () => void, snap: unknown, flags: number) {
     this._fn = fn
     this._sn = snap
     this._f = flags
+    this._o = _owner()
   }
 
   run(): void {
@@ -665,7 +690,7 @@ class BindingNode implements WatcherNode {
     }
   }
 
-  dispose(): void {
+  _dispose(): void {
     if ((this._f & F_DISPOSED) !== 0) return
     this._f |= F_DISPOSED
     unlinkAllDeps(this)
@@ -705,7 +730,17 @@ function firstRun(node: BindingNode): void {
     // Re-queued by its own write (it wrote a signal it had read): settle now.
     if ((node._f & (F_QUEUED | F_DISPOSED)) === F_QUEUED) settleFirstRun(node)
   } finally {
-    endBatch()
+    // When the flush closing the window throws (another queued entry threw),
+    // the caller never gets the disposer, so nothing could ever unsubscribe
+    // the binding: dispose it before the error leaves. (The same for an
+    // effect, in `startEffect`.)
+    try {
+      endBatch()
+    } catch (err) {
+      node._dispose()
+      // oxlint-disable-next-line no-unsafe-finally -- rethrows the flush's error after disposing; the try's own completion is a plain return
+      throw err
+    }
   }
 }
 
@@ -721,7 +756,7 @@ function firstRun(node: BindingNode): void {
 export function _bind(fn: () => void): () => void {
   // Capture the snapshot at SETUP; re-runs restore it.
   const cap = _c.s
-  const node = new BindingNode(fn, cap ? cap.capture() : null, F_STATIC | _ownerStamp())
+  const node = new BindingNode(fn, cap ? cap.capture() : null, F_STATIC)
 
   // First run: track deps so we know what to unsubscribe on dispose. The
   // synchronous mount stack is intact here, so `fn` runs without the snapshot.
@@ -745,7 +780,7 @@ export function _bind(fn: () => void): () => void {
   if (process.env.NODE_ENV !== 'production')
     _rdRegisterBinding(node, _captureCallerLocation(1), 'dom')
 
-  const dispose = (): void => node.dispose()
+  const dispose = (): void => node._dispose()
   if (process.env.NODE_ENV !== 'production') _rdTagHandle(dispose, node)
 
   // Template-owned: the compiled template's cleanup is the only owner, so this
@@ -798,7 +833,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // SETUP and restore it on signal-driven re-runs so provider lookups stay
   // correct even after `mountReactive`'s cleanup truncates the global stack.
   const cap = _c.s
-  const node = new BindingNode(fn, cap ? cap.capture() : null, _ownerStamp())
+  const node = new BindingNode(fn, cap ? cap.capture() : null, 0)
 
   // Dev: bracket the first run with the binding-label frame (the DOM setter it
   // calls names the binding), and register only a LIVE binding — after the
@@ -825,7 +860,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   if (process.env.NODE_ENV !== 'production')
     _rdRegisterBinding(node, _captureCallerLocation(2))
 
-  const dispose = (): void => node.dispose()
+  const dispose = (): void => node._dispose()
   if (process.env.NODE_ENV !== 'production') _rdTagHandle(dispose, node)
 
   if (owned) {

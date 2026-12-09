@@ -54,6 +54,8 @@ import {
   _abortOwnerFrame,
   _closeOwnerFrame,
   _openOwnerFrame,
+  _owner,
+  _runWithOwner,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { suspenseAttachOf } from './suspense-boundary'
@@ -2074,6 +2076,8 @@ function hydrateDeferredLazy(
   path: string,
 ): [Cleanup, ChildNode | null] {
   const owner = getContextOwner()
+  // The run that owns the lazy subtree (see mount.ts's async continuation).
+  const run = _owner()
   let cancelled = false
   let inner: Cleanup | null = null
   settled.then(() => {
@@ -2081,9 +2085,11 @@ function hydrateDeferredLazy(
     if (cancelled || parent === null) return
     const prev = setHydrating(true)
     try {
-      runWithContextOwner(owner, () => {
-        ;[inner] = hydrateComponent(vnode, open, parent, anchor, `${path}:lazy`)
-      })
+      runWithContextOwner(owner, () =>
+        _runWithOwner(run, () => {
+          ;[inner] = hydrateComponent(vnode, open, parent, anchor, `${path}:lazy`)
+        }),
+      )
     } finally {
       setHydrating(prev)
     }
@@ -2312,6 +2318,8 @@ function hydrateComponent(
     if (output instanceof Promise) {
       // See `mountComponent`: this scope if the setup provided, else the parent's.
       const asyncOwner = getContextOwner()
+      // And the run that owns the resolved subtree (see mount.ts).
+      const asyncRun = _owner()
       // Async component hydration. SSR wraps the awaited output in `<!--$pas-->` /
       // `<!--$pae-->` sentinels, so we find the matching end marker (depth-tracked
       // for nesting), snapshot the bounded DOM range, advance the parent's sibling
@@ -2377,7 +2385,9 @@ function hydrateComponent(
             const prev = setHydrating(true)
             try {
               const [childCleanup] = runWithContextOwner(asyncOwner, () =>
-                hydrateChild(resolved as VNodeChild, rangeStart, parent, endMarker, `${path}:async`),
+                _runWithOwner(asyncRun, () =>
+                  hydrateChild(resolved as VNodeChild, rangeStart, parent, endMarker, `${path}:async`),
+                ),
               )
               resolvedCleanup = childCleanup
             } finally {

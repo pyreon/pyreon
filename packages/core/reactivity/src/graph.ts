@@ -108,13 +108,12 @@ export const F_HAS_DIRECT = 2048
 const F_MARKED = F_DIRTY | F_PENDING
 
 /*
- * OWNER DEPTH lives in `_f` from bit 12 up (`f & -4096`; one level is 4096):
- * 0 for a watcher created outside any run, its creator's depth + 1 for one
- * created during a run (an effect's inner effect, a boundary's child bindings
- * — runtime-dom mounts those inside `runUntracked`, which keeps the hidden run
- * in `_t.u`). The flush uses it to run an owner before what it owns (see
- * `drainFrom`). No field: a watcher stays the size it was. The literals are
- * spelled out because a named constant costs bytes in every bundle.
+ * OWNERSHIP: a watcher created during another run (an effect's inner effect, a
+ * boundary's child bindings; runtime-dom mounts those inside `runUntracked`,
+ * which keeps the hidden run in `_t.u`) records that run as its owner (`_o`).
+ * The flush never runs a watcher while a watcher in its owner chain is still
+ * queued: it runs that owner first (see `drainFrom`), whose run may dispose
+ * it. Unrelated watchers keep their queue order.
  */
 
 // ─── Shapes ─────────────────────────────────────────────────────────────────
@@ -172,8 +171,17 @@ export interface WatcherNode extends Subscriber {
   run(): void
 }
 
-/** A plain function in the queue: a signal direct updater or `subscribe()` listener. */
-type QueuedFn = (() => void) & { _f?: number }
+/** A node created during another run: that run is its owner (see OWNERSHIP). */
+export interface Owned extends Subscriber {
+  _o: Owned | null
+}
+
+/**
+ * A plain function in the queue: a signal direct updater or `subscribe()`
+ * listener. `_h`: the source that queued it in the running flush, `null` once
+ * a second one did (see `_removeDirect`).
+ */
+export type QueuedFn = (() => void) & { _f?: number; _h?: unknown }
 type QueueEntry = WatcherNode | QueuedFn
 
 // ─── Hot module state ───────────────────────────────────────────────────────
@@ -196,7 +204,7 @@ interface TrackingFrame {
   n: unknown[] | null
   /**
    * The run `runUntracked` hid from `e` (only while it runs): what a watcher
-   * created in there is owned by, for its depth (`_ownerStamp`).
+   * created in there is owned by (`_owner`).
    */
   u: Subscriber | null
 }
@@ -372,15 +380,19 @@ export function enqueueNode(n: Subscriber): void {
 /**
  * Append a plain function (a signal direct updater or `subscribe()`
  * listener). Its queue flag is an own property created on first enqueue, so a
- * function that is never queued stays a bare function.
+ * function that is never queued stays a bare function. The flag is written
+ * BEFORE the push: a function that cannot take it (frozen, hardened) throws
+ * here and is not left in the queue.
  */
-export function enqueueFn(fn: () => void): void {
+export function enqueueFn(fn: () => void, host: unknown): void {
   const q = fn as QueuedFn
   const f = q._f as number
-  // (`undefined & x` is 0.) A new notification also lifts a cancel
-  // (`_removeDirect`): the function is still registered where it came from.
-  if ((f & F_QUEUED) === 0) _q.push(q)
+  // (`undefined & x` is 0.) A new notification lifts a cancel.
   q._f = (f & ~F_DISPOSED) | F_QUEUED
+  if ((f & F_QUEUED) === 0) {
+    q._h = host
+    _q.push(q)
+  } else if (q._h !== host) q._h = null
 }
 
 // ─── Marking ────────────────────────────────────────────────────────────────
@@ -467,9 +479,8 @@ export function unconfirmed(sub: Subscriber): Link | null {
 
 function dispatch(e: QueueEntry): void {
   if (typeof e !== 'function') e.run()
-  // A function removed from its source after it was queued (its binding was
-  // disposed earlier in this flush, by the owner that removed its node) is
-  // cancelled: running it would write into what is already gone.
+  // A function its only notifying source removed after queueing it (its
+  // binding disposed earlier in this flush) is cancelled (`_removeDirect`).
   else if ((((e as QueuedFn)._f as number) & F_DISPOSED) === 0) e()
 }
 
@@ -529,9 +540,6 @@ export function drain(): void {
   drainFrom(null, true, prevSub)
 }
 
-/** Queue order for owner-first: shallower owner depth first (see "OWNER DEPTH"). */
-const byDepth = (a: QueueEntry, b: QueueEntry): number => ((a as Subscriber)._f & -4096) - ((b as Subscriber)._f & -4096)
-
 /**
  * The flush loop. `head` is a watcher `deliver` already ran OUT OF LINE as the
  * flush's first entry, without a queue slot (`headOk`: its run returned):
@@ -558,9 +566,6 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
   // the first error: its own throw is already propagating.
   let err: unknown
   let failed = !headOk
-  // Owner-first (see the loop): the queue length when the rest of the queue
-  // was last put in depth order.
-  let sorted = 0
   try {
     if (!headOk && h !== null) {
       settleDropped(h)
@@ -571,18 +576,18 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
         for (; i < q.length; i++) {
           const e = q[i] as QueueEntry
           const f = (e as Subscriber)._f
-          // A watcher created inside another run (depth > 0) never runs while
-          // a shallower entry is still queued: its owner may be that one, and
-          // the owner's run may dispose it (a <Show> going false over the
-          // binding that reads what just became null). So the first time a
-          // deeper entry comes up after entries were appended, the rest of the
-          // queue is put in depth order (stable: equal depths keep their
-          // order; a queued function counts as depth 0, it has no owner).
-          if (f > 4095 && sorted < q.length) {
-            const rest = q.splice(i).sort(byDepth)
-            for (const x of rest) q.push(x)
-            sorted = q.length
-            i--
+          // Owner first (see OWNERSHIP): when a watcher in this one's owner
+          // chain is still queued, the outermost such owner moves here and
+          // runs first; its run may dispose this one. Nothing else moves.
+          // (A computed or a queued function has no `_o`: `!= null` ends the
+          // walk at once. A queued owner sits after `i`: everything before it
+          // was dispatched, which clears the flag, and a re-queue appends.)
+          let top: Owned | null = null
+          for (let o = (e as unknown as Owned)._o; o != null; o = o._o)
+            if ((o._f & (F_QUEUED | F_DISPOSED)) === F_QUEUED) top = o
+          if (top !== null) {
+            q.splice(q.indexOf(top as unknown as WatcherNode, i), 1)
+            q.splice(i--, 0, top as unknown as WatcherNode)
             continue
           }
           if ((f & F_RAN) !== 0) {
@@ -613,19 +618,25 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
       }
     }
   } finally {
-    if (h !== null) h._f &= ~F_RAN
-    for (let k = passStart; k < i && k < q.length; k++) (q[k] as Subscriber)._f &= ~F_RAN
-    // Anything not run: MAX_PASSES dropped the rest. The length is re-read:
-    // settling can append.
-    for (let k = i; k < q.length; k++) settleDropped(q[k] as QueueEntry)
-    // A one-entry flush (one write, one effect) empties with `pop()`, which
-    // keeps the backing store; `length = 0` drops it, and costs a slow store
-    // even on an already-empty array.
-    const n = q.length
-    if (n === 1) q.pop()
-    else if (n !== 0) q.length = 0
-    _t.e = prevSub
-    _b.d = 0
+    // Nested: a flag write that throws (a function frozen after it was
+    // queued) must still leave the queue and the frame clean for the next
+    // flush.
+    try {
+      if (h !== null) h._f &= ~F_RAN
+      for (let k = passStart; k < i && k < q.length; k++) (q[k] as Subscriber)._f &= ~F_RAN
+      // Anything not run: MAX_PASSES dropped the rest. The length is re-read:
+      // settling can append.
+      for (let k = i; k < q.length; k++) settleDropped(q[k] as QueueEntry)
+    } finally {
+      // A one-entry flush (one write, one effect) empties with `pop()`, which
+      // keeps the backing store; `length = 0` drops it, and costs a slow store
+      // even on an already-empty array.
+      const n = q.length
+      if (n === 1) q.pop()
+      else if (n !== 0) q.length = 0
+      _t.e = prevSub
+      _b.d = 0
+    }
   }
   if (failed && headOk) throw err
 }
@@ -733,11 +744,25 @@ export function endBatch(): void {
 
 // ─── Untracked reads, frame helpers ─────────────────────────────────────────
 
-/** The depth bits a watcher created right now gets: its creating run's + 1. */
-export function _ownerStamp(): number {
-  const p = _t.e ?? _t.u
+/** The owner a watcher created right now records: the run it is created in. */
+export function _owner(): Owned | null {
+  return (_t.e ?? _t.u) as Owned | null
+}
 
-  return p === null ? 0 : (p._f & -4096) + 4096
+/**
+ * @internal Run `fn` with `owner` as the run that what it creates is owned by
+ * — for a mount that continues after its owner's run (an async component, a
+ * lazy hydration, an island), exactly as `runWithContextOwner` restores the
+ * context owner. Tracking is untouched.
+ */
+export function _runWithOwner<T>(owner: Owned | null, fn: () => T): T {
+  const u = _t.u
+  _t.u = owner
+  try {
+    return fn()
+  } finally {
+    _t.u = u
+  }
 }
 
 /**

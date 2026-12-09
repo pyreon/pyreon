@@ -227,6 +227,7 @@ interface Result {
   violations: string[]
   ops: number
   childRuns: number
+  directEarly: number
 }
 
 function run(seed: number): Result {
@@ -255,6 +256,7 @@ function run(seed: number): Result {
   }
   let opIndex = -1
   let childRuns = 0
+  let directEarly = 0
   setErrorHandler(() => {})
   const sigs = Array.from({ length: S }, () => signal(0))
   const sel = createSelector(() => sigs[0]!())
@@ -399,15 +401,17 @@ function run(seed: number): Result {
           if (ch.nested !== null && ch.kind === 'effect')
             {onCleanup(mountBoundary(ch.nested, `${cid}.b${nextId++}`))}
         }
-        // A direct-tier entry only writes the value it was handed (its own
-        // source's, or the selection boolean) to its node: it must never
-        // write after its disposer ran (WRITE_AFTER_DISPOSE), and an early run
-        // before the owner that removes it must be harmless (it reads nothing
-        // else, so it cannot throw on the owner's torn-down state).
+        // A direct-tier entry runs user code that reads other state (its
+        // owner's gate, as a listener reading `user().name` would). It must
+        // never run after its disposer ran (WRITE_AFTER_DISPOSE). It has no
+        // owner and runs before effects, so it CAN run while its owner is
+        // about to remove it: that is the documented exposure (as on the
+        // pre-graph core), counted, not flagged.
         let disposed = false
         const write = (): void => {
           childRuns++
           if (disposed) flag(`WRITE_AFTER_DISPOSE ${ch.kind} ${cid}`)
+          if (untrack(() => rd(spec.gate)) % 2 !== spec.parity) directEarly++
         }
         const create = (): void => {
           let d: () => void
@@ -643,7 +647,7 @@ function run(seed: number): Result {
       {flag(`LEAK signal ${i}`)}
   })
 
-  return { violations, ops: prog.ops.length, childRuns }
+  return { violations, ops: prog.ops.length, childRuns, directEarly }
 }
 
 /**
@@ -666,9 +670,11 @@ describe('ownership fuzz — an owner runs before what it owns', () => {
     const seeds = ONLY !== undefined ? [Number(ONLY)] : Array.from({ length: CASES }, (_, i) => i)
     const failures: string[] = []
     let childRuns = 0
+    let directEarly = 0
     for (const seed of seeds) {
       const res = run(seed)
       childRuns += res.childRuns
+      directEarly += res.directEarly
       failures.push(...res.violations)
       if (failures.length >= 20) break
     }
@@ -678,5 +684,8 @@ describe('ownership fuzz — an owner runs before what it owns', () => {
     expect(failures).toEqual([])
     // The generator must actually exercise children (a vacuous pass proves nothing).
     if (ONLY === undefined) expect(childRuns).toBeGreaterThan(CASES)
+    // The direct-tier axis must reach its exposure (an entry running while
+    // its owner is about to remove it), or it tests nothing.
+    if (ONLY === undefined) expect(directEarly).toBeGreaterThan(0)
   })
 })

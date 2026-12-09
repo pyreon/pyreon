@@ -1,6 +1,6 @@
 import { _notifyTraceListeners, isTracing } from './debug'
 import { _rdNoteRead } from './binding-targets'
-import { F_DIRTY, F_DISPOSED, F_QUEUED, type Link, _b, _t, deliver, drain, endBatch, enqueueFn, propagate, trackSubscriber } from './graph'
+import { F_DIRTY, F_DISPOSED, type Link, type QueuedFn, _b, _t, deliver, drain, endBatch, enqueueFn, propagate, trackSubscriber } from './graph'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
 
@@ -145,17 +145,22 @@ function _peek(this: SignalFn<unknown>) {
  * (`propagate`, or `deliver` in graph.ts); `trigger()` comes here for every
  * shape (with both direct slots empty it just marks and flushes).
  */
-function notifyDirectTier(d1: (() => void) | null, d: Set<() => void> | null, subs: Link | null): void {
+function notifyDirectTier(
+  host: DirectHost,
+  d1: (() => void) | null,
+  d: Set<() => void> | null,
+  subs: Link | null,
+): void {
   if (_b.d > 0) {
-    if (d1 !== null) enqueueFn(d1)
-    else if (d !== null) for (const fn of d) enqueueFn(fn)
+    if (d1 !== null) enqueueFn(d1, host)
+    else if (d !== null) for (const fn of d) enqueueFn(fn, host)
     if (subs !== null) propagate(subs)
     return
   }
   if (d1 === null) {
     // Nothing runs before the flush (queueing and marking run no user code),
     // so no window is needed around them.
-    if (d !== null) for (const fn of d) enqueueFn(fn)
+    if (d !== null) for (const fn of d) enqueueFn(fn, host)
     if (subs !== null) propagate(subs)
     _b.d = 1
     drain()
@@ -223,7 +228,7 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
     if (_b.d > 0) {
       if (subs.ns !== null || (subs.sub._f & F_DIRTY) === 0) propagate(subs)
     } else deliver(subs)
-  } else notifyDirectTier(d1, d, subs)
+  } else notifyDirectTier(this, d1, d, subs)
 }
 
 function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
@@ -236,7 +241,7 @@ function _trigger(this: SignalFn<unknown>) {
   if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
   // Cold path: the general delivery (an empty direct tier just marks and
   // flushes; with no subscriber at all it flushes an empty queue).
-  notifyDirectTier(this._d1, this._d, this._sh)
+  notifyDirectTier(this, this._d1, this._d, this._sh)
 }
 
 /** Add `fn` to a source's direct tier (idempotent). */
@@ -268,10 +273,17 @@ export function _addDirect(host: DirectHost, fn: () => void): void {
 export function _removeDirect(host: DirectHost, fn: () => void): void {
   if (host._d1 === fn) host._d1 = null
   else if (host._d !== null) host._d.delete(fn)
-  // Queued by a write in the flush that is running: cancel that run (see
-  // `dispatch` in graph.ts; a later notification lifts it).
-  const q = fn as (() => void) & { _f: number }
-  if ((q._f & F_QUEUED) !== 0) q._f |= F_DISPOSED
+  // Queued by a write of THIS source in the flush that is running, and by no
+  // other source: cancel that run (see `dispatch` in graph.ts). A function a
+  // second source also queued (`_h` null) still runs, and adding it back
+  // (`_addDirect`) or a new notification lifts the cancel.
+  // (`_h` is only ever set by a queueing, so `_f` exists; on a function not
+  // queued right now the bit is cleared again by its next queueing.)
+  const q = fn as QueuedFn
+  if (q._h === host) {
+    q._f = (q._f as number) | F_DISPOSED
+    q._h = null
+  }
 }
 
 /** The direct tier of a signal or computed. */
@@ -336,7 +348,14 @@ export function _suspendSubscriber<T>(sig: Signal<T>, listener: () => void): voi
 
 /** @internal Restore a listener removed by {@link _suspendSubscriber}. */
 export function _resumeSubscriber<T>(sig: Signal<T>, listener: () => void): void {
+  liftCancel(listener)
   _addDirect(sig as unknown as SignalFn<T>, listener)
+}
+
+/** A listener added back while a cancelled run of it is queued runs after all. */
+function liftCancel(fn: () => void): void {
+  const q = fn as QueuedFn
+  if (q._f !== undefined) q._f &= ~F_DISPOSED
 }
 
 /**
@@ -379,6 +398,7 @@ export function _resumeSoleSubscriber<T>(
   listener: () => void,
 ): void {
   const s = sig as unknown as SignalFn<T>
+  liftCancel(listener)
   if (typeof saved === 'function') {
     _addDirect(s, saved)
     return

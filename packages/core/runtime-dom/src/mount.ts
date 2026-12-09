@@ -54,6 +54,8 @@ import {
   _captureRun,
   _frameReads,
   _releaseRun,
+  _owner,
+  _runWithOwner,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { guardTeardown, releaseRef } from './teardown'
@@ -784,6 +786,9 @@ function mountComponent(
     // The owner the resolved subtree mounts under: this scope if the setup
     // provided before its first await, the parent's otherwise.
     const asyncOwner = getContextOwner()
+    // And the run that owns what it mounts (the boundary it sits in), so the
+    // flush still runs that boundary before the resolved subtree's bindings.
+    const asyncRun = _owner()
     const placeholder = document.createComment('async')
     parent.insertBefore(placeholder, anchor)
     let resolvedCleanup: Cleanup = noop
@@ -812,7 +817,7 @@ function mountComponent(
             //    through this mount (`insertBefore` NotFoundError, empty page).
             batch(() => {
               resolvedCleanup = runWithContextOwner(asyncOwner, () =>
-                mountChild(resolved as VNodeChild, liveParent, placeholder),
+                _runWithOwner(asyncRun, () => mountChild(resolved as VNodeChild, liveParent, placeholder)),
               )
             })
           }

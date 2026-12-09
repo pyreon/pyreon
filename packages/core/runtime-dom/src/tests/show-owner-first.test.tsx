@@ -148,3 +148,36 @@ describe('an owned compiled direct binding runs after its boundary', () => {
     root.remove()
   })
 })
+
+describe('a continuation that mounts after its owner ran stays owned (async component)', () => {
+  // Review 2 of #4715: the resolved subtree of an async component mounts in a
+  // microtask, after the `<Show>` that owns it ran. It must re-enter that owner
+  // (`_runWithOwner`), exactly as it re-enters the context owner, or its
+  // bindings belong to nobody and run before the `<Show>` on `user.set(null)`.
+  for (const mode of ['mount', 'hydrate'] as const) {
+    it(`${mode}: user.set(null) neither throws nor leaves the async child`, async () => {
+      const { renderToString } = await import('@pyreon/runtime-server')
+      const { hydrateRoot } = await import('../index')
+      const user = signal<User>({ name: 'ann', email: 'a@x' })
+      // Linked early (a header reads it), so it precedes the <Show> on `user`.
+      const shared = computed(() => user()?.name ?? '')
+      shared()
+      const AsyncChild = async () => {
+        await Promise.resolve()
+        return h('p', null, () => `${shared()} ${user()!.email}`)
+      }
+      const App = () => h('div', null, h(Show, { when: () => user() !== null }, h(AsyncChild as never, null)))
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      if (mode === 'hydrate') {
+        root.innerHTML = await renderToString(h(App, null))
+        hydrateRoot(root, h(App, null))
+      } else mount(h(App, null), root)
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
+      expect(root.querySelector('p')?.textContent).toBe('ann a@x')
+      expect(() => user.set(null)).not.toThrow()
+      expect(root.querySelector('p')).toBeNull()
+      root.remove()
+    })
+  }
+})

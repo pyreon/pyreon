@@ -9,8 +9,8 @@ import {
   F_DIRTY,
   type Link,
   type Source,
-  type Subscriber,
-  _ownerStamp,
+  _owner,
+  type Owned,
   _t,
   link,
   runUntracked,
@@ -63,10 +63,15 @@ export function _replayReads(hosts: readonly SubscriberHost[]): void {
  * write during the sample never queues it (marking stops at marked nodes);
  * its edges are dropped before `_sampleReads` returns.
  */
-class SampleNode implements Subscriber {
+class SampleNode implements Owned {
   _f = F_DIRTY
   _dh: Link | null = null
   _dt: Link | null = null
+  // The run the sample stands in for is created later (a boundary's first
+  // run, see runtime-dom's `FirstRun`); until it releases what the sample
+  // created (`_releaseRun`), that work is owned through the sample by the
+  // run the sample happened in.
+  _o: Owned | null = _owner()
 }
 
 /**
@@ -75,10 +80,6 @@ class SampleNode implements Subscriber {
  */
 export function _sampleReads<T>(fn: () => T, reads: SubscriberHost[]): T {
   const node = new SampleNode()
-  // The sample stands in for the binding that will own what it creates (a
-  // boundary's first run, see runtime-dom's `FirstRun`): it gets that
-  // binding's owner depth, so a child created here sits one level below it.
-  node._f = F_DIRTY | _ownerStamp()
   const prev = _t.e
   _t.e = node
   try {
