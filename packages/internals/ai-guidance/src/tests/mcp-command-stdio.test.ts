@@ -46,26 +46,32 @@ const CASES: Array<[PackageManager, string]> = [
   ['yarn', 'yarn'],
 ]
 
+function expectPureJsonStdout(pm: PackageManager, bin: string, version: string): void {
+  const { command, args } = mcpServerCommand(pm, version)
+  expect(command).toBe(bin)
+  const r = spawnSync(command, args, {
+    cwd: PROJECT,
+    encoding: 'utf8',
+    timeout: 60_000,
+    // Never reach the registry: a launcher that does not resolve the local
+    // install must fail here, not download the real server.
+    env: { ...process.env, npm_config_offline: 'true', npm_config_user_agent: '' },
+  })
+  expect(r.status, r.stderr).toBe(0)
+  expect(r.stdout.split('\n').filter((l) => l.length > 0)).toEqual([LINE])
+}
+
 describe('the generated MCP command keeps stdout pure JSON-RPC', () => {
   it('npm is available (Node always ships it), so at least one case really runs', () => {
     expect(versionOf('npm')).toBeDefined()
   })
 
-  it.for(CASES)('%s: stdout carries only the server JSON lines', ([pm, bin], ctx) => {
-    const version = versionOf(pm)
-    // Not installed on this machine: nothing to run (npm always is, above).
-    if (version === undefined) return ctx.skip(`${pm} is not installed`)
-    const { command, args } = mcpServerCommand(pm, version)
-    expect(command).toBe(bin)
-    const r = spawnSync(command, args, {
-      cwd: PROJECT,
-      encoding: 'utf8',
-      timeout: 60_000,
-      // Never reach the registry: a launcher that does not resolve the
-      // local install must fail here, not download the real server.
-      env: { ...process.env, npm_config_offline: 'true', npm_config_user_agent: '' },
+  for (const [pm, bin] of CASES) {
+    it(`${pm}: stdout carries only the server JSON lines`, (ctx) => {
+      const version = versionOf(pm)
+      // Not installed on this machine: nothing to run (npm always is, above).
+      if (version === undefined) return ctx.skip(`${pm} is not installed`)
+      expectPureJsonStdout(pm, bin, version)
     })
-    expect(r.status, r.stderr).toBe(0)
-    expect(r.stdout.split('\n').filter((l) => l.length > 0)).toEqual([LINE])
-  })
+  }
 })
