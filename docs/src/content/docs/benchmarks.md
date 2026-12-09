@@ -499,11 +499,15 @@ Reproduce: `bun run bench:router`
   all four ops — cold insert 3.38× / 3.59×; warm dedup 6.34× / 3.81×; dynamic
   resolve 5.26× / 2.17×; SSR collect 3.56× / 3.99× / 2.30× (styled-components
   includes a React render pass).
-- **`@pyreon/validate`** (final pass, one run): fastest on all 12 cells of the
-  multi-schema workload. The cell Zod used to win, invalid scalar string, is now
-  Pyreon 1.28× ahead of Valibot and 1.40× ahead of Zod, though its interval
-  clears Valibot's by only 0.1ns. In the per-cell bench against nine libraries
-  the same six cells are lost as before: compiled Zod wins three valid-parse
+- **`@pyreon/validate`** (multi-schema workload re-measured 2026-12-09, two
+  runs, against interpreted Zod, Valibot and ArkType 3, every library's issues
+  read): fastest in both runs on 8 of the 12 cells. Two cells tie in both runs
+  (invalid string with Valibot, valid array of 20 objects with ArkType) and two
+  split: nested valid object (a tie, then 1.18× ahead) and invalid array of 20
+  objects (a tie, then ArkType 1.15× ahead). The earlier "all 12 cells" was one
+  run against ArkType 2, with a bench that never read the lazily built issue
+  lists of ArkType and Zod. In the per-cell bench against nine libraries (final
+  pass, one run) six cells are lost: compiled Zod wins three valid-parse
   cells (email, integer, array of 20), ArkType wins valid object parse (it
   returns the input without cloning) and the invalid-email check, and
   typia/ArkType win the valid-email check. Pyreon wins or ties the other 18,

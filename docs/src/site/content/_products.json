@@ -237,10 +237,10 @@
    "href": "/products/validation",
    "pitch": "A chainable validator (`s.string().email()`) that speaks Standard Schema, with field metadata, reactive parse and translated errors built in.",
    "proof": {
-    "stat": "12 of 12",
-    "label": "cells won against zod, valibot and arktype on a multi-schema workload",
-    "condition": "one run, final pass",
-    "source": "00-brief/BENCHMARKS-2026-11-05.md §9 Validate"
+    "stat": "8 of 12",
+    "label": "cells won in both of two runs against zod, valibot and arktype on a multi-schema workload; the other four tie or split",
+    "condition": "two runs, 9 Dec 2026",
+    "source": "BENCHMARKS.md §9 'Validate — multi-schema megamorphic workload', re-measured 2026-12-09, two runs"
    }
   },
   {

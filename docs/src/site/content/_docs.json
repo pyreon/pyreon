@@ -1981,8 +1981,8 @@
      "productId": "validation",
      "badge": {
       "kind": "proof",
-      "text": "12/12",
-      "source": "00-brief/BENCHMARKS-2026-11-05.md §9 validate megamorphic: fastest on all 12 cells vs zod / valibot / arktype, final pass, one run"
+      "text": "8/12",
+      "source": "BENCHMARKS.md §9 'Validate — multi-schema megamorphic workload', re-measured 2026-12-09, two runs: fastest on 8 of 12 cells in both runs vs zod / valibot / arktype, 2 ties, 2 splits"
      },
      "children": [
       {
