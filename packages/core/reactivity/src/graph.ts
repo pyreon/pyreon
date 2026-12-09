@@ -118,31 +118,33 @@ const F_MARKED = F_DIRTY | F_PENDING
 
 // ─── Shapes ─────────────────────────────────────────────────────────────────
 
-/** One dependency edge: `sub` read `dep`. */
-export class Link {
-  // `declare`: the constructor assigns every field, in this order, so a field
-  // declaration would only emit (and run) a redundant `undefined` define first.
-  // The graph's field names are short on purpose: property names do not
-  // minify, and every page that reads a signal ships these walks. Legend:
-  //   Link:       `nd` next dependency of `sub`; `ps` / `ns` previous / next
-  //               subscriber of `dep`.
-  //   Subscriber: `_dh` / `_dt` first dependency edge / cursor (deps head, tail).
-  //   Source:     `_sh` / `_sl` first / last subscriber edge (subs head, last).
-  declare dep: Source
-  declare sub: Subscriber
+/**
+ * One dependency edge: `sub` read `dep`. A plain object made at ONE literal
+ * site (`linkSlow`), never a class instance: V8 keeps a class instance's
+ * hidden class only while an instance lives, so after a full teardown and a
+ * major GC the next edge got a new map and every optimized function that
+ * embedded the old one deoptimized and recompiled (about 2 ms per rebuilt
+ * graph; js-reactivity-benchmark S `updateComputations1000to1` 4.2 vs 2.2 ms).
+ * A literal's map comes from its boilerplate, which the creating function
+ * keeps alive. Keep the single site, the field order and the `null`
+ * initial values (a second site, or a field added later, gives edges a
+ * second map). Locked by `scripts/link-map.mjs` (`bun run check:link-map`).
+ *
+ * The graph's field names are short on purpose: property names do not
+ * minify, and every page that reads a signal ships these walks. Legend:
+ *   Link:       `nd` next dependency of `sub`; `ps` / `ns` previous / next
+ *               subscriber of `dep`.
+ *   Subscriber: `_dh` / `_dt` first dependency edge / cursor (deps head, tail).
+ *   Source:     `_sh` / `_sl` first / last subscriber edge (subs head, last).
+ */
+export interface Link {
+  dep: Source
+  sub: Subscriber
   /** Next edge in `sub`'s dependency list. */
-  declare nd: Link | null
+  nd: Link | null
   /** Neighbours in `dep`'s subscriber list. */
-  declare ps: Link | null
-  declare ns: Link | null
-
-  constructor(dep: Source, sub: Subscriber, ps: Link | null) {
-    this.dep = dep
-    this.sub = sub
-    this.nd = null
-    this.ps = ps
-    this.ns = null
-  }
+  ps: Link | null
+  ns: Link | null
 }
 
 /**
@@ -305,8 +307,7 @@ function linkSlow(dep: Source, sub: Subscriber, prev: Link | null, next: Link | 
   // A new source, a reorder or a branch flip: insert the edge at the cursor.
   // The unconfirmed tail after it stays linked until the run completes
   // (`purgeDeps` drops it then); a run that throws keeps it.
-  const nl = new Link(dep, sub, last)
-  nl.nd = next
+  const nl: Link = { dep, sub, nd: next, ps: last, ns: null }
   if (prev !== null) prev.nd = nl
   else sub._dh = nl
   sub._dt = nl
