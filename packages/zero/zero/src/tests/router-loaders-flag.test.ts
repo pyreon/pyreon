@@ -31,6 +31,7 @@ const vitePluginModulePromise = import('../vite-plugin')
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 const dirs: string[] = []
+
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
   delete (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__
@@ -45,6 +46,7 @@ function project(files: Record<string, string>): string {
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, src)
   }
+
   return root
 }
 
@@ -100,6 +102,7 @@ describe('zero plugin — __PYREON_ROUTER_LOADERS__ define', () => {
     const plugin = (Array.isArray(plugins) ? plugins[0] : plugins) as {
       config: (c: object, e: object) => Promise<{ define: Record<string, string> }>
     }
+
     return (await plugin.config({ root, ...(define ? { define } : {}) }, { command, mode: 'production' }))
       .define
   }
@@ -170,14 +173,16 @@ describe('real Vite build — the engine leaves the bundle', () => {
   // Markers minification cannot rename: `?path=` is the single-fetch query,
   // which exists only in the router's loader engine; `pendingMinMs` is read
   // only by PendingLoader, on the component side's loader render path.
-  async function bundle(value: string | undefined): Promise<string> {
+  async function bundle(value: string | undefined, withServerData = false): Promise<string> {
     const { build } = await import('vite')
     const dir = mkdtempSync(join(PKG, '.loaders-flag-'))
     dirs.push(dir)
     const entry = join(dir, 'entry.ts')
     writeFileSync(
       entry,
-      `import { createRouter, RouterLink, RouterView } from '@pyreon/router'\nexport const r = [createRouter, RouterLink, RouterView]\n`,
+      withServerData
+        ? `import { createRouter, RouterLink, RouterView, serverData } from '@pyreon/router'\nexport const r = [createRouter, RouterLink, RouterView, serverData]\n`
+        : `import { createRouter, RouterLink, RouterView } from '@pyreon/router'\nexport const r = [createRouter, RouterLink, RouterView]\n`,
     )
     const out = (await build({
       configFile: false,
@@ -198,6 +203,7 @@ describe('real Vite build — the engine leaves the bundle', () => {
       | { output: { type: string; code?: string }[] }[]
       | { output: { type: string; code?: string }[] }
     const outputs = Array.isArray(out) ? out : [out]
+
     return outputs
       .flatMap((o) => o.output)
       .map((c) => c.code ?? '')
@@ -206,9 +212,16 @@ describe('real Vite build — the engine leaves the bundle', () => {
 
   it('keeps the engine when the flag is unset or true', async () => {
     for (const code of [await bundle(undefined), await bundle('true')]) {
-      expect(code).toContain('?path=')
       expect(code).toContain('pendingMinMs')
     }
+  }, 60_000)
+
+  // #5084: the data-endpoint client (single fetch, page-answer fallback,
+  // reload belt) is a separate value, `serverData()`. A router app that does
+  // not import it — no server loaders — does not bundle it.
+  it('the single-fetch client is bundled only with serverData()', async () => {
+    expect(await bundle(undefined)).not.toContain('?path=')
+    expect(await bundle(undefined, true)).toContain('?path=')
   }, 60_000)
 
   it('drops the engine when the flag is false', async () => {

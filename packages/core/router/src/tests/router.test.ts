@@ -2209,6 +2209,10 @@ describe('prefetch error handling', () => {
 // ─── Stale chunk detection (components.tsx lines 111-112) ────────────────────
 
 describe('stale chunk detection', () => {
+  // The reload-once guard lives in sessionStorage (per path, one minute).
+  beforeEach(() => sessionStorage.clear())
+  afterEach(() => sessionStorage.clear())
+
   test("TypeError 'Failed to fetch' triggers window.location.reload", async () => {
     const el = container()
     let reloadCalled = false
@@ -2265,6 +2269,39 @@ describe('stale chunk detection', () => {
       configurable: true,
     })
   }, 10000)
+  // Round 7: RouterView's stale-chunk reload used to fire on every failure, so
+  // a chunk that stays missing after the reload reloaded forever. It goes
+  // through the router's reload-once guard: once per path per minute, then
+  // the error state.
+  test('a stale chunk reloads at most once per path within the window', async () => {
+    let reloads = 0
+    const origReload = window.location.reload
+    Object.defineProperty(window.location, 'reload', {
+      value: () => {
+        reloads++
+      },
+      writable: true,
+      configurable: true,
+    })
+    try {
+      for (let i = 0; i < 2; i++) {
+        const el = container()
+        const lazyComp = lazy(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')))
+        const viewRoutes: RouteRecord[] = [{ path: '/', component: lazyComp as unknown as typeof Home }]
+        const router = createRouter({ routes: viewRoutes, url: '/' })
+        mount(h(RouterProvider, { router }, h(RouterView, {})), el)
+        await new Promise<void>((r) => setTimeout(r, 4500))
+        router.destroy()
+      }
+      expect(reloads).toBe(1)
+    } finally {
+      Object.defineProperty(window.location, 'reload', {
+        value: origReload,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }, 15000)
 })
 
 // ─── parseQueryMulti ─────────────────────────────────────────────────────────

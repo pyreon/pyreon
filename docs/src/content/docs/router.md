@@ -114,6 +114,7 @@ interface RouterOptions {
 | `initialIndex`   | `number`                                           | last entry | Memory mode only: the entry to start at (clamped into range, with a dev warning).                                                          |
 | `base`           | `string`                                           | `""`      | Base path for sub-path deployments (e.g. `"/app"`). Must start with `/`. Only applies in history mode.                                             |
 | `dataEndpoint`   | `string`                                           | `` `${base}/_pyreon/data` `` | URL the client router fetches server-loader data from (one single-fetch request per navigation). Zero's `createServer` auto-mounts it.  |
+| `serverData`     | `ServerData`                                       | —                            | The client for `hasServerLoader` routes: `serverData()` from `@pyreon/router`. A separate value, so an app without server loaders does not bundle it; a route record may carry its own (zero's generated routes do). A `hasServerLoader` navigation without one fails naming it. |
 | `scrollBehavior` | `ScrollBehaviorFn \| "top" \| "restore" \| "none"` | `"top"`   | Scroll behavior on navigation                                                                                                                      |
 | `trailingSlash`  | `"strip" \| "add" \| "ignore"`                     | `"strip"` | Trailing slash handling: `"strip"` removes trailing slashes before matching, `"add"` ensures paths end with `/`, `"ignore"` does no normalization. |
 | `url`            | `string`                                           | -         | Initial URL for SSR (when `window.location` is unavailable)                                                                                        |
@@ -134,7 +135,7 @@ const router = createRouter({ routes, mode: 'history' })
 
 Hash mode uses `window.location.hash` and listens to `hashchange` events. History mode uses `pushState`/`replaceState` and listens to `popstate` events. History mode requires your server to serve the app for all routes (SPA fallback).
 
-**Browser Back/Forward runs the full navigation pipeline.** A `popstate`/`hashchange` traversal goes through the same flow as `router.push()`: blockers, middleware, guards, and loaders all run (so `useLoaderData()` is populated after pressing Back), `afterEach` fires (the route announcer announces the change), and `meta.title` updates. If a guard or blocker cancels the traversal, the router restores the URL and history position — `history.go()` when the target entry carries the router's position stamp (`history.state.__pyreonIdx`), `replaceState` otherwise. Traversal-driven route updates are asynchronous (they await the pipeline).
+**Browser Back/Forward runs the full navigation pipeline.** A `popstate`/`hashchange` traversal goes through the same flow as `router.push()`: blockers, middleware, guards, and loaders all run (so `useLoaderData()` is populated after pressing Back), `afterEach` fires (the route announcer announces the change), and `meta.title` updates. If a guard or blocker cancels the traversal, or a step throws (route middleware, a blocker), the router restores the URL and history position — `history.go()` when the target entry carries the router's position stamp (`history.state.__pyreonIdx`), `replaceState` otherwise. A step that throws is also reported through `onError`. Traversal-driven route updates are asynchronous (they await the pipeline).
 
 ### Memory mode
 
@@ -309,7 +310,7 @@ interface RouteRecord<TPath extends string = string> {
 | `serverLoader` | `RouteLoaderFn` | Server-only data loader — present as a real function ONLY in the SSR module graph (zero's `.server.ts` sibling convention); never ships to the client. A record must not have both `loader` and `serverLoader` |
 | `hasServerLoader` | `boolean` | Serializable marker on client builds that this record has a server loader — triggers the single-fetch to the data endpoint on client navigations |
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
-| `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: `path + JSON.stringify(params)` |
+| `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the whole query; with `createRouter({ loaderKeys: queryReadKeys() })`, path + params + the raw values of the query parameters the loader READ on its last run |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
 | `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
@@ -679,7 +680,12 @@ const routes = [
 ]
 ```
 
-- **`loaderKey`** — derives the cache key from `params` / `query`. Two navigations producing the same key resolve from cache without re-running the loader. Default: `path + JSON.stringify(params)`.
+- **`loaderKey`** — derives the cache key from `params` / `query`. Two navigations producing the same key resolve from cache without re-running the loader. **The default key is path + params + the WHOLE query** (sound: a loader never answers another query's data; it re-runs on any query change). **With `createRouter({ loaderKeys: queryReadKeys() })` the key is the query parameters the loader reads** (zero passes it for apps whose routes have client loaders; a separate value, so an app without loaders does not bundle it): path + params + the raw values of the parameters its `ctx.query` was read for on its last run, so a layout loader that never reads the query is not re-run by a child page's search, and `utm_source` refetches nothing. Read the query through `ctx.query` (a loader that reads `location.search` is not tracked), or write a `loaderKey`. The run is keyed on the **whole query** (any parameter change misses) when either:
+  - the loader enumerates `ctx.query` (spread, `Object.keys` / `entries`, `for…in`, `JSON.stringify`); or
+  - its returned data could read the query LATER, whether or not the loader read `ctx.query` during the run. When the loader settles, its data is scanned completely (every own key, symbols and non-enumerable ones included, at any depth), and the run is keyed on the whole query if the scan finds a function, an accessor property (getter), the query view itself (replaced by a plain copy), or any object other than a plain object, a plain array, a `Date`, a `RegExp` or binary data (`ArrayBuffer`, typed arrays, `DataView`) — so a `Promise`, `Map`, `Set` or class instance (a subclass of `Date` or `Array` too) counts — or if the data has more than 1,000,000 own keys.
+
+  Otherwise the key is path + params + the parameters it read. The remedy for a whole-query key you did not want: return plain data (copy what you need from the query during the run), or give the route a `loaderKey`. A `Proxy` in the data cannot be detected (it answers the scan through its own traps), so a loader returning one should set a `loaderKey`. The view is not structured-cloneable: copy it with `{ ...ctx.query }`. A loader whose set of read parameters depends on outside state (auth, a fetched flag) should set a `loaderKey`.
+- **Cache keys for `invalidateLoader`**: the default key is `<record path>:<JSON params>`, plus `?<the whole query>` (with `queryReadKeys()`: `?<read parameters>`) when there is any (`/search:{}?q=a`; one the URL lacks is the bare name). Prefer your own `loaderKey` (or a predicate) when you invalidate by key.
 - **`gcTime`** — milliseconds to keep a cached entry before it is garbage-collected. Default `300000` (5 minutes). Set to `0` to disable caching for the route.
 - **In-flight dedup** — two concurrent navigations to the same key share a single loader promise. Aborted in-flight entries are skipped so a fresh navigation never inherits a cancelled fetch.
 - **SWR bypass** — `staleWhileRevalidate: true` routes always re-run the loader for revalidation; the cache only seeds the immediate stale render.
@@ -1624,9 +1630,10 @@ loader: ({ request }) => {
 
 - **Parallel execution:** All loaders in the matched route stack run in parallel via `Promise.allSettled`.
 - **Cancellation:** When a new navigation starts, the previous navigation's AbortController is aborted. Loaders that check `signal.aborted` or pass `signal` to `fetch()` will be cancelled.
+- **A failed preparation step never commits:** a route's lazy `validateSearch` is retried like a lazy component (3 retries, 500 ms / 1 s / 2 s); when it still fails, the navigation is cancelled, the route on screen stays and `onError` is called. When the FIRST navigation of a document fails this way before anything is on screen — the router's initial navigation, or a navigation that replaces it (zero's cold-start replay of the URL) — the initial gate stays shut and SSR answers with an error. On the client the app hears of it exactly once, `isReady()` resolves, and `RouterView` renders the route's `errorComponent` (route props, `error`, and a `reset` that reloads), else a default alert asking to reload, until a route commits: never a blank page and never the guarded content. A stale chunk after a deploy leaves the SPA instead: on a navigation the target loads as a document (a reload when the URL is already on screen, fragment kept); on the first navigation the page reloads once per path per minute, and a reloaded page that still fails reports as above. Blockers run before the preparation step and see the raw search.
 - **Error handling:** If a loader throws and the route has an `errorComponent`, it is rendered instead of the route component. If no `errorComponent` is defined, the route component renders with `undefined` data.
 - **Data cleanup:** Loader data for routes no longer in the matched stack is pruned after each navigation.
-- **Remounting:** the page is remounted when its matched route, its params or its loader key (`loaderKey`, else path + params) change. A query- or hash-only navigation keeps it mounted. Data that changes under the same key (`router.revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) reaches the page in place: `useLoaderData()` returns an accessor, so read `data()` inside JSX, an `effect` or a `computed`. A value read once in the component body does not update.
+- **Remounting:** the page is remounted when its matched route, its params or its explicit `loaderKey` change (without one: path + params; the default CACHE key's search part does not remount). A query- or hash-only navigation keeps it mounted and, under the default key, re-runs only the loaders that read a parameter that changed. Data that changes while the page stays mounted (a query-only navigation, `router.revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) reaches the page in place: `useLoaderData()` returns an accessor, so read `data()` inside JSX, an `effect` or a `computed`. A value read once in the component body does not update.
 
 ```tsx
 // A search page that keeps its input focused while its server loader re-runs per keystroke
@@ -1657,9 +1664,10 @@ const routes = [
   {
     path: "/search",
     component: SearchResults,
-    // The default loader key is path + params and ignores the query, so without this
-    // `/search?q=b` would be served the cached result of `/search?q=a`.
-    loaderKey: ({ query }) => `search:${query.q ?? ""}`,
+    // The default loader key covers the query parameters the loader reads
+    // (`q` here), so `/search?q=b` runs the loader again instead of serving the
+    // cached `/search?q=a`, while `?q=a&utm_source=x` is served from the `?q=a`
+    // entry. The page stays mounted; the new data arrives through `useLoaderData()`.
     loader: async ({ query, signal }) => {
       const res = await fetch(`/api/search?q=${encodeURIComponent(query.q ?? "")}`, { signal })
       return res.json()
@@ -1793,7 +1801,7 @@ mount(<App />, document.getElementById('app')!)
 
 ### Server loaders + single-fetch
 
-A record can carry a `serverLoader` instead of a `loader` — a data loader that exists as a real function ONLY in the SSR module graph (zero emits it from the `.server.ts` sibling convention; client builds carry just the serializable `hasServerLoader` marker). On a client-side navigation to a chain with `hasServerLoader` records, the router makes **ONE** fetch to the data endpoint (`dataEndpoint`, default `` `${base}/_pyreon/data` ``) for the whole matched chain — single-fetch, no per-record waterfall. The endpoint's worker calls `runServerLoaders(router, path, request)` server-side. A `redirect()` thrown from a server loader comes back as a JSON envelope at HTTP 200, which the client router turns into a navigation. See [Zero → Server Loaders](/docs/zero#server-loaders) for the file convention.
+A record can carry a `serverLoader` instead of a `loader` — a data loader that exists as a real function ONLY in the SSR module graph (zero emits it from the `.server.ts` sibling convention; client builds carry just the serializable `hasServerLoader` marker). On a client-side navigation to a chain with `hasServerLoader` records, the router's server-data client (`serverData()`, passed to `createRouter` or carried by the records; zero wires it) makes **ONE** fetch to the data endpoint (`dataEndpoint`, default `` `${base}/_pyreon/data` ``) for the whole matched chain — single-fetch, no per-record waterfall. The endpoint's worker calls `runServerLoaders(router, path, request)` server-side. A `redirect()` thrown from a server loader comes back as a JSON envelope at HTTP 200, which the client router turns into a navigation. See [Zero → Server Loaders](/docs/zero#server-loaders) for the file convention.
 
 ### Compiling loaders out
 
@@ -1938,7 +1946,7 @@ function lazy(
 ### Lazy Loading Features
 
 - **Automatic retries** -- 3 attempts with exponential backoff (500ms, 1s, 2s).
-- **Stale chunk detection** -- If a chunk fails with a `TypeError` ("Failed to fetch") or `SyntaxError`, the router assumes a post-deploy stale chunk and triggers a full page reload.
+- **Stale chunk detection** -- If a chunk still fails after the retries with a `TypeError` ("Failed to fetch") or `SyntaxError`, the router assumes a post-deploy stale chunk and reloads the page, at most once per path per minute (a page that still fails after that reload shows the error component instead of reloading again).
 - **Loading component** -- Optional component shown during loading. If not provided, `null` is rendered.
 - **Error component** -- Optional component shown after all retries fail. If not provided, `null` is rendered.
 - **LRU cache** -- Resolved components are cached in a per-router `Map`. When the cache exceeds `maxCacheSize` (default 100), the oldest entry is evicted.
@@ -2143,7 +2151,7 @@ function App() {
 
 **The `isReady` method:**
 
-`isReady()` returns a promise that resolves once the initial navigation's guards — and any redirect they trigger — have settled. The initial route's loaders run through `preloadRoute()` (what SSR hosts call) or come from hydrated loader data. Use it to delay rendering until the router is fully initialized:
+`isReady()` returns a promise that resolves once the initial navigation's guards — and any redirect they trigger — have settled. It never rejects: when the initial navigation FAILS (a lazy `validateSearch` that cannot load), it still resolves, the failure goes to `onError`, and `RouterView` renders the error state; check `onError`, not `isReady()`, to learn of it. The initial route's loaders run through `preloadRoute()` (what SSR hosts call) or come from hydrated loader data. Use it to delay rendering until the router is fully initialized:
 
 ```tsx
 const router = createRouter({ routes })

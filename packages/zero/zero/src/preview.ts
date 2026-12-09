@@ -17,6 +17,7 @@
  * of `@pyreon/server`), so `isPreview` can be imported from shared code.
  */
 import { classifyRedirectTarget } from '@pyreon/router'
+import { requestUrl } from './data-request'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import {
   createSigner,
@@ -73,6 +74,7 @@ async function tokensEqual(a: string, b: string): Promise<boolean> {
   const ya = new Uint8Array(y)
   let diff = 0
   for (let i = 0; i < xa.length; i++) diff |= xa[i]! ^ ya[i]!
+
   return diff === 0
 }
 
@@ -108,6 +110,7 @@ export function previewMiddleware(options: PreviewOptions): Middleware {
     normalizeSecrets(options.secret, 'previewMiddleware'),
     'pyreon-preview',
   )
+
   return async (ctx: MiddlewareContext) => {
     const cookie = readCookie(ctx.req, PREVIEW_COOKIE)
     if (!cookie) return
@@ -138,11 +141,14 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
   normalizeSecrets(options.token, 'createPreviewHandler (token)')
   const path = (options.path ?? '/api/preview').replace(/\/$/, '')
   const maxAge = options.maxAge ?? 60 * 60
+
   return async (ctx) => {
-    const { pathname } = ctx.url
+    // Its own URL only — never a data request for a page at this path.
+    const url = requestUrl(ctx)
+    const { pathname } = url
     if (pathname !== path && pathname !== `${path}/exit`) return
     const headers = new Headers({ 'cache-control': 'private, no-store' })
-    const location = safeRedirect(ctx.url.searchParams.get('redirect'))
+    const location = safeRedirect(url.searchParams.get('redirect'))
     if (pathname === `${path}/exit`) {
       headers.append(
         'set-cookie',
@@ -151,7 +157,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
       headers.set('location', location)
       return new Response(null, { status: 307, headers })
     }
-    const token = ctx.url.searchParams.get('token') ?? ''
+    const token = url.searchParams.get('token') ?? ''
     if (!(await tokensEqual(token, options.token))) {
       headers.set('content-type', 'text/plain; charset=utf-8')
       return new Response('Invalid preview token', { status: 401, headers })
@@ -165,6 +171,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
       }),
     )
     headers.set('location', location)
+
     return new Response(null, { status: 307, headers })
   }
 }
@@ -186,5 +193,6 @@ export function isPreview(
   if (!source) return false
   if (source instanceof Request) return previewRequests.has(source)
   if ('locals' in source) return source.locals[PREVIEW_LOCAL] === true
+
   return source.request ? previewRequests.has(source.request) : false
 }

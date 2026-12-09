@@ -1,4 +1,6 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { LoaderKeys } from './query-read-keys'
+import type { ServerData } from './server-data'
 import type { RouterTabs } from './tabs'
 import type { LinkConfig } from './typed-routes'
 
@@ -113,6 +115,14 @@ export interface ResolvedRoute<
    * into the router's loader-not-found state for that path.
    */
   _loaderNotFound?: boolean | undefined
+  /**
+   * @internal The path a navigation was asked for (query as written), so a
+   * document load of it keeps repeated keys and spelling the parsed `query`
+   * cannot.
+   */
+  _href?: string | undefined
+  /** @internal Part of a fresh document's cold-start chain (the reload belt applies). */
+  _coldStart?: boolean | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -165,9 +175,97 @@ export function isLazy(c: RouteComponent): c is LazyComponent {
 
 export type RouteComponent = ComponentFn | LazyComponent
 
+// ─── Lazy search validator ────────────────────────────────────────────────────
+
+/** A route's `validateSearch`: raw query in, typed search out. */
+export type SearchValidator = (raw: Record<string, string>) => Record<string, unknown>
+
+const LAZY_SEARCH: unique symbol = Symbol.for('pyreon.lazySearch') as never
+
+/** @internal The loading state of a {@link lazyValidateSearch} validator. */
+export interface LazySearchState {
+  /** Load the real validator (deduped); resolves once it is in place. */
+  load: () => Promise<void>
+  /** Whether the real validator is in place. */
+  ready: () => boolean
+  /** Put a validator in place directly (HMR: the edited module's export). */
+  set: (fn: SearchValidator) => void
+}
+
+/**
+ * A `validateSearch` that lives in a module loaded on demand — the route's own
+ * lazy chunk (#5085). The router resolves it in the ASYNC part of a navigation
+ * (before middleware, guards and loaders run, before commit), in
+ * `preloadComponents` (SSR, SSG, the hydrating client), when `RouterView`
+ * loads the route's lazy component, and in `prefetchLoaderData`; from then on
+ * it validates synchronously. Matching itself is synchronous, so a route
+ * resolved BEFORE that (`router.resolve(path)`, a `<Link>` active check, a
+ * `useRoute()` read in a component of ANOTHER, already-loaded route) carries
+ * the RAW query as its `search`. A component of the route itself only renders
+ * after its module is loaded, so it never observes the raw search. A plain
+ * function `validateSearch` (any route record written by hand) is used as
+ * is, fully synchronous. zero's file-system router emits this for a lazy page
+ * that exports `validateSearch`.
+ *
+ * @example
+ * { path: '/search', component: lazy(() => import('./search')),
+ *   validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)) }
+ */
+export function lazyValidateSearch(load: () => Promise<SearchValidator>): SearchValidator {
+  let real: SearchValidator | null = null
+  let pending: Promise<void> | null = null
+  // Bumped by `set` (HMR): a load that started before it must not overwrite it.
+  let version = 0
+  const validator = ((raw: Record<string, string>) => (real ? real(raw) : { ...raw })) as SearchValidator & {
+    [LAZY_SEARCH]: LazySearchState
+  }
+  validator[LAZY_SEARCH] = {
+    load: () => {
+      const started = version
+
+      return (pending ??= load().then(
+        (fn) => {
+          if (version === started) real = fn
+        },
+        (err: unknown) => {
+          // A failed chunk can be retried by the next navigation.
+          pending = null
+          throw err
+        },
+      ))
+    },
+    ready: () => real !== null,
+    set: (fn) => {
+      version++
+      real = fn
+    },
+  }
+
+  return validator
+}
+
+/** @internal The lazy-validator state of a record's `validateSearch`, if it is one. */
+export function _lazySearchState(record: RouteRecord): LazySearchState | undefined {
+  return (record.validateSearch as { [LAZY_SEARCH]?: LazySearchState } | undefined)?.[LAZY_SEARCH]
+}
+
+/** @internal The not-yet-loaded lazy validators of a matched chain, with their records. */
+export function _pendingSearchValidators(
+  matched: readonly RouteRecord[],
+): Array<{ record: RouteRecord; state: LazySearchState }> {
+  const out: Array<{ record: RouteRecord; state: LazySearchState }> = []
+  for (const record of matched) {
+    const state = _lazySearchState(record)
+    if (state !== undefined && !state.ready()) out.push({ record, state })
+  }
+
+  return out
+}
+
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
 export type NavigationGuardResult = boolean | string | undefined
+
 export type NavigationGuard = (
   to: ResolvedRoute,
   from: ResolvedRoute,
@@ -377,7 +475,15 @@ export interface RouteRecord<TPath extends string = string> {
   /**
    * Cache key function for loader data. Returns a string key derived from
    * route params/query. When the key matches cached data, the loader is
-   * skipped (cache hit). Default: `path + JSON.stringify(params)`.
+   * skipped (cache hit). Default: path + params + the values of the query
+   * parameters the loader READ on its last run (`ctx.query` records them;
+   * enumerating it counts as reading all of them), so a loader that reads no
+   * parameter is not re-run by a query-only navigation and unrelated
+   * parameters (`utm_source`) do not refetch. Read the query through
+   * `ctx.query` (not `location`), or set a `loaderKey`. It also decides when `RouterView` remounts the page: a
+   * different `loaderKey` remounts it, while under the default key a
+   * query-only navigation keeps the page mounted and the new data arrives
+   * through `useLoaderData()`.
    *
    * @example
    * ```ts
@@ -432,8 +538,17 @@ export interface RouteRecord<TPath extends string = string> {
    *   q: z.string().default(''),
    * }).parse
    * ```
+   *
+   * A validator in a lazily loaded module: `lazyValidateSearch(() => import(…))`
+   * (resolved during the navigation; see {@link lazyValidateSearch}).
    */
-  validateSearch?: (raw: Record<string, string>) => Record<string, unknown>
+  validateSearch?: SearchValidator
+  /**
+   * The server-data client for a record with `hasServerLoader` (see
+   * `serverData()`); zero's generated routes set it. A router option of the
+   * same name covers every record.
+   */
+  serverData?: ServerData
   /** Per-route middleware — runs before guards, can accumulate context data. */
   middleware?: RouteMiddleware | RouteMiddleware[]
 }
@@ -498,6 +613,22 @@ export interface RouterOptions {
    * it; prefix with your `base` for sub-path deploys.
    */
   dataEndpoint?: string
+  /**
+   * The client for routes with server loaders (`hasServerLoader`):
+   * `serverData()` from `@pyreon/router`. A separate value, so a router
+   * without server loaders does not bundle it; a record may carry its own
+   * (zero's generated routes do).
+   */
+  serverData?: ServerData
+  /**
+   * How loader results are keyed when a route has no `loaderKey`.
+   * `queryReadKeys()` keys on the query parameters each loader reads (#5089),
+   * so a layout loader that reads none is not re-run by a child's search.
+   * Without it, on the WHOLE query (a loader re-runs on any query change).
+   * A separate value so an app without loaders does not bundle it; zero
+   * passes it for apps whose routes declare loaders.
+   */
+  loaderKeys?: LoaderKeys
   /**
    * Base path for the application. Used when deploying to a sub-path
    * (e.g. `"/app"` for `https://example.com/app/`).
@@ -678,6 +809,9 @@ export interface Router<TNames extends string = string> {
   /**
    * Promise that resolves once the initial navigation is complete.
    * Useful for SSR and for delaying rendering until the first route is resolved.
+   * It never rejects: a FAILED initial navigation (a lazy `validateSearch`
+   * that cannot load) resolves it too, reports through `onError`, and
+   * `RouterView` renders the route's `errorComponent` (else a default alert).
    */
   isReady(): Promise<void>
   /**
@@ -800,12 +934,25 @@ export interface RouterInstance extends Router {
    */
   _loaderDataKeys: Map<RouteRecord, string>
   /**
-   * The loader cache key of `record` for `route` (its `loaderKey`, else path +
-   * params). RouterView remounts a page when this changes: a different key is
-   * a different resource. Data that changes under the same key is delivered
-   * in place (#4814).
+   * The exact data identity of `record` for `route`: path + params + the whole
+   * sorted query (not the cache key, which covers only the parameters the
+   * loader read; #5089). RouterView shows stored data only while it was loaded
+   * for the route on screen.
    */
   _loaderKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
+  /**
+   * The key RouterView remounts a page on: its `loaderKey`, else path + params
+   * — never the search, so a query-only navigation keeps the page mounted and
+   * its new data arrives in place (#4814). A different key is a different
+   * resource.
+   */
+  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>) => string
+  /** Load the matched chain's lazy `validateSearch` resolvers; `null` when none is pending. */
+  _resolveValidators: (matched: readonly RouteRecord[]) => Promise<void> | null
+  /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
+  _reloadForStaleChunk: (path: string) => boolean
+  /** Why the initial navigation failed, if it did (RouterView shows an error state). */
+  _initialError: () => { error: unknown } | null
   /** AbortController for the in-flight loader batch — aborted when a newer navigation starts */
   _abortController: AbortController | null
   /** Registered navigation blockers */
@@ -859,7 +1006,7 @@ export interface RouterInstance extends Router {
    * of double-fetching (pre-fix prefetch called `record.loader()` raw,
    * bypassing `_loaderCache` and `_loaderInflight` entirely).
    */
-  _executeLoader(record: RouteRecord, ctx: LoaderContext): Promise<unknown>
+  _executeLoader(record: RouteRecord, ctx: LoaderContext, route: Pick<ResolvedRoute, 'params' | 'query'>): Promise<unknown>
   /**
    * In-flight loader dedup: cacheKey → { promise, signal }.
    * Tracking the signal lets dedup skip an in-flight entry whose signal is

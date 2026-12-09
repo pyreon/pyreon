@@ -33,6 +33,7 @@
  *    implemented; such browsers simply report no INP.
  */
 import { isServer } from '@pyreon/reactivity'
+import { requestUrl } from './data-request'
 import { getActiveRouter } from '@pyreon/router'
 
 export type WebVitalName = 'LCP' | 'CLS' | 'INP' | 'FCP' | 'TTFB'
@@ -128,6 +129,7 @@ export function reportWebVitals(
       const po = new PerformanceObserver((l) => cb(l.getEntries()))
       po.observe({ type, buffered: true, ...init } as PerformanceObserverInit)
       disposers.push(() => po.disconnect())
+
       return po
     } catch {
       return null
@@ -315,7 +317,7 @@ export function webVitalsEndpoint(
 ): (ctx: { req: Request; url: URL }) => Promise<Response | undefined> {
   const names = new Set<string>(['LCP', 'CLS', 'INP', 'FCP', 'TTFB'])
   return async (ctx) => {
-    if (ctx.url.pathname !== path) return undefined
+    if (requestUrl(ctx).pathname !== path) return undefined
     if (ctx.req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } })
     let m: unknown
     try {
@@ -334,6 +336,7 @@ export function webVitalsEndpoint(
       return new Response(null, { status: 400 })
     }
     await onMetric(o as unknown as WebVitalMetric, ctx.req)
+
     return new Response(null, { status: 204 })
   }
 }

@@ -1,8 +1,8 @@
 import type { ComponentFn, Props } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head'
-import type { LinkConfig, RouteRecord } from '@pyreon/router'
-import { createRouter, RouterView } from '@pyreon/router'
+import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
+import { createRouter, queryReadKeys, RouterView } from '@pyreon/router'
 
 // ─── App assembly ────────────────────────────────────────────────────────────
 
@@ -50,6 +50,36 @@ export interface CreateAppOptions {
    * URL the host serves without a redirect.
    */
   trailingSlash?: 'strip' | 'add' | 'ignore' | undefined
+
+  /**
+   * Navigation error hook, forwarded to `createRouter({ onError })`: a loader
+   * that throws, a route whose code did not load, a Back/Forward step that
+   * threw. Default: {@link reportNavigationError}, which logs every one of
+   * them with `console.error`, in development and production alike. Pass
+   * your own to send them to an error tracker; return `false` to cancel the
+   * navigation of a throwing loader.
+   */
+  onError?: RouterOptions['onError'] | undefined
+}
+
+/**
+ * zero's default navigation error hook: every failure kind the router
+ * reports through `onError` (a throwing loader, route code that did not
+ * load, a throwing Back/Forward step) is logged, in every environment.
+ * Without it a production app heard nothing, and a throwing loader was
+ * silent in development too. A constant format string, the path and the
+ * error as arguments.
+ */
+export function reportNavigationError(err: unknown, route: { path: string }): undefined {
+  // oxlint-disable-next-line no-console
+  console.error('[Pyreon] Navigation to "%s" failed:', route.path, err)
+
+  return undefined
+}
+
+/** Does this record (or a descendant) have a client `loader` (one the router's cache keys)? */
+function hasClientLoader(r: RouteRecord): boolean {
+  return !!r.loader || (!!r.children && r.children.some(hasClientLoader))
 }
 
 /** Does this record (or a descendant) declare loader data? */
@@ -104,6 +134,14 @@ export function createApp(options: CreateAppOptions) {
     ...(options.base && options.base !== '/' ? { base: options.base } : {}),
     ...(options.links ? { links: options.links } : {}),
     ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
+    onError: options.onError ?? reportNavigationError,
+    // Loader results keyed on the query parameters each loader reads (#5089).
+    // With loaders compiled out (`__PYREON_ROUTER_LOADERS__` false) this
+    // folds away and the tracking is not bundled.
+    ...((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false &&
+    options.routes.some(hasClientLoader)
+      ? { loaderKeys: queryReadKeys() }
+      : {}),
     scrollBehavior: 'top',
   })
 

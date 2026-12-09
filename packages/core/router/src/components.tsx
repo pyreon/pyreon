@@ -1,4 +1,5 @@
 import type { ClassValue, ComponentFn, Props, VNodeChild } from '@pyreon/core'
+import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import {
   createRef,
   cx,
@@ -304,7 +305,9 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       // re-emits a loader-bearing parent layout when its data changes.
       const hasLoader = Boolean(rec.loader || rec.serverLoader || rec.hasServerLoader)
       const loaderData = hasLoader ? router._loaderData.get(rec) : undefined
-      const loaderKey = hasLoader ? router._loaderKeyOf(rec, route) : undefined
+      // The MOUNT key, not the cache key: the search is not part of it, so a
+      // query-only navigation keeps the page and its data arrives in place.
+      const loaderKey = hasLoader ? router._loaderMountKeyOf(rec, route) : undefined
       const base = { rec, route, loaderData, loaderKey }
       if (router._erroredChunks.has(rec)) return { ...base, comp: null, errored: true }
       const cached = router._componentCache.get(rec)
@@ -339,7 +342,12 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
     const { rec, comp, route } = depthEntry()
     shown?.cell.read.dispose()
     shown = null
-    if (!rec) return null
+    if (!rec) {
+      // The initial navigation failed: a VISIBLE error state, never a blank
+      // route and never the route's content (its guards did not approve it).
+      const failed = depth === 0 ? router._initialError?.() : null
+      return failed ? renderInitialFailure(route, failed.error) : null
+    }
 
     if (comp) {
       const state = createViewState(router, routeOf, rec, depth, route)
@@ -732,32 +740,50 @@ function renderLazyRoute(
     return raw.errorComponent ? h(raw.errorComponent, {}) : null
   }
 
-  const tryLoad = (attempt: number): Promise<void> =>
-    raw
-      .loader()
-      .then((mod) => {
-        const resolved = typeof mod === 'function' ? mod : mod.default
-        cacheSet(router, record, resolved)
-        router._loadingSignal.update((n) => n + 1)
-      })
-      .catch((err: unknown) => {
-        if (attempt < 3) {
-          return new Promise<void>((res) => setTimeout(res, 500 * 2 ** attempt)).then(() =>
-            tryLoad(attempt + 1),
-          )
-        }
-        if (isClient && isStaleChunk(err)) {
-          window.location.reload()
-          return
-        }
-
-        router._erroredChunks.add(record)
-        router._loadingSignal.update((n) => n + 1)
-      })
-
-  tryLoad(0)
+  // The router's ONE retry policy (`loadWithRetry`) for the component; the
+  // route's lazy `validateSearch` loads with it (and retries the same way), so
+  // the component never renders with the raw search (#5085). Only this
+  // record's own validator, with no tracked read of the route (a route change
+  // while the chunk loads must not restart the load).
+  Promise.all([loadWithRetry(() => raw.loader()), router._resolveValidators([record])])
+    .then(([mod]) => {
+      const resolved = typeof mod === 'function' ? mod : mod.default
+      cacheSet(router, record, resolved)
+      router._loadingSignal.update((n) => n + 1)
+    })
+    .catch((err: unknown) => {
+      // A stale chunk after a deploy: reload ONCE per tab and URL (the
+      // router's belt), never in a loop; otherwise the route's error state.
+      if (isClient && isStaleChunk(err) && router._reloadForStaleChunk(router.currentRoute().path)) return
+      router._erroredChunks.add(record)
+      router._loadingSignal.update((n) => n + 1)
+    })
 
   return raw.loadingComponent ? h(raw.loadingComponent, {}) : null
+}
+
+/**
+ * What RouterView shows when the initial navigation failed (the gate stays
+ * shut): the nearest `errorComponent` of the route's chain (with `error` and a
+ * `reset` that reloads), else a minimal alert.
+ */
+function renderInitialFailure(route: ResolvedRoute, error: unknown): VNodeChild {
+  for (let i = route.matched.length - 1; i >= 0; i--) {
+    const ErrorComponent = route.matched[i]?.errorComponent
+    if (ErrorComponent) {
+      // The same props as every other error path: the route props plus
+      // `error` and `reset` (here a reload: the route's code did not load).
+      const routeProps: RouteProps = { params: route.params, query: route.query, meta: route.meta }
+      return h(
+        ErrorComponent as ComponentFn,
+        withError(routeProps, error as Error, () => {
+          if (isClient) window.location.reload()
+        }),
+      )
+    }
+  }
+
+  return h('p', { role: 'alert', 'data-pyreon-router-error': '' }, 'This page could not be loaded. Reload the page to try again.')
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -793,6 +819,7 @@ function liveRouteProps(
 
     return isLeaf && !sameParams(r.params, rendered.params) ? rendered : r
   }
+
   return {
     get params() {
       return live().params
@@ -842,6 +869,7 @@ function renderWithLoader(
           state.boundaryErrored = false
           reset()
         }
+
         return h(record.errorComponent!, withError(routeProps, error as Error, recover))
       },
       children: carriesLoaderData
@@ -1023,17 +1051,6 @@ function isSegmentPrefix(current: string, target: string): boolean {
   if (ts.length > cs.length) return false
 
   return ts.every((seg, i) => seg === cs[i])
-}
-
-/**
- * Detect a stale chunk error — happens post-deploy when the browser requests
- * a hashed filename that no longer exists on the server. Trigger a full reload
- * so the user gets the new bundle instead of a broken loading state.
- */
-function isStaleChunk(err: unknown): boolean {
-  if (err instanceof TypeError && String(err.message).includes('Failed to fetch')) return true
-  if (err instanceof SyntaxError) return true
-  return false
 }
 
 // Mark router framework components as native — compat-mode jsx() runtimes

@@ -141,7 +141,12 @@ export type {
   ScrollBehaviorFn,
 } from './types'
 // Lazy helper
-export { lazy } from './types'
+export { lazy, lazyValidateSearch } from './types'
+export { serverData } from './server-data'
+export type { LoaderKeys } from './query-read-keys'
+export { queryReadKeys } from './query-read-keys'
+export type { ServerData } from './server-data'
+export type { SearchValidator } from './types'
 // Per-tab back stacks (a function, so the tab engine is bundled only when used)
 export type { RouterTabs } from './tabs'
 export { routerTabs } from './tabs'

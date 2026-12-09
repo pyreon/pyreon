@@ -78,6 +78,31 @@ describe('loaderKey route code splitting (real build)', () => {
     expect(holders[0]!.file).not.toBe(entryFile)
   })
 
+  // #5085: a lazy page's `validateSearch` is a lazy resolver over the page's
+  // own dynamic import (`lazyValidateSearch`), loaded during the navigation.
+  // The entry gains the resolver only: no validator code, no page code, no
+  // page import, and nothing runs twice.
+  for (const [label, validator, page, pageOnly] of [
+    ['re-exported from its own module', ['VALIDATE_SEARCH_MARKER', 'SEARCH_SCHEMA_MARKER'], 'SEARCH_ROUTE_MODULE_MARKER', 'SEARCH_SIDE_EFFECT_MARKER'],
+    ['inline', ['INLINE_VALIDATE_MARKER'], 'INLINE_ROUTE_MODULE_MARKER', 'SEARCH_PAGE_ONLY_DEP_MARKER'],
+  ] as const) {
+    it(`validateSearch ${label}: none of the route's code is in the entry`, () => {
+      const html = readFileSync(join(DIST, 'index.html'), 'utf-8')
+      const entryFile = /assets\/([^"]+\.js)/.exec(html)?.[1]
+      const entry = chunks.find((c) => c.file === entryFile)!
+      expect(entry).toBeTruthy()
+      for (const marker of [...validator, page, pageOnly]) {
+        expect(entry.code, marker).not.toContain(marker)
+        expect(chunks.some((c) => c.code.includes(marker)), `${marker} is built somewhere`).toBe(true)
+      }
+      // Evaluated once: the validator lives in the page's own chunk (or one it imports).
+      for (const marker of validator) {
+        expect(chunks.filter((c) => c.code.includes(marker)), marker).toHaveLength(1)
+      }
+      expect(entry.code).toContain('lazyValidateSearch')
+    })
+  }
+
   it('no INEFFECTIVE_DYNAMIC_IMPORT warning', () => {
     expect(warnings.join('\n')).not.toContain('INEFFECTIVE_DYNAMIC_IMPORT')
   })

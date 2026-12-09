@@ -894,10 +894,24 @@ export interface RouteFileExports {
    * which controls cache identity for `_loaderCache`. Useful for auth-gate
    * loaders that should invalidate when the session cookie changes — read
    * `document.cookie` (CSR) or `ctx.request.headers.get('cookie')` (SSR) and
-   * derive a key from session identity. Default cache key is `path + params`,
-   * which doesn't see cookie changes.
+   * derive a key from session identity. The default cache key (path + params
+   * + the query parameters the loader read) does not see cookie changes.
    */
   hasLoaderKey: boolean
+  /**
+   * Has `export const validateSearch` (or `export function validateSearch`):
+   * the route's typed-search validator, read by `useValidatedSearch()`. A lazy
+   * page's is emitted as `lazyValidateSearch(() => import(page))`, which the
+   * router loads during the navigation (and before an SSR or hydration
+   * render), so it stays in the page's chunk (#5085).
+   */
+  hasValidateSearch?: boolean
+  /**
+   * `validateSearch` appears only as a property of the default export
+   * (`export default definePage({ validateSearch, … })`): never read, so the
+   * route scan fails naming the file and the named export to write.
+   */
+  validateSearchInDefault?: boolean
   /**
    * Has `export const gcTime` (number, in ms). When present, the route generator
    * inlines it on the route record. `gcTime: 0` disables caching entirely —

@@ -18,7 +18,8 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 ## Features
 
 - Native compiler tooling: routerPlugin from @pyreon/router/native-plugin owns hook recognition and Swift/Kotlin lowering; the native CLI discovers it through pyreon.native.plugin, and direct compiler callers install it explicitly
-- Server loaders (zero integration): records carry `serverLoader` (SSR module graph only) / `hasServerLoader` (client marker) — client navigations fetch the whole chain via ONE request to the `dataEndpoint` (default `<base>/_pyreon/data`); redirect() from a server loader arrives as a JSON envelope the client turns into a navigation
+- Server loaders (zero integration): records carry `serverLoader` (SSR module graph only) / `hasServerLoader` (client marker) — client navigations fetch the whole chain via ONE request to the `dataEndpoint` (default `<base>/_pyreon/data`); redirect() from a server loader arrives as a JSON envelope the client turns into a navigation; a `{ document: true }` envelope (zero: a refusing gate, 401/403), a non-JSON answer or a fetch that followed a redirect loads the page as a DOCUMENT instead of parsing it (history mode; a hash/memory router fails the navigation with the reason)
+- Loader cache: the default key is path + params + the raw values of the query parameters the loader READ (`ctx.query` records them; enumerating it reads all), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing; `loaderKey` overrides it. A query-only navigation re-runs only the loaders that read a changed parameter, while the page stays mounted. A data-endpoint page answer loads as a document, never the URL already on screen (one canonical form) and never another origin. The data-endpoint client is a separate value, `serverData()` (router option or per record), so apps without server loaders do not bundle it
 - createRouter() — factory with routes, guards, middleware, loaders, hash/history/memory mode
 - RouterProvider / RouterView / RouterLink — context-based rendering components
 - useRouter / useRoute — programmatic navigation and typed route access
@@ -122,6 +123,9 @@ const User = () => {
 | [`useValidatedSearch`](#usevalidatedsearch-function) | function | Returns a REACTIVE ACCESSOR `() => T` for the current route's VALIDATED search params. |
 | [`notFound / NotFoundBoundary`](#notfound-notfoundboundary-function) | function | The Next.js-style 404 pair. |
 | [`lazy`](#lazy-function) | function | Code-split a route component. |
+| [`serverData`](#serverdata-function) | function | The client side of server loaders (`hasServerLoader` records): on a client navigation it fetches the whole chain's data… |
+| [`queryReadKeys`](#queryreadkeys-function) | function | Keys loader cache entries on the query parameters each loader READS (#5089): each loader's `ctx.query` records the… |
+| [`lazyValidateSearch`](#lazyvalidatesearch-function) | function | A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). |
 | [`LoaderData`](#loaderdata-type) | type | Derive a route loader's RESOLVED data type from the loader function itself — pair with… |
 | [`getActiveRouter / setActiveRouter`](#getactiverouter-setactiverouter-function) | function | The module-level FALLBACK a hook resolves against when no `<RouterProvider>` context is above it. |
 | [`classifyHref / toRouterPath`](#classifyhref-torouterpath-function) | function | The classification `<RouterLink>` uses internally to decide client-side-navigate vs plain-anchor-behavior, exported for… |
@@ -271,7 +275,7 @@ const App = () => (
 <RouterView />
 ```
 
-Render the matched route's component. For nested routes, the parent route component includes a `<RouterView />` that renders the matched child. Each `<RouterView>` renders one level of the route tree. The page component receives `params`, `query` and `meta` as live props (the page being replaced keeps its own params until it unmounts). It is remounted when its matched record, its params or its LOADER KEY (`loaderKey`, else path + params) change, and kept mounted through a navigation that changes only the query or the hash, so a search box or a filter written to the URL with `router.replace`, `useSearchParams().set` or `@pyreon/url-state` keeps its focus and local state. Loader data that changes under the same key (`revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) is delivered in place through the `useLoaderData()` accessor, never by a remount; the page being replaced never sees the next page's data. A route error boundary's `errorComponent` receives `error` and `reset`. A route error boundary showing its `errorComponent` is remounted on any navigation, so it recovers. A `replace()` that changes only the query neither scrolls nor starts a view transition; pass `{ scroll, viewTransition }` to `push`/`replace` to decide explicitly.
+Render the matched route's component. For nested routes, the parent route component includes a `<RouterView />` that renders the matched child. Each `<RouterView>` renders one level of the route tree. The page component receives `params`, `query` and `meta` as live props (the page being replaced keeps its own params until it unmounts). It is remounted when its matched record, its params or its explicit `loaderKey` (else path + params — the search part of the default CACHE key does not remount) change, and kept mounted through a navigation that changes only the query or the hash, so a search box or a filter written to the URL with `router.replace`, `useSearchParams().set` or `@pyreon/url-state` keeps its focus and local state. Loader data that changes while it stays mounted (a query-only navigation under the default key, `revalidate()`, `staleWhileRevalidate`, `gcTime: 0`, a server loader) is delivered in place through the `useLoaderData()` accessor, never by a remount; the page being replaced never sees the next page's data. A route error boundary's `errorComponent` receives `error` and `reset`. A route error boundary showing its `errorComponent` is remounted on any navigation, so it recovers. A `replace()` that changes only the query neither scrolls nor starts a view transition; pass `{ scroll, viewTransition }` to `push`/`replace` to decide explicitly.
 
 **Example**
 
@@ -292,7 +296,7 @@ const Admin = () => (
 
 - SSR renders a BLANK page for a lazy route when the handler only ran `prefetchLoaderData` — that runs LOADERS ONLY, it does NOT resolve `lazy()` route components. `renderToString` is synchronous, so an unresolved lazy component falls back to its empty loading state. The SSR handler must call `preloadRoute(router, path, req)` (resolves lazy components into `_componentCache` AND runs the loaders) before rendering.
 - Forgetting the inner `<RouterView />` inside a LAYOUT component — nested child routes render by placing a SECOND `<RouterView />` in the layout body, one per depth level. Without it the layout renders but its children never appear (they have no mount point).
-- Expecting a param-only navigation (`/user/1 → /user/2`) to re-run the layout body — it does NOT. Each depth is a single atomic `computed` keyed on (matched record, component, its own loader key); the leaf is ALSO keyed on the route params. It re-emits only when the matched RECORD or that depth's loader key changes, plus a param change at the leaf. A loader-LESS layout mounts ONCE and persists; only the page leaf re-renders. A query- or hash-only navigation (same records, same params) does not remount the page unless its loader key changes (a `loaderKey` that reads the query) or its route error boundary is showing the error page; new loader data under the same key arrives in place through the `useLoaderData()` accessor. The page reads the new query through its live `props.query` (in an accessor or effect — a value read once in the body is NOT refreshed), `useRoute()` or `useSearchParams()` (#4814). Do not put per-navigation side effects in a layout body expecting them to re-fire.
+- Expecting a param-only navigation (`/user/1 → /user/2`) to re-run the layout body — it does NOT. Each depth is a single atomic `computed` keyed on (matched record, component, its own loader key); the leaf is ALSO keyed on the route params. It re-emits only when the matched RECORD or that depth's loader key changes, plus a param change at the leaf. A loader-LESS layout mounts ONCE and persists; only the page leaf re-renders. A query- or hash-only navigation (same records, same params) does not remount the page unless its explicit `loaderKey` changes (one that reads the query) or its route error boundary is showing the error page; new loader data (a loader that read a changed parameter re-runs) arrives in place through the `useLoaderData()` accessor. The page reads the new query through its live `props.query` (in an accessor or effect — a value read once in the body is NOT refreshed), `useRoute()` or `useSearchParams()` (#4814). Do not put per-navigation side effects in a layout body expecting them to re-fire.
 - Passing the route component as a prop or child to `<RouterView>` — it takes none except `router?` (explicit router override; defaults to the context/active router) and `announceRouteChanges` (a11y live-region opt-out). It reads the matched chain from `RouterContext`; configure routes in `createRouter`, never on RouterView.
 - In a `*-compat` app, wrapping `<RouterView>` in your OWN layout helper that uses `provide()`/`onMount()`/`effect()` at body scope without marking it `nativeCompat()` — the compat jsx runtime relocates its setup into a wrapper accessor. RouterView itself ships `nativeCompat`-marked; your helpers around it must be too.
 - Passing `layout` to `@pyreon/zero`'s `createApp`/`startClient` when fs-router already emits `_layout.tsx` — the layout is a parent route in the matched chain that RouterView renders, so the explicit `layout` mounts it a SECOND time (two navbars / two providers). Let `_layout.tsx` be the canonical registration; do not also pass `layout`.
@@ -501,7 +505,7 @@ const data = useMiddlewareData()
 useLoaderData<T>(): () => T
 ```
 
-The current route's loader data as a reactive accessor (like `useRoute()`). The loader runs before the route component mounts, so `data()` is available on the first render. Read it inside JSX, an `effect` or a `computed`: the page is not remounted when the data changes under the same loader key (`router.revalidate()`, a `staleWhileRevalidate` refresh, a `gcTime: 0` loader, a server loader re-run on a query-only navigation), so inputs keep their focus and local state survives while the data updates in place. A different loader key (`loaderKey`, else path + params) is a different resource and remounts the page. Generic over the loader return type.
+The current route's loader data as a reactive accessor (like `useRoute()`). The loader runs before the route component mounts, so `data()` is available on the first render. Read it inside JSX, an `effect` or a `computed`: the page is not remounted when its data changes while it stays mounted (a query-only navigation that changes a parameter the loader reads; `router.revalidate()`; a `staleWhileRevalidate` refresh; a `gcTime: 0` loader; a server loader), so inputs keep their focus and local state survives while the data updates in place. A different explicit `loaderKey` (else path + params) is a different resource and remounts the page. Generic over the loader return type.
 
 **Example**
 
@@ -879,6 +883,80 @@ const routes = [
 - Assuming `lazy()` dedupes concurrent imports — it does not; the router owns caching (bounded LRU, default 100; `preloadRoute()` / `router.preloadComponents()` warm it before SSR renderToString, which is required so a lazy route is not blank on the server).
 
 **See also:** `createRouter` · `RouterView`
+
+---
+
+### `serverData` `function`
+
+```ts
+serverData() => ServerData
+```
+
+The client side of server loaders (`hasServerLoader` records): on a client navigation it fetches the whole chain's data from the data endpoint in ONE request and applies `{ data }`, `{ redirect }`, `{ notFound }` or `{ document: true }`; an answer that is a page (followed redirect, not JSON, `{ document: true }`) loads the page as a document through one funnel that refuses the page already on screen, other origins, and (on a fresh document's cold-start chain) a URL this tab just loaded that way. A separate VALUE like `routerTabs()`: pass it as `createRouter({ serverData: serverData() })` or put it on the `hasServerLoader` records (zero's generated routes do), and an app without server loaders does not bundle it.
+
+**Example**
+
+```tsx
+const router = createRouter({ routes, mode: 'history', serverData: serverData() })
+```
+
+**Common mistakes**
+
+- A hand-written `hasServerLoader` route with no `serverData` client: the navigation fails with a message naming `serverData()`.
+
+**See also:** `createRouter` · `runServerLoaders`
+
+---
+
+### `queryReadKeys` `function`
+
+```ts
+queryReadKeys() => LoaderKeys
+```
+
+Keys loader cache entries on the query parameters each loader READS (#5089): each loader's `ctx.query` records the parameters it reads, and the entry is keyed on path + params + those parameters' raw values. A layout loader that reads none is never re-run by a child page's search, and a parameter no loader reads (`utm_source`) refetches nothing. Enumerating `ctx.query`, or returning data that could read it later (a function, a getter, the view itself, a Promise, Map, Set or class instance; found by one complete scan when the loader settles, skipped on the server), keys that run on the whole query. A separate VALUE like `serverData()`: pass it as `createRouter({ loaderKeys: queryReadKeys() })`. Without it, a loader without `loaderKey` is keyed on the WHOLE query (sound; it re-runs on any query change). zero passes it for apps whose routes have client loaders.
+
+**Example**
+
+```tsx
+const router = createRouter({ routes, mode: 'history', loaderKeys: queryReadKeys() })
+```
+
+**Common mistakes**
+
+- Expecting a layout loader not to re-run on a child page's search without `queryReadKeys()`: the default key is the whole query.
+- Reading the query through `location.search` instead of `ctx.query`: it is not tracked; read `ctx.query`, or give the route a `loaderKey`.
+- Returning a Proxy in loader data: it cannot be detected by the scan; return plain data or set a `loaderKey`.
+
+**See also:** `createRouter` · `serverData`
+
+---
+
+### `lazyValidateSearch` `function`
+
+```ts
+lazyValidateSearch(load: () => Promise<SearchValidator>) => SearchValidator
+```
+
+A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). The router loads it in the ASYNC part of a navigation (before middleware, guards and loaders read `to.search`, before commit), in `preloadComponents` / `preloadRoute` (SSR, SSG and the hydrating client render with the validated search), when RouterView loads the route's lazy component, and in `prefetchLoaderData`; from then on it validates synchronously. Matching is synchronous, so a route resolved before that (`router._resolve`, an active-link check, another loaded route reading `useRoute()`) carries the RAW query as `search`; a component of the route itself never observes it. Every pipeline (a navigation, a deep link's initial navigation on the server and the hydrating client) resolves it in ONE preparation step before route middleware and guards, so `to.search` is the same either way. A chunk that fails to load fails the navigation and commits NOTHING (the route on screen stays, `onError` hears of it, the next attempt runs the whole pipeline again); a stale chunk after a deploy loads the target as a document so the server gates it; on a deep link the initial gate stays shut and SSR answers with an error. A failure of this preparation step never commits and never opens the initial gate. Blockers run before it and see the raw search. zero's file-system router emits it for a lazy page that exports `validateSearch`.
+
+**Example**
+
+```tsx
+const routes = [
+  {
+    path: '/search',
+    component: lazy(() => import('./search')),
+    validateSearch: lazyValidateSearch(() => import('./search').then((m) => m.validateSearch)),
+  },
+]
+```
+
+**Common mistakes**
+
+- Reading `route.search` of a route that has not been navigated to or preloaded and expecting validated values — before its module loads, `search` is the raw query.
+
+**See also:** `useValidatedSearch` · `lazy` · `createRouter`
 
 ---
 

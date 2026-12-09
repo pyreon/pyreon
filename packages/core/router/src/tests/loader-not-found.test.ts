@@ -7,6 +7,7 @@
  * all of them resolve the SAME chain, so the hydrated DOM matches the server.
  */
 import { hydrateLoaderData, prefetchLoaderData, serializeLoaderData } from '../loader'
+import { serverData } from '../server-data'
 import { notFound } from '../not-found'
 import { redirect } from '../redirect'
 import { preloadRoute, runServerLoaders } from '../server-loaders'
@@ -21,13 +22,17 @@ const ITEMS: Record<string, string> = { '1': 'First' }
 
 function itemsRoutes(key: 'loader' | 'serverLoader' | 'hasServerLoader' = 'loader'): RouteRecord[] {
   const leaf: RouteRecord = { path: 'items/:id', component: Item }
-  if (key === 'hasServerLoader') leaf.hasServerLoader = true
+  if (key === 'hasServerLoader') {
+    leaf.hasServerLoader = true
+    leaf.serverData = serverData()
+  }
   else
     leaf[key] = async ({ params }) => {
       const name = ITEMS[params.id as string]
       if (!name) notFound()
       return { name }
     }
+
   return [
     {
       path: '/',

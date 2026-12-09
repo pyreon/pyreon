@@ -1,0 +1,255 @@
+/**
+ * The client side of zero's single-fetch server loaders, as a VALUE the app
+ * passes in: `createRouter({ serverData: serverData() })`, or on a route record
+ * (zero's generated routes module puts it on every record with a server
+ * loader). An app with no server loaders never imports it, so its bundle does
+ * not carry the data-endpoint client, the page-answer fallback or the reload
+ * belt (the `routerTabs()` pattern, #4702).
+ *
+ * On a client navigation to a chain with `hasServerLoader` records it fetches
+ * `<base>/_pyreon/data?path=<page>` ONCE and applies the answer:
+ *
+ *   { data: { [matchedIndex]: value } }   → loader data
+ *   { redirect: { to, status } }          → a client navigation
+ *   { notFound: true }                    → the not-found state
+ *   { document: true }                    → load the page as a document (#5084)
+ *
+ * An answer `fetch` reached through a redirect, or one that is not JSON (a
+ * proxy's login page, an SPA fallback), is never parsed as data: it too loads
+ * the page as a document. `documentNavigation` is the one funnel for that, and
+ * refuses what would loop or leave the origin.
+ */
+import { isClient } from '@pyreon/reactivity'
+import { setLoaderData } from './loader-data-store'
+import { resolveRoute } from './match'
+import { encodeQueryKeys } from './query-keys'
+import { classifyRedirectTarget } from './redirect'
+import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
+
+/** What a navigation step tells the router to do next. */
+export type ServerDataOutcome = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
+
+/** @internal What the router hands the server-data client. */
+export interface ServerDataHost {
+  router: RouterInstance
+  /** `<base>/_pyreon/data` (or `createRouter({ dataEndpoint })`). */
+  endpoint: string
+  base: string
+  mode: 'hash' | 'history' | 'memory'
+  routes: RouteRecord[]
+  /** The router's trailing-slash policy applied to a path. */
+  normalize: (path: string) => string
+  /** A browser pathname without the router base. */
+  stripBase: (pathname: string) => string
+  /**
+   * The path the router has COMMITTED (what this document shows). Not the
+   * location: on Back/Forward the browser has already moved the URL to the
+   * target while the document still shows the previous page.
+   */
+  shownPath: () => string
+  /** Whether navigation generation `gen` is still the current one. */
+  isCurrent: (gen: number) => boolean
+}
+
+/** The server-loader data client a router uses (see {@link serverData}). */
+export interface ServerData {
+  /** @internal */
+  readonly _fetch: (
+    host: ServerDataHost,
+    records: RouteRecord[],
+    to: ResolvedRoute,
+    gen: number,
+    ac: AbortController,
+  ) => Promise<ServerDataOutcome>
+}
+
+/** What the data endpoint answers. */
+interface DataPayload {
+  // Keyed by MATCHED-CHAIN INDEX (a layout and its index page share a path):
+  // the endpoint resolves the same path to the same chain.
+  data?: Record<string, unknown>
+  redirect?: { to: string; status?: number }
+  notFound?: boolean
+  // Server middleware refused or answered the data request with a page.
+  document?: boolean
+}
+
+const isDataAnswer = (res: Response): boolean =>
+  !res.redirected && (res.headers.get('content-type') ?? '').includes('json')
+
+/** The JSON payload; an unparseable error response names its status. */
+async function readDataPayload(res: Response): Promise<DataPayload> {
+  try {
+    return ((await res.json()) ?? {}) as DataPayload
+  } catch (err) {
+    if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`, { cause: err })
+    throw err
+  }
+}
+
+/** How long a canonical URL counts as "just loaded as a document". */
+const DOCUMENT_LOAD_WINDOW_MS = 30_000
+/** How many recent document loads are remembered (catches A → B → A). */
+const DOCUMENT_LOAD_MEMORY = 8
+
+/**
+ * The belt against a reload loop the canonical comparison cannot see (a host
+ * that rewrites the URL it serves). Consulted only on the COLD-START chain of
+ * a freshly loaded document (its first navigation and the redirects that
+ * follow it) — a visitor's own click, Back and click again, is never refused.
+ * It remembers this tab's recent automatic document loads (bounded, per base
+ * path, in `sessionStorage`, which survives the reload) and refuses a URL
+ * loaded within the window. A data answer clears it. Storage that throws
+ * (blocked, private mode) allows the load.
+ */
+function claimDocumentLoad(key: string, canonical: string): boolean {
+  try {
+    const store = isClient ? window.sessionStorage : undefined
+    if (store === undefined) return true
+    const now = Date.now()
+    const parsed = JSON.parse(store.getItem(key) ?? '[]') as unknown
+    const recent = (Array.isArray(parsed) ? parsed : []).filter(
+      (e): e is { url: string; at: number } =>
+        typeof e === 'object' && e !== null && typeof (e as { at?: unknown }).at === 'number' &&
+        now - (e as { at: number }).at < DOCUMENT_LOAD_WINDOW_MS,
+    )
+    if (recent.some((e) => e.url === canonical)) return false
+    recent.push({ url: canonical, at: now })
+    store.setItem(key, JSON.stringify(recent.slice(-DOCUMENT_LOAD_MEMORY)))
+  } catch {
+    // No storage: rely on the canonical comparison alone.
+  }
+
+  return true
+}
+
+function releaseDocumentLoad(key: string): void {
+  try {
+    if (isClient) window.sessionStorage.removeItem(key)
+  } catch {
+    // No storage: nothing was recorded.
+  }
+}
+
+/**
+ * A router path in ONE canonical form: the trailing-slash policy applied,
+ * resolved, and its query parsed and re-serialised by one builder (sorted).
+ * `/docs/` and `/docs`, `?q=a+b` and `?q=a%20b`, `?a=1&a=2` and `?a=2` are the
+ * same page to the router, so they compare equal here.
+ */
+function canonicalPath(host: ServerDataHost, raw: string): string {
+  const r = resolveRoute(host.normalize(raw), host.routes)
+  const q = encodeQueryKeys(Object.keys(r.query), r.query)
+
+  return q === '' ? r.path : `${r.path}?${q}`
+}
+
+/**
+ * Leave the client pipeline: load `rawTarget` (the path the navigation was
+ * asked for, so the document URL keeps the query exactly as written: `+`,
+ * repeated keys, `?flag`) as a DOCUMENT, through the router's external
+ * redirect. Refused, failing the navigation into the route error boundary
+ * with the reason:
+ *
+ * - by a hash or memory router (its paths are not server URLs; it would load
+ *   the same document again);
+ * - for anything but a plain same-origin path: classified like a pushed path
+ *   (`//host`, `/\host`, schemes), joined to `location.origin` as a string
+ *   (never resolved as a URL reference), and the origin checked;
+ * - for the page this document already shows (the router's committed path),
+ *   compared in ONE canonical form on both sides (the zero client's cold
+ *   start replays it, a revalidate re-reads it: loading it again would come
+ *   back to the same answer). On Back/Forward the URL has already moved to
+ *   the target while the document still shows the previous page, so the
+ *   load goes ahead (a reload of the URL on screen);
+ * - on the cold-start chain, for a URL this tab just loaded that way
+ *   (`claimDocumentLoad`).
+ */
+function documentNavigation(host: ServerDataHost, to: ResolvedRoute, rawTarget: string): ServerDataOutcome {
+  const refuse = (why: string): never => {
+    throw new Error(
+      `[Pyreon Router] The server answered the data request for "${rawTarget}" with a page instead of loader data ` +
+        `(a middleware redirect, a 401/403, or a proxy or SPA fallback in front of the data endpoint), and only a ` +
+        `full page load can show it — but ${why}. Check what answers ${host.endpoint} for this path.`,
+    )
+  }
+  const loc = isClient ? window.location : undefined
+  if (host.mode !== 'history' || loc === undefined) {
+    return refuse(`a "${host.mode}"-mode router cannot load a route as a document (use mode: 'history' with server loaders)`)
+  }
+  const c = classifyRedirectTarget(rawTarget)
+  if (c.kind !== 'internal' || c.url !== rawTarget) refuse('the path is not a plain same-origin path')
+  const url = new URL(`${loc.origin}${host.base}${rawTarget}`)
+  if (url.origin !== loc.origin) refuse('the path does not stay on this origin')
+  const canonical = canonicalPath(host, rawTarget)
+  if (canonical === canonicalPath(host, host.shownPath())) {
+    refuse('it is the page already on screen, and loading it again would loop')
+  }
+  if (to._coldStart === true && !claimDocumentLoad(beltKey(host), canonical)) {
+    refuse('the same page was just loaded as a document for the same answer, and loading it again would loop')
+  }
+
+  return { action: 'redirect', target: url.href + (to.hash ? `#${to.hash}` : '') }
+}
+
+const beltKey = (host: ServerDataHost): string => `pyreon:router:document-load:${host.base || '/'}`
+
+async function fetchServerLoaderData(
+  host: ServerDataHost,
+  records: RouteRecord[],
+  to: ResolvedRoute,
+  gen: number,
+  ac: AbortController,
+): Promise<ServerDataOutcome> {
+  try {
+    // path + query reassembled — `to.path` is just the pathname.
+    const qs = Object.entries(to.query)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join('&')
+    const target = `${to.path}${qs ? `?${qs}` : ''}`
+    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(target)}`, {
+      signal: ac.signal,
+      headers: { Accept: 'application/json' },
+    })
+    if (!host.isCurrent(gen)) return { action: 'cancel' }
+    // A page, not the endpoint's JSON: never `res.json()` it.
+    if (!isDataAnswer(res)) return documentNavigation(host, to, to._href ?? target)
+    const payload = await readDataPayload(res)
+    if (!host.isCurrent(gen)) return { action: 'cancel' }
+    // Read before the status: a refusing gate's envelope keeps its 401/403.
+    if (payload.document === true) return documentNavigation(host, to, to._href ?? target)
+    if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
+    if (payload.redirect) return { action: 'redirect', target: payload.redirect.to }
+    // Data (or a not-found answer): this tab's document-load belt is released.
+    releaseDocumentLoad(beltKey(host))
+    if (payload.notFound === true) {
+      to._loaderNotFound = true
+      return { action: 'continue' }
+    }
+    const data = payload.data ?? {}
+    for (let i = 0; i < to.matched.length; i++) {
+      const r = to.matched[i]
+      // Only the records this navigation flagged as remote get applied;
+      // isomorphic loaders in the chain ran locally.
+      if (r && records.includes(r) && String(i) in data) setLoaderData(host.router, r, to, data[String(i)])
+    }
+
+    return { action: 'continue' }
+  } catch (err) {
+    if (ac.signal.aborted) return { action: 'cancel' }
+    // Surface like a failed loader: the route error boundary path.
+    throw err
+  }
+}
+
+const client: ServerData = { _fetch: fetchServerLoaderData }
+
+/**
+ * The server-loader data client: pass it to `createRouter({ serverData })`
+ * (or put it on the route records that carry `hasServerLoader`; zero's
+ * file-system router does). A router with `hasServerLoader` routes and no
+ * client fails those navigations with a message naming this.
+ */
+export function serverData(): ServerData {
+  return client
+}

@@ -1,6 +1,6 @@
 import { createContext, onUnmount, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
-import { batch, computed, isClient, signal } from '@pyreon/reactivity'
+import { batch, computed, isClient, signal, untrack } from '@pyreon/reactivity'
 import { SizedMap } from '@pyreon/sized-map'
 import {
   buildNameIndex,
@@ -11,6 +11,10 @@ import {
   stringifyQuery,
 } from './match'
 import { setLoaderData } from './loader-data-store'
+import { isStaleChunk, loadWithRetry } from './stale-chunk'
+import { encodeQueryKeys } from './query-keys'
+import type { LoaderKeying } from './query-read-keys'
+import type { ServerDataHost } from './server-data'
 import { isNotFoundError } from './not-found'
 import { classifyRedirectTarget, getRedirectInfo, redirect as throwRedirect } from './redirect'
 import { ScrollManager } from './scroll'
@@ -25,6 +29,9 @@ import {
   type ComponentFn,
   type InitialNavigationOutcome,
   isLazy,
+  _lazySearchState,
+  _pendingSearchValidators,
+  type SearchValidator,
   type LoaderContext,
   type NavigationGuard,
   type NavigationGuardResult,
@@ -44,6 +51,50 @@ import {
  * is not detected as in place (e.g. a hash that differs).
  */
 const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
+
+/** What a loader key is computed from (a resolved route). */
+type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query'>
+
+/**
+ * The router's ONE way to leave the SPA for a document load: `replace` keeps
+ * the history entry, and a target that differs from the page on screen only
+ * by its hash is a real reload of the target, fragment kept (assigning it
+ * would be a fragment navigation, not a load).
+ */
+function loadDocument(href: string, replace: boolean): void {
+  const w = isClient ? window : undefined
+  if (w === undefined) return
+  const loc = w.location
+  if (href.split('#')[0] === loc.href.split('#')[0]) {
+    // A target that names its OWN fragment puts it on the current entry
+    // first. One without (a Back/Forward target is path + search) keeps the
+    // fragment the browser already shows.
+    if (href.includes('#') && href !== loc.href) w.history.replaceState(w.history.state, '', href)
+    loc.reload()
+  } else if (replace) loc.replace(href)
+  else loc.assign(href)
+}
+
+/**
+ * Reload the page once for `path` after a stale chunk (a deploy replaced the
+ * build); `false` when this tab already did within a minute (the chunk is
+ * really missing: show the error instead of reloading forever).
+ */
+function reloadOnce(path: string): boolean {
+  const w = isClient ? window : undefined
+  if (w === undefined) return false
+  try {
+    const key = 'pyreon:router:stale-reload'
+    const prev = JSON.parse(w.sessionStorage.getItem(key) ?? 'null') as { path?: string; at?: number } | null
+    if (prev?.path === path && typeof prev.at === 'number' && Date.now() - prev.at < 60_000) return false
+    w.sessionStorage.setItem(key, JSON.stringify({ path, at: Date.now() }))
+  } catch {
+    return false
+  }
+  w.location.reload()
+
+  return true
+}
 
 /**
  * What a commit does besides moving the route. An explicit option wins;
@@ -93,6 +144,12 @@ interface NavigateCall {
   fromBrowser?: boolean
   tabPlan?: TabPlan
   options?: NavigateOptions
+  /**
+   * Part of a freshly loaded document's cold-start chain (its first
+   * navigation, the redirects that follow it): the only navigations whose
+   * document-load fallback consults the reload belt (`server-data.ts`).
+   */
+  coldStart?: boolean
 }
 
 // Dev-mode gate: see `pyreon/no-process-dev-gate` lint rule for why this
@@ -757,6 +814,23 @@ export function createRouter<TNames extends string = string>(
   // `_suppressBrowserNav` swallows so the pipeline doesn't run twice.
   let _histIdx = 0
   let _suppressBrowserNav = 0
+  let _suppressTimer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * Expect the popstate of our own restore `go()`. A `go()` that moves
+   * nowhere (past an end of the history, or a stack changed outside the
+   * router) fires none, and a counter waiting for it would swallow the
+   * user's NEXT real Back: the expectation lapses after a second. A restore
+   * popstate arriving later is harmless — it lands on the route on screen,
+   * which `traverse` ignores as an echo.
+   */
+  const expectRestorePop = (): void => {
+    _suppressBrowserNav++
+    if (_suppressTimer !== undefined) clearTimeout(_suppressTimer)
+    _suppressTimer = setTimeout(() => {
+      _suppressBrowserNav = 0
+      _suppressTimer = undefined
+    }, 1000)
+  }
 
   const readHistoryIdx = (): number | null => {
     if (!isClient) return null
@@ -817,6 +891,131 @@ export function createRouter<TNames extends string = string>(
   // ── Signals ───────────────────────────────────────────────────────────────
 
   const currentPath = signal(normalizeTrailingSlash(getInitialLocation(), trailingSlash))
+  /** Bumped when a lazy `validateSearch` resolves: `currentRoute` re-validates its search. */
+  const validatorsVersion = signal(0)
+  /** This router started a stale-chunk reload of the document (per instance, never module state). */
+  let staleReloadStarted = false
+  /** Why the initial navigation failed (RouterView renders a visible error state). */
+  const initialError = signal<{ error: unknown } | null>(null)
+  /** `reloadOnce` for this router: remembers that it started a reload. */
+  const reloadForStaleChunk = (path: string): boolean => {
+    const started = reloadOnce(path)
+    if (started) staleReloadStarted = true
+    return started
+  }
+
+  /**
+   * Load the matched chain's lazy `validateSearch` resolvers (#5085); `null`
+   * when there is none to load (the synchronous common case). A chunk that
+   * fails rejects the promise (the lazy validator drops the failed load, so a
+   * later attempt retries). The route on screen re-validates only
+   * when one of ITS validators resolved (a prefetch of another route does not
+   * re-run `currentRoute()` readers).
+   */
+  function resolveValidators(matched: readonly RouteRecord[]): Promise<void> | null {
+    const pending = _pendingSearchValidators(matched)
+    if (pending.length === 0) return null
+
+    // The same retry policy as RouterView's lazy component load.
+    return Promise.all(pending.map(({ state }) => loadWithRetry(() => state.load()))).then(() => {
+      const shown = untrack(() => currentRoute()).matched
+      if (pending.some(({ record }) => shown.includes(record))) validatorsVersion.update((n) => n + 1)
+    })
+  }
+
+  /**
+   * The ONE preparation every pipeline runs on its target before middleware,
+   * guards or loaders (`navigate` and the initial navigation): load its lazy
+   * validators and re-validate `to.search`. `null` when there is nothing to
+   * load; otherwise `false` when a validator's chunk failed.
+   */
+  function prepareRoute(to: ResolvedRoute, path: string): Promise<true | { error: unknown }> | null {
+    const validators = resolveValidators(to.matched)
+    if (validators === null) return null
+
+    return validators.then(
+      () => {
+        to.search = resolveRoute(path, routes).search
+        return true as const
+      },
+      (error: unknown) => ({ error }),
+    )
+  }
+
+  /**
+   * A preparation step failed (a validator chunk did not load): the
+   * navigation fails and NOTHING commits — the route on screen stays. A stale
+   * chunk after a deploy (outside a cold start) loads the target as a
+   * document instead, so the server serves the new build and gates it; the
+   * lazy validator dropped its failed load, so the next attempt runs the whole
+   * pipeline again.
+   */
+  function preparationFailed(
+    error: unknown,
+    path: string,
+    coldStart: boolean,
+    replace: boolean,
+    depth: number,
+  ): NavigationResult | Promise<NavigationResult> {
+    if (isClient && mode === 'history' && !coldStart && isStaleChunk(error)) {
+      const url = new URL(`${window.location.origin}${base}${path}`)
+      // The router's one way out of the SPA (`applyRedirect` → `loadDocument`):
+      // `replace` honoured, a real reload when the URL is already on screen
+      // (Back/Forward moved it), and the navigation counts as committed so a
+      // traversal does not undo the URL the load is going to.
+      if (url.origin === window.location.origin) return applyRedirect(url.href, replace, depth + 1)
+    }
+    // Nothing approved is on screen yet (the initial gate is shut, nothing
+    // committed): this navigation IS the first one — zero's cold-start replay
+    // of the URL on screen supersedes the router's own initial pipeline.
+    if (isClient && _commitCount === 0 && initialGate.peek()) {
+      firstNavigationFailed(error, path, coldStart)
+      return 'cancelled'
+    }
+    reportNavigationFailure(error, path)
+
+    return 'cancelled'
+  }
+
+  /**
+   * A navigation failed before anything committed, whichever pipeline ran it
+   * (the router's initial pipeline, or a navigation that superseded it, such
+   * as zero's cold-start replay). A stale chunk on the cold-start chain (the
+   * URL on screen, or the final target of its redirects) reloads the
+   * document once per path per minute; otherwise the app hears of it
+   * (`onError`, the dev console) and RouterView renders the error state for
+   * the LATEST such failure. Only the cold-start replay of an already failed
+   * initial navigation is deduped (cancelled in `navigate`).
+   */
+  function firstNavigationFailed(error: unknown, path: string, coldStart: boolean): void {
+    if (staleReloadStarted) return
+    if (coldStart && isStaleChunk(error) && reloadForStaleChunk(path)) return
+    reportNavigationFailure(error, path)
+    initialError.set({ error })
+  }
+
+  /** A navigation (or the initial one) failed before its guards: tell the app. */
+  function reportNavigationFailure(
+    error: unknown,
+    path: string,
+    kind: 'preparation' | 'traversal' = 'preparation',
+  ): void {
+    if (process.env.NODE_ENV !== 'production') {
+      // Constant format strings only: the path and error are arguments, never
+      // part of the format (a path containing `%s` would otherwise reformat).
+      // oxlint-disable-next-line no-console
+      console.error(
+        kind === 'preparation'
+          ? '[Pyreon Router] Navigation to "%s" failed before its guards ran (the route\'s code did not load), so nothing of it is shown. Reload the page; after a deploy the old chunks are gone.'
+          : '[Pyreon Router] Back/Forward navigation to "%s" threw. Handle the error in the step that threw (a guard, middleware or loader) or pass `onError` to createRouter.',
+        path,
+        error,
+      )
+    }
+    // Production apps hear of it here (and can render their error state).
+    if (onError) onError(error, resolveRoute(path, routes))
+  }
+
   // Loader-not-found state: the pathname whose loaders threw `notFound()`
   // ("matched route, missing resource"). While it equals the current path the
   // route resolves to the not-found fallback chain, so SSR (status 404), the
@@ -825,8 +1024,11 @@ export function createRouter<TNames extends string = string>(
   // prefetch, revalidate and hydrateLoaderData; the next commit overwrites it.
   const loaderNotFound = signal<string | null>(null)
   const currentRoute = computed<ResolvedRoute>(() => {
+    // A lazy `validateSearch` resolving re-validates the route on screen.
+    validatorsVersion()
     const r = resolveRoute(currentPath(), routes)
     const nf = loaderNotFound()
+
     return nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
   })
 
@@ -899,6 +1101,10 @@ export function createRouter<TNames extends string = string>(
     if (_suppressBrowserNav > 0) {
       // Our own restore `go()` — sync the index bookkeeping, skip the pipeline.
       _suppressBrowserNav--
+      if (_suppressBrowserNav === 0 && _suppressTimer !== undefined) {
+        clearTimeout(_suppressTimer)
+        _suppressTimer = undefined
+      }
       if (poppedIdx !== null) _histIdx = poppedIdx
       return
     }
@@ -913,7 +1119,7 @@ export function createRouter<TNames extends string = string>(
       _histIdx = prevIdx
       if (_navOwner !== router) return
       if (poppedIdx !== null && poppedIdx !== prevIdx) {
-        _suppressBrowserNav++
+        expectRestorePop()
         window.history.go(prevIdx - poppedIdx)
       } else {
         syncBrowserUrl(currentPath.peek(), true)
@@ -938,14 +1144,29 @@ export function createRouter<TNames extends string = string>(
     if (sameTab && target === (_pendingBrowserTarget ?? currentPath.peek())) return false
     _pendingBrowserTarget = target
     _pendingBrowserTab = poppedTab?.tab ?? tabCtl?.active.peek()
-    void navigate(target, true, 0, { fromBrowser: true, ...(poppedTab ? { tabPlan: poppedTab } : {}) })
+    const traversal = navigate(target, true, 0, { fromBrowser: true, ...(poppedTab ? { tabPlan: poppedTab } : {}) })
+    // The navigation's generation (taken synchronously by `navigate`): a throw
+    // restores the browser only while no newer navigation owns it, the same
+    // rule that separates 'cancelled' from 'superseded'.
+    const gen = _navGen
+    void traversal
       .finally(() => {
         // Identity-guarded: a NEWER browser traversal may own the field now.
         if (_pendingBrowserTarget === target) _pendingBrowserTarget = null
       })
-      .then((status) => {
-        if (status === 'cancelled') onCancelled()
-      })
+      .then(
+        (status) => {
+          if (status === 'cancelled') onCancelled()
+        },
+        // A traversal's navigation that THROWS (a page answer it could not
+        // load, a throwing step): reported, never an unhandled rejection.
+        (err: unknown) => {
+          // Nothing of the target committed: put the browser back where the
+          // app is, exactly as a refused traversal does.
+          if (gen === _navGen && currentPath.peek() !== target) onCancelled()
+          reportNavigationFailure(err, target, 'traversal')
+        },
+      )
 
     return true
   }
@@ -1192,17 +1413,74 @@ export function createRouter<TNames extends string = string>(
     return runGlobalGuards(guards, to, from, gen)
   }
 
-  /** Default cache key: path + serialized params */
-  function defaultLoaderKey(
-    record: RouteRecord,
-    ctx: Pick<LoaderContext, 'params' | 'query'>,
-  ): string {
-    return `${record.path}:${JSON.stringify(ctx.params)}`
+  const recordKey = (record: RouteRecord, route: LoaderKeySource): string =>
+    `${record.path}:${JSON.stringify(route.params)}`
+  const withSearch = (key: string, search: string): string => (search === '' ? key : `${key}?${search}`)
+
+  /**
+   * The loader CACHE key of `record` for `route`: its `loaderKey`, else the
+   * router's loader keying — `queryReadKeys()` keys on the query parameters
+   * the loader READ (#5089); without it, the whole query (path + params +
+   * every parameter): sound, and a loader re-runs on any query change.
+   * `null` misses (the read set is not known before the first run).
+   */
+  function cacheKeyOf(record: RouteRecord, route: LoaderKeySource): string | null {
+    if (record.loaderKey) return record.loaderKey({ params: route.params, query: route.query })
+
+    return keying.keyOf(record, route)
   }
 
-  /** Get cache key for a route record + context. */
-  function getCacheKey(record: RouteRecord, ctx: Pick<LoaderContext, 'params' | 'query'>): string {
-    return record.loaderKey ? record.loaderKey(ctx) : defaultLoaderKey(record, ctx)
+  /**
+   * The exact data identity of `record` for `route`: path + params + the whole
+   * sorted query. In-flight dedup uses it (two requests for the same URL share
+   * one run), and RouterView shows stored data only while it was loaded for
+   * the route on screen (`_loaderKeyOf`).
+   */
+  function exactKeyOf(record: RouteRecord, route: LoaderKeySource): string {
+    return withSearch(recordKey(record, route), encodeQueryKeys(Object.keys(route.query), route.query))
+  }
+
+  /**
+   * How loader results are keyed when a route has no `loaderKey`:
+   * `createRouter({ loaderKeys: queryReadKeys() })` keys on the parameters
+   * each loader read; without it, on the whole query.
+   */
+  const keying: LoaderKeying = opts.loaderKeys?._create({
+    base: recordKey,
+    drop: (key) => router._loaderCache.delete(key),
+  }) ?? {
+    keyOf: exactKeyOf,
+    run: async (record, ctx, route) => ({ data: await record.loader!(ctx), key: exactKeyOf(record, route) }),
+  }
+
+  /** The in-flight dedup key: the explicit `loaderKey`, else the exact data identity. */
+  function flightKeyOf(record: RouteRecord, route: LoaderKeySource): string {
+    return record.loaderKey ? record.loaderKey({ params: route.params, query: route.query }) : exactKeyOf(record, route)
+  }
+
+  /** A loader run, keyed by `loaderKey`, else by the router's loader keying. */
+  async function runLoaderTracked(
+    record: RouteRecord,
+    loaderCtx: LoaderContext,
+    route: LoaderKeySource,
+  ): Promise<{ data: unknown; key: string }> {
+    if (record.loaderKey) {
+      return { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
+    }
+
+    return keying.run(record, loaderCtx, route)
+  }
+
+  /**
+   * The key that decides whether `RouterView` keeps a page mounted (#4814): its
+   * `loaderKey`, else path + params. Deliberately WITHOUT the search: a
+   * query-only navigation (a search box, a filter) keeps the page and its
+   * focus, and the new data arrives in place through `useLoaderData()`.
+   */
+  function getMountKey(record: RouteRecord, route: Pick<ResolvedRoute, 'params' | 'query'>): string {
+    if (record.loaderKey) return record.loaderKey({ params: route.params, query: route.query })
+
+    return `${record.path}:${JSON.stringify(route.params)}`
   }
 
   /** Check if a cached entry is still fresh (not expired by gcTime). */
@@ -1229,14 +1507,15 @@ export function createRouter<TNames extends string = string>(
    * 2. In-flight for same key → dedup (return existing promise)
    * 3. Otherwise → run loader, cache result, clean up in-flight
    */
-  function executeLoader(record: RouteRecord, loaderCtx: LoaderContext): Promise<unknown> {
+  function executeLoader(record: RouteRecord, loaderCtx: LoaderContext, route: LoaderKeySource): Promise<unknown> {
     if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return Promise.resolve(undefined)
     if (!record.loader) return Promise.resolve(undefined)
 
-    const key = getCacheKey(record, loaderCtx)
+    const key = cacheKeyOf(record, route)
+    const flightKey = flightKeyOf(record, route)
 
     // 1. Cache hit — skip for SWR routes (they always revalidate via the SWR path)
-    if (!record.staleWhileRevalidate) {
+    if (key !== null && !record.staleWhileRevalidate) {
       const cached = router._loaderCache.get(key)
       if (cached && isCacheFresh(cached, record)) {
         if (process.env.NODE_ENV !== 'production')
@@ -1251,7 +1530,7 @@ export function createRouter<TNames extends string = string>(
     // nav-2's `push` aborts nav-1's controller, but the Map still holds nav-1's
     // promise (its `.catch` hasn't run), so deduping hands nav-2 an
     // already-aborted promise despite its own fresh signal.
-    const inflight = router._loaderInflight.get(key)
+    const inflight = router._loaderInflight.get(flightKey)
     if (inflight && !inflight.signal.aborted) return inflight.promise
 
     // 3. Execute. Wrap with `Promise.resolve().then(...)` so a SYNCHRONOUS
@@ -1261,25 +1540,25 @@ export function createRouter<TNames extends string = string>(
     // an unhandled exception in `runBlockingLoaders`'s `Promise.allSettled`.
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.loaderRun')
     const promise = Promise.resolve()
-      .then(() => record.loader!(loaderCtx))
-      .then((data) => {
-        loaderCacheSet(key, data)
+      .then(() => runLoaderTracked(record, loaderCtx, route))
+      .then(({ data, key: storeKey }) => {
+        loaderCacheSet(storeKey, data)
         // Only delete if WE'RE still the registered in-flight (a later nav
         // may have replaced the entry with a fresh promise).
-        if (router._loaderInflight.get(key)?.promise === promise) {
-          router._loaderInflight.delete(key)
+        if (router._loaderInflight.get(flightKey)?.promise === promise) {
+          router._loaderInflight.delete(flightKey)
         }
 
         return data
       })
       .catch((err) => {
-        if (router._loaderInflight.get(key)?.promise === promise) {
-          router._loaderInflight.delete(key)
+        if (router._loaderInflight.get(flightKey)?.promise === promise) {
+          router._loaderInflight.delete(flightKey)
         }
         throw err
       })
 
-    router._loaderInflight.set(key, { promise, signal: loaderCtx.signal })
+    router._loaderInflight.set(flightKey, { promise, signal: loaderCtx.signal })
 
     return promise
   }
@@ -1291,7 +1570,7 @@ export function createRouter<TNames extends string = string>(
     ac: AbortController,
   ): Promise<GuardOutcome> {
     const loaderCtx: LoaderContext = { params: to.params, query: to.query, signal: ac.signal }
-    const results = await Promise.allSettled(records.map((r) => executeLoader(r, loaderCtx)))
+    const results = await Promise.allSettled(records.map((r) => executeLoader(r, loaderCtx, to)))
     if (gen !== _navGen) return { action: 'cancel' }
     for (let i = 0; i < records.length; i++) {
       const result = results[i]
@@ -1312,12 +1591,11 @@ export function createRouter<TNames extends string = string>(
     for (const r of records) {
       if (!r.loader) continue
       // Bypass cache for revalidation — always fetch fresh
-      r.loader(loaderCtx)
-        .then((data) => {
+      runLoaderTracked(r, loaderCtx, to)
+        .then(({ data, key }) => {
           if (!ac.signal.aborted) {
             setLoaderData(router, r, to, data)
             // Update cache with fresh data
-            const key = getCacheKey(r, loaderCtx)
             loaderCacheSet(key, data)
             // Bump loadingSignal to trigger reactive re-render with fresh data
             loadingSignal.update((n) => n + 1)
@@ -1378,7 +1656,17 @@ export function createRouter<TNames extends string = string>(
     }
 
     if (remote.length > 0) {
-      const outcome = await fetchServerLoaderData(remote, to, gen, ac)
+      const client = opts.serverData ?? remote.find((r) => r.serverData !== undefined)?.serverData
+      if (client === undefined) {
+        throw new Error(
+          process.env.NODE_ENV !== 'production'
+            ? `[Pyreon Router] Route "${remote[0]!.path}" has a server loader (hasServerLoader), but this router has no ` +
+                'server-data client to fetch it. Pass createRouter({ serverData: serverData() }) (from @pyreon/router); ' +
+                "zero's generated routes do this for you."
+            : '[Pyreon Router] serverData() missing',
+        )
+      }
+      const outcome = await client._fetch(hostForServerData(), remote, to, gen, ac)
       if (outcome.action !== 'continue') return outcome
     }
     if (blocking.length > 0) {
@@ -1391,69 +1679,23 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * Phase 5 — fetch the matched chain's server-loader data in ONE request
-   * (single-fetch semantics). The endpoint runs the chain's serverLoaders
-   * server-side with the real request (cookies flow via same-origin fetch
-   * credentials) and returns `{ data: { [recordPath]: value } }` — or
-   * `{ redirect: { to, status } }` when a server loader threw `redirect()`,
-   * which becomes a client-side navigation here.
+   * What the server-data client (`serverData()`, a separate module) needs of
+   * this router; built on first use, so a router without server loaders never
+   * does.
    */
-  async function fetchServerLoaderData(
-    records: RouteRecord[],
-    to: ResolvedRoute,
-    gen: number,
-    ac: AbortController,
-  ): Promise<GuardOutcome> {
-    try {
-      // path + query + hash reassembled — `to.path` is just the pathname.
-      const qs = Object.entries(to.query)
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .join('&')
-      const target = `${to.path}${qs ? `?${qs}` : ''}`
-      const res = await fetch(
-        `${dataEndpoint}?path=${encodeURIComponent(target)}`,
-        { signal: ac.signal, headers: { Accept: 'application/json' } },
-      )
-      if (gen !== _navGen) return { action: 'cancel' }
-      if (!res.ok) {
-        throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
-      }
-      const payload = (await res.json()) as {
-        // Phase 5 — data keyed by MATCHED-CHAIN INDEX (not record.path; a
-        // layout + index share a path and path-keying collided — review
-        // finding C). The endpoint resolves the same path -> same chain ->
-        // same indices, so the client maps `data[matchedIndex]` back to its
-        // own matched record at that position.
-        data?: Record<string, unknown>
-        redirect?: { to: string; status?: number }
-        // A server loader threw `notFound()`.
-        notFound?: boolean
-      }
-      if (gen !== _navGen) return { action: 'cancel' }
-      if (payload.redirect) {
-        return { action: 'redirect', target: payload.redirect.to }
-      }
-      if (payload.notFound === true) {
-        to._loaderNotFound = true
-        return { action: 'continue' }
-      }
-      const data = payload.data ?? {}
-      for (let i = 0; i < to.matched.length; i++) {
-        const r = to.matched[i]
-        // Only the records this navigation flagged as remote (hasServerLoader)
-        // get applied; isomorphic loaders in the chain ran locally.
-        if (r && records.includes(r) && String(i) in data) {
-          setLoaderData(router, r, to, data[String(i)])
-        }
-      }
-
-      return { action: 'continue' }
-    } catch (err) {
-      if (ac.signal.aborted) return { action: 'cancel' }
-      // Surface like a failed loader: the route error boundary path.
-      throw err
-    }
-  }
+  let serverDataHost: ServerDataHost | undefined
+  const hostForServerData = (): ServerDataHost =>
+    (serverDataHost ??= {
+      router,
+      endpoint: dataEndpoint,
+      base,
+      mode,
+      routes,
+      normalize: (p) => normalizeTrailingSlash(p, trailingSlash),
+      stripBase: (p) => stripBase(p, base),
+      shownPath: () => currentPath.peek(),
+      isCurrent: (g) => g === _navGen,
+    })
 
   async function commitNavigation(
     path: string,
@@ -1475,6 +1717,8 @@ export function createRouter<TNames extends string = string>(
       // screen is now one the pipeline approved.
       _commitCount++
       if (initialGate.peek()) initialGate.set(false)
+      // A route the pipeline approved replaces the initial failure's error state.
+      if (initialError.peek() !== null) initialError.set(null)
       // Publish the middleware chain's accumulated data BEFORE flipping the
       // path so any reactive reader waking up on the route change sees the
       // new navigation's data (empty when the chain had no middleware —
@@ -1709,6 +1953,7 @@ export function createRouter<TNames extends string = string>(
     target: string,
     replace: boolean,
     depth: number,
+    coldStart = false,
   ): Promise<NavigationResult> {
     const c = classifyRedirectTarget(target)
     if (c.kind === 'external') {
@@ -1726,11 +1971,11 @@ export function createRouter<TNames extends string = string>(
       // canonical env primitive (already imported above) and discriminates on
       // `document`, which does not misreport a DOM-less environment that
       // polyfills `window`.
-      if (isClient) window.location.assign(c.url)
+      if (isClient) loadDocument(c.url, replace)
       return 'committed'
     }
 
-    return navigate(c.url, replace, depth)
+    return navigate(c.url, replace, depth, coldStart ? { coldStart } : {})
   }
 
   /** A `push`/`replace` target (path or named location) as a sanitized path. */
@@ -1770,6 +2015,20 @@ export function createRouter<TNames extends string = string>(
     loadingSignal.update((n) => n + 1)
 
     const to = resolveRoute(path, routes)
+    // The path as asked for (query spelled as written), for a document load.
+    const hashAt = path.indexOf('#')
+    to._href = hashAt === -1 ? path : path.slice(0, hashAt)
+    // A fresh document's first navigation (zero's cold-start replay of the
+    // URL on screen), and the redirects that follow it.
+    const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && redirectDepth === 0 && path === initialPath)
+    if (coldStart) to._coldStart = true
+    // A cold-start replay of the URL on screen after the initial navigation
+    // already failed (reported, or a stale-chunk reload under way): one
+    // attempt chain and one report, never a second retry series.
+    if (coldStart && isClient && (staleReloadStarted || initialError.peek() !== null)) {
+      loadingSignal.update((n) => n - 1)
+      return 'cancelled'
+    }
     const from = currentRoute()
 
     const redirectTarget = resolveRedirect(to)
@@ -1784,12 +2043,28 @@ export function createRouter<TNames extends string = string>(
       return gen === _navGen ? 'cancelled' : 'superseded'
     }
 
+    // The ONE preparation step (lazy validators, `to.search`), after the
+    // blockers and before middleware and guards. A failure NEVER commits:
+    // nothing of the route renders without its guards having run.
+    const prepared = prepareRoute(to, path)
+    if (prepared !== null) {
+      const result = await prepared
+      if (gen !== _navGen) {
+        loadingSignal.update((n) => n - 1)
+        return 'superseded'
+      }
+      if (result !== true) {
+        loadingSignal.update((n) => n - 1)
+        return preparationFailed(result.error, path, coldStart, replace, redirectDepth)
+      }
+    }
+
     // Run per-route middleware chain (before guards)
     const mwResult = await runMiddleware(to, from, gen)
     if (mwResult.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (mwResult.action === 'redirect') {
-        return applyRedirect(mwResult.target, replace, redirectDepth + 1)
+        return applyRedirect(mwResult.target, replace, redirectDepth + 1, coldStart)
       }
 
       return gen === _navGen ? 'cancelled' : 'superseded'
@@ -1799,7 +2074,7 @@ export function createRouter<TNames extends string = string>(
     if (guardOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (guardOutcome.action === 'redirect') {
-        return applyRedirect(guardOutcome.target, replace, redirectDepth + 1)
+        return applyRedirect(guardOutcome.target, replace, redirectDepth + 1, coldStart)
       }
 
       return gen === _navGen ? 'cancelled' : 'superseded'
@@ -1813,7 +2088,7 @@ export function createRouter<TNames extends string = string>(
     if (loaderOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (loaderOutcome.action === 'redirect') {
-        return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1)
+        return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
       }
 
       return gen === _navGen ? 'cancelled' : 'superseded'
@@ -1852,6 +2127,8 @@ export function createRouter<TNames extends string = string>(
   const initialGate = signal(false)
   let _initialNav: Promise<InitialNavigationOutcome> | null = null
   let _commitCount = 0
+  /** Navigations started (the first one may be the cold-start replay). */
+  let _navigationsStarted = 0
 
   const START_ROUTE: ResolvedRoute = {
     path: '/',
@@ -1877,9 +2154,31 @@ export function createRouter<TNames extends string = string>(
     return isClient ? { kind: 'cancel' } : null
   }
 
+  /**
+   * `prepareRoute` for the initial navigation: `null` to go on, or
+   * `superseded`. A failure throws: the initial gate stays shut, so nothing
+   * of the route renders unguarded.
+   */
+  async function prepareInitial(to: ResolvedRoute, gen: number): Promise<InitialNavigationOutcome | null> {
+    const prepared = prepareRoute(to, initialPath)
+    if (prepared === null) return null
+    const result = await prepared
+    if (gen !== _navGen) return { kind: 'superseded' }
+    if (result === true) return null
+    // The gate stays shut: SSR answers with an error, never the unguarded
+    // page. On a client, a stale chunk reloads once (this tab, this URL).
+    if (isClient && isStaleChunk(result.error) && reloadForStaleChunk(initialPath)) return { kind: 'superseded' }
+    throw result.error
+  }
+
   async function runInitialPipeline(to: ResolvedRoute): Promise<InitialNavigationOutcome> {
     const gen = ++_navGen
     const from = START_ROUTE
+
+    // The same preparation a navigation does, before any middleware or guard
+    // (a deep link must not see a different `to.search` than a click).
+    const prep = await prepareInitial(to, gen)
+    if (prep !== null) return prep
 
     const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) return { kind: 'redirect', target: redirectTarget }
@@ -1924,7 +2223,10 @@ export function createRouter<TNames extends string = string>(
     const hasWork =
       guards.length > 0 ||
       resolveRedirect(to) !== null ||
-      to.matched.some((r) => r.beforeEnter || r.middleware)
+      to.matched.some((r) => r.beforeEnter || r.middleware) ||
+      // A route with a lazy `validateSearch` still to load takes the same
+      // one path (retry, failure reporting, gate) as a guarded route.
+      _pendingSearchValidators(to.matched).length > 0
     if (supersededBy) {
       // An explicit navigation started before the initial pipeline did (a
       // `push()` straight after `createRouter`). That navigation runs the full
@@ -1947,7 +2249,7 @@ export function createRouter<TNames extends string = string>(
         initialGate.set(false)
       } else if (outcome.kind === 'redirect' && isClient) {
         // The browser is AT the guarded URL — replace it, never push.
-        await applyRedirect(outcome.target, true, 1)
+        await applyRedirect(outcome.target, true, 1, true)
         // A redirect that itself got cancelled leaves nothing approved.
         if (_commitCount === commitsBefore) initialGate.set(true)
       } else if (outcome.kind === 'superseded') {
@@ -1958,6 +2260,15 @@ export function createRouter<TNames extends string = string>(
       // is no approved route to show. `preloadComponents` turns a server redirect into
       // the HTTP redirect.
       return outcome
+    }, (err: unknown) => {
+      // The initial pipeline threw: the gate stays SHUT (nothing of the route
+      // renders unguarded). The ONE exit for every such throw — on the client
+      // the app hears of it (`onError`, the console), never a silent blank
+      // route; on the server it propagates (`preloadRoute` → an error
+      // response).
+      loadingSignal.update((n) => n - 1)
+      if (isClient) firstNavigationFailed(err, initialPath, true)
+      throw err
     })
 
     return _initialNav
@@ -2005,8 +2316,12 @@ export function createRouter<TNames extends string = string>(
     _loaderNotFound: loaderNotFound,
     _loaderCache: new SizedMap({ maxEntries: maxCacheSize }),
     _loaderInflight: new Map(),
-    _executeLoader: (record, ctx) => executeLoader(record, ctx),
-    _loaderKeyOf: (record, route) => getCacheKey(record, route),
+    _executeLoader: (record, ctx, route) => executeLoader(record, ctx, route),
+    _loaderKeyOf: (record, route) => exactKeyOf(record, route),
+    _loaderMountKeyOf: (record, route) => getMountKey(record, route),
+    _resolveValidators: (matched) => resolveValidators(matched),
+    _reloadForStaleChunk: (path) => reloadForStaleChunk(path),
+    _initialError: () => initialError(),
     _startInitialNavigation: startInitialNavigation,
     _initialGate: () => initialGate(),
 
@@ -2083,8 +2398,13 @@ export function createRouter<TNames extends string = string>(
         const outcome = await startInitialNavigation()
         if (outcome.kind === 'redirect' && !isClient) throwRedirect(outcome.target)
         if (outcome.kind === 'cancel' || outcome.kind === 'redirect') return false
+        // A stale-chunk reload is under way: do not fetch the chunk again.
+        if (staleReloadStarted) return false
       }
       const resolved = resolveRoute(path, routes)
+      // The route's lazy `validateSearch` too: SSR renders, and the client
+      // hydrates, with the validated search (#5085).
+      await resolveValidators(resolved.matched)
       // Load lazy components in parallel and populate the component cache so
       // the synchronous render pass finds ready components instead of kicking
       // off async imports (which would fall back to loadingComponent).
@@ -2101,6 +2421,7 @@ export function createRouter<TNames extends string = string>(
           componentCache.set(record, comp)
         }),
       )
+
       return true
     },
 
@@ -2108,14 +2429,13 @@ export function createRouter<TNames extends string = string>(
       // Re-run the CURRENT chain's loaders in place (see Router.revalidate).
       const to = currentRoute()
       if (to.matched.length === 0) return
-      const ctx = { params: to.params, query: to.query }
       // Drop the chain's cached entries so executeLoader re-runs instead of
       // serving the cache we're trying to refresh.
       for (const r of to.matched) {
         if (r.loader) {
-          const key = getCacheKey(r, ctx)
-          router._loaderCache.delete(key)
-          router._loaderInflight.delete(key)
+          const key = cacheKeyOf(r, to)
+          if (key !== null) router._loaderCache.delete(key)
+          router._loaderInflight.delete(flightKeyOf(r, to))
         }
       }
       const ac = new AbortController()
@@ -2184,6 +2504,7 @@ export function createRouter<TNames extends string = string>(
     },
 
     destroy() {
+      if (_suppressTimer !== undefined) clearTimeout(_suppressTimer)
       if (_popstateHandler) window.removeEventListener('popstate', _popstateHandler)
       if (_hashchangeHandler) window.removeEventListener('hashchange', _hashchangeHandler)
       if (isClient && _prevScrollRestoration !== null) {
@@ -2221,7 +2542,21 @@ export function createRouter<TNames extends string = string>(
     ...(process.env.NODE_ENV !== 'production' && isClient
       ? {
           _hmrSwap(id: string, mod: unknown): boolean {
-            const m = mod as { default?: ComponentFn } | ComponentFn | null
+            const m = mod as { default?: ComponentFn; validateSearch?: unknown } | ComponentFn | null
+            // A lazy `validateSearch` from the edited module replaces the
+            // cached one, and the route on screen re-validates (#5085).
+            const nextValidator = typeof m === 'object' && m !== null ? m.validateSearch : undefined
+            if (typeof nextValidator === 'function') {
+              let refreshed = false
+              for (const record of currentRoute().matched) {
+                const raw = record.component
+                const state = _lazySearchState(record)
+                if (state === undefined || !isLazy(raw) || !raw._hmrId || !_hmrIdMatches(raw._hmrId, id)) continue
+                state.set(nextValidator as SearchValidator)
+                refreshed = true
+              }
+              if (refreshed) validatorsVersion.update((n) => n + 1)
+            }
             const next: ComponentFn | undefined =
               typeof m === 'function' ? m : (m?.default ?? undefined)
             // No default export in the fresh namespace (named-only edit, or

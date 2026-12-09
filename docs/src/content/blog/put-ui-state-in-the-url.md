@@ -173,8 +173,9 @@ function pageFrom(query: Record<string, string>): number {
   return Number.isInteger(page) && page > 0 ? page : 1
 }
 
-// The router caches loader data by path and params, not the query string,
-// so a loader that reads the query needs a key that includes what it reads.
+// The router's default loader key already covers the query parameters the
+// loader reads. This explicit key says "the parsed page number" instead, so
+// `?page=02` and `?page=2` share one entry.
 export const loaderKey = ({ query }: Pick<LoaderContext, 'query'>) => `products:${pageFrom(query)}`
 
 export async function loader({ query, signal }: LoaderContext) {
@@ -184,7 +185,7 @@ export async function loader({ query, signal }: LoaderContext) {
 }
 ```
 
-Without `loaderKey`, a client-side navigation from `?page=1` to `?page=2` is served the cached page 1.
+Without `loaderKey`, the default key (path, params and the parameters the loader read) still runs the loader again for `?page=2`, and `utm_source` never refetches.
 
 Which render mode a route needs in the first place: [SSR vs SSG vs ISR vs SPA](https://pyreon.dev/blog/ssr-vs-ssg-vs-isr-vs-spa). Fetching with signals in the key: [How to use TanStack Query with signals](https://pyreon.dev/blog/tanstack-query-with-signals).
 
@@ -198,6 +199,6 @@ Which render mode a route needs in the first place: [SSR vs SSG vs ISR vs SPA](h
 - [ ] A multi-parameter change is one history entry.
 - [ ] Every value read from the URL is parsed with a fallback.
 - [ ] Back and forward update the view.
-- [ ] Server-rendered pages that must show the filtered view read `query` in the loader, with a `loaderKey` that includes it.
+- [ ] Server-rendered pages that must show the filtered view read `query` in the loader; a `loaderKey` (or `validateSearch`) narrows the cache key to what it reads.
 
 All options: [url-state docs](https://pyreon.dev/docs/url-state). The router's own `useSearchParams`: [router docs](https://pyreon.dev/docs/router).

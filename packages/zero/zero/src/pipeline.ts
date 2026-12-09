@@ -19,11 +19,17 @@ import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import type { CreateActionMiddlewareOptions } from './actions-core'
 import { _actionDeclaringRoute, _isKnownAction, createActionMiddleware, resolveActionOptions } from './actions-core'
 import { ACTION_QUERY_PARAM } from './form'
+import { _markDataRequest } from './data-request'
 import { ROUTE_GATE_TAG } from './route-gate'
 import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApiMiddleware, matchApiRoute } from './api-routes'
-import { createDataEndpointMiddleware, dataEndpointTargetPathname } from './data-endpoint-middleware'
+import {
+  createDataEndpointMiddleware,
+  dataEndpointTarget,
+  dataEndpointTargetPathname,
+  dataRequestAnswer,
+} from './data-endpoint-middleware'
 import { createOgImageMiddleware, ROUTE_MIDDLEWARE_RAN } from './og-route'
 import { pagePathFromOgEndpoint } from './og-route-shared'
 import { createServerIslandMiddleware, FRAGMENT_PREFIX, fragmentPage } from './server-islands-middleware'
@@ -85,14 +91,18 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
   // Every request gets a mint for the page it may render, so server-island
   // markers are signed; the fragment endpoint verifies with the same signer.
   const islandSigner = createIslandSigner(options.serverIslands)
-  const middleware: Middleware[] = [
+  // The GATE phase: everything that can refuse or redirect a request before
+  // an endpoint or the render answers it. One composed middleware, so a data
+  // request's answer from ANY of them is translated in one place.
+  const gates: Middleware[] = [
     createIslandMintMiddleware(islandSigner, hasSharedIslandSecret(options.serverIslands)),
     ...(config.middleware ?? []),
     ...(options.middleware ?? []),
   ]
   if (options.routeMiddleware?.length) {
-    middleware.push(createRouteMiddlewareDispatcher(options.routeMiddleware, config, options.routes))
+    gates.push(createRouteMiddlewareDispatcher(options.routeMiddleware, config, options.routes))
   }
+  const middleware: Middleware[] = [createGatePhase(gates, config)]
   // Framework endpoints and API routes match base-less paths. Under `base`,
   // present them a base-stripped URL while leaving the Request untouched.
   if (config.base && config.base !== '/') {
@@ -150,6 +160,76 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
 }
 
 /**
+ * Run `gates` in order; the first Response answers.
+ *
+ * A client navigation's data request (`GET|HEAD <base>/_pyreon/data?path=<page>`)
+ * is a request for that PAGE, and its gates must treat it as one (#5084):
+ *
+ * - While they run, `ctx.url` and `ctx.path` are the page's URL (base, then the
+ *   endpoint's canonical target), exactly what a full page load of that page
+ *   shows them. Everything a middleware derives from it — `requireUser`'s
+ *   `next=`, a locale or trailing-slash redirect, a path-scoped rule
+ *   (`if (pathname.startsWith('/admin'))`) — is computed against the page,
+ *   never against the internal endpoint URL. `ctx.req.url` stays the
+ *   endpoint's URL, so a middleware can still tell the two apart. The real
+ *   URL is restored before the endpoint runs. `dataRequestOf(ctx)` /
+ *   `requestUrl(ctx)` (`data-request.ts`) tell a middleware that targets
+ *   endpoints by path that this is one.
+ * - Whatever a gate answers is not loader data, and the router `fetch`es this
+ *   request (a raw 302 is followed to an HTML page). So the answer becomes the
+ *   JSON envelope the client router understands (`dataRequestAnswer`): a
+ *   redirect → `{ redirect }`, anything else (401, 403, 429, a maintenance
+ *   page) → `{ document: true }`, which loads the page as a document so the
+ *   visitor sees what a full page load shows.
+ *
+ * Every other request runs the gates unchanged: a full page load still gets
+ * the gate's own 302 / 401.
+ */
+function createGatePhase(gates: readonly Middleware[], config: ZeroConfig): Middleware {
+  const base = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
+  const runGates = async (ctx: MiddlewareContext): Promise<Response | undefined> => {
+    for (const gate of gates) {
+      const result = await gate(ctx)
+      if (result instanceof Response) return result
+    }
+
+    return undefined
+  }
+
+  return async (ctx) => {
+    const page = dataRequestPage(ctx, config, base)
+    if (page === null) return runGates(ctx)
+    const { url, path } = ctx
+    _markDataRequest(ctx, { endpointUrl: url, page })
+    ctx.url = page
+    ctx.path = page.pathname + page.search
+    let answer: Response | undefined
+    try {
+      answer = await runGates(ctx)
+    } finally {
+      ctx.url = url
+      ctx.path = path
+    }
+
+    return answer === undefined ? undefined : dataRequestAnswer(answer, page, base, ctx.req.method === 'HEAD')
+  }
+}
+
+/**
+ * The page URL a data request serves, or `null` when `ctx` is not a data
+ * request with a valid target (an invalid one runs its gates as itself and
+ * the endpoint answers 400).
+ */
+function dataRequestPage(ctx: MiddlewareContext, config: ZeroConfig, base: string): URL | null {
+  if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') return null
+  if (stripBase(ctx.url.pathname, config) !== DATA_ENDPOINT) return null
+  const target = dataEndpointTarget(ctx.url)
+  // The canonical target starts with ONE `/` (runs collapsed, `\` refused), so
+  // it can only resolve under this origin.
+  return target === null ? null : new URL(base + target, ctx.url.origin)
+}
+
+/**
  * What a request that no middleware answered gets when it is NOT a GET/HEAD:
  * the page renderer only renders HTML for GET/HEAD, so OPTIONS → 204 and any
  * other method → 405, both with `Allow`. Mirrors `@pyreon/server`'s handler
@@ -164,6 +244,7 @@ export function pageMethodResponse(method: string): Response | undefined {
       headers: { Allow: 'GET, HEAD, OPTIONS' },
     })
   }
+
   return new Response(null, {
     status: 405,
     headers: { Allow: 'GET, HEAD, OPTIONS' },
@@ -192,6 +273,7 @@ export async function runRequestPipeline(
         const result = await mw(ctx)
         if (result instanceof Response) return _holdEventStream(result, ctx.req)
       }
+
       return undefined
     })
   } catch (err) {
@@ -221,6 +303,7 @@ export function stripBase(pathname: string, config: ZeroConfig): string {
   const base = config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : ''
   if (!base) return pathname
   if (pathname === base) return '/'
+
   return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
 }
 
@@ -275,6 +358,7 @@ export function routeTargetPath(url: URL, config: ZeroConfig): string {
     const ogPage = pagePathFromOgEndpoint(pathname)
     if (ogPage !== null) pathname = ogPage
   }
+
   return pathname
 }
 
@@ -285,6 +369,7 @@ function stripLocale(pathname: string, config: ZeroConfig): string {
     const hit = locales.find((l) => l.toLowerCase() === first.toLowerCase())
     if (hit) pathname = pathname.slice(first.length + 1) || '/'
   }
+
   return pathname
 }
 
@@ -299,6 +384,7 @@ function requestedActionId(ctx: MiddlewareContext, config: ZeroConfig): string |
   const pathname = stripBase(ctx.url.pathname, config)
   if (pathname.startsWith(ACTION_ENDPOINT_PREFIX)) return pathname.slice(ACTION_ENDPOINT_PREFIX.length)
   if (ctx.req.method !== 'POST') return null
+
   return ctx.url.searchParams.get(ACTION_QUERY_PARAM)
 }
 
@@ -342,6 +428,7 @@ export function createRouteMiddlewareDispatcher(
         const result = await fn(ctx)
         if (result) return result
       }
+
       return undefined
     }
     // Gate as page `target` (router path, locale kept) / `pathname` (locale stripped).
@@ -367,6 +454,7 @@ export function createRouteMiddlewareDispatcher(
           if (res) return res
         }
       }
+
       return undefined
     }
 
@@ -385,12 +473,15 @@ export function createRouteMiddlewareDispatcher(
               '`.server.ts` sibling) whose middleware should gate it.',
           )
         }
+
         return stripBase(ctx.url.pathname, config).startsWith(ACTION_ENDPOINT_PREFIX)
           ? Response.json({ error: 'Forbidden' }, { status: 403 })
           : new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
       }
+
       return gate(declaring, declaring)
     }
+
     return undefined
   }
 }
@@ -435,3 +526,5 @@ export function matchPattern(pattern: string, path: string): boolean {
 }
 
 export { readCarriedActionState } from './form-actions-server'
+export type { DataRequestInfo } from './data-request'
+export { dataRequestOf, requestUrl } from './data-request'

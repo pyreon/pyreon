@@ -301,3 +301,276 @@ describe('rapid double-Back — the same-path echo-guard residual', () => {
     router.destroy()
   })
 })
+
+// A traversal whose navigation THROWS was fire-and-forget: an unhandled
+// rejection, and `onError` never heard of it. It is reported like any other
+// navigation failure.
+describe('a throwing Back/Forward traversal is reported', () => {
+  it('reaches onError once, not an unhandled rejection', async () => {
+    const boom = new Error('middleware exploded')
+    let explode = false
+    const routes: RouteRecord[] = [
+      { path: '/', component: Noop },
+      {
+        path: '/a',
+        component: Noop,
+        // Middleware errors propagate out of navigate() (a guard's are caught).
+        middleware: () => {
+          if (explode) throw boom
+        },
+      },
+      { path: '/b', component: Noop },
+    ]
+    window.history.replaceState(null, '', '/')
+    const seen: unknown[] = []
+    const router = createRouter({ routes, mode: 'history', onError: (err) => void seen.push(err) })
+    await router.push('/a')
+    await router.push('/b')
+    explode = true
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      simulateBack('/a')
+      await flush(10)
+      expect(seen).toEqual([boom])
+      // An unhandled rejection would fail this file (vitest reports it).
+    } finally {
+      consoleError.mockRestore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+})
+
+// Round 8: a Back/Forward step that throws is reported AND the URL is put
+// back where the app is, exactly as a refused traversal (a guard returning
+// false) does.
+describe('a throwing Back/Forward step restores the URL', () => {
+  for (const [label, step] of [
+    ['route middleware', 'middleware'],
+    ['beforeEnter', 'beforeEnter'],
+  ] as const) {
+    it(`${label} that throws: the route and the URL stay where the app is`, async () => {
+      let explode = false
+      const boom = (): never => {
+        throw new Error('step exploded')
+      }
+      const routes: RouteRecord[] = [
+        { path: '/', component: Noop },
+        {
+          path: '/t',
+          component: Noop,
+          ...(step === 'middleware'
+            ? { middleware: () => (explode ? boom() : undefined) }
+            : { beforeEnter: () => (explode ? boom() : true) }),
+        },
+        { path: '/other', component: Noop },
+      ]
+      window.history.replaceState(null, '', '/')
+      const router = createRouter({ routes, mode: 'history', onError: () => undefined })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await router.push('/t')
+        await router.push('/other')
+        explode = true
+        simulateBack('/t')
+        await flush(10)
+        expect(router.currentRoute().path).toBe('/other')
+        expect(window.location.pathname).toBe('/other')
+      } finally {
+        warn.mockRestore()
+        consoleError.mockRestore()
+        router.destroy()
+        window.history.replaceState(null, '', '/')
+      }
+    })
+  }
+})
+
+// ─── Round 9: a THROWING traversal restores only what it owns ────────────────
+//
+// A small browser-history emulator over happy-dom: an entry stack and an
+// index; `go(n)` moves the index, shows the entry and fires popstate
+// asynchronously, and moves NOWHERE past either end (as a browser does).
+function emulateHistory() {
+  const here = () => location.pathname + location.search + location.hash
+  const realPush = history.pushState.bind(history)
+  const realReplace = history.replaceState.bind(history)
+  const H = { entries: [{ state: history.state as unknown, url: here() }], idx: 0, goes: [] as number[] }
+  const spies = [
+    vi.spyOn(history, 'pushState').mockImplementation((st: unknown, _t: string, u?: string | URL | null) => {
+      realPush(st, '', u)
+      H.entries.splice(H.idx + 1)
+      H.entries.push({ state: st, url: here() })
+      H.idx++
+    }),
+    vi.spyOn(history, 'replaceState').mockImplementation((st: unknown, _t: string, u?: string | URL | null) => {
+      realReplace(st, '', u)
+      H.entries[H.idx] = { state: st, url: here() }
+    }),
+    vi.spyOn(history, 'go').mockImplementation((n?: number) => {
+      H.goes.push(n ?? 0)
+      const at = H.idx + (n ?? 0)
+      if (at < 0 || at >= H.entries.length || n === 0) return
+      H.idx = at
+      const e = H.entries[at]!
+      realReplace(e.state, '', e.url)
+      setTimeout(() => window.dispatchEvent(new PopStateEvent('popstate', { state: e.state })), 0)
+    }),
+  ]
+
+  return { H, here, back: () => history.go(-1), restore: () => spies.forEach((s) => s.mockRestore()) }
+}
+
+describe('a throwing traversal that a newer navigation superseded leaves the browser alone', () => {
+  const lateThrow = (): RouteRecord[] => [
+    { path: '/', component: Noop },
+    { path: '/a', component: Noop },
+    {
+      path: '/b',
+      component: Noop,
+      middleware: async () => {
+        if (late.on) {
+          await flush(50)
+          throw new Error('late boom')
+        }
+      },
+    },
+    { path: '/c', component: Noop },
+    { path: '/x', component: Noop },
+  ]
+  const late = { on: false }
+
+  it('Back to a step that throws late, then Back again before it throws: the app and the address bar agree', async () => {
+    window.history.replaceState(null, '', '/')
+    const em = emulateHistory()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const router = createRouter({ routes: lateThrow(), mode: 'history', onError: () => undefined })
+    try {
+      await router.push('/a')
+      await router.push('/b')
+      await router.push('/c')
+      late.on = true
+      em.back()
+      await flush(10)
+      em.back()
+      await flush(200)
+      expect(router.currentRoute().path).toBe('/a')
+      expect(em.here()).toBe('/a')
+      expect(em.H.goes).toEqual([-1, -1])
+      // The next Back still works.
+      em.back()
+      await flush(50)
+      expect(router.currentRoute().path).toBe('/')
+    } finally {
+      late.on = false
+      consoleError.mockRestore()
+      em.restore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('Back to a step that throws late, then a link click: the click owns the URL, and the next Back is not swallowed', async () => {
+    window.history.replaceState(null, '', '/')
+    const em = emulateHistory()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const router = createRouter({ routes: lateThrow(), mode: 'history', onError: () => undefined })
+    try {
+      await router.push('/a')
+      await router.push('/b')
+      await router.push('/c')
+      late.on = true
+      em.back()
+      await flush(10)
+      await router.push('/x')
+      await flush(200)
+      expect(router.currentRoute().path).toBe('/x')
+      expect(em.here()).toBe('/x')
+      expect(em.H.goes).toEqual([-1])
+      late.on = false
+      em.back()
+      await flush(50)
+      expect(router.currentRoute().path).toBe('/b')
+      expect(em.here()).toBe('/b')
+    } finally {
+      late.on = false
+      consoleError.mockRestore()
+      em.restore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('memory mode: a superseded throwing back does not reset the position the newer back moved to', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const routes: RouteRecord[] = [
+      { path: '/', component: Noop },
+      { path: '/a', component: Noop, middleware: async () => void (await flush(80)) },
+      {
+        path: '/b',
+        component: Noop,
+        middleware: async () => {
+          await flush(20)
+          throw new Error('late boom')
+        },
+      },
+      { path: '/c', component: Noop },
+    ]
+    const router = createRouter({
+      routes,
+      mode: 'memory',
+      initialEntries: ['/', '/a', '/b', '/c'],
+      initialIndex: 3,
+      onError: () => undefined,
+    })
+    try {
+      await flush(10)
+      router.back()
+      await flush(5)
+      router.back()
+      await flush(300)
+      expect(router.currentRoute().path).toBe('/a')
+      router.back()
+      await flush(300)
+      expect(router.currentRoute().path).toBe('/')
+    } finally {
+      consoleError.mockRestore()
+      router.destroy()
+    }
+  })
+})
+
+describe('a restore that moves nowhere does not swallow the next Back', () => {
+  it('a cancelled traversal whose restoring go() fires no popstate: the next real Back still navigates', async () => {
+    window.history.replaceState(null, '', '/')
+    const em = emulateHistory()
+    let refuse = false
+    const routes: RouteRecord[] = [
+      { path: '/', component: Noop },
+      { path: '/a', component: Noop },
+      { path: '/b', component: Noop, beforeEnter: () => !refuse },
+    ]
+    const router = createRouter({ routes, mode: 'history' })
+    try {
+      await router.push('/a')
+      await router.push('/b')
+      // The user goes Back, and the browser's forward entry disappears
+      // before the restore runs (a stack changed outside the router): the
+      // restoring go(+1) moves nowhere and fires no popstate.
+      await router.push('/') // drops /a, /b forward entries: stack /, /a, /b, /
+      refuse = true
+      em.back() // to /b (index 2), refused
+      em.H.entries.splice(3) // the forward entry vanishes: go(+1) moves nowhere
+      await flush(1100)
+      refuse = false
+      em.back() // to /a: must navigate
+      await flush(50)
+      expect(router.currentRoute().path).toBe('/a')
+    } finally {
+      em.restore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+})
