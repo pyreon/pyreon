@@ -276,6 +276,22 @@ function kotlinMain(cells: readonly Cell[]): { decls: string; calls: string } {
   return { decls: decls.join('\n\n'), calls: calls.join('\n') }
 }
 
+/**
+ * The Swift program per SHAPE (140 functions each): one file of all 1260 took longer than the harness's 240 s compile
+ * limit on a CI macOS runner. A shape's cells are contiguous in `CELLS`, so the outputs concatenate in cell order.
+ */
+function swiftOut(): string[] {
+  return SHAPES.flatMap((shape) => {
+    const fns = FNS.filter((f) => f.shape === shape)
+    const cells = CELLS.filter((c) => c.fn.shape === shape)
+    const { code } = schemaCode(`${DECLS}${fns.map(fnSource).join('\n')}\n`, 'swift')
+    const { out } = runSwiftSchema(code, `${SWIFT_HELPERS}\n${cells.map(swiftLine).join('\n')}`, { collections: true })
+    expect(out, shape.name).toHaveLength(cells.length)
+
+    return out
+  })
+}
+
 /** The verdict of every cell, and the silent differences (no nil-class warning on the cell's function). */
 function judge(target: Target, out: readonly string[]): { silent: string[]; warned: number; warnedDiffering: number; codes: Record<string, number> } {
   const warnings = warningsOf(target)
@@ -316,8 +332,7 @@ describe('nil closure: argument shape × written nil × declared property × bas
   it.skipIf(!canRunSwiftSchema())(
     'Swift: every cell gives the web verdict, or its function is warned by name',
     () => {
-      const { code } = schemaCode(SOURCE, 'swift')
-      const { out } = runSwiftSchema(code, `${SWIFT_HELPERS}\n${CELLS.map(swiftLine).join('\n')}`, { collections: true })
+      const out = swiftOut()
       expect(out).toHaveLength(CELLS.length)
       const r = judge('swift', out)
       console.log(`[nil-shapes] swift: ${CELLS.length} cells, ${CELLS.length - r.warned} lowered (all equal to the web), ${r.warned} warned (${r.warnedDiffering} of them differ), codes ${JSON.stringify(r.codes)}`)
