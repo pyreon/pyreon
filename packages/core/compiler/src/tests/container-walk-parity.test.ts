@@ -505,10 +505,10 @@ const SCOPE_CONTAINERS: (Container & { callback?: true })[] = [
 function scopeSource(c: string, position: 'module' | 'component body'): string {
   const body = c.replace('@S@', 'const s = signal(0)').replace('@IN@', 'g(<p>{s}</p>)')
   const out = '/*<O*/<div>{s}</div>/*O>*/'
-  if (position === 'module') return `import { signal } from '@pyreon/reactivity';
+  if (position === 'module') {return `import { signal } from '@pyreon/reactivity';
 ${body}
 export const Out = () => ${out}
-`
+`}
 
   return `import { signal } from '@pyreon/reactivity';
 export function Host() {
