@@ -436,10 +436,11 @@ function measure(op: Op, label: string): number {
     if (!op.expect) return
     const got = op.expect.hits.n - before
     const want = n * op.expect.perIter
-    if (got !== want)
+    if (got !== want) {
       throw new Error(
         `[hit-count] ${label}: the handler ran ${got}× in ${n} iterations of ${where}, expected ${want}×. The timed loop is not doing the work this row names.`,
       )
+    }
   }
   let before = op.expect?.hits.n ?? 0
   for (let i = 0; i < warmup; i++) op.fn(i)

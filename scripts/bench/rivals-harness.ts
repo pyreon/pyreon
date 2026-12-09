@@ -360,8 +360,9 @@ export async function runRivalBench<I extends string>(cfg: RivalBench<I>): Promi
     const judged = judgeOp(cfg.pyreon, cells, isRanking)
     const line = (j: Judged<I>): string =>
       `${j.verdict} · ratio ${j.ratio.toFixed(2)}× · CI-disjoint ${j.disjoint ? 'yes' : 'no'}`
-    if (p && judged.ranking)
+    if (p && judged.ranking) {
       console.log(`   verdict vs best rival (${label(judged.ranking.id)}): ${line(judged.ranking)}`)
+    }
     if (p && judged.all) {
       const kind = isRanking(judged.all.id) ? '' : ', non-ranking'
       console.log(`   verdict vs best of all arms (${label(judged.all.id)}${kind}): ${line(judged.all)}`)

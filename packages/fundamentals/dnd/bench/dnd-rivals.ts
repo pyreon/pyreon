@@ -310,10 +310,11 @@ await runRivalBench<Id>({
         run.attach(k)
         await flush()
         const peak = run.live()
-        if (peak !== k)
+        if (peak !== k) {
           throw new Error(
             `[correctness] ${name} sortable (K=${k}): ${peak} items live at the peak, expected ${k}. The arm is not holding the list the row names.`,
           )
+        }
         run.detach()
         const left = run.live()
         if (left !== 0) throw new Error(`[correctness] ${name} sortable (K=${k}): ${left} items still live after detach`)

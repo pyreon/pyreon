@@ -302,10 +302,11 @@ function assertLikeForLike(): void {
       ['array spread', '...'],
       ['the async keyword', 'async'],
     ].filter(([, token]) => !out.includes(token as string))
-    if (lost.length > 0)
+    if (lost.length > 0) {
       throw new Error(
         `[like-for-like] ${name} rewrote ${lost.map(([what]) => what).join(', ')} in the probe: it is lowering the code to an older target, which the other transforms are not asked to do. Set its target to esnext.`,
       )
+    }
     if (out.includes('<div')) throw new Error(`[like-for-like] ${name} left JSX in its output`)
   }
   console.log('✓ like-for-like gate passed — OXC, esbuild, SWC and Babel transform JSX and keep ESNext syntax')
