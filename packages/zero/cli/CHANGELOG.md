@@ -1,5 +1,14 @@
 # zero-cli
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`7056e0f`](https://github.com/pyreon/pyreon/commit/7056e0f9d07044a0a535fc2af287804304d212b7), [`42d60d4`](https://github.com/pyreon/pyreon/commit/42d60d48fe198acb22e3575c7c779b4faf8c24ca), [`adad019`](https://github.com/pyreon/pyreon/commit/adad0190478bb608e8a78a05352ffb964e77f4b5), [`adad019`](https://github.com/pyreon/pyreon/commit/adad0190478bb608e8a78a05352ffb964e77f4b5)]:
+  - @pyreon/zero@0.57.0
+  - @pyreon/create-zero@0.57.0
+  - @pyreon/cli@0.57.0
+
 ## 0.56.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # @pyreon/validation
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07)]:
+  - @pyreon/native-compiler@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes

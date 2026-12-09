@@ -1,5 +1,15 @@
 # @pyreon/auth
 
+## 0.57.0
+
+### Patch Changes
+
+- [#5082](https://github.com/pyreon/pyreon/pull/5082) [`7af9404`](https://github.com/pyreon/pyreon/commit/7af940401663c5b94d0bf395c4ededeb8d9f3b4c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - README: the provenance note now says that 0.54.0 was published by hand without provenance and that 0.55.0 and later carry npm provenance, instead of describing CI publishing as a future step.
+- Updated dependencies [[`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07), [`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca)]:
+  - @pyreon/native-compiler@0.57.0
+  - @pyreon/reactivity@0.57.0
+  - @pyreon/storage@0.57.0
+
 ## 0.56.0
 
 ### Minor Changes

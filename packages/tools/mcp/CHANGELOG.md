@@ -1,5 +1,73 @@
 # @pyreon/mcp
 
+## 0.57.0
+
+### Patch Changes
+
+- [#5096](https://github.com/pyreon/pyreon/pull/5096) [`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `usePayments` / `PyreonPayments` (web, iOS, Android): every store result names the operation it reports on, so a late result never overwrites a newer one ([#5080](https://github.com/pyreon/pyreon/issues/5080)). On iOS the connect-time entitlement read cleared `error`, so a purchase that failed while it was still running (an unknown product, a cancelled sheet) ended with `purchasing == nil` and no error; an older purchase's late failure also ended a newer purchase, and a restore failure reported through `purchaseFailed` ended a purchase in flight.
+
+  A purchase, a restore and a catalog load each start with a token (`purchaseStarted(id)` → `PyreonPurchase`, `restoreStarted()` → `PyreonRestore`, `productsStarted()` → `PyreonProductsLoad`), and their results are reported with it. One rule for the three kinds: a result of an operation that a newer operation of the same kind superseded is dropped, except the ownership a success grants. `error` is cleared by a new purchase, by the latest restore when no failure was recorded after it began, by the latest catalog when the error is a catalog failure, and by a purchase success for the same product as the failed purchase (an Ask to Buy approval now clears its `pending` error). A token another container issued (on the web also a hand-built object: the token types are nominal) is ignored with a `[Pyreon] usePayments.<method>` warning: in development on the web, in debug builds on iOS, on stderr on Android. New: `productsStarted()`, `restoreStarted()`, `restoreFailed(restore, failure)` and `entitled(ids)` (ownership no user asked for). The native runtimes also take a failure as a message, as shared source reports it. Kotlin's transitions are synchronized, so a Billing callback thread may call them.
+
+  Upgrade: an app that wires its own store through `connect` reports results with the operation its action receives:
+
+  ```ts
+  pay.connect(() => ({
+    purchase: (p) =>
+      store.buy(p.productId).then(
+        () => pay.purchaseSucceeded(p),
+        (e) => pay.purchaseFailed(p, String(e)),
+      ),
+    restore: (r) =>
+      store.restorePurchases().then(
+        (ids) => pay.restored(r, ids),
+        (e) => pay.restoreFailed(r, String(e)),
+      ),
+  }))
+  const load = pay.productsStarted()
+  fetchProducts().then(
+    (ps) => pay.productsLoaded(load, ps),
+    (e) => pay.productsFailed(load, String(e)),
+  )
+  ```
+
+  `purchaseSucceeded(id)` → `purchaseSucceeded(p)`; `purchaseFailed(failure)` → `purchaseFailed(p, failure)` (a restore failure → `restoreFailed(r, failure)`); `restored(ids)` → `restored(r, ids)` for a restore the user started, `entitled(ids)` for ownership nobody asked for; `productsLoaded(products)` → `productsLoaded(load, products)`. Swift and Kotlin take the same shapes (`PyreonPaymentActions(purchase: (PyreonPurchase) -> Void, restore: (PyreonRestore) -> Void)`). On iOS and Android, lowering an object literal passed to `connect` is not supported yet ([#5105](https://github.com/pyreon/pyreon/issues/5105)).
+
+  `@pyreon/native-compiler`: the Swift and Kotlin stubs declare `connect`, `PyreonPaymentActions` and the payments transitions (the narrow-stub list loses six members per target), and the generated Swift reserved-name list includes the new payments types. `@pyreon/mcp`: the generated API reference carries the new contract.
+
+- [#5106](https://github.com/pyreon/pyreon/pull/5106) [`7056e0f`](https://github.com/pyreon/pyreon/commit/7056e0f9d07044a0a535fc2af287804304d212b7) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route guard or route middleware that throws on the server now fails closed, and the single-fetch data endpoint runs the target route's guards before its server loaders ([#5102](https://github.com/pyreon/pyreon/issues/5102)).
+
+  **Fixed (security).** In 0.56.0 and earlier, a `beforeEnter` / `beforeEach` guard or route `middleware` that THREW on the server during the initial navigation was treated as "cannot decide here, let the client decide". The server rendered the guarded route, ran its loaders, embedded their data in the page, and answered 200. A deny-by-default guard that threw because the service it checks was down (an auth service, a database timeout) or because of a bug sent the protected page and its data to whoever asked. The client's later re-check could not take back what was already sent. A guard that RETURNED `false` or a path was always enforced.
+
+  Now a throw (or a rejected promise) from a guard or route middleware on the server stops the request. `preloadRoute` and `router.preloadComponents` reject with the error, no loader runs, and `<RouterView>` stays empty. `createHandler` (string and stream mode) and zero's `createServer` answer `500 Internal Server Error` with `Cache-Control: no-store` and report the error to `onError` (phase `render`). Nothing is flushed first. ISR stores nothing. Zero's SSG records the path as a failed page and writes no HTML for it. A guard that throws `redirect()` on the server now redirects, as a loader does. On the client a throw still cancels the navigation.
+
+  **Fixed (security).** The single-fetch data endpoint (`runServerLoaders`, zero's `/_pyreon/data`) did not run the target route's router guards (`beforeEnter`, zero's `export const guard`) or router route `middleware` at all. A guard that returned `false` kept a route's markup out of the server render, but its `serverLoader` data was still answered to a direct request. The endpoint now runs the same initial-navigation pipeline as the page first. A cancel answers HTTP 403 `{ "error": "navigation denied" }` (`runServerLoaders` returns the new `{ kind: 'denied' }`), a redirect answers the redirect envelope, a throw answers a JSON 500 and is reported to `onError`. In none of these cases does a server loader run. Every endpoint answer carries `Cache-Control: no-store`.
+
+  **Fixed (security), same class.** Other ways a route's content or data could leave the server without its guards having passed:
+  - The documented custom-SSR recipe (`prefetchLoaderData` + `serializeLoaderData`) embedded the loader data of a route whose guard returned `false` or threw. `prefetchLoaderData` now runs the initial navigation's guards for the router's initial path, and `serializeLoaderData` serializes only the rendered, approved chain.
+  - A guard that called `router.push('/login')` and then returned `false` rendered `/login` with the abandoned route's loader data embedded, and `runServerLoaders` answered that route's data. On the server, the request now redirects to where the guard navigated, and no loader of the abandoned route runs.
+  - `runServerLoaders(router, path)` with a router created at another URL ran no guards. It now throws.
+  - zero's route OG image rendered for a route whose guard returned `false`. It now answers 404.
+  - With `createHandler({ base })`, a request under a doubled base (`/app/app/admin`) was routed without its guards. The base is now stripped once.
+
+  A guard or route middleware that throws `notFound()` on the server answers a bare 404 (nothing of the app renders); to show a not-found PAGE, throw `notFound()` from the route's loader. A data request answers 404 `{ "error": "not found" }`. On a client navigation, a 403 or 404 data answer now cancels the navigation (it rejected `push()` and left `loading()` stuck), and a failed data request (5xx, network) still fails the navigation as before (`push()` rejects naming the status and the target never commits), but `loading()` no longer stays stuck. On the client a guard's `notFound()` cancels, as before. A loader's `notFound()` is unchanged. zero's OG image endpoint answers 404 `no-store` for a not-found or redirecting route. A guard or route middleware that throws on the data endpoint answers `{ "error": "guard or middleware failed" }` (a server loader: `"loader failed"`).
+
+  The data request also sends a `from`, which the server's guards receive as `from`. A navigation to another location sends the route it leaves. A `revalidate()` (zero's `<Form revalidate>`), a replace of the current URL or the SPA cold start sends the `from` of the navigation that committed the current route, or none. It is client-supplied and advisory.
+
+  Upgrade: manual — a guard's SERVER answer now gates both the page and the route's `/_pyreon/data` request (every client navigation to a route with a `serverLoader`). Check every guard and router route middleware for what it does on the server. (1) It throws there (it reads `window`, `localStorage` or `document.cookie`): the deep link now answers 500 and the client navigation fails; before, the server rendered the page for everyone. (2) It RETURNS `false` there (`!isServer && isAdmin()`, a client-side auth store that is empty on the server): the client navigation to a route with a server loader now gets 403 every time; before, the data endpoint ran no guards. (3) It redirects there based on `from` (a wizard step): the client now sends the route it navigates from, so the guard sees it, but `from` is client-supplied and must never decide access. The fix for (1) and (2): a guard that cannot decide on the server must PASS there (`isServer || isAdmin()`), and the data must be protected where the credentials are, in the `serverLoader` / `loader` (they receive the request) or in route middleware. A guard that can decide on the server reads the request's session through route middleware instead. Code that switches over `runServerLoaders` results must handle `{ kind: 'denied', status: 403 | 404 }` and `{ kind: 'guardError', error }` (a guard or middleware that throws no longer makes it reject), and code that switches over `renderPage` results must handle `{ kind: 'guardNotFound' }`, and must create its router at the path it serves (`runServerLoaders` now throws otherwise). A custom SSR handler built on `prefetchLoaderData` should call `preloadRoute`; `prefetchLoaderData` and `serializeLoaderData` now also honour the guards, and `serializeLoaderData` no longer emits loader data outside the rendered chain.
+
+- [#5088](https://github.com/pyreon/pyreon/pull/5088) [`42d60d4`](https://github.com/pyreon/pyreon/commit/42d60d48fe198acb22e3575c7c779b4faf8c24ca) Thanks [@vitbokisch](https://github.com/vitbokisch)! - What a project's AI assistant is told about Pyreon is now correct, complete and written once.
+
+  - `@pyreon/mcp`: every tool has a title, a description written for an assistant choosing which tool to call, a description on each input, and read-only annotations (`readOnlyHint`, `openWorldHint: false`). `get_api` now finds a symbol documented under a combined entry (`get_api({ package: 'router', symbol: 'notFound' })` used to answer "not found"), ignores letter case and the `@pyreon/` scope, and suggests same-package matches first. Before, all 24 tools reached the client as bare names. The server now also sends `instructions` at connect time: the core rules (components run once, no early returns, never destructure props, `sig.set(v)`, `<For by>`) and which tool to call first.
+  - `@pyreon/create-zero` and `@pyreon/create-multiplatform` render the rules in `AGENTS.md`, `CLAUDE.md`, Cursor and Copilot files from one shared source, so the two scaffolders no longer drift. The rules were corrected: the text no longer forbids "children as a function" beside a `<For>` render callback, no longer claims that signals survive a hot reload (top-level signals — and Plain Mode `state` — in the files Pyreon compiles do: `.tsx`, `.jsx`, `.pyreon`, and `.ts`/`.js` files importing `@pyreon/core/plain`; signals in other `.ts` modules and component state reset), and now covers early returns, captured signal reads, `when={() => …}`, `provide()` for context, the `useLoaderData()` accessor, `notFound()`, the `@pyreon/server/client` island import, Plain Mode and the MCP tools. Every example passes the `validate` detectors. A rule that imports from a package the project does not install is left out.
+  - `.mcp.json` starts the project's own `@pyreon/mcp` with the package manager the scaffolder ran through (`bunx`, `npx`, `pnpm exec`, `yarn --silent run` on yarn 1, `yarn run` on yarn 2+) instead of `bunx` for everyone. Yarn 1 without `--silent` printed its banner into the server's stdout, which is the JSON-RPC channel. An unknown package manager (Deno, a direct run) now gets `npx`, which ships with Node, and its next steps say `npm`; `create-multiplatform` now installs `@pyreon/mcp` as a devDependency for it.
+  - `create-zero`: `AGENTS.md` is generated by default (`--yes` and the prompt's preselection are now `mcp,claude,agents`), because Codex, Cursor, Copilot, Gemini and Aider read it; with both selected, `CLAUDE.md` is a one-line `@AGENTS.md` import instead of a second copy.
+  - `create-zero` templates: the posts detail loader throws `notFound()` (with a new `_404.tsx` page) instead of `new Error`, types its data with `LoaderData<typeof loader>`; the blog and dashboard templates get a `_404.tsx` too; the Copilot file's hand-written quick-reference table is gone (it named packages the project might not install); the feature form spreads `register()` without `as any`, and the pasted theme scripts in `index.html` (which in the blog and dashboard read a key the ThemeToggle never writes) are replaced by `zero({ theme: true })`.
+
+- Updated dependencies [[`8bf9d50`](https://github.com/pyreon/pyreon/commit/8bf9d5031cfc09e0469ddb519db10a683b38b552), [`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07), [`adad019`](https://github.com/pyreon/pyreon/commit/adad0190478bb608e8a78a05352ffb964e77f4b5), [`7056e0f`](https://github.com/pyreon/pyreon/commit/7056e0f9d07044a0a535fc2af287804304d212b7)]:
+  - @pyreon/compiler@0.57.0
+  - @pyreon/native-compiler@0.57.0
+  - @pyreon/lathe@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes

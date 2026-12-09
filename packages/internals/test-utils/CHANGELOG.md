@@ -1,5 +1,15 @@
 # @pyreon/test-utils
 
+## 0.50.7
+
+### Patch Changes
+
+- Updated dependencies [[`8bf9d50`](https://github.com/pyreon/pyreon/commit/8bf9d5031cfc09e0469ddb519db10a683b38b552)]:
+  - @pyreon/runtime-dom@0.57.0
+  - @pyreon/core@0.57.0
+  - @pyreon/rocketstyle@0.57.0
+  - @pyreon/ui-core@0.57.0
+
 ## 0.50.6
 
 ### Patch Changes

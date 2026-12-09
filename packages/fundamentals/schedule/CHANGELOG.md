@@ -1,5 +1,13 @@
 # @pyreon/schedule
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca)]:
+  - @pyreon/reactivity@0.57.0
+  - @pyreon/time@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes
