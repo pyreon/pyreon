@@ -31,7 +31,7 @@ import {
 import { _rdNoteRead } from './binding-targets'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _ownerScope } from './scope'
-import { _addDirect, _removeDirect } from './signal'
+import { _addDirect, _removeDirect, signal } from './signal'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -53,9 +53,12 @@ const F_MARKED = F_DIRTY | F_PENDING
  */
 export class ComputedNode implements Source, WatcherNode {
   _f: number = F_COMPUTED | F_DIRTY
-  _value: unknown = undefined
-  _fn: () => unknown
-  _eq: ((prev: unknown, next: unknown) => boolean) | null
+  /** The cached value. */
+  _cv: unknown = undefined
+  // `declare`: the constructor assigns them (a plain declaration would only
+  // define them as `undefined` first).
+  declare _fn: () => unknown
+  declare _eq: ((prev: unknown, next: unknown) => boolean) | null
   _dh: Link | null = null
   _dt: Link | null = null
   _sh: Link | null = null
@@ -125,7 +128,7 @@ function updateComputed(c: ComputedNode): boolean {
     if ((f0 & F_HAS_VALUE) === 0) same = false
     else {
       const eq = c._eq
-      same = eq === null ? Object.is(c._value, next) : eq(c._value, next)
+      same = eq === null ? Object.is(c._cv, next) : eq(c._cv, next)
     }
   } catch (err) {
     _t.e = prevSub
@@ -144,7 +147,7 @@ function updateComputed(c: ComputedNode): boolean {
     // Disposed during its own evaluation (a sweep its own read triggered):
     // this evaluation's result is still what the read returns and what the
     // disposed node keeps; drop what the run linked, notify nobody.
-    if (!same) c._value = next
+    if (!same) c._cv = next
     c._f = f | F_HAS_VALUE
     unlinkAllDeps(c)
 
@@ -159,7 +162,7 @@ function updateComputed(c: ComputedNode): boolean {
     c._f = f
     return false
   }
-  c._value = next
+  c._cv = next
   c._f = f | F_HAS_VALUE
 
   return (f0 & F_HAS_VALUE) !== 0
@@ -408,7 +411,7 @@ const ComputedProto = {
     const f = n._f
     if ((f & (F_DIRTY | F_PENDING)) !== 0) refreshComputed(n)
     else if ((f & (F_HAS_VALUE | F_DISPOSED)) === F_DISPOSED) readDisposedFirst(n)
-    return n._value
+    return n._cv
   },
 }
 Object.setPrototypeOf(ComputedProto, Function.prototype)
@@ -417,7 +420,7 @@ Object.setPrototypeOf(ComputedProto, Function.prototype)
 function readDisposedFirst(c: ComputedNode): void {
   c._f |= F_HAS_VALUE
   try {
-    c._value = runUntracked(c._fn)
+    c._cv = runUntracked(c._fn)
   } catch (err) {
     _report(err)
   }
@@ -441,7 +444,7 @@ function readComputed(this: ComputedNode): unknown {
   else if ((f & (F_HAS_VALUE | F_DISPOSED)) === F_DISPOSED) readDisposedFirst(this)
   const sub = _t.e
   if (sub !== null) link(this, sub)
-  return this._value
+  return this._cv
 }
 
 /**
@@ -514,3 +517,19 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
   _ownerScope()?.add(node)
   return read as unknown as Computed<T>
 }
+
+/**
+ * Hidden-class anchor: one signal read by one computed, held by the tracking
+ * frame for the module's lifetime. A signal and a computed are closures given a
+ * prototype (`setPrototypeOf`) and then fields, and V8 holds the hidden classes
+ * that produces only weakly. When every signal and computed of a graph is
+ * disposed and collected, those classes die with them, and every optimized
+ * function that embedded them (the read, `link`, `propagate`, the write and
+ * computed refresh paths) deoptimizes and compiles again for the next graph.
+ * Keeping one live instance of each, with an edge between them, keeps the
+ * classes and their generalized field types. Without it, a fresh graph after
+ * a full teardown ran 2x slower (js-reactivity-benchmark S
+ * updateComputations1000to1: 4.2 ms vs 2.2 ms). Production only: in a
+ * development build the reactive devtools would list it as an app node.
+ */
+if (process.env.NODE_ENV === 'production') (_t.a = computed(signal(0)))()

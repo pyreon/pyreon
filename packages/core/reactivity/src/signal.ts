@@ -518,10 +518,9 @@ export function signal<T>(initialValue: T, options?: SignalOptions): Signal<T> {
   // All signals share SignalProto → monomorphic call sites for method dispatch.
   Object.setPrototypeOf(read, SignalProto)
   read._v = initialValue
-  read._sh = null
-  read._sl = null
-  read._d1 = null
-  read._d = null
+  // One chained statement (it adds the fields in the same order: the innermost
+  // assignment runs first).
+  read._d = read._d1 = read._sl = read._sh = null
   read.label = options?.name
 
   if (process.env.NODE_ENV !== 'production') {

@@ -35,3 +35,5 @@ Fixed: an effect disposed during its own run now tears down what that run regist
 Upgrade: nothing to change for documented API. Internal fields changed (`_s1`/`_s` → graph edges in `_sh`, `_dirty` → `_f`; a graph edge's fields are `nd`/`ps`/`ns`, a subscriber's `_dh`/`_dt`, a source's `_sh`/`_sl`); code that read them (tests, devtools) must use `_hasSubscribers` or the public API.
 
 `@pyreon/runtime-dom`: its reactive ranges and keyed lists dispose their boundary effect through the disposer `_effectOwned` now returns (internal), so clearing a list allocates nothing per row for it. Code that never creates a `computed()` no longer ships the computed evaluation code.
+
+A computed that re-reads a source after a branch flipped (`head() % 2 ? a() : b()` in a loop) keeps one edge per source during the run instead of adding one per read. In production builds, a module that creates computeds keeps one internal computed and signal alive, so a graph built after a full teardown does not lose V8's optimized code (2x on rebuild-heavy workloads).
