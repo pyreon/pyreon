@@ -278,6 +278,14 @@ export function link(dep: Source, sub: Subscriber): void {
   // The same source read again right after itself (`a(); a()`): one edge.
   if (prev !== null && prev.dep === dep) return
   const next = prev !== null ? prev.nd : sub._dh
+  if (next !== null && next.dep === dep) {
+    sub._dt = next
+    return
+  }
+  linkSlow(dep, sub, prev, next)
+}
+
+function linkSlow(dep: Source, sub: Subscriber, prev: Link | null, next: Link | null): void {
   // A source whose newest edge comes from `sub` may have been read earlier in
   // this run (`a(); b(); a()`): then it keeps its one edge. With nothing
   // unconfirmed left, every edge `sub` holds was read by this run; with an
@@ -287,13 +295,7 @@ export function link(dep: Source, sub: Subscriber): void {
   // all dropped again at the end of the run (js-reactivity-benchmark
   // kairo/unstable: 3x slower than the pre-graph core, mostly GC).
   const last = dep._sl
-  if (next !== null) {
-    if (next.dep === dep) {
-      sub._dt = next
-      return
-    }
-    if (last !== null && last.sub === sub && isConfirmed(last, sub)) return
-  } else if (last !== null && last.sub === sub) return
+  if (last !== null && last.sub === sub && (next === null || isConfirmed(last, sub))) return
   // A new source, a reorder or a branch flip: insert the edge at the cursor.
   // The unconfirmed tail after it stays linked until the run completes
   // (`purgeDeps` drops it then); a run that throws keeps it.

@@ -234,8 +234,9 @@ function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
 function _trigger(this: SignalFn<unknown>) {
   if (process.env.NODE_ENV !== 'production' && this == null) _detached('trigger')
   if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
-  // Cold path: the general delivery (an empty direct tier just marks and flushes).
-  if (this._d1 !== null || this._d !== null || this._sh !== null) notifyDirectTier(this._d1, this._d, this._sh)
+  // Cold path: the general delivery (an empty direct tier just marks and
+  // flushes; with no subscriber at all it flushes an empty queue).
+  notifyDirectTier(this._d1, this._d, this._sh)
 }
 
 /** Add `fn` to a source's direct tier (idempotent). */
