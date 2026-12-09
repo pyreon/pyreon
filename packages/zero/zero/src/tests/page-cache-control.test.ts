@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isrCacheControl, SERVER_RENDERED_CACHE_CONTROL, withPageCacheControl } from '../page-cache-control'
+import { withResponseHooks } from '../response-hooks'
 
 describe('isrCacheControl', () => {
   it('shares the page with CDNs for the revalidation window, never with browsers', () => {
@@ -17,7 +18,9 @@ describe('isrCacheControl', () => {
 describe('withPageCacheControl', () => {
   const html = (headers: Record<string, string> = {}) =>
     new Response('<p>x</p>', { headers: { 'content-type': 'text/html; charset=utf-8', ...headers } })
-  const wrap = (res: () => Response) => withPageCacheControl(async () => res(), (p) => p.startsWith('/_pyreon/'))
+  // The label is a response hook: it runs at the outermost entry that claims the hooks.
+  const wrap = (res: () => Response) =>
+    withResponseHooks(withPageCacheControl(async () => res(), (p) => p.startsWith('/_pyreon/')))
 
   it('makes an HTML page without a Cache-Control private', async () => {
     const res = await wrap(html)(new Request('http://x/about'))
@@ -27,6 +30,20 @@ describe('withPageCacheControl', () => {
   it('keeps a Cache-Control the app or the ISR cache set', async () => {
     const res = await wrap(() => html({ 'cache-control': 'public, s-maxage=9' }))(new Request('http://x/about'))
     expect(res.headers.get('cache-control')).toBe('public, s-maxage=9')
+  })
+
+  it('leaves a page a cache served or stored to that cache (an outer createISRHandler labels its own)', async () => {
+    for (const state of ['HIT', 'MISS', 'STALE']) {
+      const res = await wrap(() => html({ 'x-isr-cache': state }))(new Request('http://x/about'))
+      expect(res.headers.get('cache-control'), state).toBeNull()
+    }
+    const bypass = await wrap(() => html({ 'x-isr-cache': 'BYPASS' }))(new Request('http://x/about'))
+    expect(bypass.headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
+  })
+
+  it('labels nothing when no outer entry runs the hooks (a cache rendering for itself)', async () => {
+    const res = await withPageCacheControl(async () => html(), () => false)(new Request('http://x/about'))
+    expect(res.headers.get('cache-control')).toBeNull()
   })
 
   it('leaves endpoints, non-HTML responses and non-GET/HEAD requests alone', async () => {
@@ -42,7 +59,7 @@ describe('withPageCacheControl', () => {
       const r = await fetch('data:text/html,<p>x</p>')
       return r
     }
-    const res = await withPageCacheControl(immutable, () => false)(new Request('http://x/'))
+    const res = await withResponseHooks(withPageCacheControl(immutable, () => false))(new Request('http://x/'))
     expect(res.headers.get('cache-control')).toBe(SERVER_RENDERED_CACHE_CONTROL)
     expect(await res.text()).toBe('<p>x</p>')
   })

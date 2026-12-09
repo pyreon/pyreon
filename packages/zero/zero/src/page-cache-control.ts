@@ -7,8 +7,8 @@
  * HIT, STALE and stored MISS. Every other server-rendered page (an `ssr`
  * route, an ISR render that was not cacheable, the SPA shell, a 404) is
  * rendered per request and may carry per-visitor data, so no shared cache
- * may store it: {@link SERVER_RENDERED_CACHE_CONTROL}, set by
- * {@link withPageCacheControl} at `createServer`'s outer layer.
+ * may store it: {@link SERVER_RENDERED_CACHE_CONTROL}, set on the final
+ * response by a hook {@link withPageCacheControl} registers.
  *
  * A `Cache-Control` the app set (middleware, a loader's headers) always wins.
  * A per-visitor request (`ctx.locals` carrying visitor data) leaves through the
@@ -20,6 +20,8 @@
  * reads as "do not store": an app scaffolded with `--mode isr` never served a
  * page from its cache.
  */
+
+import { onResponse } from './response-hooks'
 
 /** `Cache-Control` of a page served by the ISR cache whose revalidation window is `revalidate` seconds. */
 export function isrCacheControl(revalidate: number): string {
@@ -34,29 +36,45 @@ export const SERVER_RENDERED_CACHE_CONTROL = 'private, no-cache'
 
 type RequestHandler = (req: Request) => Promise<Response>
 
+/** What the ISR cache answers with when it served or stored the page. */
+const CACHE_SERVED = new Set(['HIT', 'MISS', 'STALE'])
+
 /**
- * `handler` with {@link SERVER_RENDERED_CACHE_CONTROL} on every HTML page
- * response (GET/HEAD, not an endpoint) that has no `Cache-Control` yet.
- * Endpoints and non-HTML responses keep what they set.
+ * `handler` registering, for every page request (GET/HEAD, not an endpoint),
+ * a response hook that sets {@link SERVER_RENDERED_CACHE_CONTROL} on the
+ * FINAL HTML response when it has no `Cache-Control` and no cache served it.
+ *
+ * A response hook, not a header set here: hooks run on the response the
+ * client gets, at the outermost entry. So a cache wrapped AROUND this server
+ * (`createISRHandler(createServer(...))`) stores the render unlabelled and
+ * decides for itself (a `private` stamp here would make it refuse every
+ * page), and a background revalidation, whose hooks never run, stores it
+ * unlabelled too.
  */
 export function withPageCacheControl(handler: RequestHandler, isEndpoint: (pathname: string) => boolean): RequestHandler {
-  return async (req) => {
-    const res = await handler(req)
-    if (req.method !== 'GET' && req.method !== 'HEAD') return res
-    if (res.headers.has('cache-control')) return res
-    const type = res.headers.get('content-type')
-    if (type === null || !type.trimStart().toLowerCase().startsWith('text/html')) return res
-    if (isEndpoint(new URL(req.url).pathname)) return res
-    try {
-      res.headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
-
-      return res
-    } catch {
-      // Immutable headers (a `Response.redirect`, a proxied `fetch`): copy.
-      const headers = new Headers(res.headers)
-      headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
-
-      return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  return (req) => {
+    if ((req.method === 'GET' || req.method === 'HEAD') && !isEndpoint(new URL(req.url).pathname)) {
+      onResponse({ req }, labelServerRendered)
     }
+
+    return handler(req)
+  }
+}
+
+function labelServerRendered(res: Response): Response {
+  if (res.headers.has('cache-control')) return res
+  if (CACHE_SERVED.has(res.headers.get('x-isr-cache') ?? '')) return res
+  const type = res.headers.get('content-type')
+  if (type === null || !type.trimStart().toLowerCase().startsWith('text/html')) return res
+  try {
+    res.headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
+
+    return res
+  } catch {
+    // Immutable headers (a `Response.redirect`, a proxied `fetch`): copy.
+    const headers = new Headers(res.headers)
+    headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
+
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
   }
 }

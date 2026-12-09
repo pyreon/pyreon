@@ -365,8 +365,11 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     }],
   ]
 
-  it.each(shapes)('%s: a signed-in visitor is never served the shared entry; a HIT carries only its own middleware headers', async (_label, make) => {
+  it.each(shapes)('%s: a signed-in visitor is never served the shared entry; a HIT carries only its own middleware headers', async (label, make) => {
     const isr = make([tagged])
+    // zero's own ISR labels what it serves shared-cacheable for its window
+    // (#5083); a bare outer createISRHandler adds no header.
+    const shared = label.includes("mode: 'isr'") ? 'public, max-age=0, s-maxage=60, stale-while-revalidate=60' : '-'
     const seen: string[] = []
     for (const who of ['alice@x', null, null, 'bob@x', null]) {
       const res = await isr(new Request('http://x/q', who ? { headers: { 'x-forwarded-email': who } } : {}))
@@ -374,10 +377,10 @@ describe('an outer createISRHandler runs the wrapped entry’s middleware in fro
     }
     expect(seen).toEqual([
       'BYPASS <p>Hi alice@x</p> for=alice@x cc=private',
-      'MISS <p>Hi guest</p> for=anon cc=-',
-      'HIT <p>Hi guest</p> for=anon cc=-',
+      `MISS <p>Hi guest</p> for=anon cc=${shared}`,
+      `HIT <p>Hi guest</p> for=anon cc=${shared}`,
       'BYPASS <p>Hi bob@x</p> for=bob@x cc=private',
-      'HIT <p>Hi guest</p> for=anon cc=-',
+      `HIT <p>Hi guest</p> for=anon cc=${shared}`,
     ])
   })
 
