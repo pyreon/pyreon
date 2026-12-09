@@ -1,3 +1,4 @@
+/* oxlint-disable complexity -- a fuzz interpreter: one switch over generated op and node kinds, kept together so a seed reads top to bottom. */
 /**
  * Ownership fuzz: an effect or binding never runs while a run that OWNS it is
  * pending in the same flush.
@@ -66,6 +67,7 @@ function rng(seed: number): () => number {
     a = (a + 0x6d2b79f5) | 0
     let t = Math.imul(a ^ (a >>> 15), 1 | a)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
@@ -231,12 +233,12 @@ function run(seed: number): Result {
   const { S, comps } = prog
   if (env.REACTIVITY_OWNERSHIP_FUZZ_DUMP)
     // oxlint-disable-next-line no-console
-    console.log(
+    {console.log(
       JSON.stringify({ S, comps, ops: prog.ops.map((o, i) => ({ i, ...o })) }).replace(
         /\{"i"/g,
         '\n{"i"',
       ),
-    )
+    )}
   const violations: string[] = []
   const trace = env.REACTIVITY_OWNERSHIP_FUZZ_TRACE !== undefined
   // oxlint-disable-next-line no-console
@@ -389,12 +391,12 @@ function run(seed: number): Result {
             (ownerNode._f & F_DISPOSED) === 0 &&
             (ownerNode._f & (F_DIRTY | F_PENDING)) !== 0
           )
-            flag(`OWNER_PENDING ${cid}`)
+            {flag(`OWNER_PENDING ${cid}`)}
           if (untrack(() => rd(spec.gate)) % 2 !== spec.parity) flag(`DOOMED ${cid}`)
           for (const n of ch.reads) glitch(cid, n, rd(n))
           // A nested boundary belongs to the child effect that mounted it.
           if (ch.nested !== null && ch.kind === 'effect')
-            onCleanup(mountBoundary(ch.nested, `${cid}.b${nextId++}`))
+            {onCleanup(mountBoundary(ch.nested, `${cid}.b${nextId++}`))}
         }
         // A direct-tier entry only writes the value it was handed (its own
         // source's, or the selection boolean) to its node: it must never
@@ -635,7 +637,7 @@ function run(seed: number): Result {
   sigs.forEach((s, i) => {
     const h = s as unknown as { _sh: unknown; _d1: unknown; _d: Set<unknown> | null }
     if (h._sh !== null || h._d1 !== null || (h._d !== null && h._d.size > 0))
-      flag(`LEAK signal ${i}`)
+      {flag(`LEAK signal ${i}`)}
   })
 
   return { violations, ops: prog.ops.length, childRuns }

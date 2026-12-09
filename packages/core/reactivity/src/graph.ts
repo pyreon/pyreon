@@ -1,3 +1,4 @@
+/* oxlint-disable complexity, max-depth -- `drainFrom` keeps its pass accounting, owner-first ordering and throw handling in one frame on purpose: it is the flush loop of every write, and a helper call per entry is what the hot path avoids. */
 /**
  * The propagation core: a dependency graph of `Link` edges, push-marking on
  * write, pull-checking on read, and one flush queue.
