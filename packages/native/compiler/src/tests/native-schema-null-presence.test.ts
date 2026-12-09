@@ -794,6 +794,9 @@ function spreadCellsOf(k: Kind, chain: Chain, m: number): SpreadCell[] {
 
 const SPREAD_CELLS: SpreadCell[] = SPREAD_KINDS.flatMap((k) => CHAINS.flatMap((chain, m) => spreadCellsOf(k, chain, m)))
 
+/** The kinds with `under` / `multi` cells: a spread typed `f?: T` after a part that writes `f`. */
+const UNDER_KINDS = SPREAD_KINDS.filter((k) => k.name !== 'object')
+
 const spreadFn = (c: SpreadCell): string => `spread_${SPREAD_CELLS.indexOf(c)}`
 
 const SPREAD_SRC = `${ZOD_SRC}
@@ -1443,7 +1446,13 @@ describe('null / absent / value × presence modifier — the native emit', () =>
     const expected = SPREAD_KINDS.flatMap((k) => CHAINS.flatMap((_, m) => (sensitive(k, m) ? [`${binding(k, m)} ${k.nested ? 'box.f' : 'f'}`] : []))).sort()
     for (const target of ['swift', 'kotlin'] as const) {
       const base = new Set(schemaCode(ZOD_SRC, target).warnings)
-      const extra = schemaCode(SPREAD_SRC, target).warnings.filter((w) => !base.has(w))
+      const all = schemaCode(SPREAD_SRC, target).warnings.filter((w) => !base.has(w))
+      // A spread whose optional `f` comes after a part that writes `f` (`{ f: …, ...b }`, `{ ...b, ...b2 }` with `b2`
+      // typed `f?: T`) cannot be settled at build time: warned once per such site, whatever the chain.
+      const order = all.filter((w) => w.includes('an explicit `undefined` replaces it'))
+      const orderNamed = [...new Set(order.map((w) => `${/`(S_\w+)\.parse/.exec(w)?.[1]} ${/the spread `(\w+)`/.exec(w)?.[1]}`))].sort()
+      expect(orderNamed).toEqual(UNDER_KINDS.flatMap((k) => CHAINS.flatMap((_, m) => [`${binding(k, m)} b`, `${binding(k, m)} b2`])).sort())
+      const extra = all.filter((w) => !order.includes(w))
       // Only the `either` variable written over a base: an `either` BASE property the literal replaces is never read.
       expect(extra.every((w) => w.includes('may be `null` or `undefined`'))).toBe(true)
       const named = [...new Set(extra.map((w) => `${/`(S_\w+)\.parse/.exec(w)?.[1]} ${/value of `([\w.*]+)`/.exec(w)?.[1]}`))].sort()

@@ -211,6 +211,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
+import { structLiteralNilWarning } from './nil-kind'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -518,6 +519,15 @@ function emitAsStringParameter(value: ExprIR, at: number): string {
  * reached kotlinc. The Swift twin resolves both rungs to one struct name and
  * coerces in a single place; this is that place for Kotlin.
  */
+/**
+ * Twin of the Swift `warnStructLiteralNil`: an object literal constructing the data class `structName` (declared field
+ * types `fieldT`) whose written nil for a key is not the declared one is warned by name (see `nil-kind.ts`).
+ */
+function warnStructLiteralNilKotlin(structName: string, fields: readonly { name: string; value: ExprIR }[], fieldT: ReadonlyMap<string, TypeIR>): void {
+  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _kotlinExprInferCtx))
+  if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
+}
+
 function kotlinStructCtorArgs(
   fields: { name: string; value: ExprIR }[],
   structName: string,
@@ -528,6 +538,8 @@ function kotlinStructCtorArgs(
     _synthExprStructs.find((st) => st.name === structName) ??
     _synthStateClassesKotlin.get(structName)
   const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
+  // The ONE struct-literal funnel: a key whose written nil is not the nil the struct declares is named.
+  warnStructLiteralNilKotlin(structName, fields, fieldT)
   // Kotlin evaluates named arguments in the order WRITTEN, so a reorder that would move two effectful values
   // (`{ a: f(), b: g() }` into a class declared `b, a`) keeps the literal's source order — JavaScript's order.
   const declared = orderFieldsByStructK(fields, structName)
@@ -6415,6 +6427,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
               .join(',') === fieldNames,
         )
         if (byNames !== undefined) {
+          warnStructLiteralNilKotlin(byNames.name, e.fields, new Map(byNames.fields.map((f) => [f.name, f.type])))
           const args = e.fields
             .map((f) => `${kotlinMember(f.name)} = ${emitKotlinExpr(f.value, indent)}`)
             .join(', ')

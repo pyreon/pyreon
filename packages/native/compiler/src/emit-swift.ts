@@ -220,6 +220,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
+import { structLiteralNilWarning } from './nil-kind'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -765,6 +766,15 @@ function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emit
   if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
 
   return swiftEnumRaw(value, emitted) ?? emitted
+}
+
+/**
+ * An object literal constructing the struct `structName` (declared field types `fieldT`): any key whose written nil is
+ * not the one the struct declares is warned by name (see `nil-kind.ts`). Every struct-literal emit calls this.
+ */
+function warnStructLiteralNil(structName: string, fields: readonly { name: string; value: ExprIR }[], fieldT: ReadonlyMap<string, TypeIR>): void {
+  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _activeInferCtx))
+  if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
 }
 
 /** The struct `_expectedType` names, when it accepts the literal's fields (every unset field optional). */
@@ -7605,6 +7615,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             _declaredStructs.find((st) => st.name === structName) ??
             _synthExprStructs.find((st) => st.name === structName)
           const fieldT = new Map((structDef?.fields ?? []).map((f) => [f.name, f.type]))
+          // The ONE struct-literal funnel: a key whose written nil is not the nil the struct declares is named.
+          warnStructLiteralNil(structName, e.fields, fieldT)
           const valueOf = (f: { name: string; value: ExprIR }): string => {
             const ft = fieldT.get(f.name)
             const raw = emitSwiftAgainst(ft, f.value, indent)

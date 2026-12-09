@@ -5,6 +5,7 @@
 
 import {
   kotlinStr,
+  nilKind,
   swiftStr,
   type EmitContext,
   type ExprEmitter,
@@ -67,28 +68,88 @@ function spreadParts(e: ObjectExpr): SpreadPart[] {
   return parts
 }
 
-/** Warn that a spread's value has a type the compiler does not know: the nils it holds cannot be settled. */
+/** Warn that a spread's value has a type the compiler does not know: what it contributes cannot be settled. */
 function warnUnknownSpread(path: string, site: Site, ctx: EmitContext): void {
   ctx.warn(
-    `\`${site.schema}.parse({ … })\`: a spread${path ? ` in \`${path}\`` : ''} has a type the native compiler does not know, so whether each nil it holds is an absent key (\`undefined\`) or a \`null\` cannot be settled at build time: on iOS and Android a nil in it is read as a \`null\`, where the web passes an absent key for \`undefined\`. Give the spread value a declared type.`,
+    `\`${site.schema}.parse({ … })\`: a spread${path ? ` in \`${path}\`` : ''} has a type the native compiler does not know, so what it contributes cannot be settled at build time. On iOS and Android it is merged only when it already holds a dictionary: a struct (or any other value) in it contributes NOTHING, so every key it carries on the web is missing, and a nil in a dictionary is read as a \`null\` where the web passes an absent key for \`undefined\`. Give the spread value a declared type.`,
   )
 }
 
+/** The value expressions an argument part hands over unconverted by literal rules: every leaf that is not a literal. */
+function typedLeaves(e: ExprIR): ExprIR[] {
+  const x = unparen(e)
+  if (x.kind === 'object' || x.kind === 'literal') return []
+  if (x.kind === 'ternary') return [...typedLeaves(x.then), ...typedLeaves(x.otherwise)]
+  if (x.kind === 'logical' && (x.op === '??' || x.op === '||')) return [...typedLeaves(x.left), ...typedLeaves(x.right)]
+
+  return [x]
+}
+
+/** The keys the object literals an argument part can produce write (`{ … }` in any branch). */
+function literalKeys(e: ExprIR): string[] {
+  const x = unparen(e)
+  if (x.kind === 'object') return x.fields.map((f) => f.name)
+  if (x.kind === 'ternary') return [...literalKeys(x.then), ...literalKeys(x.otherwise)]
+  if (x.kind === 'logical') return [...literalKeys(x.left), ...literalKeys(x.right)]
+
+  return []
+}
+
 /**
- * What the TypeScript type of a value says its nil is: `absent` (`T | undefined`, `f?: T`), `null` (`T | null`), or
- * `either` (both: its nil may be `null` or `undefined` on the web, and natively it cannot say which). Undefined for a
- * type with no nil.
+ * A spread whose TYPED value has an optional property (`f?: T`, `f: T | undefined`, or typed both) after a part that
+ * writes the same key (`{ f: 'x', ...p }`, `{ ...a, ...p }`), where no later field replaces it. On the web the merge
+ * depends on what `p` holds: a missing `f` keeps the earlier value, an explicit `f: undefined` replaces it (always so
+ * for a property typed `T | undefined` without `?`). Natively a nil `f` is one nil that cannot say which: an optional
+ * property's is the missing key (the earlier value stays), a property typed both is a typed nil (it replaces). It
+ * cannot be settled at build time, so it is warned by name, with the unambiguous spelling.
+ */
+function warnSpreadOrder(parts: readonly SpreadPart[], ctx: EmitContext, site: Site, path: string): void {
+  const written = new Set<string>()
+  let anyKey = false
+  for (const p of parts) {
+    if ('fields' in p) {
+      for (const f of p.fields.fields) written.add(f.name)
+      continue
+    }
+    for (const leaf of typedLeaves(p.spread)) {
+      const core = valueTypeOf(ctx.inferType(leaf))
+      if (core.kind === 'map') {
+        anyKey = true
+        continue
+      }
+      if (core.kind !== 'typeRef' && core.kind !== 'object') continue
+      const fields = ctx.rowFields(core)
+      for (const f of fields) {
+        const rule = nilRule(f.type)
+        if ((rule !== 'absent' && rule !== 'either') || p.overridden.has(f.name) || !(anyKey || written.has(f.name))) continue
+        if (!site.field(join(path, f.name))) continue
+        const label = leaf.kind === 'identifier' ? leaf.name : 'the spread value'
+        ctx.warn(
+          `\`${site.schema}.parse({ … })\`: the spread \`${label}\`${path ? ` in \`${path}\`` : ''} comes after a part that writes \`${f.name}\`, and its type declares \`${f.name}\` optional. On the web a nil \`${f.name}\` in it keeps the earlier value when the key is missing, and an explicit \`undefined\` replaces it (always so for a property typed \`T | undefined\` without \`?\`); on iOS and Android the two cannot be told apart, so a nil \`${f.name}\` ${rule === 'absent' ? 'is always the missing key (the earlier value stays)' : 'always replaces it'}. Write it unambiguously: spread it first and write the fallback after it (\`{ ...${label}, ${f.name}: ${label}.${f.name} ?? … }\`).`,
+        )
+      }
+      for (const f of fields) written.add(f.name)
+    }
+    for (const k of literalKeys(p.spread)) written.add(k)
+  }
+}
+
+/**
+ * What the TypeScript type of a value says its nil is: `absent` (`T | undefined`, `f?: T`, or exactly `undefined`),
+ * `null` (`T | null`, or exactly `null`), or `either` (both: its nil may be `null` or `undefined` on the web, and
+ * natively it cannot say which). Undefined for a type with no nil. The compiler's one rule (`nilKind`, shared with its
+ * struct-literal and spread checks), in this file's spelling: there is no second reading of a nil.
  */
 type NilRule = 'absent' | 'null' | 'either'
 
 function nilRule(t: TypeIR): NilRule | undefined {
-  if (t.kind !== 'union') return undefined
-  const absent = t.branches.some((b) => b.kind === 'undefined')
-  const nul = t.branches.some((b) => b.kind === 'null')
-  if (absent && nul) return 'either'
+  const kind = nilKind(t)
 
-  return absent ? 'absent' : nul ? 'null' : undefined
+  return kind === 'undefined' ? 'absent' : kind
 }
+
+/** A type that is exactly a nil (`undefined` / `null`): it holds no value at all. */
+const isBareNil = (t: TypeIR): boolean => t.kind === 'undefined' || t.kind === 'null'
 
 /** `t` without its `null` / `undefined` branches. */
 function valueTypeOf(t: TypeIR): TypeIR {
@@ -308,7 +369,7 @@ function typedNils(t: TypeIR): ExprNils {
   if (t.kind === 'unknown') return { ...NO_NILS, unknown: true }
   const rule = nilRule(t)
 
-  return { absent: rule === 'absent' || rule === 'either', nul: rule === 'null' || rule === 'either', unknown: false, values: [valueTypeOf(t)] }
+  return { absent: rule === 'absent' || rule === 'either', nul: rule === 'null' || rule === 'either', unknown: false, values: isBareNil(t) ? [] : [valueTypeOf(t)] }
 }
 
 function exprNils(e: ExprIR, ctx: EmitContext): ExprNils {
@@ -372,32 +433,58 @@ interface LiteralField {
   readonly untyped?: boolean
   /** The value is the literal `undefined`: written as `PyreonUndefined`. */
   readonly undefined?: boolean
-  /** The value is a conditional with an object literal in a branch: written branch by branch (see {@link objectConditional}). */
-  readonly conditional?: boolean
+  /** An object literal's value can come out of the value: written by its form (see {@link structural}). */
+  readonly structural?: boolean
 }
 
-/**
- * A conditional with an object literal in a branch (`c ? { ...q, f: undefined } : q`), lowered branch by branch so each
- * branch keeps its own nil rules. Lowered whole, it is ONE value of the conditional's inferred type (the struct the
- * literal is matched to), whose nil rules are that struct's declared types, not what the literal wrote. Its condition
- * must be a boolean (emitted as the condition of the target's own conditional); any other one is warned and the
- * conditional is lowered whole.
- */
-function objectConditional(e: ExprIR, ctx: EmitContext, site: Site, path: string): Extract<ExprIR, { kind: 'ternary' }> | undefined {
+/** Whether an object literal's value can come out of `e` (itself, or an operand of `?:` / `??` / `||` / `&&`). */
+function holdsLiteral(e: ExprIR): boolean {
   const x = unparen(e)
-  if (x.kind !== 'ternary') return undefined
-  const holdsObject = (b: ExprIR): boolean => {
-    const y = unparen(b)
-    return y.kind === 'object' || (y.kind === 'ternary' && (holdsObject(y.then) || holdsObject(y.otherwise)))
+  if (x.kind === 'object') return true
+  if (x.kind === 'ternary') return holdsLiteral(x.then) || holdsLiteral(x.otherwise)
+
+  return x.kind === 'logical' && (holdsLiteral(x.left) || holdsLiteral(x.right))
+}
+
+/** A value that is never falsy when it is not nil (an object, a list, a map): `x || y` is `x ?? y` for it. */
+const neverFalsy = (t: TypeIR): boolean => ['typeRef', 'object', 'array', 'set', 'map'].includes(valueTypeOf(t).kind)
+
+/**
+ * An argument form that can hand an object literal's value to the parse, lowered by its FORM so every object literal
+ * in it stays a dictionary with its own nil rules: `c ? a : b` (a boolean condition) branch by branch, `a ?? b` (and
+ * `a || b` over a value that is never falsy) as `a` converted by its own type's rules, else `b`. Lowered whole, the
+ * expression is ONE value of its inferred type, and its literal the struct its field names match (`Q(…)`), whose
+ * nils are that struct's declared ones, not the ones the literal wrote. Every operand is lowered by the same rule
+ * (nesting, nil branches, spreads of either), so no operator has a lowering of its own.
+ *
+ * Undefined when `e` holds no object literal, or for a form this does not lower: a non-boolean condition (warned
+ * here), `&&` (not lowered for a non-boolean operand at all), an object literal on the left of `??` / `||`, or `||`
+ * over a value that can be falsy. Such a literal is constructed as the struct, and the compiler's struct-literal
+ * check (`nil-kind.ts`) names every key whose written nil is not the struct's: never silent either way.
+ */
+type Structural =
+  | { readonly kind: 'cond'; readonly cond: ExprIR; readonly then: ExprIR; readonly otherwise: ExprIR }
+  | { readonly kind: 'coalesce'; readonly left: ExprIR; readonly right: ExprIR }
+
+function structural(e: ExprIR, ctx: EmitContext, site: Site, path: string): Structural | undefined {
+  const x = unparen(e)
+  if (x.kind === 'object' || !holdsLiteral(x)) return undefined
+  if (x.kind === 'ternary') {
+    if (ctx.inferType(x.cond).kind === 'boolean') return { kind: 'cond', cond: x.cond, then: x.then, otherwise: x.otherwise }
+    ctx.warn(
+      `\`${site.schema}.parse(…)\`: the conditional${path ? ` in \`${path}\`` : ''} has an object literal in a branch and a condition that is not a boolean, so it is lowered as one value of its inferred type, whose nil rules are that type's declared ones, not the ones the literal wrote (\`f: undefined\` may be read as \`null\`). Make the condition a boolean (\`x !== undefined ? … : …\`).`,
+    )
+
+    return undefined
   }
-  if (!holdsObject(x.then) && !holdsObject(x.otherwise)) return undefined
-  if (ctx.inferType(x.cond).kind === 'boolean') return x
-  ctx.warn(
-    `\`${site.schema}.parse(…)\`: the conditional${path ? ` in \`${path}\`` : ''} has an object literal in a branch and a condition that is not a boolean, so it is lowered as one value of its inferred type, whose nil rules are that type's declared ones, not the ones the literal wrote (\`f: undefined\` may be read as \`null\`). Make the condition a boolean (\`x !== undefined ? … : …\`).`,
-  )
+  if (x.kind !== 'logical' || holdsLiteral(x.left)) return undefined
+  if (x.op === '??' || (x.op === '||' && neverFalsy(ctx.inferType(x.left)))) return { kind: 'coalesce', left: x.left, right: x.right }
 
   return undefined
 }
+
+/** `a ?? b` whose `a` has no nil: `b` is never reached. */
+const leftOnly = (s: Structural, ctx: EmitContext): boolean => s.kind === 'coalesce' && nilKind(ctx.inferType(s.left)) === undefined
 
 function literalFields(e: Extract<ExprIR, { kind: 'object' }>, site: Site, path: string, ctx: EmitContext): LiteralField[] {
   return e.fields.flatMap((f): LiteralField[] => {
@@ -406,10 +493,11 @@ function literalFields(e: Extract<ExprIR, { kind: 'object' }>, site: Site, path:
     if (f.value.kind === 'object' || f.value.kind === 'array' || f.value.kind === 'literal') {
       return [{ name: f.name, value: f.value, rule: undefined, type: { kind: 'unknown' }, expression: false, untyped: false }]
     }
-    if (objectConditional(f.value, ctx, site, at) !== undefined) {
-      return [{ name: f.name, value: f.value, rule: undefined, type: { kind: 'unknown' }, expression: false, conditional: true }]
+    if (structural(f.value, ctx, site, at) !== undefined) {
+      return [{ name: f.name, value: f.value, rule: undefined, type: { kind: 'unknown' }, expression: false, structural: true }]
     }
-    const expression = isNilExpression(f.value)
+    // A value typed exactly `undefined` / `null` holds nothing but its nil: written through its rule like an expression's.
+    const expression = isNilExpression(f.value) || isBareNil(ctx.inferType(f.value))
     const n = expression ? exprNils(f.value, ctx) : typedNils(ctx.inferType(f.value))
     const { rule, type } = ruleOf(n)
     // A value of unknown type goes through `pyreonSchemaUntyped` on both targets (its nil is a JSON `null` on each) and
@@ -438,8 +526,10 @@ function literalFields(e: Extract<ExprIR, { kind: 'object' }>, site: Site, path:
  */
 function swiftDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', skip?: ReadonlySet<string>): string {
   if (e.kind === 'object' && !isLiteralObject(e)) {
-    const parts = spreadParts(e).map((p) => ('fields' in p ? swiftDynamicValue(p.fields, ctx, site, path) : swiftSpreadValue(p.spread, p.overridden, ctx, site, path)))
-    return `pyreonSchemaSpread([${parts.join(', ')}])`
+    const parts = spreadParts(e)
+    warnSpreadOrder(parts, ctx, site, path)
+    const lowered = parts.map((p) => ('fields' in p ? swiftDynamicValue(p.fields, ctx, site, path) : swiftSpreadValue(p.spread, p.overridden, ctx, site, path)))
+    return `pyreonSchemaSpread([${lowered.join(', ')}])`
   }
   if (isLiteralObject(e)) {
     const fields = literalFields(e, site, path, ctx)
@@ -474,12 +564,15 @@ function swiftDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', s
 }
 
 /**
- * A spread's value, in Swift: a literal is lowered as one, a typed value converted with ITS OWN type's nil rules (a
- * nil its type says is absent leaves the key out, so an earlier field of the same name stays, as when the web value
- * has no such key). An untyped one is passed as it is (a dictionary is merged, anything else adds nothing) and warned.
+ * A spread's value, in Swift: a literal is lowered as one, a form holding one (`...(m ?? { … })`) by its form (see
+ * {@link structural}), a typed value converted with ITS OWN type's nil rules (a nil its type says is absent leaves the
+ * key out, so an earlier field of the same name stays, as when the web value has no such key). A nil adds nothing. An
+ * untyped one is passed as it is (a dictionary is merged, anything else adds nothing) and warned.
  */
 function swiftSpreadValue(e: ExprIR, overridden: ReadonlySet<string>, ctx: EmitContext, site: Site, path: string): string {
   if (unparen(e).kind === 'object') return swiftDynamicValue(unparen(e), ctx, site, path)
+  const form = structural(e, ctx, site, path)
+  if (form !== undefined) return swiftForm(form, (b) => `(${swiftSpreadValue(b, overridden, ctx, site, path)} as Any)`, ctx, site, path)
   if (ctx.inferType(e).kind === 'unknown') {
     warnUnknownSpread(path, site, ctx)
     return ctx.expr(e)
@@ -491,7 +584,7 @@ function swiftSpreadValue(e: ExprIR, overridden: ReadonlySet<string>, ctx: EmitC
 /** One literal field's value, in Swift. */
 function swiftField(f: LiteralField, ctx: EmitContext, site: Site, path: string): string {
   if (f.undefined === true) return 'PyreonUndefined()'
-  if (f.conditional === true) return swiftBranch(f.value, f.name, ctx, site, path)
+  if (f.structural === true) return swiftBranch(f.value, f.name, ctx, site, path)
   if (f.untyped === true) return `pyreonSchemaUntyped(${ctx.expr(f.value)})`
   if (f.rule === 'absent') return swiftOptionalValue(f.value, f.type, ctx, site, path)
   // An expression with a `null` (or both): the value, or `NSNull` when nil. Emitted bare, its nil was a boxed
@@ -502,16 +595,34 @@ function swiftField(f: LiteralField, ctx: EmitContext, site: Site, path: string)
 }
 
 /**
- * One branch of an object conditional (`c ? { … } : q`), as a non-optional Swift `Any`: a nested object conditional
- * branch by branch, anything else as a literal field of its own, its nil written by its own rule (`PyreonUndefined`
- * for an absent one).
+ * A structural form in Swift, its operands lowered by `operand` (each a non-optional `Any`, or a `[String: Any]` at
+ * the top): `c ? a : b` branch by branch, `a ?? b` as `a` converted by its own type's rules when it holds a value, else
+ * `b` (`a` whose type has no nil is lowered alone). `optional` converts `a` to an optional of the operand type.
+ */
+function swiftForm(
+  form: Structural,
+  operand: (e: ExprIR) => string,
+  ctx: EmitContext,
+  site: Site,
+  path: string,
+  optional?: (e: ExprIR) => string,
+): string {
+  if (form.kind === 'cond') return `(${ctx.expr(form.cond)} ? ${operand(form.then)} : ${operand(form.otherwise)})`
+  if (leftOnly(form, ctx)) return operand(form.left)
+  const left = optional?.(form.left) ?? swiftOptionalValue(form.left, ctx.inferType(form.left), ctx, site, path)
+
+  return `(${left} ?? ${operand(form.right)})`
+}
+
+/**
+ * One operand of a structural field value (`{ box: m ?? { … } }`, `{ box: c ? { … } : undefined }`), as a
+ * non-optional Swift `Any`: a nested form by its form, anything else as a literal field of its own, its nil written by
+ * its own rule (`PyreonUndefined` for an absent one).
  */
 function swiftBranch(e: ExprIR, name: string, ctx: EmitContext, site: Site, path: string): string {
   const parent = path.split('.').slice(0, -1).join('.')
-  const cond = objectConditional(e, ctx, site, path)
-  if (cond !== undefined) {
-    return `(${ctx.expr(cond.cond)} ? ${swiftBranch(cond.then, name, ctx, site, path)} : ${swiftBranch(cond.otherwise, name, ctx, site, path)})`
-  }
+  const form = structural(e, ctx, site, path)
+  if (form !== undefined) return swiftForm(form, (b) => swiftBranch(b, name, ctx, site, path), ctx, site, path)
   const [f] = literalFields({ kind: 'object', fields: [{ name, value: unparen(e) }] }, site, parent, ctx)
   const value = swiftField(f!, ctx, site, path)
 
@@ -558,27 +669,40 @@ function isOptionalEncodable(t: TypeIR): boolean {
 
 /**
  * The argument of a lowered `safeParse`. An object LITERAL (spreads included) is already the dictionary the schema
- * reads, and a conditional with one in a branch is lowered branch by branch (see {@link objectConditional}). Anything
- * else — a variable, a signal read, a call — holds a typed value (`Pet.safeParse(pet())`), which used to be
- * passed as-is and did not compile; `pyreonSchemaInput` converts it through the value's own Codable encoding
- * (and passes an existing dictionary through untouched), told by the emit what each property's TypeScript type says
- * its nil is (`nilSpec`).
+ * reads, and a form holding one (`c ? { … } : q`, `m ?? { … }`, nested) is lowered by its form (see
+ * {@link structural}). A nil (a nil branch of such a form) is an empty dictionary, which is what a typed nil converts
+ * to. Anything else — a variable, a signal read, a call — holds a typed value (`Pet.safeParse(pet())`), which used to
+ * be passed as-is and did not compile; `pyreonSchemaInput` converts it through the value's own Codable encoding (and
+ * passes an existing dictionary through untouched), told by the emit what each property's TypeScript type says its
+ * nil is (`nilSpec`).
  */
 function swiftSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
-  if (unparen(e).kind === 'object') return swiftDynamicValue(unparen(e), ctx, site)
-  const cond = topConditional(e, ctx, site)
-  if (cond !== undefined) return `(${ctx.expr(cond.cond)} ? ${swiftSchemaInput(cond.then, ctx, site)} : ${swiftSchemaInput(cond.otherwise, ctx, site)})`
+  const x = unparen(e)
+  if (x.kind === 'object') return swiftDynamicValue(x, ctx, site)
+  if (x.kind === 'literal' && x.value === null) return '[String: Any]()'
+  const form = structural(x, ctx, site, '')
+  if (form !== undefined) return swiftForm(form, (b) => swiftSchemaInput(b, ctx, site), ctx, site, '', (left) => swiftOptionalInput(left, ctx, site))
   const spec = nilSpec(ctx.inferType(e), ctx)
   warnEither(spec, site, '', ctx)
 
   return `pyreonSchemaInput(${ctx.expr(e)}${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''})`
 }
 
+/** A nil-able typed value as an optional schema input (`[String: Any]?`): converted when it holds one. */
+function swiftOptionalInput(e: ExprIR, ctx: EmitContext, site: Site): string {
+  const spec = nilSpec(ctx.inferType(e), ctx)
+  warnEither(spec, site, '', ctx)
+
+  return `(${ctx.expr(e)}).map { pyreonSchemaInput($0${hasRules(spec) ? `, nils: ${swiftNils(spec)}` : ''}) }`
+}
+
 /** The Kotlin twin of {@link swiftDynamicValue}: an object literal becomes a `Map<String, Any?>`, an array a `listOf`. */
 function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', skip?: ReadonlySet<string>): string {
   if (e.kind === 'object' && !isLiteralObject(e)) {
-    const parts = spreadParts(e).map((p) => ('fields' in p ? kotlinDynamicValue(p.fields, ctx, site, path) : kotlinSpreadValue(p.spread, p.overridden, ctx, site, path)))
-    return `pyreonSchemaSpread(${parts.join(', ')})`
+    const parts = spreadParts(e)
+    warnSpreadOrder(parts, ctx, site, path)
+    const lowered = parts.map((p) => ('fields' in p ? kotlinDynamicValue(p.fields, ctx, site, path) : kotlinSpreadValue(p.spread, p.overridden, ctx, site, path)))
+    return `pyreonSchemaSpread(${lowered.join(', ')})`
   }
   if (isLiteralObject(e)) {
     const fields = literalFields(e, site, path, ctx)
@@ -614,6 +738,8 @@ function kotlinDynamicValue(e: ExprIR, ctx: EmitContext, site: Site, path = '', 
 /** The Kotlin twin of {@link swiftSpreadValue}. */
 function kotlinSpreadValue(e: ExprIR, overridden: ReadonlySet<string>, ctx: EmitContext, site: Site, path: string): string {
   if (unparen(e).kind === 'object') return kotlinDynamicValue(unparen(e), ctx, site, path)
+  const form = structural(e, ctx, site, path)
+  if (form !== undefined) return kotlinForm(form, (b) => kotlinSpreadValue(b, overridden, ctx, site, path), ctx, site, path)
   if (ctx.inferType(e).kind === 'unknown') {
     warnUnknownSpread(path, site, ctx)
     return ctx.expr(e)
@@ -628,7 +754,7 @@ function kotlinSpreadValue(e: ExprIR, overridden: ReadonlySet<string>, ctx: Emit
  */
 function kotlinField(f: LiteralField, ctx: EmitContext, site: Site, path: string): string {
   if (f.undefined === true) return 'PyreonUndefined'
-  if (f.conditional === true) return kotlinBranch(f.value, f.name, ctx, site, path)
+  if (f.structural === true) return kotlinBranch(f.value, f.name, ctx, site, path)
   if (f.untyped === true) return `pyreonSchemaUntyped(${ctx.expr(f.value)})`
   if (!f.expression || f.rule === undefined) return kotlinDynamicValue(f.value, ctx, site, path)
   // An expression that makes its own nil, typed by its branches: converted when it holds a typed value, its rules
@@ -644,43 +770,62 @@ function kotlinField(f: LiteralField, ctx: EmitContext, site: Site, path: string
   return `(${ctx.expr(f.value)})?.let { pyreonSchemaValue(it${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''}) }`
 }
 
+/** The Kotlin twin of {@link swiftForm}: `a`'s conversion is `null` when `a` is, so `?:` takes `b`. */
+function kotlinForm(
+  form: Structural,
+  operand: (e: ExprIR) => string,
+  ctx: EmitContext,
+  site: Site,
+  path: string,
+  optional?: (e: ExprIR) => string,
+): string {
+  if (form.kind === 'cond') return `(if (${ctx.expr(form.cond)}) ${operand(form.then)} else ${operand(form.otherwise)})`
+  if (leftOnly(form, ctx)) return operand(form.left)
+  const left = optional?.(form.left) ?? kotlinOptionalValue(form.left, ctx, site, path)
+
+  return `(${left} ?: ${operand(form.right)})`
+}
+
+/** A nil-able typed value in Kotlin, converted by its own type's rules when it holds a value, `null` when it is nil. */
+function kotlinOptionalValue(e: ExprIR, ctx: EmitContext, site: Site, path: string): string {
+  const type = ctx.inferType(e)
+  const spec = nilSpec(type, ctx)
+  warnEither(spec, site, path, ctx)
+  if (!schemaInputNeedsConversion(valueTypeOf(type))) return hasRules(spec) ? `(${ctx.expr(e)})?.let { ${kotlinNils(spec)}.apply(it) }` : `(${ctx.expr(e)})`
+
+  return `(${ctx.expr(e)})?.let { pyreonSchemaValue(it${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''}) }`
+}
+
 /** The Kotlin twin of {@link swiftBranch}. */
 function kotlinBranch(e: ExprIR, name: string, ctx: EmitContext, site: Site, path: string): string {
   const parent = path.split('.').slice(0, -1).join('.')
-  const cond = objectConditional(e, ctx, site, path)
-  if (cond !== undefined) {
-    return `(if (${ctx.expr(cond.cond)}) ${kotlinBranch(cond.then, name, ctx, site, path)} else ${kotlinBranch(cond.otherwise, name, ctx, site, path)})`
-  }
+  const form = structural(e, ctx, site, path)
+  if (form !== undefined) return kotlinForm(form, (b) => kotlinBranch(b, name, ctx, site, path), ctx, site, path)
   const [f] = literalFields({ kind: 'object', fields: [{ name, value: unparen(e) }] }, site, parent, ctx)
   const value = kotlinField(f!, ctx, site, path)
 
   return f!.rule === 'absent' ? `(${value} ?: PyreonUndefined)` : value
 }
 
-/**
- * The whole argument as an object conditional (`S.parse(c ? { ...q, f: undefined } : q)`), lowered branch by branch
- * (see {@link objectConditional}); not when a branch is a nil literal (the web's parse of `undefined` has no
- * dictionary to lower to).
- */
-function topConditional(e: ExprIR, ctx: EmitContext, site: Site): Extract<ExprIR, { kind: 'ternary' }> | undefined {
-  const nilBranch = (b: ExprIR): boolean => {
-    const y = unparen(b)
-    return (y.kind === 'literal' && y.value === null) || (y.kind === 'ternary' && (nilBranch(y.then) || nilBranch(y.otherwise)))
-  }
-  const x = unparen(e)
-  if (x.kind !== 'ternary' || nilBranch(x)) return undefined
-
-  return objectConditional(x, ctx, site, '')
-}
-
+/** The Kotlin twin of {@link swiftSchemaInput}. */
 function kotlinSchemaInput(e: ExprIR, ctx: EmitContext, site: Site): string {
-  if (unparen(e).kind === 'object') return kotlinDynamicValue(unparen(e), ctx, site)
-  const cond = topConditional(e, ctx, site)
-  if (cond !== undefined) return `(if (${ctx.expr(cond.cond)}) ${kotlinSchemaInput(cond.then, ctx, site)} else ${kotlinSchemaInput(cond.otherwise, ctx, site)})`
+  const x = unparen(e)
+  if (x.kind === 'object') return kotlinDynamicValue(x, ctx, site)
+  if (x.kind === 'literal' && x.value === null) return 'mapOf<String, Any?>()'
+  const form = structural(x, ctx, site, '')
+  if (form !== undefined) return kotlinForm(form, (b) => kotlinSchemaInput(b, ctx, site), ctx, site, '', (left) => kotlinOptionalInput(left, ctx, site))
   const spec = nilSpec(ctx.inferType(e), ctx)
   warnEither(spec, site, '', ctx)
 
   return `pyreonSchemaInput(${ctx.expr(e)}${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''})`
+}
+
+/** The Kotlin twin of {@link swiftOptionalInput} (`Map<String, Any?>?`). */
+function kotlinOptionalInput(e: ExprIR, ctx: EmitContext, site: Site): string {
+  const spec = nilSpec(ctx.inferType(e), ctx)
+  warnEither(spec, site, '', ctx)
+
+  return `(${ctx.expr(e)})?.let { pyreonSchemaInput(it${hasRules(spec) ? `, ${kotlinNils(spec)}` : ''}) }`
 }
 
 const schemaNameOf = (e: ExtExprIR): string => String(e.payload.schemaName)

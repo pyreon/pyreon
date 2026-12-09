@@ -148,6 +148,7 @@ export {
   unwrapTypeLayers,
 } from './plugin-ast'
 export { forEachExpr } from './expr-walk'
+export { nilKind, writtenNil, type NilKind } from './nil-kind'
 export { accessorBody } from './block-accessor-lift'
 export { PRESSED_STATE_IDENT, styleUsesPressedState } from './style-to-native'
 export { unconsumedSlotWarning } from './jsx-slot-attrs'

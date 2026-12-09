@@ -531,6 +531,31 @@ final class PyreonRuntimeTests: XCTestCase {
         XCTAssertEqual(pyreonSchemaUntyped(Optional("v") as Any) as? String, "v")
     }
 
+    /// An object literal with spreads, merged in source order: a later key replaces an earlier one, a part that is not a
+    /// dictionary (a nil spread, a value) adds nothing, every nil marker passes through as it is, and a nested
+    /// dictionary is replaced whole, never merged.
+    func testPyreonSchemaSpread() throws {
+        let merged = pyreonSchemaSpread([
+            ["id": "a", "tag": "x", "box": ["k": "1", "j": "2"] as [String: Any]] as [String: Any],
+            NSNull(),
+            PyreonUndefined(),
+            "not a map",
+            ["id": "b", "u": PyreonUndefined(), "n": NSNull(), "t": PyreonTypedNil(), "box": ["k": "3"] as [String: Any]] as [String: Any],
+        ])
+        XCTAssertEqual(merged["id"] as? String, "b", "a later key wins")
+        XCTAssertEqual(merged["tag"] as? String, "x", "a key only an earlier part writes stays")
+        XCTAssertTrue(merged["u"] is PyreonUndefined)
+        XCTAssertTrue(merged["n"] is NSNull)
+        XCTAssertTrue(merged["t"] is PyreonTypedNil)
+        let box = merged["box"] as? [String: Any]
+        XCTAssertEqual(box?["k"] as? String, "3")
+        XCTAssertNil(box?["j"], "a nested dictionary is replaced, not merged")
+        XCTAssertEqual(Set(merged.keys), ["id", "tag", "u", "n", "t", "box"])
+        XCTAssertTrue(pyreonSchemaSpread([NSNull(), PyreonUndefined()]).isEmpty, "spreading nils adds nothing")
+        // An explicit `undefined` replaces an earlier value, as on the web.
+        XCTAssertTrue(pyreonSchemaSpread([["tag": "x"] as [String: Any], ["tag": PyreonUndefined()] as [String: Any]])["tag"] is PyreonUndefined)
+    }
+
     /// Reading a field: what an optional field holds, and the error a failed read reports.
     func testPyreonSchemaFieldReads() throws {
         let input: [String: Any] = ["n": NSNull(), "t": PyreonTypedNil(), "v": "x"]

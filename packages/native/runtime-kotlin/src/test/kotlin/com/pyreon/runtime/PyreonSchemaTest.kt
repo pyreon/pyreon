@@ -115,7 +115,27 @@ fun testSchemaNilRules() {
     check(pyreonSchemaUntyped(null) == null && pyreonSchemaUntyped("v") == "v")
 }
 
+// An object literal with spreads, merged in source order: a later key replaces an earlier one, a part that is not a map
+// (a null spread, a value) adds nothing, every nil marker passes through as it is, a nested map is replaced whole.
+fun testSchemaSpread() {
+    val merged = pyreonSchemaSpread(
+        mapOf("id" to "a", "tag" to "x", "box" to mapOf("k" to "1", "j" to "2")),
+        null,
+        PyreonUndefined,
+        "not a map",
+        mapOf("id" to "b", "u" to PyreonUndefined, "n" to null, "t" to PyreonTypedNil, "box" to mapOf("k" to "3")),
+    )
+    check(merged["id"] == "b") { "a later key wins: $merged" }
+    check(merged["tag"] == "x") { "a key only an earlier part writes stays: $merged" }
+    check(merged["u"] === PyreonUndefined && merged.containsKey("n") && merged["n"] == null && merged["t"] === PyreonTypedNil) { "nils pass through: $merged" }
+    check(merged["box"] == mapOf("k" to "3")) { "a nested map is replaced, not merged: $merged" }
+    check(merged.keys == setOf("id", "tag", "box", "u", "n", "t")) { "keys=${merged.keys}" }
+    check(pyreonSchemaSpread(null, PyreonUndefined).isEmpty()) { "spreading nils adds nothing" }
+    check(pyreonSchemaSpread(mapOf("tag" to "x"), mapOf("tag" to PyreonUndefined))["tag"] === PyreonUndefined) { "an explicit undefined replaces" }
+}
+
 fun main() {
+    testSchemaSpread()
     testSchemaNilRules()
     testSchemaErrorMessages()
     testSchemaFieldReads()

@@ -1,0 +1,83 @@
+// What a nil IS on the web, read from the TypeScript source: the ONE rule every native lowering that writes or reads a
+// nil goes through (the emitters' struct-literal and spread-copy checks here, the schema plugins' input lowering through
+// `@pyreon/native-compiler/plugin-api`).
+//
+// The web keeps two nils apart: `undefined` (also a missing property, `f?: T`) and `null`. Natively a value holds ONE
+// nil (`nil` / `null`), and a struct property's nil means what the property's DECLARED type says. So wherever an object
+// literal becomes a named struct, the nil each key WRITES has to be the nil the struct's property DECLARES, or the value
+// silently changes meaning (a schema parse, the value's JSON and its text read the declared one). `nilKind` is the
+// declared side, `writtenNil` the written side, `nilMismatches` the comparison.
+
+import type { ExprIR, TypeIR } from './types'
+
+/** `undefined` (also absent), `null`, or `either` (a type with both: natively one nil that cannot say which). */
+export type NilKind = 'undefined' | 'null' | 'either'
+
+/**
+ * What a nil of type `t` is on the web, or undefined when `t` has no nil. A type that is EXACTLY a nil counts
+ * (`v: undefined` writes `undefined`, `v: null` writes `null`), as does a union with one or both.
+ */
+export function nilKind(t: TypeIR): NilKind | undefined {
+  if (t.kind === 'undefined') return 'undefined'
+  if (t.kind === 'null') return 'null'
+  if (t.kind !== 'union') return undefined
+  const undef = t.branches.some((b) => b.kind === 'undefined')
+  const nul = t.branches.some((b) => b.kind === 'null')
+  if (undef && nul) return 'either'
+
+  return undef ? 'undefined' : nul ? 'null' : undefined
+}
+
+const unparen = (e: ExprIR): ExprIR => (e.kind === 'paren' ? unparen(e.inner) : e)
+
+/** The nil a value written in the source makes: a `null` / `undefined` literal's own, else its type's. */
+export function writtenNil(v: ExprIR, typeOf: (e: ExprIR) => TypeIR): NilKind | undefined {
+  const x = unparen(v)
+  if (x.kind !== 'literal' || x.value !== null) return nilKind(typeOf(x))
+
+  return x.undefined === true ? 'undefined' : 'null'
+}
+
+const spell = (k: NilKind | undefined): string =>
+  k === undefined ? 'no nil' : k === 'either' ? '`null` or `undefined`' : `\`${k}\``
+
+/**
+ * The keys of an object literal whose written nil is not the nil the target struct declares for them, described
+ * (`` `tag` (written `undefined`, declared to hold `null`) ``). A key is a mismatch when it writes a nil and the declared
+ * property holds a different one or none (none does not compile natively; named so the cause is the source line), or
+ * writes `either` into a property that is not typed both. A property typed both (`f?: T | null`) is warned where it is
+ * read (a schema parse), not here; a value with no nil, or of unknown type, is not a mismatch.
+ */
+export function nilMismatches(
+  fields: readonly { readonly name: string; readonly value: ExprIR }[],
+  declared: (name: string) => TypeIR | undefined,
+  typeOf: (e: ExprIR) => TypeIR,
+): string[] {
+  return fields.flatMap((f) => {
+    const written = writtenNil(f.value, typeOf)
+    if (written === undefined) return []
+    const declaredType = declared(f.name)
+    if (declaredType === undefined) return []
+    const holds = nilKind(declaredType)
+    if (holds === 'either' || holds === written) return []
+
+    return [`\`${f.name}\` (written ${spell(written)}, declared to hold ${spell(holds)})`]
+  })
+}
+
+/**
+ * An object literal lowered to the named struct `struct` (picked by its field names, or by the position's type) that
+ * writes a nil the struct cannot hold: named, never silent. Every struct construction from an object literal goes
+ * through this, on both targets (`emit-swift.ts` / `emit-kotlin.ts`, locked by `native-struct-literal-nil-funnel`).
+ */
+export function structLiteralNilWarning(
+  struct: string,
+  fields: readonly { readonly name: string; readonly value: ExprIR }[],
+  declared: (name: string) => TypeIR | undefined,
+  typeOf: (e: ExprIR) => TypeIR,
+): string | undefined {
+  const mismatched = nilMismatches(fields, declared, typeOf)
+  if (mismatched.length === 0) return undefined
+
+  return `An object literal lowered to the struct \`${struct}\` writes a nil the struct cannot hold: ${mismatched.join(', ')}. A struct property holds ONE native nil, read as its DECLARED type says, so a schema parse of the value, its JSON and its text see the declared nil where the web value holds the written one (and a nil written into a property with none does not compile). Give the literal a type that declares the nil it writes, or write the nil \`${struct}\` declares; a schema parse lowers a literal written in its argument (directly, as a branch of \`?:\` / \`??\`, or spread) with each key's own nil.`
+}
